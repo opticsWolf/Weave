@@ -31,7 +31,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use weave_control::native::NativeSession;
-use weave_control::server::{Protocol, Server};
+use weave_control::server::{Protocol, Server, TcpOptions};
 use weave_control::{Control, Session};
 use weave_dev::build_any;
 use weave_dev::compile::{
@@ -101,9 +101,17 @@ const USAGE: &str = "usage: weave-dev <command> ...
       fetch the pinned archive, verify its SHA-256, and place the binary and
       its libraries in <dir>/<sidecar>/ (default ~/.weave/silk/bin); nothing
       is installed unless the hash matches, and an unpinned entry is refused
-  serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE] [--project DIR] [--grant-new]
+  serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR [TCP OPTIONS]] [--session FILE]
+        [--project DIR] [--grant-new]
       a headless Weave with the sets loaded (default .), serving the control API
       (JSON-RPC, or MCP) on stdio or TCP
+        --allow-remote          serve a non-loopback address
+        --token TOKEN           the token a connection must present (or WEAVE_CONTROL_TOKEN)
+        --token-file PATH       read that token from PATH
+        --no-auth               serve TCP without a token (refused with --allow-remote)
+        --allow-tcp-plugins     let TCP connections call plugins.load/reload/unload
+        --allow-tcp-silk        let TCP connections call the silk.* namespace
+        --allow-namespace NAME  ... or any other custom namespace
 
 exit: 0 clean, 1 an error finding, a failed build or a sidecar that did not verify,
       2 a usage error or unreadable input";
@@ -340,6 +348,18 @@ fn run(command: &str, mut args: Args) -> Result<bool, Failure> {
                 _ => Protocol::Control,
             };
             let tcp = args.value("--tcp")?;
+            let mut tcp_options = TcpOptions {
+                allow_remote: args.flag("--allow-remote"),
+                token: args.value("--token")?,
+                token_file: args.value("--token-file")?.map(PathBuf::from),
+                no_auth: args.flag("--no-auth"),
+                allow_plugins: args.flag("--allow-tcp-plugins"),
+                allow_namespaces: Vec::new(),
+            };
+            if args.flag("--allow-tcp-silk") {
+                tcp_options.allow_namespaces.push("silk".to_string());
+            }
+            tcp_options.allow_namespaces.extend(args.values("--allow-namespace")?);
             let session_file = args.value("--session")?;
             let project = args.value("--project")?.map(PathBuf::from);
             let grant_new = args.flag("--grant-new");
@@ -347,7 +367,7 @@ fn run(command: &str, mut args: Args) -> Result<bool, Failure> {
             if sets.is_empty() {
                 sets.push(PathBuf::from("."));
             }
-            serve(sets, protocol, tcp, session_file, project, grant_new)?;
+            serve(sets, protocol, tcp, tcp_options, session_file, project, grant_new)?;
             Ok(true)
         }
         "-h" | "--help" | "help" => {
@@ -365,6 +385,7 @@ fn serve(
     sets: Vec<PathBuf>,
     protocol: Protocol,
     tcp: Option<String>,
+    tcp_options: TcpOptions,
     session_file: Option<String>,
     project: Option<PathBuf>,
     grant_new: bool,
@@ -388,10 +409,24 @@ fn serve(
     // The plugin methods are weave-control 1.1-draft.
     let mut control = Control::new().with_drafts(true);
     let mut server = Server::new();
+    // Held until the server stops serving: the token file goes with it.
+    let mut token_file = None;
     match tcp {
         Some(addr) => {
+            let (config, file) =
+                tcp_options.config(addr.clone()).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
+            token_file = file;
+            match &token_file {
+                Some(file) => eprintln!(
+                    "weave-dev serve: token in {} (pass --token-file, or WEAVE_CONTROL_TOKEN)",
+                    file.path().display()
+                ),
+                None => {
+                    eprintln!("weave-dev serve: --no-auth: TCP connections are not authenticated")
+                }
+            }
             let local =
-                server.listen_tcp(&addr, protocol).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
+                server.listen_tcp(config, protocol).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
             eprintln!("weave-dev serve: listening on {local}");
         }
         None => {
@@ -399,6 +434,7 @@ fn serve(
         }
     }
     server.serve(&mut control, &mut session, None);
+    drop(token_file);
     Ok(())
 }
 

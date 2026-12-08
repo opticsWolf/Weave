@@ -185,9 +185,10 @@ fn the_poll_evaluates_what_turned_dirty_without_f5(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
-    use weave_control::{Control, native::NativeSession, server::Protocol, server::Server};
+    use weave_control::server::{Protocol, Server, TcpConfig};
+    use weave_control::{Control, native::NativeSession};
     let mut server = Server::new();
-    let addr = server.listen_tcp("127.0.0.1:0", Protocol::Control).unwrap().to_string();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap().to_string();
     let serving = std::thread::spawn(move || {
         let (mut control, mut session) = (Control::new(), NativeSession::with_catalog());
         server.serve(&mut control, &mut session, Some(std::time::Duration::from_secs(3)));

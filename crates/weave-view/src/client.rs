@@ -22,6 +22,9 @@ pub struct ViewError {
 impl ViewError {
     /// `INTERNAL`: the transport failed (the server closed, a line was not JSON).
     pub const TRANSPORT: i64 = -32603;
+    /// `UNAUTHORIZED`: a server that authenticates its sockets refused this
+    /// one (no token, or the wrong one) and closed it.
+    pub const UNAUTHORIZED: i64 = -32005;
 
     pub fn new(code: i64, message: impl Into<String>) -> Self {
         ViewError { code, message: message.into() }
@@ -72,11 +75,27 @@ impl<R: BufRead, W: Write> LineClient<R, W> {
 
 impl LineClient<BufReader<std::net::TcpStream>, std::net::TcpStream> {
     /// Connect to a Weave serving TCP (`python -m weave.control serve
-    /// --tcp`, a canvas's `listen_tcp`, `weave-control --tcp`).
+    /// --tcp`, a canvas's `TcpConfig`, `weave-control --tcp`), with no
+    /// token: a server that asks for one refuses this client's first call
+    /// with `-32005` ([`ViewError::UNAUTHORIZED`]).
     pub fn connect(addr: &str) -> std::io::Result<Self> {
+        Self::connect_with_token(addr, None)
+    }
+
+    /// Connect with the token a server that authenticates sockets put in
+    /// its token file (`weave-control --tcp` prints the path). The
+    /// handshake is done here, so the client is authenticated by the time
+    /// it is returned.
+    pub fn connect_with_token(addr: &str, token: Option<&str>) -> std::io::Result<Self> {
         let stream = std::net::TcpStream::connect(addr)?;
         stream.set_nodelay(true)?;
-        Ok(LineClient::new(BufReader::new(stream.try_clone()?), stream))
+        let mut client = LineClient::new(BufReader::new(stream.try_clone()?), stream);
+        if let Some(token) = token {
+            client
+                .call("weave.handshake", json!({"client": "weave-view", "token": token}))
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e.message))?;
+        }
+        Ok(client)
     }
 }
 

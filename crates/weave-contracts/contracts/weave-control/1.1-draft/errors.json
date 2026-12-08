@@ -1,0 +1,16 @@
+{
+  "contract": "weave-control 1.1-draft",
+  "codes": [
+    {
+      "code": -32005,
+      "name": "UNAUTHORIZED",
+      "summary": "A socket connection has not authenticated yet, presented the wrong token (compared in constant time), or asked for anything before its handshake. The handshake is `weave.handshake` with `params.token` for the control API, and `initialize` with `params._meta[\"weave/token\"]` for MCP, so a generic MCP client still completes its lifecycle. The server closes the connection after this error."
+    },
+    {
+      "code": -32006,
+      "name": "TRANSPORT_FORBIDDEN",
+      "summary": "The connection's transport does not allow what it asked for: over TCP, `plugins.load`, `plugins.reload` and `plugins.unload` need the launch's `--allow-tcp-plugins`, and a custom namespace (`silk.*`) needs `--allow-namespace <prefix>` (`--allow-tcp-silk` is the same thing for `silk`). A local connection (standard input and output, a pipe) allows both, and always did. The connection stays open."
+    }
+  ],
+  "note": "The codes of weave-control 1.0 keep the numbers it gave them: -32000 DOCUMENT, -32001 REFUSED, -32002 NODE, -32003 REVISION and -32004 UNSUPPORTED. -32005 and -32006 take the next two, so nothing collides."
+}

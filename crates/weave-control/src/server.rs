@@ -10,20 +10,36 @@
 //! touched there) or [`Server::serve`] (a headless host blocks on it). A
 //! connection speaks the control API's JSON-RPC, or MCP ([`Protocol`]).
 //!
+//! A pipe of this process's own (stdio, a test's pipe) is trusted: it can
+//! call every method. A socket is not: it binds loopback unless told
+//! otherwise, asks for the launch's token in its first message, reads
+//! bounded lines that must start with `{` (so an HTTP request can never be
+//! read as a JSON-RPC body), and may load plugin sets or call a custom
+//! namespace only when its [`TcpConfig`] says so.
+//!
 //! A JSON-RPC client may `events.subscribe` (from a sequence number): from
 //! then on the server sends it `weave.events` notifications with what
 //! changed after each request it handles. `events.unsubscribe` stops them.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value as J};
 
-use crate::{mcp, Control, Session};
+use crate::{is_builtin_namespace, mcp, Control, RpcError, Session};
+
+/// The longest line served when a [`TcpConfig`] names none: 16 MiB.
+pub const DEFAULT_MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// How many TCP connections one listener serves at once unless a
+/// [`TcpConfig`] says otherwise.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -33,18 +49,147 @@ pub enum Protocol {
     Mcp,
 }
 
+/// How a connection reached the server: a pipe of this process's own, or a
+/// socket somebody else may be behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// Standard input and output, or a pipe: this process, or a parent that
+    /// already had the ability to run anything here.
+    Local,
+    /// A socket: authenticated, framed and scoped (see [`TcpConfig`]).
+    Tcp,
+}
+
+/// A TCP listener's terms: where it listens, who may reach it, and what a
+/// connection may do once it is authenticated.
+#[derive(Clone, Debug)]
+pub struct TcpConfig {
+    /// `host:port`; port `0` picks a free one.
+    pub addr: String,
+    /// Whether a non-loopback address may be bound. Off by default: a Weave
+    /// on the network is a decision, never an accident.
+    pub allow_remote: bool,
+    /// The secret a connection presents in its first message. `None` turns
+    /// authentication off (what `--no-auth` means, and what a canvas of
+    /// this process's own passes).
+    pub token: Option<String>,
+    /// The longest line accepted, in bytes. A longer one closes the socket.
+    pub max_line_bytes: usize,
+    /// The most connections served at once; the rest are dropped as they
+    /// arrive.
+    pub max_connections: usize,
+    /// Whether `plugins.load`, `plugins.reload` and `plugins.unload` may be
+    /// called over TCP. Off by default: they run code the project's grants
+    /// then cover.
+    pub allow_plugins: bool,
+    /// The custom namespaces (`silk`, ...) a TCP connection may call. None
+    /// by default: a host's own extension is not a stranger's.
+    pub allow_namespaces: Vec<String>,
+}
+
+impl TcpConfig {
+    /// Terms for a socket on this machine only, with no token and the
+    /// defaults otherwise: what a test, or a canvas serving a shell of this
+    /// process, passes.
+    pub fn loopback(addr: impl Into<String>) -> Self {
+        TcpConfig { addr: addr.into(), ..TcpConfig::default() }
+    }
+}
+
+impl Default for TcpConfig {
+    fn default() -> Self {
+        TcpConfig {
+            addr: String::new(),
+            allow_remote: false,
+            token: None,
+            max_line_bytes: DEFAULT_MAX_LINE_BYTES,
+            max_connections: DEFAULT_MAX_CONNECTIONS,
+            allow_plugins: false,
+            allow_namespaces: Vec::new(),
+        }
+    }
+}
+
+/// What a connection is, and what it may do. Cloned for every connection a
+/// listener takes; a local one may do everything.
+#[derive(Clone)]
+struct Link {
+    transport: Transport,
+    token: Option<Arc<str>>,
+    allow_plugins: bool,
+    allow_namespaces: Arc<[String]>,
+    max_line_bytes: usize,
+}
+
+impl Link {
+    fn local() -> Self {
+        Link {
+            transport: Transport::Local,
+            token: None,
+            allow_plugins: true,
+            allow_namespaces: Arc::from(Vec::new()),
+            max_line_bytes: DEFAULT_MAX_LINE_BYTES,
+        }
+    }
+
+    fn tcp(config: &TcpConfig) -> Self {
+        Link {
+            transport: Transport::Tcp,
+            token: config.token.as_deref().map(Arc::from),
+            allow_plugins: config.allow_plugins,
+            allow_namespaces: Arc::from(config.allow_namespaces.clone()),
+            max_line_bytes: config.max_line_bytes,
+        }
+    }
+}
+
+/// What a connection's writer is told to do: write a line, or close the
+/// socket once what was queued before is flushed.
+enum Outgoing {
+    Line(String),
+    Close,
+}
+
 enum Incoming {
-    Opened { conn: u64, out: Sender<String>, protocol: Protocol, writer: thread::JoinHandle<()> },
-    Message { conn: u64, text: String },
-    Closed { conn: u64 },
+    Opened {
+        conn: u64,
+        out: Sender<Outgoing>,
+        protocol: Protocol,
+        writer: thread::JoinHandle<()>,
+        link: Link,
+    },
+    Message {
+        conn: u64,
+        text: String,
+    },
+    Closed {
+        conn: u64,
+    },
 }
 
 struct Conn {
-    out: Sender<String>,
+    out: Sender<Outgoing>,
     writer: Option<thread::JoinHandle<()>>,
     protocol: Protocol,
+    transport: Transport,
+    /// Whether the handshake was done (`true` from the start over a local
+    /// pipe, or a socket that has no token).
+    authenticated: bool,
+    token: Option<Arc<str>>,
+    allow_plugins: bool,
+    allow_namespaces: Arc<[String]>,
     /// Sends `weave.events` after this sequence number, if subscribed.
     subscribed: Option<u64>,
+}
+
+/// A TCP connection's place in its listener's count, given back when the
+/// reader ends (however it ends).
+struct Active(Arc<AtomicUsize>);
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// A control server: connections in, one queue of requests out.
@@ -73,14 +218,14 @@ impl Server {
         self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
     }
 
-    /// Serve one connection over a reader and a writer (stdio, a pipe, a
-    /// socket). Returns its id.
+    /// Serve one connection over a reader and a writer (stdio, a pipe): a
+    /// trusted one, which may call every method. Returns its id.
     pub fn attach<R, W>(&self, reader: R, writer: W, protocol: Protocol) -> u64
     where
         R: std::io::Read + Send + 'static,
         W: Write + Send + 'static,
     {
-        attach(self.tx.clone(), self.conn_id(), reader, writer, protocol)
+        attach(self.tx.clone(), self.conn_id(), reader, writer, protocol, Link::local(), None)
     }
 
     /// Serve standard input and output.
@@ -88,17 +233,50 @@ impl Server {
         self.attach(std::io::stdin(), std::io::stdout(), protocol)
     }
 
-    /// Accept connections on `addr` (`127.0.0.1:0` picks a free port);
-    /// returns the address it listens on.
-    pub fn listen_tcp(&self, addr: &str, protocol: Protocol) -> std::io::Result<SocketAddr> {
-        let listener = TcpListener::bind(addr)?;
+    /// Accept connections as *config* says (`127.0.0.1:0` picks a free
+    /// port); returns the address it listens on. A bind to an address that
+    /// is not loopback is refused with `PermissionDenied` unless
+    /// `config.allow_remote`.
+    pub fn listen_tcp(&self, config: TcpConfig, protocol: Protocol) -> std::io::Result<SocketAddr> {
+        let addrs: Vec<SocketAddr> = config.addr.to_socket_addrs()?.collect();
+        if addrs.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{}: no address", config.addr),
+            ));
+        }
+        if !config.allow_remote {
+            if let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback()) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "{}: {} is not a loopback address: --allow-remote serves the network",
+                        config.addr,
+                        remote.ip()
+                    ),
+                ));
+            }
+        }
+        let listener = TcpListener::bind(&addrs[..])?;
         let local = listener.local_addr()?;
         let (tx, next) = (self.tx.clone(), self.next.clone());
+        let link = Link::tcp(&config);
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_connections = config.max_connections;
+        let counting = active.clone();
         thread::Builder::new().name("weave-control-accept".into()).spawn(move || {
             for stream in listener.incoming().flatten() {
+                if counting.load(Ordering::Acquire) >= max_connections {
+                    // Over the cap: refuse the socket before a thread is
+                    // made for it, so a flood costs no memory.
+                    let _ = stream.shutdown(Shutdown::Both);
+                    continue;
+                }
+                counting.fetch_add(1, Ordering::AcqRel);
+                let guard = Active(counting.clone());
                 let conn = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let Ok(reader) = stream.try_clone() else { continue };
-                attach::<TcpStream, TcpStream>(tx.clone(), conn, reader, stream, protocol);
+                attach(tx.clone(), conn, reader, SocketWriter(stream), protocol, link.clone(), Some(guard));
             }
         })?;
         Ok(local)
@@ -186,9 +364,23 @@ impl Server {
 
     fn dispatch(&mut self, incoming: Incoming, control: &mut Control, session: &mut dyn Session) -> usize {
         match incoming {
-            Incoming::Opened { conn, out, protocol, writer } => {
+            Incoming::Opened { conn, out, protocol, writer, link } => {
                 self.opened = true;
-                self.conns.insert(conn, Conn { out, writer: Some(writer), protocol, subscribed: None });
+                let authenticated = link.transport == Transport::Local || link.token.is_none();
+                self.conns.insert(
+                    conn,
+                    Conn {
+                        out,
+                        writer: Some(writer),
+                        protocol,
+                        transport: link.transport,
+                        authenticated,
+                        token: link.token,
+                        allow_plugins: link.allow_plugins,
+                        allow_namespaces: link.allow_namespaces,
+                        subscribed: None,
+                    },
+                );
                 0
             }
             Incoming::Closed { conn } => {
@@ -204,24 +396,96 @@ impl Server {
                 0
             }
             Incoming::Message { conn, text } => {
-                let Some(protocol) = self.conns.get(&conn).map(|c| c.protocol) else { return 0 };
-                let reply = match protocol {
-                    Protocol::Mcp => match serde_json::from_str::<J>(&text) {
-                        Ok(msg) => mcp::handle(control, session, &msg).map(|r| r.to_string()),
-                        Err(e) => Some(
-                            json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}})
-                                .to_string(),
-                        ),
-                    },
-                    Protocol::Control => self.control_message(conn, &text, control, session),
-                };
-                if let (Some(reply), Some(c)) = (reply, self.conns.get(&conn)) {
-                    let _ = c.out.send(reply);
-                }
+                self.message(conn, &text, control, session);
                 self.notify(control);
                 1
             }
         }
+    }
+
+    /// One line from one connection: the handshake, the capability scope
+    /// and the framing rules are here; the method table is `Control`'s.
+    /// The line is read as JSON once, and the value goes everywhere.
+    fn message(&mut self, conn: u64, text: &str, control: &mut Control, session: &mut dyn Session) {
+        let Some(c) = self.conns.get(&conn) else { return };
+        let (protocol, transport, token, authenticated) =
+            (c.protocol, c.transport, c.token.clone(), c.authenticated);
+        let msg: J = match serde_json::from_str(text) {
+            Ok(msg) => msg,
+            Err(e) => {
+                // A line nobody could read ends a socket connection: what
+                // follows it cannot be trusted to be framed.
+                let e = RpcError::new(RpcError::PARSE, format!("parse error: {e}"));
+                self.reply(conn, error_response(J::Null, e), transport == Transport::Tcp);
+                return;
+            }
+        };
+        if !authenticated {
+            let Some(token) = token.as_deref() else { return };
+            match handshake(protocol, &msg, token) {
+                Ok(()) => {
+                    if let Some(c) = self.conns.get_mut(&conn) {
+                        c.authenticated = true;
+                    }
+                }
+                Err(e) => {
+                    let reply = error_response(id_of(&msg), e);
+                    self.reply(conn, reply, transport == Transport::Tcp);
+                    return;
+                }
+            }
+        }
+        if let Some(e) = self.forbidden(conn, protocol, &msg) {
+            let reply = error_response(id_of(&msg), e);
+            self.reply(conn, reply, false);
+            return;
+        }
+        let reply = match protocol {
+            Protocol::Mcp => mcp::handle(control, session, &msg),
+            Protocol::Control => self.control_message(conn, &msg, control, session),
+        };
+        if let Some(reply) = reply {
+            self.reply(conn, reply, false);
+        }
+    }
+
+    /// Whether this connection's transport forbids what the message calls:
+    /// a plugin set or a custom namespace, over TCP, unless the listener
+    /// turned it on ([`RpcError::TRANSPORT_FORBIDDEN`]).
+    fn forbidden(&self, conn: u64, protocol: Protocol, msg: &J) -> Option<RpcError> {
+        let c = self.conns.get(&conn)?;
+        if c.transport != Transport::Tcp {
+            return None;
+        }
+        let method = msg.get("method").and_then(J::as_str).unwrap_or("");
+        // An MCP client names a method as a tool: `plugins.load` is
+        // `plugins_load` there.
+        let called = match protocol {
+            Protocol::Control => method,
+            Protocol::Mcp if method == "tools/call" => msg["params"]["name"].as_str().unwrap_or(""),
+            Protocol::Mcp => return None,
+        };
+        let dotted = called.replace('_', ".");
+        if is_plugin_method(&dotted) && !c.allow_plugins {
+            return Some(RpcError::new(
+                RpcError::TRANSPORT_FORBIDDEN,
+                format!("{called} is not served over TCP: start the server with --allow-tcp-plugins"),
+            ));
+        }
+        if protocol == Protocol::Mcp {
+            return None;
+        }
+        let (prefix, submethod) = method.split_once('.')?;
+        if submethod.is_empty() || is_builtin_namespace(prefix) {
+            return None;
+        }
+        if c.allow_namespaces.iter().any(|allowed| allowed == prefix) {
+            return None;
+        }
+        Some(RpcError::new(
+            RpcError::TRANSPORT_FORBIDDEN,
+            format!("{prefix}.* is not served over TCP: start the server with --allow-namespace {prefix}"),
+        ))
     }
 
     /// `events.subscribe` / `events.unsubscribe` are the connection's;
@@ -229,22 +493,30 @@ impl Server {
     fn control_message(
         &mut self,
         conn: u64,
-        text: &str,
+        msg: &J,
         control: &mut Control,
         session: &mut dyn Session,
-    ) -> Option<String> {
-        if let Ok(msg) = serde_json::from_str::<J>(text) {
-            let method = msg.get("method").and_then(J::as_str).unwrap_or("");
-            if method == "events.subscribe" || method == "events.unsubscribe" {
-                let since = msg["params"]["since"].as_u64().unwrap_or_else(|| control.last_seq());
-                if let Some(c) = self.conns.get_mut(&conn) {
-                    c.subscribed = (method == "events.subscribe").then_some(since);
-                }
-                let id = msg.get("id").cloned()?;
-                return Some(json!({"jsonrpc": "2.0", "id": id, "result": {"since": since}}).to_string());
+    ) -> Option<J> {
+        let method = msg.get("method").and_then(J::as_str).unwrap_or("");
+        if method == "events.subscribe" || method == "events.unsubscribe" {
+            let since = msg["params"]["since"].as_u64().unwrap_or_else(|| control.last_seq());
+            if let Some(c) = self.conns.get_mut(&conn) {
+                c.subscribed = (method == "events.subscribe").then_some(since);
+            }
+            let id = msg.get("id").cloned()?;
+            return Some(json!({"jsonrpc": "2.0", "id": id, "result": {"since": since}}));
+        }
+        control.handle_value(session, msg)
+    }
+
+    /// Queue one reply, and (for a socket that must go) its close.
+    fn reply(&mut self, conn: u64, value: J, close: bool) {
+        if let Some(c) = self.conns.get(&conn) {
+            let _ = c.out.send(Outgoing::Line(value.to_string()));
+            if close {
+                let _ = c.out.send(Outgoing::Close);
             }
         }
-        control.handle_text(session, text)
     }
 
     fn notify(&mut self, control: &Control) {
@@ -257,38 +529,88 @@ impl Server {
             let events = control.events_since(since);
             c.subscribed = Some(last);
             let note = json!({"jsonrpc": "2.0", "method": "weave.events", "params": {"events": events, "last": last}});
-            let _ = c.out.send(note.to_string());
+            let _ = c.out.send(Outgoing::Line(note.to_string()));
         }
     }
 }
 
-fn attach<R, W>(tx: Sender<Incoming>, conn: u64, reader: R, mut writer: W, protocol: Protocol) -> u64
+/// A socket writer that ends the connection when the writer thread does:
+/// what was queued before was written and flushed, so both halves go.
+struct SocketWriter(TcpStream);
+
+impl Write for SocketWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for SocketWriter {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
+}
+
+fn attach<R, W>(
+    tx: Sender<Incoming>,
+    conn: u64,
+    reader: R,
+    writer: W,
+    protocol: Protocol,
+    link: Link,
+    active: Option<Active>,
+) -> u64
 where
     R: std::io::Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    let (out_tx, out_rx) = channel::<String>();
+    let (out_tx, out_rx) = channel::<Outgoing>();
     let handle = thread::Builder::new()
         .name(format!("weave-control-write-{conn}"))
         .spawn(move || {
-            for line in out_rx {
-                let wrote = writer.write_all(line.as_bytes()).and_then(|_| writer.write_all(b"\n"));
-                if wrote.and_then(|_| writer.flush()).is_err() {
+            let mut writer = writer;
+            for out in out_rx {
+                let wrote = match out {
+                    Outgoing::Line(line) => writer
+                        .write_all(line.as_bytes())
+                        .and_then(|_| writer.write_all(b"\n"))
+                        .and_then(|_| writer.flush()),
+                    Outgoing::Close => break,
+                };
+                if wrote.is_err() {
                     break;
                 }
             }
         })
         .expect("spawn writer");
-    let _ = tx.send(Incoming::Opened { conn, out: out_tx, protocol, writer: handle });
+    let (max_line_bytes, transport) = (link.max_line_bytes, link.transport);
+    let _ = tx.send(Incoming::Opened { conn, out: out_tx, protocol, writer: handle, link });
     thread::Builder::new()
         .name(format!("weave-control-read-{conn}"))
         .spawn(move || {
-            for line in BufReader::new(reader).lines() {
-                let Ok(line) = line else { break };
-                if line.trim().is_empty() {
+            let _active = active;
+            let mut reader = BufReader::new(reader);
+            let mut line: Vec<u8> = Vec::new();
+            loop {
+                line.clear();
+                // The cap is made over again for every line: it bounds a
+                // line, never the connection, so many short lines are fine.
+                let mut take = reader.by_ref().take((max_line_bytes + 1) as u64);
+                let read = match take.read_until(b'\n', &mut line) {
+                    Ok(read) => read,
+                    Err(_) => break,
+                };
+                if read == 0 || line.len() > max_line_bytes {
+                    break;
+                }
+                let Ok(text) = std::str::from_utf8(&line) else { break };
+                let Some(text) = frame(text, transport) else { break };
+                if text.is_empty() {
                     continue;
                 }
-                if tx.send(Incoming::Message { conn, text: line }).is_err() {
+                if tx.send(Incoming::Message { conn, text: text.to_string() }).is_err() {
                     return;
                 }
             }
@@ -296,4 +618,290 @@ where
         })
         .expect("spawn reader");
     conn
+}
+
+/// What one line carries, or `None` when the client broke framing and the
+/// connection must close without a reply.
+///
+/// A socket's line is a JSON-RPC object and nothing else: no byte-order
+/// mark, no `[` (batches are not served over a socket), and the first byte
+/// after leading whitespace is `{`. That is what keeps an HTTP request
+/// (`POST / HTTP/1.1`, `GET / HTTP/1.0`, ...) from ever being read as a
+/// JSON-RPC body smuggled across the two protocols.
+fn frame(line: &str, transport: Transport) -> Option<&str> {
+    if transport == Transport::Local {
+        let text = line.trim();
+        return (!text.is_empty()).then_some(text);
+    }
+    if line.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return None;
+    }
+    let text = line.trim_matches(|c: char| c.is_ascii_whitespace());
+    if text.is_empty() {
+        return Some("");
+    }
+    text.starts_with('{').then_some(text)
+}
+
+/// The control API's hello (`weave.handshake`, the method the method table
+/// calls the handshake) and MCP's `initialize`: each protocol's first
+/// message on a socket, whose token proves the caller was told it.
+const HELLO: &str = "weave.handshake";
+/// The key MCP's `initialize` carries the token in: `params._meta`, so a
+/// generic MCP client completes its lifecycle as usual.
+const MCP_TOKEN: &str = "weave/token";
+
+/// Whether *method* is one that runs code a socket must be allowed to run:
+/// the plugin set methods.
+fn is_plugin_method(method: &str) -> bool {
+    matches!(method, "plugins.load" | "plugins.reload" | "plugins.unload")
+}
+
+/// Check the first message of a socket connection: `weave.handshake` (the
+/// control API's hello) with `params.token`, or MCP's `initialize` with
+/// `params._meta["weave/token"]`. Anything else, or a wrong token, is
+/// [`RpcError::UNAUTHORIZED`].
+fn handshake(protocol: Protocol, msg: &J, token: &str) -> Result<(), RpcError> {
+    let params = &msg["params"];
+    let (method, given) = match protocol {
+        Protocol::Control => (HELLO, params.get("token").and_then(J::as_str)),
+        Protocol::Mcp => {
+            ("initialize", params.get("_meta").and_then(|m| m.get(MCP_TOKEN)).and_then(J::as_str))
+        }
+    };
+    if msg.get("method").and_then(J::as_str) != Some(method) {
+        return Err(RpcError::new(
+            RpcError::UNAUTHORIZED,
+            format!("authenticate first: {method} with this connection's token"),
+        ));
+    }
+    match given {
+        Some(given) if same_secret(given, token) => Ok(()),
+        _ => Err(RpcError::new(RpcError::UNAUTHORIZED, "the connection token does not match")),
+    }
+}
+
+/// Compare two secrets in constant time (a token's length is not, and does
+/// not have to be, a secret).
+fn same_secret(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// The id a reply carries: the message's, or `null` for a batch or a
+/// notification.
+fn id_of(msg: &J) -> J {
+    msg.get("id").cloned().unwrap_or(J::Null)
+}
+
+fn error_response(id: J, e: RpcError) -> J {
+    json!({"jsonrpc": "2.0", "id": id, "error": e.to_json()})
+}
+
+// ── the launch token ─────────────────────────────────────────────────────
+
+/// The token a launch's socket connections authenticate with, and the file
+/// this process generated it into (kept until `serve` returns, then
+/// removed).
+pub struct Launch {
+    pub token: Option<String>,
+    pub file: Option<TokenFile>,
+}
+
+/// A per-process token file: `0600` under a `0700` folder on Unix, the
+/// user's own profile on Windows. Removed when dropped.
+pub struct TokenFile {
+    path: PathBuf,
+}
+
+impl TokenFile {
+    /// Where the token is. A launch prints this path, never the token.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for TokenFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// A launch's TCP flags, before they become a [`TcpConfig`]: what
+/// `weave-control --tcp` and `weave-dev serve --tcp` let a person say.
+#[derive(Default)]
+pub struct TcpOptions {
+    pub allow_remote: bool,
+    pub token: Option<String>,
+    pub token_file: Option<PathBuf>,
+    /// `--no-auth`: serve without a token. Refused with `--allow-remote`.
+    pub no_auth: bool,
+    /// `--allow-tcp-plugins`.
+    pub allow_plugins: bool,
+    /// `--allow-tcp-silk`, `--allow-namespace PREFIX`.
+    pub allow_namespaces: Vec<String>,
+}
+
+impl TcpOptions {
+    /// The listener's terms for *addr*: refuse what cannot be, take the
+    /// token from where it was named, or make one and write it to this
+    /// process's token file. The caller holds the [`TokenFile`] it returns
+    /// until it stops serving, and the file goes with it.
+    pub fn config(self, addr: impl Into<String>) -> std::io::Result<(TcpConfig, Option<TokenFile>)> {
+        if self.no_auth && self.allow_remote {
+            return Err(invalid_input(
+                "--no-auth refuses --allow-remote: a server on the network must authenticate",
+            ));
+        }
+        if self.no_auth && (self.token.is_some() || self.token_file.is_some()) {
+            return Err(invalid_input("--no-auth and --token/--token-file name two different things"));
+        }
+        let launch = launch_token(self.token, self.token_file, self.no_auth)?;
+        let config = TcpConfig {
+            addr: addr.into(),
+            allow_remote: self.allow_remote,
+            token: launch.token,
+            allow_plugins: self.allow_plugins,
+            allow_namespaces: self.allow_namespaces,
+            ..TcpConfig::default()
+        };
+        Ok((config, launch.file))
+    }
+}
+
+fn invalid_input(message: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
+}
+
+/// The token a launch's socket connections authenticate with: `--token`,
+/// `--token-file`, `WEAVE_CONTROL_TOKEN`, `--no-auth` (none), or a fresh
+/// 32-byte secret written to this process's token file.
+pub fn launch_token(
+    literal: Option<String>,
+    token_file: Option<PathBuf>,
+    no_auth: bool,
+) -> std::io::Result<Launch> {
+    if no_auth {
+        return Ok(Launch { token: None, file: None });
+    }
+    if let Some(token) = literal {
+        return Ok(Launch { token: Some(token), file: None });
+    }
+    if let Some(path) = token_file {
+        let token = std::fs::read_to_string(&path)?;
+        let token = token.trim().to_string();
+        if token.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: an empty token file", path.display()),
+            ));
+        }
+        return Ok(Launch { token: Some(token), file: None });
+    }
+    if let Some(token) = std::env::var_os("WEAVE_CONTROL_TOKEN") {
+        let token = token.to_string_lossy().trim().to_string();
+        if !token.is_empty() {
+            return Ok(Launch { token: Some(token), file: None });
+        }
+    }
+    let token = fresh_token()?;
+    let file = write_token(&token)?;
+    Ok(Launch { token: Some(token), file: Some(file) })
+}
+
+/// 32 bytes from the system's random source, hex-encoded: a token nobody
+/// guesses.
+pub fn fresh_token() -> std::io::Result<String> {
+    let mut bytes = [0u8; 32];
+    random_bytes(&mut bytes)?;
+    let mut out = String::with_capacity(64);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
+}
+
+/// Write *token* to this process's token file, and return it: the caller
+/// holds it until it is done serving, and the file goes with it.
+pub fn write_token(token: &str) -> std::io::Result<TokenFile> {
+    let dir = token_dir()?;
+    create_dir(&dir)?;
+    let path = dir.join(format!("control-{}.token", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path)?;
+    file.write_all(token.as_bytes())?;
+    file.write_all(b"\n")?;
+    file.flush()?;
+    Ok(TokenFile { path })
+}
+
+/// Where this process's token file goes: `$XDG_RUNTIME_DIR/weave` (or
+/// `$HOME/.local/state/weave`) on Unix, `%LOCALAPPDATA%\Weave` on Windows.
+fn token_dir() -> std::io::Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+            return Ok(PathBuf::from(dir).join("weave"));
+        }
+        let home = std::env::var_os("HOME")
+            .ok_or_else(|| std::io::Error::other("neither XDG_RUNTIME_DIR nor HOME is set"))?;
+        Ok(PathBuf::from(home).join(".local").join("state").join("weave"))
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        Ok(base.join("Weave"))
+    }
+}
+
+/// The folder only this user can read (`0700`), created whole.
+#[cfg(unix)]
+fn create_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+}
+
+#[cfg(windows)]
+fn create_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
+/// 32 bytes from the platform's cryptographically secure source.
+#[cfg(unix)]
+fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
+    std::fs::File::open("/dev/urandom")?.read_exact(buf)
+}
+
+/// 32 bytes from the platform's cryptographically secure source.
+#[cfg(windows)]
+fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
+    const SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    // SAFETY: the buffer is ours, and `len` is its length.
+    let status = unsafe {
+        BCryptGenRandom(core::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32, SYSTEM_PREFERRED_RNG)
+    };
+    if status < 0 {
+        return Err(std::io::Error::other(format!("BCryptGenRandom failed: {status:#x}")));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[link(name = "bcrypt")]
+extern "system" {
+    /// The system's cryptographically secure generator (`bcrypt.h`).
+    fn BCryptGenRandom(algorithm: *mut core::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
 }

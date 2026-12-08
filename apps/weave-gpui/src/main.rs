@@ -12,7 +12,9 @@
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
-//! headless one (`python -m weave.control serve --tcp 127.0.0.1:7341`).
+//! headless one (`python -m weave.control serve --tcp 127.0.0.1:7341`),
+//! authenticated with `--connect-token TOKEN` (or `--connect-token-file
+//! PATH`, or `$WEAVE_CONTROL_TOKEN`) when that server asks for a token.
 //! `--session` loads a saved session first.
 //! `--plugins` (built with the `plugins` feature) loads the plugin sets
 //! under ROOT into the window's own session; `--grant-new` says yes to
@@ -161,9 +163,32 @@ fn evaluate_to(client: &mut dyn Client, out: &str, sections: serde_json::Value) 
     i32::from(failed)
 }
 
+/// The token the server `--connect` names asks for: `--connect-token`, the
+/// file `--connect-token-file` names, or `$WEAVE_CONTROL_TOKEN`.
+fn remote_token(flag: Option<String>, file: Option<std::path::PathBuf>) -> Option<String> {
+    if let Some(token) = flag {
+        return Some(token);
+    }
+    if let Some(path) = file {
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            eprintln!("weave-gpui: {}: {e}", path.display());
+            std::process::exit(1)
+        });
+        let token = text.trim().to_string();
+        if token.is_empty() {
+            eprintln!("weave-gpui: {}: an empty token file", path.display());
+            std::process::exit(1);
+        }
+        return Some(token);
+    }
+    let token = std::env::var("WEAVE_CONTROL_TOKEN").ok()?.trim().to_string();
+    (!token.is_empty()).then_some(token)
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut connect, mut session) = (None, None);
+    let (mut connect_token, mut connect_token_file) = (None, None);
     let mut evaluate: Option<String> = None;
     let mut theme: Option<String> = None;
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
@@ -171,6 +196,8 @@ fn main() {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
+            "--connect-token" => connect_token = args.next(),
+            "--connect-token-file" => connect_token_file = args.next().map(std::path::PathBuf::from),
             "--python" => python_exe = args.next().map(Into::into),
             "--session" => session = args.next(),
             "--evaluate" => evaluate = args.next(),
@@ -180,7 +207,7 @@ fn main() {
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
                 println!(
-                    "weave-gpui [--connect HOST:PORT] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]"
+                    "weave-gpui [--connect HOST:PORT [--connect-token TOKEN | --connect-token-file PATH]] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]"
                 );
                 println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
@@ -192,10 +219,13 @@ fn main() {
         }
     }
     let mut client: Box<dyn Client> = match connect {
-        Some(addr) => Box::new(LineClient::connect(&addr).unwrap_or_else(|e| {
-            eprintln!("weave-gpui: cannot connect to {addr}: {e}");
-            std::process::exit(1)
-        })),
+        Some(addr) => {
+            let token = remote_token(connect_token, connect_token_file);
+            Box::new(LineClient::connect_with_token(&addr, token.as_deref()).unwrap_or_else(|e| {
+                eprintln!("weave-gpui: cannot connect to {addr}: {e}");
+                std::process::exit(1)
+            }))
+        }
         None if roots.is_empty() => local_client(),
         None => local_with_plugins(roots.clone(), project, grant_new),
     };

@@ -244,10 +244,12 @@ pub const TABLE: &[Revision] = &[
         minor: 1,
         status: Status::Draft,
         binders: &[Binder::Control],
-        files: files!("weave-control/1.1-draft": "methods.json"),
+        files: files!("weave-control/1.1-draft": "methods.json", "errors.json"),
         frozen: None,
         summary: "1.0, plus: plugin sets loaded, listed and reloaded through the API (which never grants a \
-                  capability), ghosts reconciled, and a node's form (its control rows with their values).",
+                  capability), ghosts reconciled, and a node's form (its control rows with their values). \
+                  It documents the transport's own codes too: -32005 UNAUTHORIZED and -32006 \
+                  TRANSPORT_FORBIDDEN (errors.json), which no 1.0 code collides with.",
     },
     Revision {
         contract: "weave-ops",

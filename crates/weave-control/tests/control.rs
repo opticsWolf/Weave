@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value as J};
 use weave_control::native::NativeSession;
-use weave_control::server::{Protocol, Server};
+use weave_control::server::{Protocol, Server, TcpConfig};
 use weave_control::{mcp, method_specs, Control, RpcError};
 
 fn call(c: &mut Control, s: &mut NativeSession, method: &str, params: J) -> Result<J, RpcError> {
@@ -272,7 +272,7 @@ fn line(reader: &mut impl BufRead) -> J {
 #[test]
 fn tcp_clients_are_served_from_the_queue_and_subscribers_get_events() {
     let mut server = Server::new();
-    let addr = server.listen_tcp("127.0.0.1:0", Protocol::Control).unwrap();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
     let handle = std::thread::spawn(move || {
         let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1885,5 +1885,378 @@ fn a_retired_legacy_class_in_a_session_is_refused_with_its_reason() {
     assert!(
         ok(&mut c2, &mut s2, "node.describe", json!({"uid": b}))["kind"].is_string(),
         "the node it had is still live"
+    );
+}
+
+// ── W1.2: a hardened socket transport (auth, bounded framing, scoping) ───
+
+/// A server polling on a thread of its own until the handle is dropped:
+/// what the socket tests below talk to, and what stops when they do.
+struct Serving {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Serving {
+    fn new(
+        mut server: Server,
+        mut control: Control,
+        session: impl FnOnce() -> Box<dyn weave_control::Session> + Send + 'static,
+    ) -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::spawn(move || {
+            // The session is made on the thread that uses it: nothing here
+            // has to cross one.
+            let mut session = session();
+            while !flag.load(std::sync::atomic::Ordering::Acquire) {
+                server.poll(&mut control, session.as_mut());
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        Serving { stop, thread: Some(thread) }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A client of a socket server: five seconds to hear back, so a test that
+/// would hang fails instead.
+fn tcp_client(addr: std::net::SocketAddr) -> (BufReader<TcpStream>, TcpStream) {
+    let stream = TcpStream::connect(addr).unwrap();
+    stream.set_nodelay(true).unwrap();
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    let writer = stream.try_clone().unwrap();
+    (BufReader::new(stream), writer)
+}
+
+/// One line of JSON, or `None` when the server closed the connection.
+fn maybe_line(reader: &mut impl BufRead) -> Option<J> {
+    let mut text = String::new();
+    match reader.read_line(&mut text) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text:?}"))),
+    }
+}
+
+/// The server closed this connection, with no further byte.
+fn assert_closed(reader: &mut impl std::io::Read) {
+    let mut byte = [0u8; 1];
+    match reader.read(&mut byte) {
+        Ok(0) => {}
+        Ok(n) => panic!("the server sent {n} byte(s) instead of closing: {:?}", &byte[..n]),
+        Err(e) => panic!("the connection did not close: {e}"),
+    }
+}
+
+#[test]
+fn tcp_refuses_non_loopback_without_allow_remote() {
+    let server = Server::new();
+    for addr in ["0.0.0.0:0", "[::]:0"] {
+        let refused = server
+            .listen_tcp(TcpConfig { addr: addr.to_string(), ..TcpConfig::default() }, Protocol::Control);
+        let e = refused.expect_err("a non-loopback address must be refused");
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{addr}: {e}");
+    }
+    // A loopback address needs no permission, and `--allow-remote` does not
+    // take one away.
+    for allow_remote in [false, true] {
+        let server = Server::new();
+        let local = server
+            .listen_tcp(TcpConfig { allow_remote, ..TcpConfig::loopback("127.0.0.1:0") }, Protocol::Control)
+            .unwrap();
+        assert!(local.ip().is_loopback());
+    }
+}
+
+#[test]
+fn tcp_control_requires_session_hello_token() {
+    let server = Server::new();
+    let config =
+        TcpConfig { token: Some("c0ntr0l-s3cret".to_string()), ..TcpConfig::loopback("127.0.0.1:0") };
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+
+    // Over a socket the control API's hello is `weave.handshake`, and it
+    // comes first: anything else, or the wrong token, is -32005, and the
+    // connection goes.
+    for first in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"graph.describe"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"weave.handshake"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"weave.handshake","params":{"token":"wrong"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"events.subscribe","params":{"since":0}}"#,
+    ] {
+        let (mut reader, mut writer) = tcp_client(addr);
+        writeln!(writer, "{first}").unwrap();
+        writer.flush().unwrap();
+        let reply = maybe_line(&mut reader).expect("a -32005 reply");
+        assert_eq!(reply["error"]["code"], RpcError::UNAUTHORIZED, "{first}: {reply}");
+        assert_closed(&mut reader);
+    }
+
+    // The token in the hello authenticates, and the connection serves on.
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":5,"method":"weave.handshake","params":{{"client":"test","token":"c0ntr0l-s3cret"}}}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let hello = maybe_line(&mut reader).expect("a hello");
+    assert_eq!(hello["result"]["contract"], "weave-control");
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":6,"method":"node.add","params":{{"kind":"weave.core.constant"}}}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let added = maybe_line(&mut reader).expect("an authenticated call");
+    assert_eq!(added["id"], 6);
+    assert!(added["result"]["uid"].is_string(), "{added}");
+}
+
+#[test]
+fn tcp_mcp_requires_initialize_meta_token() {
+    let server = Server::new();
+    let config = TcpConfig { token: Some("mcp-s3cret".to_string()), ..TcpConfig::loopback("127.0.0.1:0") };
+    let addr = server.listen_tcp(config, Protocol::Mcp).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+
+    for first in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"_meta":{"weave/token":"wrong"}}}"#,
+    ] {
+        let (mut reader, mut writer) = tcp_client(addr);
+        writeln!(writer, "{first}").unwrap();
+        writer.flush().unwrap();
+        let reply = maybe_line(&mut reader).expect("a -32005 reply");
+        assert_eq!(reply["error"]["code"], RpcError::UNAUTHORIZED, "{first}: {reply}");
+        assert_closed(&mut reader);
+    }
+
+    // `_meta["weave/token"]` on `initialize` authenticates, and MCP's
+    // lifecycle completes as a generic client expects it to.
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":4,"method":"initialize","params":{{"protocolVersion":"2025-06-18","_meta":{{"weave/token":"mcp-s3cret"}}}}}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let init = maybe_line(&mut reader).expect("an initialize result");
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(init["result"]["serverInfo"]["name"], "weave");
+    writeln!(writer, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).unwrap();
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":5,"method":"tools/list"}}"#).unwrap();
+    writer.flush().unwrap();
+    let tools = maybe_line(&mut reader).expect("tools/list");
+    assert_eq!(tools["id"], 5);
+    assert!(tools["result"]["tools"].as_array().is_some_and(|t| !t.is_empty()), "{tools}");
+}
+
+#[test]
+fn tcp_rejects_http_post_smuggling_on_control_and_mcp() {
+    // An HTTP request whose body is a perfectly good JSON-RPC request: the
+    // socket must close on line 1, and the body must never run.
+    fn smuggle(addr: std::net::SocketAddr, body: &str) {
+        let (mut reader, mut writer) = tcp_client(addr);
+        let head = format!(
+            "POST /rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        writer.write_all(head.as_bytes()).unwrap();
+        writer.write_all(body.as_bytes()).unwrap();
+        writer.flush().unwrap();
+        assert_closed(&mut reader);
+    }
+
+    let body = json!({"jsonrpc": "2.0", "id": 99, "method": "node.add",
+                      "params": {"kind": "weave.core.constant"}})
+    .to_string();
+    let server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+    smuggle(addr, &body);
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":1,"method":"graph.describe"}}"#).unwrap();
+    writer.flush().unwrap();
+    let described = maybe_line(&mut reader).expect("a reply to an honest client");
+    assert_eq!(described["result"]["nodes"], json!([]), "the smuggled node.add ran");
+
+    let body = json!({"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                      "params": {"name": "node_add", "arguments": {"kind": "weave.core.constant"}}})
+    .to_string();
+    let server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Mcp).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+    smuggle(addr, &body);
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#
+    )
+    .unwrap();
+    writeln!(
+        writer,
+        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"graph_describe","arguments":{{}}}}}}"#
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    assert_eq!(maybe_line(&mut reader).expect("initialize")["id"], 1);
+    let described = maybe_line(&mut reader).expect("graph_describe");
+    assert_eq!(described["result"]["structuredContent"]["nodes"], json!([]), "the smuggled tools/call ran");
+}
+
+#[test]
+fn tcp_enforces_per_line_max_bytes_and_invalid_utf8() {
+    const MAX: usize = 256;
+    let server = Server::new();
+    let config = TcpConfig { max_line_bytes: MAX, ..TcpConfig::loopback("127.0.0.1:0") };
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+
+    // Many lines whose sum is over the cap all go through: the cap bounds a
+    // line, never the connection.
+    let (mut reader, mut writer) = tcp_client(addr);
+    let pad = "x".repeat(48);
+    let mut sent = 0;
+    for id in 1..=4 {
+        let text = format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"weave.handshake","params":{{"client":"{pad}"}}}}"#
+        );
+        assert!(text.len() <= MAX, "the test's own line is over the cap: {}", text.len());
+        sent += text.len() + 1;
+        writeln!(writer, "{text}").unwrap();
+    }
+    writer.flush().unwrap();
+    assert!(sent > MAX, "the lines together are over the cap ({sent} > {MAX})");
+    for id in 1..=4 {
+        assert_eq!(maybe_line(&mut reader).expect("a reply")["id"], id);
+    }
+    drop((reader, writer));
+
+    // One line over the cap closes the socket, without a reply.
+    let (mut reader, mut writer) = tcp_client(addr);
+    let long = format!(
+        r#"{{"jsonrpc":"2.0","id":9,"method":"weave.handshake","params":{{"client":"{}"}}}}"#,
+        "y".repeat(MAX)
+    );
+    writeln!(writer, "{long}").unwrap();
+    writer.flush().unwrap();
+    assert_closed(&mut reader);
+
+    // So does a line that is not UTF-8: the same bytes, framed twice, are
+    // exactly what a second protocol would smuggle through.
+    let (mut reader, mut writer) = tcp_client(addr);
+    writer
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"weave.handshake\",\"params\":{\"client\":\"\xff\xfe\"}}\n")
+        .unwrap();
+    writer.flush().unwrap();
+    assert_closed(&mut reader);
+}
+
+#[test]
+fn tcp_enforces_connection_cap() {
+    let server = Server::new();
+    let config = TcpConfig { max_connections: 2, ..TcpConfig::loopback("127.0.0.1:0") };
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+
+    let mut held = Vec::new();
+    for id in 1..=2 {
+        let (mut reader, mut writer) = tcp_client(addr);
+        writeln!(writer, r#"{{"jsonrpc":"2.0","id":{id},"method":"weave.handshake"}}"#).unwrap();
+        writer.flush().unwrap();
+        assert_eq!(maybe_line(&mut reader).expect("a reply")["id"], id);
+        held.push((reader, writer));
+    }
+    // The third is dropped as it arrives: no reply, and the socket closes.
+    let (mut reader, _writer) = tcp_client(addr);
+    assert_closed(&mut reader);
+
+    // The cap counts what is open: once the first two disconnect, a new
+    // client is served, and the count has not leaked.
+    held.clear();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let (mut reader, mut writer) = tcp_client(addr);
+        let _ = writeln!(writer, r#"{{"jsonrpc":"2.0","id":7,"method":"weave.handshake"}}"#);
+        let _ = writer.flush();
+        if let Some(reply) = maybe_line(&mut reader) {
+            assert_eq!(reply["id"], 7, "a new client is served once the others went");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the connection count leaked");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn tcp_blocks_plugins_load_and_namespaces_by_default() {
+    fn session() -> NativeSession {
+        let mut s = NativeSession::with_catalog();
+        s.register_namespace("silk", |method, _| Ok(json!({"via": "silk", "method": method}))).unwrap();
+        s
+    }
+    let calls = [
+        (1, "plugins.load"),
+        (2, "plugins.reload"),
+        (3, "plugins.unload"),
+        (4, "silk.run_action"),
+        (5, "silk.decisions.list"),
+    ];
+
+    // As a launch starts: no plugin set runs, no custom namespace answers.
+    let server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new().with_drafts(true), || Box::new(session()));
+    let (mut reader, mut writer) = tcp_client(addr);
+    for (id, method) in calls {
+        writeln!(writer, r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"set":"x"}}}}"#)
+            .unwrap();
+        writer.flush().unwrap();
+        let reply = maybe_line(&mut reader).expect("a refusal");
+        assert_eq!(reply["error"]["code"], RpcError::TRANSPORT_FORBIDDEN, "{method} over TCP: {reply}");
+    }
+    drop((reader, writer));
+
+    // Opted in, the same calls reach the method table and the session.
+    let server = Server::new();
+    let config = TcpConfig {
+        allow_plugins: true,
+        allow_namespaces: vec!["silk".to_string()],
+        ..TcpConfig::loopback("127.0.0.1:0")
+    };
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new().with_drafts(true), || Box::new(session()));
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":6,"method":"silk.run_action","params":{{}}}}"#).unwrap();
+    writer.flush().unwrap();
+    let allowed = maybe_line(&mut reader).expect("the namespace answers");
+    assert_eq!(allowed["result"], json!({"via": "silk", "method": "run_action"}));
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":7,"method":"plugins.load","params":{{}}}}"#).unwrap();
+    writer.flush().unwrap();
+    let loaded = maybe_line(&mut reader).expect("plugins.load reaches the session");
+    assert_ne!(
+        loaded["error"]["code"],
+        json!(RpcError::TRANSPORT_FORBIDDEN),
+        "opted in, the transport allows it: {loaded}"
+    );
+
+    // A session of this process (stdio, a pipe) always may.
+    let (mut control, mut local) = (Control::new().with_drafts(true), session());
+    let loaded = control.call(&mut local, "plugins.load", &json!({}));
+    assert_ne!(loaded.as_ref().err().map(|e| e.code), Some(RpcError::TRANSPORT_FORBIDDEN));
+    assert_eq!(
+        control.call(&mut local, "silk.run_action", &json!({})).unwrap(),
+        json!({"via": "silk", "method": "run_action"})
     );
 }

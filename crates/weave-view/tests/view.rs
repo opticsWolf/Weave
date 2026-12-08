@@ -650,9 +650,10 @@ fn python_values_are_written_as_python_writes_them() {
 
 #[test]
 fn a_line_client_reaches_a_server_over_tcp_and_is_pushed_events() {
-    use weave_control::{native::NativeSession, server::Protocol, server::Server, Control};
+    use weave_control::server::{Protocol, Server, TcpConfig};
+    use weave_control::{native::NativeSession, Control};
     let mut server = Server::new();
-    let addr = server.listen_tcp("127.0.0.1:0", Protocol::Control).unwrap();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
     let serving = std::thread::spawn(move || {
         let (mut control, mut session) = (Control::new(), NativeSession::with_catalog());
         server.serve(&mut control, &mut session, Some(std::time::Duration::from_secs(10)));
@@ -668,6 +669,30 @@ fn a_line_client_reaches_a_server_over_tcp_and_is_pushed_events() {
     v.sync().unwrap();
     assert_eq!(v.graph.order.len(), 2);
     drop(v);
+    serving.join().unwrap();
+}
+
+#[test]
+fn a_line_client_presents_the_token_a_server_asks_for() {
+    use weave_control::server::{Protocol, Server, TcpConfig};
+    use weave_control::{native::NativeSession, Control};
+    let mut server = Server::new();
+    let config = TcpConfig { token: Some("v13w-s3cret".to_string()), ..TcpConfig::loopback("127.0.0.1:0") };
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let serving = std::thread::spawn(move || {
+        let (mut control, mut session) = (Control::new(), NativeSession::with_catalog());
+        server.serve(&mut control, &mut session, Some(std::time::Duration::from_secs(10)));
+    });
+
+    // A client without the token is refused, with the code the transport
+    // uses for it, and the server closes the connection.
+    let mut plain = LineClient::connect(&addr.to_string()).unwrap();
+    assert_eq!(plain.call("graph.describe", json!({})).unwrap_err().code, -32005);
+
+    // With it, the hello is done at connect, and the client serves on.
+    let mut client = LineClient::connect_with_token(&addr.to_string(), Some("v13w-s3cret")).unwrap();
+    assert_eq!(client.call("graph.describe", json!({})).unwrap()["nodes"], json!([]));
+    drop(client);
     serving.join().unwrap();
 }
 

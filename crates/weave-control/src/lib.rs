@@ -105,6 +105,15 @@ impl RpcError {
     /// The host cannot do this (a canvas that does not save through the
     /// API, a session with no catalog).
     pub const UNSUPPORTED: i64 = -32004;
+    /// A socket connection has not authenticated yet, presented the wrong
+    /// token (compared in constant time), or asked for anything before its
+    /// handshake. The server closes the connection after it.
+    pub const UNAUTHORIZED: i64 = -32005;
+    /// The connection's transport forbids what it asked for: a plugin set
+    /// or a custom namespace over TCP, which the listener did not allow.
+    /// Together with [`RpcError::UNAUTHORIZED`] it stays clear of
+    /// `-32000..-32004`, and `weave-control 1.1-draft` documents both.
+    pub const TRANSPORT_FORBIDDEN: i64 = -32006;
 
     pub fn new(code: i64, message: impl Into<String>) -> Self {
         RpcError { code, message: message.into(), data: None }
@@ -1130,7 +1139,7 @@ impl Control {
     /// (a notification, or a batch of them).
     pub fn handle_text(&mut self, s: &mut dyn Session, text: &str) -> Option<String> {
         let reply = match serde_json::from_str::<J>(text) {
-            Ok(msg) => self.handle(s, msg),
+            Ok(msg) => self.handle_value(s, &msg),
             Err(e) => {
                 Some(error_response(J::Null, RpcError::new(RpcError::PARSE, format!("parse error: {e}"))))
             }
@@ -1140,6 +1149,13 @@ impl Control {
 
     /// Handle one message (a request, a notification or a batch).
     pub fn handle(&mut self, s: &mut dyn Session, msg: J) -> Option<J> {
+        self.handle_value(s, &msg)
+    }
+
+    /// Handle one message already parsed: what a transport calls, so a line
+    /// read from a socket or a pipe is parsed as JSON once, whatever it
+    /// goes on to.
+    pub fn handle_value(&mut self, s: &mut dyn Session, msg: &J) -> Option<J> {
         match msg {
             J::Array(items) => {
                 if items.is_empty() {
@@ -1148,14 +1164,14 @@ impl Control {
                         RpcError::new(RpcError::INVALID_REQUEST, "empty batch"),
                     ));
                 }
-                let replies: Vec<J> = items.into_iter().filter_map(|m| self.handle_one(s, m)).collect();
+                let replies: Vec<J> = items.iter().filter_map(|m| self.handle_one(s, m)).collect();
                 (!replies.is_empty()).then_some(J::Array(replies))
             }
             other => self.handle_one(s, other),
         }
     }
 
-    fn handle_one(&mut self, s: &mut dyn Session, msg: J) -> Option<J> {
+    fn handle_one(&mut self, s: &mut dyn Session, msg: &J) -> Option<J> {
         let Some(obj) = msg.as_object() else {
             return Some(error_response(
                 J::Null,
