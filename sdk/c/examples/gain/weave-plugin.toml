@@ -1,0 +1,30 @@
+# Gain: one node kind, as a native library (weave-node 1.3's C ABI).
+#
+# CMakeLists.txt builds `bin/weave-gain` on Linux, macOS and Windows:
+#
+#   cmake -S . -B build && cmake --build build
+#
+# Then, from this folder:
+#
+#   weave-dev check .        the manifest and the source (WL541: no stdout)
+#   weave-dev conform .      the declaration's example, in the harness
+#   weave-dev serve .        a headless Weave with the set loaded
+
+format = "weave-plugin 1.1"
+
+[plugin]
+publisher = "local"
+id = "gain_c"
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+name = "Gain (C)"
+license = "AGPL-3.0-only"
+
+# A native library is loaded into Weave's own process: it exports the
+# weave_node_* functions of `weave-node 1.3` and no process is started.
+[[component]]
+id = "gain_c.nodes"
+provider = "native"
+path = "bin/weave-gain"
+contract = "weave-node 1.3"
+nodes = ["Gain"]
