@@ -43,7 +43,13 @@ pub(crate) fn decode(bytes: &[u8], encoding: &str) -> Result<String, ReadError> 
                 [0xFF, 0xFE, rest @ ..] => (false, rest),
                 _ => (false, bytes),
             };
-            let units = body.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) });
+            let units = body.chunks_exact(2).map(|c| {
+                if big {
+                    u16::from_be_bytes([c[0], c[1]])
+                } else {
+                    u16::from_le_bytes([c[0], c[1]])
+                }
+            });
             char::decode_utf16(units).collect::<Result<String, _>>().map_err(|_| ReadError::Decode)?
         }
         "cp1252" | "windows-1252" => {
@@ -61,9 +67,9 @@ pub(crate) fn decode(bytes: &[u8], encoding: &str) -> Result<String, ReadError> 
 /// A cp1252 byte as a character; `None` for the five it leaves undefined.
 fn cp1252(b: u8) -> Option<char> {
     const HIGH: [u16; 32] = [
-        0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
-        0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E,
-        0x0178,
+        0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,
+        0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A,
+        0x0153, 0, 0x017E, 0x0178,
     ];
     match b {
         0x80..=0x9F => match HIGH[(b - 0x80) as usize] {
@@ -153,7 +159,9 @@ fn load(path_value_in: &Value, encoding: &Value, ctx: &Context) -> Option<(Strin
         Err(ReadError::Decode) => {
             Some((format!("Decode Error ({encoding}). Try another."), Value::str(""), path_value(&path)))
         }
-        Err(ReadError::Other(e)) => Some((format!("Read Error: {}", head(&e, 20)), Value::str(""), path_value(&path))),
+        Err(ReadError::Other(e)) => {
+            Some((format!("Read Error: {}", head(&e, 20)), Value::str(""), path_value(&path)))
+        }
     }
 }
 
@@ -342,7 +350,8 @@ impl Kernel for AdvancedTextSaver {
             let raw = get(inputs, "delay_sec");
             let delay = if py::truthy(raw) { py::float(raw).map_err(KernelError::new)? } else { 2.0 };
             ctx.display("status", format!("Saving in {delay:.1}s..."));
-            let deadline = Instant::now() + Duration::try_from_secs_f64(delay.max(0.0)).unwrap_or(Duration::MAX / 2);
+            let deadline =
+                Instant::now() + Duration::try_from_secs_f64(delay.max(0.0)).unwrap_or(Duration::MAX / 2);
             while Instant::now() < deadline {
                 if ctx.is_cancelled() {
                     return unchanged();

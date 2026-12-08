@@ -60,7 +60,8 @@ pub fn read_frame(r: &mut dyn Read) -> io::Result<Option<(Json, Vec<u8>)>> {
     }
     let mut head = vec![0u8; u32::from_le_bytes(len) as usize];
     r.read_exact(&mut head)?;
-    let header: Json = serde_json::from_slice(&head).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let header: Json =
+        serde_json::from_slice(&head).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let mut plen = [0u8; 8];
     r.read_exact(&mut plen)?;
     let mut payload = vec![0u8; u64::from_le_bytes(plen) as usize];
@@ -135,7 +136,10 @@ impl Outgoing {
 
 fn write_shm(bytes: &[u8]) -> io::Result<PathBuf> {
     let n = SHM_COUNT.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
     let path = shm_dir().join(format!("{}{n}-{nanos}", shm_prefix(std::process::id())));
     let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
     file.set_len(bytes.len() as u64)?;
@@ -172,10 +176,14 @@ pub fn read_value(j: &Json, payload: &[u8]) -> Result<Value, String> {
             other => other.as_f64().ok_or("float")?,
         }),
         "text" => Value::Text(v.as_str().ok_or("text")?.to_string()),
-        "json" => Value::Json(serde_json::from_str(v.as_str().ok_or("json")?).map_err(|e| format!("json: {e}"))?),
+        "json" => {
+            Value::Json(serde_json::from_str(v.as_str().ok_or("json")?).map_err(|e| format!("json: {e}"))?)
+        }
         "array" => {
-            let dtype = v["dtype"].as_str().and_then(DType::from_name).ok_or_else(|| format!("array dtype: {v}"))?;
-            let shape: Vec<usize> = serde_json::from_value(v["shape"].clone()).map_err(|e| format!("array shape: {e}"))?;
+            let dtype =
+                v["dtype"].as_str().and_then(DType::from_name).ok_or_else(|| format!("array dtype: {v}"))?;
+            let shape: Vec<usize> =
+                serde_json::from_value(v["shape"].clone()).map_err(|e| format!("array shape: {e}"))?;
             let len = v["len"].as_u64().ok_or("array len")? as usize;
             let buffer = match v.get("shm").and_then(Json::as_str) {
                 Some(path) => read_shm(path, len)?,

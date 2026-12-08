@@ -20,7 +20,11 @@ use serde_json::{json, Value as J};
 fn posix(path: &str) -> String {
     let p = path.trim().replace('\\', "/");
     let trimmed = p.trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.ends_with(':') { format!("{trimmed}/") } else { trimmed.to_string() }
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        format!("{trimmed}/")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// *path* resolved on disk, without Windows' `\\?\` prefix.
@@ -38,7 +42,9 @@ pub fn scope_roots(scope: &J) -> Vec<String> {
     scope
         .get("roots")
         .and_then(J::as_array)
-        .map(|r| r.iter().filter_map(J::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).collect())
+        .map(|r| {
+            r.iter().filter_map(J::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string).collect()
+        })
         .unwrap_or_default()
 }
 
@@ -109,13 +115,21 @@ mod tests {
         let roots = vec![r.clone()];
 
         let out = list(&roots, &r).unwrap();
-        let names: Vec<&str> = out["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["a_dir", "Sub", "A.txt", "b.txt"], "folders first, by name ignoring case, no hidden");
+        let names: Vec<&str> =
+            out["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["a_dir", "Sub", "A.txt", "b.txt"],
+            "folders first, by name ignoring case, no hidden"
+        );
         assert_eq!(out["entries"][0]["path"], json!(format!("{r}/a_dir")));
         assert_eq!(out["entries"][0]["dir"], json!(true));
         assert!(list(&roots, &format!("{r}/Sub")).unwrap()["entries"].as_array().unwrap().is_empty());
 
-        assert!(list(&roots, &posix(&tmp.join("outside").to_string_lossy())).is_err(), "a sibling is outside");
+        assert!(
+            list(&roots, &posix(&tmp.join("outside").to_string_lossy())).is_err(),
+            "a sibling is outside"
+        );
         assert!(list(&roots, &format!("{r}/../outside")).is_err(), "so is a way round to it");
         assert!(list(&roots, &format!("{r}/b.txt")).is_err(), "a file is not a folder");
         assert!(list(&roots, &format!("{r}/missing")).is_err());

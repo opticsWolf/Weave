@@ -62,8 +62,15 @@ pub struct MapSize {
     pub icon_spacing: f64,
 }
 
-pub const MAP_SIZE: MapSize =
-    MapSize { width: 200.0, height: 150.0, margin: 20.0, minimized: 40.0, icon: 22.0, icon_padding: 6.0, icon_spacing: 4.0 };
+pub const MAP_SIZE: MapSize = MapSize {
+    width: 200.0,
+    height: 150.0,
+    margin: 20.0,
+    minimized: 40.0,
+    icon: 22.0,
+    icon_padding: 6.0,
+    icon_spacing: 4.0,
+};
 
 /// The pointer must rest this long inside a minimized map before it grows.
 pub const ENTER_DELAY: Duration = Duration::from_millis(25);
@@ -144,7 +151,8 @@ pub fn nearest_corner(top_left: Point, screen: Rect, size: &MapSize) -> Corner {
 /// (*visible*), so the lens is always on the map.
 pub fn extent(content: Option<Rect>, visible: Rect) -> Rect {
     let Some(c) = content else { return visible };
-    let (w, h) = ((c.w + 2.0 * EXTENT_MARGIN).max(EXTENT_MIN.0), (c.h + 2.0 * EXTENT_MARGIN).max(EXTENT_MIN.1));
+    let (w, h) =
+        ((c.w + 2.0 * EXTENT_MARGIN).max(EXTENT_MIN.0), (c.h + 2.0 * EXTENT_MARGIN).max(EXTENT_MIN.1));
     let (mx, my) = (c.x + c.w / 2.0, c.y + c.h / 2.0);
     Rect::new(mx - w / 2.0, my - h / 2.0, w, h).union(&visible)
 }
@@ -159,7 +167,8 @@ pub struct MapTransform {
 
 impl MapTransform {
     pub fn fit(extent: Rect, frame: Rect) -> MapTransform {
-        let scale = if extent.w > 0.0 && extent.h > 0.0 { (frame.w / extent.w).min(frame.h / extent.h) } else { 1.0 };
+        let scale =
+            if extent.w > 0.0 && extent.h > 0.0 { (frame.w / extent.w).min(frame.h / extent.h) } else { 1.0 };
         let (mx, my) = (extent.x + extent.w / 2.0, extent.y + extent.h / 2.0);
         MapTransform {
             scale,
@@ -209,7 +218,10 @@ pub enum MapGesture {
     /// Centring the canvas on the point under the pointer.
     Pan,
     /// Moving the map: the pointer's offset from its frame's top left.
-    Move { grab: Point, at: Point },
+    Move {
+        grab: Point,
+        at: Point,
+    },
 }
 
 /// A minimap's state: its corner, auto-hide, whether it is minimized, and
@@ -299,7 +311,9 @@ impl Minimap {
         self.inside = inside;
         self.pending = match (inside, self.minimized) {
             (true, true) => Some((false, now + ENTER_DELAY)),
-            (false, false) if self.auto_hide && self.gesture == MapGesture::Idle => Some((true, now + LEAVE_DELAY)),
+            (false, false) if self.auto_hide && self.gesture == MapGesture::Idle => {
+                Some((true, now + LEAVE_DELAY))
+            }
             _ => None,
         };
     }
@@ -338,7 +352,8 @@ impl Minimap {
     /// away, it shrinks after the leave delay.
     pub fn toggle_pin(&mut self, now: Instant) {
         self.auto_hide = !self.auto_hide;
-        self.pending = (self.auto_hide && !self.inside && !self.minimized).then_some((true, now + LEAVE_DELAY));
+        self.pending =
+            (self.auto_hide && !self.inside && !self.minimized).then_some((true, now + LEAVE_DELAY));
     }
 
     /// What a press at *p* (screen) on a full-size map at *frame* does:

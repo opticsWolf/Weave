@@ -298,7 +298,10 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
         if ident == plugin.crate_name {
             out.push_str(&format!("{ident} = {{ path = \"{path}\" }}\n"));
         } else {
-            out.push_str(&format!("{ident} = {{ package = \"{}\", path = \"{path}\" }}\n", plugin.crate_name));
+            out.push_str(&format!(
+                "{ident} = {{ package = \"{}\", path = \"{path}\" }}\n",
+                plugin.crate_name
+            ));
         }
     }
 

@@ -53,7 +53,8 @@ pub const LAYOUT_7: &str = "weave.canvas.layout-7";
 pub const LAYOUT_8: &str = "weave.canvas.layout-8";
 pub const LAYOUT_9: &str = "weave.canvas.layout-9";
 /// The nine, in order.
-pub const LAYOUTS: [&str; 9] = [LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9];
+pub const LAYOUTS: [&str; 9] =
+    [LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9];
 
 /// Every canvas command, in menu order.
 pub const ACTIONS: &[ActionSpec] = &[

@@ -88,7 +88,8 @@ pub fn sheet_names(path: &Path) -> Result<Vec<String>, String> {
 
 /// One sheet of a workbook as a frame; the first when *sheet* is empty.
 pub fn read_excel(path: &Path, sheet: &str, has_header: bool) -> Result<Frame, String> {
-    let suffix = path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+    let suffix =
+        path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
     if !READ_SUFFIXES.contains(&suffix.as_str()) {
         return Err(format!("{}: expected {}.", file_name(path), READ_SUFFIXES.join(", ")));
     }
@@ -131,7 +132,11 @@ fn datetime_ms(d: &Data) -> Option<i64> {
         Data::DateTime(t) => {
             let (y, mo, day, h, mi, s, ms) = t.to_ymd_hms_milli();
             let days = days_from_civil(i64::from(y), u32::from(mo), u32::from(day));
-            Some(days * 86_400_000 + ((i64::from(h) * 60 + i64::from(mi)) * 60 + i64::from(s)) * 1000 + i64::from(ms))
+            Some(
+                days * 86_400_000
+                    + ((i64::from(h) * 60 + i64::from(mi)) * 60 + i64::from(s)) * 1000
+                    + i64::from(ms),
+            )
         }
         _ => None,
     }
@@ -209,9 +214,9 @@ fn header(range: &Range<Data>, width: usize, has_header: bool) -> Vec<String> {
 
 fn unnamed(name: &str) -> bool {
     name.is_empty()
-        || ["__UNNAMED__", "_duplicated_"]
-            .iter()
-            .any(|p| name.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        || ["__UNNAMED__", "_duplicated_"].iter().any(|p| {
+            name.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 /// Whether a column holds no data (all missing, or all zero when numeric).
@@ -253,9 +258,7 @@ pub fn frame_of(range: &Range<Data>, has_header: bool) -> Result<Frame, String> 
 /// datetime column of midnights is Date.
 fn refined(c: &Column) -> Column {
     match c {
-        Column::Float(v)
-            if v.iter().flatten().all(|x| x.fract() == 0.0 && x.abs() < 9.2e18) =>
-        {
+        Column::Float(v) if v.iter().flatten().all(|x| x.fract() == 0.0 && x.abs() < 9.2e18) => {
             Column::Int(v.iter().map(|x| x.map(|x| x as i64)).collect())
         }
         Column::Datetime(v) if v.iter().flatten().all(|ms| ms.rem_euclid(86_400_000) == 0) => {
@@ -275,7 +278,9 @@ impl ExcelReader {
         if source.is_empty() {
             ctx.display("status", Value::str("Pick a workbook."));
             return Ok(KernelOutput::Map(
-                [("table".to_string(), Value::None), ("sheets".to_string(), Value::None)].into_iter().collect(),
+                [("table".to_string(), Value::None), ("sheets".to_string(), Value::None)]
+                    .into_iter()
+                    .collect(),
             ));
         }
         let path = expand_user(&source);
@@ -286,7 +291,11 @@ impl ExcelReader {
         let sheet = text(inputs, "sheet");
         if !sheet.is_empty() && !sheets.contains(&sheet) {
             let has = if sheets.is_empty() { "none".to_string() } else { sheets.join(", ") };
-            return Err(format!("{} has no sheet {}; it has {has}.", file_name(&path), py::repr(&Value::str(&*sheet))));
+            return Err(format!(
+                "{} has no sheet {}; it has {has}.",
+                file_name(&path),
+                py::repr(&Value::str(&*sheet))
+            ));
         }
         let has_header = match inputs.get("has_header") {
             None | Some(Value::None) => true,
@@ -305,8 +314,7 @@ impl ExcelReader {
             )),
         );
         let sheets = Value::list(sheets.into_iter().map(Value::str).collect());
-        out([("table", df.into_value()), ("sheets", sheets)])
-            .map_err(|e| e.message)
+        out([("table", df.into_value()), ("sheets", sheets)]).map_err(|e| e.message)
     }
 }
 
@@ -351,7 +359,13 @@ fn serial(ms: i64) -> f64 {
 
 /// *df* written to an xlsx at *path* as sheet *sheet*, through a partial
 /// file next to it. Returns the library that wrote it.
-pub fn write_excel(df: &Frame, sheet: &str, path: &Path, writer: &str, autofit: bool) -> Result<&'static str, String> {
+pub fn write_excel(
+    df: &Frame,
+    sheet: &str,
+    path: &Path,
+    writer: &str,
+    autofit: bool,
+) -> Result<&'static str, String> {
     use rust_xlsxwriter::{Format, Workbook};
 
     let suffix = path.extension().map(|e| e.to_string_lossy().to_lowercase());
@@ -413,7 +427,8 @@ pub fn write_excel(df: &Frame, sheet: &str, path: &Path, writer: &str, autofit: 
                     }
                     Column::Date(v) => {
                         if let Some(d) = v[r] {
-                            ws.write_number_with_format(row, c, serial(i64::from(d) * 86_400_000), &day).map_err(e)?;
+                            ws.write_number_with_format(row, c, serial(i64::from(d) * 86_400_000), &day)
+                                .map_err(e)?;
                         }
                     }
                 }

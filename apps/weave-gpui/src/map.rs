@@ -13,14 +13,17 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::{div, prelude::*, px, svg, AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window};
-use serde_json::{json, Value as J};
+use gpui_kit::{
+    AnyElement, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px,
+    svg,
+};
+use serde_json::{Value as J, json};
+use weave_view::Point;
 use weave_view::geometry::Rect;
 use weave_view::minimap::{self, Corner, MapButton, MapPress, Minimap};
-use weave_view::Point;
 
 use crate::theme::with_alpha;
-use crate::{hsla, mods, sel, WeaveWindow};
+use crate::{WeaveWindow, hsla, mods, sel};
 
 /// Qt's minimap icons (`weave/resources/minimap_icons`, Tabler, MIT).
 const ICON_PIN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/pin.svg");
@@ -47,8 +50,12 @@ impl WeaveWindow {
     /// Keep the window's settings (the minimap's corner and pin) in the
     /// JSON file at *path*, starting from what it holds.
     pub fn use_settings(&mut self, path: PathBuf) {
-        let saved: J = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(J::Null);
-        let corner = saved["minimap_corner"].as_str().and_then(Corner::from_name).unwrap_or(self.minimap.corner);
+        let saved: J = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(J::Null);
+        let corner =
+            saved["minimap_corner"].as_str().and_then(Corner::from_name).unwrap_or(self.minimap.corner);
         let auto_hide = saved["minimap_auto_hide"].as_bool().unwrap_or(self.minimap.auto_hide);
         self.minimap = Minimap::new(corner, auto_hide);
         if let Some(g) = saved["grid_type"].as_str().and_then(weave_view::grid::GridType::from_name) {
@@ -62,11 +69,17 @@ impl WeaveWindow {
         }
         // Theme files: those loaded before, and any in `themes/` beside
         // the settings file.
-        let mut files: Vec<PathBuf> =
-            saved["theme_files"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+        let mut files: Vec<PathBuf> = saved["theme_files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str().map(PathBuf::from))
+            .collect();
         if let Ok(dir) = std::fs::read_dir(path.with_file_name("themes")) {
-            let mut found: Vec<PathBuf> =
-                dir.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+            let mut found: Vec<PathBuf> = dir
+                .filter_map(|e| Some(e.ok()?.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                .collect();
             found.sort();
             for p in found {
                 if !files.contains(&p) {
@@ -97,7 +110,10 @@ impl WeaveWindow {
 
     pub(crate) fn save_settings(&self) {
         let Some(path) = &self.settings else { return };
-        let mut saved: J = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+        let mut saved: J = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(json!({}));
         if !saved.is_object() {
             saved = json!({});
         }
@@ -109,7 +125,8 @@ impl WeaveWindow {
         saved["theme"] = json!(self.theme.name);
         saved["font_scale"] = json!(self.font_scale);
         saved["panel_node_accent"] = json!(self.panel_accent);
-        saved["theme_files"] = json!(self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>());
+        saved["theme_files"] =
+            json!(self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>());
         saved["recent_files"] = self.file.recent_json();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -251,13 +268,18 @@ impl WeaveWindow {
             );
         if self.minimap.minimized() && fold >= 1.0 {
             let side = (frame.w.min(frame.h) * 0.65).max(8.0) as f32;
-            map = map.flex().items_center().justify_center().debug_selector(sel("minimap:icon".into())).child(
-                svg().data(ICON_MAP).size(px(side)).text_color(hsla(c.text)),
-            );
+            map = map
+                .flex()
+                .items_center()
+                .justify_center()
+                .debug_selector(sel("minimap:icon".into()))
+                .child(svg().data(ICON_MAP).size(px(side)).text_color(hsla(c.text)));
             out.push(map.into_any_element());
             return out;
         }
-        let at = |r: Rect| (px((r.x - frame.x) as f32), px((r.y - frame.y) as f32), px(r.w as f32), px(r.h as f32));
+        let at = |r: Rect| {
+            (px((r.x - frame.x) as f32), px((r.y - frame.y) as f32), px(r.w as f32), px(r.h as f32))
+        };
         let t = self.canvas.map_transform(screen, frame);
         let mut blocks = Vec::new();
         for b in &self.canvas.layout.boxes {

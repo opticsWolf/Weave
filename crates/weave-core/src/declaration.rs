@@ -126,8 +126,7 @@ pub fn is_extension_control_kind(kind: &str) -> bool {
     let valid = |s: &str| {
         !s.is_empty()
             && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-            && s.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
     };
     valid(vendor) && valid(name)
 }
@@ -518,7 +517,8 @@ impl Declaration {
             };
             match c.kind.as_str() {
                 "action" => {
-                    let label = c.text.clone().or_else(|| c.label.clone()).unwrap_or_else(|| name.to_string());
+                    let label =
+                        c.text.clone().or_else(|| c.label.clone()).unwrap_or_else(|| name.to_string());
                     spec = spec.action(name, &label, c.enabled != Some(false));
                 }
                 "display" | "progress" => spec = spec.param(name, Role::Display, default),
@@ -527,7 +527,8 @@ impl Declaration {
                     let role = c.role.as_deref().and_then(Role::parse).unwrap_or(Role::Internal);
                     spec = spec.param(name, role, default);
                     if let Some(last) = spec.params.last_mut() {
-                        last.persist = !matches!(role, Role::Display | Role::Action) && c.persisted != Some(false);
+                        last.persist =
+                            !matches!(role, Role::Display | Role::Action) && c.persisted != Some(false);
                         last.enabled = c.enabled != Some(false);
                         last.history = c.history.and_then(|h| usize::try_from(h).ok()).unwrap_or(0);
                     }
@@ -677,7 +678,8 @@ mod tests {
         assert!(decl.validate().is_ok());
         assert!(decl.controls[0].is_value());
         let shape = decl.state_shape();
-        let names: Vec<&str> = shape["state"].as_array().unwrap().iter().map(|s| s[0].as_str().unwrap()).collect();
+        let names: Vec<&str> =
+            shape["state"].as_array().unwrap().iter().map(|s| s[0].as_str().unwrap()).collect();
         assert_eq!(names, ["x", "src", "mode"]);
 
         let spec = decl.to_spec();
@@ -685,7 +687,11 @@ mod tests {
         assert_eq!(spec.params[1].history, 4);
         assert_eq!(spec.params[2].default, Value::str("first"));
 
-        decl.controls.push(ControlDecl { kind: "bogus".into(), name: Some("bad".into()), ..Default::default() });
+        decl.controls.push(ControlDecl {
+            kind: "bogus".into(),
+            name: Some("bad".into()),
+            ..Default::default()
+        });
         assert!(decl.validate().is_err());
     }
 

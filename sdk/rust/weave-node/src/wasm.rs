@@ -104,7 +104,8 @@ fn from_wit(v: WitValue) -> Result<Value, String> {
         WitValue::Text(s) => Value::Text(s),
         WitValue::Json(s) => Value::Json(serde_json::from_str(&s).map_err(|e| format!("json: {e}"))?),
         WitValue::Array(blob) => {
-            let dtype = DType::from_name(&blob.dtype()).ok_or("an array of a dtype this SDK does not know")?;
+            let dtype =
+                DType::from_name(&blob.dtype()).ok_or("an array of a dtype this SDK does not know")?;
             let shape: Vec<usize> = blob.shape().into_iter().map(|n| n as usize).collect();
             let len = (Array::count(&shape) * dtype.size()) as u64;
             let bytes = blob.read_values(0, len);
@@ -150,10 +151,7 @@ fn to_wit_outcome(ui: NodeUi) -> HookOutcome {
             UiEffect::Pulse(port, val) => WitUiEffect::Pulse((port.clone(), to_wit(val))),
         })
         .collect();
-    HookOutcome {
-        effects,
-        state: ui.changed_state().map(str::to_string),
-    }
+    HookOutcome { effects, state: ui.changed_state().map(str::to_string) }
 }
 
 /// `compute`.

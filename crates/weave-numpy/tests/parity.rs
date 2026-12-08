@@ -69,9 +69,7 @@ fn decode(v: &Json) -> Value {
         },
         Json::Array(items) => Value::list(items.iter().map(decode).collect()),
         Json::Object(o) if o.contains_key("__array__") => Value::from(array(&o["__array__"])),
-        Json::Object(o) => {
-            Value::Map(Arc::new(o.iter().map(|(k, v)| (k.clone(), decode(v))).collect()))
-        }
+        Json::Object(o) => Value::Map(Arc::new(o.iter().map(|(k, v)| (k.clone(), decode(v))).collect())),
         other => Value::from_json(other),
     }
 }
@@ -88,12 +86,14 @@ fn float(v: &Json) -> f64 {
 
 fn array(spec: &Json) -> Array {
     use weave_array::array::{Complex32, Complex64};
-    let shape: Vec<usize> = spec["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect();
+    let shape: Vec<usize> =
+        spec["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect();
     let data = spec["data"].as_array().unwrap();
     let f = || data.iter().map(float);
     let i = || data.iter().map(|x| x.as_i64().unwrap_or_else(|| x.as_u64().unwrap() as i64));
     let c = || data.iter().map(|z| (float(&z[0]), float(&z[1])));
-    let dtype = DType::from_name(spec["dtype"].as_str().unwrap()).unwrap_or_else(|| panic!("dtype {}", spec["dtype"]));
+    let dtype = DType::from_name(spec["dtype"].as_str().unwrap())
+        .unwrap_or_else(|| panic!("dtype {}", spec["dtype"]));
     match dtype {
         DType::Bool => Array::from_vec(data.iter().map(|x| x.as_bool().unwrap()).collect::<Vec<_>>(), shape),
         DType::I8 => Array::from_vec(i().map(|x| x as i8).collect::<Vec<_>>(), shape),
@@ -106,9 +106,10 @@ fn array(spec: &Json) -> Array {
         DType::U64 => Array::from_vec(i().map(|x| x as u64).collect::<Vec<_>>(), shape),
         DType::F32 => Array::from_vec(f().map(|x| x as f32).collect::<Vec<_>>(), shape),
         DType::F64 => Array::from_vec(f().collect::<Vec<_>>(), shape),
-        DType::C64 => {
-            Array::from_vec(c().map(|(re, im)| Complex32 { re: re as f32, im: im as f32 }).collect::<Vec<_>>(), shape)
-        }
+        DType::C64 => Array::from_vec(
+            c().map(|(re, im)| Complex32 { re: re as f32, im: im as f32 }).collect::<Vec<_>>(),
+            shape,
+        ),
         DType::C128 => Array::from_vec(c().map(|(re, im)| Complex64 { re, im }).collect::<Vec<_>>(), shape),
     }
     .unwrap()
@@ -142,10 +143,18 @@ fn differ(want: &Json, got: &Value, tol: f64, shape_only: bool) -> Option<String
     match want {
         Json::Object(o) if o.contains_key("__array__") => {
             let spec = &o["__array__"];
-            let Value::Array(a) = got else { return Some(format!("want an array {}, got {}", spec["dtype"], describe(got))) };
+            let Value::Array(a) = got else {
+                return Some(format!("want an array {}, got {}", spec["dtype"], describe(got)));
+            };
             let w = array(spec);
             if w.dtype() != a.dtype() || w.shape() != a.shape() {
-                return Some(format!("want {}{:?}, got {}{:?}", w.dtype().name(), w.shape(), a.dtype().name(), a.shape()));
+                return Some(format!(
+                    "want {}{:?}, got {}{:?}",
+                    w.dtype().name(),
+                    w.shape(),
+                    a.dtype().name(),
+                    a.shape()
+                ));
             }
             if shape_only {
                 return None;
@@ -153,10 +162,9 @@ fn differ(want: &Json, got: &Value, tol: f64, shape_only: bool) -> Option<String
             let (x, y) = (Nd::from_array(&w), Nd::from_array(a));
             let tol = if matches!(w.dtype(), DType::F32 | DType::C64) { tol.max(2e-6) } else { tol };
             let bad = match (&x.data, &y.data) {
-                (weave_numpy::nd::Data::Complex(p), weave_numpy::nd::Data::Complex(q)) => p
-                    .iter()
-                    .zip(q)
-                    .position(|(p, q)| !close(p.re, q.re, tol) || !close(p.im, q.im, tol)),
+                (weave_numpy::nd::Data::Complex(p), weave_numpy::nd::Data::Complex(q)) => {
+                    p.iter().zip(q).position(|(p, q)| !close(p.re, q.re, tol) || !close(p.im, q.im, tol))
+                }
                 _ => {
                     let (p, q) = (x.to_f64(), y.to_f64());
                     let (pi, qi) = (x.to_i64(), y.to_i64());
@@ -179,7 +187,8 @@ fn differ(want: &Json, got: &Value, tol: f64, shape_only: bool) -> Option<String
                 Some(a) if a.dtype().is_complex() && a.shape().iter().product::<usize>() == 1 => {
                     let n = Nd::from_array(&a);
                     let g = n.to_c()[0];
-                    (!close(g.re, float(&z[0]), tol) || !close(g.im, float(&z[1]), tol)).then(|| format!("want {z}, got {g}"))
+                    (!close(g.re, float(&z[0]), tol) || !close(g.im, float(&z[1]), tol))
+                        .then(|| format!("want {z}, got {g}"))
                 }
                 _ => Some(format!("want complex {z}, got {}", describe(got))),
             }
@@ -189,10 +198,12 @@ fn differ(want: &Json, got: &Value, tol: f64, shape_only: bool) -> Option<String
             Value::Int(i) if Some(*i) == n.as_i64() || shape_only => None,
             _ => Some(format!("want int {n}, got {}", describe(got))),
         },
-        Json::Number(_) | Json::String(_) if !matches!(want.as_str(), Some(s) if !s.starts_with("__")) => match got {
-            Value::Float(f) if shape_only || close(*f, float(want), tol) => None,
-            _ => Some(format!("want float {want}, got {}", describe(got))),
-        },
+        Json::Number(_) | Json::String(_) if !matches!(want.as_str(), Some(s) if !s.starts_with("__")) => {
+            match got {
+                Value::Float(f) if shape_only || close(*f, float(want), tol) => None,
+                _ => Some(format!("want float {want}, got {}", describe(got))),
+            }
+        }
         Json::String(s) => match got {
             Value::Str(g) if &**g == s => None,
             // A status that prints a SciPy port's number: the same text,
@@ -230,15 +241,21 @@ fn every_node_computes_what_v6_computed() {
         let kind = row["kind"].as_str().unwrap();
         let Some(entry) = catalog.get(kind) else { continue };
         let random = row["random"].as_bool().unwrap_or(false);
-        let inputs: ValueMap = row["inputs"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), decode(v))).collect();
+        let inputs: ValueMap =
+            row["inputs"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), decode(v))).collect();
         let mut kernel = (entry.make)();
-        let mut ctx =
-            Context::new(Arc::new(AtomicBool::new(false)), entry.spec.outputs.iter().map(|p| p.name.clone()).collect());
+        let mut ctx = Context::new(
+            Arc::new(AtomicBool::new(false)),
+            entry.spec.outputs.iter().map(|p| p.name.clone()).collect(),
+        );
         let outputs = match kernel.compute(&inputs, &mut ctx) {
             Ok(KernelOutput::Map(m)) => m,
             Ok(other) => panic!("{kind}: {other:?}"),
             Err(e) => {
-                failures.entry(kind.into()).or_default().push(format!("{}: kernel error {e:?}", row["inputs"]));
+                failures
+                    .entry(kind.into())
+                    .or_default()
+                    .push(format!("{}: kernel error {e:?}", row["inputs"]));
                 continue;
             }
         };
@@ -268,13 +285,17 @@ fn every_node_computes_what_v6_computed() {
         *checked.entry(kind.into()).or_default() += 1;
         if !problems.is_empty() {
             let shown: String = row["inputs"].to_string().chars().take(400).collect();
-            failures.entry(kind.into()).or_default().push(format!("{shown}\n      {}", problems.join("\n      ")));
+            failures
+                .entry(kind.into())
+                .or_default()
+                .push(format!("{shown}\n      {}", problems.join("\n      ")));
         }
     }
     let total: usize = failures.values().map(Vec::len).sum();
     let mut report = String::new();
     for (kind, list) in &failures {
-        report += &format!("\n== {kind}: {} of {} failed\n", list.len(), checked.get(kind).copied().unwrap_or(0));
+        report +=
+            &format!("\n== {kind}: {} of {} failed\n", list.len(), checked.get(kind).copied().unwrap_or(0));
         for f in list.iter().take(12) {
             report += &format!("  - {f}\n");
         }
@@ -293,10 +314,16 @@ fn dynamic_nodes_build_the_v6_facts_and_structures() {
         let entry = catalog.get(kind).unwrap_or_else(|| panic!("{kind} is not in the catalog"));
         let hooks = (entry.make)().hooks().unwrap_or_else(|| panic!("{kind} has no hooks"));
         for row in rows.as_array().unwrap() {
-            let values: ValueMap = row["values"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), decode(v))).collect();
+            let values: ValueMap =
+                row["values"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), decode(v))).collect();
             let facts = hooks.facts(&values).unwrap();
             assert_eq!(facts.to_json(), Some(row["facts"].clone()), "{kind} facts of {}", row["values"]);
-            assert_eq!(weave_numpy::structure(kind, &row["facts"]), row["structure"], "{kind} structure of {}", row["facts"]);
+            assert_eq!(
+                weave_numpy::structure(kind, &row["facts"]),
+                row["structure"],
+                "{kind} structure of {}",
+                row["facts"]
+            );
             hooks.shape(&facts).unwrap();
             checked += 1;
         }

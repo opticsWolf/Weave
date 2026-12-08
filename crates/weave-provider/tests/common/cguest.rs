@@ -82,7 +82,15 @@ pub fn build_c_guest_in(source: &Path, wit: &Path, out: &Path) -> std::time::Dur
     let module = out.with_extension("core.wasm");
     let mut cmd = Command::new(&zig[0]);
     cmd.args(&zig[1..])
-        .args(["cc", "-target", "wasm32-wasi", "-mexec-model=reactor", "-O2", "-Wall", "-Wno-unused-function"])
+        .args([
+            "cc",
+            "-target",
+            "wasm32-wasi",
+            "-mexec-model=reactor",
+            "-O2",
+            "-Wall",
+            "-Wno-unused-function",
+        ])
         .arg("-I")
         .arg(&gen)
         .arg(source)

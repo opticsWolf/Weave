@@ -54,7 +54,8 @@ use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 type Frame = (Json, Vec<u8>);
 
 /// The interpreter (and `PYTHONPATH`) Python workers run with.
-static PYTHON: std::sync::RwLock<Option<(PathBuf, Option<std::ffi::OsString>)>> = std::sync::RwLock::new(None);
+static PYTHON: std::sync::RwLock<Option<(PathBuf, Option<std::ffi::OsString>)>> =
+    std::sync::RwLock::new(None);
 
 /// Run Python workers with *exe*, and *path* as their `PYTHONPATH` (so
 /// they import the Weave that started them).
@@ -67,7 +68,10 @@ pub fn python() -> (PathBuf, Option<std::ffi::OsString>) {
     if let Some(p) = PYTHON.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return p;
     }
-    (std::env::var_os("WEAVE_PYTHON").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(DEFAULT_PYTHON)), None)
+    (
+        std::env::var_os("WEAVE_PYTHON").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(DEFAULT_PYTHON)),
+        None,
+    )
 }
 
 /// The interpreter's name on `PATH` when nothing else names one. On
@@ -118,7 +122,9 @@ pub fn is_python(path: &Path) -> bool {
 /// Whether *path* is a JavaScript or TypeScript node file, run by Node.js
 /// (`node FILE`; Node 23.6 and later run `.ts` by stripping its types).
 pub fn is_javascript(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "js" | "mjs" | "cjs" | "ts" | "mts"))
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e, "js" | "mjs" | "cjs" | "ts" | "mts"))
 }
 
 /// Whether *path* is a script an interpreter runs, not an executable: it
@@ -401,7 +407,12 @@ impl ProcessBackend {
 
     /// Send a request to *w* and wait for its reply. The process comes
     /// back unless it failed: a dead or confused process is not reused.
-    fn exchange(mut w: Worker, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> (Result<Frame, String>, Option<Worker>) {
+    fn exchange(
+        mut w: Worker,
+        header: &Json,
+        payload: &[u8],
+        host: Option<&mut dyn Host>,
+    ) -> (Result<Frame, String>, Option<Worker>) {
         match w.send(header, payload).and_then(|_| Self::wait(&mut w, host)) {
             Ok(frame) => (Ok(frame), Some(w)),
             Err(e) => {
@@ -548,7 +559,8 @@ impl Backend for ProcessBackend {
     ) -> Result<Vec<(String, Value)>, String> {
         let mut out = Outgoing::new();
         let values = out.values(&inputs).inspect_err(|_| out.discard())?;
-        let header = json!({"op": "compute", "kind": kind, "inputs": values, "params": params, "state": state});
+        let header =
+            json!({"op": "compute", "kind": kind, "inputs": values, "params": params, "state": state});
         let reply = self.request(&header, &out.payload, Some(host));
         // The process mapped and unlinked what it read; a file left over is
         // one it never got to.
@@ -593,12 +605,7 @@ impl Backend for ProcessBackend {
         self.minor >= HOOKS_MINOR
     }
 
-    fn facts(
-        &self,
-        kind: &str,
-        values: Vec<(String, Value)>,
-        state: Option<String>,
-    ) -> Result<Json, String> {
+    fn facts(&self, kind: &str, values: Vec<(String, Value)>, state: Option<String>) -> Result<Json, String> {
         if self.minor < HOOKS_MINOR {
             return Err(format!("{kind} ({}) does not support facts", self.revision));
         }
@@ -615,12 +622,7 @@ impl Backend for ProcessBackend {
         }
     }
 
-    fn structure(
-        &self,
-        kind: &str,
-        facts: &Json,
-        state: Option<String>,
-    ) -> Result<Json, String> {
+    fn structure(&self, kind: &str, facts: &Json, state: Option<String>) -> Result<Json, String> {
         if self.minor < HOOKS_MINOR {
             return Err(format!("{kind} ({}) does not support structure", self.revision));
         }
@@ -688,7 +690,8 @@ impl Backend for ProcessBackend {
     }
 
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {
-        let (header, _) = self.request(&json!({"op": "migrate", "kind": kind, "from": from, "state": state}), &[], None)?;
+        let (header, _) =
+            self.request(&json!({"op": "migrate", "kind": kind, "from": from, "state": state}), &[], None)?;
         match header["op"].as_str() {
             Some("migrated") => Ok(header["state"].as_str().unwrap_or("").to_string()),
             Some("error") => Err(header["message"].as_str().unwrap_or("migrate failed").to_string()),

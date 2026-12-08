@@ -81,15 +81,26 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
              roots; name your own publisher", dir.display())));
     }
     if !set.weave.matches(&host.weave) {
-        out.push(finding("WL305", Severity::Error, id, "plugin.weave",
-                         format!("{id} {} runs on Weave {}, and this is Weave {}", set.version, set.weave, host.weave)));
+        out.push(finding(
+            "WL305",
+            Severity::Error,
+            id,
+            "plugin.weave",
+            format!("{id} {} runs on Weave {}, and this is Weave {}", set.version, set.weave, host.weave),
+        ));
     }
     let mut ready = Vec::new();
     for (i, c) in set.components.iter().enumerate() {
         let at = format!("component[{i}]");
         match weave_contracts::bind(&c.contract, host.policy) {
             Err(e) => {
-                out.push(finding(e.rule, Severity::Error, id, &format!("{at}.contract"), format!("{}: {}", c.id, e.message)));
+                out.push(finding(
+                    e.rule,
+                    Severity::Error,
+                    id,
+                    &format!("{at}.contract"),
+                    format!("{}: {}", c.id, e.message),
+                ));
                 continue;
             }
             Ok(bound) => {
@@ -99,8 +110,17 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
             }
         }
         if !host.providers.contains(&c.provider) {
-            out.push(finding("WL311", Severity::Warning, id, &format!("{at}.provider"),
-                             format!("{}: this Weave has no {} provider yet; the component is skipped", c.id, c.provider.as_str())));
+            out.push(finding(
+                "WL311",
+                Severity::Warning,
+                id,
+                &format!("{at}.provider"),
+                format!(
+                    "{}: this Weave has no {} provider yet; the component is skipped",
+                    c.id,
+                    c.provider.as_str()
+                ),
+            ));
             continue;
         }
         if c.provider == ProviderKind::Native {
@@ -113,8 +133,16 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
                     continue;
                 }
                 (None, Some(_)) if !host.libraries => {
-                    out.push(finding("WL311", Severity::Warning, id, &format!("{at}.path"),
-                                     format!("{}: this Weave does not load native libraries; the component is skipped", c.id)));
+                    out.push(finding(
+                        "WL311",
+                        Severity::Warning,
+                        id,
+                        &format!("{at}.path"),
+                        format!(
+                            "{}: this Weave does not load native libraries; the component is skipped",
+                            c.id
+                        ),
+                    ));
                     continue;
                 }
                 _ => {}
@@ -124,12 +152,23 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
             let file = dir.join(rel);
             match (sha256_file(&file), &c.sha256) {
                 (Err(e), _) => {
-                    out.push(finding("WL312", Severity::Error, id, &format!("{at}.path"), format!("{}: {e}", file.display())));
+                    out.push(finding(
+                        "WL312",
+                        Severity::Error,
+                        id,
+                        &format!("{at}.path"),
+                        format!("{}: {e}", file.display()),
+                    ));
                     continue;
                 }
                 (Ok(have), Some(want)) if &have != want => {
-                    out.push(finding("WL312", Severity::Error, id, &format!("{at}.sha256"),
-                                     format!("{} has digest {have}, the manifest says {want}", file.display())));
+                    out.push(finding(
+                        "WL312",
+                        Severity::Error,
+                        id,
+                        &format!("{at}.sha256"),
+                        format!("{} has digest {have}, the manifest says {want}", file.display()),
+                    ));
                     continue;
                 }
                 _ => {}
@@ -144,13 +183,24 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
                 serde_json::from_str::<serde_json::Value>(&text).map(|_| ()).map_err(|e| e.to_string())
             });
             if let Err(e) = read {
-                out.push(finding("WL318", Severity::Error, id, &format!("types.{}.schema", t.name),
-                                 format!("{}: {e}", file.display())));
+                out.push(finding(
+                    "WL318",
+                    Severity::Error,
+                    id,
+                    &format!("types.{}.schema", t.name),
+                    format!("{}: {e}", file.display()),
+                ));
             }
         }
     }
     if ready.is_empty() && !has_error(out) {
-        out.push(finding("WL311", Severity::Error, id, "component", "no component of the set can start on this Weave"));
+        out.push(finding(
+            "WL311",
+            Severity::Error,
+            id,
+            "component",
+            "no component of the set can start on this Weave",
+        ));
     }
     ready
 }
@@ -158,7 +208,10 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
 /// The full id a requirement names: itself when it names a publisher;
 /// for a short id, `weave/<id>` when that is known, else the only known
 /// set with that short id (`Err` when several are), else `None`.
-pub fn requirement_target<'a>(req: &str, known: impl Iterator<Item = &'a String>) -> Result<Option<String>, Vec<String>> {
+pub fn requirement_target<'a>(
+    req: &str,
+    known: impl Iterator<Item = &'a String>,
+) -> Result<Option<String>, Vec<String>> {
     if split_id(req).0.is_some() {
         return Ok(Some(req.to_string()));
     }
@@ -198,9 +251,17 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
         };
         let full = m.full_id();
         if count[&full] > 1 {
-            findings.push(finding("WL308", Severity::Error, &m.id, "plugin.id",
-                                  format!("{} sets have the id {full:?}; none of them loads ({})", count[&full],
-                                          f.dir.display())));
+            findings.push(finding(
+                "WL308",
+                Severity::Error,
+                &m.id,
+                "plugin.id",
+                format!(
+                    "{} sets have the id {full:?}; none of them loads ({})",
+                    count[&full],
+                    f.dir.display()
+                ),
+            ));
             let key = format!("{full}@{}", f.dir.display());
             res.refused.insert(key, (f.dir, Some(m), findings));
             continue;
@@ -241,8 +302,13 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
             for member in &visiting[at..] {
                 if let Some(p) = candidates.remove(member) {
                     let mut findings = p.findings;
-                    findings.push(finding("WL307", Severity::Error, member, "plugin.requires",
-                                          format!("the sets require each other: {cycle} -> {id}")));
+                    findings.push(finding(
+                        "WL307",
+                        Severity::Error,
+                        member,
+                        "plugin.requires",
+                        format!("the sets require each other: {cycle} -> {id}"),
+                    ));
                     res.refused.insert(member.clone(), (p.dir, Some(p.manifest), findings));
                 }
             }
@@ -257,8 +323,12 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
                 Ok(Some(t)) => t,
                 Ok(None) => req.id.clone(),
                 Err(several) => {
-                    problems.push(format!("it requires {}, which names {} sets ({}); name the publisher",
-                                          req.id, several.len(), several.join(", ")));
+                    problems.push(format!(
+                        "it requires {}, which names {} sets ({}); name the publisher",
+                        req.id,
+                        several.len(),
+                        several.join(", ")
+                    ));
                     continue;
                 }
             };
@@ -285,7 +355,10 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
             };
             if let Some(v) = version {
                 if !req.versions.matches(&v) {
-                    problems.push(format!("it requires {} {}, and {} {v} is installed", req.id, req.versions, req.id));
+                    problems.push(format!(
+                        "it requires {} {}, and {} {v} is installed",
+                        req.id, req.versions, req.id
+                    ));
                 }
             }
         }

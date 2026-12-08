@@ -20,34 +20,81 @@ pub const DEFAULT_LANGUAGE: &str = "python";
 
 /// `_LANGUAGES` of `code_syntax.languages`: name or alias -> language.
 const LANGUAGES: &[(&str, &str)] = &[
-    ("python", "python"), ("py", "python"), ("pyi", "python"),
-    ("javascript", "javascript"), ("js", "javascript"),
-    ("typescript", "typescript"), ("ts", "typescript"), ("tsx", "typescript"), ("mts", "typescript"),
+    ("python", "python"),
+    ("py", "python"),
+    ("pyi", "python"),
+    ("javascript", "javascript"),
+    ("js", "javascript"),
+    ("typescript", "typescript"),
+    ("ts", "typescript"),
+    ("tsx", "typescript"),
+    ("mts", "typescript"),
     ("json", "json"),
     ("bash", "bash"),
-    ("shell", "shell"), ("sh", "shell"), ("zsh", "shell"), ("fish", "shell"), ("ksh", "shell"), ("csh", "shell"), ("tcsh", "shell"),
-    ("c", "c"), ("h", "c"),
-    ("cpp", "cpp"), ("c++", "cpp"), ("hpp", "cpp"), ("cc", "cpp"), ("hh", "cpp"), ("cxx", "cpp"), ("hxx", "cpp"),
-    ("csharp", "csharp"), ("cs", "csharp"),
+    ("shell", "shell"),
+    ("sh", "shell"),
+    ("zsh", "shell"),
+    ("fish", "shell"),
+    ("ksh", "shell"),
+    ("csh", "shell"),
+    ("tcsh", "shell"),
+    ("c", "c"),
+    ("h", "c"),
+    ("cpp", "cpp"),
+    ("c++", "cpp"),
+    ("hpp", "cpp"),
+    ("cc", "cpp"),
+    ("hh", "cpp"),
+    ("cxx", "cpp"),
+    ("hxx", "cpp"),
+    ("csharp", "csharp"),
+    ("cs", "csharp"),
     ("java", "java"),
-    ("ruby", "ruby"), ("rb", "ruby"), ("erb", "ruby"), ("gemspec", "ruby"),
-    ("elixir", "elixir"), ("ex", "elixir"), ("exs", "elixir"),
-    ("rust", "rust"), ("rs", "rust"),
+    ("ruby", "ruby"),
+    ("rb", "ruby"),
+    ("erb", "ruby"),
+    ("gemspec", "ruby"),
+    ("elixir", "elixir"),
+    ("ex", "elixir"),
+    ("exs", "elixir"),
+    ("rust", "rust"),
+    ("rs", "rust"),
 ];
 
 /// `detect_language_from_filename`'s `_EXT_MAP`, in its order.
 const EXTENSIONS: &[(&str, &str)] = &[
-    (".py", "python"), (".pyw", "python"), (".pyi", "python"),
-    (".js", "javascript"), (".jsx", "javascript"), (".mjs", "javascript"),
-    (".ts", "typescript"), (".tsx", "typescript"), (".mts", "typescript"),
+    (".py", "python"),
+    (".pyw", "python"),
+    (".pyi", "python"),
+    (".js", "javascript"),
+    (".jsx", "javascript"),
+    (".mjs", "javascript"),
+    (".ts", "typescript"),
+    (".tsx", "typescript"),
+    (".mts", "typescript"),
     (".json", "json"),
-    (".sh", "shell"), (".bash", "bash"), (".zsh", "shell"), (".fish", "shell"), (".ksh", "shell"), (".csh", "shell"), (".tcsh", "shell"),
-    (".c", "c"), (".h", "c"),
-    (".cpp", "cpp"), (".hpp", "cpp"), (".cc", "cpp"), (".hh", "cpp"), (".cxx", "cpp"), (".hxx", "cpp"),
+    (".sh", "shell"),
+    (".bash", "bash"),
+    (".zsh", "shell"),
+    (".fish", "shell"),
+    (".ksh", "shell"),
+    (".csh", "shell"),
+    (".tcsh", "shell"),
+    (".c", "c"),
+    (".h", "c"),
+    (".cpp", "cpp"),
+    (".hpp", "cpp"),
+    (".cc", "cpp"),
+    (".hh", "cpp"),
+    (".cxx", "cpp"),
+    (".hxx", "cpp"),
     (".cs", "csharp"),
     (".java", "java"),
-    (".rb", "ruby"), (".erb", "ruby"), (".gemspec", "ruby"),
-    (".ex", "elixir"), (".exs", "elixir"),
+    (".rb", "ruby"),
+    (".erb", "ruby"),
+    (".gemspec", "ruby"),
+    (".ex", "elixir"),
+    (".exs", "elixir"),
     (".rs", "rust"),
 ];
 
@@ -102,7 +149,8 @@ pub(crate) fn code_structure(kind: &str, facts: &Json) -> Json {
     json!({"controls": [control], "inputs": [], "outputs": []})
 }
 
-pub(crate) const CODE_KINDS: [&str; 4] = ["CodeDisplayNode", "CodeInputNode", "CodeEditInputNode", "CodeDiffNode"];
+pub(crate) const CODE_KINDS: [&str; 4] =
+    ["CodeDisplayNode", "CodeInputNode", "CodeEditInputNode", "CodeDiffNode"];
 
 struct LanguageHooks {
     kind: &'static str,
@@ -254,7 +302,8 @@ impl Kernel for MarkdownDisplay {
             return out([("html", Value::str("<p style='color:#888;'>Waiting for Markdown data...</p>"))]);
         }
         ctx.display("rendered_html", Value::str(&md));
-        let html = markdown_to_html(&md).unwrap_or_else(|_| "<p style='color:#d32f2f;'>Conversion Error</p>".into());
+        let html =
+            markdown_to_html(&md).unwrap_or_else(|_| "<p style='color:#d32f2f;'>Conversion Error</p>".into());
         out([("html", Value::str(html))])
     }
 }
@@ -332,6 +381,9 @@ mod tests {
     #[test]
     fn markdown_escapes_raw_html() {
         let html = markdown_to_html("# Hi\n\n<script>x</script>\n\n~~no~~").unwrap();
-        assert!(html.contains("<h1>Hi</h1>") && html.contains("&lt;script&gt;") && html.contains("<del>no</del>"), "{html}");
+        assert!(
+            html.contains("<h1>Hi</h1>") && html.contains("&lt;script&gt;") && html.contains("<del>no</del>"),
+            "{html}"
+        );
     }
 }

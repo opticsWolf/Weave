@@ -67,7 +67,8 @@ fn from_seeds(lace: &J, name: &str) -> Result<NodeTheme, String> {
 /// A colour as a theme file writes one.
 pub fn color(v: &J) -> Option<Rgba> {
     let list = |a: &Vec<J>| -> Option<Rgba> {
-        let c: Vec<u8> = a.iter().map(|x| x.as_f64().map(|f| f.round().clamp(0.0, 255.0) as u8)).collect::<Option<_>>()?;
+        let c: Vec<u8> =
+            a.iter().map(|x| x.as_f64().map(|f| f.round().clamp(0.0, 255.0) as u8)).collect::<Option<_>>()?;
         match c.as_slice() {
             [r, g, b] => Some([*r, *g, *b, 255]),
             [r, g, b, a] => Some([*r, *g, *b, *a]),
@@ -76,7 +77,9 @@ pub fn color(v: &J) -> Option<Rgba> {
     };
     match v {
         J::Array(a) => list(a),
-        J::Object(o) if o.get("__type__").and_then(J::as_str) == Some("QColor") => o.get("rgba")?.as_array().and_then(list),
+        J::Object(o) if o.get("__type__").and_then(J::as_str) == Some("QColor") => {
+            o.get("rgba")?.as_array().and_then(list)
+        }
         J::String(s) => {
             let h = s.strip_prefix('#')?;
             let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
@@ -112,7 +115,8 @@ pub fn apply(theme: &mut NodeTheme, data: &J) {
             }
         };
     }
-    let (canvas, node, port, trace, map) = (cat("CANVAS"), cat("NODE"), cat("PORT"), cat("TRACE"), cat("MINIMAP"));
+    let (canvas, node, port, trace, map) =
+        (cat("CANVAS"), cat("NODE"), cat("PORT"), cat("TRACE"), cat("MINIMAP"));
     colours!(canvas, "bg_color" => theme.canvas_bg, "grid_color" => theme.grid_color);
     colours!(node,
         "body_bg" => theme.body_bg,

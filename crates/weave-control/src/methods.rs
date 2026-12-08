@@ -312,7 +312,12 @@ pub const DRAFT: &str = "1.1-draft";
 /// person answers. Served only when drafts are (`WEAVE_CONTRACT_DRAFTS=1`,
 /// or [`crate::Control::with_drafts`]).
 pub fn draft_method_specs() -> Vec<MethodSpec> {
-    let m = |name, summary, read_only, fields: &[Field]| MethodSpec { name, summary, read_only, params: schema(fields) };
+    let m = |name, summary, read_only, fields: &[Field]| MethodSpec {
+        name,
+        summary,
+        read_only,
+        params: schema(fields),
+    };
     vec![
         m(
             "plugins.list",

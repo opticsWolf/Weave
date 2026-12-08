@@ -62,7 +62,9 @@ pub fn native_controls(kind: &str, facts: &J) -> Option<Vec<J>> {
     {
         let dynamic = |d: &Declaration| d.controls.iter().any(|c| c.kind == "dynamic");
         let spliced = |decl: &Declaration, structure: J| {
-            weave_stdlib::splice(decl, &structure).ok().map(|d| d.controls.iter().filter_map(|c| serde_json::to_value(c).ok()).collect())
+            weave_stdlib::splice(decl, &structure)
+                .ok()
+                .map(|d| d.controls.iter().filter_map(|c| serde_json::to_value(c).ok()).collect())
         };
         #[cfg(feature = "numpy")]
         if weave_numpy::kinds().contains(&kind) {
@@ -154,8 +156,15 @@ impl NativeSession {
         let registry = weave_provider::Registry::default();
         let factory = weave_core::document::Factories(vec![Arc::new(catalog), Arc::new(registry.clone())]);
         let mut session = Self::new(Arc::new(factory), declarations);
-        session.plugins =
-            Some(crate::native_plugins::Plugins::new(registry, &host_kinds, roots, grants, grant_new, project, session.engine.clone())?);
+        session.plugins = Some(crate::native_plugins::Plugins::new(
+            registry,
+            &host_kinds,
+            roots,
+            grants,
+            grant_new,
+            project,
+            session.engine.clone(),
+        )?);
         Ok(session)
     }
 }
@@ -172,7 +181,8 @@ impl Session for NativeSession {
 
     fn kinds(&mut self) -> Result<Vec<J>, RpcError> {
         #[allow(unused_mut)]
-        let mut out: Vec<J> = self.declarations.iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect();
+        let mut out: Vec<J> =
+            self.declarations.iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect();
         #[cfg(feature = "plugins")]
         if let Some(p) = &self.plugins {
             out.extend(p.declarations());
@@ -222,7 +232,12 @@ impl Session for NativeSession {
     }
 
     #[cfg(feature = "plugins")]
-    fn plugins_unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+    fn plugins_unpin(
+        &mut self,
+        set: &str,
+        component: Option<&str>,
+        sha256: Option<&str>,
+    ) -> Result<J, RpcError> {
         self.plugins_mut()?.unpin(set, component, sha256)
     }
 

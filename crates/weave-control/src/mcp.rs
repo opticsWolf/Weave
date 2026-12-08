@@ -28,7 +28,11 @@ pub fn tool_name(method: &str) -> String {
 const NOT_TOOLS: &[&str] = &["plugins.pin"];
 
 fn method_of(control: &Control, tool: &str) -> Option<&'static str> {
-    control.method_names().into_iter().filter(|name| !NOT_TOOLS.contains(name)).find(|name| tool_name(name) == tool)
+    control
+        .method_names()
+        .into_iter()
+        .filter(|name| !NOT_TOOLS.contains(name))
+        .find(|name| tool_name(name) == tool)
 }
 
 /// Handle one MCP message; `None` for a notification.
@@ -45,7 +49,8 @@ pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Opti
                              nodes, set values, evaluate and read outputs. Every edit is one undo step.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": control.specs().iter().filter(|m| !NOT_TOOLS.contains(&m.name)).map(|m| {
+        "tools/list" => {
+            Ok(json!({"tools": control.specs().iter().filter(|m| !NOT_TOOLS.contains(&m.name)).map(|m| {
             let mut annotations = json!({"readOnlyHint": m.read_only});
             if !m.read_only {
                 annotations["destructiveHint"] = json!(matches!(m.name, "node.remove" | "wire.disconnect"
@@ -54,7 +59,8 @@ pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Opti
             }
             json!({"name": tool_name(m.name), "description": m.summary, "inputSchema": m.params,
                    "annotations": annotations})
-        }).collect::<Vec<_>>()})),
+        }).collect::<Vec<_>>()}))
+        }
         "tools/call" => {
             let name = params.get("name").and_then(J::as_str).unwrap_or("");
             match method_of(control, name) {

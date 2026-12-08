@@ -30,14 +30,14 @@ use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    div, prelude::*, px, size, AnyElement, App, Bounds, Context, FontWeight, SharedString, Window, WindowBounds,
-    WindowOptions,
+    AnyElement, App, Bounds, Context, FontWeight, SharedString, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
 };
 use serde_json::json;
 
-use weave_view::{panels, Client};
+use weave_view::{Client, panels};
 
-use crate::{sel, weave_gpui_ext, WeaveWindow, DEFAULT_THEME, TOOLBAR};
+use crate::{DEFAULT_THEME, TOOLBAR, WeaveWindow, sel, weave_gpui_ext};
 
 /// One mirrored surface of a compiled app: the node whose form is a panel,
 /// and where the app's layout puts it.
@@ -203,18 +203,20 @@ impl WeaveWindow {
                     slot = slot.text_color(cx.theme().colors.primary);
                 }
                 let handle = cx.entity().downgrade();
-                let button = self.push_button(format!("app-dock:{id}"), &label, true, cx).on_click(move |_, cx| {
-                    let id = id.clone();
-                    let _ = handle.update(cx, |w, cx| w.toggle_ext_panel(&id, cx));
-                });
+                let button =
+                    self.push_button(format!("app-dock:{id}"), &label, true, cx).on_click(move |_, cx| {
+                        let id = id.clone();
+                        let _ = handle.update(cx, |w, cx| w.toggle_ext_panel(&id, cx));
+                    });
                 bar = bar.child(slot.child(button));
             }
         }
-        bar.children(
-            self.status
-                .clone()
-                .map(|status| div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(status))),
-        )
+        bar.children(self.status.clone().map(|status| {
+            div()
+                .text_color(cx.theme().danger)
+                .debug_selector(sel("status".into()))
+                .child(SharedString::from(status))
+        }))
         .into_any_element()
     }
 
@@ -250,7 +252,8 @@ pub fn run_app(
 ) -> Result<(), String> {
     let mut client = client;
     let _ = client.call("events.subscribe", json!({ "since": 0 }));
-    let mut window = WeaveWindow::open_app(client, config).map_err(|error| error.to_string())?.with_extensions(extensions);
+    let mut window =
+        WeaveWindow::open_app(client, config).map_err(|error| error.to_string())?.with_extensions(extensions);
     let theme = theme.unwrap_or_else(|| DEFAULT_THEME.to_string());
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);

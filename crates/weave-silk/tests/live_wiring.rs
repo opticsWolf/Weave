@@ -58,11 +58,15 @@ fn a_prompt_message_pulses_the_agent_into_a_run_and_a_stop_does_not() {
 
     // A Stop pulse: the agent takes it, and does not run (a stop must never
     // start the run it is stopping).
-    engine.pulse_with(prompt_id, "chat", &Value::from_json(&json!({"action": "stop", "force": true}))).expect("the pulse lands");
+    engine
+        .pulse_with(prompt_id, "chat", &Value::from_json(&json!({"action": "stop", "force": true})))
+        .expect("the pulse lands");
     assert!(!asked_to_run(&mut engine, agent_id), "a stop does not run the agent");
 
     // New chat: the same, and the agent's display says the log was cleared.
-    engine.pulse_with(prompt_id, "chat", &Value::from_json(&json!({"action": "clear"}))).expect("the pulse lands");
+    engine
+        .pulse_with(prompt_id, "chat", &Value::from_json(&json!({"action": "clear"})))
+        .expect("the pulse lands");
     assert!(!asked_to_run(&mut engine, agent_id), "a new chat does not run the agent");
 
     // A message: queued into the next run, which is `ui.execute()`.
@@ -149,7 +153,10 @@ fn a_node_without_an_events_input_ignores_a_live_chunk() {
     let before = engine.displays(task_id).expect("displays").clone();
 
     engine
-        .apply_ui(agent_id, vec![UiEffect::Stream("events".into(), Value::from_json(&json!({"type": "chat.turn"})))])
+        .apply_ui(
+            agent_id,
+            vec![UiEffect::Stream("events".into(), Value::from_json(&json!({"type": "chat.turn"})))],
+        )
         .expect("the chunk is applied");
     assert_eq!(engine.displays(task_id).expect("displays"), &before, "a task reads no stream");
 }

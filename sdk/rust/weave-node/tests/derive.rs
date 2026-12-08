@@ -186,7 +186,8 @@ struct DynamicResident {
 impl DynamicNode for DynamicResident {
     fn structure(&self, facts: &Json) -> Result<Structure, String> {
         let mode = facts["mode"].as_str().unwrap_or("scalar");
-        let mut s = Structure::new().input(Port::new("x", if mode == "vector" { "ndarray" } else { "float" }));
+        let mut s =
+            Structure::new().input(Port::new("x", if mode == "vector" { "ndarray" } else { "float" }));
         if mode == "vector" {
             s = s.control(Control::int("dims", 3).range(1.0, 16.0));
         } else {
@@ -313,7 +314,8 @@ fn bidirectional_reads_port_first_then_param_then_default_and_hooks_work() {
     assert_eq!(out.get("result"), Some(&Value::Float(12.0)));
 
     // 3. Port is connected -> port wins over param
-    let inputs = Inputs::new(vec![("gain".into(), Value::Float(10.0)), ("count".into(), Value::Int(2))], params);
+    let inputs =
+        Inputs::new(vec![("gain".into(), Value::Float(10.0)), ("count".into(), Value::Int(2))], params);
     let mut host = RecordingHost::default();
     let mut ctx = weave_node::Ctx::new(&mut host, None);
     let out = WEAVE_NODES.compute("KitchenSink", &inputs, &mut ctx).unwrap();
@@ -348,7 +350,11 @@ fn dynamic_node_and_resident_lifecycle_work() {
 
     // facts + structure
     let facts = WEAVE_NODES
-        .facts("DynamicResident", &Inputs::new(vec![("mode".into(), Value::Text("vector".into()))], Default::default()), None)
+        .facts(
+            "DynamicResident",
+            &Inputs::new(vec![("mode".into(), Value::Text("vector".into()))], Default::default()),
+            None,
+        )
         .unwrap();
     assert_eq!(facts["mode"], json!("vector"));
     let structure = WEAVE_NODES.structure("DynamicResident", &facts, None).unwrap();
@@ -359,18 +365,14 @@ fn dynamic_node_and_resident_lifecycle_work() {
     // Resident compute preserves state across computes & releases cleanly
     let before_drop = DROPPED.load(Ordering::Relaxed);
     let mut host = RecordingHost::default();
-    let out1 = WEAVE_NODES
-        .compute_instance(42, "DynamicResident", &Inputs::default(), &mut host, None)
-        .unwrap();
+    let out1 =
+        WEAVE_NODES.compute_instance(42, "DynamicResident", &Inputs::default(), &mut host, None).unwrap();
     assert_eq!(out1.get("out"), Some(&Value::Json(json!({"mode": "scalar", "calls": 1}))));
-    let out2 = WEAVE_NODES
-        .compute_instance(42, "DynamicResident", &Inputs::default(), &mut host, None)
-        .unwrap();
+    let out2 =
+        WEAVE_NODES.compute_instance(42, "DynamicResident", &Inputs::default(), &mut host, None).unwrap();
     assert_eq!(out2.get("out"), Some(&Value::Json(json!({"mode": "scalar", "calls": 2}))));
 
-    let fin = WEAVE_NODES
-        .on_finished("DynamicResident", Some(42), &Inputs::default(), None)
-        .unwrap();
+    let fin = WEAVE_NODES.on_finished("DynamicResident", Some(42), &Inputs::default(), None).unwrap();
     assert_eq!(fin.changed_state(), Some("{\"calls\":2}"));
 
     WEAVE_NODES.release_instance(42);
@@ -455,7 +457,7 @@ impl Compute for ExtAndShowWhen {
     description = "Resident node testing on_action before first compute_instance",
     resident = true,
     on_action = "handle_action",
-    cleanup = "on_cleanup",
+    cleanup = "on_cleanup"
 )]
 struct ActionBeforeComputeResident {
     #[action(label = "Bump")]
@@ -593,10 +595,7 @@ fn resident_on_action_before_first_compute_persists_instance_and_state() {
     let out = REG_PLUGIN
         .compute_instance(777, "ActionBeforeComputeResident", &Inputs::default(), &mut host, None)
         .unwrap();
-    assert_eq!(
-        out.get("out"),
-        Some(&Value::Json(json!({"counter": 11, "state": "{\"counter\":10}"})))
-    );
+    assert_eq!(out.get("out"), Some(&Value::Json(json!({"counter": 11, "state": "{\"counter\":10}"}))));
 
     REG_PLUGIN.release_instance(777);
     assert_eq!(RESIDENT_ACTION_DROPS.load(Ordering::Relaxed), before + 101);

@@ -345,12 +345,16 @@ fn the_draft_methods_are_served_only_with_drafts_on() {
     let methods = ok(&mut c, &mut s, "weave.methods", json!({}));
     let form = methods.as_array().unwrap().iter().find(|m| m["name"] == "node.form").unwrap();
     assert_eq!(form["revision"], "1.1-draft");
-    let tools = mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    let tools =
+        mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
     let tools = tools["result"]["tools"].as_array().unwrap();
     // Every method but `plugins.pin`: a pin records a person's answer, and
     // an MCP client is a model (D3).
     assert_eq!(tools.len(), c.specs().len() - 1);
-    assert!(!tools.iter().any(|t| t["name"] == "plugins_pin") && tools.iter().any(|t| t["name"] == "plugins_pins"));
+    assert!(
+        !tools.iter().any(|t| t["name"] == "plugins_pin")
+            && tools.iter().any(|t| t["name"] == "plugins_pins")
+    );
     let called = mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {"name": "plugins_pin", "arguments": {"set": "scratch_wasm", "component": "c", "sha256": "0"}}}))
         .unwrap();
@@ -373,7 +377,8 @@ fn a_form_is_the_kinds_control_rows_with_the_nodes_values() {
     assert_eq!(at_defaults["controls"], form["controls"]);
     assert_ne!(at_defaults["values"]["B"], json!(2.0));
     assert!(call(&mut c, &mut s, "node.form", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
-    assert!(call(&mut c, &mut s, "node.form", json!({"kind": "NoSuchKind"})).is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(call(&mut c, &mut s, "node.form", json!({"kind": "NoSuchKind"}))
+        .is_err_and(|e| e.code == RpcError::DOCUMENT));
 }
 
 #[test]
@@ -392,12 +397,16 @@ fn reconcile_binds_what_it_can_and_a_host_without_plugins_says_so() {
     let depth = ok(&mut c, &mut s, "history.state", json!({}))["undo_depth"].clone();
     assert_eq!(depth, 0, "not an undo step");
 
-    for (method, params) in [("plugins.list", json!({})), ("plugins.load", json!({"roots": ["/nowhere"]})),
-                             ("plugins.reload", json!({}))] {
+    for (method, params) in [
+        ("plugins.list", json!({})),
+        ("plugins.load", json!({"roots": ["/nowhere"]})),
+        ("plugins.reload", json!({})),
+    ] {
         let e = call(&mut c, &mut s, method, params).unwrap_err();
         assert_eq!(e.code, RpcError::UNSUPPORTED, "{method}");
     }
-    assert!(call(&mut c, &mut s, "plugins.reload", json!({"set": "x"})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(call(&mut c, &mut s, "plugins.reload", json!({"set": "x"}))
+        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
 }
 
 #[test]
@@ -413,7 +422,12 @@ fn group_update_renames_and_drops_members_as_one_undo_step() {
         .unwrap()
         .to_string();
     let group = |c: &mut Control, s: &mut NativeSession| {
-        ok(c, s, "graph.describe", json!({}))["groups"].as_array().unwrap().iter().find(|x| x["uuid"] == g).cloned()
+        ok(c, s, "graph.describe", json!({}))["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["uuid"] == g)
+            .cloned()
     };
 
     let r = ok(&mut c, &mut s, "group.update", json!({"uid": g, "title": "Two", "members": [m, a]}));
@@ -433,7 +447,10 @@ fn group_update_renames_and_drops_members_as_one_undo_step() {
         (json!({"uid": g, "members": [a, "nobody"]}), "not a member"),
         (json!({"uid": "nothing", "title": "x"}), "no group"),
     ] {
-        assert!(call(&mut c, &mut s, "group.update", params).is_err_and(|e| e.code == RpcError::INVALID_PARAMS), "{why}");
+        assert!(
+            call(&mut c, &mut s, "group.update", params).is_err_and(|e| e.code == RpcError::INVALID_PARAMS),
+            "{why}"
+        );
     }
 }
 
@@ -451,11 +468,20 @@ fn node_timing_counts_the_kernels_computes_and_starts_over_on_reset() {
     }
     let t = ok(&mut c, &mut s, "node.timing", json!({"uid": m, "reset": true}));
     assert_eq!(t["runs"], json!(3), "{t}");
-    let (last, mean, min, total) =
-        (t["last_ms"].as_f64().unwrap(), t["mean_ms"].as_f64().unwrap(), t["min_ms"].as_f64().unwrap(), t["total_ms"].as_f64().unwrap());
+    let (last, mean, min, total) = (
+        t["last_ms"].as_f64().unwrap(),
+        t["mean_ms"].as_f64().unwrap(),
+        t["min_ms"].as_f64().unwrap(),
+        t["total_ms"].as_f64().unwrap(),
+    );
     assert!(min <= mean && min <= last && total >= last && (total / 3.0 - mean).abs() < 1e-6, "{t}");
-    assert_eq!(ok(&mut c, &mut s, "node.timing", json!({"uid": m}))["runs"], json!(0), "reset after the answer");
-    let refused = call(&mut Control::new().with_drafts(false), &mut s, "node.timing", json!({"uid": m})).unwrap_err();
+    assert_eq!(
+        ok(&mut c, &mut s, "node.timing", json!({"uid": m}))["runs"],
+        json!(0),
+        "reset after the answer"
+    );
+    let refused =
+        call(&mut Control::new().with_drafts(false), &mut s, "node.timing", json!({"uid": m})).unwrap_err();
     assert_eq!(refused.code, RpcError::METHOD_NOT_FOUND, "a draft method");
 }
 
@@ -476,10 +502,15 @@ mod tables {
 
     impl Kernel for Show {
         fn compute(&mut self, _inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-            let a = Value::Array(Arc::new(Array::from_vec((0..6000).map(|i| i as f64 / 4.0).collect(), vec![1000, 2, 3]).unwrap()));
+            let a = Value::Array(Arc::new(
+                Array::from_vec((0..6000).map(|i| i as f64 / 4.0).collect(), vec![1000, 2, 3]).unwrap(),
+            ));
             ctx.display("grid", a.clone());
             ctx.display("raw", a);
-            ctx.display("rows", Value::from_json(&serde_json::json!({"columns": ["k"], "rows": [[1, true], ["x"]]})));
+            ctx.display(
+                "rows",
+                Value::from_json(&serde_json::json!({"columns": ["k"], "rows": [[1, true], ["x"]]})),
+            );
             Ok(KernelOutput::Scalar(Value::Int(1)))
         }
     }
@@ -520,7 +551,8 @@ mod tables {
 fn an_array_table_display_is_described_by_its_size_and_read_by_window() {
     let mut s = NativeSession::new(Arc::new(tables::Factory), vec![tables::declaration()]);
     let mut c = Control::new().with_drafts(true);
-    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": tables::KIND}))["uid"].as_str().unwrap().to_string();
+    let uid =
+        ok(&mut c, &mut s, "node.add", json!({"kind": tables::KIND}))["uid"].as_str().unwrap().to_string();
     ok(&mut c, &mut s, "graph.evaluate", json!({}));
     ok(&mut c, &mut s, "node.request", json!({"uid": uid, "port": "out"}));
 
@@ -534,8 +566,12 @@ fn an_array_table_display_is_described_by_its_size_and_read_by_window() {
     assert_eq!(displays["raw"].as_array().map(Vec::len), Some(1000), "another display gets its value");
     assert_eq!(displays["rows"]["rows"], json!([[1, true], ["x"]]), "hand-built rows stay inline");
 
-    let w = ok(&mut c, &mut s, "node.table",
-               json!({"uid": uid, "name": "grid", "row": 998, "rows": 50, "column": 0, "columns": 2}));
+    let w = ok(
+        &mut c,
+        &mut s,
+        "node.table",
+        json!({"uid": uid, "name": "grid", "row": 998, "rows": 50, "column": 0, "columns": 2}),
+    );
     assert_eq!((w["rows"].clone(), w["cols"].clone(), w["row"].clone()), (json!(1000), json!(6), json!(998)));
     assert_eq!(w["columns"], json!(["first", "1"]), "declared names, then indices");
     assert_eq!(w["cells"], json!([["1497", "1497.25"], ["1498.5", "1498.75"]]));
@@ -582,7 +618,8 @@ mod picker {
 
     impl NodeFactory for Factory {
         fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
-            let kernel = FnKernel(|i: &ValueMap, _: &mut Context| Ok(KernelOutput::Scalar(i["path"].clone())));
+            let kernel =
+                FnKernel(|i: &ValueMap, _: &mut Context| Ok(KernelOutput::Scalar(i["path"].clone())));
             (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
         }
     }
@@ -596,7 +633,8 @@ mod picker {
 fn a_path_with_a_history_remembers_its_picks_and_describes_them() {
     let mut s = NativeSession::new(std::sync::Arc::new(picker::Factory), vec![picker::declaration()]);
     let mut c = Control::new().with_drafts(true);
-    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": picker::KIND}))["uid"].as_str().unwrap().to_string();
+    let uid =
+        ok(&mut c, &mut s, "node.add", json!({"kind": picker::KIND}))["uid"].as_str().unwrap().to_string();
     let recent = |c: &mut Control, s: &mut NativeSession| {
         let d = ok(c, s, "node.describe", json!({"uid": uid}));
         let rows = d["params"].as_array().unwrap().clone();
@@ -616,8 +654,13 @@ fn a_path_with_a_history_remembers_its_picks_and_describes_them() {
     assert!(call(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "plain", "path": "x"}))
         .is_err_and(|e| e.code == RpcError::REFUSED && e.message.contains("keeps no history")));
     // A 1.0 client has no such method.
-    assert!(call(&mut Control::new().with_drafts(false), &mut s, "param.remember", json!({"uid": uid, "name": "path"}))
-        .is_err());
+    assert!(call(
+        &mut Control::new().with_drafts(false),
+        &mut s,
+        "param.remember",
+        json!({"uid": uid, "name": "path"})
+    )
+    .is_err());
 }
 
 /// A kernel that shows its `root` parameter as its permission tree's scope.
@@ -630,10 +673,11 @@ mod scoped {
     pub const KIND: &str = "Scoped";
 
     pub fn spec() -> NodeSpec {
-        NodeSpec::new(KIND)
-            .output("out", "int")
-            .param("root", Role::Internal, Value::str(""))
-            .param("modes", Role::Internal, Value::list(Vec::new()))
+        NodeSpec::new(KIND).output("out", "int").param("root", Role::Internal, Value::str("")).param(
+            "modes",
+            Role::Internal,
+            Value::list(Vec::new()),
+        )
     }
 
     pub struct Factory;
@@ -645,7 +689,10 @@ mod scoped {
                     Value::Str(s) => s.to_string(),
                     _ => String::new(),
                 };
-                ctx.display("modes", Value::from_json(&serde_json::json!({"roots": [root], "ceiling": null})));
+                ctx.display(
+                    "modes",
+                    Value::from_json(&serde_json::json!({"roots": [root], "ceiling": null})),
+                );
                 Ok(KernelOutput::Scalar(Value::Int(1)))
             });
             (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
@@ -675,7 +722,8 @@ fn a_folder_lists_only_under_the_roots_its_node_shows() {
 
     let mut s = NativeSession::new(Arc::new(scoped::Factory), vec![scoped::declaration()]);
     let mut c = Control::new().with_drafts(true);
-    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": scoped::KIND}))["uid"].as_str().unwrap().to_string();
+    let uid =
+        ok(&mut c, &mut s, "node.add", json!({"kind": scoped::KIND}))["uid"].as_str().unwrap().to_string();
     let list = |c: &mut Control, s: &mut NativeSession, path: &str| {
         call(c, s, "fs.list", json!({"uid": uid, "name": "modes", "path": path}))
     };
@@ -692,9 +740,20 @@ fn a_folder_lists_only_under_the_roots_its_node_shows() {
     );
     assert!(list(&mut c, &mut s, &other).is_err_and(|e| e.message.contains("not under a root")));
     assert!(list(&mut c, &mut s, &format!("{r}/../other")).is_err(), "no way round");
-    assert!(call(&mut c, &mut s, "fs.list", json!({"uid": uid, "name": "root", "path": r})).is_err(), "not a scope");
-    assert!(call(&mut Control::new().with_drafts(false), &mut s, "fs.list",
-                 json!({"uid": uid, "name": "modes", "path": r})).is_err(), "a draft method");
+    assert!(
+        call(&mut c, &mut s, "fs.list", json!({"uid": uid, "name": "root", "path": r})).is_err(),
+        "not a scope"
+    );
+    assert!(
+        call(
+            &mut Control::new().with_drafts(false),
+            &mut s,
+            "fs.list",
+            json!({"uid": uid, "name": "modes", "path": r})
+        )
+        .is_err(),
+        "a draft method"
+    );
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -818,7 +877,10 @@ fn an_edit_while_a_node_computes_cancels_it_and_it_runs_again() {
     settle(&mut c, &mut s);
     assert!(t.elapsed().as_millis() < 1500, "the long run was cancelled");
     let o = out(&mut c, &mut s, &a);
-    assert_eq!((o["value"].clone(), o["dirty"].clone(), o["state"].clone()), (json!(6.0), json!(false), json!("NORMAL")));
+    assert_eq!(
+        (o["value"].clone(), o["dirty"].clone(), o["state"].clone()),
+        (json!(6.0), json!(false), json!("NORMAL"))
+    );
 }
 
 #[test]
@@ -834,7 +896,10 @@ fn a_failed_node_waits_for_an_edit_and_blocking_calls_land_the_jobs_first() {
     let plain = ok(&mut Control::new().with_drafts(false), &mut s, "node.describe", json!({"uid": a}));
     assert!(plain.get("waiting").is_none());
     ok(&mut c, &mut s, "param.set", json!({"uid": a, "name": "fail", "value": false}));
-    assert!(ok(&mut c, &mut s, "node.describe", json!({"uid": a})).get("waiting").is_none(), "an edit lifts it");
+    assert!(
+        ok(&mut c, &mut s, "node.describe", json!({"uid": a})).get("waiting").is_none(),
+        "an edit lifts it"
+    );
     assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([a]), "an edit retries it");
 
     // A blocking evaluation waits for the job out.
@@ -847,7 +912,8 @@ fn a_failed_node_waits_for_an_edit_and_blocking_calls_land_the_jobs_first() {
 #[test]
 fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
     let (mut c, mut s) = slow_session();
-    let m = ok(&mut c, &mut s, "node.add", json!({"kind": slow::MANUAL, "params": {"a": 1.0, "ms": 10}}))["uid"]
+    let m = ok(&mut c, &mut s, "node.add", json!({"kind": slow::MANUAL, "params": {"a": 1.0, "ms": 10}}))
+        ["uid"]
         .as_str()
         .unwrap()
         .to_string();
@@ -873,7 +939,10 @@ fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
     assert_eq!(ok(&mut c, &mut s, "graph.start", json!({"run": [f]}))["started"], json!([f]));
     settle(&mut c, &mut s);
 
-    assert!(call(&mut c, &mut s, "graph.start", json!({"run": ["nope"]})).is_err(), "an unknown node is refused");
+    assert!(
+        call(&mut c, &mut s, "graph.start", json!({"run": ["nope"]})).is_err(),
+        "an unknown node is refused"
+    );
 }
 
 // ── R3.1: live mid-compute streaming (>= 20 Hz) ──────────────────────────
@@ -940,11 +1009,19 @@ fn min_live_hz() -> f64 {
     // Shared CI VMs (especially macOS runners) coalesce short `thread::sleep`
     // intervals under load; keep the strict 20 Hz gate locally while verifying
     // live mid-compute delivery and ordering reliably in CI.
-    if std::env::var_os("CI").is_some() { 6.0 } else { 20.0 }
+    if std::env::var_os("CI").is_some() {
+        6.0
+    } else {
+        20.0
+    }
 }
 
 fn min_live_ticks() -> usize {
-    if std::env::var_os("CI").is_some() { 3 } else { 9 }
+    if std::env::var_os("CI").is_some() {
+        3
+    } else {
+        9
+    }
 }
 
 #[test]
@@ -1011,7 +1088,10 @@ fn slow_task_emits_live_progress_and_display_at_20hz_via_flight() {
         "expected >= {min_ticks} ticks and >= {min_hz} Hz live updates for SlowTask, got {} ticks in {elapsed:.3}s ({hz:.1} Hz)",
         live_ticks.len()
     );
-    assert!(saw_mid_describe, "expected node.describe to reflect live progress & status_text while COMPUTING");
+    assert!(
+        saw_mid_describe,
+        "expected node.describe to reflect live progress & status_text while COMPUTING"
+    );
 
     let mut prev_p = 0i64;
     for ev in &live_ticks {
@@ -1149,7 +1229,8 @@ fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
     while !saw_added {
         let note = line(&mut reader);
         if note["method"] == "weave.events" {
-            saw_added = note["params"]["events"].as_array().unwrap().iter().any(|e| e["kind"] == "node_added");
+            saw_added =
+                note["params"]["events"].as_array().unwrap().iter().any(|e| e["kind"] == "node_added");
         }
     }
 
@@ -1230,18 +1311,16 @@ fn stale_run_gen_live_frames_are_discarded_on_mid_compute_edit_and_rerun() {
     settle(&mut c, &mut s);
 
     let after = ok(&mut c, &mut s, "events.take", json!({"since": edit_seq}));
-    let live_after: Vec<&J> = after["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|e| e["kind"] == "node.live")
-        .collect();
+    let live_after: Vec<&J> =
+        after["events"].as_array().unwrap().iter().filter(|e| e["kind"] == "node.live").collect();
     assert!(
         live_after.iter().all(|e| e["run_gen"].as_u64().unwrap() >= 2),
         "stale run_gen=1 frames leaked after edit: {live_after:?}"
     );
     assert!(
-        live_after.iter().any(|e| e["displays"]["status_text"].as_str().is_some_and(|t| t.starts_with("run2:"))),
+        live_after
+            .iter()
+            .any(|e| e["displays"]["status_text"].as_str().is_some_and(|t| t.starts_with("run2:"))),
         "expected run2 live updates: {live_after:?}"
     );
     assert_eq!(out(&mut c, &mut s, &uid)["value"], json!("run2"));
@@ -1274,15 +1353,12 @@ fn streaming_failure_mid_compute_preserves_displays_and_marks_waiting() {
 #[test]
 fn custom_namespace_dispatches_single_and_multidot_methods_across_transports() {
     let mut s = NativeSession::with_catalog();
-    s.register_namespace(
-        "silk",
-        |method, params| match method {
-            "run_action" => Ok(json!({"ok": true, "method": method, "params": params})),
-            "decisions.list" => Ok(json!({"decisions": ["d1", "d2"], "filter": params.get("filter")})),
-            "decisions.answer" => Ok(json!({"answered": params["id"], "choice": params["choice"]})),
-            other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("unknown silk method {other}"))),
-        },
-    )
+    s.register_namespace("silk", |method, params| match method {
+        "run_action" => Ok(json!({"ok": true, "method": method, "params": params})),
+        "decisions.list" => Ok(json!({"decisions": ["d1", "d2"], "filter": params.get("filter")})),
+        "decisions.answer" => Ok(json!({"answered": params["id"], "choice": params["choice"]})),
+        other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("unknown silk method {other}"))),
+    })
     .unwrap();
     s.register_namespace("alpha", |m, _| Ok(json!({"alpha": m}))).unwrap();
 
@@ -1339,8 +1415,22 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
 
     // Reject all 15 built-in namespaces + MCP "notifications".
     for builtin in [
-        "weave", "graph", "node", "history", "events", "ops", "wire", "param", "port", "group",
-        "session", "plugins", "document", "types", "fs", "notifications",
+        "weave",
+        "graph",
+        "node",
+        "history",
+        "events",
+        "ops",
+        "wire",
+        "param",
+        "port",
+        "group",
+        "session",
+        "plugins",
+        "document",
+        "types",
+        "fs",
+        "notifications",
     ] {
         let err = s.register_namespace(builtin, |_, _| Ok(json!({}))).unwrap_err();
         assert_eq!(err.code, RpcError::REFUSED, "built-in {builtin} must be refused");
@@ -1357,18 +1447,15 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
     // Duplicate registration refused and preserves original handler.
     let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen_orig = seen.clone();
-    s.register_namespace(
-        "silk",
-        move |sub, _| {
-            seen_orig.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            match sub {
-                "bad_params" => Err(RpcError::params("missing field")),
-                "refused" => Err(RpcError::new(RpcError::REFUSED, "denied")),
-                "node_err" => Err(RpcError::new(RpcError::NODE, "boom").with_data(json!({"detail": 42}))),
-                _ => Ok(json!({"original": true})),
-            }
-        },
-    )
+    s.register_namespace("silk", move |sub, _| {
+        seen_orig.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match sub {
+            "bad_params" => Err(RpcError::params("missing field")),
+            "refused" => Err(RpcError::new(RpcError::REFUSED, "denied")),
+            "node_err" => Err(RpcError::new(RpcError::NODE, "boom").with_data(json!({"detail": 42}))),
+            _ => Ok(json!({"original": true})),
+        }
+    })
     .unwrap();
     let dup = s.register_namespace("silk", |_, _| Ok(json!({"replacement": true}))).unwrap_err();
     assert_eq!(dup.code, RpcError::REFUSED);
@@ -1381,7 +1468,10 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
     assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), before);
 
     // Handler errors propagate verbatim.
-    assert_eq!(call(&mut c, &mut s, "silk.bad_params", json!({})).unwrap_err().code, RpcError::INVALID_PARAMS);
+    assert_eq!(
+        call(&mut c, &mut s, "silk.bad_params", json!({})).unwrap_err().code,
+        RpcError::INVALID_PARAMS
+    );
     assert_eq!(call(&mut c, &mut s, "silk.refused", json!({})).unwrap_err().code, RpcError::REFUSED);
     let node_err = call(&mut c, &mut s, "silk.node_err", json!({})).unwrap_err();
     assert_eq!(node_err.code, RpcError::NODE);
@@ -1399,11 +1489,8 @@ fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute
     let handle = std::thread::spawn(move || {
         let mut c = Control::new().with_drafts(true);
         let mut s = NativeSession::with_catalog();
-        s.register_namespace(
-            "silk",
-            |method, params| Ok(json!({"submethod": method, "params": params})),
-        )
-        .unwrap();
+        s.register_namespace("silk", |method, params| Ok(json!({"submethod": method, "params": params})))
+            .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline {
             server.poll(&mut c, &mut s);
@@ -1415,7 +1502,11 @@ fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute
     });
 
     let mut reader = BufReader::new(client_read);
-    writeln!(client_write, r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#).unwrap();
+    writeln!(
+        client_write,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#
+    )
+    .unwrap();
     client_write.flush().unwrap();
     assert_eq!(line(&mut reader)["id"], 1);
 
@@ -1485,10 +1576,17 @@ fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute
 fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
     let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
-    let kinds: Vec<&str> = kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
+    let kinds: Vec<&str> =
+        kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
     let numpy = weave_numpy::entries().len();
     assert_eq!(numpy, 33);
-    for kind in ["NumpyArithmeticNode", "PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode", "WasmFunctionNode"] {
+    for kind in [
+        "NumpyArithmeticNode",
+        "PolarsExcelReaderNode",
+        "PolarsExcelWriterNode",
+        "PolarsTableViewNode",
+        "WasmFunctionNode",
+    ] {
         assert!(kinds.contains(&kind), "{kind} missing");
     }
     for e in weave_numpy::entries() {
@@ -1497,7 +1595,8 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
 
     // A dynamic node describes the rows its shape has now, not the marker.
     let (mut c3, mut s3) = (Control::new().with_drafts(true), NativeSession::with_catalog());
-    let arr = ok(&mut c3, &mut s3, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))["uid"]
+    let arr = ok(&mut c3, &mut s3, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))
+        ["uid"]
         .as_str()
         .unwrap()
         .to_string();
@@ -1505,7 +1604,10 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let names: Vec<&str> = rows.as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert!(names.contains(&"dim_0") && names.contains(&"dim_1") && !names.contains(&"dim_2"), "{names:?}");
     assert!(rows.as_array().unwrap().iter().all(|r| r["kind"] != "dynamic"));
-    let multi = ok(&mut c3, &mut s3, "node.add", json!({"kind": "MultiIntOutputNode"}))["uid"].as_str().unwrap().to_string();
+    let multi = ok(&mut c3, &mut s3, "node.add", json!({"kind": "MultiIntOutputNode"}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let rows = ok(&mut c3, &mut s3, "node.describe", json!({"uid": multi}))["controls"].clone();
     assert!(rows.as_array().unwrap().iter().all(|r| r["kind"] != "dynamic"), "the standard library's too");
 
@@ -1521,7 +1623,11 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let loaded = ok(&mut c2, &mut s2, "session.load", json!({"text": text}));
     assert_eq!(loaded["dropped_wires"], json!([]));
     assert_eq!(ok(&mut c2, &mut s2, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 3);
-    assert_eq!(ok(&mut c2, &mut s2, "session.save", json!({}))["text"].as_str().unwrap(), text, "byte-stable");
+    assert_eq!(
+        ok(&mut c2, &mut s2, "session.save", json!({}))["text"].as_str().unwrap(),
+        text,
+        "byte-stable"
+    );
 }
 
 // ── §17.3: node.state, the view's select/focus, a relaunch ask ──────

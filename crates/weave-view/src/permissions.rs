@@ -34,7 +34,11 @@ fn index(mode: &str) -> usize {
 pub fn posix(path: &str) -> String {
     let p = path.trim().replace('\\', "/");
     let trimmed = p.trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.ends_with(':') { format!("{trimmed}/") } else { trimmed.to_string() }
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        format!("{trimmed}/")
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn parts(path: &str) -> Vec<&str> {
@@ -50,7 +54,11 @@ pub fn is_under(path: &str, root: &str) -> bool {
 
 /// The lower of two modes.
 pub fn min_mode<'a>(a: &'a str, b: &'a str) -> &'a str {
-    if index(a) <= index(b) { a } else { b }
+    if index(a) <= index(b) {
+        a
+    } else {
+        b
+    }
 }
 
 /// The mode of the longest rule covering *path*, if any covers it.
@@ -117,7 +125,8 @@ pub fn click(modes: &Modes, ceiling: Option<&Modes>, path: &str) -> Modes {
 /// there later follow it too.
 pub fn set_subtree(modes: &Modes, ceiling: Option<&Modes>, path: &str, mode: &str) -> Modes {
     let path = posix(path);
-    let kept: Modes = modes.iter().filter(|(p, _)| !is_under(p, &path)).map(|(p, m)| (p.clone(), m.clone())).collect();
+    let kept: Modes =
+        modes.iter().filter(|(p, _)| !is_under(p, &path)).map(|(p, m)| (p.clone(), m.clone())).collect();
     apply(&kept, ceiling, &path, mode)
 }
 
@@ -225,21 +234,39 @@ mod tests {
 
     #[test]
     fn a_level_is_set_as_one_rule_capped_at_its_ceiling() {
-        let modes = m(&[("D:/w", "read"), ("D:/w/a", "blocked"), ("D:/w/a/x", "read_write"), ("D:/w/b", "read_write")]);
+        let modes = m(&[
+            ("D:/w", "read"),
+            ("D:/w/a", "blocked"),
+            ("D:/w/a/x", "read_write"),
+            ("D:/w/b", "read_write"),
+        ]);
         // A folder and below: its own rules go, one rule stays.
         let out = set_subtree(&modes, None, "D:/w/a", "read_write");
         assert_eq!(out, m(&[("D:/w", "read"), ("D:/w/a", "read_write"), ("D:/w/b", "read_write")]));
         // Set to what it inherits: no rule at all.
-        assert_eq!(set_subtree(&modes, None, "D:/w/a", "read"), m(&[("D:/w", "read"), ("D:/w/b", "read_write")]));
+        assert_eq!(
+            set_subtree(&modes, None, "D:/w/a", "read"),
+            m(&[("D:/w", "read"), ("D:/w/b", "read_write")])
+        );
         // Every root.
         let roots = ["D:/w".to_string(), "E:/v".to_string()];
-        assert_eq!(set_all(&modes, None, &roots, "read_write"), m(&[("D:/w", "read_write"), ("E:/v", "read_write")]));
+        assert_eq!(
+            set_all(&modes, None, &roots, "read_write"),
+            m(&[("D:/w", "read_write"), ("E:/v", "read_write")])
+        );
         assert!(set_all(&modes, None, &roots, "blocked").is_empty(), "blocked is no rule");
         // Under a ceiling: capped as set; blocking is a rule, keeping the grant is none.
         let ceiling = m(&[("D:/w", "read")]);
         let c = Some(&ceiling);
-        assert!(set_all(&Modes::new(), c, &roots, "read_write").is_empty(), "rw capped to the read grant: kept");
-        assert_eq!(set_all(&Modes::new(), c, &roots, "blocked"), m(&[("D:/w", "blocked")]), "E:/v is blocked anyway");
+        assert!(
+            set_all(&Modes::new(), c, &roots, "read_write").is_empty(),
+            "rw capped to the read grant: kept"
+        );
+        assert_eq!(
+            set_all(&Modes::new(), c, &roots, "blocked"),
+            m(&[("D:/w", "blocked")]),
+            "E:/v is blocked anyway"
+        );
     }
 
     #[test]
@@ -247,7 +274,9 @@ mod tests {
         let s = Scope::parse(&json!({"roots": ["D:\\a\\", " ", "E:/b"], "ceiling": null}));
         assert_eq!(s.roots, ["D:/a", "E:/b"]);
         assert!(s.ceiling.is_none() && s.contains("D:/a/x") && !s.contains("D:/ab"));
-        let s = Scope::parse(&json!({"roots": ["D:/a"], "ceiling": [{"path": "D:/a", "mode": "read"}, {"mode": "read"}]}));
+        let s = Scope::parse(
+            &json!({"roots": ["D:/a"], "ceiling": [{"path": "D:/a", "mode": "read"}, {"mode": "read"}]}),
+        );
         assert_eq!(s.ceiling, Some(m(&[("D:/a", "read")])));
         assert_eq!(Scope::parse(&json!("junk")), Scope::default());
         assert_eq!(posix("C:\\"), "C:/");

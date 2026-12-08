@@ -124,7 +124,8 @@ impl Grip {
         let seg = |a: Point, b: Point| {
             let (dx, dy) = (b.x - a.x, b.y - a.y);
             let len = dx * dx + dy * dy;
-            let t = if len > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+            let t =
+                if len > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
             ((p.x - a.x - t * dx).powi(2) + (p.y - a.y - t * dy).powi(2)).sqrt()
         };
         let (vx, vy) = (p.x - c, p.y - c);
@@ -297,7 +298,8 @@ impl GroupBox {
             return (w, self.header.h);
         }
         let leaf = |u: &str| self.leaves.iter().find(|l| l.0 == u).map_or((0.0, 0.0), |l| l.1);
-        let body = crate::group::height(&self.spec.layout, w - self.chrome.0, &leaf, crate::group::Fit::Least);
+        let body =
+            crate::group::height(&self.spec.layout, w - self.chrome.0, &leaf, crate::group::Fit::Least);
         (w, self.chrome.1 + body)
     }
 
@@ -345,7 +347,8 @@ pub enum WireStyle {
 
 impl WireStyle {
     /// Each style, in the order a toggle steps through them.
-    pub const ALL: [WireStyle; 4] = [WireStyle::Curve, WireStyle::Straight, WireStyle::Angular, WireStyle::Orthogonal];
+    pub const ALL: [WireStyle; 4] =
+        [WireStyle::Curve, WireStyle::Straight, WireStyle::Angular, WireStyle::Orthogonal];
 
     /// Its settings name, as Qt's `connection_type` spells it.
     pub fn name(self) -> &'static str {
@@ -450,7 +453,10 @@ pub fn bezier(from: Point, to: Point, curvature: f64) -> [Point; 4] {
 /// Orthogonal routes for *wires* (output spot, input spot, the indices of
 /// their nodes in *boxes*) around *boxes*, by [`crate::subway`]'s router:
 /// one polyline of corners per wire, in order.
-pub fn route_orthogonal(boxes: &[Rect], wires: &[(Point, Point, Option<usize>, Option<usize>)]) -> Vec<Vec<Point>> {
+pub fn route_orthogonal(
+    boxes: &[Rect],
+    wires: &[(Point, Point, Option<usize>, Option<usize>)],
+) -> Vec<Vec<Point>> {
     use crate::subway;
     let p = |q: Point| subway::Point::new(q.x as f32, q.y as f32);
     let rects: Vec<subway::Rect> = boxes
@@ -462,7 +468,12 @@ pub fn route_orthogonal(boxes: &[Rect], wires: &[(Point, Point, Option<usize>, O
         .collect();
     let conns: Vec<subway::SubwayConnection> = wires
         .iter()
-        .map(|(a, b, sa, sb)| subway::SubwayConnection { start: p(*a), end: p(*b), start_obstacle: *sa, end_obstacle: *sb })
+        .map(|(a, b, sa, sb)| subway::SubwayConnection {
+            start: p(*a),
+            end: p(*b),
+            start_obstacle: *sa,
+            end_obstacle: *sb,
+        })
         .collect();
     subway::compute_subway_routes(&rects, &conns, &subway::SubwayOptions::default())
         .into_iter()
@@ -533,7 +544,11 @@ impl Metrics {
             return 0.0;
         }
         let h: f64 = rows.into_iter().map(|r| self.row_height(r)).sum();
-        if h > 0.0 { h + self.form_gap } else { 0.0 }
+        if h > 0.0 {
+            h + self.form_gap
+        } else {
+            0.0
+        }
     }
 }
 
@@ -572,10 +587,7 @@ pub fn labels_least_width(node: &NodeView, ch: f64) -> f64 {
         return 0.0;
     }
     let chars = |ports: &[crate::graph::PortView]| {
-        ports
-            .iter()
-            .map(|p| port_label(&p.name, &p.datatype).chars().count() as f64)
-            .fold(0.0, f64::max)
+        ports.iter().map(|p| port_label(&p.name, &p.datatype).chars().count() as f64).fold(0.0, f64::max)
     };
     let title = node.title.chars().count() as f64 * ch + HEADER_ACTIONS_ROOM;
     let ports = if node.ports_collapsed || node.inputs.is_empty() || node.outputs.is_empty() {
@@ -640,7 +652,16 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
             at: spot(i, node.outputs.len(), true),
         });
     }
-    NodeBox { uid: node.uid.clone(), rect, header, ports, minimized: node.minimized, summary, pane: None, group: None }
+    NodeBox {
+        uid: node.uid.clone(),
+        rect,
+        header,
+        ports,
+        minimized: node.minimized,
+        summary,
+        pane: None,
+        group: None,
+    }
 }
 
 /// The least width of a member's pane.
@@ -649,7 +670,11 @@ pub const PANE_MIN_WIDTH: f64 = 120.0;
 /// Group *spec* laid out as one node over its members' panes, the members
 /// as *graph* holds them, with its alias ports (each a member's port):
 /// `None` when one of them is not there.
-pub fn group_box(spec: &crate::group::GroupSpec, graph: &GraphModel, m: &Metrics) -> Option<(GroupBox, Vec<PortSpot>)> {
+pub fn group_box(
+    spec: &crate::group::GroupSpec,
+    graph: &GraphModel,
+    m: &Metrics,
+) -> Option<(GroupBox, Vec<PortSpot>)> {
     use crate::group::{height, least_width, natural, place, Fit};
     let lead = graph.nodes.get(spec.members.first()?)?;
     if spec.members.iter().any(|u| !graph.nodes.contains_key(u)) {
@@ -699,7 +724,12 @@ pub fn group_box(spec: &crate::group::GroupSpec, graph: &GraphModel, m: &Metrics
             } else {
                 y + m.header + m.body_padding + m.port_row * (i as f64 + 0.5)
             };
-            ports.push(PortSpot { node: e.member.clone(), name: e.port.clone(), output, at: Point::new(if output { x + w } else { x }, py) });
+            ports.push(PortSpot {
+                node: e.member.clone(),
+                name: e.port.clone(),
+                output,
+                at: Point::new(if output { x + w } else { x }, py),
+            });
             labels.push(e.label.clone().unwrap_or_else(|| format!("{} · {}", title_of(&e.member), e.port)));
         }
     }
@@ -716,25 +746,28 @@ pub fn group_box(spec: &crate::group::GroupSpec, graph: &GraphModel, m: &Metrics
         memory.retain(|(g, _)| *g != spec.uid);
         memory.extend(gutters.iter().filter(|g| g.restacked).map(|g| (spec.uid.clone(), g.path.clone())));
     }
-    Some((GroupBox {
-        uid: spec.uid.clone(),
-        title: spec.title.clone(),
-        color: spec.color,
-        members: spec.members.clone(),
-        rect,
-        header,
-        labels,
-        panes,
-        gutters,
-        natural: natural_size,
-        minimized: spec.minimized,
-        ports_collapsed: spec.ports_collapsed,
-        captions: spec.captions,
-        spec: spec.clone(),
-        leaves: spec.members.iter().map(|u| (u.clone(), leaf(u))).collect(),
-        chrome,
-        least_width,
-    }, ports))
+    Some((
+        GroupBox {
+            uid: spec.uid.clone(),
+            title: spec.title.clone(),
+            color: spec.color,
+            members: spec.members.clone(),
+            rect,
+            header,
+            labels,
+            panes,
+            gutters,
+            natural: natural_size,
+            minimized: spec.minimized,
+            ports_collapsed: spec.ports_collapsed,
+            captions: spec.captions,
+            spec: spec.clone(),
+            leaves: spec.members.iter().map(|u| (u.clone(), leaf(u))).collect(),
+            chrome,
+            least_width,
+        },
+        ports,
+    ))
 }
 
 impl Layout {
@@ -811,7 +844,11 @@ impl Layout {
             None => boxes.iter().position(|b| b.uid == uid && b.pane.is_none()),
         };
         let find = |uid: &str, name: &str, output: bool| {
-            boxes[outer(uid)?].ports.iter().find(|p| p.node == uid && p.name == name && p.output == output).map(|p| p.at)
+            boxes[outer(uid)?]
+                .ports
+                .iter()
+                .find(|p| p.node == uid && p.name == name && p.output == output)
+                .map(|p| p.at)
         };
         // Where a wire whose port has gone ends: the node's edge (right for
         // an output, left for an input) beside its header; a group's
@@ -884,7 +921,12 @@ impl Layout {
                         .filter(|b| members.iter().any(|m| m.as_str() == Some(b.uid.as_str())))
                         .map(|b| b.rect)
                         .reduce(|a, b| a.union(&b))?;
-                    Some(Rect::new(r.x - GROUP_MARGIN, r.y - GROUP_MARGIN, r.w + 2.0 * GROUP_MARGIN, r.h + 2.0 * GROUP_MARGIN))
+                    Some(Rect::new(
+                        r.x - GROUP_MARGIN,
+                        r.y - GROUP_MARGIN,
+                        r.w + 2.0 * GROUP_MARGIN,
+                        r.h + 2.0 * GROUP_MARGIN,
+                    ))
                 };
                 Some((uid, placed().or_else(around)?))
             })

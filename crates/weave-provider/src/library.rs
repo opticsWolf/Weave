@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value as Json;
 use weave_core::declaration::Declaration;
-use weave_node::abi::{self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult, WeaveValue};
+use weave_node::abi::{
+    self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult, WeaveValue,
+};
 use weave_node::{Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
@@ -48,19 +50,8 @@ type Compute13Fn = unsafe extern "C" fn(
     *const WeaveHost13,
     *mut WeaveResult,
 );
-type FactsFn = unsafe extern "C" fn(
-    WeaveBytes,
-    *mut WeaveNamed,
-    usize,
-    *const WeaveBytes,
-    *mut WeaveResult,
-);
-type StructureFn = unsafe extern "C" fn(
-    WeaveBytes,
-    WeaveBytes,
-    *const WeaveBytes,
-    *mut WeaveResult,
-);
+type FactsFn = unsafe extern "C" fn(WeaveBytes, *mut WeaveNamed, usize, *const WeaveBytes, *mut WeaveResult);
+type StructureFn = unsafe extern "C" fn(WeaveBytes, WeaveBytes, *const WeaveBytes, *mut WeaveResult);
 type OnActionFn = unsafe extern "C" fn(
     WeaveBytes,
     u64,
@@ -146,12 +137,14 @@ impl LibraryBackend {
         let wanted_ref: weave_contracts::ContractRef =
             revision.parse().map_err(|e: weave_contracts::Refused| e.message)?;
         let loaded = versioned_copy(path)?;
-        let lib = unsafe { libloading::Library::new(&loaded) }.map_err(|e| format!("{}: {e}", path.display()))?;
+        let lib =
+            unsafe { libloading::Library::new(&loaded) }.map_err(|e| format!("{}: {e}", path.display()))?;
         // Never unloaded (see the module's notes).
         let lib: &'static libloading::Library = Box::leak(Box::new(lib));
         unsafe fn sym<T: Copy>(lib: &'static libloading::Library, name: &str) -> Result<T, String> {
-            let s: libloading::Symbol<T> =
-                lib.get(name.as_bytes()).map_err(|_| format!("it does not export {name}, which weave_node.h declares"))?;
+            let s: libloading::Symbol<T> = lib
+                .get(name.as_bytes())
+                .map_err(|_| format!("it does not export {name}, which weave_node.h declares"))?;
             Ok(*s)
         }
         let (rev_fn, calls, threads_fn) = unsafe {
@@ -374,10 +367,9 @@ fn decode_hook_outcome(filled: Filled) -> Result<HookOutcome, String> {
                     eff["name"].as_str().unwrap_or("").to_string(),
                     take_val(eff, &mut arrays)?,
                 ),
-                "set" => UiEffect::Set(
-                    eff["name"].as_str().unwrap_or("").to_string(),
-                    take_val(eff, &mut arrays)?,
-                ),
+                "set" => {
+                    UiEffect::Set(eff["name"].as_str().unwrap_or("").to_string(), take_val(eff, &mut arrays)?)
+                }
                 "enabled" => UiEffect::Enabled(
                     eff["name"].as_str().unwrap_or("").to_string(),
                     eff["enabled"].as_bool().unwrap_or(false),
@@ -451,12 +443,7 @@ impl Backend for LibraryBackend {
         self.calls13.is_some()
     }
 
-    fn facts(
-        &self,
-        kind: &str,
-        values: Vec<(String, Value)>,
-        state: Option<String>,
-    ) -> Result<Json, String> {
+    fn facts(&self, kind: &str, values: Vec<(String, Value)>, state: Option<String>) -> Result<Json, String> {
         let Some(c13) = self.calls13 else {
             return Err(format!("{kind} ({}) does not support facts", self.revision));
         };
@@ -480,12 +467,7 @@ impl Backend for LibraryBackend {
         serde_json::from_str(&text).map_err(|e| format!("facts JSON: {e}"))
     }
 
-    fn structure(
-        &self,
-        kind: &str,
-        facts: &Json,
-        state: Option<String>,
-    ) -> Result<Json, String> {
+    fn structure(&self, kind: &str, facts: &Json, state: Option<String>) -> Result<Json, String> {
         let Some(c13) = self.calls13 else {
             return Err(format!("{kind} ({}) does not support structure", self.revision));
         };
@@ -575,7 +557,12 @@ impl Backend for LibraryBackend {
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {
         let mut filled = Filled { result: WeaveResult::empty(), release: self.calls.release };
         unsafe {
-            (self.calls.migrate)(WeaveBytes::of(kind.as_bytes()), from, WeaveBytes::of(state.as_bytes()), &mut filled.result)
+            (self.calls.migrate)(
+                WeaveBytes::of(kind.as_bytes()),
+                from,
+                WeaveBytes::of(state.as_bytes()),
+                &mut filled.result,
+            )
         };
         filled.into_result()
     }

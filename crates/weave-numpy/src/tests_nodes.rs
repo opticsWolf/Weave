@@ -18,7 +18,9 @@ use weave_core::value::ValueMap;
 
 use crate::math::input;
 use crate::nd::{self, Nd};
-use crate::stats::{empties, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting};
+use crate::stats::{
+    empties, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting,
+};
 use crate::{entry, get_f64, get_i64, get_str, out, DynamicHooks};
 
 const OUTS: &[&str] = &["statistic", "p_value"];
@@ -187,8 +189,10 @@ fn shapiro(x: &[f64]) -> (f64, f64) {
     let c: Vec<f64> = m.iter().map(|v| mtm.powf(-0.5) * v).collect();
     let (mnm1, mn) = (m[n - 2], m[n - 1]);
     let (cnm1, cn) = (c[n - 2], c[n - 1]);
-    let an = cn + 0.221157 * u - 0.147981 * u.powi(2) - 2.071190 * u.powi(3) + 4.434685 * u.powi(4) - 2.706056 * u.powi(5);
-    let anm1 = cnm1 + 0.042981 * u - 0.293762 * u.powi(2) - 1.752461 * u.powi(3) + 5.682633 * u.powi(4) - 3.582633 * u.powi(5);
+    let an = cn + 0.221157 * u - 0.147981 * u.powi(2) - 2.071190 * u.powi(3) + 4.434685 * u.powi(4)
+        - 2.706056 * u.powi(5);
+    let anm1 = cnm1 + 0.042981 * u - 0.293762 * u.powi(2) - 1.752461 * u.powi(3) + 5.682633 * u.powi(4)
+        - 3.582633 * u.powi(5);
     let phi = if n <= 5 {
         (mtm - 2.0 * mn * mn) / (1.0 - 2.0 * an * an)
     } else {
@@ -235,7 +239,8 @@ fn skew_z(x: &[f64]) -> f64 {
     }
     let b2 = if zero { f64::NAN } else { m3 / m2.powf(1.5) };
     let mut y = b2 * (((n + 1.0) * (n + 3.0)) / (6.0 * (n - 2.0))).sqrt();
-    let beta2 = 3.0 * (n * n + 27.0 * n - 70.0) * (n + 1.0) * (n + 3.0) / ((n - 2.0) * (n + 5.0) * (n + 7.0) * (n + 9.0));
+    let beta2 = 3.0 * (n * n + 27.0 * n - 70.0) * (n + 1.0) * (n + 3.0)
+        / ((n - 2.0) * (n + 5.0) * (n + 7.0) * (n + 9.0));
     let w2 = -1.0 + (2.0 * (beta2 - 1.0)).sqrt();
     let delta = 1.0 / (0.5 * w2.ln()).sqrt();
     let alpha = (2.0 / (w2 - 1.0)).sqrt();
@@ -256,11 +261,16 @@ fn kurtosis_z(x: &[f64]) -> f64 {
     let e = 3.0 * (n - 1.0) / (n + 1.0);
     let varb2 = 24.0 * n * (n - 2.0) * (n - 3.0) / ((n + 1.0) * (n + 1.0) * (n + 3.0) * (n + 5.0));
     let x = (b2 - e) / varb2.sqrt();
-    let sqrtbeta1 = 6.0 * (n * n - 5.0 * n + 2.0) / ((n + 7.0) * (n + 9.0)) * ((6.0 * (n + 3.0) * (n + 5.0)) / (n * (n - 2.0) * (n - 3.0))).sqrt();
+    let sqrtbeta1 = 6.0 * (n * n - 5.0 * n + 2.0) / ((n + 7.0) * (n + 9.0))
+        * ((6.0 * (n + 3.0) * (n + 5.0)) / (n * (n - 2.0) * (n - 3.0))).sqrt();
     let a = 6.0 + 8.0 / sqrtbeta1 * (2.0 / sqrtbeta1 + (1.0 + 4.0 / (sqrtbeta1 * sqrtbeta1)).sqrt());
     let term1 = 1.0 - 2.0 / (9.0 * a);
     let denom = 1.0 + x * (2.0 / (a - 4.0)).sqrt();
-    let term2 = if denom == 0.0 { f64::NAN } else { denom.signum() * ((1.0 - 2.0 / a) / denom.abs()).powf(1.0 / 3.0) };
+    let term2 = if denom == 0.0 {
+        f64::NAN
+    } else {
+        denom.signum() * ((1.0 - 2.0 / a) / denom.abs()).powf(1.0 / 3.0)
+    };
     (term1 - term2) / (2.0 / (9.0 * a)).sqrt()
 }
 
@@ -332,7 +342,10 @@ fn f_oneway(samples: &[Vec<f64>]) -> (f64, f64) {
     let centred: Vec<f64> = all.iter().map(|v| v - offset).collect();
     let normalized_ss = centred.iter().sum::<f64>().powi(2) / bign;
     let sstot = centred.iter().map(|v| v * v).sum::<f64>() - normalized_ss;
-    let ssbn = samples.iter().map(|s| s.iter().map(|v| v - offset).sum::<f64>().powi(2) / s.len() as f64).sum::<f64>()
+    let ssbn = samples
+        .iter()
+        .map(|s| s.iter().map(|v| v - offset).sum::<f64>().powi(2) / s.len() as f64)
+        .sum::<f64>()
         - normalized_ss;
     let sswn = sstot - ssbn;
     let (dfbn, dfwn) = (k - 1.0, bign - k);
@@ -363,11 +376,8 @@ impl Anova {
         }
         let axis_val = get_i64(inputs, "axis", -1)?;
         let refs: Vec<&Nd> = arrays.iter().collect();
-        let (arrays, ax) = if axis_val == -1 {
-            along(&refs, None)
-        } else {
-            along(&refs, test_axis(&arrays[0], axis_val)?)
-        };
+        let (arrays, ax) =
+            if axis_val == -1 { along(&refs, None) } else { along(&refs, test_axis(&arrays[0], axis_val)?) };
         let k = arrays.len();
         per_lane(&arrays, ax, f_oneway).map(|t| Ok((t, k)))
     }

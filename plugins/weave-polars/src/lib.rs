@@ -30,14 +30,16 @@ pub mod frame;
 
 use frame::{Column, Frame};
 
-const DECLARATIONS: &[&str] = &[include_str!("../declarations/excel.json"), include_str!("../declarations/tableview.json")];
+const DECLARATIONS: &[&str] =
+    &[include_str!("../declarations/excel.json"), include_str!("../declarations/tableview.json")];
 
 fn table() -> &'static HashMap<String, Arc<Declaration>> {
     static TABLE: OnceLock<HashMap<String, Arc<Declaration>>> = OnceLock::new();
     TABLE.get_or_init(|| {
         let mut out = HashMap::new();
         for text in DECLARATIONS {
-            let list: Vec<Declaration> = serde_json::from_str(text).expect("an embedded declaration file parses");
+            let list: Vec<Declaration> =
+                serde_json::from_str(text).expect("an embedded declaration file parses");
             for mut d in list {
                 d.language = "rust".into();
                 d.provider = "native".into();
@@ -163,7 +165,10 @@ fn array_cells(a: &weave_core::array::Array) -> Vec<Value> {
     let n = a.len();
     if a.dtype().is_complex() {
         let (rows, cols) = a.grid();
-        return (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c))).map(|(r, c)| Value::str(a.cell_text(r, c))).collect();
+        return (0..rows)
+            .flat_map(|r| (0..cols).map(move |c| (r, c)))
+            .map(|(r, c)| Value::str(a.cell_text(r, c)))
+            .collect();
     }
     let xs = a.to_f64();
     (0..n)
@@ -199,10 +204,14 @@ fn array_frame(a: &weave_core::array::Array) -> Option<Frame> {
 fn list_column(cells: &[Value]) -> Option<Column> {
     let some = || cells.iter().filter(|c| !matches!(c, Value::None));
     if some().all(|c| matches!(c, Value::Bool(_))) && some().next().is_some() {
-        return Some(Column::Bool(cells.iter().map(|c| if let Value::Bool(b) = c { Some(*b) } else { None }).collect()));
+        return Some(Column::Bool(
+            cells.iter().map(|c| if let Value::Bool(b) = c { Some(*b) } else { None }).collect(),
+        ));
     }
     if some().all(|c| matches!(c, Value::Int(_))) && some().next().is_some() {
-        return Some(Column::Int(cells.iter().map(|c| if let Value::Int(i) = c { Some(*i) } else { None }).collect()));
+        return Some(Column::Int(
+            cells.iter().map(|c| if let Value::Int(i) = c { Some(*i) } else { None }).collect(),
+        ));
     }
     if some().all(|c| matches!(c, Value::Int(_) | Value::Float(_))) && some().next().is_some() {
         return Some(Column::Float(
@@ -217,7 +226,10 @@ fn list_column(cells: &[Value]) -> Option<Column> {
         ));
     }
     Some(Column::Str(
-        cells.iter().map(|c| if matches!(c, Value::None) { None } else { Some(Arc::from(py::str(c))) }).collect(),
+        cells
+            .iter()
+            .map(|c| if matches!(c, Value::None) { None } else { Some(Arc::from(py::str(c))) })
+            .collect(),
     ))
 }
 

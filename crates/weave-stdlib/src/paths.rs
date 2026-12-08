@@ -314,7 +314,9 @@ impl Kernel for AdvancedPath {
                 let (name, stem, ext) = resolve_name(&PyPath::of(path_in));
                 out([("filename_out", name), ("stem", stem), ("extension", ext)])
             }
-            Some("Resolve Name") => out([("filename_out", Value::None), ("stem", Value::None), ("extension", Value::None)]),
+            Some("Resolve Name") => {
+                out([("filename_out", Value::None), ("stem", Value::None), ("extension", Value::None)])
+            }
             Some("Resolve Absolute") if py::truthy(path_in) => {
                 out([("path_out", path_value(&PyPath::of(path_in).resolve()))])
             }

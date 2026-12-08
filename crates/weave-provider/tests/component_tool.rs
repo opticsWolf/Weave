@@ -19,13 +19,19 @@ fn tool() -> Command {
 
 #[test]
 fn the_entry_for_a_library_names_its_revision_and_kinds() {
-    let out = tool().arg(demo_library()).args(["--provider", "native", "--id", "demo.kernels"]).output().unwrap();
+    let out =
+        tool().arg(demo_library()).args(["--provider", "native", "--id", "demo.kernels"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("[[component]]\nid = \"demo.kernels\"\nprovider = \"native\"\n"), "{text}");
     assert!(text.contains("contract = \"weave-node 1.3\""), "{text}");
-    assert!(text.contains(r#"nodes = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]"#)
-        || ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"].iter().all(|k| text.contains(&format!("{k:?}"))), "{text}");
+    assert!(
+        text.contains(r#"nodes = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]"#)
+            || ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]
+                .iter()
+                .all(|k| text.contains(&format!("{k:?}"))),
+        "{text}"
+    );
     assert!(!text.contains("sha256"));
     let pinned = tool().arg(demo_library()).args(["--provider", "native", "--pin"]).output().unwrap();
     let digest = weave_provider::backend::file_digest(&demo_library()).unwrap();
@@ -34,7 +40,8 @@ fn the_entry_for_a_library_names_its_revision_and_kinds() {
 
 #[test]
 fn its_declarations_are_what_the_build_declares_for_tier_one() {
-    let out = tool().arg(demo_library()).args(["--provider", "native", "--declarations", "-"]).output().unwrap();
+    let out =
+        tool().arg(demo_library()).args(["--provider", "native", "--declarations", "-"]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("only the declarations, as JSON");
     let decls = doc["declarations"].as_array().unwrap();
@@ -63,7 +70,8 @@ fn written_into_a_set_it_replaces_the_stale_entry_and_the_set_loads() {
          contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n",
     )
     .unwrap();
-    let out = tool().arg(demo_library()).args(["--provider", "native", "--write"]).arg(&set).output().unwrap();
+    let out =
+        tool().arg(demo_library()).args(["--provider", "native", "--write"]).arg(&set).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = std::fs::read_to_string(set.join("weave-plugin.toml")).unwrap();
     assert!(!text.contains("DemoGone") && !text.contains("old.so"), "{text}");
@@ -71,7 +79,10 @@ fn written_into_a_set_it_replaces_the_stale_entry_and_the_set_loads() {
     assert!(text.contains("id = \"demo.proc\""), "the other component is kept");
     assert!(set.join("bin").join(demo_library().file_name().unwrap()).is_file(), "the build is copied in");
     // Only the library component, so the namespaces do not collide.
-    let only_lib = text[..text.find("id = \"demo.proc\"").unwrap()].trim_end().trim_end_matches("[[component]]").to_string();
+    let only_lib = text[..text.find("id = \"demo.proc\"").unwrap()]
+        .trim_end()
+        .trim_end_matches("[[component]]")
+        .to_string();
     std::fs::write(set.join("weave-plugin.toml"), only_lib + "\n").unwrap();
     let mut host = host();
     let mut c = weave_provider::Components::default();
@@ -88,7 +99,8 @@ fn a_component_gets_the_revision_it_was_built_against() {
     }
     let dir = scratch("component-tool-wasm");
     let guests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/guests");
-    for (source, minor, want) in [("kernels10.c", 0, "weave-node 1.0"), ("kernels11.c", 1, "weave-node 1.1")] {
+    for (source, minor, want) in [("kernels10.c", 0, "weave-node 1.0"), ("kernels11.c", 1, "weave-node 1.1")]
+    {
         let wasm = dir.join(source).with_extension("wasm");
         build_c_guest(&guests.join(source), minor, &wasm);
         let out = tool().arg(&wasm).args(["--provider", "wasm"]).output().unwrap();

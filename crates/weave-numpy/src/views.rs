@@ -69,7 +69,14 @@ fn show_when(c: &mut Json, when: Option<(&str, &str)>) {
 }
 
 /// An `Int` control as V6 serializes it.
-fn int_control(name: &str, label: &str, default: i64, min: i64, max: i64, when: Option<(&str, &str)>) -> Json {
+fn int_control(
+    name: &str,
+    label: &str,
+    default: i64,
+    min: i64,
+    max: i64,
+    when: Option<(&str, &str)>,
+) -> Json {
     let mut c = json!({
         "datatype": "int", "debounce_ms": 0, "default": default, "description": "", "kind": "int",
         "label": label, "maximum": max, "minimum": min, "name": name, "persisted": true,
@@ -111,8 +118,14 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
         "NumpyRangeNDNode" => {
             let (mut inputs, mut controls) = (Vec::new(), Vec::new());
             for d in 0..dims() {
-                let (start, stop, step, num) = (format!("Start {d}"), format!("Stop {d}"), format!("Step {d}"), format!("Num {d}"));
-                inputs.extend([port(&start, "float"), port(&stop, "float"), port(&step, "float"), port(&num, "int")]);
+                let (start, stop, step, num) =
+                    (format!("Start {d}"), format!("Stop {d}"), format!("Step {d}"), format!("Num {d}"));
+                inputs.extend([
+                    port(&start, "float"),
+                    port(&stop, "float"),
+                    port(&step, "float"),
+                    port(&num, "int"),
+                ]);
                 controls.extend([
                     json!({"kind": "separator"}),
                     float_control(&start, 0.0, -1e9, 1e9, None),
@@ -125,8 +138,11 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
         }
         "NumpyArraySlicerNode" => {
             let mut controls = Vec::new();
-            let shape: Vec<i64> =
-                facts.get("shape").and_then(Json::as_array).map(|s| s.iter().filter_map(Json::as_i64).collect()).unwrap_or_default();
+            let shape: Vec<i64> = facts
+                .get("shape")
+                .and_then(Json::as_array)
+                .map(|s| s.iter().filter_map(Json::as_i64).collect())
+                .unwrap_or_default();
             for (d, size) in shape.into_iter().enumerate() {
                 let mode = format!("mode_{d}");
                 let when = Some((mode.as_str(), "Index"));
@@ -149,7 +165,10 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
             json!({"inputs": [], "outputs": [], "controls": controls})
         }
         k => {
-            let (_, label, flat, when) = *AXIS.iter().find(|a| a.0 == k).unwrap_or_else(|| panic!("{k} is not a dynamic weave-numpy class"));
+            let (_, label, flat, when) = *AXIS
+                .iter()
+                .find(|a| a.0 == k)
+                .unwrap_or_else(|| panic!("{k} is not a dynamic weave-numpy class"));
             let ndim = facts.get("ndim").and_then(Json::as_i64).unwrap_or(1);
             let low = if flat { -1 } else { 0 };
             json!({"inputs": [], "outputs": [], "controls": [int_control("axis", label, low, low, (ndim - 1).max(0), when)]})

@@ -16,23 +16,25 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::dock::{
-    panel_handle, BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, Panel as DockPanel, PanelControl,
-    PanelEvent, PanelId, PanelInfo, PanelState,
-};
-use lace_gpui::geometry::{DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength};
-use lace_gpui::sidebar::Sidebars;
-use gpui_kit::component::input::InputState;
 use gpui_kit::component::ActiveTheme as _;
-use lace_widgets::controls::LineEdit;
-use gpui_kit::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, WeakEntity,
-    Window,
+use gpui_kit::component::dock::{
+    BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, Panel as DockPanel,
+    PanelControl, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle,
 };
-use serde_json::{json, Value as J};
+use gpui_kit::component::input::InputState;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
+};
+use lace_gpui::geometry::{
+    DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength,
+};
+use lace_gpui::sidebar::Sidebars;
+use lace_widgets::controls::LineEdit;
+use serde_json::{Value as J, json};
 use weave_view::panels::{LayoutDraft, PanelKind};
 
-use crate::{sel, WeaveWindow, INSPECTOR};
+use crate::{INSPECTOR, WeaveWindow, sel};
 
 /// What the layouts dialog's buttons run when clicked.
 type ButtonAction = Box<dyn Fn(&mut WeaveWindow, &mut Window, &mut Context<WeaveWindow>)>;
@@ -250,10 +252,19 @@ fn dock_placement(side: weave_gpui_ext::DockSide) -> DockPlacement {
 
 /// A dock state's tree as a layout of the panels in *views*, each once
 /// (`used`); what it names that is not there is left out.
-fn rebuild(state: &PanelState, views: &HashMap<String, Arc<dyn BasePanelView>>, used: &mut HashSet<String>, cx: &App) -> Option<DockLayout> {
+fn rebuild(
+    state: &PanelState,
+    views: &HashMap<String, Arc<dyn BasePanelView>>,
+    used: &mut HashSet<String>,
+    cx: &App,
+) -> Option<DockLayout> {
     match &state.info {
         PanelInfo::Stack { sizes, .. } => {
-            let mut split = if state.info.axis() == Some(gpui_kit::Axis::Vertical) { DockLayout::v_split() } else { DockLayout::h_split() };
+            let mut split = if state.info.axis() == Some(gpui_kit::Axis::Vertical) {
+                DockLayout::v_split()
+            } else {
+                DockLayout::h_split()
+            };
             let mut any = false;
             for (i, child) in state.children.iter().enumerate() {
                 if let Some(l) = rebuild(child, views, used, cx) {
@@ -320,7 +331,10 @@ pub fn dock_style(cx: &App) -> DockGeometryStyle {
         .outline(OutlineStyle::themed(px(1.0)))
         .splitter(|s| {
             s.thickness(px(3.0)).length(SplitterLength::Percent(1.0)).cap(SplitterCap::Rounded).colors(
-                SplitterColors::default().idle(theme.colors.background).hovered(theme.colors.primary).dragging(theme.colors.primary),
+                SplitterColors::default()
+                    .idle(theme.colors.background)
+                    .hovered(theme.colors.primary)
+                    .dragging(theme.colors.primary),
             )
         })
 }
@@ -355,7 +369,8 @@ impl WeaveWindow {
         }
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let (weave, this) = (cx.entity().downgrade(), cx.entity());
-        let canvas = cx.new(|cx| CanvasPanel { weave, focus, _redraw: cx.observe(&this, |_, _, cx| cx.notify()) });
+        let canvas =
+            cx.new(|cx| CanvasPanel { weave, focus, _redraw: cx.observe(&this, |_, _, cx| cx.notify()) });
         let (area, skin) = GeometryDockSkin::dock_area("weave", Some(1), dock_style(cx), window, cx);
         skin.set_close_button_visible(true, cx);
         let handle = panel_handle(canvas.clone());
@@ -420,7 +435,11 @@ impl WeaveWindow {
         v
     }
 
-    pub(crate) fn ext_panel_view(&mut self, ext: &dyn weave_gpui_ext::DockExtension, cx: &mut Context<Self>) -> Entity<ExtPanel> {
+    pub(crate) fn ext_panel_view(
+        &mut self,
+        ext: &dyn weave_gpui_ext::DockExtension,
+        cx: &mut Context<Self>,
+    ) -> Entity<ExtPanel> {
         let id = ext.id();
         if let Some(v) = self.ext_panel_views.get(id) {
             return v.clone();
@@ -452,7 +471,8 @@ impl WeaveWindow {
         if let Some(dock) = self.pending_layout.take() {
             self.arrange_dock(&area, dock, window, cx);
         }
-        let views: Vec<(String, Entity<NodePanel>)> = self.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let views: Vec<(String, Entity<NodePanel>)> =
+            self.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, view) in views {
             let shown = self.panels.get(&key).is_some_and(|p| !p.hidden);
             let id = PanelId::from(view.entity_id());
@@ -480,8 +500,13 @@ impl WeaveWindow {
         }
         // A dock left with nothing in it goes, rather than stand empty.
         self.retire_empty_docks(&area, window, cx);
-        let shown: Vec<(String, String)> =
-            self.panels.panels.iter().filter(|p| !p.hidden).map(|p| (p.key.clone(), p.title.clone())).collect();
+        let shown: Vec<(String, String)> = self
+            .panels
+            .panels
+            .iter()
+            .filter(|p| !p.hidden)
+            .map(|p| (p.key.clone(), p.title.clone()))
+            .collect();
         for (key, title) in shown {
             let view = self.panel_view(&key, cx);
             if view.read(cx).title.as_ref() != title {
@@ -492,7 +517,9 @@ impl WeaveWindow {
             }
             if !self.in_dock(PanelId::from(view.entity_id()), cx) {
                 let handle = panel_handle(view);
-                area.update(cx, |a, cx| a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx));
+                area.update(cx, |a, cx| {
+                    a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx)
+                });
             }
         }
         self.sync_ext_docks(&area, window, cx);
@@ -513,7 +540,12 @@ impl WeaveWindow {
     /// one leaves the dock, an open one joins the side its extension asks for.
     /// The compiled app (`sync_app_dock`) and the editor share it, so a
     /// `silk.*` dock toggles the same way in both.
-    pub(crate) fn sync_ext_docks(&mut self, area: &Entity<DockArea>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_ext_docks(
+        &mut self,
+        area: &Entity<DockArea>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let ext_views: Vec<(String, Entity<ExtPanel>)> =
             self.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (id, view) in ext_views {
@@ -610,8 +642,13 @@ impl WeaveWindow {
         // Mirrors of nodes that have gone close.
         let (nodes, layout) = (&self.canvas.graph.nodes, &self.canvas.layout);
         self.panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
-        let shown: Vec<(String, String)> =
-            self.panels.panels.iter().filter(|p| !p.hidden).map(|p| (p.key.clone(), p.title.clone())).collect();
+        let shown: Vec<(String, String)> = self
+            .panels
+            .panels
+            .iter()
+            .filter(|p| !p.hidden)
+            .map(|p| (p.key.clone(), p.title.clone()))
+            .collect();
         for (key, title) in shown {
             let view = self.panel_view(&key, cx);
             if view.read(cx).title.as_ref() != title {
@@ -630,7 +667,13 @@ impl WeaveWindow {
 
     /// Lay the dock out as *dock* (a `DockArea::dump`) says, with the
     /// panels that are shown.
-    fn arrange_dock(&mut self, area: &Entity<DockArea>, dock: J, window: &mut Window, cx: &mut Context<Self>) {
+    fn arrange_dock(
+        &mut self,
+        area: &Entity<DockArea>,
+        dock: J,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Ok(state) = serde_json::from_value::<DockAreaState>(dock) else { return };
         // The layout places every panel; none stays in a sidebar.
         let pinned: Vec<PanelId> = self
@@ -646,7 +689,8 @@ impl WeaveWindow {
         if let Some(c) = &self.canvas_panel {
             views.insert(CANVAS_KEY.to_string(), panel_handle(c.clone()));
         }
-        let keys: Vec<String> = self.panels.panels.iter().filter(|p| !p.hidden).map(|p| p.key.clone()).collect();
+        let keys: Vec<String> =
+            self.panels.panels.iter().filter(|p| !p.hidden).map(|p| p.key.clone()).collect();
         for key in keys {
             let v = self.panel_view(&key, cx);
             views.insert(key, panel_handle(v));
@@ -690,7 +734,9 @@ impl WeaveWindow {
                 }
             }
             // The canvas always has a place.
-            if !used.contains(CANVAS_KEY) && let Some(c) = views.get(CANVAS_KEY) {
+            if !used.contains(CANVAS_KEY)
+                && let Some(c) = views.get(CANVAS_KEY)
+            {
                 a.add_panel_view(c.clone(), DockPlacement::Center, None, window, cx);
             }
         });
@@ -898,7 +944,12 @@ impl WeaveWindow {
         Some(d)
     }
 
-    fn edit_draft(&mut self, edit: impl FnOnce(&mut LayoutDraft), window: &mut Window, cx: &mut Context<Self>) {
+    fn edit_draft(
+        &mut self,
+        edit: impl FnOnce(&mut LayoutDraft),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(mut d) = self.typed_draft(cx) else { return };
         edit(&mut d);
         self.set_draft(d, window, cx);
@@ -939,9 +990,11 @@ impl WeaveWindow {
         self.ensure_lace(cx);
         let button = |id: String, label: &str, on: ButtonAction| {
             let h = handle.clone();
-            div().debug_selector(sel(id.clone())).child(crate::lace_button(id, label).on_click(move |window, cx| {
-                let _ = h.update(cx, |w, cx| on(w, window, cx));
-            }))
+            div().debug_selector(sel(id.clone())).child(crate::lace_button(id, label).on_click(
+                move |window, cx| {
+                    let _ = h.update(cx, |w, cx| on(w, window, cx));
+                },
+            ))
         };
         let n = draft.entries.len();
         let mut list = div().flex().flex_col().gap_1();
@@ -953,44 +1006,81 @@ impl WeaveWindow {
                     .items_center()
                     .gap_1()
                     .debug_selector(sel(format!("layout-row:{i}")))
-                    .child(div().w(px(52.0)).text_xs().text_color(cx.theme().muted_foreground).child(SharedString::from(hint)))
+                    .child(
+                        div()
+                            .w(px(52.0))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(SharedString::from(hint)),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .h(gpui_kit::rems(1.5))
                             .debug_selector(sel(format!("layout-row:{i}:name")))
-                            .child(LineEdit::new(SharedString::from(format!("layout-row:{i}:edit")), input).fill()),
+                            .child(
+                                LineEdit::new(SharedString::from(format!("layout-row:{i}:edit")), input)
+                                    .fill(),
+                            ),
                     )
-                    .when(i > 0, |r| r.child(button(format!("layout-row:{i}:up"), "↑", Box::new(move |w, win, cx| w.edit_draft(|d| d.shift(i, -1), win, cx)))))
-                    .when(i + 1 < n, |r| r.child(button(format!("layout-row:{i}:down"), "↓", Box::new(move |w, win, cx| w.edit_draft(|d| d.shift(i, 1), win, cx)))))
-                    .when(n < weave_view::panels::MAX_LAYOUTS, |r| {
-                        r.child(button(format!("layout-row:{i}:copy"), "Duplicate", Box::new(move |w, win, cx| w.edit_draft(|d| d.duplicate(i), win, cx))))
+                    .when(i > 0, |r| {
+                        r.child(button(
+                            format!("layout-row:{i}:up"),
+                            "↑",
+                            Box::new(move |w, win, cx| w.edit_draft(|d| d.shift(i, -1), win, cx)),
+                        ))
                     })
-                    .child(button(format!("layout-row:{i}:remove"), "Remove", Box::new(move |w, win, cx| w.edit_draft(|d| d.remove(i), win, cx)))),
+                    .when(i + 1 < n, |r| {
+                        r.child(button(
+                            format!("layout-row:{i}:down"),
+                            "↓",
+                            Box::new(move |w, win, cx| w.edit_draft(|d| d.shift(i, 1), win, cx)),
+                        ))
+                    })
+                    .when(n < weave_view::panels::MAX_LAYOUTS, |r| {
+                        r.child(button(
+                            format!("layout-row:{i}:copy"),
+                            "Duplicate",
+                            Box::new(move |w, win, cx| w.edit_draft(|d| d.duplicate(i), win, cx)),
+                        ))
+                    })
+                    .child(button(
+                        format!("layout-row:{i}:remove"),
+                        "Remove",
+                        Box::new(move |w, win, cx| w.edit_draft(|d| d.remove(i), win, cx)),
+                    )),
             );
         }
         if n == 0 {
-            list = list.child(div().text_color(cx.theme().muted_foreground).child("No layouts yet: Layouts ▸ Add Layout keeps one."));
+            list = list.child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No layouts yet: Layouts ▸ Add Layout keeps one."),
+            );
         }
         let (ok, cancel) = (handle.clone(), handle.clone());
         let footer = div()
             .flex()
             .items_center()
             .gap_2()
-            .children(self.layout_problem.clone().map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))))
+            .children(
+                self.layout_problem
+                    .clone()
+                    .map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))),
+            )
             .child(div().flex_1())
-            .child(div().debug_selector(sel("layouts:cancel".into())).child(crate::lace_button("layouts:cancel", "Cancel").on_click(
-                move |_, cx| {
+            .child(div().debug_selector(sel("layouts:cancel".into())).child(
+                crate::lace_button("layouts:cancel", "Cancel").on_click(move |_, cx| {
                     let _ = cancel.update(cx, |w, cx| w.cancel_layouts(cx));
-                },
-            )))
-            .child(div().debug_selector(sel("layouts:ok".into())).child(crate::lace_button("layouts:ok", "OK").default_button().on_click(
-                move |_, cx| {
+                }),
+            ))
+            .child(div().debug_selector(sel("layouts:ok".into())).child(
+                crate::lace_button("layouts:ok", "OK").default_button().on_click(move |_, cx| {
                     let _ = ok.update(cx, |w, cx| {
                         w.accept_layouts(cx);
                     });
-                },
-            )));
+                }),
+            ));
         Some(
             div()
                 .absolute()

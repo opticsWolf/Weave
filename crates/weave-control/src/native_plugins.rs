@@ -57,8 +57,12 @@ impl Plugins {
         project: Option<PathBuf>,
         engine: Arc<Mutex<Engine>>,
     ) -> Result<Plugins, String> {
-        let mut info = weave_plugin::host_info(env!("CARGO_PKG_VERSION"), &providers(), &[],
-                                               weave_contracts::Policy::from_env())?;
+        let mut info = weave_plugin::host_info(
+            env!("CARGO_PKG_VERSION"),
+            &providers(),
+            &[],
+            weave_contracts::Policy::from_env(),
+        )?;
         info.libraries = true;
         // Sets that may name the publisher `weave`: $WEAVE_FIRST_PARTY_ROOTS
         // (a Rust-only Weave has no bundled sets of its own).
@@ -80,7 +84,12 @@ impl Plugins {
 
     /// The declarations of the kinds plugin components serve now.
     pub(crate) fn declarations(&self) -> Vec<J> {
-        self.components.registry.declarations().iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect()
+        self.components
+            .registry
+            .declarations()
+            .iter()
+            .map(|d| serde_json::to_value(d).unwrap_or(J::Null))
+            .collect()
     }
 
     pub(crate) fn list(&mut self) -> Result<J, RpcError> {
@@ -120,7 +129,9 @@ impl Plugins {
 
     pub(crate) fn reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
         let targets: Vec<(String, String)> = match (set, component) {
-            (Some(s), Some(c)) => vec![(self.host.resolve_set(s).unwrap_or_else(|_| s.to_string()), c.to_string())],
+            (Some(s), Some(c)) => {
+                vec![(self.host.resolve_set(s).unwrap_or_else(|_| s.to_string()), c.to_string())]
+            }
             _ => self.components.changed(),
         };
         let reports: Vec<J> =
@@ -133,20 +144,30 @@ impl Plugins {
     }
 
     pub(crate) fn pin(&mut self, set: &str, component: &str, sha256: &str) -> Result<J, RpcError> {
-        let pin = self.host.pin(set, component, sha256, &weave_plugin::utc_now())
+        let pin = self
+            .host
+            .pin(set, component, sha256, &weave_plugin::utc_now())
             .map_err(|why| RpcError::new(RpcError::REFUSED, why))?;
         self.save_grants()?;
         Ok(pin)
     }
 
-    pub(crate) fn unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+    pub(crate) fn unpin(
+        &mut self,
+        set: &str,
+        component: Option<&str>,
+        sha256: Option<&str>,
+    ) -> Result<J, RpcError> {
         let removed = self.host.unpin(set, component, sha256);
         self.save_grants()?;
         Ok(json!({"set": set, "removed": removed}))
     }
 
     fn save_grants(&self) -> Result<(), RpcError> {
-        self.host.grants.save().map_err(|e| RpcError::new(RpcError::REFUSED, format!("grants not saved: {e}")))
+        self.host
+            .grants
+            .save()
+            .map_err(|e| RpcError::new(RpcError::REFUSED, format!("grants not saved: {e}")))
     }
 
     pub(crate) fn unload(&mut self, set: &str) -> Result<J, RpcError> {
@@ -154,8 +175,13 @@ impl Plugins {
             Ok(full) => full,
             Err(why) => {
                 let loaded: Vec<&str> = self.host.loaded.keys().map(String::as_str).collect();
-                return Err(RpcError::new(RpcError::REFUSED, format!(
-                    "{why} (loaded: {})", if loaded.is_empty() { "none".into() } else { loaded.join(", ") })));
+                return Err(RpcError::new(
+                    RpcError::REFUSED,
+                    format!(
+                        "{why} (loaded: {})",
+                        if loaded.is_empty() { "none".into() } else { loaded.join(", ") }
+                    ),
+                ));
             }
         };
         let set = set.as_str();
@@ -165,7 +191,8 @@ impl Plugins {
                 kinds.push(k);
             }
         }
-        let mut bare: Vec<String> = kinds.iter().map(|k| k.rsplit(':').next().unwrap_or(k).to_string()).collect();
+        let mut bare: Vec<String> =
+            kinds.iter().map(|k| k.rsplit(':').next().unwrap_or(k).to_string()).collect();
         bare.sort();
         bare.dedup();
         let open = self.components.open_nodes(&bare);

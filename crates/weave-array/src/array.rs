@@ -359,7 +359,12 @@ impl Array {
     }
 
     /// An array over *buffer*'s bytes from *start*.
-    pub fn new(dtype: DType, shape: Vec<usize>, buffer: Arc<Buffer>, start: usize) -> Result<Array, ArrayError> {
+    pub fn new(
+        dtype: DType,
+        shape: Vec<usize>,
+        buffer: Arc<Buffer>,
+        start: usize,
+    ) -> Result<Array, ArrayError> {
         let need = Array::count(&shape)
             .checked_mul(dtype.size())
             .ok_or_else(|| ArrayError(format!("shape {shape:?} is too large")))?;
@@ -371,7 +376,11 @@ impl Array {
             ));
         }
         if (buffer.as_ptr() as usize + start) % dtype.real().size().max(1) != 0 {
-            return err(format!("{} elements must be aligned to {} bytes", dtype.name(), dtype.real().size()));
+            return err(format!(
+                "{} elements must be aligned to {} bytes",
+                dtype.name(),
+                dtype.real().size()
+            ));
         }
         Ok(Array { dtype, shape, buffer, start, validity: None })
     }
@@ -381,7 +390,9 @@ impl Array {
         if Array::count(&shape) != values.len() {
             return err(format!("{} values do not fill shape {shape:?}", values.len()));
         }
-        let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(&values[..])) };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(&values[..]))
+        };
         Array::new(T::DTYPE, shape, Arc::new(Buffer::copy_of(bytes)), 0)
     }
 

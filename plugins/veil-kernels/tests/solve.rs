@@ -83,7 +83,9 @@ fn every_family_solves_and_several_angles_add_an_axis() {
 fn refusals_say_what_is_wrong() {
     let s = Value::from_json(&structure(&[("TiO2", 2.3, 60.0)]));
     let wl = [500.0];
-    assert!(solve_arrays(&s, &wl, &[0.0], "front_block", "colour").unwrap_err().contains("unknown channel family"));
+    assert!(solve_arrays(&s, &wl, &[0.0], "front_block", "colour")
+        .unwrap_err()
+        .contains("unknown channel family"));
     assert!(solve_arrays(&s, &wl, &[0.0], "sideways", "rt").unwrap_err().contains("unknown coherence mode"));
     assert!(solve_arrays(&s, &[], &[0.0], "front_block", "rt").unwrap_err().contains("empty"));
     let bad = Value::from_json(&json!({"ambient": konstant("Air", 1.0), "substrate": konstant("Glass", 1.5),
@@ -100,21 +102,32 @@ fn a_veil_graph_runs_through_the_control_api_with_no_python() {
     for e in entries() {
         catalog.add(e);
     }
-    let decls = catalog
-        .kinds()
-        .into_iter()
-        .map(|k| catalog.get(k).unwrap().declaration.clone())
-        .collect();
+    let decls = catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
     let mut s = NativeSession::new(Arc::new(catalog), decls);
     let mut c = Control::new();
-    let mut ok = |method: &str, params: J| c.call(&mut s, method, &params).unwrap_or_else(|e| panic!("{method}: {e}"));
+    let mut ok =
+        |method: &str, params: J| c.call(&mut s, method, &params).unwrap_or_else(|e| panic!("{method}: {e}"));
     let n1 = 1.38f64;
-    let stack = ok("node.add", json!({"kind": "weave.core.constant",
-                                      "params": {"value": structure(&[("MgF2", n1, 550.0 / (4.0 * n1))])}}))["uid"].clone();
-    let grid = ok("node.add", json!({"kind": "weave.core.constant", "params": {"value": [500.0, 550.0, 600.0]}}))["uid"].clone();
-    let solve = ok("node.add", json!({"kind": "veil.solve", "params": {"family": "absorption"}}))["uid"].clone();
-    ok("wire.connect", json!({"src": stack, "output": "out", "dst": solve, "input": "structure", "check_types": false}));
-    ok("wire.connect", json!({"src": grid, "output": "out", "dst": solve, "input": "wavelengths", "check_types": false}));
+    let stack = ok(
+        "node.add",
+        json!({"kind": "weave.core.constant",
+                                      "params": {"value": structure(&[("MgF2", n1, 550.0 / (4.0 * n1))])}}),
+    )["uid"]
+        .clone();
+    let grid =
+        ok("node.add", json!({"kind": "weave.core.constant", "params": {"value": [500.0, 550.0, 600.0]}}))
+            ["uid"]
+            .clone();
+    let solve =
+        ok("node.add", json!({"kind": "veil.solve", "params": {"family": "absorption"}}))["uid"].clone();
+    ok(
+        "wire.connect",
+        json!({"src": stack, "output": "out", "dst": solve, "input": "structure", "check_types": false}),
+    );
+    ok(
+        "wire.connect",
+        json!({"src": grid, "output": "out", "dst": solve, "input": "wavelengths", "check_types": false}),
+    );
     let evaluated = ok("graph.evaluate", json!({}));
     assert!(evaluated["errors"].as_array().is_none_or(|e| e.is_empty()), "{evaluated}");
     let out = ok("node.request", json!({"uid": solve, "port": "spectra"}));

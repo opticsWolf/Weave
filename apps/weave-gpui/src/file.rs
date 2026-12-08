@@ -17,10 +17,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{div, prelude::*, AnyElement, App, Context, Entity, PromptLevel, Window};
-use serde_json::{json, Value as J};
+use gpui_kit::{AnyElement, App, Context, Entity, PromptLevel, Window, div, prelude::*};
+use serde_json::{Value as J, json};
 
-use crate::{sel, WeaveWindow, KEY_CONTEXT};
+use crate::{KEY_CONTEXT, WeaveWindow, sel};
 
 /// How many files Recent Files keeps.
 pub const RECENT_MAX: usize = 10;
@@ -207,8 +207,8 @@ impl WeaveWindow {
     /// [`WeaveWindow::open_asking`] asks first.
     pub fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let session: J =
-            serde_json::from_str(&text).map_err(|e| format!("{}: not a session file ({e})", path.display()))?;
+        let session: J = serde_json::from_str(&text)
+            .map_err(|e| format!("{}: not a session file ({e})", path.display()))?;
         if !session["nodes"].is_array() {
             return Err(format!("{}: not a session file (no node list)", path.display()));
         }
@@ -231,7 +231,8 @@ impl WeaveWindow {
         self.save_settings();
         let dropped = loaded["dropped_wires"].as_array().map_or(0, Vec::len)
             + loaded["dropped_groups"].as_array().map_or(0, Vec::len);
-        self.status = (dropped > 0).then(|| format!("{}: {dropped} wire(s) or group(s) did not load", path.display()));
+        self.status =
+            (dropped > 0).then(|| format!("{}: {dropped} wire(s) or group(s) did not load", path.display()));
         self.switched(cx);
         self.take_file_panels();
         Ok(())
@@ -244,7 +245,11 @@ impl WeaveWindow {
             _ => json!({}),
         };
         sections["panels"] = self.panels.document_json(self.dock_state(cx));
-        let saved = self.canvas.client.call("session.save", json!({"sections": sections})).map_err(|e| e.to_string())?;
+        let saved = self
+            .canvas
+            .client
+            .call("session.save", json!({"sections": sections}))
+            .map_err(|e| e.to_string())?;
         let text = saved["text"].as_str().ok_or("session.save gave no text")?;
         write_whole(path, text)?;
         self.canvas.client.call("history.mark_clean", json!({})).map_err(|e| e.to_string())?;
@@ -265,7 +270,12 @@ impl WeaveWindow {
             then(self, window, cx);
             return;
         }
-        let name = self.file.path.as_ref().and_then(|p| p.file_name()).map_or(UNTITLED.into(), |n| n.to_string_lossy());
+        let name = self
+            .file
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map_or(UNTITLED.into(), |n| n.to_string_lossy());
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!("Save the changes to {name}?"),

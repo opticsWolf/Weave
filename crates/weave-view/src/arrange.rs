@@ -39,21 +39,32 @@ impl Default for Spacing {
 
 /// New positions (top-left corners) for *only* (every node when empty).
 /// Wires to nodes outside *only* do not layer it.
-pub fn layered(graph: &GraphModel, layout: &Layout, only: &[String], spacing: Spacing) -> BTreeMap<String, Point> {
+pub fn layered(
+    graph: &GraphModel,
+    layout: &Layout,
+    only: &[String],
+    spacing: Spacing,
+) -> BTreeMap<String, Point> {
     let chosen: HashSet<&str> = if only.is_empty() {
         layout.boxes.iter().map(|b| b.uid.as_str()).collect()
     } else {
         only.iter().map(String::as_str).collect()
     };
     // In their present order: top to bottom, then left to right.
-    let mut ordered: Vec<(&str, Rect)> =
-        layout.boxes.iter().filter(|b| chosen.contains(b.uid.as_str())).map(|b| (b.uid.as_str(), b.rect)).collect();
+    let mut ordered: Vec<(&str, Rect)> = layout
+        .boxes
+        .iter()
+        .filter(|b| chosen.contains(b.uid.as_str()))
+        .map(|b| (b.uid.as_str(), b.rect))
+        .collect();
     if ordered.is_empty() {
         return BTreeMap::new();
     }
     ordered.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
     let rect: HashMap<&str, Rect> = ordered.iter().copied().collect();
-    let origin = ordered.iter().fold(Point::new(f64::MAX, f64::MAX), |o, (_, r)| Point::new(o.x.min(r.x), o.y.min(r.y)));
+    let origin = ordered
+        .iter()
+        .fold(Point::new(f64::MAX, f64::MAX), |o, (_, r)| Point::new(o.x.min(r.x), o.y.min(r.y)));
 
     let mut edges: Vec<(&str, &str)> = Vec::new();
     for w in &graph.wires {
@@ -64,7 +75,8 @@ pub fn layered(graph: &GraphModel, layout: &Layout, only: &[String], spacing: Sp
     edges.sort();
     edges.dedup();
     let wired: HashSet<&str> = edges.iter().flat_map(|(a, b)| [*a, *b]).collect();
-    let (connected, isolated): (Vec<_>, Vec<_>) = ordered.iter().map(|(u, _)| *u).partition(|u| wired.contains(u));
+    let (connected, isolated): (Vec<_>, Vec<_>) =
+        ordered.iter().map(|(u, _)| *u).partition(|u| wired.contains(u));
 
     let mut out = BTreeMap::new();
     let mut bottom = origin.y;
@@ -79,7 +91,10 @@ pub fn layered(graph: &GraphModel, layout: &Layout, only: &[String], spacing: Sp
                 columns.iter().map(|c| c.iter().map(|u| rect[u].w).fold(0.0, f64::max)).collect();
             let heights: Vec<f64> = columns
                 .iter()
-                .map(|c| c.iter().map(|u| rect[u].h).sum::<f64>() + spacing.sibling * c.len().saturating_sub(1) as f64)
+                .map(|c| {
+                    c.iter().map(|u| rect[u].h).sum::<f64>()
+                        + spacing.sibling * c.len().saturating_sub(1) as f64
+                })
                 .collect();
             let tallest = heights.iter().copied().fold(0.0, f64::max);
             let mut x = origin.x;
@@ -101,7 +116,10 @@ pub fn layered(graph: &GraphModel, layout: &Layout, only: &[String], spacing: Sp
             let cw = connected.iter().map(|u| rect[u].w).fold(0.0, f64::max) + spacing.layer;
             let ch = connected.iter().map(|u| rect[u].h).fold(0.0, f64::max) + spacing.sibling;
             for (i, u) in connected.iter().enumerate() {
-                out.insert(u.to_string(), Point::new(origin.x + (i % cols) as f64 * cw, origin.y + (i / cols) as f64 * ch));
+                out.insert(
+                    u.to_string(),
+                    Point::new(origin.x + (i % cols) as f64 * cw, origin.y + (i / cols) as f64 * ch),
+                );
             }
             if !connected.is_empty() {
                 bottom = origin.y + connected.len().div_ceil(cols) as f64 * ch + spacing.layer / 2.0;
@@ -160,7 +178,8 @@ mod tests {
 
     fn node(uid: &str, x: f64, y: f64) -> NodeView {
         let port = |n: &str| PortView { name: n.into(), datatype: "any".into(), connected: false };
-        let mut n = NodeView::from_json(&serde_json::json!({"uid": uid, "kind": "K", "title": uid, "pos": [x, y]}));
+        let mut n =
+            NodeView::from_json(&serde_json::json!({"uid": uid, "kind": "K", "title": uid, "pos": [x, y]}));
         n.inputs = vec![port("in")];
         n.outputs = vec![port("out")];
         n
@@ -173,14 +192,22 @@ mod tests {
         }
         g.wires = wires
             .iter()
-            .map(|(a, b)| WireView { src: a.to_string(), output: "out".into(), dst: b.to_string(), input: "in".into() })
+            .map(|(a, b)| WireView {
+                src: a.to_string(),
+                output: "out".into(),
+                dst: b.to_string(),
+                input: "in".into(),
+            })
             .collect();
         g
     }
 
     #[test]
     fn a_chain_runs_left_to_right_and_a_lone_node_goes_below() {
-        let g = graph(&[("a", 500.0, 300.0), ("b", 0.0, 0.0), ("c", 900.0, 900.0), ("lone", 50.0, 50.0)], &[("a", "b"), ("b", "c")]);
+        let g = graph(
+            &[("a", 500.0, 300.0), ("b", 0.0, 0.0), ("c", 900.0, 900.0), ("lone", 50.0, 50.0)],
+            &[("a", "b"), ("b", "c")],
+        );
         let layout = Layout::of(&g, &Metrics::default());
         let to = layered(&g, &layout, &[], Spacing::default());
         assert_eq!(to.len(), 4);
@@ -193,16 +220,25 @@ mod tests {
 
     #[test]
     fn a_fan_in_takes_the_longest_path_and_siblings_stack() {
-        let g = graph(&[("s1", 0.0, 0.0), ("s2", 0.0, 200.0), ("m", 0.0, 400.0), ("t", 0.0, 600.0)], &[("s1", "t"), ("s2", "m"), ("m", "t")]);
+        let g = graph(
+            &[("s1", 0.0, 0.0), ("s2", 0.0, 200.0), ("m", 0.0, 400.0), ("t", 0.0, 600.0)],
+            &[("s1", "t"), ("s2", "m"), ("m", "t")],
+        );
         let layout = Layout::of(&g, &Metrics::default());
         let to = layered(&g, &layout, &[], Spacing::default());
-        assert!((to["s1"].x - to["s2"].x).abs() < 1e-9 && to["s1"].y < to["s2"].y, "sources share column 0, in order");
+        assert!(
+            (to["s1"].x - to["s2"].x).abs() < 1e-9 && to["s1"].y < to["s2"].y,
+            "sources share column 0, in order"
+        );
         assert!(to["m"].x > to["s2"].x && to["t"].x > to["m"].x, "t sits after m, its longest path");
     }
 
     #[test]
     fn a_cycle_falls_back_to_a_grid_and_only_the_chosen_move() {
-        let g = graph(&[("a", 0.0, 0.0), ("b", 300.0, 0.0), ("c", 600.0, 0.0)], &[("a", "b"), ("b", "a"), ("b", "c")]);
+        let g = graph(
+            &[("a", 0.0, 0.0), ("b", 300.0, 0.0), ("c", 600.0, 0.0)],
+            &[("a", "b"), ("b", "a"), ("b", "c")],
+        );
         let layout = Layout::of(&g, &Metrics::default());
         let to = layered(&g, &layout, &[], Spacing::default());
         assert_eq!(to.len(), 3);

@@ -77,7 +77,8 @@ pub const REVISION: &str = "weave-node 1.3";
 /// What `use weave_node::prelude::*` brings in.
 pub mod prelude {
     pub use crate::{
-        Array, Compute, Control, Ctx, DType, DynamicNode, Json, Node, NodeUi, Port, Structure, UiEffect, Value,
+        Array, Compute, Control, Ctx, DType, DynamicNode, Json, Node, NodeUi, Port, Structure, UiEffect,
+        Value,
     };
 }
 
@@ -882,7 +883,12 @@ fn compute_instance<N: Node>(inst: &mut dyn Any, inputs: &Inputs, ctx: &mut Ctx)
     Ok(out)
 }
 
-fn action_instance<N: Node>(inst: &mut dyn Any, action: &str, inputs: &Inputs, ui: &mut NodeUi) -> Result<(), String> {
+fn action_instance<N: Node>(
+    inst: &mut dyn Any,
+    action: &str,
+    inputs: &Inputs,
+    ui: &mut NodeUi,
+) -> Result<(), String> {
     let node = inst.downcast_mut::<N>().ok_or("resident instance type mismatch")?;
     node.apply_hook_inputs(inputs)?;
     node.on_action(action, ui)
@@ -1107,15 +1113,18 @@ impl Plugin {
                 let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
                 let st = state.map(str::to_string).or_else(|| guard.last_state.clone());
                 let mut ui = NodeUi::new(st);
-                catch_unwind(AssertUnwindSafe(|| (k.action_instance)(&mut *guard.node, action, inputs, &mut ui)))
-                    .unwrap_or_else(|e| Err(panic_text(e)))?;
+                catch_unwind(AssertUnwindSafe(|| {
+                    (k.action_instance)(&mut *guard.node, action, inputs, &mut ui)
+                }))
+                .unwrap_or_else(|e| Err(panic_text(e)))?;
                 if let Some(new_st) = ui.changed_state() {
                     guard.last_state = Some(new_st.to_string());
                 }
                 return Ok(ui);
             }
         }
-        catch_unwind(AssertUnwindSafe(|| (k.on_action)(action, inputs, state))).unwrap_or_else(|e| Err(panic_text(e)))
+        catch_unwind(AssertUnwindSafe(|| (k.on_action)(action, inputs, state)))
+            .unwrap_or_else(|e| Err(panic_text(e)))
     }
 
     /// Handle `on_finished` lifecycle hook (1.3).
@@ -1141,7 +1150,8 @@ impl Plugin {
                 return Ok(ui);
             }
         }
-        catch_unwind(AssertUnwindSafe(|| (k.on_finished)(inputs, state))).unwrap_or_else(|e| Err(panic_text(e)))
+        catch_unwind(AssertUnwindSafe(|| (k.on_finished)(inputs, state)))
+            .unwrap_or_else(|e| Err(panic_text(e)))
     }
 }
 
@@ -1155,8 +1165,7 @@ fn is_extension_control_kind(kind: &str) -> bool {
     let valid = |s: &str| {
         !s.is_empty()
             && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-            && s.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
     };
     valid(vendor) && valid(name)
 }
@@ -1183,7 +1192,17 @@ fn canonical_json(value: &Json) -> String {
 pub fn finalize_declaration(mut decl: Json) -> Json {
     use sha2::{Digest, Sha256};
     const VALUE_KINDS: [&str; 12] = [
-        "float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table", "list",
+        "float",
+        "int",
+        "bool",
+        "choice",
+        "text",
+        "path",
+        "markdown",
+        "code",
+        "tree",
+        "table",
+        "list",
         "permission_tree",
     ];
     let ports = |key: &str| -> Json {
@@ -1206,14 +1225,12 @@ pub fn finalize_declaration(mut decl: Json) -> Json {
                         || (is_extension_control_kind(kind)
                             && !matches!(c.get("role").and_then(Json::as_str), Some("DISPLAY" | "ACTION"))
                             && c.get("persisted").and_then(Json::as_bool) != Some(false));
-                    is_val && c.get("persisted").and_then(Json::as_bool) != Some(false) && c.get("name").is_some()
+                    is_val
+                        && c.get("persisted").and_then(Json::as_bool) != Some(false)
+                        && c.get("name").is_some()
                 })
                 .map(|c| {
-                    json!([
-                        c["name"],
-                        c["kind"],
-                        c.get("datatype").and_then(Json::as_str).unwrap_or("")
-                    ])
+                    json!([c["name"], c["kind"], c.get("datatype").and_then(Json::as_str).unwrap_or("")])
                 })
                 .collect()
         })
@@ -1228,10 +1245,8 @@ pub fn finalize_declaration(mut decl: Json) -> Json {
             "keys": structure.get("keys").cloned().unwrap_or_else(|| json!([])),
         },
     });
-    let hex: String = Sha256::digest(canonical_json(&shape).as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let hex: String =
+        Sha256::digest(canonical_json(&shape).as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     if let Some(st) = decl.get_mut("state").and_then(Json::as_object_mut) {
         st.insert("signature".into(), Json::String(format!("sha256:{hex}")));
     }
@@ -1242,9 +1257,11 @@ fn normalize_tree_item(item: &Json) -> Json {
     match item {
         Json::String(s) => json!({"label": s, "value": s}),
         Json::Array(arr) => {
-            let label = arr.first().and_then(Json::as_str).map(str::to_string).unwrap_or_else(|| {
-                arr.first().map(|v| v.to_string()).unwrap_or_default()
-            });
+            let label = arr
+                .first()
+                .and_then(Json::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| arr.first().map(|v| v.to_string()).unwrap_or_default());
             let value = arr.get(1).cloned().unwrap_or_else(|| Json::String(label.clone()));
             let mut obj = serde_json::Map::new();
             obj.insert("label".into(), Json::String(label));
@@ -1330,15 +1347,14 @@ pub fn control(mut row: Json, choices: Json) -> Json {
                             options.push(c.clone());
                         }
                         Json::Array(arr) if arr.len() >= 2 => {
-                            let label = arr[0]
-                                .as_str()
-                                .map(str::to_string)
-                                .unwrap_or_else(|| arr[0].to_string());
+                            let label =
+                                arr[0].as_str().map(str::to_string).unwrap_or_else(|| arr[0].to_string());
                             pairs.push(Json::Bool(true));
                             options.push(json!({"label": label, "value": arr[1]}));
                         }
                         other => {
-                            let label = other.as_str().map(str::to_string).unwrap_or_else(|| other.to_string());
+                            let label =
+                                other.as_str().map(str::to_string).unwrap_or_else(|| other.to_string());
                             pairs.push(Json::Bool(false));
                             options.push(json!({"label": label, "value": other}));
                         }
@@ -1353,9 +1369,9 @@ pub fn control(mut row: Json, choices: Json) -> Json {
                 let needs_default = match m.get("default") {
                     None | Some(Json::Null) => true,
                     Some(Json::String(s)) if s.is_empty() => {
-                        !m.get("options")
-                            .and_then(Json::as_array)
-                            .is_some_and(|opts| opts.iter().any(|o| o.get("value").and_then(Json::as_str) == Some("")))
+                        !m.get("options").and_then(Json::as_array).is_some_and(|opts| {
+                            opts.iter().any(|o| o.get("value").and_then(Json::as_str) == Some(""))
+                        })
                     }
                     _ => false,
                 };
@@ -1534,7 +1550,17 @@ macro_rules! __library_exports {
             state: *const $crate::abi::WeaveBytes,
             out: *mut $crate::abi::WeaveResult,
         ) {
-            $crate::library::on_action(&$plugin, kind, instance, action, params, cached, cached_count, state, out)
+            $crate::library::on_action(
+                &$plugin,
+                kind,
+                instance,
+                action,
+                params,
+                cached,
+                cached_count,
+                state,
+                out,
+            )
         }
         #[no_mangle]
         pub unsafe extern "C" fn weave_node_on_finished(

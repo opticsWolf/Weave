@@ -107,10 +107,7 @@ impl CompiledPolicy {
                 Some(path) if !path.trim().is_empty() => {
                     Ok(CompiledPolicy::GrantsFile(PathBuf::from(path.trim())))
                 }
-                Some(_) => Err(format!(
-                    "grants-file: needs a path: use one of {}",
-                    POLICIES.join(", ")
-                )),
+                Some(_) => Err(format!("grants-file: needs a path: use one of {}", POLICIES.join(", "))),
                 None => Err(format!("{text:?} is not a policy: use one of {}", POLICIES.join(", "))),
             },
         }
@@ -196,11 +193,8 @@ pub fn compiled_native_tools() -> ToolFactory {
 /// The sibling binaries a compiled app discovers, and the environment variable
 /// each one names (§8.4: they stay *external* — nothing embeds `onnxruntime`
 /// or `ggml` in-process).
-const SIDECARS: [(&str, &str); 3] = [
-    ("SILK_LLAMA_SERVER", "llama-server"),
-    ("SILK_ONNX_SERVE", "silk-onnx-serve"),
-    ("SILK_OKF", "okf"),
-];
+const SIDECARS: [(&str, &str); 3] =
+    [("SILK_LLAMA_SERVER", "llama-server"), ("SILK_ONNX_SERVE", "silk-onnx-serve"), ("SILK_OKF", "okf")];
 
 /// Look for `llama-server`, `silk-onnx-serve` and `okf` in `<exe_dir>/sidecars/`
 /// and name each one found — for a variable that is not already set — so
@@ -215,9 +209,7 @@ const SIDECARS: [(&str, &str); 3] = [
 /// Call this once at startup, before the runtime — and therefore its worker
 /// threads — exists; see [`set_sidecar_env`].
 pub fn configure_sidecars_from_exe() {
-    let Some(dir) =
-        std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf))
-    else {
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) else {
         return;
     };
     let sidecars = dir.join("sidecars");
@@ -234,8 +226,11 @@ pub fn configure_sidecars_from_exe() {
 /// The path of *binary* in *dir*, trying the platform's executable name first:
 /// `llama-server.exe` on Windows, `llama-server` elsewhere.
 fn executable_in(dir: &Path, binary: &str) -> Option<PathBuf> {
-    let names: Vec<String> =
-        if cfg!(windows) { vec![format!("{binary}.exe"), binary.to_string()] } else { vec![binary.to_string()] };
+    let names: Vec<String> = if cfg!(windows) {
+        vec![format!("{binary}.exe"), binary.to_string()]
+    } else {
+        vec![binary.to_string()]
+    };
     names.into_iter().map(|name| dir.join(name)).find(|candidate| candidate.is_file())
 }
 
@@ -745,12 +740,7 @@ fn deferred_nodes(engine: &Engine) -> HashSet<NodeId> {
     engine
         .node_ids()
         .into_iter()
-        .filter(|&id| {
-            engine
-                .class_name(id)
-                .map(|class| DEFERRED_CLASSES.contains(&class))
-                .unwrap_or(false)
-        })
+        .filter(|&id| engine.class_name(id).map(|class| DEFERRED_CLASSES.contains(&class)).unwrap_or(false))
         .collect()
 }
 
@@ -816,9 +806,10 @@ fn pulse_prompt(
     text: &str,
     queued: &mut VecDeque<NodeId>,
 ) -> Result<(), String> {
-    let prompt = engine.node_ids().into_iter().find(|&id| {
-        engine.class_name(id).map(|class| class == "silk.prompt").unwrap_or(false)
-    });
+    let prompt = engine
+        .node_ids()
+        .into_iter()
+        .find(|&id| engine.class_name(id).map(|class| class == "silk.prompt").unwrap_or(false));
     if let Some(id) = prompt {
         // A Prompt that carries the text as a control as well as a message: the
         // pulse is what runs the agent, and the control is what a saved wire --
@@ -892,9 +883,9 @@ where
     if let LiveEffect::Complete(outcome) = &frame.effect {
         let outcome = outcome.clone();
         let known = detached.get(&node).copied() == Some(frame.run_gen);
-        let applied = engine
-            .finish_detached(node, frame.run_gen, *outcome)
-            .map_err(|error| format!("{}: the run's ending could not be applied: {error}", name_of(engine, node)))?;
+        let applied = engine.finish_detached(node, frame.run_gen, *outcome).map_err(|error| {
+            format!("{}: the run's ending could not be applied: {error}", name_of(engine, node))
+        })?;
         if applied || known {
             detached.remove(&node);
         }
@@ -973,9 +964,5 @@ fn verdict(engine: &Engine, executed: &HashSet<NodeId>) -> Result<(), String> {
         let Ok(Some(error)) = engine.last_error(id) else { continue };
         failures.push(format!("{}: {}", name_of(engine, id), error.message));
     }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("the graph failed — {}", failures.join("; ")))
-    }
+    if failures.is_empty() { Ok(()) } else { Err(format!("the graph failed — {}", failures.join("; "))) }
 }

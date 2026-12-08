@@ -27,8 +27,8 @@ use weave_core::value::{Value, ValueMap};
 
 pub mod basic;
 pub mod code;
-pub mod difflib;
 pub mod demo;
+pub mod difflib;
 pub mod display;
 pub mod files;
 pub mod paths;
@@ -65,7 +65,8 @@ fn table() -> &'static HashMap<String, Arc<Declaration>> {
     TABLE.get_or_init(|| {
         let mut out = HashMap::new();
         for text in DECLARATIONS {
-            let list: Vec<Declaration> = serde_json::from_str(text).expect("an embedded declaration file parses");
+            let list: Vec<Declaration> =
+                serde_json::from_str(text).expect("an embedded declaration file parses");
             for mut d in list {
                 // The node runs natively now; what it is and saves is V6's.
                 d.language = "rust".into();
@@ -119,7 +120,8 @@ fn dirpath_to_list(v: &Value) -> Result<Value, String> {
 /// Register the file nodes' port types on *types*, and the cast from a
 /// single folder (`weave.library.file_ports`, on import); idempotent.
 pub fn register_types(types: &mut TypeRegistry) {
-    let ids: Vec<_> = FILE_TYPES.iter().zip(FILE_TYPE_IDS).map(|(name, id)| types.register(id, name, -1)).collect();
+    let ids: Vec<_> =
+        FILE_TYPES.iter().zip(FILE_TYPE_IDS).map(|(name, id)| types.register(id, name, -1)).collect();
     let dirpath = types.resolve("dirpath");
     if types.conversion(dirpath, ids[1]).is_none() {
         types.set_cast(dirpath, ids[1], weave_core::types::Cast::Native(dirpath_to_list));
@@ -198,7 +200,8 @@ pub fn catalog() -> Catalog {
 /// the roles of its controls following its inputs (V6's `Layout`).
 pub fn splice(decl: &Declaration, structure: &Json) -> Result<Declaration, String> {
     let list = |key: &str| structure.get(key).cloned().unwrap_or(Json::Array(Vec::new()));
-    let inputs: Vec<PortDecl> = serde_json::from_value(list("inputs")).map_err(|e| format!("structure.inputs: {e}"))?;
+    let inputs: Vec<PortDecl> =
+        serde_json::from_value(list("inputs")).map_err(|e| format!("structure.inputs: {e}"))?;
     let outputs: Vec<PortDecl> =
         serde_json::from_value(list("outputs")).map_err(|e| format!("structure.outputs: {e}"))?;
     let dynamic: Vec<ControlDecl> =

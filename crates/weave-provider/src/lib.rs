@@ -27,6 +27,8 @@
 
 pub mod backend;
 pub mod conform;
+#[cfg(feature = "wasm")]
+pub mod function;
 pub mod kernel;
 pub mod library;
 pub mod net;
@@ -34,8 +36,6 @@ pub mod process;
 pub mod prove;
 #[cfg(feature = "wasm")]
 pub mod wasm;
-#[cfg(feature = "wasm")]
-pub mod function;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -222,7 +222,11 @@ fn artefact_of(set_dir: &Path, component: &Component) -> Result<PathBuf, String>
     match (component.provider, component.module.as_deref()) {
         (ProviderKind::Python, Some(module)) => python_entry(set_dir, module),
         (ProviderKind::Python, None) => Err(format!("{} names no module", component.id)),
-        _ => component.path.as_deref().map(|p| set_dir.join(p)).ok_or_else(|| format!("{} has no artefact path", component.id)),
+        _ => component
+            .path
+            .as_deref()
+            .map(|p| set_dir.join(p))
+            .ok_or_else(|| format!("{} has no artefact path", component.id)),
     }
 }
 
@@ -293,9 +297,7 @@ pub(crate) fn home_dir_from(
     home: Option<std::ffi::OsString>,
     userprofile: Option<std::ffi::OsString>,
 ) -> Option<PathBuf> {
-    home.filter(|v| !v.is_empty())
-        .or_else(|| userprofile.filter(|v| !v.is_empty()))
-        .map(PathBuf::from)
+    home.filter(|v| !v.is_empty()).or_else(|| userprofile.filter(|v| !v.is_empty())).map(PathBuf::from)
 }
 
 impl Place {
@@ -332,7 +334,9 @@ pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<
             .collect();
         return Err(format!(
             "{} has no {} binding (a {} component is built against {})",
-            rev.name(), binder.as_str(), component.provider.as_str(),
+            rev.name(),
+            binder.as_str(),
+            component.provider.as_str(),
             if with.is_empty() { "a later revision".to_string() } else { with.join(" or ") }
         ));
     }
@@ -342,8 +346,13 @@ pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<
         ProviderKind::Process => Arc::new(process::ProcessBackend::open(&path, &revision, threads)?),
         #[cfg(feature = "wasm")]
         ProviderKind::Wasm => {
-            let data = if place.capabilities.fs.contains("$PLUGIN_DATA") { place.plugin_data() } else { None };
-            let sandbox = wasm::Sandbox::from_capabilities(&place.capabilities, place.project.as_deref(), data.as_deref());
+            let data =
+                if place.capabilities.fs.contains("$PLUGIN_DATA") { place.plugin_data() } else { None };
+            let sandbox = wasm::Sandbox::from_capabilities(
+                &place.capabilities,
+                place.project.as_deref(),
+                data.as_deref(),
+            );
             Arc::new(wasm::WasmBackend::open(&path, &revision, sandbox)?)
         }
         #[cfg(not(feature = "wasm"))]
@@ -390,7 +399,11 @@ pub fn swap_engine(target: &dyn SwapTarget, swaps: &[Swap<'_>], wait: Duration) 
                 std::thread::sleep(Duration::from_millis(2));
             }
             Err(SwapError::Busy(ids)) => {
-                break Err(format!("{} node(s) were still computing after {:.1} s", ids.len(), wait.as_secs_f64()))
+                break Err(format!(
+                    "{} node(s) were still computing after {:.1} s",
+                    ids.len(),
+                    wait.as_secs_f64()
+                ))
             }
             Err(e) => break Err(e.to_string()),
         }
@@ -412,7 +425,12 @@ struct Running {
 }
 
 impl Running {
-    fn start(set: &Planned, component: &Component, threads: usize, project: Option<&Path>) -> Result<Running, String> {
+    fn start(
+        set: &Planned,
+        component: &Component,
+        threads: usize,
+        project: Option<&Path>,
+    ) -> Result<Running, String> {
         let artefact = artefact_of(&set.dir, component)?;
         let digest = source_digest(&artefact)?;
         let modified = source_modified(&artefact);
@@ -439,7 +457,10 @@ impl Running {
     }
 
     fn started(&self) -> Started {
-        Started { declarations: self.entries.iter().map(|e| e.declaration.clone()).collect(), types: Vec::new() }
+        Started {
+            declarations: self.entries.iter().map(|e| e.declaration.clone()).collect(),
+            types: Vec::new(),
+        }
     }
 
     fn kinds(&self) -> Vec<String> {
@@ -501,7 +522,8 @@ impl Components {
     /// swaps them to its build (see [`Provider::register`]). Returns the
     /// kinds released.
     pub fn forget(&mut self, set: &str) -> Vec<String> {
-        let ids: Vec<String> = self.running.iter().filter(|(_, (s, _))| s == set).map(|(c, _)| c.clone()).collect();
+        let ids: Vec<String> =
+            self.running.iter().filter(|(_, (s, _))| s == set).map(|(c, _)| c.clone()).collect();
         let mut kinds = Vec::new();
         for id in ids {
             if let Some((_, r)) = self.running.remove(&id) {
@@ -597,7 +619,8 @@ impl Provider for Components {
     }
 
     fn register(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<(), String> {
-        let r = self.pending.remove(&component.id).ok_or_else(|| format!("{} was not started", component.id))?;
+        let r =
+            self.pending.remove(&component.id).ok_or_else(|| format!("{} was not started", component.id))?;
         // Open nodes of a kind an unload left running move to this build.
         let back: Vec<Arc<KindEntry>> =
             r.entries.iter().filter(|e| self.forgotten.contains(&e.declaration.kind)).cloned().collect();
@@ -667,19 +690,10 @@ mod tests {
         assert_eq!(home_dir_from(Some(OsString::from("")), Some(OsString::from(""))), None);
         assert_eq!(home_dir_from(None, None), None);
 
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let temp_root = std::env::temp_dir().join(format!(
-            "weave-provider-plugin-data-{}-{}",
-            std::process::id(),
-            nanos
-        ));
-        let place = Place {
-            set_id: "unit-test-set".to_string(),
-            ..Place::default()
-        };
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let temp_root =
+            std::env::temp_dir().join(format!("weave-provider-plugin-data-{}-{}", std::process::id(), nanos));
+        let place = Place { set_id: "unit-test-set".to_string(), ..Place::default() };
         assert_eq!(place.plugin_data_under(None), None);
         let dir = place
             .plugin_data_under(Some(&temp_root))

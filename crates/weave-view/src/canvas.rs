@@ -91,13 +91,23 @@ pub enum Gesture {
 pub enum Outcome {
     None,
     Moved(Vec<String>),
-    Connected { src: String, output: String, dst: String, input: String },
+    Connected {
+        src: String,
+        output: String,
+        dst: String,
+        input: String,
+    },
     Refused(ViewError),
     Selected(Vec<String>),
     /// A wire let go over nothing: the shell offers the kinds that can take
     /// it ([`CanvasView::kinds_for`]) and places one with
     /// [`CanvasView::place_connected`].
-    Dropped { node: String, port: String, output: bool, at: Point },
+    Dropped {
+        node: String,
+        port: String,
+        output: bool,
+        at: Point,
+    },
     Resized(String),
 }
 
@@ -199,7 +209,9 @@ fn new_uid() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u64(N.fetch_add(1, Ordering::Relaxed));
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.write_u128(
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0),
+    );
     let a = h.finish();
     h.write_u64(a);
     let b = h.finish();
@@ -319,7 +331,8 @@ impl<C: Client> CanvasView<C> {
             view.connects = t["connects"].as_object().map(|m| {
                 m.iter()
                     .map(|(k, v)| {
-                        let to = v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string));
+                        let to =
+                            v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string));
                         (k.clone(), to.collect())
                     })
                     .collect()
@@ -369,11 +382,8 @@ impl<C: Client> CanvasView<C> {
                     width.add(f, m.form_char, widget_w);
                 }
                 let base_h = if row_h > 0.0 { row_h + m.form_gap } else { 0.0 };
-                let form_w = if m.form_char > 0.0 && base_h > 0.0 {
-                    width.width() + 2.0 * m.form_inset
-                } else {
-                    0.0
-                };
+                let form_w =
+                    if m.form_char > 0.0 && base_h > 0.0 { width.width() + 2.0 * m.form_inset } else { 0.0 };
                 // A node is also never too narrow for its title and the labels
                 // of its ports: a narrow node truncates them otherwise.
                 let labels_w = self
@@ -393,11 +403,8 @@ impl<C: Client> CanvasView<C> {
                                 // no form rows beside it.
                                 (body_h + m.form_gap, body_w.max(labels_w))
                             } else {
-                                let total_h = if base_h > 0.0 {
-                                    base_h + body_h
-                                } else {
-                                    body_h + m.form_gap
-                                };
+                                let total_h =
+                                    if base_h > 0.0 { base_h + body_h } else { body_h + m.form_gap };
                                 (total_h, base_w.max(body_w))
                             }
                         }
@@ -464,10 +471,16 @@ impl<C: Client> CanvasView<C> {
     /// layers, as one `node.move`: one undo step. Returns the nodes moved.
     pub fn arrange(&mut self) -> Result<usize, ViewError> {
         let only: Vec<String> = self.selection.iter().cloned().collect();
-        let to = crate::arrange::layered(&self.graph, &self.layout, &only, crate::arrange::Spacing::default());
+        let to =
+            crate::arrange::layered(&self.graph, &self.layout, &only, crate::arrange::Spacing::default());
         let moves: serde_json::Map<String, J> = to
             .iter()
-            .filter(|(u, p)| self.graph.nodes.get(*u).is_some_and(|n| (n.pos.0 - p.x).abs() > 1e-6 || (n.pos.1 - p.y).abs() > 1e-6))
+            .filter(|(u, p)| {
+                self.graph
+                    .nodes
+                    .get(*u)
+                    .is_some_and(|n| (n.pos.0 - p.x).abs() > 1e-6 || (n.pos.1 - p.y).abs() > 1e-6)
+            })
             .map(|(u, p)| (u.clone(), json!([p.x, p.y])))
             .collect();
         if moves.is_empty() {
@@ -499,7 +512,11 @@ impl<C: Client> CanvasView<C> {
         for n in self.graph.ordered().filter(|n| &n.uid != node) {
             let side = if *output { &n.inputs } else { &n.outputs };
             for p in side {
-                let ok = if *output { self.types_connect(&from, &p.datatype) } else { self.types_connect(&p.datatype, &from) };
+                let ok = if *output {
+                    self.types_connect(&from, &p.datatype)
+                } else {
+                    self.types_connect(&p.datatype, &from)
+                };
                 if ok {
                     out.insert((n.uid.clone(), p.name.clone(), !*output));
                 }
@@ -544,7 +561,13 @@ impl<C: Client> CanvasView<C> {
 
     /// [`kinds_for`](Self::kinds_for) filtered by *query*, best first: the
     /// menu a dropped wire opens, as it is typed into.
-    pub fn search_kinds_for(&self, node: &str, port: &str, output: bool, query: &str) -> Vec<(String, String)> {
+    pub fn search_kinds_for(
+        &self,
+        node: &str,
+        port: &str,
+        output: bool,
+        query: &str,
+    ) -> Vec<(String, String)> {
         crate::search::rank(query, &self.kinds_for(node, port, output), |k| self.kinds.get(k).cloned())
     }
 
@@ -577,13 +600,15 @@ impl<C: Client> CanvasView<C> {
     /// Copy the selection: its nodes' kinds, titles, places and saved
     /// values, and the wires among them.
     pub fn copy(&mut self) -> Result<usize, ViewError> {
-        let uids: Vec<String> = self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
+        let uids: Vec<String> =
+            self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
         if uids.is_empty() {
             return Ok(0);
         }
-        let corner = uids.iter().filter_map(|u| self.graph.nodes.get(u)).fold((f64::MAX, f64::MAX), |c, n| {
-            (c.0.min(n.pos.0), c.1.min(n.pos.1))
-        });
+        let corner = uids
+            .iter()
+            .filter_map(|u| self.graph.nodes.get(u))
+            .fold((f64::MAX, f64::MAX), |c, n| (c.0.min(n.pos.0), c.1.min(n.pos.1)));
         let mut nodes = Vec::new();
         for u in &uids {
             let d = self.client.call("node.describe", json!({"uid": u}))?;
@@ -595,8 +620,10 @@ impl<C: Client> CanvasView<C> {
                 .filter_map(|p| Some((p["name"].as_str()?.to_string(), p["value"].clone())))
                 .collect();
             let n = &self.graph.nodes[u];
-            nodes.push(json!({"kind": n.kind, "title": n.title, "offset": [n.pos.0 - corner.0, n.pos.1 - corner.1],
-                              "size": n.size.map(|s| json!([s.0, s.1])), "params": params}));
+            nodes.push(
+                json!({"kind": n.kind, "title": n.title, "offset": [n.pos.0 - corner.0, n.pos.1 - corner.1],
+                              "size": n.size.map(|s| json!([s.0, s.1])), "params": params}),
+            );
         }
         let index = |u: &str| uids.iter().position(|x| x == u);
         let wires = self
@@ -629,7 +656,10 @@ impl<C: Client> CanvasView<C> {
         let uids: Vec<String> = c.nodes.iter().map(|_| new_uid()).collect();
         let mut ops = Vec::new();
         for (n, uid) in c.nodes.iter().zip(&uids) {
-            let pos = [at.x + n["offset"][0].as_f64().unwrap_or(0.0), at.y + n["offset"][1].as_f64().unwrap_or(0.0)];
+            let pos = [
+                at.x + n["offset"][0].as_f64().unwrap_or(0.0),
+                at.y + n["offset"][1].as_f64().unwrap_or(0.0),
+            ];
             let mut op = json!({"op": "add_node", "uid": uid, "kind": n["kind"], "title": n["title"], "pos": pos,
                                 "params": n["params"]});
             if !n["size"].is_null() {
@@ -638,7 +668,9 @@ impl<C: Client> CanvasView<C> {
             ops.push(op);
         }
         for (a, out, b, input) in &c.wires {
-            ops.push(json!({"op": "connect", "src": uids[*a], "output": out, "dst": uids[*b], "input": input}));
+            ops.push(
+                json!({"op": "connect", "src": uids[*a], "output": out, "dst": uids[*b], "input": input}),
+            );
         }
         // A copied group comes over its new members.
         let to = |u: &str| c.uids.iter().position(|x| x == u).map_or(u.to_string(), |i| uids[i].clone());
@@ -646,10 +678,15 @@ impl<C: Client> CanvasView<C> {
             let spec = match crate::group::GroupSpec::parse(g) {
                 Some(s) => {
                     let mut s = s.renamed(&new_uid(), &to);
-                    if let (Some(lead), Some(i)) = (s.members.first(), s.members.first().and_then(|l| uids.iter().position(|x| x == l))) {
+                    if let (Some(lead), Some(i)) =
+                        (s.members.first(), s.members.first().and_then(|l| uids.iter().position(|x| x == l)))
+                    {
                         let n = &c.nodes[i];
                         let o = s.offset(lead).unwrap_or_default();
-                        s.pos = (at.x + n["offset"][0].as_f64().unwrap_or(0.0) - o.0, at.y + n["offset"][1].as_f64().unwrap_or(0.0) - o.1);
+                        s.pos = (
+                            at.x + n["offset"][0].as_f64().unwrap_or(0.0) - o.0,
+                            at.y + n["offset"][1].as_f64().unwrap_or(0.0) - o.1,
+                        );
                     }
                     s.to_json()
                 }
@@ -657,7 +694,13 @@ impl<C: Client> CanvasView<C> {
                     let mut s = g.clone();
                     s["uuid"] = json!(new_uid());
                     s["members"] = J::Array(
-                        g["members"].as_array().into_iter().flatten().filter_map(J::as_str).map(|u| json!(to(u))).collect(),
+                        g["members"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(J::as_str)
+                            .map(|u| json!(to(u)))
+                            .collect(),
                     );
                     s
                 }
@@ -757,7 +800,13 @@ impl<C: Client> CanvasView<C> {
     /// Cells of a table display, `node.table` (weave-control 1.1-draft):
     /// rows `row .. row+rows` (`None`: to the end), all columns. The result
     /// is `{"rows", "cols", "row", "column", "columns", "cells"}`.
-    pub fn table_window(&mut self, uid: &str, name: &str, row: usize, rows: Option<usize>) -> Result<J, ViewError> {
+    pub fn table_window(
+        &mut self,
+        uid: &str,
+        name: &str,
+        row: usize,
+        rows: Option<usize>,
+    ) -> Result<J, ViewError> {
         let mut params = json!({"uid": uid, "name": name, "row": row});
         if let Some(n) = rows {
             params["rows"] = json!(n);
@@ -768,14 +817,23 @@ impl<C: Client> CanvasView<C> {
     /// The entries of folder *path* in permission tree (*uid*, *name*), as
     /// `(name, path, is_folder)`, folders first (`fs.list`, weave-control
     /// 1.1-draft: only under the roots the node shows the tree).
-    pub fn list_folder(&mut self, uid: &str, name: &str, path: &str) -> Result<Vec<(String, String, bool)>, ViewError> {
+    pub fn list_folder(
+        &mut self,
+        uid: &str,
+        name: &str,
+        path: &str,
+    ) -> Result<Vec<(String, String, bool)>, ViewError> {
         let out = self.client.call("fs.list", json!({"uid": uid, "name": name, "path": path}))?;
         Ok(out["entries"]
             .as_array()
             .map(|e| {
                 e.iter()
                     .filter_map(|e| {
-                        Some((e["name"].as_str()?.to_string(), e["path"].as_str()?.to_string(), e["dir"].as_bool()?))
+                        Some((
+                            e["name"].as_str()?.to_string(),
+                            e["path"].as_str()?.to_string(),
+                            e["dir"].as_bool()?,
+                        ))
                     })
                     .collect()
             })
@@ -827,9 +885,13 @@ impl<C: Client> CanvasView<C> {
             .selection
             .iter()
             .filter_map(|u| self.graph.nodes.get(u))
-            .fold(None, |c: Option<(f64, f64)>, n| Some(c.map_or(n.pos, |c| (c.0.min(n.pos.0), c.1.min(n.pos.1)))));
+            .fold(None, |c: Option<(f64, f64)>, n| {
+                Some(c.map_or(n.pos, |c| (c.0.min(n.pos.0), c.1.min(n.pos.1))))
+            });
         let out = match corner {
-            Some((x, y)) if self.copy()? > 0 => self.paste(Point::new(x + DUPLICATE_OFFSET, y + DUPLICATE_OFFSET)),
+            Some((x, y)) if self.copy()? > 0 => {
+                self.paste(Point::new(x + DUPLICATE_OFFSET, y + DUPLICATE_OFFSET))
+            }
             _ => Ok(Vec::new()),
         };
         self.copied = kept;
@@ -842,7 +904,8 @@ impl<C: Client> CanvasView<C> {
     /// dissolves any group a selected node was in.
     pub fn group_selected(&mut self) -> Result<Option<String>, ViewError> {
         use crate::group::{build_spec, Bounds, Member};
-        let uids: Vec<String> = self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
+        let uids: Vec<String> =
+            self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
         if uids.len() < 2 {
             return Ok(None);
         }
@@ -850,11 +913,22 @@ impl<C: Client> CanvasView<C> {
             .iter()
             .filter_map(|u| {
                 let n = self.graph.nodes.get(u)?;
-                let r = self.layout.node(u).map_or(Rect::new(n.pos.0, n.pos.1, self.metrics.node_width, self.metrics.header), |b| {
-                    // A pane's place is its group's: its own is where it was.
-                    if b.pane.is_some() { Rect::new(n.pos.0, n.pos.1, b.rect.w, b.rect.h) } else { b.rect }
-                });
-                let ports = n.inputs.iter().map(|p| (p.name.clone(), false)).chain(n.outputs.iter().map(|p| (p.name.clone(), true)));
+                let r = self.layout.node(u).map_or(
+                    Rect::new(n.pos.0, n.pos.1, self.metrics.node_width, self.metrics.header),
+                    |b| {
+                        // A pane's place is its group's: its own is where it was.
+                        if b.pane.is_some() {
+                            Rect::new(n.pos.0, n.pos.1, b.rect.w, b.rect.h)
+                        } else {
+                            b.rect
+                        }
+                    },
+                );
+                let ports = n
+                    .inputs
+                    .iter()
+                    .map(|p| (p.name.clone(), false))
+                    .chain(n.outputs.iter().map(|p| (p.name.clone(), true)));
                 Some(Member {
                     uid: u.clone(),
                     bounds: Bounds { x: r.x, y: r.y, w: r.w, h: r.h },
@@ -863,12 +937,17 @@ impl<C: Client> CanvasView<C> {
                 })
             })
             .collect();
-        let wires: Vec<crate::group::Wire> =
-            self.graph.wires.iter().map(|w| (w.src.clone(), w.output.clone(), w.dst.clone(), w.input.clone())).collect();
+        let wires: Vec<crate::group::Wire> = self
+            .graph
+            .wires
+            .iter()
+            .map(|w| (w.src.clone(), w.output.clone(), w.dst.clone(), w.input.clone()))
+            .collect();
         let uid = new_uid();
         // The header colour most of them have; where none has more than
         // another, the first's (in the canvas's order).
-        let colors: Vec<Option<i64>> = uids.iter().map(|u| self.graph.nodes.get(u).and_then(|n| n.color)).collect();
+        let colors: Vec<Option<i64>> =
+            uids.iter().map(|u| self.graph.nodes.get(u).and_then(|n| n.color)).collect();
         let count = |c: &Option<i64>| colors.iter().filter(|x| *x == c).count();
         let top = colors.iter().map(count).max().unwrap_or(0);
         let color = if colors.iter().filter(|c| count(c) == top).collect::<BTreeSet<_>>().len() == 1 {
@@ -884,10 +963,16 @@ impl<C: Client> CanvasView<C> {
                 let stacked: Vec<Member> = members
                     .iter()
                     .enumerate()
-                    .map(|(i, m)| Member { bounds: Bounds { x: 0.0, y: i as f64 * 1e4, ..m.bounds }, ..m.clone() })
+                    .map(|(i, m)| Member {
+                        bounds: Bounds { x: 0.0, y: i as f64 * 1e4, ..m.bounds },
+                        ..m.clone()
+                    })
                     .collect();
-                let mut s = build_spec(&uid, &stacked, &wires, color).map_err(|e| ViewError::new(-32602, e))?;
-                let (left, top) = members.iter().fold((f64::MAX, f64::MAX), |c, m| (c.0.min(m.bounds.x), c.1.min(m.bounds.y)));
+                let mut s =
+                    build_spec(&uid, &stacked, &wires, color).map_err(|e| ViewError::new(-32602, e))?;
+                let (left, top) = members
+                    .iter()
+                    .fold((f64::MAX, f64::MAX), |c, m| (c.0.min(m.bounds.x), c.1.min(m.bounds.y)));
                 let mut offsets = serde_json::Map::new();
                 for m in &members {
                     offsets.insert(m.uid.clone(), json!([m.bounds.x - left, m.bounds.y - top]));
@@ -902,11 +987,16 @@ impl<C: Client> CanvasView<C> {
             .graph
             .groups
             .iter()
-            .filter(|g| g["members"].as_array().is_some_and(|m| m.iter().any(|u| u.as_str().is_some_and(|u| uids.iter().any(|x| x == u)))))
+            .filter(|g| {
+                g["members"].as_array().is_some_and(|m| {
+                    m.iter().any(|u| u.as_str().is_some_and(|u| uids.iter().any(|x| x == u)))
+                })
+            })
             .filter_map(|g| Some(json!({"op": "remove_group", "uid": g["uuid"].as_str()?})))
             .collect();
         ops.push(json!({"op": "add_group", "spec": spec}));
-        self.client.call("graph.apply", json!({"label": format!("Group {} nodes", uids.len()), "ops": ops}))?;
+        self.client
+            .call("graph.apply", json!({"label": format!("Group {} nodes", uids.len()), "ops": ops}))?;
         self.sync()?;
         Ok(Some(uid))
     }
@@ -984,11 +1074,16 @@ impl<C: Client> CanvasView<C> {
     /// a line each; and whether one of them waits for an edit.
     pub fn group_error(&self, uid: &str) -> Option<(String, bool)> {
         let g = self.layout.group(uid)?;
-        let failed: Vec<_> = g.members.iter().filter_map(|u| self.graph.nodes.get(u)).filter(|n| n.error.is_some()).collect();
+        let failed: Vec<_> =
+            g.members.iter().filter_map(|u| self.graph.nodes.get(u)).filter(|n| n.error.is_some()).collect();
         if failed.is_empty() {
             return None;
         }
-        let text = failed.iter().map(|n| format!("{}: {}", n.title, n.error.as_deref().unwrap_or_default())).collect::<Vec<_>>().join("\n");
+        let text = failed
+            .iter()
+            .map(|n| format!("{}: {}", n.title, n.error.as_deref().unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n");
         Some((text, failed.iter().any(|n| n.waiting)))
     }
 
@@ -1003,7 +1098,8 @@ impl<C: Client> CanvasView<C> {
             _ => "NORMAL",
         };
         let members = self.layout.group(uid).map(|g| g.members.clone()).unwrap_or_default();
-        let ops: Vec<J> = members.iter().map(|u| json!({"op": "set_state", "uid": u, "state": next})).collect();
+        let ops: Vec<J> =
+            members.iter().map(|u| json!({"op": "set_state", "uid": u, "state": next})).collect();
         self.client.call("graph.apply", json!({"label": "Set group state", "ops": ops}))?;
         self.sync()?;
         Ok(true)
@@ -1020,7 +1116,12 @@ impl<C: Client> CanvasView<C> {
     /// Configure group *uid* (`group.update`, one undo step): a new
     /// *title*, and only the *members* given (two or more). Whether
     /// anything changed.
-    pub fn update_group(&mut self, uid: &str, title: Option<&str>, members: Option<&[String]>) -> Result<bool, ViewError> {
+    pub fn update_group(
+        &mut self,
+        uid: &str,
+        title: Option<&str>,
+        members: Option<&[String]>,
+    ) -> Result<bool, ViewError> {
         let mut params = json!({"uid": uid});
         if let Some(t) = title {
             params["title"] = json!(t);
@@ -1049,7 +1150,9 @@ impl<C: Client> CanvasView<C> {
             .groups
             .iter()
             .filter(|g| {
-                g["members"].as_array().is_some_and(|m| m.iter().any(|u| u.as_str().is_some_and(|u| self.selection.contains(u))))
+                g["members"]
+                    .as_array()
+                    .is_some_and(|m| m.iter().any(|u| u.as_str().is_some_and(|u| self.selection.contains(u))))
             })
             .filter_map(|g| g["uuid"].as_str().map(str::to_string))
             .collect();
@@ -1069,7 +1172,9 @@ impl<C: Client> CanvasView<C> {
             .graph
             .wires
             .iter()
-            .filter(|w| if output { w.src == node && w.output == port } else { w.dst == node && w.input == port })
+            .filter(
+                |w| if output { w.src == node && w.output == port } else { w.dst == node && w.input == port },
+            )
             .map(|w| json!({"op": "disconnect", "dst": w.dst, "input": w.input}))
             .collect();
         if !ops.is_empty() {
@@ -1091,10 +1196,10 @@ impl<C: Client> CanvasView<C> {
         // On the content's middle, as Qt's `reset_zoom`; on the screen's
         // own middle when there is none.
         let mid = Point::new(screen.x + screen.w / 2.0, screen.y + screen.h / 2.0);
-        let world = self.layout.bounds().map_or_else(
-            || self.viewport.to_world(mid),
-            |b| Point::new(b.x + b.w / 2.0, b.y + b.h / 2.0),
-        );
+        let world = self
+            .layout
+            .bounds()
+            .map_or_else(|| self.viewport.to_world(mid), |b| Point::new(b.x + b.w / 2.0, b.y + b.h / 2.0));
         self.viewport.zoom = 1.0;
         self.center_on(world, screen);
     }
@@ -1140,7 +1245,12 @@ impl<C: Client> CanvasView<C> {
     /// zooms in, up to the most, a large one out), with 5 % round it; with
     /// nothing selected, fit everything.
     pub fn focus_selection(&mut self, screen: Rect) {
-        let r = self.selection.iter().filter_map(|u| self.layout.node(u)).map(|b| b.rect).reduce(|a, b| a.union(&b));
+        let r = self
+            .selection
+            .iter()
+            .filter_map(|u| self.layout.node(u))
+            .map(|b| b.rect)
+            .reduce(|a, b| a.union(&b));
         match r {
             Some(r) => {
                 let (mx, my) = (r.w * 0.05, r.h * 0.05);
@@ -1155,7 +1265,8 @@ impl<C: Client> CanvasView<C> {
     /// the minimap).
     pub fn center_on(&mut self, world: Point, screen: Rect) {
         let z = self.viewport.zoom;
-        self.viewport.pan = Point::new(screen.x + screen.w / 2.0 - world.x * z, screen.y + screen.h / 2.0 - world.y * z);
+        self.viewport.pan =
+            Point::new(screen.x + screen.w / 2.0 - world.x * z, screen.y + screen.h / 2.0 - world.y * z);
         self.generation += 1;
     }
 
@@ -1292,8 +1403,20 @@ impl<C: Client> CanvasView<C> {
             (Button::Left, Hit::Port { node, name, output: false })
                 if self.graph.wires.iter().any(|w| w.dst == node && w.input == name) =>
             {
-                let w = self.graph.wires.iter().find(|w| w.dst == node && w.input == name).cloned().expect("found");
-                Gesture::Wire { node: w.src.clone(), port: w.output.clone(), output: true, to: world, detached: Some(w) }
+                let w = self
+                    .graph
+                    .wires
+                    .iter()
+                    .find(|w| w.dst == node && w.input == name)
+                    .cloned()
+                    .expect("found");
+                Gesture::Wire {
+                    node: w.src.clone(),
+                    port: w.output.clone(),
+                    output: true,
+                    to: world,
+                    detached: Some(w),
+                }
             }
             (Button::Left, Hit::Port { node, name, output }) => {
                 Gesture::Wire { node, port: name, output, to: world, detached: None }
@@ -1321,7 +1444,14 @@ impl<C: Client> CanvasView<C> {
                     .iter()
                     .filter_map(|u| Some((u.clone(), self.graph.nodes.get(u)?.pos)))
                     .collect();
-                Gesture::Drag { start: world, from, moved: false, anchor: uid, last: world, shake: Shake::default() }
+                Gesture::Drag {
+                    start: world,
+                    from,
+                    moved: false,
+                    anchor: uid,
+                    last: world,
+                    shake: Shake::default(),
+                }
             }
             (Button::Left, _) => {
                 if !(mods.shift || mods.control) {
@@ -1339,13 +1469,16 @@ impl<C: Client> CanvasView<C> {
         match &mut self.gesture {
             Gesture::Idle => return,
             Gesture::Drag { start, from, moved, anchor, last, shake } => {
-                let shaken = self.shake_to_disconnect && shake.update(world.x - last.x, std::time::Instant::now());
+                let shaken =
+                    self.shake_to_disconnect && shake.update(world.x - last.x, std::time::Instant::now());
                 *last = world;
                 let (mut dx, mut dy) = (world.x - start.x, world.y - start.y);
                 self.guides.clear();
                 if self.snap {
                     let now = self.graph.nodes.get(anchor.as_str()).map(|n| n.pos);
-                    if let (Some(&(ax, ay)), Some(b), Some(now)) = (from.get(anchor.as_str()), self.layout.outer(anchor), now) {
+                    if let (Some(&(ax, ay)), Some(b), Some(now)) =
+                        (from.get(anchor.as_str()), self.layout.outer(anchor), now)
+                    {
                         let tol = SNAP_PX / self.viewport.zoom;
                         // Not what moves: the dragged nodes, their groups
                         // and the panes in any group.
@@ -1354,21 +1487,36 @@ impl<C: Client> CanvasView<C> {
                             .boxes
                             .iter()
                             .filter(|o| o.pane.is_none() && !from.contains_key(&o.uid))
-                            .filter(|o| o.group.is_none_or(|gi| !layout.group_boxes[gi].members.iter().any(|m| from.contains_key(m))))
+                            .filter(|o| {
+                                o.group.is_none_or(|gi| {
+                                    !layout.group_boxes[gi].members.iter().any(|m| from.contains_key(m))
+                                })
+                            })
                             .map(|o| o.rect)
                             .collect();
                         let lines = |r: &Rect, vertical: bool| {
-                            if vertical { [r.x, r.x + r.w / 2.0, r.x + r.w] } else { [r.y, r.y + r.h / 2.0, r.y + r.h] }
+                            if vertical {
+                                [r.x, r.x + r.w / 2.0, r.x + r.w]
+                            } else {
+                                [r.y, r.y + r.h / 2.0, r.y + r.h]
+                            }
                         };
                         // The anchor's box (its group's) where this move puts it.
-                        let mine = Rect::new(b.rect.x + ax + dx - now.0, b.rect.y + ay + dy - now.1, b.rect.w, b.rect.h);
+                        let mine = Rect::new(
+                            b.rect.x + ax + dx - now.0,
+                            b.rect.y + ay + dy - now.1,
+                            b.rect.w,
+                            b.rect.h,
+                        );
                         for vertical in [true, false] {
                             let mut best: Option<(f64, f64)> = None; // (shift, line)
                             for o in &others {
                                 for line in lines(o, vertical) {
                                     for edge in lines(&mine, vertical) {
                                         let shift = line - edge;
-                                        if shift.abs() <= tol && best.map_or(true, |(b, _)| shift.abs() < b.abs()) {
+                                        if shift.abs() <= tol
+                                            && best.map_or(true, |(b, _)| shift.abs() < b.abs())
+                                        {
                                             best = Some((shift, line));
                                         }
                                     }
@@ -1451,7 +1599,9 @@ impl<C: Client> CanvasView<C> {
                 let size = (w.max(least.0).round(), h.max(least.1).round());
                 if let Some(n) = self.graph.nodes.get_mut(&uid) {
                     n.size = Some(size);
-                } else if let Some(g) = self.graph.groups.iter_mut().find(|g| g["uuid"].as_str() == Some(uid.as_str())) {
+                } else if let Some(g) =
+                    self.graph.groups.iter_mut().find(|g| g["uuid"].as_str() == Some(uid.as_str()))
+                {
                     // A group's size is its spec's (sent when let go).
                     g["size"] = json!([size.0, size.1]);
                 }
@@ -1465,7 +1615,9 @@ impl<C: Client> CanvasView<C> {
                 let by = if gutter.horizontal { world.x - start.x } else { world.y - start.y };
                 let sizes = gutter.dragged(by);
                 let path = gutter.path.clone();
-                if let Some(g) = self.graph.groups.iter_mut().find(|g| g["uuid"].as_str() == Some(group.as_str())) {
+                if let Some(g) =
+                    self.graph.groups.iter_mut().find(|g| g["uuid"].as_str() == Some(group.as_str()))
+                {
                     // The spec's layout as shown (sent when let go).
                     let mut at = &mut g["layout"];
                     for i in path {
@@ -1487,7 +1639,8 @@ impl<C: Client> CanvasView<C> {
     pub fn gutter_at(&self, screen: Point) -> Option<(String, usize)> {
         let p = self.viewport.to_world(screen);
         let slack = GUTTER_SLACK_SCREEN / self.viewport.zoom;
-        let front = self.layout.boxes.iter().rev().filter(|b| b.pane.is_none()).find(|b| b.rect.contains(p))?;
+        let front =
+            self.layout.boxes.iter().rev().filter(|b| b.pane.is_none()).find(|b| b.rect.contains(p))?;
         let g = self.layout.group(&front.uid)?;
         g.gutter_at(p, slack).map(|i| (g.uid.clone(), i))
     }
@@ -1501,8 +1654,14 @@ impl<C: Client> CanvasView<C> {
         let grip = self.metrics.grip;
         let pad = grip.pad.max(GRIP_MIN_SCREEN_PAD / self.viewport.zoom);
         // A group's panes are part of it: its grip is the group's.
-        let front =
-            self.layout.boxes.iter().rev().filter(|b| b.pane.is_none()).find(|b| b.rect.contains(p)).map(|b| b.uid.as_str());
+        let front = self
+            .layout
+            .boxes
+            .iter()
+            .rev()
+            .filter(|b| b.pane.is_none())
+            .find(|b| b.rect.contains(p))
+            .map(|b| b.uid.as_str());
         let reach = GRIP_REACH + pad;
         self.layout
             .boxes
@@ -1527,7 +1686,8 @@ impl<C: Client> CanvasView<C> {
             return g.least_at(g.least_width);
         }
         let Some(n) = self.graph.nodes.get(uid) else { return (MIN_NODE_WIDTH, self.metrics.header) };
-        let natural = crate::geometry::node_box(&NodeView { size: None, minimized: false, ..n.clone() }, &self.metrics);
+        let natural =
+            crate::geometry::node_box(&NodeView { size: None, minimized: false, ..n.clone() }, &self.metrics);
         (MIN_NODE_WIDTH.max(n.form_width), natural.rect.h)
     }
 
@@ -1541,7 +1701,9 @@ impl<C: Client> CanvasView<C> {
             .filter(|w| nodes.contains(&w.src) || nodes.contains(&w.dst))
             .map(|w| json!({"op": "disconnect", "dst": w.dst, "input": w.input}))
             .collect();
-        if ops.is_empty() || self.client.call("graph.apply", json!({"label": "Shake to disconnect", "ops": ops})).is_err() {
+        if ops.is_empty()
+            || self.client.call("graph.apply", json!({"label": "Shake to disconnect", "ops": ops})).is_err()
+        {
             return;
         }
         let held: Vec<(String, (f64, f64))> =
@@ -1565,7 +1727,9 @@ impl<C: Client> CanvasView<C> {
             // Where the drag left them: on the grid already when it snaps.
             // A group among them: its spec's place moves too, in the same
             // step (what V6 reads it from).
-            Gesture::Drag { from, moved: true, .. } if from.keys().any(|u| self.layout.group_of(u).is_some()) => {
+            Gesture::Drag { from, moved: true, .. }
+                if from.keys().any(|u| self.layout.group_of(u).is_some()) =>
+            {
                 let mut ops: Vec<J> = from
                     .keys()
                     .filter_map(|u| {
@@ -1608,7 +1772,9 @@ impl<C: Client> CanvasView<C> {
             }
             Gesture::Wire { node, port, output, detached, .. } => {
                 let target = match self.hit(screen) {
-                    Hit::Port { node: other, name, output: other_output } if other_output != output && other != node => {
+                    Hit::Port { node: other, name, output: other_output }
+                        if other_output != output && other != node =>
+                    {
                         Some((other, name))
                     }
                     _ => self.snap_target_for(&node, &port, output, screen).map(|(n, p, _, _)| (n, p)),
@@ -1642,12 +1808,20 @@ impl<C: Client> CanvasView<C> {
                     // either way the shell offers what can take its source.
                     (None, detached) if matches!(self.hit(screen), Hit::Empty) => {
                         let removed = match &detached {
-                            Some(w) => self.client.call("wire.disconnect", json!({"dst": w.dst, "input": w.input})).map(|_| ()),
+                            Some(w) => self
+                                .client
+                                .call("wire.disconnect", json!({"dst": w.dst, "input": w.input}))
+                                .map(|_| ()),
                             None => Ok(()),
                         };
                         changed = detached.is_some();
                         match removed {
-                            Ok(()) => Ok(Outcome::Dropped { node, port, output, at: self.viewport.to_world(screen) }),
+                            Ok(()) => Ok(Outcome::Dropped {
+                                node,
+                                port,
+                                output,
+                                at: self.viewport.to_world(screen),
+                            }),
                             Err(e) => Ok(Outcome::Refused(e)),
                         }
                     }
@@ -1667,7 +1841,9 @@ impl<C: Client> CanvasView<C> {
                     spec.pos = (g.rect.x, g.rect.y);
                     spec.size = (g.rect.w, g.rect.h);
                     let ops = json!([{"op": "remove_group", "uid": group}, {"op": "add_group", "spec": spec.to_json()}]);
-                    self.client.call("graph.apply", json!({"label": "Resize panes", "ops": ops})).map(|_| Outcome::Resized(group))
+                    self.client
+                        .call("graph.apply", json!({"label": "Resize panes", "ops": ops}))
+                        .map(|_| Outcome::Resized(group))
                 }
                 _ => Ok(Outcome::None),
             },
@@ -1680,7 +1856,9 @@ impl<C: Client> CanvasView<C> {
                     spec.pos = (g.rect.x, g.rect.y);
                     spec.size = (g.rect.w, g.rect.h);
                     let ops = json!([{"op": "remove_group", "uid": uid}, {"op": "add_group", "spec": spec.to_json()}]);
-                    self.client.call("graph.apply", json!({"label": "Resize group", "ops": ops})).map(|_| Outcome::Resized(uid))
+                    self.client
+                        .call("graph.apply", json!({"label": "Resize group", "ops": ops}))
+                        .map(|_| Outcome::Resized(uid))
                 }
             }
             Gesture::Resize { uid, from, .. } => match self.graph.nodes.get(&uid).and_then(|n| n.size) {
@@ -1708,7 +1886,9 @@ impl<C: Client> CanvasView<C> {
         };
         match result {
             Ok(outcome) => {
-                if changed || !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. }) {
+                if changed
+                    || !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. })
+                {
                     if let Err(e) = self.sync() {
                         return Outcome::Refused(e);
                     }
@@ -1753,7 +1933,13 @@ impl<C: Client> CanvasView<C> {
         self.snap_target_for(node, port, *output, screen)
     }
 
-    fn snap_target_for(&self, node: &str, port: &str, output: bool, screen: Point) -> Option<(String, String, bool, Point)> {
+    fn snap_target_for(
+        &self,
+        node: &str,
+        port: &str,
+        output: bool,
+        screen: Point,
+    ) -> Option<(String, String, bool, Point)> {
         let from = self.port_type(node, port, output)?;
         let mut best: Option<(f64, &crate::geometry::PortSpot)> = None;
         for spot in self.layout.boxes.iter().flat_map(|b| b.ports.iter()) {
@@ -1815,7 +2001,12 @@ impl<C: Client> CanvasView<C> {
                     .unwrap_or_else(|| crate::geometry::straight(from, end))
             }
             WireStyle::Curve => crate::geometry::WireCurve {
-                wire: WireView { src: String::new(), output: String::new(), dst: String::new(), input: String::new() },
+                wire: WireView {
+                    src: String::new(),
+                    output: String::new(),
+                    dst: String::new(),
+                    input: String::new(),
+                },
                 points: crate::geometry::curve(from, end),
                 route: Vec::new(),
                 dangling: false,

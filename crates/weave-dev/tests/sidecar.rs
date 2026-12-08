@@ -47,9 +47,8 @@ const LIB_BYTES: &[u8] = b"fake ggml shared library\n";
 fn workspace(label: &str) -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir()
-        .join("weave-sidecar-tests")
-        .join(format!("{label}-{}-{n}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join("weave-sidecar-tests").join(format!("{label}-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -75,11 +74,8 @@ fn external_sha256(path: &Path) -> String {
     fn is_hash(text: &str) -> bool {
         text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     }
-    let attempts: [(&str, &[&str]); 3] = [
-        ("sha256sum", &[]),
-        ("shasum", &["-a", "256"]),
-        ("certutil", &["-hashfile"]),
-    ];
+    let attempts: [(&str, &[&str]); 3] =
+        [("sha256sum", &[]), ("shasum", &["-a", "256"]), ("certutil", &["-hashfile"])];
     for (program, lead) in attempts {
         let mut command = Command::new(program);
         command.args(lead).arg(path);
@@ -129,26 +125,25 @@ fn row(name: &str, backend: &str, platform: &str, url: &str, sha256: &str, forma
 /// A manifest of *rows*, written to *dir* and returned by path.
 fn manifest_file(dir: &Path, rows: Vec<J>) -> PathBuf {
     let path = dir.join("manifest.json");
-    let text = json!({"format": "weave-sidecar-manifest-1", "updated": "2026-12-06", "sidecars": rows}).to_string();
+    let text =
+        json!({"format": "weave-sidecar-manifest-1", "updated": "2026-12-06", "sidecars": rows}).to_string();
     fs::write(&path, text).unwrap();
     path
 }
 
 /// The status of one sidecar, or a failure naming what was looked for.
-fn status_of<'a>(statuses: &'a [weave_dev::sidecar::SidecarStatus], name: &str) -> &'a weave_dev::sidecar::SidecarStatus {
-    statuses
-        .iter()
-        .find(|s| s.name == name)
-        .unwrap_or_else(|| panic!("no status for {name}: {statuses:?}"))
+fn status_of<'a>(
+    statuses: &'a [weave_dev::sidecar::SidecarStatus],
+    name: &str,
+) -> &'a weave_dev::sidecar::SidecarStatus {
+    statuses.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no status for {name}: {statuses:?}"))
 }
 
 /// Whether this machine already names a sidecar in its environment: Silk
 /// searches that first, by design, so a suite running there does not also
 /// insist its own `--dir` was the one found.
 fn named_in_environment(name: &str) -> bool {
-    weave_dev::sidecar::env_var_for(name)
-        .and_then(std::env::var_os)
-        .is_some_and(|value| !value.is_empty())
+    weave_dev::sidecar::env_var_for(name).and_then(std::env::var_os).is_some_and(|value| !value.is_empty())
 }
 
 // ── 1. the embedded manifest ─────────────────────────────────────────────
@@ -166,8 +161,24 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
     // Every backend the plan ships for, on the platform it ships on. `okf` has
     // no macOS x86_64 archive upstream, so it is pinned for three platforms.
     let expected: [(&str, &[(&str, &str)]); 4] = [
-        ("windows-x86_64", &[("llama-server", "cuda12"), ("llama-server", "vulkan"), ("llama-server", "cpu"), ("okf", "cli")]),
-        ("linux-x86_64", &[("llama-server", "cuda12"), ("llama-server", "vulkan"), ("llama-server", "cpu"), ("okf", "cli")]),
+        (
+            "windows-x86_64",
+            &[
+                ("llama-server", "cuda12"),
+                ("llama-server", "vulkan"),
+                ("llama-server", "cpu"),
+                ("okf", "cli"),
+            ],
+        ),
+        (
+            "linux-x86_64",
+            &[
+                ("llama-server", "cuda12"),
+                ("llama-server", "vulkan"),
+                ("llama-server", "cpu"),
+                ("okf", "cli"),
+            ],
+        ),
         ("macos-aarch64", &[("llama-server", "metal"), ("llama-server", "cpu"), ("okf", "cli")]),
         ("macos-x86_64", &[("llama-server", "cpu")]),
     ];
@@ -207,7 +218,11 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
             );
         }
         let okf_rows = manifest.entries_for(platform).iter().filter(|e| e.name == "okf").count();
-        assert_eq!(okf_rows, usize::from(platform != "macos-x86_64"), "{platform}: one okf row where it ships");
+        assert_eq!(
+            okf_rows,
+            usize::from(platform != "macos-x86_64"),
+            "{platform}: one okf row where it ships"
+        );
     }
     // The default backend on each platform is a row that platform has, and no
     // row invents an `okf` for a platform upstream does not publish.
@@ -328,7 +343,15 @@ fn a_raw_file_install_places_the_binary_records_a_receipt_and_is_idempotent() {
     fs::write(&source, LLAMA_BYTES).unwrap();
     let manifest_path = manifest_file(
         &dir,
-        vec![row("llama-server", "vulkan", "windows-x86_64", &file_url(&source), LLAMA_SHA256, "raw", "llama-server.exe")],
+        vec![row(
+            "llama-server",
+            "vulkan",
+            "windows-x86_64",
+            &file_url(&source),
+            LLAMA_SHA256,
+            "raw",
+            "llama-server.exe",
+        )],
     );
     let install_root = dir.join("install");
     // No backend: the platform's default (`vulkan` on Windows x86_64) is taken.
@@ -400,11 +423,7 @@ fn a_raw_file_install_places_the_binary_records_a_receipt_and_is_idempotent() {
 
     // `--source` takes the bytes from a file instead of the entry's URL.
     let other = dir.join("second");
-    let by_source = InstallOptions {
-        dir: Some(other.clone()),
-        source: Some(source.clone()),
-        ..opts.clone()
-    };
+    let by_source = InstallOptions { dir: Some(other.clone()), source: Some(source.clone()), ..opts.clone() };
     let receipts = install_sidecar(&by_source).unwrap();
     assert_eq!(receipts[0].binary_path, other.join("llama-server").join("llama-server.exe"));
     assert_eq!(fs::read(receipts[0].binary_path.as_path()).unwrap(), LLAMA_BYTES);
@@ -440,7 +459,15 @@ fn a_tar_gz_install_extracts_the_nested_binary_and_its_libraries() {
 
     let manifest_path = manifest_file(
         &dir,
-        vec![row("llama-server", "vulkan", "linux-x86_64", &file_url(&archive), &archive_sha256, "tar.gz", "llama-server")],
+        vec![row(
+            "llama-server",
+            "vulkan",
+            "linux-x86_64",
+            &file_url(&archive),
+            &archive_sha256,
+            "tar.gz",
+            "llama-server",
+        )],
     );
     let install_root = dir.join("install");
     let receipts = install_sidecar(&InstallOptions {
@@ -491,7 +518,15 @@ fn a_checksum_mismatch_fails_loudly_and_installs_nothing() {
 
     let manifest_path = manifest_file(
         &dir,
-        vec![row("llama-server", "cpu", "linux-x86_64", &file_url(&archive), &pinned, "tar.gz", "llama-server")],
+        vec![row(
+            "llama-server",
+            "cpu",
+            "linux-x86_64",
+            &file_url(&archive),
+            &pinned,
+            "tar.gz",
+            "llama-server",
+        )],
     );
     // Tamper after the manifest was pinned: the archive is no longer the one
     // the checksum vouches for.
@@ -528,7 +563,15 @@ fn a_checksum_mismatch_fails_loudly_and_installs_nothing() {
     let wrong = "0".repeat(64);
     let wrong_manifest = manifest_file(
         &dir,
-        vec![row("llama-server", "cpu", "linux-x86_64", &file_url(&archive), &wrong, "tar.gz", "llama-server")],
+        vec![row(
+            "llama-server",
+            "cpu",
+            "linux-x86_64",
+            &file_url(&archive),
+            &wrong,
+            "tar.gz",
+            "llama-server",
+        )],
     );
     let refused = InstallOptions { manifest: Some(wrong_manifest), ..opts.clone() };
     assert!(matches!(install_sidecar(&refused), Err(SidecarError::ChecksumMismatch { .. })));
@@ -567,7 +610,15 @@ fn an_unpinned_row_is_refused_before_anything_is_fetched() {
     let pinned = manifest_file(
         &dir,
         vec![
-            row("llama-server", "vulkan", "linux-x86_64", "file:///nowhere/llama.tar.gz", LLAMA_SHA256, "tar.gz", "llama-server"),
+            row(
+                "llama-server",
+                "vulkan",
+                "linux-x86_64",
+                "file:///nowhere/llama.tar.gz",
+                LLAMA_SHA256,
+                "tar.gz",
+                "llama-server",
+            ),
             row("okf", "cli", "linux-x86_64", "file:///nowhere/okf.tar.gz", PENDING_PIN, "tar.gz", "okf"),
         ],
     );
@@ -630,10 +681,13 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
     assert_eq!(entries.len(), 4, "cuda12, vulkan, cpu and okf: {listed}");
     assert!(entries.iter().all(|e| e["platform"] == "windows-x86_64"));
     // Every row is the released archive's digest, never a made-up hash.
-    assert!(entries.iter().all(|e| {
-        let sha = e["sha256"].as_str().unwrap();
-        sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    }), "{listed}");
+    assert!(
+        entries.iter().all(|e| {
+            let sha = e["sha256"].as_str().unwrap();
+            sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }),
+        "{listed}"
+    );
 
     let (code, stdout, _) = weave_dev(&["sidecar", "verify", "--json"]);
     assert_eq!(code, 0);
@@ -663,17 +717,24 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
         vec![row("okf", "cli", "linux-x86_64", "file:///nowhere/okf.tar.gz", PENDING_PIN, "tar.gz", "okf")],
     );
     let (code, stdout, _) = weave_dev(&[
-        "sidecar", "verify", "--strict", "--manifest", unpinned.to_string_lossy().as_ref(), "--json",
+        "sidecar",
+        "verify",
+        "--strict",
+        "--manifest",
+        unpinned.to_string_lossy().as_ref(),
+        "--json",
     ]);
     assert_eq!(code, 1, "a PENDING_PIN row fails strict verification");
     let strict: J = serde_json::from_str(&stdout).unwrap();
     assert_eq!(strict["ok"], false);
     assert_eq!(strict["pinned"], 0);
     assert_eq!(strict["pending"], 1);
-    assert!(strict["errors"].as_array().unwrap().iter().all(|e| e.as_str().unwrap().contains(PENDING_PIN)), "{strict}");
-    let (code, stdout, _) = weave_dev(&[
-        "sidecar", "verify", "--manifest", unpinned.to_string_lossy().as_ref(), "--json",
-    ]);
+    assert!(
+        strict["errors"].as_array().unwrap().iter().all(|e| e.as_str().unwrap().contains(PENDING_PIN)),
+        "{strict}"
+    );
+    let (code, stdout, _) =
+        weave_dev(&["sidecar", "verify", "--manifest", unpinned.to_string_lossy().as_ref(), "--json"]);
     assert_eq!(code, 0, "plain verification reports the pending row and passes");
     let loose: J = serde_json::from_str(&stdout).unwrap();
     assert_eq!(loose["ok"], true);
@@ -693,7 +754,8 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
     assert_eq!(status["format"], "weave-sidecar-status-1");
     assert_eq!(status["platform"], current_platform());
     assert_eq!(status["ok"], true, "an empty folder is not a verification failure");
-    let names: Vec<&str> = status["sidecars"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> =
+        status["sidecars"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert!(names.contains(&"llama-server") && names.contains(&"okf"), "{names:?}");
     let llama = status["sidecars"].as_array().unwrap().iter().find(|s| s["name"] == "llama-server").unwrap();
     assert_eq!(llama["installed"], false);
@@ -710,7 +772,15 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
     fs::write(&source, LLAMA_BYTES).unwrap();
     let manifest_path = manifest_file(
         &dir,
-        vec![row("llama-server", "vulkan", "windows-x86_64", &file_url(&source), LLAMA_SHA256, "raw", "llama-server.exe")],
+        vec![row(
+            "llama-server",
+            "vulkan",
+            "windows-x86_64",
+            &file_url(&source),
+            LLAMA_SHA256,
+            "raw",
+            "llama-server.exe",
+        )],
     );
     let install_root = dir.join("install");
     let (code, stdout, stderr) = weave_dev(&[
@@ -741,9 +811,17 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
 
     // The same install again is a no-op that still answers 0 with the receipt.
     let (code, stdout, _) = weave_dev(&[
-        "sidecar", "install", "llama-server", "--backend", "vulkan", "--platform", "windows-x86_64",
-        "--dir", install_root.to_string_lossy().as_ref(),
-        "--manifest", manifest_path.to_string_lossy().as_ref(),
+        "sidecar",
+        "install",
+        "llama-server",
+        "--backend",
+        "vulkan",
+        "--platform",
+        "windows-x86_64",
+        "--dir",
+        install_root.to_string_lossy().as_ref(),
+        "--manifest",
+        manifest_path.to_string_lossy().as_ref(),
         "--json",
     ]);
     assert_eq!(code, 0);
@@ -753,8 +831,15 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
     // 1 from `status`, `verified: false` in its report.
     fs::write(&placed, b"someone replaced the binary").unwrap();
     let (code, stdout, stderr) = weave_dev(&[
-        "sidecar", "status", "--dir", install_root.to_string_lossy().as_ref(), "--manifest",
-        manifest_path.to_string_lossy().as_ref(), "--platform", "windows-x86_64", "--json",
+        "sidecar",
+        "status",
+        "--dir",
+        install_root.to_string_lossy().as_ref(),
+        "--manifest",
+        manifest_path.to_string_lossy().as_ref(),
+        "--platform",
+        "windows-x86_64",
+        "--json",
     ]);
     assert_eq!(code, 1, "a mismatch is exit 1: {stderr}");
     let status: J = serde_json::from_str(&stdout).unwrap();
@@ -764,9 +849,17 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
     assert_eq!(llama["verified"], false);
     // Installing again without --force repairs it rather than trusting it.
     let (code, _, stderr) = weave_dev(&[
-        "sidecar", "install", "llama-server", "--backend", "vulkan", "--platform", "windows-x86_64",
-        "--dir", install_root.to_string_lossy().as_ref(),
-        "--manifest", manifest_path.to_string_lossy().as_ref(),
+        "sidecar",
+        "install",
+        "llama-server",
+        "--backend",
+        "vulkan",
+        "--platform",
+        "windows-x86_64",
+        "--dir",
+        install_root.to_string_lossy().as_ref(),
+        "--manifest",
+        manifest_path.to_string_lossy().as_ref(),
     ]);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(fs::read(&placed).unwrap(), LLAMA_BYTES, "the pinned bytes are back");
@@ -779,14 +872,33 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
     fs::create_dir_all(&unpinned_dir).unwrap();
     let unpinned = manifest_file(
         &unpinned_dir,
-        vec![row("llama-server", "vulkan", "windows-x86_64", "file:///nowhere/llama.zip", PENDING_PIN, "zip", "llama-server.exe")],
+        vec![row(
+            "llama-server",
+            "vulkan",
+            "windows-x86_64",
+            "file:///nowhere/llama.zip",
+            PENDING_PIN,
+            "zip",
+            "llama-server.exe",
+        )],
     );
     let (code, _, stderr) = weave_dev(&[
-        "sidecar", "install", "llama-server", "--dir", empty.to_string_lossy().as_ref(), "--platform", "windows-x86_64",
-        "--manifest", unpinned.to_string_lossy().as_ref(),
+        "sidecar",
+        "install",
+        "llama-server",
+        "--dir",
+        empty.to_string_lossy().as_ref(),
+        "--platform",
+        "windows-x86_64",
+        "--manifest",
+        unpinned.to_string_lossy().as_ref(),
     ]);
     assert_eq!(code, 1, "{stderr}");
-    assert!(stderr.contains("unpinned (PENDING_PIN)") && stderr.contains("supply a pinned manifest via --manifest"), "{stderr}");
+    assert!(
+        stderr.contains("unpinned (PENDING_PIN)")
+            && stderr.contains("supply a pinned manifest via --manifest"),
+        "{stderr}"
+    );
     assert!(!empty.exists());
 
     // `install all` takes every sidecar the manifest pins for the platform.
@@ -795,15 +907,29 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
     let both = manifest_file(
         &dir,
         vec![
-            row("llama-server", "vulkan", "windows-x86_64", &file_url(&source), LLAMA_SHA256, "raw", "llama-server.exe"),
+            row(
+                "llama-server",
+                "vulkan",
+                "windows-x86_64",
+                &file_url(&source),
+                LLAMA_SHA256,
+                "raw",
+                "llama-server.exe",
+            ),
             row("okf", "cli", "windows-x86_64", &file_url(&okf_source), OKF_SHA256, "raw", "okf.exe"),
         ],
     );
     let all_root = dir.join("all");
     let (code, stdout, stderr) = weave_dev(&[
-        "sidecar", "install", "all", "--platform", "windows-x86_64",
-        "--dir", all_root.to_string_lossy().as_ref(),
-        "--manifest", both.to_string_lossy().as_ref(),
+        "sidecar",
+        "install",
+        "all",
+        "--platform",
+        "windows-x86_64",
+        "--dir",
+        all_root.to_string_lossy().as_ref(),
+        "--manifest",
+        both.to_string_lossy().as_ref(),
         "--json",
     ]);
     assert_eq!(code, 0, "{stderr}");
@@ -833,7 +959,13 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
         vec![row("okf", "cli", "windows-x86_64", &file_url(&source), OKF_SHA256, "raw", "okf.exe")],
     );
     let (code, _, stderr) = weave_dev(&[
-        "sidecar", "install", "llama-server", "--manifest", only_okf.to_string_lossy().as_ref(), "--dir", empty.to_string_lossy().as_ref(),
+        "sidecar",
+        "install",
+        "llama-server",
+        "--manifest",
+        only_okf.to_string_lossy().as_ref(),
+        "--dir",
+        empty.to_string_lossy().as_ref(),
     ]);
     assert_eq!(code, 2, "{stderr}");
     let _ = fs::remove_dir_all(&dir);
@@ -913,8 +1045,24 @@ fn backend_auto_install_all_gpu_and_malformed_sha256_are_handled_cleanly() {
     let manifest_path = manifest_file(
         &dir,
         vec![
-            row("llama-server", "vulkan", "linux-x86_64", &file_url(&llama_src), &llama_sha, "raw", "llama-server"),
-            row("llama-server", "cuda12", "linux-x86_64", &file_url(&llama_src), &llama_sha, "raw", "llama-server"),
+            row(
+                "llama-server",
+                "vulkan",
+                "linux-x86_64",
+                &file_url(&llama_src),
+                &llama_sha,
+                "raw",
+                "llama-server",
+            ),
+            row(
+                "llama-server",
+                "cuda12",
+                "linux-x86_64",
+                &file_url(&llama_src),
+                &llama_sha,
+                "raw",
+                "llama-server",
+            ),
             row("okf", "cli", "linux-x86_64", &file_url(&okf_src), &okf_sha, "raw", "okf"),
         ],
     );

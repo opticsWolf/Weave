@@ -6,8 +6,8 @@
 
 use serde_json::{json, Value as J};
 use weave_view::{
-    form::{DisplayFormat, Widget}, Button, CanvasView, Client, Form, Hit, LineClient, Local, Modifiers, Outcome, Point, Rect,
-    Viewport,
+    form::{DisplayFormat, Widget},
+    Button, CanvasView, Client, Form, Hit, LineClient, Local, Modifiers, Outcome, Point, Rect, Viewport,
 };
 
 fn view() -> CanvasView<Local> {
@@ -229,7 +229,8 @@ fn a_path_row_is_a_text_value_with_a_dialog() {
 #[test]
 fn a_path_row_with_a_history_takes_its_recent_paths_from_the_node() {
     use weave_view::graph::ParamView;
-    let rows = vec![json!({"kind": "path", "name": "src", "role": "INTERNAL", "datatype": "string", "history": 3})];
+    let rows =
+        vec![json!({"kind": "path", "name": "src", "role": "INTERNAL", "datatype": "string", "history": 3})];
     let param = |recent: Option<Vec<String>>| ParamView {
         name: "src".into(),
         role: "INTERNAL".into(),
@@ -278,10 +279,19 @@ fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
     let form = Form::from_rows(&rows);
     let op = form.get("op").unwrap();
     let w = op.least_width(6.5);
-    assert!(w > ("Operation:".len() as f64 + long.len() as f64) * 6.5, "caption beside the longest item: {w}");
+    assert!(
+        w > ("Operation:".len() as f64 + long.len() as f64) * 6.5,
+        "caption beside the longest item: {w}"
+    );
 
-    let m = Metrics { field_row: 34.0, form_gap: 24.0, form_char: 6.5, form_inset: 14.0, spread_ports: false,
-                      ..Default::default() };
+    let m = Metrics {
+        field_row: 34.0,
+        form_gap: 24.0,
+        form_char: 6.5,
+        form_inset: 14.0,
+        spread_ports: false,
+        ..Default::default()
+    };
     let port = |n: &str| PortView { name: n.into(), datatype: "any".into(), connected: false };
     let mut n = NodeView::from_json(&json!({"uid": "n", "kind": "K", "title": "n", "pos": [0, 0]}));
     n.inputs = vec![port("a"), port("b")];
@@ -371,7 +381,13 @@ fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     assert!(!form.get("status").unwrap().enabled);
     let sizes: Vec<RowSize> = form.fields.iter().map(|f| f.row_size()).collect();
     assert_eq!(sizes, [RowSize::Tall, RowSize::Tall, RowSize::Field]);
-    let m = Metrics { field_row: 34.0, separator_row: 8.0, tall_row: 156.0, form_gap: 24.0, ..Default::default() };
+    let m = Metrics {
+        field_row: 34.0,
+        separator_row: 8.0,
+        tall_row: 156.0,
+        form_gap: 24.0,
+        ..Default::default()
+    };
     assert_eq!(m.form_height(sizes), 156.0 * 2.0 + 34.0 + 24.0);
 
     assert_eq!(form.edit("notes", json!("*new*")), Some(json!("*new*")));
@@ -399,10 +415,16 @@ fn code_rows_are_a_text_value_and_code_or_diff_readouts() {
     let bare = form.get("bare").unwrap();
     assert_eq!((&bare.widget, &bare.value), (&Widget::Code { language: "python".into() }, &json!("")));
     let listing = form.get("listing").unwrap();
-    assert_eq!(listing.widget, Widget::Display { muted: false, format: DisplayFormat::Code { language: "json".into() } });
+    assert_eq!(
+        listing.widget,
+        Widget::Display { muted: false, format: DisplayFormat::Code { language: "json".into() } }
+    );
     assert!(listing.enabled, "a listing is never greyed out");
     let changes = form.get("changes").unwrap();
-    assert_eq!((&changes.widget, &changes.value), (&Widget::Display { muted: false, format: DisplayFormat::Diff }, &json!("")));
+    assert_eq!(
+        (&changes.widget, &changes.value),
+        (&Widget::Display { muted: false, format: DisplayFormat::Diff }, &json!(""))
+    );
     assert!(form.fields.iter().all(|f| f.row_size() == RowSize::Tall));
 
     assert_eq!(form.edit("src", json!("fn main() {}")), Some(json!("fn main() {}")));
@@ -431,8 +453,16 @@ fn tree_rows_pick_or_tick_and_table_rows_hold_padded_rows() {
     let mut form = Form::from_rows(&rows);
     assert_eq!(form.get("pick").unwrap().value, json!("rm"));
     assert_eq!(form.get("lost").unwrap().value, json!(null), "not in the tree: nothing picked");
-    assert_eq!(form.get("ticks").unwrap().value, json!(["write", "edit", "rm"]), "a parent ticks its children");
-    assert_eq!(form.get("leaves").unwrap().value, json!(["write", "edit", "rm"]), "all children tick the parent");
+    assert_eq!(
+        form.get("ticks").unwrap().value,
+        json!(["write", "edit", "rm"]),
+        "a parent ticks its children"
+    );
+    assert_eq!(
+        form.get("leaves").unwrap().value,
+        json!(["write", "edit", "rm"]),
+        "all children tick the parent"
+    );
     let bands = form.get("bands").unwrap();
     assert!(bands.is_value() && matches!(&bands.widget, Widget::Table { editable: true, .. }));
     assert_eq!(bands.value, json!([["a", 1.5], ["b", null]]), "padded to the widest");
@@ -465,11 +495,7 @@ fn plot_rows_draw_each_series_against_x_or_its_index() {
     assert_eq!(curves.row_size(), weave_view::geometry::RowSize::Tall);
     assert_eq!(
         plot_series(&curves.value),
-        vec![
-            (vec![0.0, 1.0, 2.0], vec![1.0, 4.0, 9.0]),
-            (vec![0.0, 1.0], vec![2.0, 3.0]),
-            (vec![], vec![]),
-        ],
+        vec![(vec![0.0, 1.0, 2.0], vec![1.0, 4.0, 9.0]), (vec![0.0, 1.0], vec![2.0, 3.0]), (vec![], vec![]),],
         "a shorter series against its index"
     );
     assert_eq!(plot_series(&form.get("bare").unwrap().value), vec![(vec![0.0, 1.0], vec![5.0, 6.5])]);
@@ -506,7 +532,10 @@ fn a_form_shows_what_its_displays_show_now() {
         *grid,
         "a new array the same size is a new value"
     );
-    assert_eq!(form.get("small").unwrap().value, json!({"columns": ["", ""], "rows": [[1, true], [null, "x"]]}));
+    assert_eq!(
+        form.get("small").unwrap().value,
+        json!({"columns": ["", ""], "rows": [[1, true], [null, "x"]]})
+    );
     assert_eq!(form.get("note").unwrap().value, json!("3"));
     assert_eq!(form.get("edit").unwrap().value, json!("kept"), "only displays take a display value");
     let record = form.render_json();
@@ -529,10 +558,16 @@ fn a_permission_tree_holds_its_rules_and_takes_its_scope_from_its_display() {
         json!({"roots": ["D:/w"], "ceiling": [{"path": "D:/w", "mode": "read"}]}),
     )]);
     let mut form = form.with_displays(&displays, 1);
-    let Widget::PermissionTree { scope } = &form.get("modes").unwrap().widget else { panic!("a permission tree") };
+    let Widget::PermissionTree { scope } = &form.get("modes").unwrap().widget else {
+        panic!("a permission tree")
+    };
     assert_eq!(scope.roots, ["D:/w"]);
     assert!(scope.ceiling.is_some());
-    assert_eq!(form.get("modes").unwrap().value, json!([{"path": "D:/w/b", "mode": "read"}]), "the value stays");
+    assert_eq!(
+        form.get("modes").unwrap().value,
+        json!([{"path": "D:/w/b", "mode": "read"}]),
+        "the value stays"
+    );
     let sent = form.edit("modes", json!([{"path": "D:/w", "mode": "blocked"}])).unwrap();
     assert_eq!(sent, json!([{"path": "D:/w", "mode": "blocked"}]));
     assert_eq!(form.render_json()[0]["scope"], Scope::parse(&displays["modes"]).to_json());
@@ -670,7 +705,12 @@ fn arrange_lays_a_chain_out_left_to_right_in_one_undo_step() {
     let mut v = view();
     let c = add(&mut v, "weave.core.constant", (500.0, 500.0), json!({"value": 2.0}));
     let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
-    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.client
+        .call(
+            "wire.connect",
+            json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}),
+        )
+        .unwrap();
     v.sync().unwrap();
     let depth = v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap();
     assert_eq!(v.arrange().unwrap(), 2);
@@ -685,11 +725,17 @@ fn arrange_lays_a_chain_out_left_to_right_in_one_undo_step() {
 fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
     let mut v = view();
     assert!(v.connects.is_some(), "the native session serves types.connects (1.1-draft)");
-    assert!(v.types_connect("int", "float") && v.types_connect("float", "any") && !v.types_connect("float", "int"));
+    assert!(
+        v.types_connect("int", "float")
+            && v.types_connect("float", "any")
+            && !v.types_connect("float", "int")
+    );
     let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
     let m1 = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
     let m2 = add(&mut v, "weave.math.arithmetic", (600.0, 0.0), json!({}));
-    let spot = |v: &CanvasView<Local>, uid: &str| v.layout.node(uid).unwrap().ports.iter().find(|p| p.output).unwrap().at;
+    let spot = |v: &CanvasView<Local>, uid: &str| {
+        v.layout.node(uid).unwrap().ports.iter().find(|p| p.output).unwrap().at
+    };
     // A float output reaches the other node's float inputs, not its own.
     let out = spot(&v, &m1);
     v.pointer_down(at(&v, out.x, out.y), Button::Left, Modifiers::default());
@@ -707,7 +753,11 @@ fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
     let depth = v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap();
     let new = v.place_connected("PythonArithmeticNode", where_, (&node, &port, output), "A").unwrap();
     assert!(v.graph.wires.iter().any(|w| w.src == m1 && w.dst == new && w.input == "A"));
-    assert_eq!(v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap(), depth + 1, "one step");
+    assert_eq!(
+        v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap(),
+        depth + 1,
+        "one step"
+    );
     assert!(v.selection.contains(&new));
     // A generic output reaches only generic inputs: none here.
     let out = spot(&v, &c);
@@ -721,7 +771,12 @@ fn a_copied_selection_pastes_as_new_nodes_with_their_wires_and_values() {
     let mut v = view();
     let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 21.0}));
     let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({"op": "Multiply (A * B)", "B": 2.0}));
-    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.client
+        .call(
+            "wire.connect",
+            json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}),
+        )
+        .unwrap();
     v.sync().unwrap();
     v.selection = [c.clone(), m.clone()].into_iter().collect();
     assert_eq!(v.copy().unwrap(), 2);
@@ -746,7 +801,12 @@ fn only_what_is_on_screen_is_painted_and_wires_can_route_around_nodes() {
     let _far = add(&mut v, "weave.core.constant", (5000.0, 5000.0), json!({}));
     // An obstacle between them.
     add(&mut v, "weave.core.constant", (300.0, -20.0), json!({}));
-    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.client
+        .call(
+            "wire.connect",
+            json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}),
+        )
+        .unwrap();
     v.sync().unwrap();
     let shown = v.visible(Rect::new(0.0, 0.0, 1000.0, 600.0), 50.0);
     assert_eq!(shown.boxes.len(), 3, "the far node is culled");
@@ -754,9 +814,17 @@ fn only_what_is_on_screen_is_painted_and_wires_can_route_around_nodes() {
     v.set_wire_style(weave_view::WireStyle::Orthogonal);
     let route = v.layout.wires[0].polyline(16);
     assert!(route.len() >= 2);
-    assert!(route.windows(2).all(|s| (s[0].x - s[1].x).abs() < 0.6 || (s[0].y - s[1].y).abs() < 0.6), "axis-aligned");
+    assert!(
+        route.windows(2).all(|s| (s[0].x - s[1].x).abs() < 0.6 || (s[0].y - s[1].y).abs() < 0.6),
+        "axis-aligned"
+    );
     let obstacle = v.layout.boxes[3].rect;
-    let inside = |p: &Point| p.x > obstacle.x + 1.0 && p.x < obstacle.x + obstacle.w - 1.0 && p.y > obstacle.y + 1.0 && p.y < obstacle.y + obstacle.h - 1.0;
+    let inside = |p: &Point| {
+        p.x > obstacle.x + 1.0
+            && p.x < obstacle.x + obstacle.w - 1.0
+            && p.y > obstacle.y + 1.0
+            && p.y < obstacle.y + obstacle.h - 1.0
+    };
     assert!(!route.iter().any(inside), "around the node between, not through it");
 }
 
@@ -765,9 +833,7 @@ fn a_wire_whose_port_has_gone_is_drawn_dangling_to_the_nodes_edge() {
     let mut v = view();
     let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
     let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
-    v.client
-        .call("wire.connect", json!({"src": a, "output": "result", "dst": m, "input": "A"}))
-        .unwrap();
+    v.client.call("wire.connect", json!({"src": a, "output": "result", "dst": m, "input": "A"})).unwrap();
     v.sync().unwrap();
     assert_eq!(v.layout.wires.len(), 1);
     assert!(!v.layout.wires[0].dangling);
@@ -778,8 +844,15 @@ fn a_wire_whose_port_has_gone_is_drawn_dangling_to_the_nodes_edge() {
     let (w, b) = (&layout.wires[0], layout.node(&m).unwrap());
     assert!(w.dangling, "kept, and marked");
     let end = w.points[3];
-    assert_eq!((end.x, end.y), (b.rect.x, b.header.y + b.header.h / 2.0), "at the node's left edge, by its header");
-    assert!(matches!(layout.hit(w.at(0.5), 1.0, &v.metrics), weave_view::Hit::Wire(_)), "it can be picked to remove");
+    assert_eq!(
+        (end.x, end.y),
+        (b.rect.x, b.header.y + b.header.h / 2.0),
+        "at the node's left edge, by its header"
+    );
+    assert!(
+        matches!(layout.hit(w.at(0.5), 1.0, &v.metrics), weave_view::Hit::Wire(_)),
+        "it can be picked to remove"
+    );
 }
 
 #[test]
@@ -787,7 +860,12 @@ fn duplicate_group_ungroup_and_select_all_are_one_step_each() {
     let mut v = view();
     let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 1.0}));
     let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
-    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.client
+        .call(
+            "wire.connect",
+            json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}),
+        )
+        .unwrap();
     v.sync().unwrap();
     v.select_all();
     assert_eq!(v.selection.len(), 2);
@@ -824,7 +902,12 @@ fn a_group_is_one_node_over_its_members_panes() {
     let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
     let e = add(&mut v, "weave.core.constant", (0.0, 400.0), json!({"value": 2.0}));
     for (src, dst, input) in [(&c, &m, "A"), (&e, &m, "B")] {
-        v.client.call("wire.connect", json!({"src": src, "output": "out", "dst": dst, "input": input, "check_types": false})).unwrap();
+        v.client
+            .call(
+                "wire.connect",
+                json!({"src": src, "output": "out", "dst": dst, "input": input, "check_types": false}),
+            )
+            .unwrap();
     }
     v.sync().unwrap();
     v.selection = [c.clone(), m.clone()].into_iter().collect();
@@ -834,7 +917,12 @@ fn a_group_is_one_node_over_its_members_panes() {
     let gb = v.layout.group(&g).expect("drawn as a node").clone();
     assert_eq!(gb.panes.len(), 2);
     assert!(gb.panes.iter().all(|(_, r)| r.x >= gb.rect.x && r.x + r.w <= gb.rect.x + gb.rect.w + 1e-9));
-    assert!(v.layout.boxes.iter().filter(|b| b.uid == c || b.uid == m).all(|b| b.pane.as_deref() == Some(g.as_str())));
+    assert!(v
+        .layout
+        .boxes
+        .iter()
+        .filter(|b| b.uid == c || b.uid == m)
+        .all(|b| b.pane.as_deref() == Some(g.as_str())));
     // The wire inside is hidden; the one from outside ends on the
     // group's alias port for m.B, labelled "member · port".
     assert_eq!(v.layout.wires.len(), 1);
@@ -912,7 +1000,12 @@ fn a_port_disconnects_all_its_wires_in_one_step_and_search_finds_kinds() {
     let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
     let a = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
     for input in ["A", "B"] {
-        v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": a, "input": input, "check_types": false})).unwrap();
+        v.client
+            .call(
+                "wire.connect",
+                json!({"src": c, "output": "out", "dst": a, "input": input, "check_types": false}),
+            )
+            .unwrap();
     }
     v.sync().unwrap();
     assert_eq!(v.disconnect_port(&c, "out", true).unwrap(), 2);
@@ -948,7 +1041,10 @@ fn a_wired_input_picks_its_wire_up_and_a_wire_snaps_to_a_near_port() {
     let near = Point::new(spot(&v, &m, "A").x + 12.0, spot(&v, &m, "A").y);
     v.pointer_move(near);
     assert_eq!(v.snap_target(near).map(|t| t.1), Some("A".to_string()));
-    assert_eq!(*v.pending_wire().unwrap().last().unwrap(), v.layout.node(&m).unwrap().ports.iter().find(|p| p.name == "A").unwrap().at);
+    assert_eq!(
+        *v.pending_wire().unwrap().last().unwrap(),
+        v.layout.node(&m).unwrap().ports.iter().find(|p| p.name == "A").unwrap().at
+    );
     assert!(matches!(v.pointer_up(near), Outcome::Connected { ref input, .. } if input == "A"));
     assert!(v.graph.wire_into(&m, "A").is_some());
 
@@ -1100,13 +1196,20 @@ fn a_node_resizes_by_its_grip_in_one_step_and_not_below_its_content() {
     let r = v.layout.node(&a).unwrap().rect;
     let grip = v.viewport.to_screen(Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
     assert_eq!(v.grip_at(grip), Some(a.clone()));
-    assert_eq!(v.grip_at(v.viewport.to_screen(Point::new(r.x + 10.0, r.y + r.h - 3.0))), None, "only the corner");
+    assert_eq!(
+        v.grip_at(v.viewport.to_screen(Point::new(r.x + 10.0, r.y + r.h - 3.0))),
+        None,
+        "only the corner"
+    );
     // The whole grip takes a press, legs too (a theme with long legs, as
     // the sharp basic one), and a little past the outline.
     let mut m = v.metrics;
-    m.grip = weave_view::Grip { radius: 4.0, offset: -4.0 * std::f64::consts::SQRT_2, extend: 30.0, pad: 2.5 };
+    m.grip =
+        weave_view::Grip { radius: 4.0, offset: -4.0 * std::f64::consts::SQRT_2, extend: 30.0, pad: 2.5 };
     v.set_metrics(m);
-    let at = |v: &CanvasView<Local>, dx: f64, dy: f64| v.grip_at(v.viewport.to_screen(Point::new(r.x + r.w + dx, r.y + r.h + dy)));
+    let at = |v: &CanvasView<Local>, dx: f64, dy: f64| {
+        v.grip_at(v.viewport.to_screen(Point::new(r.x + r.w + dx, r.y + r.h + dy)))
+    };
     assert_eq!(at(&v, 0.0, -30.0), Some(a.clone()), "up the right leg");
     assert_eq!(at(&v, -30.0, 0.0), Some(a.clone()), "along the bottom leg");
     assert_eq!(at(&v, 2.0, -20.0), Some(a.clone()), "just past the outline");
@@ -1175,7 +1278,6 @@ fn the_selection_takes_a_header_colour_in_one_step() {
     assert!(v.undo().unwrap());
     assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (None, None), "one undo step");
 }
-
 
 #[test]
 fn collapsed_ports_meet_at_the_header_and_give_up_their_rows() {
@@ -1373,7 +1475,9 @@ fn node_progress_displays_and_node_live_events_update_without_describe() {
 
     // GraphModel::stale handles node.live directly with run_gen monotonicity.
     let mut g = GraphModel::new();
-    g.insert(NodeView::from_json(&json!({"uid": "n1", "kind": "SlowTask", "title": "Slow", "pos": [0, 0], "progress": 10})));
+    g.insert(NodeView::from_json(
+        &json!({"uid": "n1", "kind": "SlowTask", "title": "Slow", "pos": [0, 0], "progress": 10}),
+    ));
 
     let stale = g.stale(&[
         json!({"seq": 1, "kind": "node.live", "uid": "n1", "run_gen": 2, "progress": 35, "displays": {"status_text": "Running 35%"}, "streams": [{"port": "out", "value": 1}]}),
@@ -1489,21 +1593,30 @@ fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
 
     // Run 1: ctx.display("progress", 0.8) -> 800
     *v.client.displays_progress.borrow_mut() = 0.8;
-    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 1, "displays": {"progress": 0.8}, "progress": null, "streams": []}));
+    push(
+        &mut v,
+        json!({"kind": "node.live", "uid": "n1", "run_gen": 1, "displays": {"progress": 0.8}, "progress": null, "streams": []}),
+    );
     v.sync().unwrap();
     assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(800));
 
     // Run 2: ctx.progress(25) even while displays["progress"] still holds stale 0.8 from Run 1,
     // AND a concurrent node.describe caused by status_text display event.
     *v.client.node_progress.borrow_mut() = 25;
-    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {"status_text": "Running"}, "progress": 25, "streams": []}));
+    push(
+        &mut v,
+        json!({"kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {"status_text": "Running"}, "progress": 25, "streams": []}),
+    );
     push(&mut v, json!({"kind": "display", "uid": "n1", "detail": "status_text"}));
     v.sync().unwrap();
     assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(250));
 
     // Run 2 finishes at 100 -> 1000.
     *v.client.node_progress.borrow_mut() = 100;
-    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {}, "progress": 100, "streams": []}));
+    push(
+        &mut v,
+        json!({"kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {}, "progress": 100, "streams": []}),
+    );
     push(&mut v, json!({"kind": "evaluated", "uid": "n1"}));
     v.sync().unwrap();
     assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(PROGRESS_STEPS));
@@ -1511,7 +1624,10 @@ fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
     // Run 3: explicit ctx.display("progress", 0.0) MUST win over stale node.progress=100,
     // including across node.describe!
     *v.client.displays_progress.borrow_mut() = 0.0;
-    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 3, "displays": {"progress": 0.0}, "progress": null, "streams": []}));
+    push(
+        &mut v,
+        json!({"kind": "node.live", "uid": "n1", "run_gen": 3, "displays": {"progress": 0.0}, "progress": null, "streams": []}),
+    );
     push(&mut v, json!({"kind": "display", "uid": "n1", "detail": "progress"}));
     push(&mut v, json!({"kind": "evaluated", "uid": "n1"}));
     v.sync().unwrap();
@@ -1614,4 +1730,3 @@ fn canvas_control_measure_sets_a_rows_height_and_its_widgets_width() {
     assert!((v.graph.nodes[&a].form_height - plain_h).abs() < 1e-6);
     assert!((v.graph.nodes[&a].form_width - plain_w).abs() < 1e-6);
 }
-

@@ -900,11 +900,17 @@ impl Engine {
     /// values (as a reshape keeps them). A caller that must not lose a
     /// wire passes a spec that includes the node's present ports. Refused
     /// while a job holds the node's kernel.
-    pub fn rebind(&mut self, id: NodeId, spec: &NodeSpec, kernel: Box<dyn Kernel>) -> Result<(), EngineError> {
+    pub fn rebind(
+        &mut self,
+        id: NodeId,
+        spec: &NodeSpec,
+        kernel: Box<dyn Kernel>,
+    ) -> Result<(), EngineError> {
         if self.node(id)?.computing {
             return Err(EngineError::NoNode(id));
         }
-        let shape = Shape { inputs: spec.inputs.clone(), outputs: spec.outputs.clone(), params: spec.params.clone() };
+        let shape =
+            Shape { inputs: spec.inputs.clone(), outputs: spec.outputs.clone(), params: spec.params.clone() };
         self.apply_shape(id, shape, false);
         let hooks = kernel.hooks();
         let node = self.n_mut(id);
@@ -2427,7 +2433,10 @@ impl Engine {
                 let old = node.params.get(&name);
                 let enabled = old.map_or(true, |p| p.enabled);
                 let (history, recent) = old.map_or((0, Vec::new()), |p| (p.history, p.recent.clone()));
-                (name, Param { role, default: value.clone(), value, persist: false, enabled, history, recent })
+                (
+                    name,
+                    Param { role, default: value.clone(), value, persist: false, enabled, history, recent },
+                )
             })
             .collect();
         Ok(())
@@ -2503,7 +2512,6 @@ impl Engine {
             format!("{} ({})", n.title, n.uid)
         }
     }
-
 
     fn prepare_in(&mut self, id: NodeId, visited: Option<&mut HashSet<NodeId>>, site: &str) -> Option<Job> {
         if self.held.contains(&self.n(id).class_name) {

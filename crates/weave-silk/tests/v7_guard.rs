@@ -23,8 +23,7 @@ use weave_control::native::NativeSession;
 use weave_control::{Control, RpcError};
 use weave_core::kernels::Catalog;
 use weave_silk::{
-    SilkHost, is_legacy_v6_class, legacy_v6_reason, legacy_v6_replacement, native_session,
-    register_catalog,
+    SilkHost, is_legacy_v6_class, legacy_v6_reason, legacy_v6_replacement, native_session, register_catalog,
 };
 
 /// The process's runtime cell is process-wide (`weave_silk::attached`), so the
@@ -84,12 +83,8 @@ fn repo_file(rel: &str) -> std::path::PathBuf {
 }
 
 /// The four native v7 fixtures, by name.
-const V7_FIXTURES: [&str; 4] = [
-    "prompt_agent_chat",
-    "toolbox_role_agent",
-    "orchestrator_workers",
-    "classifier_kg_pipeline",
-];
+const V7_FIXTURES: [&str; 4] =
+    ["prompt_agent_chat", "toolbox_role_agent", "orchestrator_workers", "classifier_kg_pipeline"];
 
 fn v7_fixture(name: &str) -> String {
     let path = repo_file(&format!("crates/weave-silk/tests/fixtures/v7/{name}.weave"));
@@ -123,7 +118,9 @@ fn nodes_of(described: &J) -> Vec<(String, String)> {
         .as_array()
         .expect("a node list")
         .iter()
-        .map(|node| (node["uid"].as_str().expect("a uid").into(), node["kind"].as_str().expect("a kind").into()))
+        .map(|node| {
+            (node["uid"].as_str().expect("a uid").into(), node["kind"].as_str().expect("a kind").into())
+        })
         .collect()
 }
 
@@ -173,9 +170,7 @@ fn the_catalog_registers_the_38_v7_kinds_and_refuses_the_40_v6_classes() {
     let legacy: Vec<&str> = silk_nodes::LEGACY_V6_CLASSES.iter().map(|class| class.class).collect();
     assert_eq!(legacy.len(), 40, "§15.1: 40 V6 classes");
     for class in silk_nodes::LEGACY_V6_CLASSES {
-        let reason = catalog
-            .rejection(class.class)
-            .unwrap_or_else(|| panic!("{}: not refused", class.class));
+        let reason = catalog.rejection(class.class).unwrap_or_else(|| panic!("{}: not refused", class.class));
         assert!(
             reason.contains(&format!("{:?}", class.replacement)),
             "{}: the reason names its replacement, {reason}",
@@ -187,7 +182,11 @@ fn the_catalog_registers_the_38_v7_kinds_and_refuses_the_40_v6_classes() {
             class.class
         );
         assert!(!reason.contains("--legacy"), "{}: no retired flag in the reason, {reason}", class.class);
-        assert!(catalog.for_class(class.class).is_none(), "{}: a refused class is never an alias", class.class);
+        assert!(
+            catalog.for_class(class.class).is_none(),
+            "{}: a refused class is never an alias",
+            class.class
+        );
         assert!(catalog.get(class.class).is_none(), "{}: it is not a kind either", class.class);
     }
 
@@ -279,11 +278,7 @@ fn a_v6_silk_session_is_refused_naming_every_class_and_leaves_the_graph_as_it_wa
         "and where the Qt canvas is archived: {}",
         refused.message
     );
-    assert!(
-        !refused.message.contains("--legacy"),
-        "no retired flag in the refusal: {}",
-        refused.message
-    );
+    assert!(!refused.message.contains("--legacy"), "no retired flag in the refusal: {}", refused.message);
     assert!(
         refused.message.contains("unsupported legacy node class"),
         "the core's own refusal: {}",
@@ -382,10 +377,7 @@ fn node_add_refuses_a_v6_silk_class_with_the_v7_message() {
         assert_eq!(refused.code, RpcError::DOCUMENT, "{class}: {}", refused.message);
         assert_eq!(
             refused.message,
-            format!(
-                "cannot create legacy class {class:?}: {}",
-                legacy_v6_reason(class).expect("a V6 class")
-            ),
+            format!("cannot create legacy class {class:?}: {}", legacy_v6_reason(class).expect("a V6 class")),
             "{class}: the explicit v7 message"
         );
         assert!(refused.message.contains(&format!("{replacement:?}")), "{class}: {}", refused.message);

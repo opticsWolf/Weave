@@ -21,8 +21,8 @@
 use std::sync::{Arc, RwLock, Weak};
 
 use silk_runtime::{RuntimeConfig, RuntimeError, RuntimeStatus, ShutdownReport, SilkRuntime};
-use weave_control::native::NativeSession;
 use weave_control::RpcError;
+use weave_control::native::NativeSession;
 use weave_core::declaration::Declaration;
 use weave_core::kernels::Catalog;
 
@@ -96,7 +96,10 @@ pub fn native_session(runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcErr
 ///
 /// Split out because a session built by `weave-control` itself — a plugin host's
 /// (`NativeSession::with_plugins_and`) — is finished here rather than rebuilt.
-pub fn finish_session(mut session: NativeSession, runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcError> {
+pub fn finish_session(
+    mut session: NativeSession,
+    runtime: Arc<SilkRuntime>,
+) -> Result<NativeSession, RpcError> {
     {
         let mut engine = session.engine.lock().unwrap_or_else(|e| e.into_inner());
         crate::kinds::register_types(&mut engine.types);
@@ -113,7 +116,10 @@ pub fn finish_session(mut session: NativeSession, runtime: Arc<SilkRuntime>) -> 
 /// The catalog is the caller's — `weave_control::native::host_catalog()` with
 /// [`attach_to_catalog`], or a host's own — so a compiled `main` builds its
 /// session exactly as a shell test does.
-pub fn finish_compiled_session(mut session: NativeSession, runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcError> {
+pub fn finish_compiled_session(
+    mut session: NativeSession,
+    runtime: Arc<SilkRuntime>,
+) -> Result<NativeSession, RpcError> {
     {
         let mut engine = session.engine.lock().unwrap_or_else(|e| e.into_inner());
         crate::kinds::register_types(&mut engine.types);

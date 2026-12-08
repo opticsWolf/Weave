@@ -30,8 +30,14 @@ pub enum Waveform {
 }
 
 impl Waveform {
-    pub const ALL: [Waveform; 6] =
-        [Waveform::Breathe, Waveform::Flash, Waveform::Heartbeat, Waveform::Ripple, Waveform::Sawtooth, Waveform::Orbital];
+    pub const ALL: [Waveform; 6] = [
+        Waveform::Breathe,
+        Waveform::Flash,
+        Waveform::Heartbeat,
+        Waveform::Ripple,
+        Waveform::Sawtooth,
+        Waveform::Orbital,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {

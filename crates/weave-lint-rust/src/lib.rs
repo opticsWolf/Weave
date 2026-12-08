@@ -162,28 +162,48 @@ impl ComputeVisitor<'_> {
         let text = path_text(p);
         if called {
             if self.hook && ["thread::sleep", "time::sleep", "block_on"].iter().any(|t| ends_with(&text, t)) {
-                self.push("WL517", "warning", span, format!("compute blocks in {text}(): the host waits on it"),
-                          "do the waiting in compute, or answer at once and let the next run pick it up");
+                self.push(
+                    "WL517",
+                    "warning",
+                    span,
+                    format!("compute blocks in {text}(): the host waits on it"),
+                    "do the waiting in compute, or answer at once and let the next run pick it up",
+                );
             }
-            if ["thread::spawn", "thread::scope"].iter().any(|t| ends_with(&text, t)) || ends_with(&text, "Builder::new")
-                && text.contains("thread")
+            if ["thread::spawn", "thread::scope"].iter().any(|t| ends_with(&text, t))
+                || ends_with(&text, "Builder::new") && text.contains("thread")
             {
-                self.push("WL512", "warning", span, format!("compute starts a thread ({text})"),
-                          "use the thread allowance: ctx.threads() and the SDK's pool");
+                self.push(
+                    "WL512",
+                    "warning",
+                    span,
+                    format!("compute starts a thread ({text})"),
+                    "use the thread allowance: ctx.threads() and the SDK's pool",
+                );
             }
             if ["rand::random", "rand::thread_rng", "rand::rng", "SystemTime::now", "OsRng"]
                 .iter()
                 .any(|t| ends_with(&text, t))
             {
-                self.push("WL515", "warning", span, format!("compute calls {text}(): two runs give different outputs"),
-                          "take a seed as a parameter (rand's StdRng::seed_from_u64)");
+                self.push(
+                    "WL515",
+                    "warning",
+                    span,
+                    format!("compute calls {text}(): two runs give different outputs"),
+                    "take a seed as a parameter (rand's StdRng::seed_from_u64)",
+                );
             }
         }
         if p.segments.len() == 1 {
             let name = p.segments[0].ident.to_string();
             if self.statics.mutable.contains(&name) {
-                self.push("WL514", "warning", span, format!("compute uses static mut {name}"),
-                          "keep state in the node's saved state (ctx.set_state)");
+                self.push(
+                    "WL514",
+                    "warning",
+                    span,
+                    format!("compute uses static mut {name}"),
+                    "keep state in the node's saved state (ctx.set_state)",
+                );
             }
         }
     }
@@ -193,15 +213,25 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         let name = path_text(&m.path);
         if ends_with(&name, "print") || ends_with(&name, "println") {
-            self.push("WL511", "error", m.path.span(), format!("{name}! in compute writes to standard output"),
-                      "eprintln! goes to the log; ctx.status shows it on the node");
+            self.push(
+                "WL511",
+                "error",
+                m.path.span(),
+                format!("{name}! in compute writes to standard output"),
+                "eprintln! goes to the log; ctx.status shows it on the node",
+            );
         }
         syn::visit::visit_macro(self, m);
     }
 
     fn visit_expr_unsafe(&mut self, e: &'ast syn::ExprUnsafe) {
-        self.push("WL513", "warning", e.unsafe_token.span, "unsafe in compute".into(),
-                  "move it into a reviewed helper crate, or do without");
+        self.push(
+            "WL513",
+            "warning",
+            e.unsafe_token.span,
+            "unsafe in compute".into(),
+            "move it into a reviewed helper crate, or do without",
+        );
         syn::visit::visit_expr_unsafe(self, e);
     }
 
@@ -220,16 +250,26 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let method = e.method.to_string();
         if method == "unwrap" || method == "expect" {
-            self.push("WL516", "info", e.method.span(), format!(".{method}() in compute panics on failure"),
-                      "return Err(...) with `?` so the node says why");
+            self.push(
+                "WL516",
+                "info",
+                e.method.span(),
+                format!(".{method}() in compute panics on failure"),
+                "return Err(...) with `?` so the node says why",
+            );
         }
         if matches!(method.as_str(), "lock" | "write" | "borrow_mut" | "set" | "get_or_init") {
             if let syn::Expr::Path(p) = &*e.receiver {
                 if p.path.segments.len() == 1 {
                     let name = p.path.segments[0].ident.to_string();
                     if self.statics.all.contains(&name) && !self.statics.mutable.contains(&name) {
-                        self.push("WL514", "warning", e.method.span(), format!("compute uses static {name} ({method})"),
-                                  "keep state in the node's saved state (ctx.set_state)");
+                        self.push(
+                            "WL514",
+                            "warning",
+                            e.method.span(),
+                            format!("compute uses static {name} ({method})"),
+                            "keep state in the node's saved state (ctx.set_state)",
+                        );
                     }
                 }
             }
@@ -290,7 +330,14 @@ pub fn lint_source(source: &str, path: &str, plugin: &str) -> Vec<Finding> {
                 if !checked.contains(&name.as_str()) {
                     continue;
                 }
-                let mut v = ComputeVisitor { path, plugin, kind: kind.clone(), statics: &st, hook: name != "compute", out: Vec::new() };
+                let mut v = ComputeVisitor {
+                    path,
+                    plugin,
+                    kind: kind.clone(),
+                    statics: &st,
+                    hook: name != "compute",
+                    out: Vec::new(),
+                };
                 v.visit_block(&f.block);
                 if name != "compute" {
                     let place = format!("the {name} hook");
@@ -347,7 +394,8 @@ pub fn lint_crate(dir: &Path, plugin: &str) -> Vec<Finding> {
 pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Option<Vec<Finding>> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.args(["clippy", "--quiet", "--message-format=json", "--all-targets", "--manifest-path"]).arg(manifest);
+    cmd.args(["clippy", "--quiet", "--message-format=json", "--all-targets", "--manifest-path"])
+        .arg(manifest);
     if let Some(t) = target_dir {
         cmd.env("CARGO_TARGET_DIR", t);
     }
@@ -371,9 +419,17 @@ pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Optio
         if code.is_empty() && level == "warning" && m["spans"].as_array().map_or(true, |s| s.is_empty()) {
             continue; // "N warnings emitted"
         }
-        let span = m["spans"].as_array().and_then(|s| s.iter().find(|x| x["is_primary"] == true).or(s.first()));
+        let span =
+            m["spans"].as_array().and_then(|s| s.iter().find(|x| x["is_primary"] == true).or(s.first()));
         let location = span
-            .map(|s| format!("{}:{}:{}", s["file_name"].as_str().unwrap_or("?"), s["line_start"], s["column_start"]))
+            .map(|s| {
+                format!(
+                    "{}:{}:{}",
+                    s["file_name"].as_str().unwrap_or("?"),
+                    s["line_start"],
+                    s["column_start"]
+                )
+            })
             .unwrap_or_default();
         let lint = code.trim_start_matches("clippy::");
         let rule = if code.is_empty() { "clippy:rustc".to_string() } else { format!("clippy:{lint}") };
@@ -432,7 +488,11 @@ pub fn helper() { println!("not compute: fine"); }
         rules.dedup();
         assert_eq!(rules, ["WL511", "WL512", "WL513", "WL514", "WL515", "WL516"], "{found:#?}");
         assert!(found.iter().all(|f| f.kind.as_deref() == Some("Leaky")));
-        assert_eq!(found.iter().filter(|f| f.rule == "WL511").count(), 1, "the helper's println is not compute");
+        assert_eq!(
+            found.iter().filter(|f| f.rule == "WL511").count(),
+            1,
+            "the helper's println is not compute"
+        );
         assert_eq!(found.iter().filter(|f| f.rule == "WL514").count(), 2, "static mut and a locked static");
         let p = found.iter().find(|f| f.rule == "WL511").unwrap();
         assert_eq!(p.location, "bad.rs:12:9");
@@ -478,7 +538,10 @@ impl Compute for Waits {
         let found = lint_source(src, "waits.rs", "");
         assert_eq!(found.len(), 1, "{found:#?}");
         assert_eq!(found[0].rule, "WL517");
-        assert_eq!(found[0].message, "the on_finished hook blocks in std::thread::sleep(): the host waits on it");
+        assert_eq!(
+            found[0].message,
+            "the on_finished hook blocks in std::thread::sleep(): the host waits on it"
+        );
     }
 
     #[test]

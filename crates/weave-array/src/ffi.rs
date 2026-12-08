@@ -208,10 +208,17 @@ unsafe extern "C" fn release_schema(s: *mut FfiSchema) {
     (*s).release = None;
 }
 
-fn schema(format: &str, name: &str, metadata: Option<Vec<u8>>, flags: i64, children: Vec<FfiSchema>) -> FfiSchema {
+fn schema(
+    format: &str,
+    name: &str,
+    metadata: Option<Vec<u8>>,
+    flags: i64,
+    children: Vec<FfiSchema>,
+) -> FfiSchema {
     let format = CString::new(format).unwrap();
     let name = CString::new(name).unwrap();
-    let mut children: Vec<*mut FfiSchema> = children.into_iter().map(|c| Box::into_raw(Box::new(c))).collect();
+    let mut children: Vec<*mut FfiSchema> =
+        children.into_iter().map(|c| Box::into_raw(Box::new(c))).collect();
     let mut s = FfiSchema::empty();
     s.format = format.as_ptr();
     s.name = name.as_ptr();
@@ -254,7 +261,8 @@ fn ffi_array(
     children: Vec<FfiArray>,
 ) -> FfiArray {
     let mut children: Vec<*mut FfiArray> = children.into_iter().map(|c| Box::into_raw(Box::new(c))).collect();
-    let mut private = Box::new(ArrayPrivate { _array: keep.clone(), _owned: owned, buffers, children: Vec::new() });
+    let mut private =
+        Box::new(ArrayPrivate { _array: keep.clone(), _owned: owned, buffers, children: Vec::new() });
     let mut a = FfiArray::empty();
     a.length = length as i64;
     a.null_count = null_count as i64;
@@ -335,8 +343,16 @@ pub fn export(array: &Array) -> (FfiSchema, FfiArray) {
     let s = schema(&format!("+w:{per_row}"), "", Some(encode_metadata(&meta)), flags, vec![child_schema]);
     // A consumer may move the child out and release it on its own, so the
     // child owns its data (the packed bits of a bool tensor).
-    let child = ffi_array(array, rows * per_row, 0, vec![ptr::null(), data], packed.into_iter().collect(), Vec::new());
-    let a = ffi_array(array, rows, nulls, vec![validity_ptr], validity_owned.into_iter().collect(), vec![child]);
+    let child = ffi_array(
+        array,
+        rows * per_row,
+        0,
+        vec![ptr::null(), data],
+        packed.into_iter().collect(),
+        Vec::new(),
+    );
+    let a =
+        ffi_array(array, rows, nulls, vec![validity_ptr], validity_owned.into_iter().collect(), vec![child]);
     (s, a)
 }
 
@@ -427,8 +443,9 @@ pub unsafe fn import(array: FfiArray, schema: &FfiSchema) -> Result<Array, Array
         }
         let inner: Vec<usize> = match get("ARROW:extension:name").as_deref() {
             Some(TENSOR) => {
-                let m: serde_json::Value = serde_json::from_str(&get("ARROW:extension:metadata").unwrap_or_default())
-                    .map_err(|e| ArrayError(format!("tensor metadata: {e}")))?;
+                let m: serde_json::Value =
+                    serde_json::from_str(&get("ARROW:extension:metadata").unwrap_or_default())
+                        .map_err(|e| ArrayError(format!("tensor metadata: {e}")))?;
                 // pyarrow writes the identity ([0, 1, ...]); any other
                 // order is a strided view, not C-contiguous.
                 if let Some(p) = m.get("permutation").filter(|p| !p.is_null()) {
@@ -438,7 +455,8 @@ pub unsafe fn import(array: FfiArray, schema: &FfiSchema) -> Result<Array, Array
                         return ierr(format!("a tensor permuted {p:?} is not C-contiguous"));
                     }
                 }
-                serde_json::from_value(m["shape"].clone()).map_err(|e| ArrayError(format!("tensor shape: {e}")))?
+                serde_json::from_value(m["shape"].clone())
+                    .map_err(|e| ArrayError(format!("tensor shape: {e}")))?
             }
             _ => vec![per_row],
         };
@@ -510,7 +528,9 @@ mod tests {
         assert!(b.is_borrowed());
         let v = Array::vector(vec![1i32, -2, 3]);
         assert_eq!(round(&v), v);
-        let c = Array::from_vec(vec![Complex64 { re: 1.0, im: 2.0 }, Complex64 { re: -3.0, im: 0.5 }], vec![2]).unwrap();
+        let c =
+            Array::from_vec(vec![Complex64 { re: 1.0, im: 2.0 }, Complex64 { re: -3.0, im: 0.5 }], vec![2])
+                .unwrap();
         let back = round(&c);
         assert_eq!(back, c);
         assert_eq!(back.data_ptr(), c.data_ptr());

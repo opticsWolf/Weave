@@ -73,8 +73,14 @@ fn each_rule_is_caught_and_a_clean_kind_stays_clean() {
 
 #[test]
 fn a_native_kernel_that_ignores_cancellation_is_reported() {
-    let set = write_set(&scratch("conform-lib"), "demo", "native", &demo_library(), "weave-node 1.3", DEMO_KINDS);
-    let opts = Options { runs: 2, cancel_after: Duration::from_millis(15), cancel_grace: Duration::from_millis(15), ..Options::default() };
+    let set =
+        write_set(&scratch("conform-lib"), "demo", "native", &demo_library(), "weave-node 1.3", DEMO_KINDS);
+    let opts = Options {
+        runs: 2,
+        cancel_after: Duration::from_millis(15),
+        cancel_grace: Duration::from_millis(15),
+        ..Options::default()
+    };
     let found = conform_set(&set, None, &opts, drafts()).unwrap();
     for l in weave_provider::conform::lines(&found) {
         eprintln!("{l}");
@@ -83,7 +89,10 @@ fn a_native_kernel_that_ignores_cancellation_is_reported() {
     let spin = rules_of(&found, "DemoSpin");
     assert!(spin.contains(&"WL208".to_string()), "{spin:?}");
     assert!(found.iter().any(|f| f.kind == "DemoCounter" && f.rule == "WL211"));
-    assert!(found.iter().any(|f| f.rule == "WL209" && f.severity == Severity::Info), "a library is not sandboxed");
+    assert!(
+        found.iter().any(|f| f.rule == "WL209" && f.severity == Severity::Info),
+        "a library is not sandboxed"
+    );
 }
 
 #[test]
@@ -96,13 +105,22 @@ fn a_component_sees_the_files_its_set_was_granted_and_no_others() {
         let set = write_set(&root, "ct", "wasm", &wasm, "weave-node 1.1", KINDS);
         if granted {
             let m = std::fs::read_to_string(set.join("weave-plugin.toml")).unwrap();
-            std::fs::write(set.join("weave-plugin.toml"), m.replace("threads = true", "threads = true\nfs = [\"$PROJECT\"]")).unwrap();
+            std::fs::write(
+                set.join("weave-plugin.toml"),
+                m.replace("threads = true", "threads = true\nfs = [\"$PROJECT\"]"),
+            )
+            .unwrap();
         }
         let mut host = host();
         let mut c = weave_provider::Components::default();
         c.project = Some(project.clone());
         let report = host.load(&[root], &mut c, &mut weave_plugin::Always(true));
-        assert_eq!(report.get("ct").unwrap().outcome, weave_plugin::Outcome::Loaded, "{:?}", report.summary());
+        assert_eq!(
+            report.get("ct").unwrap().outcome,
+            weave_plugin::Outcome::Loaded,
+            "{:?}",
+            report.summary()
+        );
         let mut doc = Doc::new(&c.registry);
         let f = doc.add("CFile");
         assert_eq!(doc.request(&f, "found"), weave_core::Value::Bool(expect), "granted: {granted}");
@@ -143,7 +161,8 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
         .clone();
 
     // 0. Tier-2 conformance passes on DemoParity (WL212/WL213 included) with 0 errors/warnings.
-    let found = weave_provider::conform::conform_backend(backend.clone(), "parity", sandboxed, &Options::default());
+    let found =
+        weave_provider::conform::conform_backend(backend.clone(), "parity", sandboxed, &Options::default());
     let loud: Vec<_> = found.iter().filter(|f| f.severity != Severity::Info).collect();
     assert!(loud.is_empty(), "{label}: unexpected tier-2 findings: {loud:#?}");
 
@@ -188,15 +207,9 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
         }
     }
     let sink_count = Arc::new(AtomicI64::new(0));
-    let mut sink_spec = NodeSpec::new("ManualPulseSink")
-        .input("trigger", "exec")
-        .output("count", "int");
+    let mut sink_spec = NodeSpec::new("ManualPulseSink").input("trigger", "exec").output("count", "int");
     sink_spec.manual = true;
-    let sink_id = doc
-        .engine
-        .lock()
-        .unwrap()
-        .add_node(&sink_spec, Box::new(ManualSink(sink_count.clone())));
+    let sink_id = doc.engine.lock().unwrap().add_node(&sink_spec, Box::new(ManualSink(sink_count.clone())));
 
     let p = doc.add("DemoParity");
     let pid = doc.id(&p);
@@ -210,7 +223,11 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
         let ins: Vec<_> = raw_ins.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         let outs: Vec<_> = raw_outs.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         assert_eq!(ins, [("dyn_in", "float")], "{label}: alpha inputs");
-        assert_eq!(outs, [("on_saved", "exec"), ("summary", "json"), ("dyn_out", "float")], "{label}: alpha outputs");
+        assert_eq!(
+            outs,
+            [("on_saved", "exec"), ("summary", "json"), ("dyn_out", "float")],
+            "{label}: alpha outputs"
+        );
         assert_eq!(e.param(pid, "scale").unwrap(), Value::Float(2.0), "{label}: alpha scale default");
     }
 
@@ -284,7 +301,11 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
         let ins: Vec<_> = raw_ins.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         let outs: Vec<_> = raw_outs.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         assert_eq!(ins, [("dyn_in", "ndarray")], "{label}: beta inputs");
-        assert_eq!(outs, [("on_saved", "exec"), ("summary", "json"), ("dyn_out", "ndarray")], "{label}: beta outputs");
+        assert_eq!(
+            outs,
+            [("on_saved", "exec"), ("summary", "json"), ("dyn_out", "ndarray")],
+            "{label}: beta outputs"
+        );
         assert_eq!(e.param(pid, "bias").unwrap(), Value::Int(10), "{label}: beta bias default");
     }
 
@@ -412,9 +433,8 @@ class DemoParity(NodeDef):
 "####,
         )
         .unwrap();
-        let py_backend: Arc<dyn weave_provider::Backend> = Arc::new(
-            weave_provider::process::ProcessBackend::open(&py_file, "weave-node 1.3", 1).unwrap(),
-        );
+        let py_backend: Arc<dyn weave_provider::Backend> =
+            Arc::new(weave_provider::process::ProcessBackend::open(&py_file, "weave-node 1.3", 1).unwrap());
         verify_parity_backend("python-worker", py_backend, false);
     }
 }
@@ -431,9 +451,15 @@ fn conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213() 
     }
 
     impl Backend for FaultyHooksBackend {
-        fn describe(&self) -> String { "faulty".into() }
-        fn revision(&self) -> &str { "weave-node 1.3" }
-        fn declarations(&self) -> &[Declaration] { &self.decls }
+        fn describe(&self) -> String {
+            "faulty".into()
+        }
+        fn revision(&self) -> &str {
+            "weave-node 1.3"
+        }
+        fn declarations(&self) -> &[Declaration] {
+            &self.decls
+        }
         fn compute(
             &self,
             _: &str,
@@ -444,13 +470,29 @@ fn conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213() 
         ) -> Result<Vec<(String, Value)>, String> {
             Ok(vec![("out".into(), Value::Float(1.0))])
         }
-        fn migrate(&self, _: &str, _: u32, s: &str) -> Result<String, String> { Ok(s.into()) }
-        fn threads(&self) -> usize { 1 }
-        fn supports_hooks(&self) -> bool { true }
-        fn facts(&self, _: &str, _: Vec<(String, Value)>, _: Option<String>) -> Result<serde_json::Value, String> {
+        fn migrate(&self, _: &str, _: u32, s: &str) -> Result<String, String> {
+            Ok(s.into())
+        }
+        fn threads(&self) -> usize {
+            1
+        }
+        fn supports_hooks(&self) -> bool {
+            true
+        }
+        fn facts(
+            &self,
+            _: &str,
+            _: Vec<(String, Value)>,
+            _: Option<String>,
+        ) -> Result<serde_json::Value, String> {
             Ok(serde_json::json!({"mode": "bad"}))
         }
-        fn structure(&self, _: &str, _: &serde_json::Value, _: Option<String>) -> Result<serde_json::Value, String> {
+        fn structure(
+            &self,
+            _: &str,
+            _: &serde_json::Value,
+            _: Option<String>,
+        ) -> Result<serde_json::Value, String> {
             // Invalid: control shares name with static output "out"
             Ok(serde_json::json!({
                 "inputs": [],

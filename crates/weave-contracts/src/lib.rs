@@ -343,10 +343,12 @@ impl FromStr for ContractRef {
     type Err = Refused;
 
     fn from_str(text: &str) -> Result<Self, Refused> {
-        let bad = || Refused::new(
+        let bad = || {
+            Refused::new(
             "WL405",
             format!("{text:?} is not a contract reference (\"<contract> <major>.<minor>\", as \"weave-node 1.0\")"),
-        );
+        )
+        };
         let mut parts = text.split_whitespace();
         let (Some(contract), Some(rev), None) = (parts.next(), parts.next(), parts.next()) else {
             return Err(bad());
@@ -440,7 +442,11 @@ pub fn bind(wanted: &ContractRef, policy: Policy) -> Result<Bound, Refused> {
     if !TABLE.iter().any(|r| r.contract == wanted.contract) {
         return Err(Refused::new(
             "WL400",
-            format!("{wanted}: this Weave knows no contract {:?} (it knows {})", wanted.contract, contracts().join(", ")),
+            format!(
+                "{wanted}: this Weave knows no contract {:?} (it knows {})",
+                wanted.contract,
+                contracts().join(", ")
+            ),
         ));
     }
     let found = revisions(&wanted.contract).find(|r| r.major == wanted.major && r.minor == wanted.minor);
@@ -453,23 +459,34 @@ pub fn bind(wanted: &ContractRef, policy: Policy) -> Result<Bound, Refused> {
     match (rev.status, wanted.draft) {
         (Status::Draft, _) if !policy.drafts => Err(Refused::new(
             "WL402",
-            format!("{wanted} is a draft; drafts bind only with WEAVE_CONTRACT_DRAFTS=1 (this Weave binds {} {})",
-                    wanted.contract, served(&wanted.contract)),
+            format!(
+                "{wanted} is a draft; drafts bind only with WEAVE_CONTRACT_DRAFTS=1 (this Weave binds {} {})",
+                wanted.contract,
+                served(&wanted.contract)
+            ),
         )),
-        (Status::Draft, false) | (Status::Stable | Status::Retiring | Status::Retired, true) => Err(Refused::new(
-            "WL401",
-            format!("{wanted}: this Weave has {} {}, which is {}", wanted.contract, rev.revision(), rev.status.as_str()),
-        )),
-        (Status::Retired, false) => Err(Refused::new(
-            "WL403",
-            format!("{wanted} is retired; rebuild against {}", successor(rev)),
-        )),
+        (Status::Draft, false) | (Status::Stable | Status::Retiring | Status::Retired, true) => {
+            Err(Refused::new(
+                "WL401",
+                format!(
+                    "{wanted}: this Weave has {} {}, which is {}",
+                    wanted.contract,
+                    rev.revision(),
+                    rev.status.as_str()
+                ),
+            ))
+        }
+        (Status::Retired, false) => {
+            Err(Refused::new("WL403", format!("{wanted} is retired; rebuild against {}", successor(rev))))
+        }
         (Status::Retiring, false) => Ok(Bound {
             revision: rev,
             warning: Some(Refused::new(
                 "WL404",
-                format!("{wanted} is retiring and goes in the next minor release of Weave; rebuild against {}",
-                        successor(rev)),
+                format!(
+                    "{wanted} is retiring and goes in the next minor release of Weave; rebuild against {}",
+                    successor(rev)
+                ),
             )),
         }),
         (Status::Stable, false) | (Status::Draft, true) => Ok(Bound { revision: rev, warning: None }),

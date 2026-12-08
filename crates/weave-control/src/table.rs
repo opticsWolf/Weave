@@ -18,8 +18,8 @@
 //! `str` (`true` / `false`, nothing empty).
 
 use serde_json::{json, Value as J};
-use weave_core::array::Array;
 use std::sync::Arc;
+use weave_core::array::Array;
 use weave_core::value::{Opaque, Table, Value};
 
 /// The array a table display holds, and the column names the value gives
@@ -219,7 +219,11 @@ mod tests {
         assert_eq!(w["columns"], json!(["4"]));
         assert_eq!(w["cells"], json!([["16"], ["22"]]));
         let head = array_window(&a, &["x".into()], &["a".into(), "b".into()], 0, Some(1), 0, Some(3));
-        assert_eq!(head["columns"], json!(["x", "b", "2"]), "the value's names, then the declared, then the index");
+        assert_eq!(
+            head["columns"],
+            json!(["x", "b", "2"]),
+            "the value's names, then the declared, then the index"
+        );
         assert_eq!(array_window(&a, &[], &[], 9, Some(5), 0, None)["cells"], json!([]));
     }
 
@@ -228,8 +232,10 @@ mod tests {
         let a = Array::from_vec(vec![0.5f64; 6], vec![3, 2]).unwrap();
         let v = Value::Array(std::sync::Arc::new(a.clone()));
         let (found, cols) = table_array(&v).unwrap();
-        assert_eq!(summary(found, &cols)["$table"],
-                   json!({"rows": 3, "cols": 2, "shape": [3, 2], "dtype": "float64", "columns": []}));
+        assert_eq!(
+            summary(found, &cols)["$table"],
+            json!({"rows": 3, "cols": 2, "shape": [3, 2], "dtype": "float64", "columns": []})
+        );
         let mut m = indexmap::IndexMap::new();
         m.insert("columns".to_string(), Value::list(vec![Value::str("p"), Value::str("q")]));
         m.insert("rows".to_string(), v.clone());
@@ -311,7 +317,10 @@ mod tests {
         assert_eq!(s["$table"]["columns"], json!(["a", "b", "c"]));
         let w = table_window(t, 998, Some(5), 1, Some(1));
         assert_eq!(w["cells"], json!([["998,1"], ["999,1"]]));
-        assert_eq!((w["row"].clone(), w["column"].clone(), w["columns"].clone()), (json!(998), json!(1), json!(["b"])));
+        assert_eq!(
+            (w["row"].clone(), w["column"].clone(), w["columns"].clone()),
+            (json!(998), json!(1), json!(["b"]))
+        );
         assert!(native_table(&Value::Opaque(Arc::new(Host("ndarray", None)))).is_none());
     }
 

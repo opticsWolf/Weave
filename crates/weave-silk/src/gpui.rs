@@ -471,8 +471,7 @@ fn drain_window<T: 'static>(
         // `retain` cannot hand the values back, so the keys under the prefix
         // are collected first. A key's prefix is its window's, dot included,
         // so window `1`'s entries are not window `10`'s.
-        let keys: Vec<String> =
-            map.keys().filter(|key| key.starts_with(prefix)).cloned().collect();
+        let keys: Vec<String> = map.keys().filter(|key| key.starts_with(prefix)).cloned().collect();
         keys.into_iter().filter_map(|key| map.remove(&key)).collect()
     })
 }

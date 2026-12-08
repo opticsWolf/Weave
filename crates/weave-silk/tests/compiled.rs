@@ -27,8 +27,7 @@ use weave_core::engine::Engine;
 use weave_core::kernels::Catalog;
 use weave_core::value::Value;
 use weave_silk::compiled::{
-    CompiledPolicy, CompiledSilkHost, DriveOptions, compiled_native_tools, drive_graph,
-    is_excluded_tool,
+    CompiledPolicy, CompiledSilkHost, DriveOptions, compiled_native_tools, drive_graph, is_excluded_tool,
 };
 use weave_silk::{register_catalog, register_types};
 
@@ -214,18 +213,19 @@ fn deny_all_denies_every_question_at_once_and_never_inherits_a_grant() {
     // is consent given to a canvas, and a compiled run is not that canvas.
     let runtime_grants = host.runtime().config.grants_file.clone();
     assert_ne!(runtime_grants, silk_runtime_grants());
-    assert!(!runtime_grants.exists(), "the isolated grants file does not exist: {}", runtime_grants.display());
+    assert!(
+        !runtime_grants.exists(),
+        "the isolated grants file does not exist: {}",
+        runtime_grants.display()
+    );
 
     for (id, tool, floor) in [
         ("d1", "read_file", Floor::ReadOnly),
         ("d2", "write_file", Floor::Mutating),
         ("d3", "node_dev_build", Floor::Load),
     ] {
-        let decision = answer_within(
-            &host.runtime().decisions,
-            question(id, tool, floor),
-            Duration::from_millis(200),
-        );
+        let decision =
+            answer_within(&host.runtime().decisions, question(id, tool, floor), Duration::from_millis(200));
         assert!(!decision.approved(), "{tool} must be denied");
         assert!(decision.reason().contains("deny-all"), "{tool}: {}", decision.reason());
     }
@@ -515,10 +515,7 @@ fn a_compiled_prompt_agent_chat_graph_streams_and_shuts_down_cleanly() {
     let driven = drive_graph(
         &mut engine,
         host.runtime(),
-        &DriveOptions {
-            prompt: Some("Say hi".to_string()),
-            timeout: Some(Duration::from_secs(30)),
-        },
+        &DriveOptions { prompt: Some("Say hi".to_string()), timeout: Some(Duration::from_secs(30)) },
         |uid, port, value| {
             let text = match value {
                 Value::Str(text) => text.to_string(),

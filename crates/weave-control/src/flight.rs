@@ -413,7 +413,9 @@ impl Flight {
         }
         ids.into_iter()
             .filter(|&id| {
-                to_run(id) && !self.running.contains_key(&id) && !eng.is_computing(id).unwrap_or(true)
+                to_run(id)
+                    && !self.running.contains_key(&id)
+                    && !eng.is_computing(id).unwrap_or(true)
                     && !waiting.contains(&id)
             })
             .collect()

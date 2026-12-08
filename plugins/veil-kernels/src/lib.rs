@@ -34,8 +34,8 @@ use indexmap::IndexMap;
 use navette::smatrix::core_engine as req;
 use navette::smatrix::solver;
 use navette::structure::{
-    expand, DictProvider, Entry as Shelf, ExpandOptions, Layer, LayerType, MaterialProvider, MaterialSpec, RoughnessType,
-    Structure,
+    expand, DictProvider, Entry as Shelf, ExpandOptions, Layer, LayerType, MaterialProvider, MaterialSpec,
+    RoughnessType, Structure,
 };
 use num_complex::Complex64;
 use serde_json::json;
@@ -118,16 +118,18 @@ fn float(props: &IndexMap<String, Value>, key: &str, default: f64) -> f64 {
 
 /// A material dict's name and spec (`validate_material_dict`'s shape).
 fn material(v: Option<&Value>, what: &str) -> Result<(String, MaterialSpec), String> {
-    let m = v.ok_or_else(|| format!("{what} invalid: material is not a dict")).and_then(|v| {
-        map(v, "material").map_err(|e| format!("{what} invalid: {e}"))
-    })?;
+    let m = v
+        .ok_or_else(|| format!("{what} invalid: material is not a dict"))
+        .and_then(|v| map(v, "material").map_err(|e| format!("{what} invalid: {e}")))?;
     let name = m.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
     let model = m.get("model").and_then(Value::as_str);
     let (Some(name), Some(model)) = (name, model) else {
         return Err(format!("{what} invalid: a material needs a 'name' and a 'model'"));
     };
     let params = match m.get("params") {
-        Some(p @ Value::Map(_)) => p.to_json().ok_or_else(|| format!("{what}: params hold a value with no data form"))?,
+        Some(p @ Value::Map(_)) => {
+            p.to_json().ok_or_else(|| format!("{what}: params hold a value with no data form"))?
+        }
         _ => return Err(format!("{what} invalid: material '{name}' needs a dict 'params'")),
     };
     let params: BTreeMap<String, serde_json::Value> = match params {
@@ -137,7 +139,12 @@ fn material(v: Option<&Value>, what: &str) -> Result<(String, MaterialSpec), Str
     Ok((name.to_string(), MaterialSpec::new(model, params)))
 }
 
-fn row(name: &str, thickness: f64, layer_type: LayerType, props: Option<&IndexMap<String, Value>>) -> Result<Layer, String> {
+fn row(
+    name: &str,
+    thickness: f64,
+    layer_type: LayerType,
+    props: Option<&IndexMap<String, Value>>,
+) -> Result<Layer, String> {
     let empty = IndexMap::new();
     let p = props.unwrap_or(&empty);
     let rough = p.get("rough_type").and_then(Value::as_f64).unwrap_or(0.0) as i32;
@@ -205,7 +212,9 @@ pub fn floats(v: &Value, what: &str) -> Result<Vec<f64>, String> {
             .iter()
             .map(|x| x.as_f64().ok_or_else(|| format!("{what} holds {}, not a number", x.kind())))
             .collect(),
-        other => other.as_f64().map(|x| vec![x]).ok_or_else(|| format!("{what} is {}, not numbers", other.kind())),
+        other => {
+            other.as_f64().map(|x| vec![x]).ok_or_else(|| format!("{what} is {}, not numbers", other.kind()))
+        }
     }
 }
 
@@ -241,7 +250,10 @@ pub fn solve_arrays(
     // instead of evaluating the spec at every lookup.
     let mut entries: HashMap<String, Shelf> = HashMap::new();
     for (name, spec) in shelf {
-        let one = DictProvider::with_grid(HashMap::from([(name.clone(), Shelf::Spec(spec))]), wavelengths.to_vec())?;
+        let one = DictProvider::with_grid(
+            HashMap::from([(name.clone(), Shelf::Spec(spec))]),
+            wavelengths.to_vec(),
+        )?;
         entries.insert(name.clone(), Shelf::Array(one.nk(&name, wavelengths)?));
     }
     let provider = DictProvider::with_grid(entries, wavelengths.to_vec())?;
@@ -293,12 +305,18 @@ impl Solved {
         let shape = if n_a == 1 { vec![n_w] } else { vec![n_a, n_w] };
         let mut channels: ValueMap = IndexMap::new();
         for (name, values) in self.real {
-            channels.insert(name, Array::from_vec(values, shape.clone()).expect("a channel fills the grid").into());
+            channels.insert(
+                name,
+                Array::from_vec(values, shape.clone()).expect("a channel fills the grid").into(),
+            );
         }
         for (name, values) in self.complex {
             let values: Vec<array::Complex64> =
                 values.into_iter().map(|c| array::Complex64 { re: c.re, im: c.im }).collect();
-            channels.insert(name, Array::from_vec(values, shape.clone()).expect("a channel fills the grid").into());
+            channels.insert(
+                name,
+                Array::from_vec(values, shape.clone()).expect("a channel fills the grid").into(),
+            );
         }
         let mut out: ValueMap = IndexMap::new();
         out.insert("wavelengths".into(), Array::vector(self.wavelengths).into());
@@ -327,7 +345,8 @@ pub fn solve_caught(
     coherence: &str,
     family: &str,
 ) -> Result<Solved, String> {
-    let run = std::panic::AssertUnwindSafe(|| solve_arrays(structure, wavelengths, angles, coherence, family));
+    let run =
+        std::panic::AssertUnwindSafe(|| solve_arrays(structure, wavelengths, angles, coherence, family));
     match std::panic::catch_unwind(run) {
         Ok(result) => result,
         Err(panic) => {
@@ -345,7 +364,8 @@ pub fn solve_caught(
 /// `angles` (optional; else the `angle` parameter), `coherence`, `family`.
 pub fn solve(inputs: &ValueMap) -> Result<Value, String> {
     let structure = inputs.get("structure").filter(|v| !v.is_none()).ok_or("empty — wire a Stack node")?;
-    let wl = inputs.get("wavelengths").filter(|v| !v.is_none()).ok_or("empty — wire a Wavelength Grid node")?;
+    let wl =
+        inputs.get("wavelengths").filter(|v| !v.is_none()).ok_or("empty — wire a Wavelength Grid node")?;
     let wavelengths = floats(wl, "the wavelength grid")?;
     let angles = match inputs.get("angles").filter(|v| !v.is_none()) {
         Some(a) => {
@@ -420,7 +440,11 @@ pub fn entries() -> Vec<Entry> {
             ..Default::default()
         },
         execution: "native".into(),
-        inputs: vec![port("structure", "veil_structure"), port("wavelengths", "ndarray"), port("angles", "ndarray")],
+        inputs: vec![
+            port("structure", "veil_structure"),
+            port("wavelengths", "ndarray"),
+            port("angles", "ndarray"),
+        ],
         outputs: vec![port("spectra", "veil_spectra")],
         controls: vec![
             choice("family", "Family", &FAMILIES),

@@ -15,14 +15,14 @@
 //! an older or native spec (no layout, drawn as a frame) has only the
 //! Members tab, sent as a `group.update`.
 
-use gpui_kit::component::input::InputState;
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
+use gpui_kit::component::input::InputState;
+use gpui_kit::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
 use lace_widgets::controls::{CheckBox, CheckState, LineEdit, Segmented, TabBar, TabWidget};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_view::group::{GroupSpec, Split};
 
-use crate::{sel, WeaveWindow};
+use crate::{WeaveWindow, sel};
 
 /// What the dialog's buttons run when clicked.
 type ButtonAction = Box<dyn Fn(&mut WeaveWindow, &mut Context<WeaveWindow>)>;
@@ -63,7 +63,8 @@ impl GroupDialog {
     /// The entries of one side, as indices into `spec.ports`, in order.
     fn side(&self, output: bool) -> Vec<usize> {
         let Some(spec) = &self.spec else { return Vec::new() };
-        let mut ix: Vec<usize> = (0..spec.ports.len()).filter(|&i| spec.ports[i].is_output == output).collect();
+        let mut ix: Vec<usize> =
+            (0..spec.ports.len()).filter(|&i| spec.ports[i].is_output == output).collect();
         ix.sort_by_key(|&i| spec.ports[i].order);
         ix
     }
@@ -72,7 +73,9 @@ impl GroupDialog {
 impl WeaveWindow {
     /// Open the Configure Group dialog on group *uid* as it is.
     pub fn configure_group(&mut self, uid: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(raw) = self.canvas.graph.groups.iter().find(|g| g["uuid"].as_str() == Some(uid)) else { return };
+        let Some(raw) = self.canvas.graph.groups.iter().find(|g| g["uuid"].as_str() == Some(uid)) else {
+            return;
+        };
         let was = raw["title"].as_str().unwrap_or("Group").to_string();
         let members: Vec<(String, String, bool)> = raw["members"]
             .as_array()
@@ -90,7 +93,8 @@ impl WeaveWindow {
             s.pos = (g.rect.x, g.rect.y);
             s
         });
-        let title_of = |m: &str| members.iter().find(|x| x.0 == m).map_or_else(|| m.to_string(), |x| x.1.clone());
+        let title_of =
+            |m: &str| members.iter().find(|x| x.0 == m).map_or_else(|| m.to_string(), |x| x.1.clone());
         let labels = spec
             .iter()
             .flat_map(|s| s.ports.iter())
@@ -168,7 +172,9 @@ impl WeaveWindow {
     /// Move exposed port *i* one place up (or down) its side.
     pub fn move_group_port(&mut self, i: usize, up: bool, cx: &mut Context<Self>) {
         self.edit_group_dialog(cx, |d| {
-            let Some(output) = d.spec.as_ref().and_then(|s| s.ports.get(i)).map(|e| e.is_output) else { return };
+            let Some(output) = d.spec.as_ref().and_then(|s| s.ports.get(i)).map(|e| e.is_output) else {
+                return;
+            };
             let mut side = d.side(output);
             let Some(at) = side.iter().position(|&x| x == i) else { return };
             let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|&t| t < side.len()) };
@@ -196,7 +202,8 @@ impl WeaveWindow {
             let Some(s) = &mut d.spec else { return };
             let Some((path, ..)) = s.layout.splits().into_iter().nth(k) else { return };
             if let Some(Split::Split { horizontal: h, .. }) = s.layout.at_mut(&path)
-                && *h != horizontal {
+                && *h != horizontal
+            {
                 *h = horizontal;
                 // The panes now share the other axis: fit the group again.
                 s.size = (0.0, 0.0);
@@ -233,7 +240,8 @@ impl WeaveWindow {
             .zip(&d.member_titles)
             .filter_map(|(m, field)| {
                 let text = field.read(cx).value().trim().to_string();
-                (!text.is_empty() && text != m.1).then(|| json!({"op": "set_title", "uid": m.0, "title": text}))
+                (!text.is_empty() && text != m.1)
+                    .then(|| json!({"op": "set_title", "uid": m.0, "title": text}))
             })
             .collect();
         let r = match d.spec.clone() {
@@ -305,7 +313,12 @@ impl WeaveWindow {
             }))
         };
         let muted = cx.theme().muted_foreground;
-        let heading_style = |text: &str| div().text_sm().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.to_string()));
+        let heading_style = |text: &str| {
+            div()
+                .text_sm()
+                .font_weight(gpui_kit::FontWeight::BOLD)
+                .child(SharedString::from(text.to_string()))
+        };
         let note = |text: &str| div().text_sm().text_color(muted).child(SharedString::from(text.to_string()));
 
         let pane: AnyElement = match d.tab {
@@ -336,7 +349,9 @@ impl WeaveWindow {
                                 .gap_2()
                                 .debug_selector(sel(format!("group-port:{i}")))
                                 .when(gone, |r| r.opacity(0.5))
-                                .child(div().debug_selector(sel(format!("group-port:{i}:visible"))).child(check))
+                                .child(
+                                    div().debug_selector(sel(format!("group-port:{i}:visible"))).child(check),
+                                )
                                 .child(
                                     div()
                                         .w(px(130.0))
@@ -352,7 +367,13 @@ impl WeaveWindow {
                                         .flex_1()
                                         .h(gpui_kit::rems(1.5))
                                         .debug_selector(sel(format!("group-port:{i}:label")))
-                                        .child(LineEdit::new(SharedString::from(format!("group-port:{i}:edit")), &d.labels[i]).fill()),
+                                        .child(
+                                            LineEdit::new(
+                                                SharedString::from(format!("group-port:{i}:edit")),
+                                                &d.labels[i],
+                                            )
+                                            .fill(),
+                                        ),
                                 )
                                 .child(div().when(at == 0, |r| r.opacity(0.4)).child(button(
                                     format!("group-port:{i}:up"),
@@ -369,8 +390,7 @@ impl WeaveWindow {
                         );
                     }
                 }
-                col.child(note("An empty label shows \"Member · port\"."))
-                    .into_any_element()
+                col.child(note("An empty label shows \"Member · port\".")).into_any_element()
             }
             1 => {
                 let spec = d.spec.as_ref()?;
@@ -392,12 +412,19 @@ impl WeaveWindow {
                 }
                 for (k, (path, horizontal, n)) in splits.into_iter().enumerate() {
                     let h = handle.clone();
-                    let seg = Segmented::new(SharedString::from(format!("group-split:{k}:axis")), ["Side by side", "Stacked"])
-                        .selected(if horizontal { 0 } else { 1 })
-                        .on_select(move |ix, _, cx| {
-                            let _ = h.update(cx, |w, cx| w.set_group_split(k, ix == 0, cx));
-                        });
-                    let name = if path.is_empty() { format!("Outer split, {n} panes") } else { format!("Split {}, {n} panes", k + 1) };
+                    let seg = Segmented::new(
+                        SharedString::from(format!("group-split:{k}:axis")),
+                        ["Side by side", "Stacked"],
+                    )
+                    .selected(if horizontal { 0 } else { 1 })
+                    .on_select(move |ix, _, cx| {
+                        let _ = h.update(cx, |w, cx| w.set_group_split(k, ix == 0, cx));
+                    });
+                    let name = if path.is_empty() {
+                        format!("Outer split, {n} panes")
+                    } else {
+                        format!("Split {}, {n} panes", k + 1)
+                    };
                     col = col.child(
                         div()
                             .flex()
@@ -418,19 +445,23 @@ impl WeaveWindow {
                     .into_any_element()
             }
             _ => {
-                let mut col = div().flex().flex_col().gap_1().child(note("A removed member returns to the canvas."));
+                let mut col =
+                    div().flex().flex_col().gap_1().child(note("A removed member returns to the canvas."));
                 for (i, ((_, title, keep), field)) in d.members.iter().zip(&d.member_titles).enumerate() {
                     let toggle = if *keep { "Remove" } else { "Keep" };
                     // A kept member's title is a field (it renames the node);
                     // a removed one's is struck through.
                     let name = if *keep {
+                        div().flex_1().min_w_0().debug_selector(sel(format!("group-member:{i}:title"))).child(
+                            LineEdit::new(SharedString::from(format!("group-member:{i}:title:edit")), field)
+                                .fill(),
+                        )
+                    } else {
                         div()
                             .flex_1()
-                            .min_w_0()
-                            .debug_selector(sel(format!("group-member:{i}:title")))
-                            .child(LineEdit::new(SharedString::from(format!("group-member:{i}:title:edit")), field).fill())
-                    } else {
-                        div().flex_1().text_color(muted).line_through().child(SharedString::from(title.clone()))
+                            .text_color(muted)
+                            .line_through()
+                            .child(SharedString::from(title.clone()))
                     };
                     col = col.child(
                         div()
@@ -451,31 +482,34 @@ impl WeaveWindow {
             }
         };
         let h = handle.clone();
-        let mut bar = TabBar::new(SharedString::from("group:tabs"), GROUP_TABS).current(d.tab).on_select(move |i, _, cx| {
-            let _ = h.update(cx, |w, cx| w.set_group_tab(i, cx));
-        });
+        let mut bar = TabBar::new(SharedString::from("group:tabs"), GROUP_TABS).current(d.tab).on_select(
+            move |i, _, cx| {
+                let _ = h.update(cx, |w, cx| w.set_group_tab(i, cx));
+            },
+        );
         if d.spec.is_none() {
             bar = bar.disable_tab(0).disable_tab(1);
         }
-        let tabs = div()
-            .h(px(340.0))
-            .debug_selector(sel("group:tabs".into()))
-            .child(TabWidget::new(
-                bar,
-                div()
-                    .id("group:pane")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .debug_selector(sel(format!("group-tab:{}", GROUP_TABS[d.tab].to_lowercase())))
-                    .child(pane),
-            ));
+        let tabs = div().h(px(340.0)).debug_selector(sel("group:tabs".into())).child(TabWidget::new(
+            bar,
+            div()
+                .id("group:pane")
+                .size_full()
+                .overflow_y_scroll()
+                .debug_selector(sel(format!("group-tab:{}", GROUP_TABS[d.tab].to_lowercase())))
+                .child(pane),
+        ));
 
         let footer = div()
             .flex()
             .items_center()
             .gap_2()
             .child(button("group:ungroup".into(), "Ungroup", false, Box::new(|w, cx| w.dissolve_group(cx))))
-            .children(d.problem.clone().map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))))
+            .children(
+                d.problem
+                    .clone()
+                    .map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))),
+            )
             .child(div().flex_1())
             .child(button("group:cancel".into(), "Cancel", false, Box::new(|w, cx| w.cancel_group(cx))))
             .child(button(
@@ -510,7 +544,9 @@ impl WeaveWindow {
                         .text_color(cx.theme().popover_foreground)
                         .shadow_lg()
                         .debug_selector(sel("group-dialog".into()))
-                        .child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(heading)))
+                        .child(
+                            div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(heading)),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -522,7 +558,10 @@ impl WeaveWindow {
                                         .flex_1()
                                         .h(gpui_kit::rems(1.5))
                                         .debug_selector(sel("group:title".into()))
-                                        .child(LineEdit::new(SharedString::from("group:title:edit"), &d.title).fill()),
+                                        .child(
+                                            LineEdit::new(SharedString::from("group:title:edit"), &d.title)
+                                                .fill(),
+                                        ),
                                 ),
                         )
                         .child(tabs)

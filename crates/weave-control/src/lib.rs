@@ -178,9 +178,7 @@ pub type NamespaceHandler = std::sync::Arc<dyn Fn(&str, &J) -> Result<J, RpcErro
 pub fn is_valid_namespace_prefix(prefix: &str) -> bool {
     !prefix.is_empty()
         && prefix.as_bytes()[0].is_ascii_lowercase()
-        && prefix
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        && prefix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 /// Whether *prefix* collides with any built-in `weave-control` (`1.0` or
@@ -428,7 +426,12 @@ pub trait Session {
     }
 
     /// Take back *set*'s pins (`plugins.unpin`): `{"set", "removed"}`.
-    fn plugins_unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+    fn plugins_unpin(
+        &mut self,
+        set: &str,
+        component: Option<&str>,
+        sha256: Option<&str>,
+    ) -> Result<J, RpcError> {
         let _ = (set, component, sha256);
         Err(no_plugins())
     }
@@ -573,9 +576,11 @@ pub fn event_json(eng: &Engine, event: &Event) -> J {
         Event::Dirty(n) | Event::Evaluated(n) | Event::Failed(n) | Event::Title(n) | Event::Ports(n) => {
             (uid(n), None)
         }
-        Event::NodeAdded(n) | Event::Activity(n) | Event::Execute(n) | Event::Shape(n) | Event::Rebound(n) => {
-            (uid(n), None)
-        }
+        Event::NodeAdded(n)
+        | Event::Activity(n)
+        | Event::Execute(n)
+        | Event::Shape(n)
+        | Event::Rebound(n) => (uid(n), None),
         Event::Display(n, name) | Event::Param(n, name) | Event::Wire(n, name) | Event::Ui(n, name) => {
             (uid(n), Some(name.clone()))
         }
@@ -661,7 +666,8 @@ fn mark_visible(controls: &mut J, values: &Map<String, J>) {
             continue;
         }
         let mut visible = true;
-        if let (Some(trigger), Some(vals)) = (row["show_when"]["control"].as_str(), row["show_when"]["values"].as_array())
+        if let (Some(trigger), Some(vals)) =
+            (row["show_when"]["control"].as_str(), row["show_when"]["values"].as_array())
         {
             if let Some(current) = values.get(trigger).or_else(|| defaults.get(trigger)) {
                 visible = vals.contains(current);
@@ -737,7 +743,8 @@ fn declared_tables(s: &mut dyn Session, kind: &str) -> Result<Vec<(String, Vec<S
         .iter()
         .filter(|r| r["kind"] == "display" && r["format"] == "table")
         .filter_map(|r| {
-            let names = r["columns"].as_array().map(|c| c.iter().map(table::json_text).collect()).unwrap_or_default();
+            let names =
+                r["columns"].as_array().map(|c| c.iter().map(table::json_text).collect()).unwrap_or_default();
             Some((r["name"].as_str()?.to_string(), names))
         })
         .collect())
@@ -748,7 +755,11 @@ fn declared_tables(s: &mut dyn Session, kind: &str) -> Result<Vec<(String, Vec<S
 /// when it is a table display; any other gets its value. A host object set
 /// aside there is read now: a NumPy array in a table display is described
 /// by its size too.
-fn settle_array_displays(out: &mut J, arrays: Vec<(String, Value)>, s: &mut dyn Session) -> Result<(), RpcError> {
+fn settle_array_displays(
+    out: &mut J,
+    arrays: Vec<(String, Value)>,
+    s: &mut dyn Session,
+) -> Result<(), RpcError> {
     if arrays.is_empty() {
         return Ok(());
     }
@@ -1020,11 +1031,8 @@ impl Control {
             for (k, v) in &u.displays {
                 displays.insert(k.clone(), s.value_json(v));
             }
-            let streams: Vec<J> = u
-                .streams
-                .iter()
-                .map(|(port, v)| json!({"port": port, "value": s.value_json(v)}))
-                .collect();
+            let streams: Vec<J> =
+                u.streams.iter().map(|(port, v)| json!({"port": port, "value": s.value_json(v)})).collect();
             self.log_event(json!({
                 "kind": "node.live",
                 "uid": u.uid,
@@ -1205,8 +1213,10 @@ impl Control {
         if !self.drafts && methods::is_draft(method) {
             return Err(RpcError::new(
                 RpcError::METHOD_NOT_FOUND,
-                format!("{method} is in {CONTRACT} {DRAFT_REVISION}; this server serves drafts only with \
-                         WEAVE_CONTRACT_DRAFTS=1"),
+                format!(
+                    "{method} is in {CONTRACT} {DRAFT_REVISION}; this server serves drafts only with \
+                         WEAVE_CONTRACT_DRAFTS=1"
+                ),
             ));
         }
         if let Some((prefix, submethod)) = method.split_once('.') {
@@ -1221,7 +1231,12 @@ impl Control {
         // change lets nodes that failed there run again.
         if matches!(
             method,
-            "graph.evaluate" | "node.request" | "node.trigger" | "node.press" | "session.load" | "session.clear"
+            "graph.evaluate"
+                | "node.request"
+                | "node.trigger"
+                | "node.press"
+                | "session.load"
+                | "session.clear"
         ) {
             self.land(s)?;
             // ... and, before reading a node's inputs, for the runs computing
@@ -1360,7 +1375,11 @@ impl Control {
                         ));
                     }
                     if rev.ends_with("-draft") && !(self.drafts && rev == DRAFT_REVISION) {
-                        let served = if self.drafts { DRAFT_REVISION } else { "no draft (WEAVE_CONTRACT_DRAFTS=1 serves one)" };
+                        let served = if self.drafts {
+                            DRAFT_REVISION
+                        } else {
+                            "no draft (WEAVE_CONTRACT_DRAFTS=1 serves one)"
+                        };
                         return Err(RpcError::new(
                             RpcError::REVISION,
                             format!("this server serves {CONTRACT} {REVISION} and {served}, not {rev}"),
@@ -1402,12 +1421,16 @@ impl Control {
             "plugins.reload" => {
                 let (set, component) = (p.opt_str("set")?, p.opt_str("component")?);
                 if set.is_some() != component.is_some() {
-                    return Err(RpcError::params("plugins.reload: give both \"set\" and \"component\", or neither"));
+                    return Err(RpcError::params(
+                        "plugins.reload: give both \"set\" and \"component\", or neither",
+                    ));
                 }
                 s.plugins_reload(set.as_deref(), component.as_deref())
             }
             "plugins.unload" => {
-                let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.unload: \"set\" is required"))?;
+                let set = p
+                    .opt_str("set")?
+                    .ok_or_else(|| RpcError::params("plugins.unload: \"set\" is required"))?;
                 s.plugins_unload(&set)
             }
             "plugins.pins" => s.plugins_pins(p.opt_str("set")?.as_deref()),
@@ -1419,7 +1442,9 @@ impl Control {
                 s.plugins_pin(&set, &component, &sha256)
             }
             "plugins.unpin" => {
-                let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.unpin: \"set\" is required"))?;
+                let set = p
+                    .opt_str("set")?
+                    .ok_or_else(|| RpcError::params("plugins.unpin: \"set\" is required"))?;
                 s.plugins_unpin(&set, p.opt_str("component")?.as_deref(), p.opt_str("sha256")?.as_deref())
             }
             "document.reconcile" => s.reconcile(),
@@ -1432,8 +1457,11 @@ impl Control {
                     let connects: Map<String, J> = ids
                         .iter()
                         .map(|&a| {
-                            let to: Vec<String> =
-                                ids.iter().filter(|&&b| eng.types.can_connect(a, b)).map(|&b| name(b)).collect();
+                            let to: Vec<String> = ids
+                                .iter()
+                                .filter(|&&b| eng.types.can_connect(a, b))
+                                .map(|&b| name(b))
+                                .collect();
                             (name(a), json!(to))
                         })
                         .collect();
@@ -1483,7 +1511,10 @@ impl Control {
                 };
                 let decl = s.kinds()?.into_iter().find(|d| d["kind"].as_str() == Some(kind.as_str()));
                 let Some(decl) = decl else {
-                    return Err(RpcError::new(RpcError::DOCUMENT, format!("no declaration of {kind:?} (graph.kinds)")));
+                    return Err(RpcError::new(
+                        RpcError::DOCUMENT,
+                        format!("no declaration of {kind:?} (graph.kinds)"),
+                    ));
                 };
                 let controls = decl.get("controls").cloned().unwrap_or_else(|| json!([]));
                 if uid.is_none() {
@@ -1560,11 +1591,14 @@ impl Control {
                 let name = p.str("name")?;
                 let count = |key: &str| -> Result<Option<usize>, RpcError> {
                     match p.int(key)? {
-                        Some(n) if n < 0 => Err(RpcError::params(format!("node.table: \"{key}\" must be ≥ 0"))),
+                        Some(n) if n < 0 => {
+                            Err(RpcError::params(format!("node.table: \"{key}\" must be ≥ 0")))
+                        }
                         n => Ok(n.map(|n| n as usize)),
                     }
                 };
-                let (row, rows, col, cols) = (count("row")?, count("rows")?, count("column")?, count("columns")?);
+                let (row, rows, col, cols) =
+                    (count("row")?, count("rows")?, count("column")?, count("columns")?);
                 let mut shown: Option<Value> = None;
                 let mut kind = String::new();
                 s.graph(&mut |eng, doc| {
@@ -1859,7 +1893,8 @@ impl Control {
                 let mut recent = Vec::new();
                 s.graph(&mut |eng, doc| {
                     let id = doc.resolve(eng, &uid)?;
-                    let param = eng.params(id)?.get(&name).ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
+                    let param =
+                        eng.params(id)?.get(&name).ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
                     if param.history == 0 {
                         return Err(RpcError::new(
                             RpcError::REFUSED,
@@ -1886,7 +1921,8 @@ impl Control {
                     Ok(())
                 })?;
                 let roots = shown.map(|v| fs::scope_roots(&s.value_json(&v))).unwrap_or_default();
-                fs::list(&roots, &path).map_err(|why| RpcError::new(RpcError::REFUSED, format!("fs.list: {why}")))
+                fs::list(&roots, &path)
+                    .map_err(|why| RpcError::new(RpcError::REFUSED, format!("fs.list: {why}")))
             }
             "node.rename" => {
                 let (uid, title) = (p.str("uid")?, p.str("title")?);
@@ -2027,7 +2063,8 @@ impl Control {
             "group.update" => {
                 let uid = p.str("uid")?;
                 let title = p.opt_str("title")?;
-                let members = if p.get("members").is_some() { Some(uid_list_key(&p, "members")?) } else { None };
+                let members =
+                    if p.get("members").is_some() { Some(uid_list_key(&p, "members")?) } else { None };
                 let mut old = None;
                 s.graph(&mut |_eng, doc| {
                     old = doc.group(&uid).map(|g| g.spec.clone());
@@ -2174,7 +2211,9 @@ fn updated_group_spec(old: &J, title: Option<&str>, members: Option<&[String]>) 
     }
     let kept: Vec<&str> = own.into_iter().filter(|m| keep.iter().any(|k| k == m)).collect();
     if kept.len() < 2 {
-        return Err(RpcError::params("group.update: a group keeps at least two members (group.remove dissolves it)"));
+        return Err(RpcError::params(
+            "group.update: a group keeps at least two members (group.remove dissolves it)",
+        ));
     }
     spec["members"] = json!(kept);
     if let Some(ports) = spec.get_mut("ports").and_then(J::as_array_mut) {
@@ -2321,8 +2360,22 @@ mod tests {
             assert_eq!(err.code, RpcError::INVALID_PARAMS, "prefix {bad:?}: {err}");
         }
         for builtin in [
-            "weave", "graph", "node", "history", "events", "ops", "wire", "param", "port", "group",
-            "session", "plugins", "document", "types", "fs", "notifications",
+            "weave",
+            "graph",
+            "node",
+            "history",
+            "events",
+            "ops",
+            "wire",
+            "param",
+            "port",
+            "group",
+            "session",
+            "plugins",
+            "document",
+            "types",
+            "fs",
+            "notifications",
         ] {
             let err = reg.register(builtin, noop.clone()).unwrap_err();
             assert_eq!(err.code, RpcError::REFUSED, "builtin {builtin:?}: {err}");

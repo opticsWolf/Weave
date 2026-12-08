@@ -41,7 +41,9 @@ pub fn to_sdk(v: &Value) -> Result<Sdk, String> {
         Value::Str(s) => Sdk::Text(s.to_string()),
         Value::Array(a) => Sdk::Array((**a).clone()),
         Value::Opaque(_) => match v.native() {
-            Value::Opaque(o) => return Err(format!("a host object ({}) cannot go to a plugin kernel", o.type_name())),
+            Value::Opaque(o) => {
+                return Err(format!("a host object ({}) cannot go to a plugin kernel", o.type_name()))
+            }
             native => return to_sdk(&native),
         },
         other => Sdk::Json(other.to_json().ok_or("a value with no JSON form")?),
@@ -56,10 +58,12 @@ fn as_port_type(v: Sdk, datatype: &str) -> Sdk {
         return v;
     }
     match &v {
-        Sdk::Json(serde_json::Value::Array(_)) => match <weave_array::Array as weave_node::FromValue>::from_value(&v) {
-            Ok(a) => Sdk::Array(a),
-            Err(_) => v,
-        },
+        Sdk::Json(serde_json::Value::Array(_)) => {
+            match <weave_array::Array as weave_node::FromValue>::from_value(&v) {
+                Ok(a) => Sdk::Array(a),
+                Err(_) => v,
+            }
+        }
         _ => v,
     }
 }
@@ -68,7 +72,13 @@ fn as_port_type(v: Sdk, datatype: &str) -> Sdk {
 /// array; anything else is `None` (and goes the general way).
 fn numeric_list(value: &Value) -> Option<weave_array::Array> {
     // Every number sits at one depth, under lists of one length per depth.
-    fn walk(v: &Value, depth: usize, shape: &mut Vec<usize>, leaf: &mut Option<usize>, flat: &mut Vec<f64>) -> Option<()> {
+    fn walk(
+        v: &Value,
+        depth: usize,
+        shape: &mut Vec<usize>,
+        leaf: &mut Option<usize>,
+        flat: &mut Vec<f64>,
+    ) -> Option<()> {
         let x = match v {
             Value::List(items) => {
                 if leaf.is_some_and(|d| depth >= d) {
@@ -275,7 +285,8 @@ impl PluginHooks {
         }
         let mut cached = Vec::new();
         for name in self.live_outputs.read().unwrap_or_else(|e| e.into_inner()).iter() {
-            let v = to_sdk(&ui.cached(name)).map_err(|e| KernelError::new(format!("cached {name:?}: {e}")))?;
+            let v =
+                to_sdk(&ui.cached(name)).map_err(|e| KernelError::new(format!("cached {name:?}: {e}")))?;
             cached.push((name.clone(), v));
         }
         Ok((params, cached))
@@ -311,10 +322,8 @@ impl Hooks for PluginHooks {
         let (params, cached) = self.gather_ui(ui)?;
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let inst = self.resident.then_some(self.instance);
-        let outcome = self
-            .backend
-            .on_finished(&self.kind, inst, params, cached, state)
-            .map_err(KernelError::new)?;
+        let outcome =
+            self.backend.on_finished(&self.kind, inst, params, cached, state).map_err(KernelError::new)?;
         if let Some(new_state) = outcome.state {
             *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_state);
         }
@@ -325,7 +334,8 @@ impl Hooks for PluginHooks {
     }
 
     fn wants_finished(&self) -> bool {
-        self.backend.supports_hooks() || !self.compute_pulses.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        self.backend.supports_hooks()
+            || !self.compute_pulses.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 
     fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
@@ -335,20 +345,15 @@ impl Hooks for PluginHooks {
             pairs.push((name.clone(), sdk));
         }
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let json = self
-            .backend
-            .facts(&self.kind, pairs, state)
-            .map_err(KernelError::new)?;
+        let json = self.backend.facts(&self.kind, pairs, state).map_err(KernelError::new)?;
         Ok(Value::from_json(&json))
     }
 
     fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
         let facts_json = facts.to_json().unwrap_or(Json::Null);
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let structure_json = self
-            .backend
-            .structure(&self.kind, &facts_json, state)
-            .map_err(KernelError::new)?;
+        let structure_json =
+            self.backend.structure(&self.kind, &facts_json, state).map_err(KernelError::new)?;
         let merged = splice_structure(&self.decl, &structure_json).map_err(KernelError::new)?;
         let new_ports: Vec<(String, String)> =
             merged.inputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect();
@@ -496,7 +501,9 @@ impl PluginKernel {
                 Ok(())
             }
             Err(e) => Err(KernelError::new(format!(
-                "{}: state api {api} does not migrate to {}: {e}", self.kind, self.state_api))),
+                "{}: state api {api} does not migrate to {}: {e}",
+                self.kind, self.state_api
+            ))),
         }
     }
 }
@@ -539,11 +546,13 @@ impl Kernel for PluginKernel {
                     // A list of numbers for an array port goes as an array,
                     // straight (not by way of JSON: a long signal costs a
                     // JSON tree per compute otherwise).
-                    let direct = if datatype.eq_ignore_ascii_case("ndarray") { numeric_list(value) } else { None };
+                    let direct =
+                        if datatype.eq_ignore_ascii_case("ndarray") { numeric_list(value) } else { None };
                     let v = match direct {
                         Some(a) => Sdk::Array(a),
                         None => {
-                            let v = to_sdk(value).map_err(|e| KernelError::new(format!("input {name:?}: {e}")))?;
+                            let v = to_sdk(value)
+                                .map_err(|e| KernelError::new(format!("input {name:?}: {e}")))?;
                             as_port_type(v, datatype)
                         }
                     };
@@ -595,10 +604,12 @@ impl Kernel for PluginKernel {
             let (api, text) = match saved {
                 Value::Map(m) => (
                     m.get("api").and_then(Value::as_f64).unwrap_or(0.0) as u32,
-                    m.get("state").map(|s| match s {
-                        Value::Str(s) => s.to_string(),
-                        other => other.to_json().map(|j| j.to_string()).unwrap_or_default(),
-                    }).unwrap_or_default(),
+                    m.get("state")
+                        .map(|s| match s {
+                            Value::Str(s) => s.to_string(),
+                            other => other.to_json().map(|j| j.to_string()).unwrap_or_default(),
+                        })
+                        .unwrap_or_default(),
                 ),
                 other => (0, other.to_json().map(|j: Json| j.to_string()).unwrap_or_default()),
             };

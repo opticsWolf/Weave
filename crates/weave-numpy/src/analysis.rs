@@ -142,7 +142,10 @@ impl Kernel for BasicStatistics {
             Ok(None) => waiting(ctx, "Waiting for input A", &["result"]),
             Ok(Some(r)) => {
                 let value = if r.size() == 1 { r.item_str() } else { "array".into() };
-                ctx.display("status", format!("elements: {}\ndtype: {}\nvalue: {value}", r.size(), r.dtype.name()));
+                ctx.display(
+                    "status",
+                    format!("elements: {}\ndtype: {}\nvalue: {value}", r.size(), r.dtype.name()),
+                );
                 out([("result", r.to_value())])
             }
             Err(e) => {
@@ -176,7 +179,10 @@ impl Kernel for AdvancedStatistics {
         match result {
             Ok(None) => waiting(ctx, "Waiting for A", &["result"]),
             Ok(Some(r)) => {
-                ctx.display("status", format!("shape: ({})\nelements: {}\ndtype: {}", r.shape_str(), r.size(), r.dtype.name()));
+                ctx.display(
+                    "status",
+                    format!("shape: ({})\nelements: {}\ndtype: {}", r.shape_str(), r.size(), r.dtype.name()),
+                );
                 out([("result", r.to_value())])
             }
             Err(e) => {
@@ -320,7 +326,9 @@ fn rule_width(rule: &str, s: &Sample, range: (f64, f64)) -> Result<f64, String> 
             }
             ptp / best.0 as f64
         }
-        other => return Err(format!("{} is not a valid estimator for `bins`", weave_stdlib::py::str_repr(other))),
+        other => {
+            return Err(format!("{} is not a valid estimator for `bins`", weave_stdlib::py::str_repr(other)))
+        }
     })
 }
 
@@ -355,7 +363,12 @@ fn outer_edges(s: &Sample, range: Option<(f64, f64)>) -> Result<(f64, f64), Stri
 }
 
 /// The number of equal bins rule *rule* picks.
-fn rule_bins(s: &Sample, rule: &str, range: Option<(f64, f64)>, (first, last): (f64, f64)) -> Result<usize, String> {
+fn rule_bins(
+    s: &Sample,
+    rule: &str,
+    range: Option<(f64, f64)>,
+    (first, last): (f64, f64),
+) -> Result<usize, String> {
     let kept = match range {
         Some(_) => {
             let keep: Vec<bool> = s.x.iter().map(|v| *v >= first && *v <= last).collect();
@@ -383,7 +396,11 @@ fn rule_bins(s: &Sample, rule: &str, range: Option<(f64, f64)>, (first, last): (
 
 /// `np.histogram(a, bins, range)`: the counts and the edges (`bins`: a
 /// rule name, or a bin count).
-fn histogram(s: &Sample, bins: Result<&str, usize>, range: Option<(f64, f64)>) -> Result<(Vec<i64>, Vec<f64>), String> {
+fn histogram(
+    s: &Sample,
+    bins: Result<&str, usize>,
+    range: Option<(f64, f64)>,
+) -> Result<(Vec<i64>, Vec<f64>), String> {
     let edges_ = outer_edges(s, range)?;
     let n = match bins {
         Err(n) => n,
@@ -577,7 +594,11 @@ impl Kernel for Unique {
             Ok(None) => waiting(ctx, "Waiting for A", OUTS),
             Ok(Some((values, inverse, counts))) => {
                 ctx.display("status", format!("Unique entries: {}", counts.size()));
-                out([("values", values.to_value()), ("counts", counts.to_value()), ("inverse_indices", inverse.to_value())])
+                out([
+                    ("values", values.to_value()),
+                    ("counts", counts.to_value()),
+                    ("inverse_indices", inverse.to_value()),
+                ])
             }
             Err(e) => {
                 ctx.display("status", format!("Error: {e}"));

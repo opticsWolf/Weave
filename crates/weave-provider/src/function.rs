@@ -86,7 +86,8 @@ impl FunctionComponent {
     /// its functions.
     pub fn open(path: &Path, sandbox: Sandbox, limits: FnLimits) -> Result<FunctionComponent, String> {
         let engine = engine(false);
-        let component = Component::from_file(engine, path).map_err(|e| format!("{}: {e:#}", path.display()))?;
+        let component =
+            Component::from_file(engine, path).map_err(|e| format!("{}: {e:#}", path.display()))?;
         // The world has no imports of its own: WASI is all a function gets.
         let linker = wasi_linker(engine)?;
         let ip = linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
@@ -129,7 +130,12 @@ impl FunctionComponent {
     /// Call function *name* with *args_json* (a JSON object) in a fresh
     /// instance: its answer as JSON text, or why it failed. Raising
     /// *cancel* stops the call within a tick.
-    pub fn call(&self, name: &str, args_json: &str, cancel: Option<Arc<AtomicBool>>) -> Result<String, String> {
+    pub fn call(
+        &self,
+        name: &str,
+        args_json: &str,
+        cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<String, String> {
         if !self.functions.iter().any(|f| f.name == name) {
             let names: Vec<&str> = self.functions.iter().map(|f| f.name.as_str()).collect();
             return Err(format!("the component has no function {name:?}; it has {}", list_or_none(&names)));
@@ -200,8 +206,8 @@ fn loaded(path: &Path) -> Result<Arc<FunctionComponent>, String> {
 pub fn declaration() -> Declaration {
     static DECL: OnceLock<Declaration> = OnceLock::new();
     DECL.get_or_init(|| {
-        let mut d: Declaration =
-            serde_json::from_str(include_str!("function_node.json")).expect("the WasmFunctionNode declaration parses");
+        let mut d: Declaration = serde_json::from_str(include_str!("function_node.json"))
+            .expect("the WasmFunctionNode declaration parses");
         d.state.signature = d.signature();
         d
     })
@@ -249,7 +255,11 @@ impl WasmFunction {
         ctx.display("functions", Value::str(listing.join("\n")));
         let wanted = text(inputs, "function");
         let name = if wanted.is_empty() {
-            component.functions().first().map(|f| f.name.clone()).ok_or("the component offers no functions")?
+            component
+                .functions()
+                .first()
+                .map(|f| f.name.clone())
+                .ok_or("the component offers no functions")?
         } else {
             wanted
         };
@@ -263,8 +273,8 @@ impl WasmFunction {
         };
         let t = Instant::now();
         let answer = component.call(&name, &args, Some(ctx.cancel_flag()))?;
-        let result: Json =
-            serde_json::from_str(&answer).map_err(|e| format!("{name} answered text that is not JSON: {e}"))?;
+        let result: Json = serde_json::from_str(&answer)
+            .map_err(|e| format!("{name} answered text that is not JSON: {e}"))?;
         ctx.display("status", Value::str(format!("{name}: answered in {} ms.", t.elapsed().as_millis())));
         Ok(KernelOutput::Map([("result".to_string(), Value::from_json(&result))].into_iter().collect()))
     }

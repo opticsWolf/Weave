@@ -112,7 +112,13 @@ pub struct WeaveResult {
 
 impl WeaveResult {
     pub fn empty() -> WeaveResult {
-        WeaveResult { ok: 0, outputs: std::ptr::null_mut(), count: 0, text: WeaveBytes::EMPTY, owner: std::ptr::null_mut() }
+        WeaveResult {
+            ok: 0,
+            outputs: std::ptr::null_mut(),
+            count: 0,
+            text: WeaveBytes::EMPTY,
+            owner: std::ptr::null_mut(),
+        }
     }
 }
 
@@ -156,7 +162,14 @@ impl Packed {
             }
             Value::Array(a) => {
                 let (schema, array) = ffi::export(a);
-                WeaveValue { tag: WEAVE_ARRAY, integer: 0, number: 0.0, text: WeaveBytes::EMPTY, schema, array }
+                WeaveValue {
+                    tag: WEAVE_ARRAY,
+                    integer: 0,
+                    number: 0.0,
+                    text: WeaveBytes::EMPTY,
+                    schema,
+                    array,
+                }
             }
         }
     }
@@ -212,7 +225,9 @@ pub unsafe fn take(v: &mut WeaveValue) -> Result<Value, String> {
         WEAVE_TEXT => Value::Text(v.text.text()?),
         WEAVE_JSON => {
             let text = v.text.text()?;
-            Value::Json(serde_json::from_str(&text).map_err(|e| format!("a JSON value that does not parse: {e}"))?)
+            Value::Json(
+                serde_json::from_str(&text).map_err(|e| format!("a JSON value that does not parse: {e}"))?,
+            )
         }
         WEAVE_ARRAY => {
             let array = std::mem::replace(&mut v.array, FfiArray::empty());

@@ -185,18 +185,34 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL307", Severity::Error, "sets that require each other"),
     ("WL308", Severity::Error, "two sets with one id"),
     ("WL309", Severity::Error, "a component id outside the set's id, or used twice"),
-    ("WL310", Severity::Error, "a provider this Weave does not know, or a component missing its artefact key"),
+    (
+        "WL310",
+        Severity::Error,
+        "a provider this Weave does not know, or a component missing its artefact key",
+    ),
     ("WL311", Severity::Error, "a provider or native crate this Weave does not have"),
     ("WL312", Severity::Error, "an artefact is missing or its digest differs"),
     ("WL313", Severity::Warning, "an unknown capability"),
     ("WL314", Severity::Error, "a capability the project did not grant"),
     ("WL315", Severity::Error, "a component failed to start"),
     ("WL316", Severity::Error, "a node kind another set has registered"),
-    ("WL317", Severity::Warning, "a node kind the component lists but does not provide, or provides but does not list"),
+    (
+        "WL317",
+        Severity::Warning,
+        "a node kind the component lists but does not provide, or provides but does not list",
+    ),
     ("WL318", Severity::Error, "a port type's schema is missing or not JSON"),
     ("WL319", Severity::Error, "a node asks for a capability its set does not request"),
-    ("WL320", Severity::Error, "a reload this host cannot make (not loaded, a pinned artefact, a kind removed)"),
-    ("WL321", Severity::Error, "a reload the open nodes refused (still computing, or their state does not migrate)"),
+    (
+        "WL320",
+        Severity::Error,
+        "a reload this host cannot make (not loaded, a pinned artefact, a kind removed)",
+    ),
+    (
+        "WL321",
+        Severity::Error,
+        "a reload the open nodes refused (still computing, or their state does not migrate)",
+    ),
     ("WL322", Severity::Error, "a net entry that is not a host, a domain, an address or a network"),
     ("WL323", Severity::Error, "the publisher `weave` on a set outside Weave's first-party roots"),
     ("WL324", Severity::Info, "a weave-plugin 1.0 manifest names no publisher: the set loads as local/<id>"),
@@ -224,7 +240,13 @@ pub fn is_set_ref(id: &str) -> bool {
     }
 }
 
-pub(crate) fn finding(rule: &str, severity: Severity, plugin: &str, location: &str, message: impl Into<String>) -> Finding {
+pub(crate) fn finding(
+    rule: &str,
+    severity: Severity,
+    plugin: &str,
+    location: &str,
+    message: impl Into<String>,
+) -> Finding {
     Finding {
         rule: rule.into(),
         severity,
@@ -292,7 +314,11 @@ impl Reader<'_> {
         match table.get(key) {
             Some(toml::Value::String(s)) => Some(s.clone()),
             Some(other) => {
-                self.error("WL302", &format!("{location}.{key}"), format!("{key} is a string, not {}", other.type_str()));
+                self.error(
+                    "WL302",
+                    &format!("{location}.{key}"),
+                    format!("{key} is a string, not {}", other.type_str()),
+                );
                 None
             }
             None if required => {
@@ -346,13 +372,10 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
             return (None, out);
         }
     };
-    let plugin_id = table
-        .get("plugin")
-        .and_then(|p| p.get("id"))
-        .and_then(toml::Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let mut r = Reader { plugin: plugin_id.clone(), format: "weave-plugin 1.0".into(), out: &mut out, fatal: false };
+    let plugin_id =
+        table.get("plugin").and_then(|p| p.get("id")).and_then(toml::Value::as_str).unwrap_or("").to_string();
+    let mut r =
+        Reader { plugin: plugin_id.clone(), format: "weave-plugin 1.0".into(), out: &mut out, fatal: false };
     r.unknown_keys(
         &table,
         &["format", "plugin", "capabilities", "component", "types", "lint", "provenance", "build"],
@@ -396,17 +419,30 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
     let publisher = if has_publisher {
         let p = r.str(plugin, "publisher", "plugin", true).unwrap_or_default();
         if !p.is_empty() && !is_id(&p) {
-            r.error("WL303", "plugin.publisher", format!("{p:?} is not a publisher id (lower-case dotted segments, as \"acme\")"));
+            r.error(
+                "WL303",
+                "plugin.publisher",
+                format!("{p:?} is not a publisher id (lower-case dotted segments, as \"acme\")"),
+            );
         }
         p
     } else {
-        r.out.push(finding("WL324", Severity::Info, &plugin_id, "plugin",
-            format!("{} names no publisher: the set loads as {LOCAL_PUBLISHER}/{plugin_id}", r.format)));
+        r.out.push(finding(
+            "WL324",
+            Severity::Info,
+            &plugin_id,
+            "plugin",
+            format!("{} names no publisher: the set loads as {LOCAL_PUBLISHER}/{plugin_id}", r.format),
+        ));
         LOCAL_PUBLISHER.to_string()
     };
     let id = r.str(plugin, "id", "plugin", true).unwrap_or_default();
     if !id.is_empty() && !is_id(&id) {
-        r.error("WL303", "plugin.id", format!("{id:?} is not a set id (lower-case dotted segments, as \"veil\" or \"weave.numpy\")"));
+        r.error(
+            "WL303",
+            "plugin.id",
+            format!("{id:?} is not a set id (lower-case dotted segments, as \"veil\" or \"weave.numpy\")"),
+        );
     }
     let version = r.str(plugin, "version", "plugin", true).and_then(|v| match Version::parse(&v) {
         Ok(v) => Some(v),
@@ -481,7 +517,11 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         if !cid.is_empty() {
             let inside = cid.strip_prefix(&id).and_then(|rest| rest.strip_prefix('.')).is_some_and(is_id);
             if !inside {
-                r.error("WL309", &format!("{at}.id"), format!("{cid:?} is not under the set's id ({id}.<name>)"));
+                r.error(
+                    "WL309",
+                    &format!("{at}.id"),
+                    format!("{cid:?} is not under the set's id ({id}.<name>)"),
+                );
             } else if !seen.insert(cid.clone()) {
                 r.error("WL309", &format!("{at}.id"), format!("{cid:?} is used twice"));
             }
@@ -489,7 +529,11 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         let provider = r.str(c, "provider", &at, true).and_then(|p| match ProviderKind::parse(&p) {
             Some(k) => Some(k),
             None => {
-                r.error("WL310", &format!("{at}.provider"), format!("{p:?} is not a provider (native, wasm, python, process)"));
+                r.error(
+                    "WL310",
+                    &format!("{at}.provider"),
+                    format!("{p:?} is not a provider (native, wasm, python, process)"),
+                );
                 None
             }
         });
@@ -508,7 +552,11 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         let contract = r.str(c, "contract", &at, true).and_then(|text| match text.parse::<ContractRef>() {
             Ok(cr) if cr.contract == "weave-node" => Some(cr),
             Ok(cr) => {
-                r.error("WL401", &format!("{at}.contract"), format!("{cr}: a component is built against weave-node"));
+                r.error(
+                    "WL401",
+                    &format!("{at}.contract"),
+                    format!("{cr}: a component is built against weave-node"),
+                );
                 None
             }
             Err(e) => {
@@ -519,12 +567,22 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         let nodes = r.strings(c, "nodes", &at);
         let sha256 = r.str(c, "sha256", &at, false);
         if let Some(digest) = &sha256 {
-            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            {
                 r.error("WL312", &format!("{at}.sha256"), "a lower-case hex SHA-256");
             }
         }
         if let (Some(provider), Some(contract)) = (provider, contract) {
-            components.push(Component { id: cid, provider, crate_name, path, module, contract, nodes, sha256 });
+            components.push(Component {
+                id: cid,
+                provider,
+                crate_name,
+                path,
+                module,
+                contract,
+                nodes,
+                sha256,
+            });
         }
     }
 
@@ -643,7 +701,13 @@ impl FoundSet {
             Err(e) => FoundSet {
                 dir: dir.to_path_buf(),
                 manifest: None,
-                findings: vec![finding("WL300", Severity::Error, "", &file.display().to_string(), e.to_string())],
+                findings: vec![finding(
+                    "WL300",
+                    Severity::Error,
+                    "",
+                    &file.display().to_string(),
+                    e.to_string(),
+                )],
             },
         }
     }
@@ -671,7 +735,10 @@ pub fn discover(roots: &[PathBuf], policy: Policy) -> Vec<FoundSet> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name();
-            if path.is_dir() && !name.to_string_lossy().starts_with(['.', '_']) && path.join(FILE_NAME).is_file() {
+            if path.is_dir()
+                && !name.to_string_lossy().starts_with(['.', '_'])
+                && path.join(FILE_NAME).is_file()
+            {
                 dirs.insert(path.canonicalize().unwrap_or(path), ());
             }
         }
@@ -738,7 +805,10 @@ state_manifest = "weave_lint/node_state_manifest.json"
     #[test]
     fn a_1_1_manifest_names_its_publisher() {
         let drafts = Policy { drafts: true };
-        let v11 = format!("format = \"weave-plugin 1.1\"\n{}", VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"));
+        let v11 = format!(
+            "format = \"weave-plugin 1.1\"\n{}",
+            VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n")
+        );
         let (m, findings) = parse(&v11, drafts);
         assert!(findings.is_empty(), "{findings:?}");
         let m = m.unwrap();
@@ -750,7 +820,8 @@ state_manifest = "weave_lint/node_state_manifest.json"
         let bad = parse(&v11.replace("\"acme\"", "\"Acme Inc\""), drafts).1;
         assert!(bad.iter().any(|f| f.rule == "WL303" && f.location == "plugin.publisher"), "{bad:?}");
         // In 1.0 the key is unknown; a requirement may name a publisher.
-        let early = parse(&VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"), Policy::default()).1;
+        let early =
+            parse(&VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"), Policy::default()).1;
         assert!(early.iter().any(|f| f.rule == "WL301" && f.location == "plugin.publisher"), "{early:?}");
         assert_eq!(parse_requirement("weave/veil >=0.2").unwrap().id, "weave/veil");
         assert!(parse_requirement("weave/Veil").is_err());
@@ -768,14 +839,18 @@ state_manifest = "weave_lint/node_state_manifest.json"
             .replace("provider = \"python\"", "provider = \"cobol\"");
         let (m, findings) = parse(&text, Policy::default());
         assert!(m.is_none());
-        let rules: Vec<(&str, &str)> = findings.iter().map(|f| (f.rule.as_str(), f.location.as_str())).collect();
+        let rules: Vec<(&str, &str)> =
+            findings.iter().map(|f| (f.rule.as_str(), f.location.as_str())).collect();
         assert!(rules.contains(&("WL304", "plugin.version")), "{rules:?}");
         assert!(rules.contains(&("WL301", "plugin.author")), "{rules:?}");
         assert!(rules.contains(&("WL309", "component[1].id")), "{rules:?}");
         assert!(rules.contains(&("WL310", "component[1].provider")), "{rules:?}");
         assert!(findings.iter().all(|f| f.plugin == "veil"));
         let newer = parse(&format!("format = \"weave-plugin 2.0\"\n{VEIL}"), Policy::default()).1;
-        assert!(newer.iter().any(|f| f.rule == "WL300" && f.message.contains("weave-plugin 2.0")), "{newer:?}");
+        assert!(
+            newer.iter().any(|f| f.rule == "WL300" && f.message.contains("weave-plugin 2.0")),
+            "{newer:?}"
+        );
         assert_eq!(parse("[plugin", Policy::default()).1[0].rule, "WL300");
     }
 

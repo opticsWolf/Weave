@@ -166,7 +166,11 @@ fn the_node_calls_a_function_with_its_args() {
     assert!(listing.starts_with("add: a + b\necho: the arguments back\n"), "{listing}");
     assert!(listing.contains("files (side effects): lists the root directory"), "{listing}");
 
-    let (result, _) = run_node(&[("component", path.clone()), ("function", Value::str("echo")), ("args", Value::str(r#"[1, "x"]"#))]);
+    let (result, _) = run_node(&[
+        ("component", path.clone()),
+        ("function", Value::str("echo")),
+        ("args", Value::str(r#"[1, "x"]"#)),
+    ]);
     assert_eq!(result.unwrap()["result"].to_json().unwrap(), serde_json::json!([1, "x"]));
 
     let (result, displays) = run_node(&[("component", path), ("function", Value::str("fail"))]);
@@ -233,7 +237,10 @@ fn silks_tool_component_runs_as_a_weave_node() {
     let (result, displays) = run_node(&[("component", path.clone()), ("args", Value::map(args))]);
     assert_eq!(result.unwrap()["result"].to_json().unwrap(), serde_json::json!({"sum": 42.0}));
     let listing = shown(&displays, "functions");
-    assert!(listing.contains("read: reads a file") && listing.contains("write (side effects): writes a file"), "{listing}");
+    assert!(
+        listing.contains("read: reads a file") && listing.contains("write (side effects): writes a file"),
+        "{listing}"
+    );
 
     // Weave's node grants no files and no environment.
     let (result, _) = run_node(&[("component", path.clone()), ("function", Value::str("env"))]);

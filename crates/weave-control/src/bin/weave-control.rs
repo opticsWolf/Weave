@@ -18,7 +18,11 @@ use weave_control::server::{Protocol, Server};
 use weave_control::{Control, Session};
 
 #[cfg(feature = "plugins")]
-fn session(roots: Vec<std::path::PathBuf>, project: Option<std::path::PathBuf>, grant_new: bool) -> NativeSession {
+fn session(
+    roots: Vec<std::path::PathBuf>,
+    project: Option<std::path::PathBuf>,
+    grant_new: bool,
+) -> NativeSession {
     if roots.is_empty() {
         return NativeSession::with_catalog();
     }

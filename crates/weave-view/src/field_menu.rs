@@ -39,7 +39,10 @@ pub enum FieldCommand {
     PasteValue,
     /// A permission tree: *path* and everything below it (`None`: every
     /// root) at *mode*.
-    SetAccess { path: Option<String>, mode: String },
+    SetAccess {
+        path: Option<String>,
+        mode: String,
+    },
     /// Put *path* on the clipboard.
     CopyPath(String),
 }
@@ -50,13 +53,17 @@ pub fn access_entries(field: &Field, row: Option<&str>) -> Vec<FieldEntry> {
     use crate::permissions::{ceiling_for, MODE_ORDER};
     let Widget::PermissionTree { scope } = &field.widget else { return Vec::new() };
     if !field.enabled {
-        return row.map(|p| vec![entry("Copy Path", FieldCommand::CopyPath(p.to_string()), true)]).unwrap_or_default();
+        return row
+            .map(|p| vec![entry("Copy Path", FieldCommand::CopyPath(p.to_string()), true)])
+            .unwrap_or_default();
     }
     let ceiling = scope.ceiling.as_ref();
     // Whether *mode* is allowed at one of *paths* (blocking always is).
     let allowed = |paths: &[&str], mode: &str| {
         let need = MODE_ORDER.iter().position(|m| *m == mode).unwrap_or(0);
-        paths.iter().any(|p| MODE_ORDER.iter().position(|m| *m == ceiling_for(ceiling, p)).unwrap_or(0) >= need)
+        paths
+            .iter()
+            .any(|p| MODE_ORDER.iter().position(|m| *m == ceiling_for(ceiling, p)).unwrap_or(0) >= need)
     };
     let set = |label: String, path: Option<&str>, mode: &str, on: bool| {
         entry(label, FieldCommand::SetAccess { path: path.map(str::to_string), mode: mode.into() }, on)
@@ -64,7 +71,12 @@ pub fn access_entries(field: &Field, row: Option<&str>) -> Vec<FieldEntry> {
     let mut out = Vec::new();
     if let Some(p) = row {
         let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or(p);
-        out.push(set(format!("Set \u{201c}{name}\u{201d} and Below to Read"), Some(p), "read", allowed(&[p], "read")));
+        out.push(set(
+            format!("Set \u{201c}{name}\u{201d} and Below to Read"),
+            Some(p),
+            "read",
+            allowed(&[p], "read"),
+        ));
         out.push(set(
             format!("Set \u{201c}{name}\u{201d} and Below to Read + Write"),
             Some(p),
@@ -102,10 +114,14 @@ fn entry(label: impl Into<String>, command: FieldCommand, enabled: bool) -> Fiel
 fn shown(field: &Field, widget_value: &J) -> String {
     match &field.widget {
         Widget::Bool { .. } => if widget_value.as_bool() == Some(true) { "On" } else { "Off" }.into(),
-        Widget::Choice { items } => {
-            widget_value.as_u64().and_then(|i| items.get(i as usize)).map(|(t, _)| t.clone()).unwrap_or_default()
+        Widget::Choice { items } => widget_value
+            .as_u64()
+            .and_then(|i| items.get(i as usize))
+            .map(|(t, _)| t.clone())
+            .unwrap_or_default(),
+        Widget::Float { decimals, .. } => {
+            format!("{:.*}", *decimals as usize, widget_value.as_f64().unwrap_or(0.0))
         }
-        Widget::Float { decimals, .. } => format!("{:.*}", *decimals as usize, widget_value.as_f64().unwrap_or(0.0)),
         _ => py_str(widget_value),
     }
 }
@@ -139,7 +155,11 @@ pub fn entries(field: &Field, default: Option<&Field>, can_paste: bool) -> Vec<F
         ) || (matches!(field.widget, Widget::Opaque { .. })
             && crate::form::is_extension_control_kind(&field.kind));
         if let Some(d) = default.filter(|d| resettable && !d.value.is_null()) {
-            out.push(entry(format!("Reset to default ({})", shown(field, &d.value)), FieldCommand::Reset, true));
+            out.push(entry(
+                format!("Reset to default ({})", shown(field, &d.value)),
+                FieldCommand::Reset,
+                true,
+            ));
         }
     }
     out.push(entry("Copy value", FieldCommand::CopyValue, true));
@@ -152,7 +172,12 @@ pub fn entries(field: &Field, default: Option<&Field>, can_paste: bool) -> Vec<F
 /// The widget value *command* gives *field* (`None`: it sets nothing, as
 /// Copy value, or a paste that is not a value for it). *clipboard* is the
 /// clipboard's text for Paste value.
-pub fn apply(field: &Field, command: &FieldCommand, default: Option<&Field>, clipboard: Option<&str>) -> Option<J> {
+pub fn apply(
+    field: &Field,
+    command: &FieldCommand,
+    default: Option<&Field>,
+    clipboard: Option<&str>,
+) -> Option<J> {
     let v = &field.value;
     let out = match (command, &field.widget) {
         (FieldCommand::StepUp | FieldCommand::StepDown, Widget::Float { step, .. }) => {
@@ -175,9 +200,10 @@ pub fn apply(field: &Field, command: &FieldCommand, default: Option<&Field>, cli
             })
         }
         // A text field takes the text as it is.
-        (FieldCommand::PasteValue, Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown | Widget::Code { .. }) => {
-            J::String(clipboard?.to_string())
-        }
+        (
+            FieldCommand::PasteValue,
+            Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown | Widget::Code { .. },
+        ) => J::String(clipboard?.to_string()),
         (FieldCommand::PasteValue, _) => {
             let value = decode(clipboard?);
             // A choice takes an option's text as well as its value.
@@ -232,12 +258,18 @@ fn scalar(v: &J) -> String {
 pub fn encode(value: &J) -> String {
     match value {
         J::Null => String::new(),
-        J::Array(rows) if !rows.is_empty() && rows.iter().all(|r| r.as_array().is_some_and(|c| c.iter().all(is_primitive))) => rows
-            .iter()
-            .map(|r| r.as_array().unwrap().iter().map(cell).collect::<Vec<_>>().join(","))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        J::Array(items) if items.iter().all(is_primitive) => items.iter().map(cell).collect::<Vec<_>>().join(","),
+        J::Array(rows)
+            if !rows.is_empty()
+                && rows.iter().all(|r| r.as_array().is_some_and(|c| c.iter().all(is_primitive))) =>
+        {
+            rows.iter()
+                .map(|r| r.as_array().unwrap().iter().map(cell).collect::<Vec<_>>().join(","))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        J::Array(items) if items.iter().all(is_primitive) => {
+            items.iter().map(cell).collect::<Vec<_>>().join(",")
+        }
         J::Array(_) | J::Object(_) => value.to_string(),
         other => scalar(other),
     }
@@ -254,7 +286,8 @@ pub fn decode(text: &str) -> J {
         return v;
     }
     if text.contains(',') || text.contains('\n') {
-        let mut rows: Vec<J> = csv_rows(text).into_iter().map(|r| J::Array(r.iter().map(|c| coerce(c)).collect())).collect();
+        let mut rows: Vec<J> =
+            csv_rows(text).into_iter().map(|r| J::Array(r.iter().map(|c| coerce(c)).collect())).collect();
         return match rows.len() {
             0 => J::String(text.to_string()),
             1 => rows.pop().unwrap(),
@@ -315,7 +348,8 @@ mod tests {
     use crate::form::field;
 
     fn spin() -> Field {
-        let mut f = field(&json!({"name": "B", "kind": "float", "default": 1.5, "minimum": 0.0, "maximum": 10.0,
+        let mut f =
+            field(&json!({"name": "B", "kind": "float", "default": 1.5, "minimum": 0.0, "maximum": 10.0,
                                   "step": 0.5, "decimals": 2}));
         f.value = json!(2.0);
         f
@@ -371,8 +405,10 @@ mod tests {
     }
 
     fn spin_default() -> Field {
-        field(&json!({"name": "B", "kind": "float", "default": 1.5, "minimum": 0.0, "maximum": 10.0, "step": 0.5,
-                      "decimals": 2}))
+        field(
+            &json!({"name": "B", "kind": "float", "default": 1.5, "minimum": 0.0, "maximum": 10.0, "step": 0.5,
+                      "decimals": 2}),
+        )
     }
 
     #[test]

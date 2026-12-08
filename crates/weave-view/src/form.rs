@@ -157,7 +157,8 @@ impl TreeItem {
             other => py_str(other),
         };
         let value = row.get("value").cloned().unwrap_or_else(|| J::String(label.clone()));
-        let children = row.get("children").and_then(J::as_array).map(|c| c.iter().map(TreeItem::parse).collect());
+        let children =
+            row.get("children").and_then(J::as_array).map(|c| c.iter().map(TreeItem::parse).collect());
         TreeItem { label, value, children: children.unwrap_or_default() }
     }
 
@@ -252,8 +253,7 @@ pub fn is_extension_control_kind(kind: &str) -> bool {
     let valid = |s: &str| {
         !s.is_empty()
             && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-            && s.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
     };
     valid(vendor) && valid(name)
 }
@@ -319,7 +319,11 @@ impl Field {
                     s.get("tall").and_then(J::as_bool) == Some(true)
                         || s.get("size").and_then(J::as_str) == Some("tall")
                 });
-                if tall { RowSize::Tall } else { RowSize::Field }
+                if tall {
+                    RowSize::Tall
+                } else {
+                    RowSize::Field
+                }
             }
             _ => RowSize::Field,
         }
@@ -380,7 +384,11 @@ impl Field {
             Widget::Tree { items, checkable: false } => {
                 let mut all = Vec::new();
                 TreeItem::walk(items, &mut all);
-                if all.iter().any(|i| &i.value == value) { value.clone() } else { J::Null }
+                if all.iter().any(|i| &i.value == value) {
+                    value.clone()
+                } else {
+                    J::Null
+                }
             }
             Widget::Table { columns, .. } => {
                 J::Array(table_parts(value, columns).1.into_iter().map(J::Array).collect())
@@ -402,7 +410,11 @@ impl Field {
             }
             // The data as given (none: no series); `plot_series` reads it.
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                if value.is_object() || value.is_array() { value.clone() } else { J::Null }
+                if value.is_object() || value.is_array() {
+                    value.clone()
+                } else {
+                    J::Null
+                }
             }
             // Qt's Markdown and code views take `str(value or "")`.
             Widget::Display { format, .. } if *format != DisplayFormat::Plain && !truthy(value) => {
@@ -630,7 +642,11 @@ pub fn field(row: &J) -> Field {
         "markdown" => Widget::Markdown,
         "code" => Widget::Code { language: language(row) },
         "tree" => Widget::Tree {
-            items: row.get("options").and_then(J::as_array).map(|o| o.iter().map(TreeItem::parse).collect()).unwrap_or_default(),
+            items: row
+                .get("options")
+                .and_then(J::as_array)
+                .map(|o| o.iter().map(TreeItem::parse).collect())
+                .unwrap_or_default(),
             checkable: row.get("checkable").and_then(J::as_bool).unwrap_or(false),
         },
         "table" => Widget::Table {
@@ -770,8 +786,9 @@ impl Form {
                 f.value = f.widget_value(&json!(frac));
                 continue;
             }
-            let is_ext_display =
-                matches!(f.widget, Widget::Opaque { .. }) && is_extension_control_kind(&f.kind) && f.role == "DISPLAY";
+            let is_ext_display = matches!(f.widget, Widget::Opaque { .. })
+                && is_extension_control_kind(&f.kind)
+                && f.role == "DISPLAY";
             if !matches!(f.widget, Widget::Display { .. }) && !is_ext_display {
                 continue;
             }
@@ -930,7 +947,10 @@ impl Form {
                             o.insert("value".into(), f.value.clone());
                         }
                         Widget::Tree { items, checkable } => {
-                            o.insert("options".into(), J::Array(items.iter().map(TreeItem::to_json).collect()));
+                            o.insert(
+                                "options".into(),
+                                J::Array(items.iter().map(TreeItem::to_json).collect()),
+                            );
                             o.insert("checkable".into(), json!(checkable));
                             o.insert("value".into(), f.value.clone());
                         }
@@ -1014,7 +1034,10 @@ impl Field {
     /// separator, a progress bar, an uncaptioned check box) spans the form.
     pub fn in_caption_column(&self) -> bool {
         self.caption.as_deref().is_some_and(|c| !c.is_empty())
-            && !matches!(self.widget, Widget::Action { .. } | Widget::Heading { .. } | Widget::Separator | Widget::Progress)
+            && !matches!(
+                self.widget,
+                Widget::Action { .. } | Widget::Heading { .. } | Widget::Separator | Widget::Progress
+            )
     }
 
     /// The width its caption ("Label:") needs in the caption column when a
@@ -1045,7 +1068,11 @@ impl Field {
             Widget::Float { .. } | Widget::Int { .. } => 90.0,
             Widget::Path { .. } => 80.0 + 56.0,
             Widget::List { editable: true, browse, .. } => {
-                if browse.is_empty() { 180.0 } else { 210.0 }
+                if browse.is_empty() {
+                    180.0
+                } else {
+                    210.0
+                }
             }
             Widget::Bool { text } => 22.0 + chars(text) * ch,
             Widget::Action { .. } => chars(&self.caption_text()) * ch + 24.0,

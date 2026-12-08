@@ -28,7 +28,8 @@ pub fn score(query: &str, kind: &str, declaration: Option<&J>) -> Option<u32> {
         .flatten()
         .filter_map(|t| t.as_str().map(str::to_lowercase))
         .collect();
-    let haystack = format!("{name} {} {} {} {}", tags.join(" "), field("class"), field("subclass"), kind.to_lowercase());
+    let haystack =
+        format!("{name} {} {} {} {}", tags.join(" "), field("class"), field("subclass"), kind.to_lowercase());
     if !query.split_whitespace().all(|t| haystack.contains(t)) {
         return None;
     }
@@ -53,7 +54,11 @@ pub fn category(declaration: Option<&J>) -> String {
 }
 
 /// *items* (`(kind, extra)`) that match *query*, best first, then by name.
-pub fn rank<T: Clone>(query: &str, items: &[(String, T)], declaration: impl Fn(&str) -> Option<J>) -> Vec<(String, T)> {
+pub fn rank<T: Clone>(
+    query: &str,
+    items: &[(String, T)],
+    declaration: impl Fn(&str) -> Option<J>,
+) -> Vec<(String, T)> {
     let mut scored: Vec<(u32, String, (String, T))> = items
         .iter()
         .filter_map(|(kind, extra)| {
@@ -86,7 +91,11 @@ mod tests {
         let items: Vec<(String, ())> = decls.iter().map(|d| (d.0.to_string(), ())).collect();
         let kinds = |q: &str| rank(q, &items, find).into_iter().map(|i| i.0).collect::<Vec<_>>();
         assert_eq!(kinds("float"), ["weave.math.arithmetic", "weave.core.constant"]);
-        assert_eq!(kinds("math"), ["weave.math.unary", "weave.math.arithmetic"], "a word of the name before the category");
+        assert_eq!(
+            kinds("math"),
+            ["weave.math.unary", "weave.math.arithmetic"],
+            "a word of the name before the category"
+        );
         assert_eq!(kinds("una"), ["weave.math.unary"]);
         assert_eq!(kinds("multiply float"), ["weave.math.arithmetic"], "tags count, every term must match");
         assert_eq!(kinds("nothing"), Vec::<String>::new());

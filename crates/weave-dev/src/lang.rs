@@ -131,7 +131,14 @@ pub fn library_file(id: &str) -> String {
 }
 
 /// A set manifest with one component.
-pub(crate) fn manifest(id: &str, name: &str, provider: &str, path: &str, kind: &str, threads: bool) -> String {
+pub(crate) fn manifest(
+    id: &str,
+    name: &str,
+    provider: &str,
+    path: &str,
+    kind: &str,
+    threads: bool,
+) -> String {
     let caps = if threads { "\n[capabilities]\nthreads = true\n" } else { "" };
     format!(
         r#"format = "weave-plugin 1.1"
@@ -208,7 +215,8 @@ pub fn scaffold(lang: Lang, dest: &Path, name: &str, kind: &str, force: bool) ->
     let fill = |template: &str| template.replace("__KIND__", kind);
     match lang {
         Lang::C | Lang::Cpp => {
-            let (file, template) = if lang == Lang::C { ("src/node.c", C_NODE) } else { ("src/node.cpp", CPP_NODE) };
+            let (file, template) =
+                if lang == Lang::C { ("src/node.c", C_NODE) } else { ("src/node.cpp", CPP_NODE) };
             put("include/weave_node.h", HEADER.to_string(), false)?;
             put(file, fill(template), true)?;
             let lib = format!("bin/{}", library_file(&id));
@@ -254,7 +262,8 @@ fn compiler(cpp: bool) -> Result<(Command, bool), String> {
     }
     #[cfg(windows)]
     {
-        let target = if cfg!(target_arch = "aarch64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" };
+        let target =
+            if cfg!(target_arch = "aarch64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" };
         if let Some(cmd) = find_msvc_tools::find(target, "cl.exe") {
             return Ok((cmd, true));
         }
@@ -414,9 +423,23 @@ fn rel(dir: &Path, p: &Path) -> String {
     p.strip_prefix(dir).unwrap_or(p).to_string_lossy().replace('\\', "/")
 }
 
-fn finding(rule: &str, severity: Severity, plugin: &str, location: String, message: String, fix: &str) -> Finding {
-    Finding { rule: rule.into(), severity, plugin: plugin.into(), kind: String::new(), location, message,
-              fix: (!fix.is_empty()).then(|| fix.to_string()) }
+fn finding(
+    rule: &str,
+    severity: Severity,
+    plugin: &str,
+    location: String,
+    message: String,
+    fix: &str,
+) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity,
+        plugin: plugin.into(),
+        kind: String::new(),
+        location,
+        message,
+        fix: (!fix.is_empty()).then(|| fix.to_string()),
+    }
 }
 
 /// Weave's rules over C or C++ source *text* (`WL541`).
@@ -426,9 +449,16 @@ pub fn lint_c(text: &str, path: &str, plugin: &str) -> Vec<Finding> {
     for needle in ["printf(", "puts(", "putchar(", "std::cout", "stdout"] {
         for (line, col) in token_at(&code, needle) {
             let what = needle.trim_end_matches('(');
-            out.push(finding("WL541", Severity::Error, plugin, format!("{path}:{line}:{col}"),
-                format!("{what} writes standard output, which is Weave's control API when it serves over stdio"),
-                "log to stderr (fprintf(stderr, ...), std::cerr); host->status shows text on the node"));
+            out.push(finding(
+                "WL541",
+                Severity::Error,
+                plugin,
+                format!("{path}:{line}:{col}"),
+                format!(
+                    "{what} writes standard output, which is Weave's control API when it serves over stdio"
+                ),
+                "log to stderr (fprintf(stderr, ...), std::cerr); host->status shows text on the node",
+            ));
         }
     }
     out.sort_by(|a, b| a.location.cmp(&b.location));
@@ -457,8 +487,14 @@ pub fn parse_clang_tidy(output: &str, dir: &Path, plugin: &str) -> Vec<Finding> 
             Some(i) if rest.ends_with(']') => (&rest[..i], &rest[i + 2..rest.len() - 1]),
             _ => (rest, "diagnostic"),
         };
-        out.push(finding(&format!("clang-tidy:{check}"), severity, plugin, relative_location(head, dir),
-                         message.to_string(), ""));
+        out.push(finding(
+            &format!("clang-tidy:{check}"),
+            severity,
+            plugin,
+            relative_location(head, dir),
+            message.to_string(),
+            "",
+        ));
     }
     out
 }
@@ -480,8 +516,14 @@ pub fn parse_tsc(output: &str, dir: &Path, plugin: &str) -> Vec<Finding> {
         };
         let Some((code, message)) = rest.split_once(": ") else { continue };
         let at = line[open + 1..close].replace(',', ":");
-        out.push(finding(&format!("tsc:{code}"), severity, plugin,
-                         format!("{}:{at}", rel(dir, Path::new(&line[..open]))), message.to_string(), ""));
+        out.push(finding(
+            &format!("tsc:{code}"),
+            severity,
+            plugin,
+            format!("{}:{at}", rel(dir, Path::new(&line[..open]))),
+            message.to_string(),
+            "",
+        ));
     }
     out
 }
@@ -525,8 +567,13 @@ pub fn check(dir: &Path, lang: Lang, plugin: &str) -> Vec<Finding> {
             }
             match run(cmd) {
                 Some(o) => out.extend(parse_clang_tidy(&String::from_utf8_lossy(&o.stdout), dir, plugin)),
-                None => out.push(note("weave-dev", Severity::Info, plugin, "clang-tidy",
-                    "clang-tidy is not installed (or set CLANG_TIDY); Weave's rules only".into())),
+                None => out.push(note(
+                    "weave-dev",
+                    Severity::Info,
+                    plugin,
+                    "clang-tidy",
+                    "clang-tidy is not installed (or set CLANG_TIDY); Weave's rules only".into(),
+                )),
             }
         }
         Lang::Ts => {
@@ -543,25 +590,49 @@ pub fn check(dir: &Path, lang: Lang, plugin: &str) -> Vec<Finding> {
                 match run(cmd) {
                     Some(o) if !o.status.success() => {
                         let why = String::from_utf8_lossy(&o.stderr);
-                        let first = why.lines().find(|l| l.contains("Error")).unwrap_or("").trim().to_string();
-                        out.push(finding("WL530", Severity::Error, plugin, name, format!("does not parse: {first}"), ""));
+                        let first =
+                            why.lines().find(|l| l.contains("Error")).unwrap_or("").trim().to_string();
+                        out.push(finding(
+                            "WL530",
+                            Severity::Error,
+                            plugin,
+                            name,
+                            format!("does not parse: {first}"),
+                            "",
+                        ));
                     }
                     Some(_) => {}
                     None => {
-                        out.push(note("weave-dev", Severity::Warning, plugin, "node",
-                            "Node.js is not installed (or set WEAVE_NODEJS): Weave cannot run this set".into()));
+                        out.push(note(
+                            "weave-dev",
+                            Severity::Warning,
+                            plugin,
+                            "node",
+                            "Node.js is not installed (or set WEAVE_NODEJS): Weave cannot run this set"
+                                .into(),
+                        ));
                         break;
                     }
                 }
             }
-            let local = dir.join("node_modules").join(".bin").join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
-            let tsc = if local.is_file() { local.into_os_string() } else { std::env::var_os("TSC").unwrap_or_else(|| "tsc".into()) };
+            let local =
+                dir.join("node_modules").join(".bin").join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
+            let tsc = if local.is_file() {
+                local.into_os_string()
+            } else {
+                std::env::var_os("TSC").unwrap_or_else(|| "tsc".into())
+            };
             let mut cmd = shell_command(&tsc);
             cmd.current_dir(dir).args(["-p", ".", "--noEmit", "--pretty", "false"]);
             match run(cmd) {
                 Some(o) => out.extend(parse_tsc(&String::from_utf8_lossy(&o.stdout), dir, plugin)),
-                None => out.push(note("weave-dev", Severity::Info, plugin, "tsc",
-                    "tsc is not installed (npm install in the folder fetches it); no type check".into())),
+                None => out.push(note(
+                    "weave-dev",
+                    Severity::Info,
+                    plugin,
+                    "tsc",
+                    "tsc is not installed (npm install in the folder fetches it); no type check".into(),
+                )),
             }
         }
         Lang::Python => {
@@ -587,12 +658,25 @@ pub fn check(dir: &Path, lang: Lang, plugin: &str) -> Vec<Finding> {
                             });
                         }
                     }
-                    Err(_) => out.push(note("weave-dev", Severity::Info, plugin, "weave.sdk.lint", format!(
-                        "{} -m weave.sdk.lint did not run (is Weave's Python package installed?): {}",
-                        python.display(), String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")))),
+                    Err(_) => out.push(note(
+                        "weave-dev",
+                        Severity::Info,
+                        plugin,
+                        "weave.sdk.lint",
+                        format!(
+                            "{} -m weave.sdk.lint did not run (is Weave's Python package installed?): {}",
+                            python.display(),
+                            String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")
+                        ),
+                    )),
                 },
-                None => out.push(note("weave-dev", Severity::Info, plugin, "python", format!(
-                    "{} is not installed (or set WEAVE_PYTHON); no Python lint", python.display()))),
+                None => out.push(note(
+                    "weave-dev",
+                    Severity::Info,
+                    plugin,
+                    "python",
+                    format!("{} is not installed (or set WEAVE_PYTHON); no Python lint", python.display()),
+                )),
             }
         }
         Lang::Rust => {}
@@ -641,9 +725,13 @@ mod tests {
                     some note line\nC:/work/gain/src/node.c:20:1: error: unknown type name 'x' [clang-diagnostic-error]\n";
         let found = parse_clang_tidy(tidy, dir, "p");
         assert_eq!(found.len(), 2);
-        assert_eq!((found[0].rule.as_str(), found[0].location.as_str()), ("clang-tidy:bugprone-narrowing-conversions", "src/node.c:12:5"));
+        assert_eq!(
+            (found[0].rule.as_str(), found[0].location.as_str()),
+            ("clang-tidy:bugprone-narrowing-conversions", "src/node.c:12:5")
+        );
         assert_eq!(found[1].severity, Severity::Error);
-        let tsc = "src/nodes.ts(14,7): error TS2322: Type 'string' is not assignable to type 'number'.\nnoise\n";
+        let tsc =
+            "src/nodes.ts(14,7): error TS2322: Type 'string' is not assignable to type 'number'.\nnoise\n";
         let found = parse_tsc(tsc, dir, "p");
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].rule.as_str(), found[0].location.as_str()), ("tsc:TS2322", "src/nodes.ts:14:7"));
@@ -660,7 +748,10 @@ mod tests {
             assert_eq!(Lang::detect(&dir), Some(lang), "{sub}");
             let text = std::fs::read_to_string(dir.join(weave_plugin::FILE_NAME)).unwrap();
             let (parsed, findings) = weave_plugin::parse(&text, crate::policy(false));
-            assert!(parsed.is_some() && !findings.iter().any(|f| f.severity == Severity::Error), "{sub}: {findings:?}");
+            assert!(
+                parsed.is_some() && !findings.iter().any(|f| f.severity == Severity::Error),
+                "{sub}: {findings:?}"
+            );
         }
         let c = std::fs::read_to_string(root.join("c/src/node.c")).unwrap();
         assert!(c.contains("#define KIND \"DemoGain\"") && !c.contains("__KIND__"));

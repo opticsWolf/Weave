@@ -130,10 +130,7 @@ impl Compute for ParityNode {
             other => return Err(format!("unknown parity mode {other:?}")),
         }
 
-        ctx.display(
-            "plot_out",
-            json!({"x": [0.0, 1.0, 2.0], "ys": [[1.0, 2.0, 3.0]]}),
-        );
+        ctx.display("plot_out", json!({"x": [0.0, 1.0, 2.0], "ys": [[1.0, 2.0, 3.0]]}));
         ctx.display(
             "table_out",
             json!({
@@ -142,16 +139,10 @@ impl Compute for ParityNode {
             }),
         );
         ctx.display("md_out", format!("### Mode: {}", self.inner.mode));
-        ctx.display(
-            "code_out",
-            format!("fn mode() -> &'static str {{ {:?} }}", self.inner.mode),
-        );
+        ctx.display("code_out", format!("fn mode() -> &'static str {{ {:?} }}", self.inner.mode));
         ctx.display("diff_out", "--- a/mode\n+++ b/mode\n-alpha\n+beta\n");
         ctx.display("perms", json!({"roots": ["/project"], "ceiling": null}));
-        ctx.stream(
-            "summary",
-            json!({"mode": self.inner.mode, "calls": self.calls}),
-        );
+        ctx.stream("summary", json!({"mode": self.inner.mode, "calls": self.calls}));
         ctx.pulse("on_saved");
 
         self.inner.on_saved = false;
@@ -194,14 +185,7 @@ impl Node for ParityNode {
         let dyn_in = inputs.get("dyn_in").clone();
         let scale = inputs.param("scale", json!(2.0))?;
         let bias = inputs.param("bias", json!(10))?;
-        Ok(ParityNode {
-            inner,
-            dyn_in,
-            dyn_out: Value::None,
-            scale,
-            bias,
-            calls: 0,
-        })
+        Ok(ParityNode { inner, dyn_in, dyn_out: Value::None, scale, bias, calls: 0 })
     }
     fn apply_inputs(&mut self, inputs: &Inputs) -> Result<(), String> {
         self.inner.apply_inputs(inputs)?;
@@ -253,7 +237,5 @@ impl Node for ParityNode {
 pub static PARITY_PLUGIN: Plugin = Plugin {
     name: env!("CARGO_PKG_NAME"),
     version: env!("CARGO_PKG_VERSION"),
-    kinds: &[Kind {
-        ..weave_node::kind::<ParityNode>()
-    }],
+    kinds: &[Kind { ..weave_node::kind::<ParityNode>() }],
 };

@@ -346,6 +346,7 @@ fn a_native_session_carries_the_kinds_the_types_and_the_namespace() {
     }
     // ... and the kind is placeable: a node of it builds through the catalog.
     drop(types);
-    let added = ok(&mut control, &mut session, "node.add", json!({"kind": "silk.chat_display", "pos": [0.0, 0.0]}));
+    let added =
+        ok(&mut control, &mut session, "node.add", json!({"kind": "silk.chat_display", "pos": [0.0, 0.0]}));
     assert!(added["uid"].as_str().is_some(), "a Silk node is placed: {added}");
 }

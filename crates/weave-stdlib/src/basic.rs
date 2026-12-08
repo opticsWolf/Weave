@@ -59,8 +59,12 @@ impl Kernel for BoolInput {
 
 /// Python's `str.splitlines()`.
 pub(crate) fn splitlines(text: &str) -> Vec<&str> {
-    let is_break =
-        |c: char| matches!(c, '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let is_break = |c: char| {
+        matches!(
+            c,
+            '\n' | '\r' | '\x0b' | '\x0c' | '\x1c' | '\x1d' | '\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    };
     let mut lines = Vec::new();
     let mut start = 0;
     let mut chars = text.char_indices().peekable();
@@ -87,7 +91,8 @@ pub struct TextList;
 impl Kernel for TextList {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
         let raw = py::str(&get_or(inputs, "raw_text", Value::str("")));
-        let lines = splitlines(&raw).into_iter().map(str::trim).filter(|l| !l.is_empty()).map(Value::str).collect();
+        let lines =
+            splitlines(&raw).into_iter().map(str::trim).filter(|l| !l.is_empty()).map(Value::str).collect();
         out([("list", Value::list(lines))])
     }
 }
@@ -152,7 +157,11 @@ impl IntRange {
             0 => 1,
             s => s,
         };
-        let span = if step > 0 { i128::from(stop) - i128::from(start) } else { i128::from(start) - i128::from(stop) };
+        let span = if step > 0 {
+            i128::from(stop) - i128::from(start)
+        } else {
+            i128::from(start) - i128::from(stop)
+        };
         let len = if span <= 0 { 0 } else { (span - 1) / i128::from(step.unsigned_abs()) + 1 };
         if len > 100_000_000 {
             return Err("range too long".into());

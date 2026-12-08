@@ -312,11 +312,15 @@ impl Nd {
             DType::F32 => Data::Float(a.as_slice::<f32>().unwrap_or(&[]).iter().map(|x| *x as f64).collect()),
             DType::F64 => Data::Float(a.as_slice::<f64>().unwrap_or(&[]).to_vec()),
             DType::C64 => Data::Complex(
-                a.as_slice::<Complex32>().unwrap_or(&[]).iter().map(|z| C::new(z.re as f64, z.im as f64)).collect(),
+                a.as_slice::<Complex32>()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|z| C::new(z.re as f64, z.im as f64))
+                    .collect(),
             ),
-            DType::C128 => {
-                Data::Complex(a.as_slice::<Complex64>().unwrap_or(&[]).iter().map(|z| C::new(z.re, z.im)).collect())
-            }
+            DType::C128 => Data::Complex(
+                a.as_slice::<Complex64>().unwrap_or(&[]).iter().map(|z| C::new(z.re, z.im)).collect(),
+            ),
         };
         Nd { dtype: d, shape, data }
     }
@@ -343,9 +347,15 @@ impl Nd {
             DType::F32 => mk!(self.to_f64().into_iter().map(|x| x as f32).collect::<Vec<_>>()),
             DType::F64 => mk!(self.to_f64()),
             DType::C64 => {
-                mk!(self.to_c().into_iter().map(|z| Complex32 { re: z.re as f32, im: z.im as f32 }).collect::<Vec<_>>())
+                mk!(self
+                    .to_c()
+                    .into_iter()
+                    .map(|z| Complex32 { re: z.re as f32, im: z.im as f32 })
+                    .collect::<Vec<_>>())
             }
-            DType::C128 => mk!(self.to_c().into_iter().map(|z| Complex64 { re: z.re, im: z.im }).collect::<Vec<_>>()),
+            DType::C128 => {
+                mk!(self.to_c().into_iter().map(|z| Complex64 { re: z.re, im: z.im }).collect::<Vec<_>>())
+            }
         }
     }
 
@@ -373,11 +383,13 @@ pub fn complex_repr(z: C) -> String {
     if z.re == 0.0 && z.re.is_sign_positive() {
         return format!("{}j", part(z.im));
     }
-    let sign = if z.im < 0.0 || (z.im == 0.0 && z.im.is_sign_negative()) || z.im.is_nan() && z.im.is_sign_negative() {
-        "-"
-    } else {
-        "+"
-    };
+    let sign =
+        if z.im < 0.0 || (z.im == 0.0 && z.im.is_sign_negative()) || z.im.is_nan() && z.im.is_sign_negative()
+        {
+            "-"
+        } else {
+            "+"
+        };
     format!("({}{sign}{}j)", part(z.re), part(z.im.abs()))
 }
 
@@ -427,11 +439,17 @@ pub fn f64_to_i64(x: f64) -> i64 {
 fn f64_to_int(d: DType, x: f64) -> i64 {
     match d {
         DType::I32 | DType::I16 | DType::I8 | DType::U8 | DType::U16 => {
-            let v = if x.is_nan() || !(-2_147_483_648.0..2_147_483_648.0).contains(&x) { i32::MIN } else { x as i32 };
+            let v = if x.is_nan() || !(-2_147_483_648.0..2_147_483_648.0).contains(&x) {
+                i32::MIN
+            } else {
+                x as i32
+            };
             wrap(d, v as i64)
         }
         DType::U32 => wrap(d, f64_to_i64(x)),
-        DType::U64 if x >= 9.223_372_036_854_775_808e18 && x < 1.844_674_407_370_955_2e19 => (x as u64) as i64,
+        DType::U64 if x >= 9.223_372_036_854_775_808e18 && x < 1.844_674_407_370_955_2e19 => {
+            (x as u64) as i64
+        }
         _ => f64_to_i64(x),
     }
 }
@@ -584,7 +602,10 @@ pub fn broadcast_shapes(shapes: &[&[usize]]) -> Result<Vec<usize>, String> {
                 *o = *d;
             } else if *d != 1 && *d != *o {
                 let list: Vec<String> = shapes.iter().map(|s| shape_compact(s)).collect();
-                return Err(format!("operands could not be broadcast together with shapes {} ", list.join(" ")));
+                return Err(format!(
+                    "operands could not be broadcast together with shapes {} ",
+                    list.join(" ")
+                ));
             }
         }
     }
@@ -683,7 +704,8 @@ pub fn move_axis_last(a: &Nd, axis: usize) -> Nd {
         return a.clone();
     }
     let idx: Vec<usize> = lanes(&a.shape, axis).into_iter().flatten().collect();
-    let mut shape: Vec<usize> = a.shape.iter().enumerate().filter(|(k, _)| *k != axis).map(|(_, d)| *d).collect();
+    let mut shape: Vec<usize> =
+        a.shape.iter().enumerate().filter(|(k, _)| *k != axis).map(|(_, d)| *d).collect();
     shape.push(a.shape[axis]);
     a.take(&idx, shape)
 }

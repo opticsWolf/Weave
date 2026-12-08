@@ -210,7 +210,8 @@ mod tests {
         let a = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
         let b = ["a", "B", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
         // python: "\n".join(difflib.unified_diff(a, b, "before", "after", lineterm=""))
-        let want = "--- before\n+++ after\n@@ -1,5 +1,5 @@\n a\n-b\n+B\n c\n d\n e\n@@ -8,3 +8,4 @@\n h\n i\n j\n+k";
+        let want =
+            "--- before\n+++ after\n@@ -1,5 +1,5 @@\n a\n-b\n+B\n c\n d\n e\n@@ -8,3 +8,4 @@\n h\n i\n j\n+k";
         assert_eq!(unified_diff(&a, &b, "before", "after", 3).join("\n"), want);
         assert!(unified_diff(&a, &a, "x", "y", 3).is_empty());
         assert_eq!(unified_diff(&[], &["x"], "x", "y", 3).join("\n"), "--- x\n+++ y\n@@ -0,0 +1 @@\n+x");

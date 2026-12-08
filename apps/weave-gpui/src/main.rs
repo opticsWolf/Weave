@@ -30,13 +30,17 @@
 
 use std::time::Duration;
 
-use gpui_kit::{px, size, App, AppContext, Bounds, WindowBounds, WindowOptions};
+use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use serde_json::json;
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local};
 
 #[cfg(all(feature = "plugins", feature = "silk"))]
-fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path::PathBuf>, grant_new: bool) -> Box<dyn Client> {
+fn local_with_plugins(
+    roots: Vec<std::path::PathBuf>,
+    project: Option<std::path::PathBuf>,
+    grant_new: bool,
+) -> Box<dyn Client> {
     Box::new(weave_gpui::silk_client_with_plugins(roots, project, grant_new).unwrap_or_else(|e| {
         eprintln!("weave-gpui: plugins: {e}");
         std::process::exit(1)
@@ -44,7 +48,11 @@ fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path:
 }
 
 #[cfg(all(feature = "plugins", not(feature = "silk")))]
-fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path::PathBuf>, grant_new: bool) -> Box<dyn Client> {
+fn local_with_plugins(
+    roots: Vec<std::path::PathBuf>,
+    project: Option<std::path::PathBuf>,
+    grant_new: bool,
+) -> Box<dyn Client> {
     Box::new(Local::with_plugins(roots, project, grant_new).unwrap_or_else(|e| {
         eprintln!("weave-gpui: plugins: {e}");
         std::process::exit(1)
@@ -102,7 +110,9 @@ fn choose_python(explicit: Option<std::path::PathBuf>) -> String {
 
 #[cfg(not(feature = "plugins"))]
 fn local_with_plugins(_: Vec<std::path::PathBuf>, _: Option<std::path::PathBuf>, _: bool) -> Box<dyn Client> {
-    eprintln!("weave-gpui: --plugins needs a build with the plugins feature (cargo run -p weave-gpui --features plugins)");
+    eprintln!(
+        "weave-gpui: --plugins needs a build with the plugins feature (cargo run -p weave-gpui --features plugins)"
+    );
     std::process::exit(2)
 }
 
@@ -169,7 +179,9 @@ fn main() {
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]");
+                println!(
+                    "weave-gpui [--connect HOST:PORT] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]"
+                );
                 println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
@@ -220,8 +232,12 @@ fn main() {
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
     if let Some(t) = theme.as_deref().filter(|t| weave_gpui::theme::NodeTheme::by_name(t).is_none())
-        && !t.ends_with(".json") {
-        eprintln!("weave-gpui: no theme {t:?} (themes: {}; or a theme file)", weave_gpui::theme::theme_names().join(", "));
+        && !t.ends_with(".json")
+    {
+        eprintln!(
+            "weave-gpui: no theme {t:?} (themes: {}; or a theme file)",
+            weave_gpui::theme::theme_names().join(", ")
+        );
         std::process::exit(2);
     }
     let window = WeaveWindow::open(client)
@@ -245,7 +261,8 @@ fn main() {
     }
     // `--theme` first, then the settings' theme, then dark; `--theme
     // FILE.json` loads a theme file.
-    let theme = theme.or_else(|| window.saved_theme.clone()).unwrap_or_else(|| weave_gpui::DEFAULT_THEME.to_string());
+    let theme =
+        theme.or_else(|| window.saved_theme.clone()).unwrap_or_else(|| weave_gpui::DEFAULT_THEME.to_string());
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         weave_gpui::bind_keys(cx);

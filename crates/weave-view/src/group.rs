@@ -82,7 +82,8 @@ impl Split {
         if let Some(m) = v.get("member").and_then(J::as_str) {
             return Some(Split::Leaf(m.to_string()));
         }
-        let children: Vec<Split> = v.get("children")?.as_array()?.iter().map(Split::from_json).collect::<Option<_>>()?;
+        let children: Vec<Split> =
+            v.get("children")?.as_array()?.iter().map(Split::from_json).collect::<Option<_>>()?;
         if children.is_empty() {
             return None;
         }
@@ -465,7 +466,8 @@ impl GroupSpec {
     /// bare record), which the canvas draws as a frame round its members.
     pub fn parse(v: &J) -> Option<GroupSpec> {
         let pair = |k: &str| Some((v.get(k)?.get(0)?.as_f64()?, v.get(k)?.get(1)?.as_f64()?));
-        let members: Vec<String> = v.get("members")?.as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
+        let members: Vec<String> =
+            v.get("members")?.as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
         let layout = Split::from_json(v.get("layout")?)?;
         let offsets = v
             .get("offsets")
@@ -588,7 +590,8 @@ impl GroupSpec {
 
     /// The visible exposed ports of a side, in their order.
     pub fn side(&self, output: bool) -> Vec<&PortEntry> {
-        let mut out: Vec<&PortEntry> = self.ports.iter().filter(|e| e.is_output == output && e.visible).collect();
+        let mut out: Vec<&PortEntry> =
+            self.ports.iter().filter(|e| e.is_output == output && e.visible).collect();
         out.sort_by_key(|e| e.order);
         out
     }
@@ -811,13 +814,21 @@ pub fn place(
             let lens = share(length, &least, sizes);
             let mut at = if horizontal { rect.x } else { rect.y };
             for (i, (c, len)) in children.iter().zip(&lens).enumerate() {
-                let r = if horizontal { Rect::new(at, rect.y, *len, rect.h) } else { Rect::new(rect.x, at, rect.w, *len) };
+                let r = if horizontal {
+                    Rect::new(at, rect.y, *len, rect.h)
+                } else {
+                    Rect::new(rect.x, at, rect.w, *len)
+                };
                 path.push(i);
                 place(c, r, leaf, held, path, panes, gutters);
                 path.pop();
                 at += len;
                 if i + 1 < children.len() {
-                    let g = if horizontal { Rect::new(at, rect.y, GUTTER, rect.h) } else { Rect::new(rect.x, at, rect.w, GUTTER) };
+                    let g = if horizontal {
+                        Rect::new(at, rect.y, GUTTER, rect.h)
+                    } else {
+                        Rect::new(rect.x, at, rect.w, GUTTER)
+                    };
                     gutters.push(Gutter {
                         path: path.clone(),
                         index: i,
@@ -849,7 +860,15 @@ mod tests {
         let leaf = |m: &str| if m == "a" { (150.0, 40.0) } else { (50.0, 60.0) };
         assert_eq!(natural(&split, &leaf), (206.0, 60.0));
         let (mut panes, mut gutters) = (Vec::new(), Vec::new());
-        place(&split, Rect::new(0.0, 0.0, 406.0, 80.0), &leaf, &|_: &[usize]| false, &mut Vec::new(), &mut panes, &mut gutters);
+        place(
+            &split,
+            Rect::new(0.0, 0.0, 406.0, 80.0),
+            &leaf,
+            &|_: &[usize]| false,
+            &mut Vec::new(),
+            &mut panes,
+            &mut gutters,
+        );
         // 400 in 1:3 would give a 100, under its 150: it keeps 150.
         assert_eq!(panes[0], ("a".into(), Rect::new(0.0, 0.0, 150.0, 80.0)));
         assert_eq!(panes[1], ("b".into(), Rect::new(156.0, 0.0, 250.0, 80.0)));
@@ -870,7 +889,15 @@ mod tests {
         let leaf = |_: &str| (100.0, 50.0);
         let lay = |s: &Split, w, h| {
             let (mut panes, mut gutters) = (Vec::new(), Vec::new());
-            place(s, Rect::new(0.0, 0.0, w, h), &leaf, &|_: &[usize]| false, &mut Vec::new(), &mut panes, &mut gutters);
+            place(
+                s,
+                Rect::new(0.0, 0.0, w, h),
+                &leaf,
+                &|_: &[usize]| false,
+                &mut Vec::new(),
+                &mut panes,
+                &mut gutters,
+            );
             (panes, gutters)
         };
         // Side by side it needs 206 across; narrower, it can only stack.
@@ -897,7 +924,15 @@ mod tests {
         // Restacked, it turns back only with RESTACK_HYSTERESIS to spare.
         let held = |s: &Split, w, h| {
             let (mut panes, mut gutters) = (Vec::new(), Vec::new());
-            place(s, Rect::new(0.0, 0.0, w, h), &leaf, &|_: &[usize]| true, &mut Vec::new(), &mut panes, &mut gutters);
+            place(
+                s,
+                Rect::new(0.0, 0.0, w, h),
+                &leaf,
+                &|_: &[usize]| true,
+                &mut Vec::new(),
+                &mut panes,
+                &mut gutters,
+            );
             gutters[0].restacked
         };
         assert!(held(&side, 206.0 + RESTACK_HYSTERESIS - 1.0, 106.0), "just past the line: still stacked");

@@ -45,8 +45,12 @@ fn cores() -> usize {
 fn budget() -> &'static Budget {
     static B: OnceLock<Budget> = OnceLock::new();
     B.get_or_init(|| {
-        let total = std::env::var("WEAVE_THREADS").ok().and_then(|t| t.parse::<usize>().ok()).filter(|n| *n > 0);
-        Budget { state: Mutex::new(State { total: total.unwrap_or_else(cores), reserved: 0, holders: 0 }), freed: Condvar::new() }
+        let total =
+            std::env::var("WEAVE_THREADS").ok().and_then(|t| t.parse::<usize>().ok()).filter(|n| *n > 0);
+        Budget {
+            state: Mutex::new(State { total: total.unwrap_or_else(cores), reserved: 0, holders: 0 }),
+            freed: Condvar::new(),
+        }
     })
 }
 

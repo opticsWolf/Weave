@@ -44,28 +44,29 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use lyon::tessellation::{LineCap, LineJoin};
 
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, TextareaState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::{
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, ElementId, Entity, Focusable as _, FontWeight,
+    Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels,
+    ScrollDelta, ScrollWheelEvent, SharedString, StrokeOptions, Subscription, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::*, px, size,
+};
 use lace_widgets::controls::{
     CheckBox, CheckState, ComboBox, LineEdit, ProgressBar, PushButton, Separator, SpinBox, TextEdit,
     ToolButton,
 };
 use lace_widgets::views::{ItemModel, ItemView, Mode, ModelEvent, NodeId, Value as ItemValue, ViewEvent};
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::{
-    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, App, BoxShadow, ElementId,
-    Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions,
-    Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
-};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 pub use weave_gpui_ext;
 pub use weave_view;
 
@@ -75,26 +76,27 @@ pub mod file;
 pub mod group_dialog;
 pub mod icons;
 pub mod map;
-pub mod pulse;
 pub mod menu;
+pub mod pulse;
 pub mod theme;
-pub mod theme_file;
-pub mod title;
 #[doc(hidden)]
 pub mod theme_data;
+pub mod theme_file;
+pub mod title;
 use weave_view::{
-    actions,
+    Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect, actions,
     field_menu::{self, FieldCommand},
-    form::{list_items, plot_series, table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
+    form::{DisplayFormat, Field, TreeItem, Widget, list_items, plot_series, table_parts, tree_ticks},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
     permissions,
-    Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
 };
 
 pub use app_shell::{AppShellConfig, AppSurface, run_app};
 pub use menu::{CanvasMenu, MenuItem, MenuTarget};
-use theme::{blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha, NodeTheme, Rgba};
+use theme::{
+    NodeTheme, Rgba, blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha,
+};
 
 /// The toolbar's height, in pixels.
 pub const TOOLBAR: f32 = 36.0;
@@ -167,8 +169,11 @@ const SEL_GLOW_ALPHA: u8 = 118;
 const HOVER_GLOW_OFFSET: f64 = 3.0;
 const HOVER_GLOW_ALPHA: u8 = 82;
 /// Shown for a node's state on its header slider (`state_visuals`).
-const STATES: [(&str, Rgba); 3] =
-    [("NORMAL", [100, 220, 100, 255]), ("PASSTHROUGH", [255, 180, 50, 255]), ("DISABLED", [220, 60, 60, 255])];
+const STATES: [(&str, Rgba); 3] = [
+    ("NORMAL", [100, 220, 100, 255]),
+    ("PASSTHROUGH", [255, 180, 50, 255]),
+    ("DISABLED", [220, 60, 60, 255]),
+];
 
 /// The sizes a window lays nodes out with under *theme*: Qt's, their
 /// rows grown with the central *font_scale* so the text they hold fits.
@@ -334,7 +339,8 @@ pub(crate) fn lace_button(id: impl Into<SharedString>, label: &str) -> PushButto
 /// The glyph for a button labelled *label* (Qt's `SEMANTIC_MAP`), or for
 /// `icon:<stem>`, that widget icon itself.
 fn label_glyph(label: &str) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
-    let (stem, tint) = icons::button_icon(label).or_else(|| label.strip_prefix("icon:").map(|s| (s, None)))?;
+    let (stem, tint) =
+        icons::button_icon(label).or_else(|| label.strip_prefix("icon:").map(|s| (s, None)))?;
     let svg = icons::widget_icon(stem)?;
     Some(move |ink: Hsla| {
         let c: Hsla = tint.map_or(ink, |t| gpui_kit::rgb(t).into());
@@ -364,7 +370,10 @@ fn banner_button(
 /// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
 fn round_stroke(width: f32) -> PathBuilder {
     PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(
-        StrokeOptions::default().with_line_width(width).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round),
+        StrokeOptions::default()
+            .with_line_width(width)
+            .with_line_cap(LineCap::Round)
+            .with_line_join(LineJoin::Round),
     ))
 }
 
@@ -721,7 +730,9 @@ fn item_value(v: &J) -> ItemValue {
     match v {
         J::Null => ItemValue::Empty,
         J::Bool(b) => ItemValue::Bool(*b),
-        J::Number(n) => n.as_i64().map_or_else(|| ItemValue::Float(n.as_f64().unwrap_or(0.0)), ItemValue::Int),
+        J::Number(n) => {
+            n.as_i64().map_or_else(|| ItemValue::Float(n.as_f64().unwrap_or(0.0)), ItemValue::Int)
+        }
         J::String(s) => ItemValue::from(s.as_str()),
         other => ItemValue::from(weave_view::form::py_str(other)),
     }
@@ -784,7 +795,8 @@ impl Opened {
     }
 
     fn set(&mut self, path: &str, on: bool) {
-        let (add, drop) = if on { (&mut self.open, &mut self.closed) } else { (&mut self.closed, &mut self.open) };
+        let (add, drop) =
+            if on { (&mut self.open, &mut self.closed) } else { (&mut self.closed, &mut self.open) };
         add.insert(path.to_string());
         drop.remove(path);
     }
@@ -860,7 +872,8 @@ fn paint_permissions(
 /// The smallest and largest x and y over every finite point of *series*
 /// (none: nothing to draw).
 fn plot_extent(series: &[(Vec<f64>, Vec<f64>)]) -> Option<(f64, f64, f64, f64)> {
-    let mut points = series.iter().flat_map(|(xs, ys)| xs.iter().zip(ys)).filter(|(x, y)| x.is_finite() && y.is_finite());
+    let mut points =
+        series.iter().flat_map(|(xs, ys)| xs.iter().zip(ys)).filter(|(x, y)| x.is_finite() && y.is_finite());
     let (&x, &y) = points.next()?;
     Some(points.fold((x, x, y, y), |(a, b, c, d), (&x, &y)| (a.min(x), b.max(x), c.min(y), d.max(y))))
 }
@@ -874,7 +887,9 @@ fn short_num(v: f64) -> String {
 
 fn input_text(f: &Field) -> String {
     match (&f.widget, &f.value) {
-        (Widget::Float { decimals, .. }, v) => format!("{:.*}", *decimals as usize, v.as_f64().unwrap_or(0.0)),
+        (Widget::Float { decimals, .. }, v) => {
+            format!("{:.*}", *decimals as usize, v.as_f64().unwrap_or(0.0))
+        }
         (Widget::Int { .. }, v) => v.as_i64().unwrap_or(0).to_string(),
         (_, J::String(s)) => s.clone(),
         (_, other) => weave_view::form::py_str(other),
@@ -1078,10 +1093,14 @@ impl WeaveWindow {
         let file = self.file_themes.iter().find(|t| t.name == name).cloned();
         let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
         lace_gpui::skin::apply_spec(&theme.chrome, cx);
-        lace_widgets::install(lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)), cx);
+        lace_widgets::install(
+            lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)),
+            cx,
+        );
         if self.font.is_none() {
             let installed = cx.text_system().all_font_names();
-            self.font = NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
+            self.font =
+                NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
         }
         self.canvas.set_metrics(metrics_for(&theme, self.font_scale));
         self.theme = theme;
@@ -1104,7 +1123,11 @@ impl WeaveWindow {
 
     /// Load the theme file at *path* (see [`theme_file`]), draw in it and
     /// keep it for later sessions; its name, or why not.
-    pub fn load_theme_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) -> Result<String, String> {
+    pub fn load_theme_file(
+        &mut self,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
         let theme = theme_file::load(path)?;
         let name = theme.name.clone();
         self.file_themes.retain(|t| t.name != name);
@@ -1163,7 +1186,9 @@ impl WeaveWindow {
             style.font_weight = FontWeight::BOLD;
         }
         let run = style.to_run(text.len());
-        f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width)
+        f32::from(
+            window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width,
+        )
     }
 
     /// The width each side's port labels may take on a node *w* wide (Qt's
@@ -1176,7 +1201,9 @@ impl WeaveWindow {
         let widest = |ports: &[weave_view::graph::PortView]| {
             ports
                 .iter()
-                .map(|p| self.text_width(&port_label(&p.name, &p.datatype), size, p.connected, window) + inset)
+                .map(|p| {
+                    self.text_width(&port_label(&p.name, &p.datatype), size, p.connected, window) + inset
+                })
                 .fold(0.0f32, f32::max)
         };
         let (in_full, out_full) = (widest(&node.inputs), widest(&node.outputs));
@@ -1204,8 +1231,12 @@ impl WeaveWindow {
     pub fn toggle_minimized(&mut self, uid: &str, shift: bool, cx: &mut Context<Self>) {
         let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
         let (method, params) = match (node.minimized, node.ports_collapsed, shift) {
-            (true, _, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false})),
-            (true, _, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true, "minimized": false})),
+            (true, _, false) => {
+                ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false}))
+            }
+            (true, _, true) => {
+                ("node.collapse_ports", json!({"uid": uid, "collapsed": true, "minimized": false}))
+            }
             (false, collapsed, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": !collapsed})),
             (false, false, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true})),
             (false, true, false) => ("node.minimize", json!({"uid": uid, "minimized": true})),
@@ -1324,7 +1355,12 @@ impl WeaveWindow {
         })
     }
 
-    pub(crate) fn ext_panel_body(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn ext_panel_body(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut body = div()
             .size_full()
             .flex()
@@ -1334,7 +1370,11 @@ impl WeaveWindow {
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .debug_selector(sel(format!("ext-panel:{id}")));
-        match self.extensions.resolve_dock_or_fallback(id, cx.theme().muted_foreground, &format!("ext-panel:{id}")) {
+        match self.extensions.resolve_dock_or_fallback(
+            id,
+            cx.theme().muted_foreground,
+            &format!("ext-panel:{id}"),
+        ) {
             Ok(ext) => {
                 let ctx = weave_gpui_ext::DockCtx::new(id, self.extension_host(cx));
                 body = body.child(ext.build(&ctx, window, cx));
@@ -1344,7 +1384,14 @@ impl WeaveWindow {
         body.into_any_element()
     }
 
-    fn build_field_ctx(&self, uid: &str, f: &Field, place: &str, zoom: f32, cx: &Context<Self>) -> weave_gpui_ext::FieldCtx {
+    fn build_field_ctx(
+        &self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        zoom: f32,
+        cx: &Context<Self>,
+    ) -> weave_gpui_ext::FieldCtx {
         let (node_kind, displays) = self
             .canvas
             .graph
@@ -1437,7 +1484,9 @@ impl WeaveWindow {
         if phase > 0.001 || self.pulse == Waveform::Orbital {
             // Qt's eight stacked strokes add up to about twice their
             // tightest one's opacity at the edge.
-            let alpha = (2.0 * (pulse::OPACITY.0 as f64 + phase * (pulse::OPACITY.1 - pulse::OPACITY.0) as f64)).min(255.0) as u8;
+            let alpha = (2.0
+                * (pulse::OPACITY.0 as f64 + phase * (pulse::OPACITY.1 - pulse::OPACITY.0) as f64))
+                .min(255.0) as u8;
             out.push(
                 div()
                     .debug_selector(sel(format!("pulse:{uid}")))
@@ -1545,8 +1594,13 @@ impl WeaveWindow {
         let icon = (TITLE_PX * 1.3 * self.font_scale).round() * z;
         let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
         let text = self.text_width(&gb.title, px(TITLE_PX * z * self.font_scale), selected, window);
-        let controls = (HEADER_RIGHT_PADDING + 2.0 * MINIMIZE_SIZE + 3.0 * HEADER_ITEM_SPACING + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) * z;
-        let end = (head.x as f32 + 10.0 * z + icon + 6.0 * z + text).min(head.x as f32 + head.w as f32 - controls);
+        let controls = (HEADER_RIGHT_PADDING
+            + 2.0 * MINIMIZE_SIZE
+            + 3.0 * HEADER_ITEM_SPACING
+            + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO)
+            * z;
+        let end =
+            (head.x as f32 + 10.0 * z + icon + 6.0 * z + text).min(head.x as f32 + head.w as f32 - controls);
         head.contains(p) && (p.x as f32) < end
     }
 
@@ -1605,7 +1659,9 @@ impl WeaveWindow {
             match self.canvas.layout.node(uid).map(|b| b.rect) {
                 // Centre it, keeping the zoom a person chose: an agent pointing
                 // at a node must not undo their view.
-                Some(rect) => self.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen),
+                Some(rect) => {
+                    self.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen)
+                }
                 None => self.canvas.focus_selection(screen),
             }
             changed = true;
@@ -1669,10 +1725,12 @@ impl WeaveWindow {
 
     /// Poll the server every *interval* (a live window).
     pub fn start_polling(&self, interval: Duration, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(interval).await;
-            if this.update(cx, |w, cx| w.poll(cx)).is_err() {
-                break;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(interval).await;
+                if this.update(cx, |w, cx| w.poll(cx)).is_err() {
+                    break;
+                }
             }
         })
         .detach();
@@ -1810,7 +1868,8 @@ impl WeaveWindow {
         let at = self.canvas.viewport.to_world(p);
         // Pressed on a form row: that field's own menu.
         if let Some((node, field)) = self.right_field.take()
-            && self.menu_field(&node, &field).is_some() {
+            && self.menu_field(&node, &field).is_some()
+        {
             let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
             let text = self.inputs.get(&(node.clone(), field.clone(), "node".to_string())).map(|state| {
                 let s = state.read(cx);
@@ -1897,7 +1956,8 @@ impl WeaveWindow {
             .kinds
             .get(&node.kind)
             .and_then(|decl| Form::from_declaration(decl).get(name).cloned());
-        if matches!(field.widget, Widget::Opaque { .. }) && !self.extensions.has_control_renderer(&field.kind) {
+        if matches!(field.widget, Widget::Opaque { .. }) && !self.extensions.has_control_renderer(&field.kind)
+        {
             field.enabled = false;
         }
         Some((field, default))
@@ -1963,9 +2023,19 @@ impl WeaveWindow {
     /// Cut, Copy, Paste or Select All in the text box of (*uid*, *name*):
     /// it takes the keyboard back and runs the kit's own action, so the
     /// edit is the text box's (committed on Enter or on leaving it).
-    pub fn text_edit(&mut self, uid: &str, name: &str, edit: menu::TextEdit, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn text_edit(
+        &mut self,
+        uid: &str,
+        name: &str,
+        edit: menu::TextEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
-        let Some(state) = self.inputs.get(&(uid.to_string(), name.to_string(), "node".to_string())).cloned() else { return };
+        let Some(state) = self.inputs.get(&(uid.to_string(), name.to_string(), "node".to_string())).cloned()
+        else {
+            return;
+        };
         let focus = state.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         let action: Box<dyn gpui_kit::Action> = match edit {
@@ -2010,7 +2080,8 @@ impl WeaveWindow {
     /// [`commit_input`](Self::commit_input), or (not *finished*) a live
     /// edit, which a path's history does not remember yet.
     fn send_input(&mut self, uid: &str, key: &str, text: &str, finished: bool, cx: &mut Context<Self>) {
-        let Some(f)= self.canvas.form(uid).and_then(|f| f.fields.into_iter().find(|f| f.name.as_deref() == Some(key)))
+        let Some(f) =
+            self.canvas.form(uid).and_then(|f| f.fields.into_iter().find(|f| f.name.as_deref() == Some(key)))
         else {
             return;
         };
@@ -2059,14 +2130,22 @@ impl WeaveWindow {
     pub fn choose_path(&mut self, uid: &str, f: &Field, path: &str, cx: &mut Context<Self>) {
         self.edit_field(uid, f, json!(path), cx);
         if let (Widget::Path { history, .. }, Some(name)) = (&f.widget, &f.name)
-            && *history > 0 {
+            && *history > 0
+        {
             self.remember_path(uid, name, path, cx);
         }
     }
 
     /// The text input of (*uid*, *field*), made the first time it is shown
     /// and kept in step with the server while it is not being typed in.
-    fn input_for(&mut self, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input_for(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
         let key = f.name.clone().unwrap_or_default();
         let text = input_text(f);
         if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone(), place.to_string())).cloned() {
@@ -2083,7 +2162,10 @@ impl WeaveWindow {
             _ => String::new(),
         };
         let state = cx.new(|cx| {
-            InputState::new(window, cx).default_value(text).placeholder(placeholder).context_menu(place != "node")
+            InputState::new(window, cx)
+                .default_value(text)
+                .placeholder(placeholder)
+                .context_menu(place != "node")
         });
         // A number's text is committed by its spin box (`spin_box`), which
         // also steps it; every other text box commits here.
@@ -2149,7 +2231,15 @@ impl WeaveWindow {
     /// first; picking one sets it), then an icon-only
     /// browse button that opens [`Self::browse_path`]. *id* prefixes the
     /// `:input`, `:recent` and `:browse` selectors.
-    fn path_field(&mut self, id: &str, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn path_field(
+        &mut self,
+        id: &str,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let state = self.input_for(uid, f, place, window, cx);
         self.ensure_lace(cx);
         let (mode, history, recent) = match &f.widget {
@@ -2160,30 +2250,42 @@ impl WeaveWindow {
             let current = input_text(f);
             let selected = recent.iter().position(|p| *p == current);
             let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
-            let combo = ComboBox::new(SharedString::from(format!("{id}:recent")), recent.iter().map(|p| SharedString::from(p.clone())))
-                .editable(&state)
-                .selected(selected)
-                .on_select(move |i, _, cx| {
-                    if let Some(p) = recent.get(i) {
-                        let _ = handle.update(cx, |w, cx| w.choose_path(&u, &fc, p, cx));
-                    }
-                })
-                .fill();
+            let combo = ComboBox::new(
+                SharedString::from(format!("{id}:recent")),
+                recent.iter().map(|p| SharedString::from(p.clone())),
+            )
+            .editable(&state)
+            .selected(selected)
+            .on_select(move |i, _, cx| {
+                if let Some(p) = recent.get(i) {
+                    let _ = handle.update(cx, |w, cx| w.choose_path(&u, &fc, p, cx));
+                }
+            })
+            .fill();
             div().size_full().debug_selector(sel(format!("{id}:recent"))).child(combo).into_any_element()
         } else {
             self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill().into_any_element()
         };
         let (action, tip) = icons::browse_action(mode);
         let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
-        let browse = self.icon_button(format!("{id}:browse"), action, tip, f.enabled, move |window, cx| {
-            let _ = handle.update(cx, |w, cx| w.browse_path(&u, &fc, window, cx));
-        }, cx);
+        let browse = self.icon_button(
+            format!("{id}:browse"),
+            action,
+            tip,
+            f.enabled,
+            move |window, cx| {
+                let _ = handle.update(cx, |w, cx| w.browse_path(&u, &fc, window, cx));
+            },
+            cx,
+        );
         div()
             .flex_1()
             .flex()
             .items_center()
             .gap_1()
-            .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(field))
+            .child(
+                div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(field),
+            )
             .child(div().h(gpui_kit::rems(1.5)).flex().child(browse))
             .into_any_element()
     }
@@ -2212,7 +2314,9 @@ impl WeaveWindow {
         self.ensure_lace(cx);
         if let Some(state) = self.markdown_edits.get(&slot).filter(|_| editable) {
             let area = TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:source:edit"))), state);
-            return frame.child(div().size_full().debug_selector(sel(format!("{id}:source"))).child(area)).into_any_element();
+            return frame
+                .child(div().size_full().debug_selector(sel(format!("{id}:source"))).child(area))
+                .into_any_element();
         }
         let text = input_text(f);
         let shown = if text.trim().is_empty() && editable {
@@ -2226,7 +2330,9 @@ impl WeaveWindow {
                 .child(SharedString::from(markdown_placeholder(f)))
                 .into_any_element()
         } else {
-            TextView::markdown(SharedString::from(format!("{id}:text")), text).selectable(!editable).into_any_element()
+            TextView::markdown(SharedString::from(format!("{id}:text")), text)
+                .selectable(!editable)
+                .into_any_element()
         };
         let view = div()
             .id(SharedString::from(format!("{id}:view")))
@@ -2248,7 +2354,9 @@ impl WeaveWindow {
                 .cursor_text()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| this.edit_markdown(&u, &fc, &p, window, cx)),
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        this.edit_markdown(&u, &fc, &p, window, cx)
+                    }),
                 )
         } else {
             view
@@ -2258,7 +2366,14 @@ impl WeaveWindow {
 
     /// Start editing Markdown field (*uid*, *f*) at *place*: its source in a
     /// text area with the keyboard; leaving the area commits it.
-    pub fn edit_markdown(&mut self, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn edit_markdown(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(name) = f.name.clone() else { return };
         let slot = (uid.to_string(), name.clone(), place.to_string());
         let text = input_text(f);
@@ -2313,8 +2428,16 @@ impl WeaveWindow {
 
     /// The source of Markdown field (*uid*, *name*) at *place* while it is
     /// being edited, and whether its text area has the keyboard.
-    pub fn markdown_source(&self, uid: &str, name: &str, place: &str, window: &Window, cx: &gpui_kit::App) -> Option<(String, bool)> {
-        let state = self.markdown_edits.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
+    pub fn markdown_source(
+        &self,
+        uid: &str,
+        name: &str,
+        place: &str,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, bool)> {
+        let state =
+            self.markdown_edits.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
         Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
 
@@ -2357,12 +2480,15 @@ impl WeaveWindow {
         let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
         let text = input_text(f);
         let language = match &f.widget {
-            Widget::Code { language } | Widget::Display { format: DisplayFormat::Code { language }, .. } => language.as_str(),
+            Widget::Code { language } | Widget::Display { format: DisplayFormat::Code { language }, .. } => {
+                language.as_str()
+            }
             Widget::Display { format: DisplayFormat::Diff, .. } => "diff",
             _ => "",
         };
         if let Some(state) = self.code_editors.get(&slot).cloned() {
-            let held = editable && (self.code_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window));
+            let held = editable
+                && (self.code_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window));
             if !held && state.read(cx).value().as_ref() != text {
                 state.update(cx, |s, cx| s.set_value(text, window, cx));
             }
@@ -2373,22 +2499,26 @@ impl WeaveWindow {
         }
         // No kit menu on a node: the field's menu is the one there.
         let state = cx.new(|cx| {
-            EditorState::new(window, cx).language(language.to_string()).default_value(text).context_menu(place != "node")
+            EditorState::new(window, cx)
+                .language(language.to_string())
+                .default_value(text)
+                .context_menu(place != "node")
         });
         if editable {
             let s = slot.clone();
-            let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| match ev {
-                InputEvent::Change => {
-                    this.code_dirty.insert(s.clone());
-                    // Live while typed in, as a text box.
-                    if state.read(cx).focus_handle(cx).is_focused(window) {
-                        let text = state.read(cx).value().to_string();
-                        this.live_input(&s.0, &s.1, &text, cx);
+            let sub =
+                cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::Change => {
+                        this.code_dirty.insert(s.clone());
+                        // Live while typed in, as a text box.
+                        if state.read(cx).focus_handle(cx).is_focused(window) {
+                            let text = state.read(cx).value().to_string();
+                            this.live_input(&s.0, &s.1, &text, cx);
+                        }
                     }
-                }
-                InputEvent::Blur => this.commit_code(&s, cx),
-                _ => {}
-            });
+                    InputEvent::Blur => this.commit_code(&s, cx),
+                    _ => {}
+                });
             self.subscriptions.push(sub);
         }
         self.code_editors.insert(slot, state.clone());
@@ -2413,7 +2543,8 @@ impl WeaveWindow {
         let text = input_text(f);
         let state = match self.text_areas.get(&slot).cloned() {
             Some(state) => {
-                let held = self.text_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window);
+                let held =
+                    self.text_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window);
                 if !held && state.read(cx).value().as_ref() != text {
                     state.update(cx, |s, cx| s.set_value(text, window, cx));
                 }
@@ -2457,7 +2588,8 @@ impl WeaveWindow {
             .debug_selector(sel(id.clone()))
             .child({
                 self.ensure_lace(cx);
-                TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:edit"))), &state).disabled(!f.enabled)
+                TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:edit"))), &state)
+                    .disabled(!f.enabled)
             })
             .into_any_element()
     }
@@ -2478,7 +2610,9 @@ impl WeaveWindow {
         let left: Vec<_> = self
             .text_dirty
             .iter()
-            .filter(|slot| self.text_areas.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window)))
+            .filter(|slot| {
+                self.text_areas.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window))
+            })
             .cloned()
             .collect();
         for slot in left {
@@ -2488,7 +2622,14 @@ impl WeaveWindow {
 
     /// The text of multi-line field (*uid*, *name*)'s box at *place*, and
     /// whether the box has the keyboard.
-    pub fn text_area_text(&self, uid: &str, name: &str, place: &str, window: &Window, cx: &gpui_kit::App) -> Option<(String, bool)> {
+    pub fn text_area_text(
+        &self,
+        uid: &str,
+        name: &str,
+        place: &str,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, bool)> {
         let state = self.text_areas.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
         Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
@@ -2510,7 +2651,9 @@ impl WeaveWindow {
         let left: Vec<_> = self
             .code_dirty
             .iter()
-            .filter(|slot| self.code_editors.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window)))
+            .filter(|slot| {
+                self.code_editors.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window))
+            })
             .cloned()
             .collect();
         for slot in left {
@@ -2520,7 +2663,14 @@ impl WeaveWindow {
 
     /// The text of code field (*uid*, *name*)'s editor at *place*, and
     /// whether the editor has the keyboard.
-    pub fn code_text(&self, uid: &str, name: &str, place: &str, window: &Window, cx: &gpui_kit::App) -> Option<(String, bool)> {
+    pub fn code_text(
+        &self,
+        uid: &str,
+        name: &str,
+        place: &str,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, bool)> {
         let state = self.code_editors.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
         Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
@@ -2540,7 +2690,8 @@ impl WeaveWindow {
             move |bounds, _, window, _| {
                 let Some((x0, x1, y0, y1)) = ext else { return };
                 let pad = 6.0_f32;
-                let (w, h) = (f32::from(bounds.size.width) - 2.0 * pad, f32::from(bounds.size.height) - 2.0 * pad);
+                let (w, h) =
+                    (f32::from(bounds.size.width) - 2.0 * pad, f32::from(bounds.size.height) - 2.0 * pad);
                 let at = |x: f64, y: f64| {
                     let fx = if x1 > x0 { ((x - x0) / (x1 - x0)) as f32 } else { 0.5 };
                     let fy = if y1 > y0 { ((y - y0) / (y1 - y0)) as f32 } else { 0.5 };
@@ -2562,8 +2713,7 @@ impl WeaveWindow {
                             started = true;
                         }
                     }
-                    if drawn
-                        && let Ok(path) = b.build() {
+                    if drawn && let Ok(path) = b.build() {
                         window.paint_path(path, colors[i % colors.len()]);
                     }
                 }
@@ -2585,7 +2735,9 @@ impl WeaveWindow {
                 plot = plot
                     .child(label(short_num(y1)).top_0().left_1())
                     .child(label(short_num(y0)).bottom_0().left_1())
-                    .child(label(format!("{} \u{2026} {}", short_num(x0), short_num(x1))).bottom_0().right_1());
+                    .child(
+                        label(format!("{} \u{2026} {}", short_num(x0), short_num(x1))).bottom_0().right_1(),
+                    );
             }
             None => plot = plot.child(label("(no data)".into()).top_0().left_1()),
         }
@@ -2607,7 +2759,14 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = self.item_view_for(uid, f, place, window, cx);
-        div().w_full().min_w_0().h(height).overflow_hidden().debug_selector(sel(id)).child(view).into_any_element()
+        div()
+            .w_full()
+            .min_w_0()
+            .h(height)
+            .overflow_hidden()
+            .debug_selector(sel(id))
+            .child(view)
+            .into_any_element()
     }
 
     /// A table display's headers and row count, from `node.table` (no
@@ -2661,7 +2820,10 @@ impl WeaveWindow {
         }
         if !cx.has_global::<lace_widgets::LaceStyle>() {
             let chrome = &self.theme.chrome;
-            lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
+            lace_widgets::install(
+                lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)),
+                cx,
+            );
         }
         let live = f.name.is_some() && f.enabled;
         let mut values = Vec::new();
@@ -2690,7 +2852,10 @@ impl WeaveWindow {
                 if *checkable {
                     let ticked = f.value.as_array().cloned().unwrap_or_default();
                     for (id, on) in tree_ticks(items, &ticked).into_iter().enumerate() {
-                        m.set_checkable(id, Some(if on { CheckState::Checked } else { CheckState::Unchecked }));
+                        m.set_checkable(
+                            id,
+                            Some(if on { CheckState::Checked } else { CheckState::Unchecked }),
+                        );
                     }
                     m.sync_tristate();
                 } else {
@@ -2701,7 +2866,8 @@ impl WeaveWindow {
             }
             Widget::Table { columns, editable } => {
                 let (columns, rows) = table_parts(&f.value, columns);
-                let mut m = ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
+                let mut m =
+                    ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
                 for id in 0..rows.len() {
                     m.set_editable(id, *editable && live);
                 }
@@ -2709,13 +2875,16 @@ impl WeaveWindow {
             }
             // An array, described by its size: a lazy table, its rows read
             // with `node.table` as the view draws them.
-            Widget::Display { format: DisplayFormat::Table { .. }, .. } if f.value.get("$table").is_some() => {
+            Widget::Display { format: DisplayFormat::Table { .. }, .. }
+                if f.value.get("$table").is_some() =>
+            {
                 let (headers, rows) = self.table_head(uid, f);
                 (ItemModel::lazy_table(headers, rows), Mode::Table, None)
             }
             Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
                 let (columns, rows) = table_parts(&f.value, columns);
-                let mut m = ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
+                let mut m =
+                    ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
                 for id in 0..rows.len() {
                     m.set_editable(id, false);
                 }
@@ -2740,7 +2909,12 @@ impl WeaveWindow {
                 // Open as another place shows it; at first, its roots.
                 let open = self.tree_open.get(&(uid.to_string(), field.clone())).cloned().unwrap_or_default();
                 for root in &scope.roots {
-                    let label = root.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(root);
+                    let label = root
+                        .trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(root);
                     let id = m.add_row(None, vec![ItemValue::from(label)]);
                     m.set_editable(id, false);
                     put_value(&mut values, id, J::String(root.clone()));
@@ -2782,11 +2956,21 @@ impl WeaveWindow {
             let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
                 let value = match ev {
                     ModelEvent::Edited { .. } if is_list => J::Array(
-                        model.read(cx).rows().iter().map(|r| r.first().map(item_json).unwrap_or(J::Null)).collect(),
+                        model
+                            .read(cx)
+                            .rows()
+                            .iter()
+                            .map(|r| r.first().map(item_json).unwrap_or(J::Null))
+                            .collect(),
                     ),
-                    ModelEvent::Edited { .. } => {
-                        J::Array(model.read(cx).rows().iter().map(|r| J::Array(r.iter().map(item_json).collect())).collect())
-                    }
+                    ModelEvent::Edited { .. } => J::Array(
+                        model
+                            .read(cx)
+                            .rows()
+                            .iter()
+                            .map(|r| J::Array(r.iter().map(item_json).collect()))
+                            .collect(),
+                    ),
                     ModelEvent::Checked { .. } => {
                         let Some(slot) = this.item_views.get(&s) else { return };
                         let m = model.read(cx);
@@ -2815,7 +2999,8 @@ impl WeaveWindow {
                 let s = slot.clone();
                 let sub = cx.subscribe_in(&view, window, move |this, _view, ev: &ViewEvent, _window, cx| {
                     let ViewEvent::CurrentChanged(Some(id)) = ev else { return };
-                    let Some(value) = this.item_views.get(&s).and_then(|slot| slot.values.get(*id).cloned()) else {
+                    let Some(value) = this.item_views.get(&s).and_then(|slot| slot.values.get(*id).cloned())
+                    else {
                         return;
                     };
                     this.commit_item_value(&s, value, cx);
@@ -2832,7 +3017,13 @@ impl WeaveWindow {
                 let Ok(w) = this.canvas.table_window(&uid, &name, first, Some(count)) else { return };
                 let rows: Vec<Vec<ItemValue>> = w["cells"]
                     .as_array()
-                    .map(|r| r.iter().map(|r| r.as_array().map(|c| c.iter().map(item_value).collect()).unwrap_or_default()).collect())
+                    .map(|r| {
+                        r.iter()
+                            .map(|r| {
+                                r.as_array().map(|c| c.iter().map(item_value).collect()).unwrap_or_default()
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default();
                 model.update(cx, |m, cx| {
                     m.fill_rows(first, rows);
@@ -2896,7 +3087,9 @@ impl WeaveWindow {
             .child(button(self, "up", "\u{2191}", ListOp::Move(-1), cx))
             .child(button(self, "down", "\u{2193}", ListOp::Move(1), cx));
         let row = match &f.widget {
-            Widget::List { browse, .. } if !browse.is_empty() => row.child(button(self, "browse", "\u{2026}", ListOp::Browse, cx)),
+            Widget::List { browse, .. } if !browse.is_empty() => {
+                row.child(button(self, "browse", "\u{2026}", ListOp::Browse, cx))
+            }
             _ => row,
         };
         col.child(row).into_any_element()
@@ -2941,8 +3134,10 @@ impl WeaveWindow {
             self.browse_list(slot, cx);
             return;
         }
-        let Some(f) =
-            self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
+        let Some(f) = self
+            .canvas
+            .form(&slot.0)
+            .and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
         else {
             return;
         };
@@ -2982,7 +3177,9 @@ impl WeaveWindow {
     /// A `list`'s browse button: the system's dialog for a file or a folder
     /// (the list's `browse`), then [`Self::list_add_path`] with the choice.
     fn browse_list(&mut self, slot: &(String, String, String), cx: &mut Context<Self>) {
-        let Some(Widget::List { browse, .. }) = self.item_views.get(slot).map(|s| s.widget.clone()) else { return };
+        let Some(Widget::List { browse, .. }) = self.item_views.get(slot).map(|s| s.widget.clone()) else {
+            return;
+        };
         let folder = browse == "folder";
         let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: !folder,
@@ -3003,8 +3200,10 @@ impl WeaveWindow {
     /// Add *path* as the last item of the `list` field of *slot*, unless it
     /// is there already (a browsed folder list keeps each folder once).
     pub fn list_add_path(&mut self, slot: &(String, String, String), path: &str, cx: &mut Context<Self>) {
-        let Some(f) =
-            self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
+        let Some(f) = self
+            .canvas
+            .form(&slot.0)
+            .and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
         else {
             return;
         };
@@ -3045,7 +3244,8 @@ impl WeaveWindow {
                     .filter_map(|(id, v)| {
                         let J::String(path) = v else { return None };
                         let n = m.node(id)?;
-                        let unlisted = n.children.first().is_some_and(|c| held.values.get(*c).is_none_or(J::is_null));
+                        let unlisted =
+                            n.children.first().is_some_and(|c| held.values.get(*c).is_none_or(J::is_null));
                         (n.expanded && unlisted).then(|| (id, path.clone()))
                     })
                     .collect()
@@ -3125,8 +3325,10 @@ impl WeaveWindow {
     }
 
     fn commit_item_value(&mut self, slot: &(String, String, String), value: J, cx: &mut Context<Self>) {
-        let Some(f) =
-            self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
+        let Some(f) = self
+            .canvas
+            .form(&slot.0)
+            .and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
         else {
             return;
         };
@@ -3161,7 +3363,15 @@ impl WeaveWindow {
     /// and stepped by its up/down buttons, the wheel and the arrow keys. It
     /// keeps the field's range, step, decimals and suffix; an Int has no
     /// decimals.
-    fn spin_box(&mut self, id: String, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn spin_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (min, max, step, decimals, suffix, is_int) = match &f.widget {
             Widget::Float { decimals, minimum, maximum, step, suffix } => {
                 (*minimum, *maximum, *step, *decimals as usize, suffix.clone(), false)
@@ -3178,8 +3388,7 @@ impl WeaveWindow {
         let spin = SpinBox::new(SharedString::from(id), f.value.as_f64().unwrap_or(0.0));
         // In a node it fills a row sized in rems, so it zooms with the node.
         let spin = if place == "node" { spin.fill() } else { spin };
-        spin
-            .input(&state)
+        spin.input(&state)
             .range(min, max)
             .step(step)
             .decimals(decimals)
@@ -3199,10 +3408,13 @@ impl WeaveWindow {
     fn ensure_lace(&self, cx: &mut Context<Self>) {
         if !cx.has_global::<lace_widgets::LaceStyle>() {
             let chrome = &self.theme.chrome;
-            lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
+            lace_widgets::install(
+                lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)),
+                cx,
+            );
         }
         if !cx.has_global::<lace_widgets::icons::Icons>() {
-            use lace_widgets::icons::{register, IconSet};
+            use lace_widgets::icons::{IconSet, register};
             register(IconSet::from_static("weave-menu", icons::MENU_ICONS), cx);
             register(IconSet::from_static("weave-widget", icons::WIDGET_ICONS), cx);
         }
@@ -3211,7 +3423,14 @@ impl WeaveWindow {
     /// A choice field (*uid*, *f*) as lace's `QComboBox`: a button face with
     /// a drop-down chevron. It holds no state of its own: each render shows
     /// the field's value, so a pick never goes stale.
-    fn combo_box(&self, id: String, uid: &str, f: &Field, items: &[(String, Option<J>)], cx: &mut Context<Self>) -> ComboBox {
+    fn combo_box(
+        &self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        items: &[(String, Option<J>)],
+        cx: &mut Context<Self>,
+    ) -> ComboBox {
         self.ensure_lace(cx);
         let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| i as usize);
         let handle = cx.entity().downgrade();
@@ -3228,7 +3447,13 @@ impl WeaveWindow {
 
     /// Lace's `QPushButton` labelled *label*, with the icon (and tint) Qt's
     /// `SyncButton` gives that label, if any.
-    fn push_button(&self, id: impl Into<SharedString>, label: &str, enabled: bool, cx: &mut Context<Self>) -> PushButton {
+    fn push_button(
+        &self,
+        id: impl Into<SharedString>,
+        label: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> PushButton {
         self.ensure_lace(cx);
         lace_button(id, label).disabled(!enabled)
     }
@@ -3264,7 +3489,13 @@ impl WeaveWindow {
     }
 
     /// Lace's `QLineEdit` over *state*.
-    fn line_edit(&self, id: String, state: &Entity<InputState>, enabled: bool, cx: &mut Context<Self>) -> LineEdit {
+    fn line_edit(
+        &self,
+        id: String,
+        state: &Entity<InputState>,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> LineEdit {
         self.ensure_lace(cx);
         LineEdit::new(ElementId::Name(SharedString::from(id)), state).disabled(!enabled)
     }
@@ -3276,16 +3507,19 @@ impl WeaveWindow {
         let (u, field) = (uid.to_string(), f.clone());
         let check = CheckBox::new(SharedString::from(id));
         let check = if text.is_empty() { check } else { check.label(text.to_string()) };
-        check
-            .checked(f.value.as_bool().unwrap_or(false))
-            .disabled(!f.enabled)
-            .on_change(move |v, _, cx| {
-                let on = v == CheckState::Checked;
-                let _ = handle.update(cx, |w, cx| w.edit_field(&u, &field, json!(on), cx));
-            })
+        check.checked(f.value.as_bool().unwrap_or(false)).disabled(!f.enabled).on_change(move |v, _, cx| {
+            let on = v == CheckState::Checked;
+            let _ = handle.update(cx, |w, cx| w.edit_field(&u, &field, json!(on), cx));
+        })
     }
 
-    fn tool(&self, id: &str, label: &str, on: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+    fn tool(
+        &self,
+        id: &str,
+        label: &str,
+        on: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let handle = cx.entity().downgrade();
         let button = self.push_button(format!("tool:{id}"), label, true, cx).on_click(move |window, cx| {
             let _ = handle.update(cx, |w, cx| {
@@ -3296,17 +3530,32 @@ impl WeaveWindow {
         div().debug_selector(sel(format!("tool:{id}"))).child(button).into_any_element()
     }
 
-    fn stepper(&self, id: String, label: &str, on: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+    fn stepper(
+        &self,
+        id: String,
+        label: &str,
+        on: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let handle = cx.entity().downgrade();
         // Qt's text `QToolButton`.
         self.ensure_lace(cx);
-        let button = ToolButton::new(ElementId::Name(SharedString::from(id.clone())), label.to_string()).on_click(move |_, cx| {
-            let _ = handle.update(cx, |w, cx| on(w, cx));
-        });
+        let button = ToolButton::new(ElementId::Name(SharedString::from(id.clone())), label.to_string())
+            .on_click(move |_, cx| {
+                let _ = handle.update(cx, |w, cx| on(w, cx));
+            });
         div().debug_selector(sel(id)).child(button).into_any_element()
     }
 
-    fn field_row(&mut self, uid: &str, f: &Field, prefix: &str, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn field_row(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        prefix: &str,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !f.visible {
             return None;
         }
@@ -3341,16 +3590,32 @@ impl WeaveWindow {
         row = match &f.widget {
             Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() => {
                 let spin = self.spin_box(format!("{prefix}field:{key}:spin"), uid, f, place, window, cx);
-                row.child(div().w(px(120.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(spin))
+                row.child(
+                    div().w(px(120.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(spin),
+                )
             }
             Widget::Text { multiline: true, .. } if f.name.is_some() => {
-                let area = self.text_area_box(format!("{prefix}field:{key}:input"), uid, f, place, px(110.0), window, cx);
+                let area = self.text_area_box(
+                    format!("{prefix}field:{key}:input"),
+                    uid,
+                    f,
+                    place,
+                    px(110.0),
+                    window,
+                    cx,
+                );
                 row.items_start().child(div().flex_1().min_w_0().child(area))
             }
             Widget::Text { .. } if f.name.is_some() => {
                 let state = self.input_for(uid, f, place, window, cx);
                 let edit = self.line_edit(format!("{prefix}field:{key}:edit"), &state, f.enabled, cx).fill();
-                row.child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(edit))
+                row.child(
+                    div()
+                        .flex_1()
+                        .h(gpui_kit::rems(1.5))
+                        .debug_selector(sel(format!("{prefix}field:{key}:input")))
+                        .child(edit),
+                )
             }
             Widget::Path { .. } if f.name.is_some() && f.enabled => {
                 row.child(self.path_field(&format!("{prefix}field:{key}"), uid, f, place, window, cx))
@@ -3359,8 +3624,10 @@ impl WeaveWindow {
                 let md = self.markdown_box(format!("{prefix}field:{key}:markdown"), uid, f, place, None, cx);
                 row.items_start().child(div().flex_1().min_w_0().child(md))
             }
-            Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
-                let code = self.code_box(format!("{prefix}field:{key}:code"), uid, f, place, px(150.0), window, cx);
+            Widget::Code { .. }
+            | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
+                let code =
+                    self.code_box(format!("{prefix}field:{key}:code"), uid, f, place, px(150.0), window, cx);
                 row.items_start().child(div().flex_1().min_w_0().child(code))
             }
             Widget::Display { format: DisplayFormat::Plot, .. } => {
@@ -3368,14 +3635,16 @@ impl WeaveWindow {
                 row.items_start().child(div().flex_1().min_w_0().child(plot))
             }
             Widget::List { .. } => {
-                let list = self.list_box(format!("{prefix}field:{key}:list"), uid, f, place, px(180.0), window, cx);
+                let list =
+                    self.list_box(format!("{prefix}field:{key}:list"), uid, f, place, px(180.0), window, cx);
                 row.items_start().child(div().flex_1().min_w_0().child(list))
             }
             Widget::Tree { .. }
             | Widget::Table { .. }
             | Widget::PermissionTree { .. }
             | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
-                let items = self.item_box(format!("{prefix}field:{key}:items"), uid, f, place, px(180.0), window, cx);
+                let items =
+                    self.item_box(format!("{prefix}field:{key}:items"), uid, f, place, px(180.0), window, cx);
                 row.items_start().child(div().flex_1().min_w_0().child(items))
             }
             Widget::Bool { text } => {
@@ -3387,28 +3656,43 @@ impl WeaveWindow {
             Widget::Choice { items } => {
                 let combo = self.combo_box(format!("{prefix}field:{key}:combo"), uid, f, items, cx).fill();
                 row.child(
-                    div().flex_1().min_w_0().h(control).debug_selector(sel(format!("{prefix}field:{key}:select"))).child(combo),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(control)
+                        .debug_selector(sel(format!("{prefix}field:{key}:select")))
+                        .child(combo),
                 )
             }
             Widget::Action { .. } => {
                 let label = f.caption_text();
                 let name = key.clone();
-                let button = self.push_button(format!("{prefix}field:{key}:press"), &label, f.enabled, cx).on_click(move |_, cx| {
-                    let (u, n) = (uid_s.clone(), name.clone());
-                    let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
-                });
+                let button = self
+                    .push_button(format!("{prefix}field:{key}:press"), &label, f.enabled, cx)
+                    .on_click(move |_, cx| {
+                        let (u, n) = (uid_s.clone(), name.clone());
+                        let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                    });
                 row.child(div().debug_selector(sel(format!("{prefix}field:{key}:press"))).child(button))
             }
             Widget::Progress => {
                 self.ensure_lace(cx);
                 let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
-                row.child(div().w(px(160.0)).debug_selector(sel(format!("{prefix}field:{key}:progress"))).child(ProgressBar::new(pct).disabled(!f.enabled)))
-                    .child(SharedString::from(format!("{pct:.0}%")))
+                row.child(
+                    div()
+                        .w(px(160.0))
+                        .debug_selector(sel(format!("{prefix}field:{key}:progress")))
+                        .child(ProgressBar::new(pct).disabled(!f.enabled)),
+                )
+                .child(SharedString::from(format!("{pct:.0}%")))
             }
-            Widget::Text { .. } | Widget::Path { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
-                row.child(SharedString::from(input_text(f)))
-            }
-            Widget::Heading { text } => row.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
+            Widget::Text { .. }
+            | Widget::Path { .. }
+            | Widget::Display { .. }
+            | Widget::Float { .. }
+            | Widget::Int { .. } => row.child(SharedString::from(input_text(f))),
+            Widget::Heading { text } => row
+                .child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
             Widget::Separator => {
                 self.ensure_lace(cx);
                 row.w_full().child(Separator::horizontal())
@@ -3421,7 +3705,11 @@ impl WeaveWindow {
                     class.as_str()
                 };
                 let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
-                row.child(div().flex_1().min_w_0().child(fb.build_element(cx.theme().muted_foreground, &format!("{prefix}field:{key}"))))
+                row.child(
+                    div().flex_1().min_w_0().child(
+                        fb.build_element(cx.theme().muted_foreground, &format!("{prefix}field:{key}")),
+                    ),
+                )
             }
         };
         Some(row.into_any_element())
@@ -3429,7 +3717,12 @@ impl WeaveWindow {
 
     /// Panel *key*'s body: the node it shows (the selected one, or the
     /// one it is pinned to or mirrors), its form as kit widgets.
-    pub(crate) fn panel_body(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn panel_body(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(panel) = self.panels.get(key).cloned() else { return div().into_any_element() };
         let first = key == dock::FIRST_INSPECTOR;
         let prefix = if first { String::new() } else { format!("{key}/") };
@@ -3514,7 +3807,8 @@ impl WeaveWindow {
         }
         if let Some(uid) = &shown {
             if let Some(node) = self.canvas.graph.nodes.get(uid)
-                && let Some(e) = &node.error {
+                && let Some(e) = &node.error
+            {
                 body = body.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
                 if node.waiting {
                     body = body.child(
@@ -3533,9 +3827,8 @@ impl WeaveWindow {
                 .nodes
                 .get(uid)
                 .and_then(|n| self.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
-            let full_body = body_ext
-                .as_ref()
-                .is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
+            let full_body =
+                body_ext.as_ref().is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
             if !full_body {
                 let form: Option<Form> = self.canvas.form(uid);
                 let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
@@ -3564,7 +3857,8 @@ impl WeaveWindow {
             }
         }
         // Inputs of nodes no longer shown here are dropped.
-        let kept: Vec<String> = group.as_ref().map_or_else(|| shown.iter().cloned().collect(), |g| g.members.clone());
+        let kept: Vec<String> =
+            group.as_ref().map_or_else(|| shown.iter().cloned().collect(), |g| g.members.clone());
         self.inputs.retain(|(u, _, place), _| place != key || kept.contains(u));
         self.markdown_edits.retain(|(u, _, place), _| place != key || kept.contains(u));
         self.code_editors.retain(|(u, _, place), _| place != key || kept.contains(u));
@@ -3577,8 +3871,7 @@ impl WeaveWindow {
     /// [`panel_accent`](Self::panel_accent) is on.
     fn panel_accented(&self, uid: &str, rows: gpui_kit::Div) -> AnyElement {
         match self.canvas.graph.nodes.get(uid).filter(|_| self.panel_accent) {
-            Some(n) => lace_widgets::with_accent(self.theme.header(n.color), rows)
-                .into_any_element(),
+            Some(n) => lace_widgets::with_accent(self.theme.header(n.color), rows).into_any_element(),
             None => rows.into_any_element(),
         }
     }
@@ -3614,17 +3907,24 @@ impl WeaveWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use weave_view::group::{natural, Split, GUTTER};
+        use weave_view::group::{GUTTER, Split, natural};
         // A pane's least size: its form, under a caption row.
         let least: HashMap<String, (f64, f64)> = g
             .members
             .iter()
-            .filter_map(|u| self.canvas.graph.nodes.get(u).map(|n| (u.clone(), (n.form_width.max(120.0), 24.0 + n.form_height))))
+            .filter_map(|u| {
+                self.canvas
+                    .graph
+                    .nodes
+                    .get(u)
+                    .map(|n| (u.clone(), (n.form_width.max(120.0), 24.0 + n.form_height)))
+            })
             .collect();
         let leaf = |u: &str| least.get(u).copied().unwrap_or((0.0, 0.0));
         match split {
             Split::Leaf(member) => {
-                let title = self.canvas.graph.nodes.get(member).map_or_else(|| member.clone(), |n| n.title.clone());
+                let title =
+                    self.canvas.graph.nodes.get(member).map_or_else(|| member.clone(), |n| n.title.clone());
                 let member_prefix = format!("{prefix}{member}/");
                 let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
                 for mut f in self.canvas.form(member).map(|f| f.fields).unwrap_or_default() {
@@ -3660,7 +3960,8 @@ impl WeaveWindow {
                 let gutters = GUTTER * children.len().saturating_sub(1) as f64;
                 let across: f64 = sizes_of.iter().map(|s| s.0).sum::<f64>() + gutters;
                 let down: f64 = sizes_of.iter().map(|s| s.1).sum::<f64>() + gutters;
-                let sid = format!("{id}/{}", path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("."));
+                let sid =
+                    format!("{id}/{}", path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("."));
                 // Lace's default hysteresis is Weave's 30 px.
                 let mut s = lace_widgets::controls::Splitter::new(ElementId::Name(SharedString::from(sid)));
                 s = if *horizontal {
@@ -3735,7 +4036,9 @@ impl WeaveWindow {
             Some(c) if f.in_caption_column() => row.child(
                 div().flex_none().w(column).whitespace_nowrap().child(SharedString::from(caption_text(c))),
             ),
-            Some(c) if !c.is_empty() => row.child(div().flex_none().child(SharedString::from(caption_text(c)))),
+            Some(c) if !c.is_empty() => {
+                row.child(div().flex_none().child(SharedString::from(caption_text(c))))
+            }
             _ => row,
         };
         let uid_s = uid.to_string();
@@ -3750,120 +4053,175 @@ impl WeaveWindow {
                 .into_any_element()
         } else {
             match &f.widget {
-            Widget::Separator => div()
-                .h(px((SEPARATOR_ROW as f32) * fs * z))
-                .w_full()
-                .flex()
-                .items_center()
-                .child({
+                Widget::Separator => div()
+                    .h(px((SEPARATOR_ROW as f32) * fs * z))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .child({
+                        self.ensure_lace(cx);
+                        Separator::horizontal()
+                    })
+                    .into_any_element(),
+                Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
+                    let spin = self.spin_box(format!("{id}:spin"), uid, f, "node", window, cx);
+                    caption(row, f)
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(gpui_kit::rems(1.5))
+                                .debug_selector(sel(format!("{id}:input")))
+                                .child(spin),
+                        )
+                        .into_any_element()
+                }
+                Widget::Text { multiline: true, .. } if f.name.is_some() && f.enabled => {
+                    let h = px(tall_h - 6.0 * fs * z);
+                    let area = self.text_area_box(format!("{id}:input"), uid, f, "node", h, window, cx);
+                    caption(row.items_start(), f)
+                        .child(div().flex_1().min_w_0().child(area))
+                        .into_any_element()
+                }
+                Widget::Text { .. } if f.name.is_some() && f.enabled => {
+                    let state = self.input_for(uid, f, "node", window, cx);
+                    let edit = self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill();
+                    caption(row, f)
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(gpui_kit::rems(1.5))
+                                .debug_selector(sel(format!("{id}:input")))
+                                .child(edit),
+                        )
+                        .into_any_element()
+                }
+                Widget::Path { .. } if f.name.is_some() && f.enabled => {
+                    let path = self.path_field(&id, uid, f, "node", window, cx);
+                    caption(row, f).child(path).into_any_element()
+                }
+                Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
+                    let h = px(tall_h - 6.0 * fs * z);
+                    let md = self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx);
+                    caption(row.items_start(), f).child(div().flex_1().min_w_0().child(md)).into_any_element()
+                }
+                Widget::Code { .. }
+                | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
+                    let h = px(tall_h - 6.0 * fs * z);
+                    let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
+                    caption(row.items_start(), f)
+                        .child(div().flex_1().min_w_0().child(code))
+                        .into_any_element()
+                }
+                Widget::Display { format: DisplayFormat::Plot, .. } => {
+                    let h = px(tall_h - 6.0 * fs * z);
+                    let plot = self.plot_box(format!("{id}:plot"), f, h, cx);
+                    caption(row.items_start(), f)
+                        .child(div().flex_1().min_w_0().child(plot))
+                        .into_any_element()
+                }
+                Widget::List { .. } => {
+                    let h = px(tall_h - 6.0 * fs * z);
+                    let list = self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx);
+                    caption(row.items_start(), f)
+                        .child(div().flex_1().min_w_0().child(list))
+                        .into_any_element()
+                }
+                Widget::Tree { .. }
+                | Widget::Table { .. }
+                | Widget::PermissionTree { .. }
+                | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
+                    let h = px(tall_h - 6.0 * fs * z);
+                    let items = self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx);
+                    caption(row.items_start(), f)
+                        .child(div().flex_1().min_w_0().child(items))
+                        .into_any_element()
+                }
+                Widget::Choice { items } => {
+                    // It fills a row sized in rems, so it zooms with the node,
+                    // as the spin box does.
+                    let combo = self.combo_box(format!("{id}:combo"), uid, f, items, cx).fill();
+                    caption(row, f)
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(gpui_kit::rems(1.5))
+                                .debug_selector(sel(format!("{id}:select")))
+                                .child(combo),
+                        )
+                        .into_any_element()
+                }
+                Widget::Bool { text } => {
+                    let check = self.check_box(format!("{id}:toggle"), uid, f, text, cx);
+                    caption(row, f)
+                        .child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
+                        .into_any_element()
+                }
+                Widget::Action { .. } => {
+                    let name = key.clone();
+                    row.child(
+                        div()
+                            .flex_1()
+                            .h(gpui_kit::rems(1.5))
+                            .debug_selector(sel(format!("{id}:press")))
+                            .child(
+                                self.push_button(format!("{id}:press"), &f.caption_text(), f.enabled, cx)
+                                    .fill()
+                                    .on_click(move |_, cx| {
+                                        let (u, n) = (uid_s.clone(), name.clone());
+                                        let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
+                }
+                Widget::Progress => {
                     self.ensure_lace(cx);
-                    Separator::horizontal()
-                })
-                .into_any_element(),
-            Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
-                let spin = self.spin_box(format!("{id}:spin"), uid, f, "node", window, cx);
-                caption(row, f)
-                    .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(spin))
+                    let pct =
+                        f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
+                    row.child(
+                        div()
+                            .flex_1()
+                            .debug_selector(sel(format!("{id}:progress")))
+                            .child(ProgressBar::new(pct).disabled(!f.enabled)),
+                    )
                     .into_any_element()
-            }
-            Widget::Text { multiline: true, .. } if f.name.is_some() && f.enabled => {
-                let h = px(tall_h - 6.0 * fs * z);
-                let area = self.text_area_box(format!("{id}:input"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(area)).into_any_element()
-            }
-            Widget::Text { .. } if f.name.is_some() && f.enabled => {
-                let state = self.input_for(uid, f, "node", window, cx);
-                let edit = self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill();
-                caption(row, f)
-                    .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(edit))
-                    .into_any_element()
-            }
-            Widget::Path { .. } if f.name.is_some() && f.enabled => {
-                let path = self.path_field(&id, uid, f, "node", window, cx);
-                caption(row, f).child(path).into_any_element()
-            }
-            Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
-                let h = px(tall_h - 6.0 * fs * z);
-                let md = self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx);
-                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(md)).into_any_element()
-            }
-            Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
-                let h = px(tall_h - 6.0 * fs * z);
-                let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(code)).into_any_element()
-            }
-            Widget::Display { format: DisplayFormat::Plot, .. } => {
-                let h = px(tall_h - 6.0 * fs * z);
-                let plot = self.plot_box(format!("{id}:plot"), f, h, cx);
-                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(plot)).into_any_element()
-            }
-            Widget::List { .. } => {
-                let h = px(tall_h - 6.0 * fs * z);
-                let list = self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(list)).into_any_element()
-            }
-            Widget::Tree { .. }
-            | Widget::Table { .. }
-            | Widget::PermissionTree { .. }
-            | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
-                let h = px(tall_h - 6.0 * fs * z);
-                let items = self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(items)).into_any_element()
-            }
-            Widget::Choice { items } => {
-                // It fills a row sized in rems, so it zooms with the node,
-                // as the spin box does.
-                let combo = self.combo_box(format!("{id}:combo"), uid, f, items, cx).fill();
-                caption(row, f)
-                    .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:select"))).child(combo))
-                    .into_any_element()
-            }
-            Widget::Bool { text } => {
-                let check = self.check_box(format!("{id}:toggle"), uid, f, text, cx);
-                caption(row, f).child(div().debug_selector(sel(format!("{id}:toggle"))).child(check)).into_any_element()
-            }
-            Widget::Action { .. } => {
-                let name = key.clone();
-                row.child(
-                    div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:press"))).child(
-                        self.push_button(format!("{id}:press"), &f.caption_text(), f.enabled, cx).fill().on_click(move |_, cx| {
-                            let (u, n) = (uid_s.clone(), name.clone());
-                            let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
-                        }),
-                    ),
-                )
-                .into_any_element()
-            }
-            Widget::Progress => {
-                self.ensure_lace(cx);
-                let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
-                row.child(div().flex_1().debug_selector(sel(format!("{id}:progress"))).child(ProgressBar::new(pct).disabled(!f.enabled)))
-                    .into_any_element()
-            }
-            Widget::Heading { text } => {
-                row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
-            }
-            // Read-only values (a disabled spin box, a display): the
-            // caption in its column, the value muted in the field's.
-            Widget::Text { .. } | Widget::Path { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
-                let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
-                caption(row, f)
-                    .child(div().flex_1().min_w_0().truncate().text_color(muted).child(SharedString::from(input_text(f))))
-                    .into_any_element()
-            }
-            Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
-            Widget::Opaque { class } => {
-                let kind_label = if weave_view::form::is_extension_control_kind(&f.kind) {
-                    f.kind.as_str()
-                } else {
-                    class.as_str()
-                };
-                let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
-                let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
-                caption(row, f)
-                    .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
-                    .into_any_element()
-            }
+                }
+                Widget::Heading { text } => row
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(text.clone()))
+                    .into_any_element(),
+                // Read-only values (a disabled spin box, a display): the
+                // caption in its column, the value muted in the field's.
+                Widget::Text { .. }
+                | Widget::Path { .. }
+                | Widget::Display { .. }
+                | Widget::Float { .. }
+                | Widget::Int { .. } => {
+                    let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
+                    caption(row, f)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(muted)
+                                .child(SharedString::from(input_text(f))),
+                        )
+                        .into_any_element()
+                }
+                Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
+                Widget::Opaque { class } => {
+                    let kind_label = if weave_view::form::is_extension_control_kind(&f.kind) {
+                        f.kind.as_str()
+                    } else {
+                        class.as_str()
+                    };
+                    let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
+                    let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
+                    caption(row, f)
+                        .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
+                        .into_any_element()
+                }
             }
         };
         Some(el)
@@ -3872,7 +4230,13 @@ impl WeaveWindow {
     /// A port as the Qt canvas paints it: a half circle on the node's edge
     /// while it is free, a full one (or split with the feeding type's
     /// colour) once wired, and an inner dot from the node's outline.
-    fn port_element(&self, spot: &weave_view::geometry::PortSpot, r: &Rect, outline: Rgba, wire: PortWire) -> AnyElement {
+    fn port_element(
+        &self,
+        spot: &weave_view::geometry::PortSpot,
+        r: &Rect,
+        outline: Rgba,
+        wire: PortWire,
+    ) -> AnyElement {
         let t = &self.theme;
         let vp = self.canvas.viewport;
         let z = vp.zoom as f32;
@@ -3900,7 +4264,9 @@ impl WeaveWindow {
                 .wires
                 .iter()
                 .find(|w| w.dst == spot.node && w.input == spot.name)
-                .and_then(|w| self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output))
+                .and_then(|w| {
+                    self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output)
+                })
                 .map(|p| p.datatype.clone())
                 .filter(|d| !d.eq_ignore_ascii_case(datatype))
         } else {
@@ -3920,7 +4286,9 @@ impl WeaveWindow {
         // right); wired: the whole disc, split when fed by another type.
         let halves: Vec<(Option<bool>, Rgba)> = match (connected, feeding) {
             (false, _) => vec![(Some(!spot.output), own)],
-            (true, Some(other)) => vec![(Some(true), own), (Some(false), lit(blend(t.port_color(&other), overlay)))],
+            (true, Some(other)) => {
+                vec![(Some(true), own), (Some(false), lit(blend(t.port_color(&other), overlay)))]
+            }
             (true, None) => vec![(None, own)],
         };
         // Discs are GPUI quads (an antialiased SDF, unlike a tessellated
@@ -3936,7 +4304,12 @@ impl WeaveWindow {
             .top(px(((s.y - r.y) as f32 - rad).round()))
             .size(px(d))
             .opacity(if wire == PortWire::Unreachable { 0.67 } else { 1.0 })
-            .debug_selector(sel(format!("port:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)));
+            .debug_selector(sel(format!(
+                "port:{}:{}:{}",
+                spot.node,
+                if spot.output { "out" } else { "in" },
+                spot.name
+            )));
         for (half, color) in halves {
             el = el.child(match half {
                 None => disc(color).left_0().into_any_element(),
@@ -3968,7 +4341,15 @@ impl WeaveWindow {
     /// / `_summary_output`): one disc where that side's ports meet, in the
     /// summary port type's colour, whole once any of them is wired. It
     /// takes no wire; hovering it lists the ports it stands for.
-    fn summary_port_element(&self, uid: &str, at: Point, output: bool, ports: &[weave_view::graph::PortView], r: &Rect, outline: Rgba) -> AnyElement {
+    fn summary_port_element(
+        &self,
+        uid: &str,
+        at: Point,
+        output: bool,
+        ports: &[weave_view::graph::PortView],
+        r: &Rect,
+        outline: Rgba,
+    ) -> AnyElement {
         let t = &self.theme;
         let z = self.canvas.viewport.zoom as f32;
         let node = self.canvas.graph.nodes.get(uid);
@@ -3978,7 +4359,8 @@ impl WeaveWindow {
         let s = self.canvas.viewport.to_screen(at);
         let rad = (t.geometry.port_radius as f32 * z).max(3.0).round();
         let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5).round();
-        let inner = if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
+        let inner =
+            if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
         let d = rad * 2.0;
         let side = if output { "out" } else { "in" };
         let tip = SharedString::from(summary_tip(output, ports));
@@ -3993,7 +4375,13 @@ impl WeaveWindow {
                 .w(px(rad))
                 .h(px(d))
                 .overflow_hidden()
-                .child(div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(color)).left(px(if output { 0.0 } else { -rad })))
+                .child(
+                    div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(color)).left(px(if output {
+                        0.0
+                    } else {
+                        -rad
+                    })),
+                )
                 .into_any_element()
         };
         div()
@@ -4004,7 +4392,15 @@ impl WeaveWindow {
             .size(px(d))
             .debug_selector(sel(format!("summary:{uid}:{side}")))
             .child(disc)
-            .child(div().absolute().left(px(rad - inner_r)).top(px(rad - inner_r)).size(px(inner_r * 2.0)).rounded_full().bg(hsla(inner)))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(rad - inner_r))
+                    .top(px(rad - inner_r))
+                    .size(px(inner_r * 2.0))
+                    .rounded_full()
+                    .bg(hsla(inner)),
+            )
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .into_any_element()
     }
@@ -4149,7 +4545,8 @@ impl WeaveWindow {
             // colour round the selection frame; hovered: a fainter one
             // closer in). GPUI blurs each as one Gaussian box shadow; its sigma
             // is fitted to the pixels Qt's layered strokes give.
-            let (sx, sy) = (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
+            let (sx, sy) =
+                (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
             let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
             let under = vec![
                 BoxShadow {
@@ -4201,7 +4598,14 @@ impl WeaveWindow {
             // Qt pulses a node while it computes, or while a hook says busy.
             if node.busy || node.state == "COMPUTING" {
                 let start = *self.pulses.entry(uid.clone()).or_insert(now);
-                el = el.children(self.pulse_glow(&uid, now.duration_since(start).as_secs_f64(), header, w, h, z));
+                el = el.children(self.pulse_glow(
+                    &uid,
+                    now.duration_since(start).as_secs_f64(),
+                    header,
+                    w,
+                    h,
+                    z,
+                ));
                 animating = true;
             } else {
                 self.pulses.remove(&uid);
@@ -4245,7 +4649,8 @@ impl WeaveWindow {
             slide.retarget(state_i as f64, SLIDER_SECS, now);
             animating |= slide.running(now);
             let v = slide.value(now) as f32;
-            el = el.children(self.header_row(&node, header, outline, title, body, selected, v, w, header_h, cx));
+            el = el
+                .children(self.header_row(&node, header, outline, title, body, selected, v, w, header_h, cx));
             if !node.minimized {
                 // The line under the header, Qt's FlatCap pen centred on the
                 // header's bottom edge: the half above it shows, the body
@@ -4258,7 +4663,12 @@ impl WeaveWindow {
                         .top(px(header_h - g.header_bottom_line_width as f32 / 2.0 * z))
                         .w(px(w))
                         .px(px(o))
-                        .child(div().w_full().h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0))).bg(hsla(line))),
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0)))
+                                .bg(hsla(line)),
+                        ),
                 );
                 // Port labels: "name (Type)", bold and lighter once wired,
                 // eliding to their side's share of the width (Qt's
@@ -4314,7 +4724,11 @@ impl WeaveWindow {
                 // A ghost's note, where its form would be: it has no form,
                 // since nothing here knows its kind's rows.
                 if let Some(note) = ghost.clone().filter(|_| vp.zoom >= FORM_MIN_ZOOM && !folding) {
-                    let rows = if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 };
+                    let rows = if node.ports_collapsed {
+                        0.0
+                    } else {
+                        node.inputs.len().max(node.outputs.len()) as f64
+                    };
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
                     let tip = SharedString::from(note.clone());
                     let first = note.lines().next().unwrap_or_default().to_string();
@@ -4342,10 +4756,16 @@ impl WeaveWindow {
                 }
                 // The form, in the body under the ports.
                 if ghost.is_none() && vp.zoom >= FORM_MIN_ZOOM && !folding {
-                    let rows = if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 };
+                    let rows = if node.ports_collapsed {
+                        0.0
+                    } else {
+                        node.inputs.len().max(node.outputs.len()) as f64
+                    };
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
                     let natural = m.header + rows * m.port_row + 2.0 * m.body_padding + node.form_height;
-                    if let Some(form) = self.node_form(&node, top, b.rect.h - natural, window, cx, &mut shown_fields) {
+                    if let Some(form) =
+                        self.node_form(&node, top, b.rect.h - natural, window, cx, &mut shown_fields)
+                    {
                         el = el.child(form);
                     }
                 }
@@ -4354,7 +4774,9 @@ impl WeaveWindow {
             if b.summary {
                 // One summary port a side that has ports, where they meet.
                 for (output, ports) in [(false, &node.inputs), (true, &node.outputs)] {
-                    if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty()) {
+                    if let Some(spot) =
+                        b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
+                    {
                         el = el.child(self.summary_port_element(&uid, spot.at, output, ports, &r, outline));
                     }
                 }
@@ -4370,7 +4792,8 @@ impl WeaveWindow {
         }
         // Widgets of fields no longer drawn in a node are dropped, and the
         // animations of nodes that are gone.
-        self.inputs.retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.inputs
+            .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.markdown_edits
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.code_editors
@@ -4423,7 +4846,15 @@ impl WeaveWindow {
 
     /// A node's error, in one column under it as wide as it: the error
     /// wraps in it and the waiting note follows it, never over it.
-    fn error_note(&self, uid: &str, e: &str, waiting: bool, h: f32, z: f32, muted: gpui_kit::Hsla) -> AnyElement {
+    fn error_note(
+        &self,
+        uid: &str,
+        e: &str,
+        waiting: bool,
+        h: f32,
+        z: f32,
+        muted: gpui_kit::Hsla,
+    ) -> AnyElement {
         div()
             .absolute()
             .left_0()
@@ -4435,8 +4866,16 @@ impl WeaveWindow {
             .text_size(px(11.0 * z * self.font_scale))
             .line_height(gpui_kit::relative(1.3))
             .debug_selector(sel(format!("error:{uid}")))
-            .children(e.lines().map(|l| div().text_color(hsla([255, 70, 70, 255])).child(SharedString::from(l.to_string()))))
-            .when(waiting, |d| d.child(div().debug_selector(sel(format!("waiting:{uid}"))).text_color(muted).child(WAITING_NOTE)))
+            .children(
+                e.lines().map(|l| {
+                    div().text_color(hsla([255, 70, 70, 255])).child(SharedString::from(l.to_string()))
+                }),
+            )
+            .when(waiting, |d| {
+                d.child(
+                    div().debug_selector(sel(format!("waiting:{uid}"))).text_color(muted).child(WAITING_NOTE),
+                )
+            })
             .into_any_element()
     }
 
@@ -4537,7 +4976,8 @@ impl WeaveWindow {
                             cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 if !this.canvas.selection.contains(&u) {
-                                    if !(ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform) {
+                                    if !(ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform)
+                                    {
                                         this.canvas.selection.clear();
                                     }
                                     this.canvas.selection.insert(u.clone());
@@ -4556,14 +4996,19 @@ impl WeaveWindow {
                         .iter()
                         .filter(|f| {
                             f.visible
-                                && self.extensions.control_arc(&f.kind).map_or_else(|| f.row_size(), |r| r.row_size(f))
+                                && self
+                                    .extensions
+                                    .control_arc(&f.kind)
+                                    .map_or_else(|| f.row_size(), |r| r.row_size(f))
                                     == RowSize::Tall
                         })
                         .count();
                     let extra = if tall > 0 { (spare.max(0.0) / tall as f64) as f32 } else { 0.0 };
                     let mut any = false;
                     for f in &fields {
-                        if let Some(row) = self.node_field(&uid, f, RowGeometry { zoom: z, extra, column }, window, cx) {
+                        if let Some(row) =
+                            self.node_field(&uid, f, RowGeometry { zoom: z, extra, column }, window, cx)
+                        {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
                             let row = match f.name.clone() {
@@ -4624,7 +5069,11 @@ impl WeaveWindow {
                         // in the node's header colour for their accent:
                         // checks, focus rings, slider and progress fills.
                         let accent = self.theme.header(node.color);
-                        return Some(lace_widgets::with_font_scale(z * self.font_scale, form).accent(accent).into_any_element());
+                        return Some(
+                            lace_widgets::with_font_scale(z * self.font_scale, form)
+                                .accent(accent)
+                                .into_any_element(),
+                        );
                     }
                 }
             }
@@ -4663,7 +5112,12 @@ impl WeaveWindow {
         let outline_base = highlight(header_base, -25, -25);
         let title_base = title_on(t.title_ink, header_base);
         let (header, outline, body, title) = if selected {
-            (highlight(header_base, 15, 25), highlight(outline_base, 10, 0), highlight(t.body_bg, 5, 0), highlight(title_base, 25, 0))
+            (
+                highlight(header_base, 15, 25),
+                highlight(outline_base, 10, 0),
+                highlight(t.body_bg, 5, 0),
+                highlight(title_base, 25, 0),
+            )
         } else {
             (header_base, outline_base, t.body_bg, title_base)
         };
@@ -4677,10 +5131,17 @@ impl WeaveWindow {
         let bw = px((geo.border_width as f32 * z).max(1.0));
         let o = f32::from(bw) / 2.0;
         let header_h = (m.header as f32 * z).min(h);
-        let (sx, sy) = (geo.shadow_offset * 60f64.to_radians().cos(), geo.shadow_offset * 60f64.to_radians().sin());
+        let (sx, sy) =
+            (geo.shadow_offset * 60f64.to_radians().cos(), geo.shadow_offset * 60f64.to_radians().sin());
         let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
         let under = vec![
-            BoxShadow { color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]), offset: shadow_at, blur_radius: px(0.0), spread_radius: px(0.0), inset: false },
+            BoxShadow {
+                color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
+                offset: shadow_at,
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
             BoxShadow {
                 color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
                 offset: shadow_at,
@@ -4757,8 +5218,14 @@ impl WeaveWindow {
         let slider_x = (mini_x - HEADER_ITEM_SPACING * z - track_w).round();
         let button_x = (slider_x - HEADER_ITEM_SPACING * z - mini).round();
         let icon = |stem: &str, size: f32| {
-            icons::header_icon(stem, if selected { 700 } else { 400 })
-                .map(|svg| gpui_kit::svg().data(&svg).flex_none().size(px(size)).text_color(hsla(title)).into_any_element())
+            icons::header_icon(stem, if selected { 700 } else { 400 }).map(|svg| {
+                gpui_kit::svg()
+                    .data(&svg)
+                    .flex_none()
+                    .size(px(size))
+                    .text_color(hsla(title))
+                    .into_any_element()
+            })
         };
         let mut head = div()
             .absolute()
@@ -4785,7 +5252,10 @@ impl WeaveWindow {
             .text_size(px(TITLE_PX * z * self.font_scale))
             .text_color(hsla(title))
             .debug_selector(sel(format!("group-header:{uid}")))
-            .children(icon(gb.spec.raw["icon"].as_str().unwrap_or("stack-2"), (TITLE_PX * 1.3 * self.font_scale).round() * z))
+            .children(icon(
+                gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
+                (TITLE_PX * 1.3 * self.font_scale).round() * z,
+            ))
             .child(self.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
                 div()
                     .flex_1()
@@ -4815,18 +5285,20 @@ impl WeaveWindow {
                 self.diamond_button(&uid, button_x, header_h)
                     .on_click(cx.listener(move |w, _, window, cx| w.configure_group(&u1, window, cx))),
             )
-            .child(self.state_slider(&uid, slider_x, v, outline, body, header_h).on_click(cx.listener(move |w, _, _, cx| {
-                let r = w.canvas.cycle_group_state(&u3);
-                w.report(r);
-                cx.notify();
-            })))
-            .child(self.minimize_button(&uid, mini_x, header_h, gb.minimized, gb.ports_collapsed).on_click(cx.listener(
-                move |w, ev: &ClickEvent, _, cx| {
-                    let r = w.canvas.step_group_minimize(&u2, ev.modifiers().shift);
+            .child(self.state_slider(&uid, slider_x, v, outline, body, header_h).on_click(cx.listener(
+                move |w, _, _, cx| {
+                    let r = w.canvas.cycle_group_state(&u3);
                     w.report(r);
                     cx.notify();
                 },
-            )));
+            )))
+            .child(self.minimize_button(&uid, mini_x, header_h, gb.minimized, gb.ports_collapsed).on_click(
+                cx.listener(move |w, ev: &ClickEvent, _, cx| {
+                    let r = w.canvas.step_group_minimize(&u2, ev.modifiers().shift);
+                    w.report(r);
+                    cx.notify();
+                }),
+            ));
         if gb.minimized || gb.ports_collapsed {
             // One summary port a side, for the ports it stands for.
             for output in [false, true] {
@@ -4843,7 +5315,8 @@ impl WeaveWindow {
                         })
                     })
                     .collect();
-                if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty()) {
+                if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
+                {
                     el = el.child(self.summary_port_element(&uid, spot.at, output, &ports, &r, outline));
                 }
             }
@@ -4861,7 +5334,11 @@ impl WeaveWindow {
                 let side = if spot.output { &n.outputs } else { &n.inputs };
                 side.iter().any(|p| p.name == spot.name && p.connected)
             });
-            let color = if connected { highlight(t.port_label, t.port_label_connected_shift, 0) } else { t.port_label };
+            let color = if connected {
+                highlight(t.port_label, t.port_label_connected_shift, 0)
+            } else {
+                t.port_label
+            };
             let mut l = div()
                 .absolute()
                 .top(px((s.y - r.y) as f32 - row / 2.0))
@@ -4872,7 +5349,12 @@ impl WeaveWindow {
                 .text_size(px(LABEL_PX * z * self.font_scale))
                 .text_color(hsla(color))
                 .when(connected, |d| d.font_weight(FontWeight::BOLD))
-                .debug_selector(sel(format!("label:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)))
+                .debug_selector(sel(format!(
+                    "label:{}:{}:{}",
+                    spot.node,
+                    if spot.output { "out" } else { "in" },
+                    spot.name
+                )))
                 .child(
                     div()
                         .w_full()
@@ -4882,7 +5364,11 @@ impl WeaveWindow {
                         .when(spot.output, |d| d.text_right())
                         .child(SharedString::from(label.clone())),
                 );
-            l = if spot.output { l.right(px(LABEL_INSET as f32 * z)).justify_end() } else { l.left(px(LABEL_INSET as f32 * z)) };
+            l = if spot.output {
+                l.right(px(LABEL_INSET as f32 * z)).justify_end()
+            } else {
+                l.left(px(LABEL_INSET as f32 * z))
+            };
             el = el.child(l);
         }
         // The handles between its panes: Lace's splitter grip, lit (accent,
@@ -4893,7 +5379,11 @@ impl WeaveWindow {
             let gr = vp.rect_to_screen(g.rect);
             let (gx, gy) = ((gr.x - r.x) as f32, (gr.y - r.y) as f32);
             let lit = self.gutter_lit(&uid, i);
-            let state = lace_widgets::State { hovered: lit, pressed: lit && self.gutter_dragged(), ..lace_widgets::State::NORMAL };
+            let state = lace_widgets::State {
+                hovered: lit,
+                pressed: lit && self.gutter_dragged(),
+                ..lace_widgets::State::NORMAL
+            };
             el = el.child(
                 div()
                     .absolute()
@@ -4996,7 +5486,10 @@ impl WeaveWindow {
                     .text_size(px(LABEL_PX * 1.1 * z * self.font_scale))
                     .text_color(hsla(ink))
                     .debug_selector(sel(format!("caption:{uid}")))
-                    .children(self.header_icon(node, ink, false, z).map(|i| div().flex_none().ml(px(-2.0 * z)).child(i)))
+                    .children(
+                        self.header_icon(node, ink, false, z)
+                            .map(|i| div().flex_none().ml(px(-2.0 * z)).child(i)),
+                    )
                     // A double-click renames it here, as a node's header.
                     .child(self.title_field(&uid, hsla(ink), false, z, cx).unwrap_or_else(|| {
                         div()
@@ -5009,7 +5502,9 @@ impl WeaveWindow {
                             .child(SharedString::from(node.title.clone()))
                             .into_any_element()
                     }))
-                    .when_some(tip, |d, tip| d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))),
+                    .when_some(tip, |d, tip| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    }),
             );
         }
         if vp.zoom >= FORM_MIN_ZOOM && self.canvas.ghost_note(&uid).is_none() {
@@ -5062,7 +5557,9 @@ impl WeaveWindow {
             .on_click(cx.listener(move |w, _, _, cx| w.cycle_state(&u1, cx)));
         let minimize = self
             .minimize_button(&uid, mini_x, header_h, node.minimized, node.ports_collapsed)
-            .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| w.toggle_minimized(&u2, ev.modifiers().shift, cx)));
+            .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| {
+                w.toggle_minimized(&u2, ev.modifiers().shift, cx)
+            }));
         // Half a border out, as the body (Qt's outline is centred on the edge).
         let o = f32::from(bw) / 2.0;
         let mut head = div()
@@ -5111,8 +5608,7 @@ impl WeaveWindow {
                         .text_color(hsla([235, 203, 139, 255]))
                         .child(SharedString::from("unreviewed")),
                 )
-            })
-;
+            });
         if node.minimized {
             head = head.rounded(radius + px(o)).border_b(bw);
         }
@@ -5121,7 +5617,15 @@ impl WeaveWindow {
 
     /// The header's state slider (`StateSlider`) for *uid* at *x*, its knob
     /// at *v* (0 normal, 1 passthrough, 2 disabled); the caller adds the click.
-    fn state_slider(&self, uid: &str, x: f32, v: f32, outline: Rgba, body: Rgba, header_h: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn state_slider(
+        &self,
+        uid: &str,
+        x: f32,
+        v: f32,
+        outline: Rgba,
+        body: Rgba,
+        header_h: f32,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let z = self.canvas.viewport.zoom as f32;
         let edge = SLIDER_EDGE * z;
         let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
@@ -5167,7 +5671,14 @@ impl WeaveWindow {
     /// the hover colour under the pointer, the minimized colour while
     /// *minimized*, its lower half in it while only the ports are
     /// *collapsed*. The caller adds the click.
-    fn minimize_button(&self, uid: &str, x: f32, header_h: f32, minimized: bool, collapsed: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn minimize_button(
+        &self,
+        uid: &str,
+        x: f32,
+        header_h: f32,
+        minimized: bool,
+        collapsed: bool,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let t = &self.theme;
         let z = self.canvas.viewport.zoom as f32;
         let mini = (MINIMIZE_SIZE * z).round();
@@ -5245,8 +5756,10 @@ impl WeaveWindow {
             if screen.w > 0.0 && screen.h > 0.0 && settled {
                 if let Some(b) = self.canvas.layout.bounds() {
                     let zoom = self.canvas.viewport.zoom;
-                    self.canvas.viewport.pan =
-                        Point::new(screen.w / 2.0 - (b.x + b.w / 2.0) * zoom, screen.h / 2.0 - (b.y + b.h / 2.0) * zoom);
+                    self.canvas.viewport.pan = Point::new(
+                        screen.w / 2.0 - (b.x + b.w / 2.0) * zoom,
+                        screen.h / 2.0 - (b.y + b.h / 2.0) * zoom,
+                    );
                 }
                 self.center_on_open = false;
             } else {
@@ -5260,7 +5773,8 @@ impl WeaveWindow {
         let shown = self.canvas.visible(self.screen(), CULL_MARGIN);
         // What the paint step strokes, layer by layer.
         let world_view = vp.rect_to_world(self.screen());
-        let groups: Vec<Rect> = shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
+        let groups: Vec<Rect> =
+            shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
         // Wires in their source port's type colour, each over its shadow and
         // its outline (Qt's trace); one whose port has gone is drawn in red
         // to its node's edge.
@@ -5292,7 +5806,12 @@ impl WeaveWindow {
             };
             let width = g.trace_width as f32 * z;
             // Qt's shadow pen is a pixel wider than the trace.
-            strokes.push(Stroke { line: line.clone(), color: fade(th.trace_shadow), width: width + z, offset: (1.5 * z, 2.5 * z) });
+            strokes.push(Stroke {
+                line: line.clone(),
+                color: fade(th.trace_shadow),
+                width: width + z,
+                offset: (1.5 * z, 2.5 * z),
+            });
             strokes.push(Stroke {
                 line: line.clone(),
                 color: fade(th.trace_outline),
@@ -5307,11 +5826,18 @@ impl WeaveWindow {
         // Let go over nothing, it stays drawn to where it was let go while
         // the menu it opened is up.
         let dropped = match self.menu.as_ref().map(|m| (&m.target, m.at)) {
-            Some((menu::MenuTarget::Drop { node, port, output }, at)) => self.canvas.loose_wire(node, port, *output, at),
+            Some((menu::MenuTarget::Drop { node, port, output }, at)) => {
+                self.canvas.loose_wire(node, port, *output, at)
+            }
             _ => None,
         };
         if let Some(line) = self.canvas.pending_wire().or(dropped) {
-            dashed.push(Stroke { line, color: th.drag_color, width: g.drag_width as f32 * z, offset: (0.0, 0.0) });
+            dashed.push(Stroke {
+                line,
+                color: th.drag_color,
+                width: g.drag_width as f32 * z,
+                offset: (0.0, 0.0),
+            });
         }
         if let Some(b) = self.canvas.band() {
             let corners = vec![
@@ -5329,7 +5855,12 @@ impl WeaveWindow {
             } else {
                 vec![Point::new(world_view.x, gd.at), Point::new(world_view.x + world_view.w, gd.at)]
             };
-            strokes.push(Stroke { line, color: with_alpha(th.sel_border, 200), width: 1.0, offset: (0.0, 0.0) });
+            strokes.push(Stroke {
+                line,
+                color: with_alpha(th.sel_border, 200),
+                width: 1.0,
+                offset: (0.0, 0.0),
+            });
         }
         // The grid, as Qt's `GridRenderer` draws it (none when too dense).
         let grid_type = self.canvas.grid_type;
@@ -5391,18 +5922,25 @@ impl WeaveWindow {
                     let (c, (n, color)) = (at(*p), dot_w(*major, sf));
                     let d = px(n / sf);
                     window.paint_quad(
-                        fill(Bounds::new(point(edge(c.x, n), edge(c.y, n)), size(d, d)), color).corner_radii(d / 2.0),
+                        fill(Bounds::new(point(edge(c.x, n), edge(c.y, n)), size(d, d)), color)
+                            .corner_radii(d / 2.0),
                     );
                 }
                 let (top, bottom) = (o.y, o.y + bounds.size.height);
                 let (left, right) = (o.x, o.x + bounds.size.width);
                 for &(x, major) in &grid_lines {
                     let (c, (n, color)) = (at(Point::new(x, 0.0)).x, line_w(major, sf));
-                    window.paint_quad(fill(Bounds::new(point(edge(c, n), top), size(px(n / sf), bottom - top)), color));
+                    window.paint_quad(fill(
+                        Bounds::new(point(edge(c, n), top), size(px(n / sf), bottom - top)),
+                        color,
+                    ));
                 }
                 for &(y, major) in &grid_ys {
                     let (c, (n, color)) = (at(Point::new(0.0, y)).y, line_w(major, sf));
-                    window.paint_quad(fill(Bounds::new(point(left, edge(c, n)), size(right - left, px(n / sf))), color));
+                    window.paint_quad(fill(
+                        Bounds::new(point(left, edge(c, n)), size(right - left, px(n / sf))),
+                        color,
+                    ));
                 }
                 for r in &groups {
                     let mut b = PathBuilder::stroke(px(1.5));
@@ -5462,11 +6000,14 @@ impl WeaveWindow {
             .overflow_hidden()
             .bg(hsla(th.canvas_bg))
             .when(
-                self.grip_hovered.is_some() || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. }),
+                self.grip_hovered.is_some()
+                    || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. }),
                 |s| s.cursor_nwse_resize(),
             )
             // A group's splitter handle: along its axis.
-            .when_some(self.gutter_cursor(), |s, horizontal| if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() })
+            .when_some(self.gutter_cursor(), |s, horizontal| {
+                if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
+            })
             // Off the canvas, no grip is under the pointer.
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if !*over && (this.grip_hovered.take().is_some() | this.gutter_hovered.take().is_some()) {
@@ -5578,7 +6119,9 @@ impl WeaveWindow {
                     // A click, not a drag: the menu for what is under it
                     // (not with Ctrl, which Qt keeps for framing).
                     let ctrl = ev.modifiers.control || ev.modifiers.platform;
-                    if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP) && !ctrl {
+                    if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
+                        && !ctrl
+                    {
                         this.context_menu(p, window, cx);
                     }
                     this.right_field = None;
@@ -5633,7 +6176,8 @@ impl WeaveWindow {
                     match &outcome {
                         Outcome::Refused(e) => this.status = Some(e.to_string()),
                         Outcome::Dropped { node, port, output, at } => {
-                            let target = MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
+                            let target =
+                                MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
                             this.open_menu(target, *at, window, cx);
                         }
                         _ => {}
@@ -5682,8 +6226,10 @@ impl WeaveWindow {
         let reason = self.relaunch_banner.clone()?;
         self.ensure_lace(cx);
         let handle = cx.entity().downgrade();
-        let restart = banner_button("banner:relaunch:restart", "Restart", handle.clone(), |w| w.accept_relaunch());
-        let dismiss = banner_button("banner:relaunch:dismiss", "Not now", handle, |w| w.dismiss_relaunch_banner());
+        let restart =
+            banner_button("banner:relaunch:restart", "Restart", handle.clone(), |w| w.accept_relaunch());
+        let dismiss =
+            banner_button("banner:relaunch:dismiss", "Not now", handle, |w| w.dismiss_relaunch_banner());
         Some(
             div()
                 .id("banner:relaunch")
@@ -5698,7 +6244,11 @@ impl WeaveWindow {
                 .text_color(cx.theme().foreground)
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .child(div().flex_1().child(SharedString::from(format!("An agent asks to restart Weave: {reason}"))))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(SharedString::from(format!("An agent asks to restart Weave: {reason}"))),
+                )
                 .child(restart)
                 .child(dismiss)
                 .into_any_element(),
@@ -5729,14 +6279,22 @@ impl WeaveWindow {
             .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
             .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
             .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
-            .child(self.tool("geometry", if self.theme.neo { "Neo" } else { "Basic" }, |w, cx| w.toggle_geometry(cx), cx))
+            .child(self.tool(
+                "geometry",
+                if self.theme.neo { "Neo" } else { "Basic" },
+                |w, cx| w.toggle_geometry(cx),
+                cx,
+            ))
             .child(SharedString::from(format!(
                 "rev {}{}",
                 self.canvas.graph.revision,
                 if self.unsaved() { " *" } else { "" }
             )))
             .children(self.status.clone().map(|s| {
-                div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(s))
+                div()
+                    .text_color(cx.theme().danger)
+                    .debug_selector(sel("status".into()))
+                    .child(SharedString::from(s))
             }))
             .into_any_element()
     }
@@ -5801,11 +6359,15 @@ impl Render for WeaveWindow {
         canvas_actions!(on);
         // The file commands act wherever the keyboard is in the window.
         self.show_title(window);
-        root.on_action(cx.listener(|this, _: &file::NewSession, window, cx| this.new_session_asking(window, cx)))
-            .on_action(cx.listener(|this, _: &file::OpenSession, window, cx| this.open_asking(window, cx)))
-            .on_action(cx.listener(|this, _: &file::SaveSession, window, cx| this.save_then(None, window, cx)))
-            .on_action(cx.listener(|this, _: &file::SaveSessionAs, window, cx| this.save_as_then(None, window, cx)))
-            .into_any_element()
+        root.on_action(
+            cx.listener(|this, _: &file::NewSession, window, cx| this.new_session_asking(window, cx)),
+        )
+        .on_action(cx.listener(|this, _: &file::OpenSession, window, cx| this.open_asking(window, cx)))
+        .on_action(cx.listener(|this, _: &file::SaveSession, window, cx| this.save_then(None, window, cx)))
+        .on_action(
+            cx.listener(|this, _: &file::SaveSessionAs, window, cx| this.save_as_then(None, window, cx)),
+        )
+        .into_any_element()
     }
 }
 

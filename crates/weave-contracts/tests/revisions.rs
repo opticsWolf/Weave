@@ -18,7 +18,11 @@ fn a_frozen_revision_is_what_it_was_frozen_as() {
                 rev.name()
             ),
         }
-        assert!(!rev.files.is_empty() && rev.files.iter().all(|f| !f.text.trim().is_empty()), "{}", rev.name());
+        assert!(
+            !rev.files.is_empty() && rev.files.iter().all(|f| !f.text.trim().is_empty()),
+            "{}",
+            rev.name()
+        );
         assert!(!rev.binders.is_empty(), "{}", rev.name());
     }
 }
@@ -40,7 +44,10 @@ fn every_revision_of_the_kernel_contract_is_a_wit_package() {
         let world = resolve.select_world(&[id], Some("node")).expect("the node world");
         let exports: Vec<String> =
             resolve.worlds[world].exports.keys().map(|k| resolve.name_world_key(k)).collect();
-        assert!(exports.contains(&"describe".to_string()) && exports.contains(&"compute".to_string()), "{exports:?}");
+        assert!(
+            exports.contains(&"describe".to_string()) && exports.contains(&"compute".to_string()),
+            "{exports:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -60,7 +67,8 @@ fn the_function_contract_is_a_wit_package() {
 #[test]
 fn the_plugin_schema_is_json() {
     for rev in revisions("weave-plugin") {
-        let schema: serde_json::Value = serde_json::from_str(rev.file("manifest.schema.json").unwrap()).unwrap();
+        let schema: serde_json::Value =
+            serde_json::from_str(rev.file("manifest.schema.json").unwrap()).unwrap();
         assert_eq!(schema["$id"], rev.name());
     }
 }
@@ -87,7 +95,10 @@ fn a_stable_revision_binds_and_others_say_why_not() {
 
     let newer = bind_str("weave-node 1.7", strict).unwrap_err();
     assert_eq!(newer.rule, "WL401");
-    assert!(newer.message.contains("weave-node 1.7") && newer.message.contains("binds weave-node 1.0"), "{newer}");
+    assert!(
+        newer.message.contains("weave-node 1.7") && newer.message.contains("binds weave-node 1.0"),
+        "{newer}"
+    );
     assert_eq!(bind_str("weave-wire 1.0", strict).unwrap_err().rule, "WL400");
     assert_eq!(bind_str("weave-node", strict).unwrap_err().rule, "WL405");
     // A stable revision asked for as a draft is not that draft.
@@ -135,8 +146,12 @@ fn surface(rev: &weave_contracts::Revision) -> std::collections::BTreeMap<String
         for (tname, ty) in &iface.types {
             let def = &resolve.types[*ty];
             let shape = match &def.kind {
-                TypeDefKind::Record(r) => format!("record {:?}", r.fields.iter().map(|f| (&f.name, f.ty)).collect::<Vec<_>>()),
-                TypeDefKind::Variant(v) => format!("variant {:?}", v.cases.iter().map(|c| (&c.name, c.ty)).collect::<Vec<_>>()),
+                TypeDefKind::Record(r) => {
+                    format!("record {:?}", r.fields.iter().map(|f| (&f.name, f.ty)).collect::<Vec<_>>())
+                }
+                TypeDefKind::Variant(v) => {
+                    format!("variant {:?}", v.cases.iter().map(|c| (&c.name, c.ty)).collect::<Vec<_>>())
+                }
                 other => other.as_str().to_string(),
             };
             out.insert(format!("{name}.type {tname}"), shape);
@@ -163,11 +178,23 @@ fn a_minor_revision_only_adds() {
         for (name, shape) in &a {
             // Type ids differ between two resolves; the shape's text names
             // them by arena index, so compare what can be compared.
-            let other = b.get(name).unwrap_or_else(|| panic!("{} drops {name}, which {} has", new.name(), old.name()));
+            let other = b
+                .get(name)
+                .unwrap_or_else(|| panic!("{} drops {name}, which {} has", new.name(), old.name()));
             if !name.contains(".type ") {
-                assert_eq!(shape.matches(',').count(), other.matches(',').count(), "{name} changed in {}", new.name());
+                assert_eq!(
+                    shape.matches(',').count(),
+                    other.matches(',').count(),
+                    "{name} changed in {}",
+                    new.name()
+                );
             } else {
-                assert_eq!(shape.split(' ').next(), other.split(' ').next(), "{name} changed kind in {}", new.name());
+                assert_eq!(
+                    shape.split(' ').next(),
+                    other.split(' ').next(),
+                    "{name} changed kind in {}",
+                    new.name()
+                );
             }
         }
         let added: Vec<&String> = b.keys().filter(|k| !a.contains_key(*k)).collect();
@@ -213,13 +240,33 @@ fn one_one_was_promoted_and_carries_every_binding() {
     let header = rev.file("weave_node.h").unwrap();
     let stable = format!("{} {}.{}", rev.contract, rev.major, rev.minor);
     assert!(header.contains(&format!("#define WEAVE_NODE_REVISION \"{stable}\"")), "{stable}");
-    for symbol in ["weave_node_revision", "weave_node_declarations", "weave_node_compute", "weave_node_migrate",
-                   "weave_node_set_threads", "weave_node_release"] {
+    for symbol in [
+        "weave_node_revision",
+        "weave_node_declarations",
+        "weave_node_compute",
+        "weave_node_migrate",
+        "weave_node_set_threads",
+        "weave_node_release",
+    ] {
         assert!(header.contains(&format!("{symbol}(")), "{symbol}");
     }
     let protocol = rev.file("process.md").unwrap();
-    for op in ["hello", "describe", "declarations", "threads", "compute", "result", "error", "cancel", "migrate",
-               "migrated", "bye", "status", "progress", "set_state"] {
+    for op in [
+        "hello",
+        "describe",
+        "declarations",
+        "threads",
+        "compute",
+        "result",
+        "error",
+        "cancel",
+        "migrate",
+        "migrated",
+        "bye",
+        "status",
+        "progress",
+        "set_state",
+    ] {
         assert!(protocol.contains(&format!("\"op\": \"{op}\"")), "{op}");
     }
 }

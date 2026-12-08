@@ -26,8 +26,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as J};
 use weave_core::declaration::{
-    is_extension_control_kind, is_valid_control_kind, ControlDecl, Declaration, CONTROL_KINDS, DISPLAY_FORMATS,
-    EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
+    is_extension_control_kind, is_valid_control_kind, ControlDecl, Declaration, CONTROL_KINDS,
+    DISPLAY_FORMATS, EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -314,19 +314,34 @@ fn controls(cx: &mut Ctx<'_>) {
         default_type(cx, i, c);
         if c.kind == "path" && !PATH_MODES.contains(&c.mode.as_deref().unwrap_or("file")) {
             let mode = c.mode.as_deref().unwrap_or("");
-            cx.add("WL128", Severity::Error, &loc, format!("unknown path mode {mode:?}: a path takes {}", PATH_MODES.join(", ")));
+            cx.add(
+                "WL128",
+                Severity::Error,
+                &loc,
+                format!("unknown path mode {mode:?}: a path takes {}", PATH_MODES.join(", ")),
+            );
             cx.fix(format!("one of {}", PATH_MODES.join(", ")));
         }
         if let Some(n) = c.history {
             if c.kind != "path" {
-                cx.add("WL128", Severity::Error, &loc, format!("only a path control keeps a history, not a {}", c.kind));
+                cx.add(
+                    "WL128",
+                    Severity::Error,
+                    &loc,
+                    format!("only a path control keeps a history, not a {}", c.kind),
+                );
             } else if n < 0 {
                 cx.add("WL128", Severity::Error, &loc, format!("a path history keeps a count ≥ 0, not {n}"));
             }
         }
         if c.kind == "list" && c.mode.as_deref().is_some_and(|m| !LIST_MODES.contains(&m)) {
             let mode = c.mode.as_deref().unwrap_or("");
-            cx.add("WL128", Severity::Error, &loc, format!("unknown list mode {mode:?}: a list takes {}", LIST_MODES.join(", ")));
+            cx.add(
+                "WL128",
+                Severity::Error,
+                &loc,
+                format!("unknown list mode {mode:?}: a list takes {}", LIST_MODES.join(", ")),
+            );
             cx.fix(format!("one of {}", LIST_MODES.join(", ")));
         }
         if c.kind == "display" && !DISPLAY_FORMATS.contains(&c.format.as_deref().unwrap_or("plain")) {
@@ -881,14 +896,17 @@ mod tests {
         });
         d.state.signature = d.signature();
         let got = rules(&lint(&d, &Options::default()));
-        for rule in ["WL121", "WL122", "WL123", "WL114", "WL111", "WL124", "WL120", "WL128", "WL126", "WL129"] {
+        for rule in ["WL121", "WL122", "WL123", "WL114", "WL111", "WL124", "WL120", "WL128", "WL126", "WL129"]
+        {
             assert!(got.iter().any(|r| r == rule), "{rule} in {got:?}");
         }
     }
 
     #[test]
     fn a_list_adds_through_a_file_or_folder_dialog_only() {
-        for (mode, flagged) in [(None, false), (Some("folder"), false), (Some("file"), false), (Some("save_file"), true)] {
+        for (mode, flagged) in
+            [(None, false), (Some("folder"), false), (Some("file"), false), (Some("save_file"), true)]
+        {
             let mut d = clean();
             d.controls.push(ControlDecl {
                 kind: "list".into(),

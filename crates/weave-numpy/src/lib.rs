@@ -70,7 +70,8 @@ fn table() -> &'static HashMap<String, Arc<Declaration>> {
     TABLE.get_or_init(|| {
         let mut out = HashMap::new();
         for text in DECLARATIONS {
-            let list: Vec<Declaration> = serde_json::from_str(text).expect("an embedded declaration file parses");
+            let list: Vec<Declaration> =
+                serde_json::from_str(text).expect("an embedded declaration file parses");
             for mut d in list {
                 d.language = "rust".into();
                 d.provider = "native".into();
@@ -212,4 +213,3 @@ pub(crate) fn get_f64(inputs: &ValueMap, name: &str, default: f64) -> Result<f64
 pub(crate) fn get_i64(inputs: &ValueMap, name: &str, default: i64) -> Result<i64, String> {
     weave_stdlib::py::int(&get_or(inputs, name, Value::Int(default)))
 }
-

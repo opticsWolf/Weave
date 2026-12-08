@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, hsla, prelude::*, px, AnyElement, App, ElementId, Entity, Render, TestAppContext, VisualTestContext, Window,
-    WindowHandle,
+    div, hsla, prelude::*, px, AnyElement, App, ElementId, Entity, Render, TestAppContext, VisualTestContext,
+    Window, WindowHandle,
 };
 use serde_json::{json, Value as J};
 use weave_gpui_ext::{
     render_opaque_fallback, render_unknown_body_fallback, render_unknown_dock_fallback, BodyCtx, BodyPlace,
-    BodyPlacement, BodyRenderer, ControlRenderer, DockCtx, DockExtension, DockSide, ExtensionHost, ExtensionRegistry,
-    FieldCtx, NoopHost, OpaqueFallback,
+    BodyPlacement, BodyRenderer, ControlRenderer, DockCtx, DockExtension, DockSide, ExtensionHost,
+    ExtensionRegistry, FieldCtx, NoopHost, OpaqueFallback,
 };
 use weave_view::form::field;
 use weave_view::geometry::RowSize;
@@ -147,7 +147,10 @@ impl Render for HarnessView {
     }
 }
 
-fn mount(cx: &mut TestAppContext, f: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> (Entity<HarnessView>, VisualTestContext) {
+fn mount(
+    cx: &mut TestAppContext,
+    f: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+) -> (Entity<HarnessView>, VisualTestContext) {
     cx.update(gpui_kit::init);
     let win: WindowHandle<HarnessView> = cx.add_window(|_w, _cx| HarnessView { build_fn: Box::new(f) });
     let view = win.root(cx).unwrap();
@@ -211,14 +214,27 @@ fn set_param_and_set_own_param_route_edits_through_the_host(cx: &mut TestAppCont
     let host = Rc::new(RecordingHost::default());
     let host_dyn: Rc<dyn ExtensionHost> = host.clone();
     let f = field(&json!({"kind": "x-acme.custom_slider", "name": "gain", "default": 0.25}));
-    let ctx = FieldCtx::new("n7", "AcmeNode", f, BTreeMap::new(), None, Some(json!(0.25)), "inspector", 1.0, host_dyn);
+    let ctx = FieldCtx::new(
+        "n7",
+        "AcmeNode",
+        f,
+        BTreeMap::new(),
+        None,
+        Some(json!(0.25)),
+        "inspector",
+        1.0,
+        host_dyn,
+    );
     cx.update(|cx| {
         ctx.set_own_param(json!(0.5), cx);
         ctx.set_param("other", json!("x"), cx);
     });
     assert_eq!(
         &*host.params.borrow(),
-        &[("n7".to_string(), "gain".to_string(), json!(0.5)), ("n7".to_string(), "other".to_string(), json!("x"))]
+        &[
+            ("n7".to_string(), "gain".to_string(), json!(0.5)),
+            ("n7".to_string(), "other".to_string(), json!("x"))
+        ]
     );
 
     // A field without a name has no parameter of its own to set.
@@ -307,7 +323,11 @@ fn fallback_shells_and_body_and_dock_extensions_render_without_panics(cx: &mut T
             "field:dial",
         );
         let body_ok = match reg.resolve_body_or_fallback(&node, muted, "body:n2") {
-            Ok(b) => b.build(&BodyCtx::new(node.clone(), BodyPlace::Canvas { zoom: 1.5 }, Rc::clone(&host)), window, cx),
+            Ok(b) => b.build(
+                &BodyCtx::new(node.clone(), BodyPlace::Canvas { zoom: 1.5 }, Rc::clone(&host)),
+                window,
+                cx,
+            ),
             Err(el) => el,
         };
         let body_fb = render_unknown_body_fallback("MissingNode", &unknown_node, muted, "body:n3");

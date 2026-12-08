@@ -76,7 +76,9 @@ impl Host for ProcHost {
     }
     fn progress_labeled(&mut self, done: f32, message: Option<&str>) {
         match message {
-            Some(m) if !m.is_empty() => send(&self.out, &json!({"op": "progress", "done": done, "message": m}), &[]),
+            Some(m) if !m.is_empty() => {
+                send(&self.out, &json!({"op": "progress", "done": done, "message": m}), &[])
+            }
             _ => self.progress(done),
         }
     }
@@ -137,8 +139,12 @@ pub fn serve(plugin: &'static Plugin) -> ! {
     if let Some(n) = std::env::var("WEAVE_NODE_THREADS").ok().and_then(|t| t.parse::<usize>().ok()) {
         crate::set_threads(n);
     }
-    send(&out, &json!({"op": "hello", "revision": crate::REVISION, "pid": std::process::id(),
-                       "crate": plugin.name, "version": plugin.version}), &[]);
+    send(
+        &out,
+        &json!({"op": "hello", "revision": crate::REVISION, "pid": std::process::id(),
+                       "crate": plugin.name, "version": plugin.version}),
+        &[],
+    );
 
     // A reader thread, so a cancel arrives while a compute runs.
     let cancel = Arc::new(AtomicBool::new(false));
@@ -159,7 +165,9 @@ pub fn serve(plugin: &'static Plugin) -> ! {
 
     while let Ok((header, payload)) = rx.recv() {
         match header["op"].as_str().unwrap_or("") {
-            "describe" => send(&out, &json!({"op": "declarations", "declarations": plugin.declarations()}), &[]),
+            "describe" => {
+                send(&out, &json!({"op": "declarations", "declarations": plugin.declarations()}), &[])
+            }
             "threads" => {
                 if let Some(n) = header["threads"].as_u64() {
                     crate::set_threads(n as usize);
@@ -186,7 +194,9 @@ pub fn serve(plugin: &'static Plugin) -> ! {
                     Ok((values, outgoing))
                 };
                 match run() {
-                    Ok((values, outgoing)) => send(&out, &json!({"op": "result", "outputs": values}), &outgoing.payload),
+                    Ok((values, outgoing)) => {
+                        send(&out, &json!({"op": "result", "outputs": values}), &outgoing.payload)
+                    }
                     Err(message) => error(&out, &message),
                 }
             }

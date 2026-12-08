@@ -18,7 +18,8 @@ use weave_lint_rust::{clippy, lint_crate};
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut dir, mut plugin, mut as_json, mut no_clippy, mut target) = (None, String::new(), false, false, None);
+    let (mut dir, mut plugin, mut as_json, mut no_clippy, mut target) =
+        (None, String::new(), false, false, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--plugin" => plugin = args.next().unwrap_or_default(),

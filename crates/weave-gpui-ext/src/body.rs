@@ -102,7 +102,12 @@ pub trait BodyRenderer: Send + Sync + 'static {
 }
 
 /// Graceful fallback shell for an unregistered node body kind.
-pub fn render_unknown_body_fallback(kind: &str, node: &NodeView, muted_color: Hsla, tooltip_id: &str) -> AnyElement {
+pub fn render_unknown_body_fallback(
+    kind: &str,
+    node: &NodeView,
+    muted_color: Hsla,
+    tooltip_id: &str,
+) -> AnyElement {
     let selector = format!("{tooltip_id}:body-opaque");
     let summary = match node.progress {
         Some(p) => format!("({kind}) {} — {p}% ({} displays)", node.title, node.displays.len()),

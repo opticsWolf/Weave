@@ -880,9 +880,8 @@ fn live_context_delivers_mid_compute_without_duplication_on_finish() {
     let (release_tx, release_rx) = mpsc::channel::<()>();
     let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
 
-    let spec = NodeSpec::new("Streamer")
-        .output("out", "int")
-        .param("status", Role::Display, Value::str("Idle"));
+    let spec =
+        NodeSpec::new("Streamer").output("out", "int").param("status", Role::Display, Value::str("Idle"));
     let n = eng.add_node(
         &spec,
         Box::new(FnKernel(move |_: &ValueMap, ctx: &mut Context| {
@@ -962,9 +961,7 @@ fn live_context_falls_back_to_batch_when_unattached_or_disconnected() {
 
     // 1. Standard prepare() without live channel buffers and applies on finish.
     let mut eng = Engine::new();
-    let spec = NodeSpec::new("Batch")
-        .output("out", "int")
-        .param("status", Role::Display, Value::str("Idle"));
+    let spec = NodeSpec::new("Batch").output("out", "int").param("status", Role::Display, Value::str("Idle"));
     let n = eng.add_node(
         &spec,
         Box::new(FnKernel(|_: &ValueMap, ctx: &mut Context| {

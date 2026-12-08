@@ -207,7 +207,13 @@ const CONTRACT: &str = "weave-node 1.3";
 /// one kind, the process entry point, a set manifest and the workspace's
 /// lock file. An existing `src/lib.rs` or manifest is kept unless *force*
 /// (the kernel is the author's from the first edit on).
-pub fn scaffold(lang: &str, dest: &Path, kind: Option<&str>, sdk: &Path, force: bool) -> Result<Scaffolded, String> {
+pub fn scaffold(
+    lang: &str,
+    dest: &Path,
+    kind: Option<&str>,
+    sdk: &Path,
+    force: bool,
+) -> Result<Scaffolded, String> {
     let Some(lang) = Lang::parse(lang) else {
         return Err(format!("scaffold: no language {lang:?} (rust, c, cpp, ts, python)"));
     };
@@ -280,7 +286,12 @@ pub struct Built {
 /// Build the set in *dir* in whatever language it is written: cargo for
 /// Rust (*target* says what), the C compiler for C and C++ (always a
 /// library), nothing for a TypeScript or Python script.
-pub fn build_any(dir: &Path, target: Target, release: bool, target_dir: Option<&Path>) -> Result<Built, String> {
+pub fn build_any(
+    dir: &Path,
+    target: Target,
+    release: bool,
+    target_dir: Option<&Path>,
+) -> Result<Built, String> {
     match Lang::detect(dir) {
         Some(Lang::Rust) => build(dir, target, release, target_dir),
         Some(l @ (Lang::C | Lang::Cpp)) => {
@@ -290,7 +301,10 @@ pub fn build_any(dir: &Path, target: Target, release: bool, target_dir: Option<&
             lang::build_c(dir, l == Lang::Cpp, release, target_dir)
         }
         Some(Lang::Ts | Lang::Python) => lang::build_script(dir),
-        None => Err(format!("{}: no Cargo.toml, no C/C++ sources under src/ and no script in its manifest", dir.display())),
+        None => Err(format!(
+            "{}: no Cargo.toml, no C/C++ sources under src/ and no script in its manifest",
+            dir.display()
+        )),
     }
 }
 
@@ -316,7 +330,12 @@ fn package_name(crate_dir: &Path) -> Result<String, String> {
 /// Build the crate in *crate_dir* with cargo (its diagnostics go to
 /// standard error as cargo renders them), and copy the artefact to where
 /// the set manifest beside it names that file.
-pub fn build(crate_dir: &Path, target: Target, release: bool, target_dir: Option<&Path>) -> Result<Built, String> {
+pub fn build(
+    crate_dir: &Path,
+    target: Target,
+    release: bool,
+    target_dir: Option<&Path>,
+) -> Result<Built, String> {
     let name = package_name(crate_dir)?;
     let mut cmd = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cmd.arg("build")
@@ -350,16 +369,24 @@ pub fn build(crate_dir: &Path, target: Target, release: bool, target_dir: Option
             continue;
         }
         let tname = msg["target"]["name"].as_str().unwrap_or("");
-        let kinds: Vec<&str> = msg["target"]["kind"].as_array().map(|a| a.iter().filter_map(Json::as_str).collect()).unwrap_or_default();
-        let files: Vec<PathBuf> = msg["filenames"].as_array()
+        let kinds: Vec<&str> = msg["target"]["kind"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Json::as_str).collect())
+            .unwrap_or_default();
+        let files: Vec<PathBuf> = msg["filenames"]
+            .as_array()
             .map(|a| a.iter().filter_map(Json::as_str).map(PathBuf::from).collect())
             .unwrap_or_default();
         let found = match target {
-            Target::Library if tname == lib_file && kinds.contains(&"cdylib") => files
-                .into_iter()
-                .find(|f| f.to_string_lossy().ends_with(std::env::consts::DLL_SUFFIX)),
-            Target::Wasm if tname == lib_file => files.into_iter().find(|f| f.extension().is_some_and(|e| e == "wasm")),
-            Target::Process if tname == format!("{name}-process") => msg["executable"].as_str().map(PathBuf::from),
+            Target::Library if tname == lib_file && kinds.contains(&"cdylib") => {
+                files.into_iter().find(|f| f.to_string_lossy().ends_with(std::env::consts::DLL_SUFFIX))
+            }
+            Target::Wasm if tname == lib_file => {
+                files.into_iter().find(|f| f.extension().is_some_and(|e| e == "wasm"))
+            }
+            Target::Process if tname == format!("{name}-process") => {
+                msg["executable"].as_str().map(PathBuf::from)
+            }
             _ => None,
         };
         if found.is_some() {
@@ -415,7 +442,15 @@ fn severity(text: &str) -> Severity {
 }
 
 fn note(rule: &str, severity: Severity, plugin: &str, location: &str, message: String) -> Finding {
-    Finding { rule: rule.into(), severity, plugin: plugin.into(), kind: String::new(), location: location.into(), message, fix: None }
+    Finding {
+        rule: rule.into(),
+        severity,
+        plugin: plugin.into(),
+        kind: String::new(),
+        location: location.into(),
+        message,
+        fix: None,
+    }
 }
 
 /// Lint *dir* without running it: its set manifest (WL3xx) and, for each
@@ -444,8 +479,16 @@ pub fn check(dir: &Path, opts: &CheckOptions) -> Result<Vec<Finding>, String> {
             for c in manifest.components.iter().filter(|c| weave_provider::serves(c)) {
                 let built = c.path.as_deref().map(|p| dir.join(p)).filter(|p| p.exists());
                 if built.is_none() {
-                    out.push(note("weave-dev", Severity::Info, &plugin, &c.id, format!(
-                        "{} is not built yet, so its declarations are not checked (weave-dev build)", c.id)));
+                    out.push(note(
+                        "weave-dev",
+                        Severity::Info,
+                        &plugin,
+                        &c.id,
+                        format!(
+                            "{} is not built yet, so its declarations are not checked (weave-dev build)",
+                            c.id
+                        ),
+                    ));
                     continue;
                 }
                 let harness = weave_provider::conform::Options::default();
@@ -456,8 +499,13 @@ pub fn check(dir: &Path, opts: &CheckOptions) -> Result<Vec<Finding>, String> {
                             out.extend(weave_lint::lint_all(o.backend.declarations(), &lint_opts));
                         }
                     }
-                    Err(e) => out.push(note("weave-dev", Severity::Error, &plugin, &c.id, format!(
-                        "{} does not start: {e}", c.id))),
+                    Err(e) => out.push(note(
+                        "weave-dev",
+                        Severity::Error,
+                        &plugin,
+                        &c.id,
+                        format!("{} does not start: {e}", c.id),
+                    )),
                 }
             }
         }
@@ -467,8 +515,13 @@ pub fn check(dir: &Path, opts: &CheckOptions) -> Result<Vec<Finding>, String> {
         if opts.clippy {
             match weave_lint_rust::clippy(&cargo_file, opts.target_dir.as_deref(), &plugin) {
                 Some(more) => found.extend(more),
-                None => out.push(note("weave-dev", Severity::Info, &plugin, "clippy",
-                    "cargo clippy is not installed; Weave's rules only".into())),
+                None => out.push(note(
+                    "weave-dev",
+                    Severity::Info,
+                    &plugin,
+                    "clippy",
+                    "cargo clippy is not installed; Weave's rules only".into(),
+                )),
             }
         }
         out.extend(found.into_iter().map(|f| Finding {
@@ -505,7 +558,8 @@ mod tests {
 
     #[test]
     fn scaffold_writes_a_crate_and_keeps_the_authors_kernel() {
-        let dest = std::env::temp_dir().join(format!("weave-dev-scaffold-{}", std::process::id())).join("demo_gain");
+        let dest =
+            std::env::temp_dir().join(format!("weave-dev-scaffold-{}", std::process::id())).join("demo_gain");
         let _ = std::fs::remove_dir_all(&dest);
         let made = scaffold("rust", &dest, None, &sdk_dir(), false).unwrap();
         assert_eq!((made.crate_name.as_str(), made.kind.as_str()), ("demo-gain", "DemoGain"));
@@ -531,8 +585,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("weave-dev-check-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join(weave_plugin::FILE_NAME),
-            "[plugin]\nid = \"Bad-ID\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n").unwrap();
+        std::fs::write(
+            dir.join(weave_plugin::FILE_NAME),
+            "[plugin]\nid = \"Bad-ID\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n",
+        )
+        .unwrap();
         let found = check(&dir, &CheckOptions::default()).unwrap();
         assert!(found.iter().any(|f| f.rule == "WL303" && f.severity == Severity::Error), "{found:?}");
         std::fs::remove_file(dir.join(weave_plugin::FILE_NAME)).unwrap();

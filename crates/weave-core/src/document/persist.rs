@@ -633,9 +633,8 @@ impl Document {
             }
             // The document's own copy; else the one in a Qt canvas node's
             // record (its widgets keep the list there).
-            let recent = doc
-                .get("path_history")
-                .or_else(|| raw.get("state").and_then(|s| s.get("path_history")));
+            let recent =
+                doc.get("path_history").or_else(|| raw.get("state").and_then(|s| s.get("path_history")));
             if let Some(recent) = recent.filter(|_| !placeholder) {
                 crate::serial::restore_path_history(eng, id, recent);
             }
@@ -814,14 +813,21 @@ mod tests {
         let text = to_text(&d.save(&eng, J::Null).unwrap());
 
         // Opened without the plugin: a ghost that saves back as it came.
-        let gated = Arc::new(Gated { catalog: Catalog::builtin(), held: "PythonArithmeticNode", loaded: false.into() });
+        let gated = Arc::new(Gated {
+            catalog: Catalog::builtin(),
+            held: "PythonArithmeticNode",
+            loaded: false.into(),
+        });
         let (mut eng2, mut d2) = (Engine::new(), Document::new(gated.clone()));
         let loaded = d2.load(&mut eng2, &serde_json::from_str(&text).unwrap()).unwrap();
         assert!(loaded.nodes[1].placeholder);
         assert_eq!(d2.placeholders(&eng2), std::slice::from_ref(&m));
         assert_eq!(to_text(&d2.save(&eng2, J::Null).unwrap()), text, "a ghost saves back unchanged");
         let id = d2.resolve(&eng2, &m).unwrap();
-        assert!(eng2.evaluate(id).is_err() || eng2.last_error(id).unwrap().is_some(), "a ghost computes nothing");
+        assert!(
+            eng2.evaluate(id).is_err() || eng2.last_error(id).unwrap().is_some(),
+            "a ghost computes nothing"
+        );
         // The user moves the ghost and edits B meanwhile.
         d2.move_nodes(&mut eng2, &[(m.clone(), (300.0, 40.0))], 0).unwrap();
         d2.set_param(&mut eng2, &m, "B", Value::Float(3.0), Coalesce::Window, 0).unwrap();

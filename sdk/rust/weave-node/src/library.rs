@@ -275,7 +275,13 @@ pub unsafe fn compute_13(
 ///
 /// # Safety
 /// Valid spans and `out`.
-pub unsafe fn migrate(plugin: &Plugin, kind: WeaveBytes, from: u32, state: WeaveBytes, out: *mut WeaveResult) {
+pub unsafe fn migrate(
+    plugin: &Plugin,
+    kind: WeaveBytes,
+    from: u32,
+    state: WeaveBytes,
+    out: *mut WeaveResult,
+) {
     guard(out, || {
         let kind = kind.text()?;
         let state = state.text()?;

@@ -194,11 +194,8 @@ impl OpaqueFallback {
         } else {
             format!("{tooltip_id}:opaque")
         };
-        let label = if self.value.is_null() {
-            self.summary()
-        } else {
-            format!("[{}] {}", self.kind, self.summary())
-        };
+        let label =
+            if self.value.is_null() { self.summary() } else { format!("[{}] {}", self.kind, self.summary()) };
         let tip = if self.read_only {
             format!("{} (read-only)\n{}", self.kind, self.pretty_json())
         } else {

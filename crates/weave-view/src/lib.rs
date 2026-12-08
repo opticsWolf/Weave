@@ -53,12 +53,14 @@ pub mod subway;
 pub use canvas::{BodyExtent, BodyMeasure, Button, CanvasView, ControlMeasure, Gesture, Modifiers, Outcome};
 #[cfg(feature = "local")]
 pub use client::Local;
-#[cfg(feature = "plugins")]
-pub use weave_control::python;
 pub use client::{Client, LineClient, ViewError};
 pub use form::{Field, Form, Widget};
-pub use geometry::{GroupBox, Grip, Hit, Layout, Metrics, NodeBox, Point, Rect, Viewport, Visible, WireStyle};
+pub use geometry::{
+    Grip, GroupBox, Hit, Layout, Metrics, NodeBox, Point, Rect, Viewport, Visible, WireStyle,
+};
 pub use graph::{GraphModel, NodeView, Stale};
+#[cfg(feature = "plugins")]
+pub use weave_control::python;
 
 /// The tag a scratch set's kinds carry (`weave_plugin::UNREVIEWED`).
 pub const UNREVIEWED: &str = "unreviewed";

@@ -105,10 +105,7 @@ impl Policy {
     /// do not read are returned as problems and grant nothing.
     pub fn new(net: &[String], refused: Arc<AtomicUsize>) -> (Policy, Vec<String>) {
         let mut problems = Vec::new();
-        let entries = net
-            .iter()
-            .filter_map(|e| Entry::parse(e).map_err(|p| problems.push(p)).ok())
-            .collect();
+        let entries = net.iter().filter_map(|e| Entry::parse(e).map_err(|p| problems.push(p)).ok()).collect();
         (Policy { entries, resolved: Mutex::default(), refused }, problems)
     }
 
@@ -208,7 +205,8 @@ mod tests {
     use super::*;
 
     fn policy(net: &[&str]) -> Policy {
-        let (p, problems) = Policy::new(&net.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Default::default());
+        let (p, problems) =
+            Policy::new(&net.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Default::default());
         assert!(problems.is_empty(), "{problems:?}");
         p
     }
@@ -222,13 +220,33 @@ mod tests {
         use Entry::*;
         assert_eq!(Entry::parse("*").unwrap(), Any);
         assert_eq!(Entry::parse("Example.ORG.").unwrap(), Name { name: "example.org".into(), port: None });
-        assert_eq!(Entry::parse("example.org:443").unwrap(), Name { name: "example.org".into(), port: Some(443) });
-        assert_eq!(Entry::parse("*.example.org").unwrap(), Under { suffix: "example.org".into(), port: None });
-        assert_eq!(Entry::parse("192.0.2.7:80").unwrap(), Net { addr: "192.0.2.7".parse().unwrap(), prefix: 32, port: Some(80) });
-        assert_eq!(Entry::parse("[2001:db8::1]:8080").unwrap(), Net { addr: "2001:db8::1".parse().unwrap(), prefix: 128, port: Some(8080) });
-        assert_eq!(Entry::parse("2001:db8::1").unwrap(), Net { addr: "2001:db8::1".parse().unwrap(), prefix: 128, port: None });
-        assert_eq!(Entry::parse("10.0.0.0/8").unwrap(), Net { addr: "10.0.0.0".parse().unwrap(), prefix: 8, port: None });
-        for bad in ["", "exa mple.org", "example.org:0", "example.org:http", "10.0.0.0/33", "*.", "[::1", "-x.org"] {
+        assert_eq!(
+            Entry::parse("example.org:443").unwrap(),
+            Name { name: "example.org".into(), port: Some(443) }
+        );
+        assert_eq!(
+            Entry::parse("*.example.org").unwrap(),
+            Under { suffix: "example.org".into(), port: None }
+        );
+        assert_eq!(
+            Entry::parse("192.0.2.7:80").unwrap(),
+            Net { addr: "192.0.2.7".parse().unwrap(), prefix: 32, port: Some(80) }
+        );
+        assert_eq!(
+            Entry::parse("[2001:db8::1]:8080").unwrap(),
+            Net { addr: "2001:db8::1".parse().unwrap(), prefix: 128, port: Some(8080) }
+        );
+        assert_eq!(
+            Entry::parse("2001:db8::1").unwrap(),
+            Net { addr: "2001:db8::1".parse().unwrap(), prefix: 128, port: None }
+        );
+        assert_eq!(
+            Entry::parse("10.0.0.0/8").unwrap(),
+            Net { addr: "10.0.0.0".parse().unwrap(), prefix: 8, port: None }
+        );
+        for bad in
+            ["", "exa mple.org", "example.org:0", "example.org:http", "10.0.0.0/33", "*.", "[::1", "-x.org"]
+        {
             assert!(Entry::parse(bad).is_err(), "{bad:?} should not read");
         }
     }
@@ -238,7 +256,10 @@ mod tests {
         let p = policy(&["api.example.org:443", "*.data.example.org"]);
         assert!(p.lookup_grant("api.example.org").is_some());
         assert!(p.lookup_grant("API.Example.Org.").is_some(), "case and a trailing dot do not matter");
-        assert!(p.lookup_grant("x.data.example.org").is_some() && p.lookup_grant("a.b.data.example.org").is_some());
+        assert!(
+            p.lookup_grant("x.data.example.org").is_some()
+                && p.lookup_grant("a.b.data.example.org").is_some()
+        );
         let before = p.refused();
         assert!(p.lookup_grant("data.example.org").is_none(), "*.d is not d itself");
         assert!(p.lookup_grant("evil.org").is_none());
@@ -252,14 +273,19 @@ mod tests {
         assert!(!p.allows(&sa("192.0.2.7:80"), Use::Connect), "only the granted port");
         assert!(!p.allows(&sa("192.0.2.8:443"), Use::Connect));
         assert!(!p.allows(&sa("[::ffff:192.0.2.8]:443"), Use::Send));
-        assert!(p.allows(&sa("[::ffff:192.0.2.7]:443"), Use::Connect), "a mapped v4 address is the v4 address");
+        assert!(
+            p.allows(&sa("[::ffff:192.0.2.7]:443"), Use::Connect),
+            "a mapped v4 address is the v4 address"
+        );
     }
 
     #[test]
     fn address_entries_need_no_lookup_and_binding_is_for_clients() {
         let p = policy(&["10.0.0.0/8", "[2001:db8::1]:8080"]);
         assert!(p.allows(&sa("10.200.3.4:1"), Use::Connect) && !p.allows(&sa("11.0.0.1:1"), Use::Connect));
-        assert!(p.allows(&sa("[2001:db8::1]:8080"), Use::Send) && !p.allows(&sa("[2001:db8::1]:8081"), Use::Send));
+        assert!(
+            p.allows(&sa("[2001:db8::1]:8080"), Use::Send) && !p.allows(&sa("[2001:db8::1]:8081"), Use::Send)
+        );
         assert!(p.allows(&sa("0.0.0.0:0"), Use::Bind));
         assert!(!p.allows(&sa("0.0.0.0:8080"), Use::Bind), "no listening");
         assert!(!p.allows(&sa("10.0.0.1:0"), Use::Bind));
@@ -275,7 +301,9 @@ mod tests {
         assert!(!none.allows(&sa("0.0.0.0:0"), Use::Bind) && !none.allows(&sa("127.0.0.1:80"), Use::Connect));
         assert_eq!(none.refused(), 3);
         let any = policy(&["*"]);
-        assert!(any.allows(&sa("203.0.113.9:25"), Use::Connect) && any.allows(&sa("0.0.0.0:8080"), Use::Bind));
+        assert!(
+            any.allows(&sa("203.0.113.9:25"), Use::Connect) && any.allows(&sa("0.0.0.0:8080"), Use::Bind)
+        );
         assert_eq!(any.refused(), 0);
     }
 
@@ -288,8 +316,15 @@ mod tests {
             assert!(p.allows(&SocketAddr::new(*a, 9), Use::Connect));
         }
         assert_eq!(p.resolve("example.invalid"), Err(LookupError::Denied));
-        assert_eq!(p.resolve("127.0.0.1"), Ok(vec!["127.0.0.1".parse().unwrap()]), "a literal is its own answer");
-        assert!(!policy(&["localhost"]).allows(&sa("127.0.0.1:9"), Use::Connect), "but reaches nothing unresolved");
+        assert_eq!(
+            p.resolve("127.0.0.1"),
+            Ok(vec!["127.0.0.1".parse().unwrap()]),
+            "a literal is its own answer"
+        );
+        assert!(
+            !policy(&["localhost"]).allows(&sa("127.0.0.1:9"), Use::Connect),
+            "but reaches nothing unresolved"
+        );
     }
 
     #[test]

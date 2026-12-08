@@ -46,7 +46,11 @@ fn parts(path: &str) -> Vec<String> {
     let mut rest = p.as_str();
     // The anchor (`C:/`, `//server/share/`, `/`) is one part.
     let anchor_len = if cfg!(windows) && p.len() >= 2 && p.as_bytes()[1] == b':' {
-        if p[2..].starts_with('/') { 3 } else { 2 }
+        if p[2..].starts_with('/') {
+            3
+        } else {
+            2
+        }
     } else if p.starts_with('/') {
         1
     } else {
@@ -170,12 +174,20 @@ fn coerce_path_list(v: &Value) -> Vec<String> {
                 _ => py::str(v),
             };
             let t = t.trim();
-            if t.is_empty() { Vec::new() } else { vec![t.to_string()] }
+            if t.is_empty() {
+                Vec::new()
+            } else {
+                vec![t.to_string()]
+            }
         }
         Value::List(l) => l.iter().map(|p| py::str(p).trim().to_string()).filter(|s| !s.is_empty()).collect(),
         other => {
             let t = py::str(other).trim().to_string();
-            if t.is_empty() { Vec::new() } else { vec![t] }
+            if t.is_empty() {
+                Vec::new()
+            } else {
+                vec![t]
+            }
         }
     }
 }
@@ -214,12 +226,17 @@ impl Kernel for FileSelector {
         } else {
             let single = get(inputs, "root_path");
             let single = if py::truthy(single) { py::str(single).trim().to_string() } else { String::new() };
-            if single.is_empty() { Vec::new() } else { vec![single] }
+            if single.is_empty() {
+                Vec::new()
+            } else {
+                vec![single]
+            }
         };
         self.upstream.store(!upstream.is_empty(), Ordering::SeqCst);
         ctx.display("path_modes", scope(&roots, None));
 
-        let entries: Vec<Value> = items(get(inputs, "path_modes")).iter().filter(|e| rule_path(e).is_some()).cloned().collect();
+        let entries: Vec<Value> =
+            items(get(inputs, "path_modes")).iter().filter(|e| rule_path(e).is_some()).cloned().collect();
         let permissions = if roots.is_empty() {
             Value::None
         } else {
@@ -272,8 +289,14 @@ impl Kernel for FilePermission {
         if roots.is_empty() && !root.is_empty() {
             roots.push(root.clone());
         }
-        let granted: Vec<Value> =
-            incoming.get("entries").map(items).unwrap_or(&[]).iter().filter(|e| rule_path(e).is_some()).cloned().collect();
+        let granted: Vec<Value> = incoming
+            .get("entries")
+            .map(items)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|e| rule_path(e).is_some())
+            .cloned()
+            .collect();
         ctx.display("ui_state", scope(&roots, Some(&granted)));
 
         let merged = downselect(&granted, items(get(inputs, "ui_state")));
@@ -282,7 +305,8 @@ impl Kernel for FilePermission {
         m.insert("roots".into(), Value::list(roots.iter().map(Value::str).collect()));
         m.insert("entries".into(), entries_of(&merged));
         let sorted: BTreeMap<&String, &String> = merged.iter().collect();
-        let selected = sorted.into_iter().filter(|(_, m)| m.as_str() != "blocked").map(|(p, _)| Value::str(p)).collect();
+        let selected =
+            sorted.into_iter().filter(|(_, m)| m.as_str() != "blocked").map(|(p, _)| Value::str(p)).collect();
         out([("permissions", Value::Map(Arc::new(m))), ("selected_paths", Value::list(selected))])
     }
 }
@@ -448,14 +472,21 @@ impl Kernel for FileKeywordSearch {
                     if text.to_lowercase().contains(&needle) {
                         let contexts = extract_context(&text, &keyword, limit);
                         if !contexts.is_empty() {
-                            results.insert(path.clone(), Value::list(contexts.into_iter().map(Value::str).collect()));
+                            results.insert(
+                                path.clone(),
+                                Value::list(contexts.into_iter().map(Value::str).collect()),
+                            );
                         }
                     }
                 }
             }
             processed += meta.len();
             if last_emit.elapsed() >= UPDATE_INTERVAL || i == total - 1 {
-                report(ctx, format!("Searching file {}/{total}...", i + 1), processed as f64 / total_bytes as f64);
+                report(
+                    ctx,
+                    format!("Searching file {}/{total}...", i + 1),
+                    processed as f64 / total_bytes as f64,
+                );
                 last_emit = Instant::now();
             }
         }

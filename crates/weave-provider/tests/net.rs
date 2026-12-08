@@ -36,8 +36,11 @@ fn reach(grant: &[&str], name: &str, port: u16) -> f64 {
     if !grant.is_empty() {
         let list = grant.iter().map(|g| format!("{g:?}")).collect::<Vec<_>>().join(", ");
         let m = std::fs::read_to_string(set.join("weave-plugin.toml")).unwrap();
-        std::fs::write(set.join("weave-plugin.toml"), m.replace("threads = true", &format!("threads = true\nnet = [{list}]")))
-            .unwrap();
+        std::fs::write(
+            set.join("weave-plugin.toml"),
+            m.replace("threads = true", &format!("threads = true\nnet = [{list}]")),
+        )
+        .unwrap();
     }
     let mut h = host();
     let mut c = weave_provider::Components::default();

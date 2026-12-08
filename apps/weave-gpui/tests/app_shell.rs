@@ -19,7 +19,7 @@
 //! * the window closes cleanly: `Window::remove_window` and a parked app.
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_gpui::{AppShellConfig, AppSurface, WeaveWindow};
 use weave_view::{Client, Local};
 
@@ -36,9 +36,8 @@ struct Shell {
 /// without the window loop.
 fn open_app(cx: &mut TestAppContext, client: Box<dyn Client>, config: AppShellConfig) -> Shell {
     cx.update(gpui_kit::init);
-    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| {
-        WeaveWindow::open_app(client, config).expect("a compiled app opens")
-    });
+    let win: WindowHandle<WeaveWindow> =
+        cx.add_window(move |_w, _cx| WeaveWindow::open_app(client, config).expect("a compiled app opens"));
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -46,7 +45,9 @@ fn open_app(cx: &mut TestAppContext, client: Box<dyn Client>, config: AppShellCo
 }
 
 fn call(s: &mut Shell, method: &str, params: J) -> J {
-    s.view.update(&mut s.vcx, |w, _| w.canvas.client.call(method, params)).unwrap_or_else(|e| panic!("{method}: {e}"))
+    s.view
+        .update(&mut s.vcx, |w, _| w.canvas.client.call(method, params))
+        .unwrap_or_else(|e| panic!("{method}: {e}"))
 }
 
 /// Repaint and let layout settle.
@@ -146,7 +147,12 @@ fn mirrored_compute_action_and_display_app(cx: &mut TestAppContext) {
         surfaces: vec![
             AppSurface { uid: input.clone(), title: "Text".into(), section: Some("inputs".into()), order: 0 },
             AppSurface { uid: save.clone(), title: "Save".into(), section: Some("inputs".into()), order: 1 },
-            AppSurface { uid: display.clone(), title: "Preview".into(), section: Some("outputs".into()), order: 2 },
+            AppSurface {
+                uid: display.clone(),
+                title: "Preview".into(),
+                section: Some("outputs".into()),
+                order: 2,
+            },
         ],
         show_ext_docks: false,
     };
@@ -221,9 +227,24 @@ fn two_pane_auto_surface_layout_and_section_order(cx: &mut TestAppContext) {
     let config = AppShellConfig {
         title: "Two panes".into(),
         surfaces: vec![
-            AppSurface { uid: display.clone(), title: "Preview".into(), section: Some("outputs".into()), order: 2 },
-            AppSurface { uid: second.clone(), title: "Second".into(), section: Some("inputs".into()), order: 1 },
-            AppSurface { uid: first.clone(), title: "First".into(), section: Some("inputs".into()), order: 0 },
+            AppSurface {
+                uid: display.clone(),
+                title: "Preview".into(),
+                section: Some("outputs".into()),
+                order: 2,
+            },
+            AppSurface {
+                uid: second.clone(),
+                title: "Second".into(),
+                section: Some("inputs".into()),
+                order: 1,
+            },
+            AppSurface {
+                uid: first.clone(),
+                title: "First".into(),
+                section: Some("inputs".into()),
+                order: 0,
+            },
         ],
         show_ext_docks: false,
     };

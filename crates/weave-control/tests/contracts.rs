@@ -18,15 +18,22 @@ use weave_control::{draft_event_specs, draft_method_specs, method_specs, ops::OP
 
 fn check(contract: &str, minor: u32, file: &str, now: J) {
     let rev = revisions(contract).find(|r| r.major == 1 && r.minor == minor).expect("in the table");
-    let path = format!("{}/../weave-contracts/contracts/{contract}/{}/{file}", env!("CARGO_MANIFEST_DIR"),
-                       rev.revision());
+    let path = format!(
+        "{}/../weave-contracts/contracts/{contract}/{}/{file}",
+        env!("CARGO_MANIFEST_DIR"),
+        rev.revision()
+    );
     let text = serde_json::to_string_pretty(&now).unwrap() + "\n";
     if std::env::var("WEAVE_BLESS").as_deref() == Ok("1") {
         std::fs::write(&path, &text).unwrap();
         return;
     }
     let frozen: J = serde_json::from_str(rev.file(file).expect("the file")).unwrap();
-    assert!(frozen == now, "{} changed since it was frozen: a new revision, not an edit ({path})", rev.name());
+    assert!(
+        frozen == now,
+        "{} changed since it was frozen: a new revision, not an edit ({path})",
+        rev.name()
+    );
 }
 
 #[test]
@@ -38,7 +45,8 @@ fn the_method_table_is_weave_control_1_0() {
 #[test]
 fn the_draft_method_table_is_weave_control_1_1_draft() {
     // 1.0's methods, then the draft's: a minor revision only adds.
-    let methods: Vec<J> = method_specs().iter().chain(draft_method_specs().iter()).map(|m| m.to_json()).collect();
+    let methods: Vec<J> =
+        method_specs().iter().chain(draft_method_specs().iter()).map(|m| m.to_json()).collect();
     let events: Vec<J> = draft_event_specs().iter().map(|e| e.to_json()).collect();
     check(
         "weave-control",

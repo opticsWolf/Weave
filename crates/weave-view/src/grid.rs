@@ -145,10 +145,16 @@ mod tests {
         assert_eq!((xs.len(), ys.len()), (151, 101), "15251 dots, all drawn");
         let wider = Rect::new(0.0, 0.0, 9000.0, 6000.0);
         let (xs, _) = lines(wider, 20.0, GridType::DotsAccent);
-        assert!(xs.iter().all(|&(x, accent)| accent && (x / 100.0).fract() == 0.0), "every fifth, the accents");
+        assert!(
+            xs.iter().all(|&(x, accent)| accent && (x / 100.0).fract() == 0.0),
+            "every fifth, the accents"
+        );
         assert_eq!(xs.len(), 91);
         assert!(!lines(wide, 20.0, GridType::Lines).0.is_empty(), "252 lines");
-        assert!(lines(Rect::new(0.0, 0.0, 1e7, 1e7), 20.0, GridType::Dots).0.is_empty(), "past every stride: none");
+        assert!(
+            lines(Rect::new(0.0, 0.0, 1e7, 1e7), 20.0, GridType::Dots).0.is_empty(),
+            "past every stride: none"
+        );
     }
 
     #[test]

@@ -96,7 +96,10 @@ impl Kernel for SlowTask {
             let elapsed_s = start.elapsed().as_secs_f64();
             let pct = ((elapsed_s / duration) * 100.0).clamp(1.0, 99.0).round() as i32;
             ctx.progress(pct);
-            ctx.display("status_text", Value::str(format!("Running {pct}% ({elapsed_s:.2}/{duration:.2} s)")));
+            ctx.display(
+                "status_text",
+                Value::str(format!("Running {pct}% ({elapsed_s:.2}/{duration:.2} s)")),
+            );
         }
         let elapsed = (start.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
         if fail {

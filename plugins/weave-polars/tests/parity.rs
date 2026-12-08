@@ -51,12 +51,7 @@ fn as_json(f: &Frame) -> Json {
     use weave_core::value::Table;
     let cells: Vec<Json> = (0..f.height())
         .map(|r| {
-            Json::Array(
-                f.columns()
-                    .iter()
-                    .map(|c| c.text(r).map_or(Json::Null, Json::String))
-                    .collect(),
-            )
+            Json::Array(f.columns().iter().map(|c| c.text(r).map_or(Json::Null, Json::String)).collect())
         })
         .collect();
     serde_json::json!({"columns": f.names(), "dtypes": Table::dtypes(f), "cells": cells})
@@ -187,7 +182,11 @@ fn the_writer_refuses_as_v6_does() {
         (inputs(&[("table", Value::Int(3))]), "table is a int, not a DataFrame."),
         (inputs(&[("table", sample().into_value())]), "Pick where to save the workbook."),
         (
-            inputs(&[("table", sample().into_value()), ("target", target.clone()), ("sheet", Value::str("a/b"))]),
+            inputs(&[
+                ("table", sample().into_value()),
+                ("target", target.clone()),
+                ("sheet", Value::str("a/b")),
+            ]),
             "Sheet 'a/b': a sheet name cannot contain /.",
         ),
         (

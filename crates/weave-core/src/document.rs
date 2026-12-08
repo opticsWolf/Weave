@@ -1347,7 +1347,10 @@ mod tests {
         let aid = t.id(&a);
         assert_eq!(t.eng.title(aid).unwrap(), "Constant");
         assert_eq!(t.eng.state(aid).unwrap(), NodeState::Normal);
-        assert_eq!(t.doc.meta(&a), NodeMeta { pos: (0.0, 0.0), size: None, minimized: false, ports_collapsed: false, color: None });
+        assert_eq!(
+            t.doc.meta(&a),
+            NodeMeta { pos: (0.0, 0.0), size: None, minimized: false, ports_collapsed: false, color: None }
+        );
     }
 
     #[test]

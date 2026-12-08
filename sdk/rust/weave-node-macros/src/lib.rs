@@ -299,10 +299,7 @@ fn find_top_level_in(s: &str) -> Option<(usize, usize)> {
             quote = Some(ch);
             continue;
         }
-        if s[i..].starts_with("in")
-            && i > 0
-            && s[..i].chars().next_back().is_some_and(char::is_whitespace)
-        {
+        if s[i..].starts_with("in") && i > 0 && s[..i].chars().next_back().is_some_and(char::is_whitespace) {
             let after = &s[i + 2..];
             if after.starts_with(char::is_whitespace) || after.starts_with('(') || after.starts_with('[') {
                 return Some((i, i + 2));
@@ -334,7 +331,9 @@ fn parse_show_when_str(s: &LitStr) -> syn::Result<ShowWhenExpr> {
             .strip_prefix('(')
             .and_then(|r| r.strip_suffix(')'))
             .or_else(|| rhs.strip_prefix('[').and_then(|r| r.strip_suffix(']')))
-            .ok_or_else(|| syn::Error::new(s.span(), "show_when `in` expects `('a', 'b')` or `['a', 'b']`"))?;
+            .ok_or_else(|| {
+                syn::Error::new(s.span(), "show_when `in` expects `('a', 'b')` or `['a', 'b']`")
+            })?;
         let mut values = Vec::new();
         for item in split_csv_respecting_quotes(inner) {
             values.push(parse_json_literal(&item, s.span())?);
@@ -906,11 +905,8 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
 
         let is_unit = matches!(ty, Type::Tuple(t) if t.elems.is_empty());
         let (tname, optional) = type_name(ty);
-        let port_datatype = fa
-            .datatype
-            .as_ref()
-            .map(|d| d.value())
-            .unwrap_or_else(|| datatype_of(&tname).to_string());
+        let port_datatype =
+            fa.datatype.as_ref().map(|d| d.value()).unwrap_or_else(|| datatype_of(&tname).to_string());
         let description = fa.description.as_ref().map(|d| d.value()).unwrap_or_default();
         let label_json = if fa.no_label {
             quote!(::weave_node::Json::Null)
@@ -953,11 +949,13 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                     .as_ref()
                     .map(|d| d.value())
                     .unwrap_or_else(|| control_datatype_of(&ckind, &tname).to_string());
-                let role_str = fa
-                    .role
-                    .as_ref()
-                    .map(|r| r.value())
-                    .unwrap_or_else(|| if is_bidir { "BIDIRECTIONAL".into() } else { "INTERNAL".into() });
+                let role_str = fa.role.as_ref().map(|r| r.value()).unwrap_or_else(|| {
+                    if is_bidir {
+                        "BIDIRECTIONAL".into()
+                    } else {
+                        "INTERNAL".into()
+                    }
+                });
 
                 let choices = match &fa.choices {
                     Some(e) => quote!(::weave_node::json!(#e)),
@@ -1044,7 +1042,9 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                 let on_click_json = match &fa.on_click {
                     Some(HookTarget::Method(s)) => {
                         let ident = format_ident!("{}", s.value());
-                        action_arms.push(quote!(#name => ::weave_node::IntoHookResult::into_hook_result(self.#ident(ui)),));
+                        action_arms.push(
+                            quote!(#name => ::weave_node::IntoHookResult::into_hook_result(self.#ident(ui)),),
+                        );
                         let sv = s.value();
                         quote!(::weave_node::json!(#sv))
                     }
@@ -1060,7 +1060,9 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                         quote!(::weave_node::json!(#s))
                     }
                     Some(HookTarget::InherentDefault) => {
-                        action_arms.push(quote!(#name => ::weave_node::IntoHookResult::into_hook_result(self.#fid(ui)),));
+                        action_arms.push(
+                            quote!(#name => ::weave_node::IntoHookResult::into_hook_result(self.#fid(ui)),),
+                        );
                         quote!(::weave_node::json!(#name))
                     }
                     None => quote!(::weave_node::Json::Null),
@@ -1108,24 +1110,31 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                     (None, "table") => quote!(::weave_node::json!([])),
                     _ => quote!(::weave_node::Json::Null),
                 };
-                let cdatatype = fa.datatype.as_ref().map(|d| d.value()).unwrap_or_else(|| "string".to_string());
-                controls.push(quote!(::weave_node::control(::weave_node::json!({
-                    "kind": #ckind, "name": #name, "label": #label_json, "description": #description,
-                    "role": "DISPLAY", "datatype": #cdatatype, "persisted": false, "default": #default,
-                    "show_when": #show_when, "muted": #muted, "format": #format,
-                    "language": #language, "columns": #columns,
-                }), ::weave_node::Json::Null)));
+                let cdatatype =
+                    fa.datatype.as_ref().map(|d| d.value()).unwrap_or_else(|| "string".to_string());
+                controls.push(quote!(::weave_node::control(
+                    ::weave_node::json!({
+                        "kind": #ckind, "name": #name, "label": #label_json, "description": #description,
+                        "role": "DISPLAY", "datatype": #cdatatype, "persisted": false, "default": #default,
+                        "show_when": #show_when, "muted": #muted, "format": #format,
+                        "language": #language, "columns": #columns,
+                    }),
+                    ::weave_node::Json::Null
+                )));
             }
             FieldRole::Progress => {
                 let default = match &fa.default {
                     Some(e) => quote!(::weave_node::json!(#e)),
                     None => quote!(::weave_node::json!(0.0)),
                 };
-                controls.push(quote!(::weave_node::control(::weave_node::json!({
-                    "kind": "progress", "name": #name, "label": #label_json, "description": #description,
-                    "role": "DISPLAY", "datatype": "float", "persisted": false, "default": #default,
-                    "show_when": #show_when,
-                }), ::weave_node::Json::Null)));
+                controls.push(quote!(::weave_node::control(
+                    ::weave_node::json!({
+                        "kind": "progress", "name": #name, "label": #label_json, "description": #description,
+                        "role": "DISPLAY", "datatype": "float", "persisted": false, "default": #default,
+                        "show_when": #show_when,
+                    }),
+                    ::weave_node::Json::Null
+                )));
             }
             FieldRole::Action => {
                 let ckind = fa.kind.as_ref().map(|k| k.value()).unwrap_or_else(|| "action".to_string());
@@ -1133,7 +1142,10 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                 let (on_click_str, arm_call) = match &fa.on_click {
                     Some(HookTarget::Method(s)) => {
                         let ident = format_ident!("{}", s.value());
-                        (s.value(), Some(quote!(::weave_node::IntoHookResult::into_hook_result(self.#ident(ui)))))
+                        (
+                            s.value(),
+                            Some(quote!(::weave_node::IntoHookResult::into_hook_result(self.#ident(ui)))),
+                        )
                     }
                     Some(HookTarget::Path(p)) => {
                         let s = quote!(#p).to_string().replace(' ', "");
@@ -1149,16 +1161,22 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                         if attrs.on_action.is_some() {
                             (name.clone(), None)
                         } else {
-                            (name.clone(), Some(quote!(::weave_node::IntoHookResult::into_hook_result(self.#fid(ui)))))
+                            (
+                                name.clone(),
+                                Some(quote!(::weave_node::IntoHookResult::into_hook_result(self.#fid(ui)))),
+                            )
                         }
                     }
                 };
-                controls.push(quote!(::weave_node::control(::weave_node::json!({
-                    "kind": #ckind, "name": #name, "label": #label_json, "description": #description,
-                    "role": "ACTION", "datatype": "any", "persisted": false,
-                    "on_click": #on_click_str, "enabled": #enabled,
-                    "show_when": #show_when,
-                }), ::weave_node::Json::Null)));
+                controls.push(quote!(::weave_node::control(
+                    ::weave_node::json!({
+                        "kind": #ckind, "name": #name, "label": #label_json, "description": #description,
+                        "role": "ACTION", "datatype": "any", "persisted": false,
+                        "on_click": #on_click_str, "enabled": #enabled,
+                        "show_when": #show_when,
+                    }),
+                    ::weave_node::Json::Null
+                )));
                 if let Some(call) = arm_call {
                     action_arms.push(quote!(#name => #call,));
                 }
@@ -1166,12 +1184,8 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
         }
     }
 
-    let description = attrs
-        .description
-        .as_ref()
-        .map(|d| d.value())
-        .or_else(|| doc_comment(&input))
-        .unwrap_or_default();
+    let description =
+        attrs.description.as_ref().map(|d| d.value()).or_else(|| doc_comment(&input)).unwrap_or_default();
     let kind_text = kind.value();
     let short = kind_text.rsplit(['.', ':']).next().unwrap_or(&kind_text).to_string();
     let name = attrs.name.as_ref().map(|n| n.value()).unwrap_or_else(|| short.clone());
@@ -1204,14 +1218,13 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
     });
     let migrate = match &attrs.migrate {
         Some(path) => quote!(#path(from_api, state)),
-        None => quote!(::weave_node::no_migration(#kind, <Self as ::weave_node::Node>::STATE_API, from_api, state)),
+        None => {
+            quote!(::weave_node::no_migration(#kind, <Self as ::weave_node::Node>::STATE_API, from_api, state))
+        }
     };
 
-    let resident_insert = if is_resident {
-        quote!(decl["resident"] = ::weave_node::json!(true);)
-    } else {
-        quote!()
-    };
+    let resident_insert =
+        if is_resident { quote!(decl["resident"] = ::weave_node::json!(true);) } else { quote!() };
 
     let dynamic_impl = if is_dynamic {
         quote! {

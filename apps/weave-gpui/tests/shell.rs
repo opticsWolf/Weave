@@ -5,7 +5,7 @@
 //! testing, simulated input), on a native document and over TCP.
 
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local, Outcome};
 
@@ -62,7 +62,12 @@ fn double_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>, modifiers:
         click_count: 2,
         first_mouse: false,
     });
-    s.vcx.simulate_event(gpui_kit::MouseUpEvent { position: at, modifiers, button: MouseButton::Left, click_count: 2 });
+    s.vcx.simulate_event(gpui_kit::MouseUpEvent {
+        position: at,
+        modifiers,
+        button: MouseButton::Left,
+        click_count: 2,
+    });
     s.vcx.run_until_parked();
 }
 
@@ -163,9 +168,15 @@ fn the_poll_evaluates_what_turned_dirty_without_f5(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({"value": 1.0}));
     let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({"B": 5.0}));
-    call(&mut s, "wire.connect", json!({"src": a, "output": "out", "dst": b, "input": "A", "check_types": false}));
+    call(
+        &mut s,
+        "wire.connect",
+        json!({"src": a, "output": "out", "dst": b, "input": "A", "check_types": false}),
+    );
     poll_until_clean(&mut s, &[&a, &b]);
-    let value = |s: &mut Shell| call(s, "node.cached", json!({"uid": b, "port": "result"}))["value"].as_f64().unwrap();
+    let value = |s: &mut Shell| {
+        call(s, "node.cached", json!({"uid": b, "port": "result"}))["value"].as_f64().unwrap()
+    };
     assert_eq!(value(&mut s), 6.0, "evaluated without F5");
     call(&mut s, "param.set", json!({"uid": a, "name": "value", "value": 10.0}));
     poll_until_clean(&mut s, &[&a, &b]);
@@ -174,7 +185,7 @@ fn the_poll_evaluates_what_turned_dirty_without_f5(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
-    use weave_control::{native::NativeSession, server::Protocol, server::Server, Control};
+    use weave_control::{Control, native::NativeSession, server::Protocol, server::Server};
     let mut server = Server::new();
     let addr = server.listen_tcp("127.0.0.1:0", Protocol::Control).unwrap().to_string();
     let serving = std::thread::spawn(move || {
@@ -209,7 +220,8 @@ fn type_into(s: &mut Shell, selector: String, text: &str) {
 /// A click on a spin box's up or down chevron, at the right edge of its
 /// bounds.
 fn step(s: &mut Shell, selector: String, up: bool) {
-    let b = s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}"));
+    let b =
+        s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}"));
     let y = if up { b.top() + b.size.height / 4.0 } else { b.bottom() - b.size.height / 4.0 };
     s.vcx.simulate_click(gpui_kit::point(b.right() - gpui_kit::px(6.0), y), Modifiers::none());
     s.vcx.run_until_parked();
@@ -222,7 +234,8 @@ fn set_zoom(s: &mut Shell, zoom: f64) {
 }
 
 fn size(s: &mut Shell, selector: String) -> (f32, f32) {
-    let b = s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}"));
+    let b =
+        s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}"));
     (f32::from(b.size.width), f32::from(b.size.height))
 }
 
@@ -240,7 +253,10 @@ fn a_nodes_form_widgets_scale_with_the_canvas_zoom(cx: &mut TestAppContext) {
     for &(z, node, input) in &at[1..] {
         let z = z as f32;
         let near = |a: f32, b: f32| (a - b).abs() <= 1.5_f32.max(b * 0.04);
-        assert!(near(node.0, node1.0 * z) && near(node.1, node1.1 * z), "the node scales: {node:?} at {z} vs {node1:?}");
+        assert!(
+            near(node.0, node1.0 * z) && near(node.1, node1.1 * z),
+            "the node scales: {node:?} at {z} vs {node1:?}"
+        );
         assert!(
             near(input.0, input1.0 * z) && near(input.1, input1.1 * z),
             "the input in the node scales with it: {input:?} at {z} vs {input1:?} at 1"
@@ -309,7 +325,10 @@ fn a_history_path_field_offers_its_recent_paths(cx: &mut TestAppContext) {
     });
     refresh(&mut s);
     // An editable combo from the start, as Qt's history `PathPicker` is.
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:recent"))).is_some(), "a combo before it remembers any");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:op:recent"))).is_some(),
+        "a combo before it remembers any"
+    );
     s.view.update(&mut s.vcx, |w, _| {
         let node = w.canvas.graph.nodes.get_mut(&m).unwrap();
         let p = node.params.iter_mut().find(|p| p.name == "op").unwrap();
@@ -349,7 +368,10 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_none());
     // A click opens the source; leaving it commits the text.
     click(&mut s, view);
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_some(), "the source to edit");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_some(),
+        "the source to edit"
+    );
     s.vcx.simulate_keystrokes("ctrl-a");
     s.vcx.simulate_input("Multiply (A * B)");
     s.vcx.run_until_parked();
@@ -389,7 +411,10 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
     assert_eq!(after - before, 2.0 * weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "two tall rows");
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:code"))).is_some(), "the editor on the node");
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:changes:code"))).is_some(), "the diff on the node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:changes:code"))).is_some(),
+        "the diff on the node"
+    );
     let (view_, m_) = (s.view.clone(), m.clone());
     let diff = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "changes", "node", window, cx));
     assert_eq!(diff.map(|d| d.0), Some("-a\n+b".to_string()), "the diff's text");
@@ -473,7 +498,10 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
                     "columns": ["a"], "default": [[1, "x"]]})),
     );
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:items"))).is_some(), "the tree on the node");
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(), "the table on the node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(),
+        "the table on the node"
+    );
     let grid = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).expect("a table model");
     let (headers, rows) = s.vcx.update(|_, cx| (grid.read(cx).headers().to_vec(), grid.read(cx).rows()));
     assert_eq!(headers, vec!["a", ""], "padded headers");
@@ -497,7 +525,8 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
     // A table edited in place.
     redeclare_op(&mut s, &m, json!({"kind": "table", "columns": ["x", "y"], "editable": true}), None);
     s.view.update(&mut s.vcx, |w, cx| {
-        let f = w.canvas.form(&m).unwrap().fields.into_iter().find(|f| f.name.as_deref() == Some("op")).unwrap();
+        let f =
+            w.canvas.form(&m).unwrap().fields.into_iter().find(|f| f.name.as_deref() == Some("op")).unwrap();
         w.edit_field(&m, &f, json!([[1, 2.5]]), cx);
     });
     refresh(&mut s);
@@ -524,10 +553,11 @@ mod scoped {
     pub const KIND: &str = "Scoped";
 
     fn spec() -> NodeSpec {
-        NodeSpec::new(KIND)
-            .output("out", "int")
-            .param("root", Role::Internal, Value::str(""))
-            .param("modes", Role::Internal, Value::list(Vec::new()))
+        NodeSpec::new(KIND).output("out", "int").param("root", Role::Internal, Value::str("")).param(
+            "modes",
+            Role::Internal,
+            Value::list(Vec::new()),
+        )
     }
 
     struct Factory;
@@ -539,7 +569,10 @@ mod scoped {
                     Value::Str(s) => s.to_string(),
                     _ => String::new(),
                 };
-                ctx.display("modes", Value::from_json(&serde_json::json!({"roots": [root], "ceiling": null})));
+                ctx.display(
+                    "modes",
+                    Value::from_json(&serde_json::json!({"roots": [root], "ceiling": null})),
+                );
                 Ok(KernelOutput::Scalar(Value::Int(1)))
             });
             (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
@@ -555,7 +588,10 @@ mod scoped {
         }
         weave_view::Local {
             control: weave_control::Control::new().with_drafts(true),
-            session: Box::new(weave_control::native::NativeSession::new(std::sync::Arc::new(Factory), vec![d])),
+            session: Box::new(weave_control::native::NativeSession::new(
+                std::sync::Arc::new(Factory),
+                vec![d],
+            )),
         }
     }
 }
@@ -575,23 +611,34 @@ fn a_permission_tree_lists_through_the_host_and_cycles_a_paths_mode(cx: &mut Tes
     let m = add(&mut s, scoped::KIND, [40.0, 40.0], json!({"root": r}));
     call(&mut s, "graph.evaluate", json!({}));
     refresh(&mut s);
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:modes:items"))).is_some(), "the tree on the node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:modes:items"))).is_some(),
+        "the tree on the node"
+    );
     let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("a tree model");
     let rows = |s: &mut Shell, parent: Option<usize>| {
         s.vcx.update(|_, cx| {
             let md = model.read(cx);
-            md.children(parent).iter().map(|&id| (id, md.cells(id)[0].display(None).to_string())).collect::<Vec<_>>()
+            md.children(parent)
+                .iter()
+                .map(|&id| (id, md.cells(id)[0].display(None).to_string()))
+                .collect::<Vec<_>>()
         })
     };
     let top = rows(&mut s, None);
     assert_eq!(top.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["root"], "the root, by name");
     let below = rows(&mut s, Some(top[0].0));
-    assert_eq!(below.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["sub", "a.txt"], "listed, folders first");
+    assert_eq!(
+        below.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["sub", "a.txt"],
+        "listed, folders first"
+    );
     let (sub, a) = (below[0].0, below[1].0);
     assert_eq!(rows(&mut s, Some(sub)).len(), 1, "a folder not opened yet holds a stand-in row");
 
     // A click cycles blocked -> read, sent as a rule.
-    let check = |s: &mut Shell, id: usize| s.vcx.update(|_, cx| model.read(cx).node(id).and_then(|n| n.check));
+    let check =
+        |s: &mut Shell, id: usize| s.vcx.update(|_, cx| model.read(cx).node(id).and_then(|n| n.check));
     assert_eq!(check(&mut s, a), Some(CheckState::Unchecked), "no rule: blocked");
     let tick = |s: &mut Shell, id: usize| {
         s.vcx.update(|_, cx| {
@@ -643,9 +690,10 @@ fn a_permission_tree_opens_and_closes_its_folders_in_every_place_it_shows(cx: &m
     call(&mut s, "graph.evaluate", json!({}));
     refresh(&mut s);
     let node = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("the node's tree");
-    let first = |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, parent: Option<usize>| {
-        s.vcx.update(|_, cx| md.read(cx).children(parent).first().copied())
-    };
+    let first =
+        |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, parent: Option<usize>| {
+            s.vcx.update(|_, cx| md.read(cx).children(parent).first().copied())
+        };
     let open = |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, id: usize, on: bool| {
         s.vcx.update(|_, cx| {
             md.update(cx, |m, cx| {
@@ -677,8 +725,18 @@ fn a_permission_tree_opens_and_closes_its_folders_in_every_place_it_shows(cx: &m
     let ptop = first(&mut s, &panel, None).unwrap();
     let psub = first(&mut s, &panel, Some(ptop)).unwrap();
     let pdeep = first(&mut s, &panel, Some(psub)).unwrap();
-    assert!(is_open(&mut s, &panel, psub) && is_open(&mut s, &panel, pdeep), "built open as the node shows it");
-    let leaf = s.vcx.update(|_, cx| panel.read(cx).children(Some(pdeep)).iter().map(|&c| panel.read(cx).cells(c)[0].display(None).to_string()).collect::<Vec<_>>());
+    assert!(
+        is_open(&mut s, &panel, psub) && is_open(&mut s, &panel, pdeep),
+        "built open as the node shows it"
+    );
+    let leaf = s.vcx.update(|_, cx| {
+        panel
+            .read(cx)
+            .children(Some(pdeep))
+            .iter()
+            .map(|&c| panel.read(cx).cells(c)[0].display(None).to_string())
+            .collect::<Vec<_>>()
+    });
     assert_eq!(leaf, ["leaf.txt"], "and listed");
 
     // Closed in the panel: closed on the node; opened again: open there.
@@ -707,7 +765,9 @@ fn a_permission_trees_menu_sets_a_level_or_everything_and_keeps_folders_open(cx:
     refresh(&mut s);
     let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("a tree model");
     let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "modes", "node")).expect("a tree view");
-    let child = |s: &mut Shell, parent: usize, i: usize| s.vcx.update(|_, cx| model.read(cx).children(Some(parent))[i]);
+    let child = |s: &mut Shell, parent: usize, i: usize| {
+        s.vcx.update(|_, cx| model.read(cx).children(Some(parent))[i])
+    };
     let top = s.vcx.update(|_, cx| model.read(cx).children(None)[0]);
     let sub = child(&mut s, top, 0);
     s.vcx.update(|_, cx| {
@@ -718,7 +778,8 @@ fn a_permission_trees_menu_sets_a_level_or_everything_and_keeps_folders_open(cx:
     });
     s.vcx.run_until_parked();
     let inner = child(&mut s, sub, 0);
-    let check = |s: &mut Shell, id: usize| s.vcx.update(|_, cx| model.read(cx).node(id).and_then(|n| n.check));
+    let check =
+        |s: &mut Shell, id: usize| s.vcx.update(|_, cx| model.read(cx).node(id).and_then(|n| n.check));
 
     // No row selected: only the entries over every root.
     let at = field_row(&mut s, &m, "modes");
@@ -774,13 +835,16 @@ impl Client for ArrayDisplay {
                 if end > row {
                     self.asked.borrow_mut().push((row, end - row));
                 }
-                let cells: Vec<J> = (row..end).map(|r| json!([format!("{r},0"), format!("{r},1"), format!("{r},2")])).collect();
-                Ok(json!({"rows": n, "cols": 3, "row": row, "column": 0, "columns": ["a", "1", "2"], "cells": cells}))
+                let cells: Vec<J> = (row..end)
+                    .map(|r| json!([format!("{r},0"), format!("{r},1"), format!("{r},2")]))
+                    .collect();
+                Ok(
+                    json!({"rows": n, "cols": 3, "row": row, "column": 0, "columns": ["a", "1", "2"], "cells": cells}),
+                )
             }
             "node.describe" => {
                 let mut out = self.inner.call(method, params)?;
-                out["displays"]["grid"] =
-                    json!({"$table": {"rows": n, "cols": 3, "shape": [n, 3], "dtype": "float64", "columns": []}});
+                out["displays"]["grid"] = json!({"$table": {"rows": n, "cols": 3, "shape": [n, 3], "dtype": "float64", "columns": []}});
                 Ok(out)
             }
             _ => self.inner.call(method, params),
@@ -804,7 +868,10 @@ fn an_array_table_display_reads_only_the_rows_it_draws(cx: &mut TestAppContext) 
                     "columns": ["a"], "default": []})),
     );
     let m = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.order.last().cloned()).unwrap();
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(), "the table on the node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(),
+        "the table on the node"
+    );
     let grid = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).expect("a table model");
     let fetched = |asked: &std::rc::Rc<std::cell::RefCell<Vec<(usize, usize)>>>| -> usize {
         asked.borrow().iter().map(|w| w.1).sum()
@@ -863,7 +930,10 @@ fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) 
     redeclare_op(&mut s, &m, json!({"kind": "list", "placeholder": "an item", "editable": true}), None);
     let op = param(&mut s, &m, "op");
     let first = op.as_str().expect("arithmetic's op is text").to_string();
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:list:items"))).is_some(), "the items on the node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:op:list:items"))).is_some(),
+        "the items on the node"
+    );
     // Type into the add field; Enter adds the item.
     click(&mut s, format!("node-field:{m}:op:list:entry"));
     s.vcx.simulate_input("second");
@@ -905,7 +975,11 @@ fn a_folder_list_adds_each_picked_folder_once(cx: &mut TestAppContext) {
         s.view.update(&mut s.vcx, |w, cx| w.list_add_path(&slot, picked, cx));
         refresh(&mut s);
     }
-    assert_eq!(param(&mut s, &m, "op"), json!([first, "D:/data/a", "D:/data/b"]), "each folder once, in order");
+    assert_eq!(
+        param(&mut s, &m, "op"),
+        json!([first, "D:/data/a", "D:/data/b"]),
+        "each folder once, in order"
+    );
 }
 
 #[gpui_kit::test]
@@ -929,11 +1003,19 @@ fn arrange_copy_paste_and_routed_wires_from_the_toolbar(cx: &mut TestAppContext)
     let mut s = open(cx, Box::new(Local::native()));
     let c = add(&mut s, "weave.core.constant", [400.0, 300.0], json!({"value": 1.0}));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
-    call(&mut s, "wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}));
+    call(
+        &mut s,
+        "wire.connect",
+        json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}),
+    );
     refresh(&mut s);
     click(&mut s, "tool:arrange".into());
     let graph = call(&mut s, "graph.describe", json!({}));
-    let x = |uid: &str| graph["nodes"].as_array().unwrap().iter().find(|n| n["uid"] == uid).unwrap()["pos"][0].as_f64().unwrap();
+    let x = |uid: &str| {
+        graph["nodes"].as_array().unwrap().iter().find(|n| n["uid"] == uid).unwrap()["pos"][0]
+            .as_f64()
+            .unwrap()
+    };
     assert!(x(&c) < x(&m), "the source comes first");
     click(&mut s, "tool:wires".into());
     assert!(s.view.read_with(&s.vcx, |w, _| !w.canvas.layout.wires[0].route.is_empty()), "routed wires");
@@ -945,7 +1027,11 @@ fn arrange_copy_paste_and_routed_wires_from_the_toolbar(cx: &mut TestAppContext)
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 4);
     assert_eq!(graph["wires"].as_array().unwrap().len(), 2);
     click(&mut s, "tool:delete".into());
-    assert_eq!(call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 2, "the pasted pair goes");
+    assert_eq!(
+        call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(),
+        2,
+        "the pasted pair goes"
+    );
 }
 
 #[gpui_kit::test]
@@ -999,7 +1085,10 @@ fn a_node_of_a_kind_not_loaded_is_drawn_as_a_ghost(cx: &mut TestAppContext) {
     assert!(note.contains("weave.test.missing"), "{note}");
     let node = s.vcx.debug_bounds(leak(format!("node:{m}"))).expect("drawn");
     let body = s.vcx.debug_bounds(leak(format!("ghost:{m}"))).expect("its note, in the node");
-    assert!(body.top() > node.top() && body.bottom() <= node.bottom() + gpui_kit::px(1.0), "{body:?} in {node:?}");
+    assert!(
+        body.top() > node.top() && body.bottom() <= node.bottom() + gpui_kit::px(1.0),
+        "{body:?} in {node:?}"
+    );
     assert!(s.vcx.debug_bounds(leak(format!("form:{m}"))).is_none(), "a ghost has no form");
     // A known kind is not a ghost.
     let k = add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
@@ -1013,7 +1102,10 @@ fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppCon
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
     let node = s.vcx.debug_bounds(leak(format!("node:{m}"))).expect("drawn");
     let form = s.vcx.debug_bounds(leak(format!("form:{m}"))).expect("its form, in the node");
-    assert!(form.top() > node.top() && form.bottom() <= node.bottom() + gpui_kit::px(1.0), "inside the body: {form:?} in {node:?}");
+    assert!(
+        form.top() > node.top() && form.bottom() <= node.bottom() + gpui_kit::px(1.0),
+        "inside the body: {form:?} in {node:?}"
+    );
     let input = format!("node-field:{m}:B:input");
     assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "B as a spin box in the node");
     type_into(&mut s, input, "6.25");
@@ -1050,7 +1142,10 @@ fn a_dropdown_changes_again_and_again_back_to_its_first_value_too(cx: &mut TestA
     let ops = ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)"];
     let options: Vec<J> = ops.iter().map(|o| json!({"label": o, "value": o})).collect();
     redeclare_op(&mut s, &m, json!({"kind": "choice", "options": options}), None);
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:select"))).is_some(), "a dropdown on the node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{m}:op:select"))).is_some(),
+        "a dropdown on the node"
+    );
     assert_eq!(param(&mut s, &m, "op"), json!(ops[0]));
     for i in [1, 2, 0, 2, 1] {
         pick(&mut s, &m, "op", i);
@@ -1064,7 +1159,10 @@ fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) 
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     click(&mut s, format!("state:{m}"));
     assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["state"], json!("PASSTHROUGH"));
-    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()), "the slider is not a header click");
+    assert!(
+        s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()),
+        "the slider is not a header click"
+    );
     // Qt's two steps: the ports fold into the summary ports, the body and
     // its form stay; then the node minimizes; then it comes back in full.
     let full = s.view.read_with(&s.vcx, |w, _| w.canvas.layout.node(&m).unwrap().rect.h);
@@ -1101,7 +1199,8 @@ fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) 
     s.vcx.run_until_parked();
     assert_eq!(folded(&mut s), (false, false));
     // The button keeps Qt's room from the edge (and its output ports).
-    let (button, node) = (center(&mut s, format!("minimize:{m}")), s.vcx.debug_bounds(leak(format!("node:{m}"))).unwrap());
+    let (button, node) =
+        (center(&mut s, format!("minimize:{m}")), s.vcx.debug_bounds(leak(format!("node:{m}"))).unwrap());
     assert!(node.right() - button.x >= gpui_kit::px(20.0), "{:?} vs {:?}", node.right(), button.x);
 }
 
@@ -1153,8 +1252,16 @@ fn ctrl_or_shift_clicks_add_nodes_to_the_selection(cx: &mut TestAppContext) {
     assert!(!selected(&mut s).contains(&c));
     // A press on a node's form selects it too, Ctrl adding it.
     let form = s.vcx.debug_bounds(leak(format!("form:{c}"))).expect("a form");
-    s.vcx.simulate_mouse_down(gpui_kit::point(form.right() - gpui_kit::px(2.0), form.top() + gpui_kit::px(2.0)), MouseButton::Left, Modifiers::control());
-    s.vcx.simulate_mouse_up(gpui_kit::point(form.right() - gpui_kit::px(2.0), form.top() + gpui_kit::px(2.0)), MouseButton::Left, Modifiers::control());
+    s.vcx.simulate_mouse_down(
+        gpui_kit::point(form.right() - gpui_kit::px(2.0), form.top() + gpui_kit::px(2.0)),
+        MouseButton::Left,
+        Modifiers::control(),
+    );
+    s.vcx.simulate_mouse_up(
+        gpui_kit::point(form.right() - gpui_kit::px(2.0), form.top() + gpui_kit::px(2.0)),
+        MouseButton::Left,
+        Modifiers::control(),
+    );
     s.vcx.run_until_parked();
     assert_eq!(selected(&mut s).len(), 3);
 }
@@ -1190,7 +1297,11 @@ fn a_minimized_node_shows_one_summary_port_a_side_which_takes_no_wire(cx: &mut T
     let uid = |r: J| r["uid"].as_str().unwrap().to_string();
     let a = uid(c.call("node.add", json!({"kind": "weave.math.arithmetic", "pos": [40.0, 40.0]})).unwrap());
     let m = uid(c.call("node.add", json!({"kind": "weave.math.arithmetic", "pos": [300.0, 40.0]})).unwrap());
-    c.call("wire.connect", json!({"src": a, "output": "result", "dst": m, "input": "A", "check_types": false})).unwrap();
+    c.call(
+        "wire.connect",
+        json!({"src": a, "output": "result", "dst": m, "input": "A", "check_types": false}),
+    )
+    .unwrap();
     c.call("node.minimize", json!({"uid": m, "minimized": true})).unwrap();
     let mut s = open(cx, Box::new(c));
     refresh(&mut s);
@@ -1200,9 +1311,15 @@ fn a_minimized_node_shows_one_summary_port_a_side_which_takes_no_wire(cx: &mut T
     let (inp, out) = (format!("summary:{m}:in"), format!("summary:{m}:out"));
     let si = s.vcx.debug_bounds(leak(inp.clone())).expect("an input summary port");
     let so = s.vcx.debug_bounds(leak(out.clone())).expect("an output summary port");
-    assert!(si.center().x <= header.left() + gpui_kit::px(1.0) && so.center().x >= header.right() - gpui_kit::px(1.0));
+    assert!(
+        si.center().x <= header.left() + gpui_kit::px(1.0)
+            && so.center().x >= header.right() - gpui_kit::px(1.0)
+    );
     assert!(s.vcx.debug_bounds(leak(format!("port:{m}:in:A"))).is_none(), "its ports are folded into it");
-    assert!(s.vcx.debug_bounds(leak(format!("port:{a}:out:result"))).is_some(), "an expanded node keeps its own");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("port:{a}:out:result"))).is_some(),
+        "an expanded node keeps its own"
+    );
 
     // Dragging from it moves the node; it starts no wire.
     let wires = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.wires.len());
@@ -1325,7 +1442,10 @@ fn a_node_that_failed_in_the_background_says_it_waits_for_an_edit(cx: &mut TestA
 
 /// A point on the caption end of form row *name* of node *uid*.
 fn field_row(s: &mut Shell, uid: &str, name: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
-    let r = s.vcx.debug_bounds(leak(format!("node-field:{uid}:{name}"))).unwrap_or_else(|| panic!("no row {name}"));
+    let r = s
+        .vcx
+        .debug_bounds(leak(format!("node-field:{uid}:{name}")))
+        .unwrap_or_else(|| panic!("no row {name}"));
     gpui_kit::point(r.left() + gpui_kit::px(4.0), r.center().y)
 }
 
@@ -1459,7 +1579,9 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_none(), "no captions drawn");
     click(&mut s, format!("group-configure:{g}"));
     assert!(s.vcx.debug_bounds("group-tab:ports").is_some(), "it opens on Ports");
-    let ports = s.view.read_with(&s.vcx, |w, _| w.configuring_group().and_then(|d| d.spec.as_ref()).map(|p| p.ports.len()));
+    let ports = s
+        .view
+        .read_with(&s.vcx, |w, _| w.configuring_group().and_then(|d| d.spec.as_ref()).map(|p| p.ports.len()));
     assert!(ports.unwrap_or(0) >= 2, "the members' open ports are exposed: {ports:?}");
     click(&mut s, "group-port:0:visible".into());
     type_into(&mut s, "group-port:1:label".into(), "Gain");
@@ -1479,7 +1601,10 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     // From a member's menu: rename it and give one member back.
     // (its pane's corner, clear of its form)
     let pane = s.vcx.debug_bounds(leak(format!("pane:{a}"))).expect("a pane");
-    right_click(&mut s, gpui_kit::point(pane.origin.x + gpui_kit::px(2.0), pane.origin.y + gpui_kit::px(2.0)));
+    right_click(
+        &mut s,
+        gpui_kit::point(pane.origin.x + gpui_kit::px(2.0), pane.origin.y + gpui_kit::px(2.0)),
+    );
     click(&mut s, "menu:configure-group".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_some());
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.configuring_group().map(|d| d.members.len())), Some(3));
@@ -1492,7 +1617,10 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert_eq!(now["uuid"], json!(g));
     assert_eq!(now["title"], "Pair");
     assert_eq!(now["members"], json!([a, b]), "{c} went back to the canvas");
-    assert!(now["layout"].to_string().contains(&a) && !now["layout"].to_string().contains(&c), "its pane went too");
+    assert!(
+        now["layout"].to_string().contains(&a) && !now["layout"].to_string().contains(&c),
+        "its pane went too"
+    );
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.layout.group_boxes.len()), 1);
     assert!(s.vcx.debug_bounds(leak(format!("pane:{c}"))).is_none(), "{c} is a node again");
     assert!(s.vcx.debug_bounds(leak(format!("node:{c}"))).is_some());
@@ -1507,7 +1635,11 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
     let title = center(&mut s, format!("group-title:{g}"));
     right_click(&mut s, title);
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()), 3, "the header selects its members");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()),
+        3,
+        "the header selects its members"
+    );
     click(&mut s, "menu:configure-group".into());
     tab(&mut s, weave_gpui::group_dialog::MEMBERS_TAB);
     click(&mut s, "group-member:0:toggle".into());
@@ -1602,7 +1734,11 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     assert!(s.vcx.debug_bounds("menu").is_some(), "a right-click opens the canvas menu");
     let menu_w = s.vcx.debug_bounds("menu").unwrap().size.width;
     let top = s.vcx.debug_bounds("menu").unwrap().top();
-    assert!((f32::from(top) - f32::from(empty.y)).abs() < 2.0, "it opens at the click: {top:?} vs {:?}", empty.y);
+    assert!(
+        (f32::from(top) - f32::from(empty.y)).abs() < 2.0,
+        "it opens at the click: {top:?} vs {:?}",
+        empty.y
+    );
     assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some());
     assert!(s.vcx.debug_bounds("menu:browse").is_some(), "Browse Nodes");
     let search = s.vcx.debug_bounds("menu:search").expect("the search field");
@@ -1702,7 +1838,11 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     // click on the icon brings it back.
     click(&mut s, "minimap:pin".into());
     assert!(s.view.read_with(&s.vcx, |w, _| !w.minimap.pinned()));
-    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)), None, Modifiers::none());
+    s.vcx.simulate_mouse_move(
+        gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)),
+        None,
+        Modifiers::none(),
+    );
     assert!(s.view.read_with(&s.vcx, |w, _| w.minimap.due().is_some()), "a shrink is due");
     std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
     refresh(&mut s);
@@ -1717,7 +1857,11 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(60));
     refresh(&mut s);
     assert!(s.vcx.debug_bounds("minimap:lens").is_some(), "grown on hover");
-    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)), None, Modifiers::none());
+    s.vcx.simulate_mouse_move(
+        gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)),
+        None,
+        Modifiers::none(),
+    );
     std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
     refresh(&mut s);
     std::thread::sleep(Duration::from_millis(60));
@@ -1759,7 +1903,10 @@ fn node_rows_follow_the_font_size_and_a_table_takes_a_taller_node(cx: &mut TestA
     s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.5, cx));
     refresh(&mut s);
     let big = bounds(&mut s, format!("node-field:{m}:op"));
-    assert!((f32::from(big.size.height) - 1.5 * f32::from(row.size.height)).abs() < 1.0, "{big:?} vs {row:?}");
+    assert!(
+        (f32::from(big.size.height) - 1.5 * f32::from(row.size.height)).abs() < 1.0,
+        "{big:?} vs {row:?}"
+    );
     s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.0, cx));
     refresh(&mut s);
 
@@ -1792,7 +1939,11 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     s.vcx.run_until_parked();
     assert!(s.view.read_with(&s.vcx, |w, _| w.grip_lit(&a)), "lit while dragged");
     s.vcx.simulate_mouse_up(mid, MouseButton::Left, Modifiers::none());
-    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(5.0), gpui_kit::px(400.0)), None, Modifiers::none());
+    s.vcx.simulate_mouse_move(
+        gpui_kit::point(gpui_kit::px(5.0), gpui_kit::px(400.0)),
+        None,
+        Modifiers::none(),
+    );
     s.vcx.run_until_parked();
     assert!(!s.view.read_with(&s.vcx, |w, _| w.grip_lit(&a)), "dark once left");
     call(&mut s, "history.undo", json!({}));
@@ -1803,13 +1954,27 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     assert!(matches!(outcome, Some(Outcome::Resized(_))), "{outcome:?}");
     refresh(&mut s);
     let after = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
-    assert!((after.size.width - before.size.width - gpui_kit::px(60.0)).abs() < gpui_kit::px(1.5), "{before:?} {after:?}");
+    assert!(
+        (after.size.width - before.size.width - gpui_kit::px(60.0)).abs() < gpui_kit::px(1.5),
+        "{before:?} {after:?}"
+    );
     assert!((after.size.height - before.size.height - gpui_kit::px(30.0)).abs() < gpui_kit::px(1.5));
 
     // A double-click on the title opens a field; Enter keeps what is typed.
     let title = center(&mut s, format!("title:{a}"));
-    let down = |n| gpui_kit::MouseDownEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n, first_mouse: false };
-    let up = |n| gpui_kit::MouseUpEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n };
+    let down = |n| gpui_kit::MouseDownEvent {
+        button: MouseButton::Left,
+        position: title,
+        modifiers: Modifiers::none(),
+        click_count: n,
+        first_mouse: false,
+    };
+    let up = |n| gpui_kit::MouseUpEvent {
+        button: MouseButton::Left,
+        position: title,
+        modifiers: Modifiers::none(),
+        click_count: n,
+    };
     s.vcx.simulate_event(down(1));
     s.vcx.simulate_event(up(1));
     s.vcx.simulate_event(down(2));
@@ -1828,8 +1993,19 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     // Esc drops an edit.
     refresh(&mut s);
     let title = center(&mut s, format!("title:{a}"));
-    let down = |n| gpui_kit::MouseDownEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n, first_mouse: false };
-    let up = |n| gpui_kit::MouseUpEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n };
+    let down = |n| gpui_kit::MouseDownEvent {
+        button: MouseButton::Left,
+        position: title,
+        modifiers: Modifiers::none(),
+        click_count: n,
+        first_mouse: false,
+    };
+    let up = |n| gpui_kit::MouseUpEvent {
+        button: MouseButton::Left,
+        position: title,
+        modifiers: Modifiers::none(),
+        click_count: n,
+    };
     s.vcx.simulate_event(down(1));
     s.vcx.simulate_event(up(1));
     s.vcx.simulate_event(down(2));
@@ -1874,9 +2050,13 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
     click(&mut s, "menu:styles".into());
     // A submenu opens level with its item, as QMenu's does, not a row
     // lower.
-    let (styles, themes) = (s.vcx.debug_bounds("menu:styles").unwrap(), s.vcx.debug_bounds("menu:themes").unwrap());
+    let (styles, themes) =
+        (s.vcx.debug_bounds("menu:styles").unwrap(), s.vcx.debug_bounds("menu:themes").unwrap());
     assert!(themes.left() >= styles.right() - gpui_kit::px(2.0), "beside its item");
-    assert!((themes.top() - styles.top()).abs() < gpui_kit::px(4.0), "level with it: {themes:?} by {styles:?}");
+    assert!(
+        (themes.top() - styles.top()).abs() < gpui_kit::px(4.0),
+        "level with it: {themes:?} by {styles:?}"
+    );
     click(&mut s, "menu:grid-style".into());
     assert!(s.vcx.debug_bounds("menu:grid:lines-accent").is_some(), "the grid styles are open");
     click(&mut s, "menu:grid:lines-accent".into());
@@ -1896,8 +2076,19 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
     let at = center(&mut s, format!("header:{a}"));
     let ctrl = Modifiers { control: true, ..Modifiers::none() };
     for n in 1..=2 {
-        s.vcx.simulate_event(gpui_kit::MouseDownEvent { button: MouseButton::Right, position: at, modifiers: ctrl, click_count: n, first_mouse: false });
-        s.vcx.simulate_event(gpui_kit::MouseUpEvent { button: MouseButton::Right, position: at, modifiers: ctrl, click_count: n });
+        s.vcx.simulate_event(gpui_kit::MouseDownEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: ctrl,
+            click_count: n,
+            first_mouse: false,
+        });
+        s.vcx.simulate_event(gpui_kit::MouseUpEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: ctrl,
+            click_count: n,
+        });
     }
     s.vcx.run_until_parked();
     assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()));
@@ -1917,7 +2108,12 @@ fn the_font_size_scales_lace_and_the_kit_and_outlives_a_theme(cx: &mut TestAppCo
 
     let sizes = |s: &mut Shell| {
         s.view.read_with(&s.vcx, |w, cx| {
-            (w.font_scale, cx.lace().font_size, cx.lace().control_height, f32::from(gpui_kit::component::Theme::global(cx).font_size))
+            (
+                w.font_scale,
+                cx.lace().font_size,
+                cx.lace().control_height,
+                f32::from(gpui_kit::component::Theme::global(cx).font_size),
+            )
         })
     };
     let (_, font, height, rem) = sizes(&mut s);
@@ -1957,7 +2153,8 @@ fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppCon
     let dir = std::env::temp_dir().join(format!("weave-gpui-theme-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("ocean.json");
-    std::fs::write(&file, r##"{"__meta__": {"base_theme": "dark"}, "CANVAS": {"bg_color": "#102030"}}"##).unwrap();
+    std::fs::write(&file, r##"{"__meta__": {"base_theme": "dark"}, "CANVAS": {"bg_color": "#102030"}}"##)
+        .unwrap();
     let name = s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&file, cx)).unwrap();
     assert_eq!(name, "ocean");
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg), [0x10, 0x20, 0x30, 255]);
@@ -1971,7 +2168,7 @@ fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut TestAppContext) {
     use weave_gpui::dock::FIRST_INSPECTOR;
-    use weave_view::panels::{mirror_key, PanelKind};
+    use weave_view::panels::{PanelKind, mirror_key};
     let mut s = open(cx, Box::new(Local::native()));
     cx.update(weave_gpui::bind_keys);
     let dir = std::env::temp_dir().join(format!("weave-gpui-layouts-{}", std::process::id()));
@@ -1986,7 +2183,8 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     click(&mut s, format!("header:{m}"));
     assert!(s.vcx.debug_bounds("field:B").is_some());
     click(&mut s, "pin".into());
-    let pinned = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).unwrap().kind.clone());
+    let pinned =
+        |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).unwrap().kind.clone());
     assert_eq!(pinned(&mut s), PanelKind::Inspector { pinned: Some(m.clone()) });
     let node = center(&mut s, format!("node:{m}"));
     let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
@@ -2020,7 +2218,9 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     assert!(s.vcx.debug_bounds("inspector").is_none() && s.vcx.debug_bounds(leak(field.clone())).is_none());
     s.vcx.simulate_keystrokes("ctrl-1");
     s.vcx.run_until_parked();
-    let keys = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.panels.iter().map(|p| p.key.clone()).collect::<Vec<_>>());
+    let keys = |s: &mut Shell| {
+        s.view.read_with(&s.vcx, |w, _| w.panels.panels.iter().map(|p| p.key.clone()).collect::<Vec<_>>())
+    };
     assert_eq!(keys(&mut s), [FIRST_INSPECTOR.to_string(), mirror.clone()]);
     assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirror is back, its tab on top");
 
@@ -2054,7 +2254,10 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     assert!(!s.view.read_with(&s.vcx, |w, _| w.managing_layouts()));
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), ["Layout 1", "Layout 1 copy"]);
     assert!(s.view.read_with(&s.vcx, |w, _| w.unsaved()));
-    let saved: J = std::fs::read_to_string(&settings).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(J::Null);
+    let saved: J = std::fs::read_to_string(&settings)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(J::Null);
     assert!(saved.get("layouts").is_none());
 
     // A node that goes takes its mirror with it.
@@ -2144,11 +2347,22 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
     click(&mut s, "tool:file".into());
     assert!(s.vcx.debug_bounds("menu:recent:0").is_none(), "Recent Files is closed");
     click(&mut s, "menu:recent".into());
-    for entry in ["menu:file:new", "menu:file:save", "menu:file:save-as", "menu:recent:0", "menu:recent:2", "menu:file:open"] {
+    for entry in [
+        "menu:file:new",
+        "menu:file:save",
+        "menu:file:save-as",
+        "menu:recent:0",
+        "menu:recent:2",
+        "menu:file:open",
+    ] {
         assert!(s.vcx.debug_bounds(leak(entry.to_string())).is_some(), "{entry} listed");
     }
     click(&mut s, "menu:recent:2".into());
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.file.path.clone()), Some(first.clone()), "a recent file opens");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.file.path.clone()),
+        Some(first.clone()),
+        "a recent file opens"
+    );
     s.view.update(&mut s.vcx, |w, cx| w.open_path(&copy, cx)).unwrap();
 
     // A file that is not a session leaves this one as it is.
@@ -2165,12 +2379,15 @@ fn v6_sessions_of_the_library_and_the_suites_open_drawn_and_round_trip(cx: &mut 
     let dir = scratch_dir("v6");
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
     let mut s = open(cx, Box::new(Local::native()));
-    for name in ["weave-stdlib/tests/fixtures/v6_library.weave", "weave-control/tests/fixtures/v6_suites.weave"] {
+    for name in
+        ["weave-stdlib/tests/fixtures/v6_library.weave", "weave-control/tests/fixtures/v6_suites.weave"]
+    {
         let file = crates.join(name);
         let name = file.file_name().unwrap().to_str().unwrap();
         s.view.update(&mut s.vcx, |w, cx| w.open_path(&file, cx)).unwrap_or_else(|e| panic!("{name}: {e}"));
         refresh(&mut s);
-        let uids: Vec<String> = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes.keys().cloned().collect());
+        let uids: Vec<String> =
+            s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes.keys().cloned().collect());
         assert!(!uids.is_empty(), "{name}");
         for uid in &uids {
             assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(uid)), "{name}: {uid} is a ghost");
@@ -2185,7 +2402,8 @@ fn v6_sessions_of_the_library_and_the_suites_open_drawn_and_round_trip(cx: &mut 
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), first, "{name}: byte-stable");
     }
     // The Polars and function nodes are placed and drawn with their forms.
-    for kind in ["PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode", "WasmFunctionNode"] {
+    for kind in ["PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode", "WasmFunctionNode"]
+    {
         let uid = add(&mut s, kind, [40.0, 600.0], json!({}));
         assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(&uid)), "{kind}");
         assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{kind} drawn");
@@ -2242,11 +2460,14 @@ fn unsaved_changes_are_asked_about_before_new_and_before_the_window_closes(cx: &
 fn the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts(cx: &mut TestAppContext) {
     use gpui_kit::component::dock::PanelId;
     use weave_gpui::dock::FIRST_INSPECTOR;
-    use weave_view::panels::{mirror_key, DOCK_KEY};
+    use weave_view::panels::{DOCK_KEY, mirror_key};
     let dir = scratch_dir("layouts");
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
-    assert!(s.view.read_with(&s.vcx, |w, _| w.sidebars().is_some() && w.dock_skin().is_some()), "Lace's dock and sidebars");
+    assert!(
+        s.view.read_with(&s.vcx, |w, _| w.sidebars().is_some() && w.dock_skin().is_some()),
+        "Lace's dock and sidebars"
+    );
 
     // Pinned to a sidebar, a panel leaves the dock but stays open.
     let inspector = s.view.read_with(&s.vcx, |w, _| w.panel_entity(FIRST_INSPECTOR)).unwrap();
@@ -2310,14 +2531,14 @@ fn the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts(cx
 #[gpui_kit::test]
 fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestAppContext) {
     use std::sync::Arc;
-    use weave_control::{native::NativeSession, Control};
+    use weave_control::{Control, native::NativeSession};
     use weave_core::declaration::Declaration;
     use weave_core::kernels::{Catalog, Entry};
     use weave_core::node::{Hooks, Kernel, KernelError, KernelOutput, Ui};
     use weave_core::value::{Value, ValueMap};
     use weave_gpui::weave_gpui_ext::{ControlRenderer, ExtensionRegistry, FieldCtx};
-    use weave_view::field_menu::FieldCommand;
     use weave_view::Local;
+    use weave_view::field_menu::FieldCommand;
 
     struct AcmeHooks;
     impl Hooks for AcmeHooks {
@@ -2331,7 +2552,11 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
 
     struct AcmeNode;
     impl Kernel for AcmeNode {
-        fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut weave_core::node::Context) -> Result<KernelOutput, KernelError> {
+        fn compute(
+            &mut self,
+            _inputs: &ValueMap,
+            _ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
             Ok(KernelOutput::Nothing)
         }
 
@@ -2355,7 +2580,8 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
     let decl: Declaration = serde_json::from_value(raw_decl).unwrap();
     let mut catalog = Catalog::builtin();
     catalog.add(Entry::new("acme.ext_node", decl, || Box::new(AcmeNode)));
-    let declarations: Vec<Declaration> = catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    let declarations: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
     let client = Local {
         control: Control::new().with_drafts(true),
         session: Box::new(NativeSession::new(Arc::new(catalog), declarations)),
@@ -2367,8 +2593,13 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
             "x-acme.custom_slider"
         }
 
-        fn build(&self, ctx: &FieldCtx, _window: &mut gpui_kit::Window, _cx: &mut gpui_kit::App) -> gpui_kit::AnyElement {
-            use gpui_kit::{div, prelude::*, px, ElementId, MouseButton};
+        fn build(
+            &self,
+            ctx: &FieldCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
+            use gpui_kit::{ElementId, MouseButton, div, prelude::*, px};
             let host = ctx.host();
             let uid = ctx.uid.clone();
             let name = ctx.field.name.clone().unwrap_or_default();
@@ -2390,8 +2621,8 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
     reg.register_control(SliderExt);
 
     cx.update(gpui_kit::init);
-    let win: WindowHandle<WeaveWindow> =
-        cx.add_window(move |_w, _cx| WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(reg));
+    let win: WindowHandle<WeaveWindow> = cx
+        .add_window(move |_w, _cx| WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(reg));
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -2446,7 +2677,8 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
         ]
     })).unwrap();
     catalog2.add(Entry::new("acme.ext_node", decl2, || Box::new(AcmeNode)));
-    let decls2: Vec<Declaration> = catalog2.kinds().into_iter().map(|k| catalog2.get(k).unwrap().declaration.clone()).collect();
+    let decls2: Vec<Declaration> =
+        catalog2.kinds().into_iter().map(|k| catalog2.get(k).unwrap().declaration.clone()).collect();
     let mut client2 = Local {
         control: Control::new().with_drafts(true),
         session: Box::new(NativeSession::new(Arc::new(catalog2), decls2)),
@@ -2482,7 +2714,12 @@ fn extension_body_renderer_below_form_and_full_size_and_render_nodes(cx: &mut Te
             self.height
         }
 
-        fn build(&self, ctx: &BodyCtx, _window: &mut gpui_kit::Window, _cx: &mut gpui_kit::App) -> gpui_kit::AnyElement {
+        fn build(
+            &self,
+            ctx: &BodyCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
             use gpui_kit::{div, prelude::*, px};
             div()
                 .debug_selector(|| format!("custom-body-inner:{}", ctx.node.uid))
@@ -2500,7 +2737,11 @@ fn extension_body_renderer_below_form_and_full_size_and_render_nodes(cx: &mut Te
     });
 
     let mut reg = ExtensionRegistry::new();
-    reg.register_body(CustomBody { kind: node_kind.clone(), placement: BodyPlacement::BelowForm, height: 48.0 });
+    reg.register_body(CustomBody {
+        kind: node_kind.clone(),
+        placement: BodyPlacement::BelowForm,
+        height: 48.0,
+    });
     let mut s = open(cx, Box::new(Local::native()));
     s.view.update(&mut s.vcx, |w, _| w.set_extensions(reg));
     let c = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
@@ -2547,7 +2788,12 @@ fn extension_dock_panels_open_toggle_in_menu_and_hide_on_close(cx: &mut TestAppC
             self.open
         }
 
-        fn build(&self, ctx: &DockCtx, _window: &mut gpui_kit::Window, _cx: &mut gpui_kit::App) -> gpui_kit::AnyElement {
+        fn build(
+            &self,
+            ctx: &DockCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
             use gpui_kit::{div, prelude::*};
             div()
                 .debug_selector(|| format!("ext-dock-body:{}", ctx.id))
@@ -2558,12 +2804,18 @@ fn extension_dock_panels_open_toggle_in_menu_and_hide_on_close(cx: &mut TestAppC
 
     let mut reg = ExtensionRegistry::new();
     reg.register_dock(TestDock { id: "acme.monitor", title: "Monitor", side: DockSide::Right, open: true })
-        .register_dock(TestDock { id: "acme.bottom", title: "Bottom Log", side: DockSide::Bottom, open: false });
+        .register_dock(TestDock {
+            id: "acme.bottom",
+            title: "Bottom Log",
+            side: DockSide::Bottom,
+            open: false,
+        });
 
     cx.update(gpui_kit::init);
     cx.update(weave_gpui::bind_keys);
-    let win: WindowHandle<WeaveWindow> =
-        cx.add_window(move |_w, _cx| WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg));
+    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| {
+        WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg)
+    });
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -2575,7 +2827,8 @@ fn extension_dock_panels_open_toggle_in_menu_and_hide_on_close(cx: &mut TestAppC
 
     // Toggle via Layouts -> Dock Panels menu.
     let canvas_b = s.vcx.debug_bounds("canvas").unwrap();
-    let empty = gpui_kit::point(canvas_b.origin.x + gpui_kit::px(200.0), canvas_b.origin.y + gpui_kit::px(200.0));
+    let empty =
+        gpui_kit::point(canvas_b.origin.x + gpui_kit::px(200.0), canvas_b.origin.y + gpui_kit::px(200.0));
     right_click(&mut s, empty);
     choose(&mut s, "menu:layouts");
     choose(&mut s, "menu:dock-panels");
@@ -2653,7 +2906,7 @@ fn live_slow_task_polling_updates_progress_and_status_mid_compute(cx: &mut TestA
 #[gpui_kit::test]
 fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut TestAppContext) {
     use std::sync::Arc;
-    use weave_control::{native::NativeSession, Control};
+    use weave_control::{Control, native::NativeSession};
     use weave_core::declaration::Declaration;
     use weave_core::kernels::{Catalog, Entry};
     use weave_core::node::{Kernel, KernelError, KernelOutput};
@@ -2663,7 +2916,11 @@ fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut 
 
     struct BiNode;
     impl Kernel for BiNode {
-        fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut weave_core::node::Context) -> Result<KernelOutput, KernelError> {
+        fn compute(
+            &mut self,
+            _inputs: &ValueMap,
+            _ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
             Ok(KernelOutput::Nothing)
         }
     }
@@ -2683,7 +2940,8 @@ fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut 
     let decl: Declaration = serde_json::from_value(raw_decl).unwrap();
     let mut catalog = Catalog::builtin();
     catalog.add(Entry::new("acme.bi_node", decl, || Box::new(BiNode)));
-    let decls: Vec<Declaration> = catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    let decls: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
     let client = Local {
         control: Control::new().with_drafts(true),
         session: Box::new(NativeSession::new(Arc::new(catalog), decls)),
@@ -2695,7 +2953,12 @@ fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut 
             "x-acme.bi_slider"
         }
 
-        fn build(&self, ctx: &FieldCtx, _window: &mut gpui_kit::Window, _cx: &mut gpui_kit::App) -> gpui_kit::AnyElement {
+        fn build(
+            &self,
+            ctx: &FieldCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
             use gpui_kit::{div, prelude::*, px};
             let sel_id = format!("bi:{}:enabled={}", ctx.place(), ctx.enabled());
             div()
@@ -2711,8 +2974,8 @@ fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut 
     reg.register_control(BiSlider);
 
     cx.update(gpui_kit::init);
-    let win: WindowHandle<WeaveWindow> =
-        cx.add_window(move |_w, _cx| WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(reg));
+    let win: WindowHandle<WeaveWindow> = cx
+        .add_window(move |_w, _cx| WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(reg));
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -2729,7 +2992,10 @@ fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut 
     refresh(&mut s);
 
     assert!(s.vcx.debug_bounds("bi:node:enabled=false").is_some(), "canvas node must disable wired x-*");
-    assert!(s.vcx.debug_bounds("bi:inspector:Inspector:enabled=false").is_some(), "inspector must disable wired x-*");
+    assert!(
+        s.vcx.debug_bounds("bi:inspector:Inspector:enabled=false").is_some(),
+        "inspector must disable wired x-*"
+    );
     assert!(s.vcx.debug_bounds("bi:node:enabled=true").is_none());
     assert!(s.vcx.debug_bounds("bi:inspector:Inspector:enabled=true").is_none());
 }
@@ -2748,7 +3014,12 @@ fn extension_body_renderer_full_default_height_stays_inside_node_box(cx: &mut Te
             BodyPlacement::Full
         }
 
-        fn build(&self, ctx: &BodyCtx, _window: &mut gpui_kit::Window, _cx: &mut gpui_kit::App) -> gpui_kit::AnyElement {
+        fn build(
+            &self,
+            ctx: &BodyCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
             use gpui_kit::{div, prelude::*, px};
             div()
                 .debug_selector(|| format!("default-body-inner:{}", ctx.node.uid))
@@ -2762,8 +3033,9 @@ fn extension_body_renderer_full_default_height_stays_inside_node_box(cx: &mut Te
     reg.register_body(DefaultHeightBody);
 
     cx.update(gpui_kit::init);
-    let win: WindowHandle<WeaveWindow> =
-        cx.add_window(move |_w, _cx| WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg));
+    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| {
+        WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg)
+    });
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -2807,12 +3079,14 @@ fn extension_dock_panels_restore_after_close_via_apply_layout(cx: &mut TestAppCo
             true
         }
 
-        fn build(&self, ctx: &DockCtx, _window: &mut gpui_kit::Window, _cx: &mut gpui_kit::App) -> gpui_kit::AnyElement {
+        fn build(
+            &self,
+            ctx: &DockCtx,
+            _window: &mut gpui_kit::Window,
+            _cx: &mut gpui_kit::App,
+        ) -> gpui_kit::AnyElement {
             use gpui_kit::{div, prelude::*};
-            div()
-                .debug_selector(|| format!("ext-dock-body:{}", ctx.id))
-                .child("monitor")
-                .into_any_element()
+            div().debug_selector(|| format!("ext-dock-body:{}", ctx.id)).child("monitor").into_any_element()
         }
     }
 
@@ -2821,8 +3095,9 @@ fn extension_dock_panels_restore_after_close_via_apply_layout(cx: &mut TestAppCo
 
     cx.update(gpui_kit::init);
     cx.update(weave_gpui::bind_keys);
-    let win: WindowHandle<WeaveWindow> =
-        cx.add_window(move |_w, _cx| WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg));
+    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| {
+        WeaveWindow::open(Box::new(Local::native())).expect("opens").with_extensions(reg)
+    });
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -2840,29 +3115,39 @@ fn extension_dock_panels_restore_after_close_via_apply_layout(cx: &mut TestAppCo
     // Applying the open layout restores the previously closed extension panel.
     assert!(s.view.update(&mut s.vcx, |w, cx| w.apply_layout(&open_layout, cx)));
     s.vcx.run_until_parked();
-    assert!(s.vcx.debug_bounds("ext-panel:acme.monitor").is_some(), "apply_layout must restore closed DockExtension");
+    assert!(
+        s.vcx.debug_bounds("ext-panel:acme.monitor").is_some(),
+        "apply_layout must restore closed DockExtension"
+    );
     assert!(s.vcx.debug_bounds("ext-dock-body:acme.monitor").is_some());
 
     // Applying the closed layout hides the extension panel again.
     assert!(s.view.update(&mut s.vcx, |w, cx| w.apply_layout(&closed_layout, cx)));
     s.vcx.run_until_parked();
-    assert!(s.vcx.debug_bounds("ext-panel:acme.monitor").is_none(), "apply_layout must close DockExtension absent from saved layout");
+    assert!(
+        s.vcx.debug_bounds("ext-panel:acme.monitor").is_none(),
+        "apply_layout must close DockExtension absent from saved layout"
+    );
 }
 
 #[gpui_kit::test]
 fn mixed_display_and_progress_kernel_rerun_updates_form_in_window(cx: &mut TestAppContext) {
     use std::sync::Arc;
-    use weave_control::{native::NativeSession, Control};
+    use weave_control::{Control, native::NativeSession};
     use weave_core::declaration::Declaration;
     use weave_core::kernels::{Catalog, Entry};
     use weave_core::node::{Kernel, KernelError, KernelOutput};
     use weave_core::value::{Value, ValueMap};
-    use weave_view::form::PROGRESS_STEPS;
     use weave_view::Local;
+    use weave_view::form::PROGRESS_STEPS;
 
     struct MixedProgressNode;
     impl Kernel for MixedProgressNode {
-        fn compute(&mut self, inputs: &ValueMap, ctx: &mut weave_core::node::Context) -> Result<KernelOutput, KernelError> {
+        fn compute(
+            &mut self,
+            inputs: &ValueMap,
+            ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
             let mode = match inputs.get("mode") {
                 Some(Value::Float(f)) => *f as i32,
                 Some(Value::Int(i)) => *i as i32,
@@ -2899,7 +3184,8 @@ fn mixed_display_and_progress_kernel_rerun_updates_form_in_window(cx: &mut TestA
     .unwrap();
     let mut catalog = Catalog::builtin();
     catalog.add(Entry::new("acme.mixed_progress", decl, || Box::new(MixedProgressNode)));
-    let decls: Vec<Declaration> = catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    let decls: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
     let client = Local {
         control: Control::new().with_drafts(true),
         session: Box::new(NativeSession::new(Arc::new(catalog), decls)),
@@ -2966,9 +3252,11 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
         w.run_action(weave_view::actions::GROUP, cx);
     });
     refresh(&mut s);
-    let spec = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
+    let spec =
+        |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
     let g = spec(&mut s)["uuid"].as_str().unwrap().to_string();
-    let state = |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].state.clone());
+    let state =
+        |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].state.clone());
 
     // No captions, so no pane lines; the header has its three controls.
     assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_none());
@@ -2983,7 +3271,11 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
     assert_eq!(state(&mut s, &b), "DISABLED");
     s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
     refresh(&mut s);
-    assert_eq!((state(&mut s, &a), state(&mut s, &b)), ("PASSTHROUGH".into(), "PASSTHROUGH".into()), "one undo step");
+    assert_eq!(
+        (state(&mut s, &a), state(&mut s, &b)),
+        ("PASSTHROUGH".into(), "PASSTHROUGH".into()),
+        "one undo step"
+    );
     click(&mut s, format!("state:{g}"));
     click(&mut s, format!("state:{g}"));
     assert_eq!(state(&mut s, &a), "NORMAL", "and round again");
@@ -2999,13 +3291,20 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds(leak(format!("pane:{a}"))).is_none(), "minimized: no panes");
     click(&mut s, format!("minimize:{g}"));
     let now = spec(&mut s);
-    assert_eq!((now["minimized"].clone(), now.get("ports_collapsed").cloned()), (json!(false), None), "full again: {now}");
+    assert_eq!(
+        (now["minimized"].clone(), now.get("ports_collapsed").cloned()),
+        (json!(false), None),
+        "full again: {now}"
+    );
 
     // The group alone: no Group in its menu; Ungroup set off from Delete.
     s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
     let title = center(&mut s, format!("group-title:{g}"));
     right_click(&mut s, title);
-    assert!(s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::GROUP))).is_none(), "nothing to group with");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::GROUP))).is_none(),
+        "nothing to group with"
+    );
     let rows: Vec<String> = s.view.read_with(&s.vcx, |w, _| {
         w.menu_rows(w.menu.as_ref().expect("a menu"))
             .iter()
@@ -3036,7 +3335,10 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
     });
     let title = center(&mut s, format!("group-title:{g}"));
     right_click(&mut s, title);
-    assert!(s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::GROUP))).is_some(), "a group and a node");
+    assert!(
+        s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::GROUP))).is_some(),
+        "a group and a node"
+    );
     s.vcx.simulate_keystrokes("escape");
     s.vcx.run_until_parked();
 
@@ -3078,7 +3380,8 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
         });
         refresh(s);
     };
-    let spec = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
+    let spec =
+        |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
 
     // Majority: two of 2 and one 5 make a group of 2.
     paint(&mut s, &[&a, &b], 2);
@@ -3112,7 +3415,11 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     assert!(failure.0.ends_with(": boom"), "{failure:?}");
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.group_state(&g)), Some("NORMAL".into()));
     click(&mut s, format!("state:{g}"));
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.group_state(&g)), Some("PASSTHROUGH".into()), "it still cycles");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.canvas.group_state(&g)),
+        Some("PASSTHROUGH".into()),
+        "it still cycles"
+    );
 
     // The inspector shows the selected node's state under its title.
     s.view.update(&mut s.vcx, |w, _| {
@@ -3128,7 +3435,8 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     let title = s.vcx.debug_bounds(leak(format!("group-title:{g}"))).unwrap();
     // (left of the diamond, past the short title's text)
     let diamond = s.vcx.debug_bounds(leak(format!("group-configure:{g}"))).unwrap();
-    let bare = gpui_kit::point(diamond.origin.x - gpui_kit::px(8.0), title.origin.y + title.size.height / 2.0);
+    let bare =
+        gpui_kit::point(diamond.origin.x - gpui_kit::px(8.0), title.origin.y + title.size.height / 2.0);
     assert!(bare.x > title.origin.x + gpui_kit::px(150.0), "clear of the title's text");
     double_click(&mut s, bare, Modifiers::none());
     s.vcx.run_until_parked();
@@ -3162,7 +3470,8 @@ fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
         w.run_action(weave_view::actions::GROUP, cx);
     });
     refresh(&mut s);
-    let spec = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
+    let spec =
+        |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
     let g = spec(&mut s)["uuid"].as_str().unwrap().to_string();
     let color = |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].color);
     let paint = |s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>, i: usize| {
@@ -3173,7 +3482,10 @@ fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
     };
     let pane_corner = |s: &mut Shell, u: &str| {
         let pane = s.vcx.debug_bounds(leak(format!("pane:{u}"))).expect("a pane");
-        gpui_kit::point(pane.origin.x + gpui_kit::px(2.0), pane.origin.y + pane.size.height - gpui_kit::px(2.0))
+        gpui_kit::point(
+            pane.origin.x + gpui_kit::px(2.0),
+            pane.origin.y + pane.size.height - gpui_kit::px(2.0),
+        )
     };
 
     // No captions: a member's menu colours the group.
@@ -3245,7 +3557,8 @@ fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
         w.canvas.selection.insert(a.clone());
     });
     refresh(&mut s);
-    let drawn = s.vcx.debug_bounds("field:B").is_some() || s.vcx.debug_bounds(leak(format!("{a}/field:B"))).is_some();
+    let drawn =
+        s.vcx.debug_bounds("field:B").is_some() || s.vcx.debug_bounds(leak(format!("{a}/field:B"))).is_some();
     assert!(drawn, "the form still draws, accented");
 }
 
@@ -3277,4 +3590,3 @@ fn a_text_box_updates_live_while_typed_in(cx: &mut TestAppContext) {
     refresh(&mut s);
     assert_eq!(param(&mut s, &a, "internal_text"), json!(""), "one undo step");
 }
-

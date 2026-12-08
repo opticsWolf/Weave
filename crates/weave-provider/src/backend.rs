@@ -71,12 +71,7 @@ pub trait Backend: Send + Sync {
         Err(format!("{kind} ({}) does not support facts", self.revision()))
     }
     /// Compute variable `Structure` JSON (`{"inputs", "outputs", "controls"}`) from *facts* (1.3).
-    fn structure(
-        &self,
-        kind: &str,
-        _facts: &Json,
-        _state: Option<String>,
-    ) -> Result<Json, String> {
+    fn structure(&self, kind: &str, _facts: &Json, _state: Option<String>) -> Result<Json, String> {
         Err(format!("{kind} ({}) does not support structure", self.revision()))
     }
     /// Invoke an `Action` button handler on *kind* (1.3).
@@ -170,7 +165,11 @@ fn process_alive(pid: u32, _dir: &Path) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn process_alive(_pid: u32, dir: &Path) -> bool {
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    std::fs::metadata(dir).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age < week)
+    std::fs::metadata(dir)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_none_or(|age| age < week)
 }
 
 /// Copy *path* to a new, versioned name in [`cache_dir`] and return it.

@@ -18,7 +18,10 @@ use weave_core::value::Value;
 const SESSION: &str = include_str!("fixtures/v6_library.weave");
 
 fn uid_of(session: &J, class: &str) -> String {
-    session["nodes"].as_array().unwrap().iter().find(|n| n["class"] == class).unwrap()["id"].as_str().unwrap().to_string()
+    session["nodes"].as_array().unwrap().iter().find(|n| n["class"] == class).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 #[test]
@@ -69,7 +72,8 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
             td.as_object_mut().unwrap().remove(key);
         }
         let decl = weave_stdlib::declaration(t["class"].as_str().unwrap());
-        let actions: Vec<_> = decl.controls.iter().filter(|c| c.kind == "action").filter_map(|c| c.name.clone()).collect();
+        let actions: Vec<_> =
+            decl.controls.iter().filter(|c| c.kind == "action").filter_map(|c| c.name.clone()).collect();
         td["params"].as_object_mut().unwrap().retain(|k, _| !actions.contains(k));
         assert_eq!(od, td, "{}: the document part", t["class"]);
     }
@@ -78,7 +82,11 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
     weave_stdlib::register_types(&mut eng2.types);
     let mut doc2 = Document::new(Arc::new(weave_stdlib::catalog()));
     let again = doc2.load(&mut eng2, &serde_json::from_str(&first).unwrap()).unwrap();
-    assert_eq!(to_text(&doc2.save(&eng2, again.sections).unwrap()), first, "save, load, save: the same bytes");
+    assert_eq!(
+        to_text(&doc2.save(&eng2, again.sections).unwrap()),
+        first,
+        "save, load, save: the same bytes"
+    );
 }
 
 #[test]
@@ -95,7 +103,15 @@ fn the_file_types_connect_as_in_v6() {
     let mut doc = Document::new(Arc::new(weave_stdlib::catalog()));
     let folder = doc.add_node(&mut eng, "FolderPathInputNode", (0.0, 0.0), 0).unwrap();
     let sel = doc.add_node(&mut eng, "FileSelectorNode", (300.0, 0.0), 0).unwrap();
-    doc.set_param(&mut eng, &folder, "internal_path", Value::str("/data"), weave_core::history::Coalesce::Window, 0).unwrap();
+    doc.set_param(
+        &mut eng,
+        &folder,
+        "internal_path",
+        Value::str("/data"),
+        weave_core::history::Coalesce::Window,
+        0,
+    )
+    .unwrap();
     doc.connect(&mut eng, &folder, "path", &sel, "root_paths", 0).unwrap();
     let id = doc.resolve(&eng, &sel).unwrap();
     let Value::Map(perm) = eng.request(id, "permissions").unwrap() else { panic!() };

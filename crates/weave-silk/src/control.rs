@@ -134,7 +134,10 @@ pub fn register_namespace(session: &mut NativeSession, runtime: Arc<SilkRuntime>
 /// `silk.catalog.tools` lists no tool a compiled, canvas-free app must not
 /// offer ([`crate::compiled::is_excluded_tool`]), so the toolbox the app
 /// draws and the tools an agent can call agree.
-pub fn register_compiled_namespace(session: &mut NativeSession, runtime: Arc<SilkRuntime>) -> Result<(), RpcError> {
+pub fn register_compiled_namespace(
+    session: &mut NativeSession,
+    runtime: Arc<SilkRuntime>,
+) -> Result<(), RpcError> {
     let handler = compiled_namespace_handler(runtime);
     session.register_namespace(NAMESPACE, move |method, params| handler(method, params))
 }

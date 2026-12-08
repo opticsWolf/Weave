@@ -206,10 +206,7 @@ impl Kernel for LongRunningTask {
 }
 
 pub(crate) fn entries() -> Vec<Entry> {
-    vec![
-        entry::<CountdownTimer>("CountdownTimerNode"),
-        entry::<LongRunningTask>("LongRunningTaskNode"),
-    ]
+    vec![entry::<CountdownTimer>("CountdownTimerNode"), entry::<LongRunningTask>("LongRunningTaskNode")]
 }
 
 #[cfg(test)]

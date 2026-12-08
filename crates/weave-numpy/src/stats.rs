@@ -191,7 +191,10 @@ fn cov(m: &Nd, y: Option<&Nd>, rowvar: bool, bias: bool) -> Result<Nd, String> {
         .map(|row| {
             let re: Vec<f64> = row.iter().map(|z| z.re).collect();
             let im: Vec<f64> = row.iter().map(|z| z.im).collect();
-            let avg = C::new(crate::reduce::lane_sum(&re, |v| v) / n as f64, crate::reduce::lane_sum(&im, |v| v) / n as f64);
+            let avg = C::new(
+                crate::reduce::lane_sum(&re, |v| v) / n as f64,
+                crate::reduce::lane_sum(&im, |v| v) / n as f64,
+            );
             row.iter().map(|z| z - avg).collect()
         })
         .collect();
@@ -207,7 +210,11 @@ fn cov(m: &Nd, y: Option<&Nd>, rowvar: bool, bias: bool) -> Result<Nd, String> {
         }
     }
     let shape = if k == 1 { Vec::new() } else { vec![k, k] };
-    Ok(if x.complex { Nd::complex(shape, c) } else { Nd::floats(shape, c.into_iter().map(|z| z.re).collect()) })
+    Ok(if x.complex {
+        Nd::complex(shape, c)
+    } else {
+        Nd::floats(shape, c.into_iter().map(|z| z.re).collect())
+    })
 }
 
 /// `np.corrcoef(x, y)`.
@@ -215,7 +222,11 @@ fn corrcoef(m: &Nd, y: Option<&Nd>, rowvar: bool) -> Result<Nd, String> {
     let c = cov(m, y, rowvar, false)?;
     let complex = c.fam() == Fam::Complex;
     let pack = |shape: Vec<usize>, v: Vec<C>| {
-        if complex { Nd::complex(shape, v) } else { Nd::floats(shape, v.into_iter().map(|z| z.re).collect()) }
+        if complex {
+            Nd::complex(shape, v)
+        } else {
+            Nd::floats(shape, v.into_iter().map(|z| z.re).collect())
+        }
     };
     let mut v = c.to_c();
     if c.ndim() == 0 {
@@ -329,9 +340,17 @@ fn kendall_p_exact(n: usize, c: usize) -> f64 {
     let prob = if n <= 2 {
         1.0
     } else if c == 0 {
-        if n < 171 { 2.0 / fact(n) } else { 0.0 }
+        if n < 171 {
+            2.0 / fact(n)
+        } else {
+            0.0
+        }
     } else if c == 1 {
-        if n < 172 { 2.0 / fact(n - 1) } else { 0.0 }
+        if n < 172 {
+            2.0 / fact(n - 1)
+        } else {
+            0.0
+        }
     } else if 4 * c == n * (n - 1) {
         1.0
     } else {
@@ -353,7 +372,11 @@ fn kendall_p_exact(n: usize, c: usize) -> f64 {
             }
         }
         let s: f64 = new.iter().sum();
-        if big { s } else { 2.0 * s / fact(n) }
+        if big {
+            s
+        } else {
+            2.0 * s / fact(n)
+        }
     };
     prob.clamp(0.0, 1.0)
 }
@@ -421,7 +444,8 @@ fn kendall(x: &[f64], y: &[f64]) -> (f64, f64) {
         let (yt, y0, y1) = ties(y);
         let n = size as f64;
         let m = n * (n - 1.0);
-        let var = (m * (2.0 * n + 5.0) - x1 - y1) / 18.0 + (2.0 * xt * yt) / m + x0 * y0 / (9.0 * m * (n - 2.0));
+        let var =
+            (m * (2.0 * n + 5.0) - x1 - y1) / 18.0 + (2.0 * xt * yt) / m + x0 * y0 / (9.0 * m * (n - 2.0));
         2.0 * norm_sf((cmd / var.sqrt()).abs())
     };
     (tau, p)
@@ -485,7 +509,9 @@ impl Correlation {
                     }
                     rows.extend(more);
                 }
-                None if a.ndim() < 2 => return Err("`spearmanr` needs at least 2 variables to compare".into()),
+                None if a.ndim() < 2 => {
+                    return Err("`spearmanr` needs at least 2 variables to compare".into())
+                }
                 None => {}
             }
             return spearman_rows(rows).map(Ok);
@@ -548,13 +574,18 @@ fn correlation_lags(n1: usize, n2: usize, mode: &str) -> Vec<i64> {
             let len = full.len() as i64;
             let mid = len / 2;
             let bound = n1i / 2;
-            let (lo, hi) = if n1 % 2 == 0 { (mid - bound, mid + bound) } else { (mid - bound, mid + bound + 1) };
+            let (lo, hi) =
+                if n1 % 2 == 0 { (mid - bound, mid + bound) } else { (mid - bound, mid + bound + 1) };
             let (lo, hi) = (lo.clamp(0, len) as usize, hi.clamp(0, len) as usize);
             full[lo..hi.max(lo)].to_vec()
         }
         "valid" => {
             let bound = n1i - n2i;
-            if bound >= 0 { (0..=bound).collect() } else { (bound..1).collect() }
+            if bound >= 0 {
+                (0..=bound).collect()
+            } else {
+                (bound..1).collect()
+            }
         }
         _ => full,
     }
@@ -594,7 +625,10 @@ fn correlate(a: &Nd, b: &Nd, mode: &str, method: &str) -> Result<(Nd, Vec<i64>),
     let out = match fam(d) {
         Fam::Complex => {
             let (x, y) = (a.to_c(), b.to_c());
-            let v = at_lags.iter().map(|l| at(*l).fold(C::new(0.0, 0.0), |s, i| s + x[idx(i, *l)] * y[i].conj())).collect();
+            let v = at_lags
+                .iter()
+                .map(|l| at(*l).fold(C::new(0.0, 0.0), |s, i| s + x[idx(i, *l)] * y[i].conj()))
+                .collect();
             Nd::complex(vec![n], v).astype(d)
         }
         Fam::Float => {
@@ -625,7 +659,13 @@ impl Kernel for CrossCorrelation {
         }
         let result = (|| -> Result<Option<(Nd, Vec<i64>)>, String> {
             let (Some(a), Some(b)) = (input(inputs, "A")?, input(inputs, "B")?) else { return Ok(None) };
-            correlate(&a.ravel(), &b.ravel(), &get_str(inputs, "mode", "full"), &get_str(inputs, "method", "auto")).map(Some)
+            correlate(
+                &a.ravel(),
+                &b.ravel(),
+                &get_str(inputs, "mode", "full"),
+                &get_str(inputs, "method", "auto"),
+            )
+            .map(Some)
         })();
         match result {
             Ok(None) => waiting(ctx, "Waiting for A and B", OUTS),

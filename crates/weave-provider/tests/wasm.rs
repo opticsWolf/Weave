@@ -155,7 +155,10 @@ fn a_tensor_and_complex_values_go_to_arrow_ipc_as_their_extension_types() {
     let mut reader = arrow_ipc::reader::StreamReader::try_new(std::io::Cursor::new(ipc), None).unwrap();
     let batch = reader.next().unwrap().unwrap();
     let field = batch.schema().field(0).clone();
-    assert_eq!(field.metadata().get("ARROW:extension:name").map(String::as_str), Some("arrow.fixed_shape_tensor"));
+    assert_eq!(
+        field.metadata().get("ARROW:extension:name").map(String::as_str),
+        Some("arrow.fixed_shape_tensor")
+    );
     assert_eq!(batch.num_rows(), 3);
 }
 
@@ -241,9 +244,14 @@ fn an_edit_reloads_a_running_component_and_undo_still_works() {
     let ran = worker.join().unwrap();
     assert_eq!(r.outcome, Outcome::Loaded, "{:?}", r.findings);
     assert_eq!(r.swapped, 1);
-    eprintln!("\nwasm edit to reload: {:.0} ms (build {:.0} ms, reload {:.1} ms incl. waiting for the running \
+    eprintln!(
+        "\nwasm edit to reload: {:.0} ms (build {:.0} ms, reload {:.1} ms incl. waiting for the running \
                evaluation, which ran {:.0} ms)",
-              edit_to_reload.as_secs_f64() * 1e3, build.as_secs_f64() * 1e3, r.millis, ran.as_secs_f64() * 1e3);
+        edit_to_reload.as_secs_f64() * 1e3,
+        build.as_secs_f64() * 1e3,
+        r.millis,
+        ran.as_secs_f64() * 1e3
+    );
     assert!(edit_to_reload < Duration::from_secs(2), "edit to reload took {edit_to_reload:?}");
 
     // The running evaluation finished on the old build; the node now runs

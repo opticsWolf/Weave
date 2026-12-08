@@ -58,7 +58,11 @@ fn failures_case(doc: &mut Doc) {
     assert_eq!(doc.error(&f).as_deref(), Some("DemoFail was asked to fail"));
     doc.set(&f, "panic", Value::Bool(true));
     doc.request(&f, "out");
-    assert_eq!(doc.error(&f).as_deref(), Some("panic: DemoFail was asked to panic"), "a panic stops at the boundary");
+    assert_eq!(
+        doc.error(&f).as_deref(),
+        Some("panic: DemoFail was asked to panic"),
+        "a panic stops at the boundary"
+    );
 }
 
 #[test]
@@ -76,7 +80,10 @@ fn a_native_library_loads_computes_and_keeps_failures_inside() {
     assert_eq!((decl.provider.as_str(), decl.language.as_str()), ("native", "rust"));
     assert_eq!(decl.meta.description.as_deref(), Some("Multiplies a signal by a gain."));
     let k = decl.controls.iter().find(|c| c.name.as_deref() == Some("k")).unwrap();
-    assert_eq!((k.kind.as_str(), k.minimum, k.maximum, k.decimals), ("float", Some(-100.0), Some(100.0), Some(2)));
+    assert_eq!(
+        (k.kind.as_str(), k.minimum, k.maximum, k.decimals),
+        ("float", Some(-100.0), Some(100.0), Some(2))
+    );
     assert_eq!(decl.examples.len(), 1);
     assert!(!decl.state.signature.is_empty());
 
@@ -121,7 +128,9 @@ fn a_child_process_computes_and_a_crash_takes_only_itself_down() {
     let leftover: Vec<_> = std::fs::read_dir(weave_node::wire::shm_dir())
         .unwrap()
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&weave_node::wire::shm_prefix(std::process::id())))
+        .filter(|e| {
+            e.file_name().to_string_lossy().starts_with(&weave_node::wire::shm_prefix(std::process::id()))
+        })
         .collect();
     assert!(leftover.is_empty(), "no shared-memory file is left behind: {leftover:?}");
 }
@@ -324,7 +333,9 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
 
     let t = Instant::now();
     let lib = manifest.parent().unwrap().join("src/lib.rs");
-    let text = std::fs::read_to_string(&lib).unwrap().replace("self.version = self.tag;", "self.version = self.tag + 100;");
+    let text = std::fs::read_to_string(&lib)
+        .unwrap()
+        .replace("self.version = self.tag;", "self.version = self.tag + 100;");
     std::fs::write(&lib, text).unwrap();
     let build = cargo_build(&manifest, &["--lib", "--features", "library"]);
     std::fs::copy(&built, &artefact).unwrap();
@@ -334,8 +345,13 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
     worker.join().unwrap();
     assert_eq!(r.outcome, Outcome::Loaded, "{:?}", r.findings);
     assert_eq!(r.swapped, 1);
-    eprintln!("\nlibrary edit to reload: {:.0} ms (cargo build {:.0} ms, reload {:.1} ms incl. waiting for the \
-               running evaluation)", edit_to_reload.as_secs_f64() * 1e3, build.as_secs_f64() * 1e3, r.millis);
+    eprintln!(
+        "\nlibrary edit to reload: {:.0} ms (cargo build {:.0} ms, reload {:.1} ms incl. waiting for the \
+               running evaluation)",
+        edit_to_reload.as_secs_f64() * 1e3,
+        build.as_secs_f64() * 1e3,
+        r.millis
+    );
 
     doc.set(&spin, "delay_ms", Value::Int(0));
     assert_eq!(doc.request(&spin, "version"), Value::Int(101), "the edited build runs");
@@ -343,7 +359,11 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
     assert_eq!(doc.request(&spin, "allowance"), Value::Int(total));
     assert_eq!(doc.request(&spin, "threads"), Value::Int(total), "all cores within the allowance");
     doc.settle();
-    assert_eq!(doc.doc.history().undo_len(), undo_before + 1, "only the delay edit; the reload is not a step");
+    assert_eq!(
+        doc.doc.history().undo_len(),
+        undo_before + 1,
+        "only the delay edit; the reload is not a step"
+    );
     assert!(doc.undo());
     assert_eq!(doc.engine.lock().unwrap().param(id, "delay_ms").unwrap(), Value::Int(1500));
     assert!(doc.redo());

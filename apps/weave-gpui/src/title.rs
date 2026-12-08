@@ -7,10 +7,12 @@
 //! Esc drops it.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Hsla, SharedString, Subscription, Window};
+use gpui_kit::{
+    AnyElement, Context, Entity, FontWeight, Hsla, SharedString, Subscription, Window, div, prelude::*, px,
+};
 use serde_json::json;
 
-use crate::{sel, WeaveWindow, TITLE_PX};
+use crate::{TITLE_PX, WeaveWindow, sel};
 
 /// The key context of the title field.
 pub const TITLE_CONTEXT: &str = "WeaveTitle";
@@ -54,7 +56,12 @@ impl WeaveWindow {
     pub fn commit_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.title_edit.take() else { return };
         let text = edit.input.read(cx).value().trim().to_string();
-        let group = self.canvas.layout.group(&edit.uid).filter(|_| !self.canvas.graph.nodes.contains_key(&edit.uid)).cloned();
+        let group = self
+            .canvas
+            .layout
+            .group(&edit.uid)
+            .filter(|_| !self.canvas.graph.nodes.contains_key(&edit.uid))
+            .cloned();
         let old = match &group {
             Some(g) => Some(g.title.clone()),
             None => self.canvas.graph.nodes.get(&edit.uid).map(|n| n.title.clone()),

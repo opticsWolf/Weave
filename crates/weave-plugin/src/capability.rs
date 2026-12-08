@@ -131,8 +131,14 @@ impl Capabilities {
         }
         if !self.secrets.is_empty() {
             let any = self.secrets.contains("*");
-            out.push(format!("read {}", if any { "any credential you name".to_string() }
-                                        else { format!("the credentials {}", list(&self.secrets, "")) }));
+            out.push(format!(
+                "read {}",
+                if any {
+                    "any credential you name".to_string()
+                } else {
+                    format!("the credentials {}", list(&self.secrets, ""))
+                }
+            ));
         }
         for (on, text) in [
             (self.threads, "run threads of its own"),
@@ -270,11 +276,21 @@ impl Capabilities {
 pub enum NetEntry {
     Any,
     /// A host name (lower case, no trailing dot).
-    Name { name: String, port: Option<u16> },
+    Name {
+        name: String,
+        port: Option<u16>,
+    },
     /// Names ending in `.suffix`.
-    Under { suffix: String, port: Option<u16> },
+    Under {
+        suffix: String,
+        port: Option<u16>,
+    },
     /// Addresses in `addr/prefix`.
-    Net { addr: IpAddr, prefix: u8, port: Option<u16> },
+    Net {
+        addr: IpAddr,
+        prefix: u8,
+        port: Option<u16>,
+    },
 }
 
 fn net_port(text: &str) -> Result<u16, String> {
@@ -289,7 +305,10 @@ pub fn host_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 253
         && name.split('.').all(|l| {
-            !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
                 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         })
 }
@@ -304,10 +323,13 @@ impl NetEntry {
         // [v6] or [v6]:port
         if let Some(rest) = t.strip_prefix('[') {
             let (inside, after) = rest.split_once(']').ok_or_else(|| format!("{text:?}: no closing ]"))?;
-            let addr: IpAddr = inside.parse().map_err(|_| format!("{text:?}: {inside:?} is not an address"))?;
+            let addr: IpAddr =
+                inside.parse().map_err(|_| format!("{text:?}: {inside:?} is not an address"))?;
             let port = match after {
                 "" => None,
-                p => Some(net_port(p.strip_prefix(':').ok_or_else(|| format!("{text:?}: expected :port after ]"))?)?),
+                p => Some(net_port(
+                    p.strip_prefix(':').ok_or_else(|| format!("{text:?}: expected :port after ]"))?,
+                )?),
             };
             return Ok(NetEntry::Net { addr, prefix: if addr.is_ipv4() { 32 } else { 128 }, port });
         }
@@ -315,7 +337,11 @@ impl NetEntry {
         if let Some((a, p)) = t.split_once('/') {
             let addr: IpAddr = a.parse().map_err(|_| format!("{text:?}: {a:?} is not an address"))?;
             let max = if addr.is_ipv4() { 32 } else { 128 };
-            let prefix = p.parse::<u8>().ok().filter(|p| *p <= max).ok_or_else(|| format!("{text:?}: bad prefix {p:?}"))?;
+            let prefix = p
+                .parse::<u8>()
+                .ok()
+                .filter(|p| *p <= max)
+                .ok_or_else(|| format!("{text:?}: bad prefix {p:?}"))?;
             return Ok(NetEntry::Net { addr, prefix, port: None });
         }
         // A bare address (v6 has more than one colon).
@@ -374,7 +400,8 @@ impl Pin {
 /// Now, in UTC, as an ISO 8601 time to the second (`2026-10-25T10:00:00Z`):
 /// when a pin was made.
 pub fn utc_now() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
     // Howard Hinnant's days-to-civil.
     let z = days + 719_468;
@@ -539,7 +566,11 @@ impl Grants {
             return false;
         }
         let entry = self.sets.entry(id.to_string()).or_default();
-        entry.pins.push(Pin { component: component.to_string(), sha256: sha256.to_string(), at: at.to_string() });
+        entry.pins.push(Pin {
+            component: component.to_string(),
+            sha256: sha256.to_string(),
+            at: at.to_string(),
+        });
         true
     }
 
@@ -560,7 +591,9 @@ impl Grants {
     pub fn unpin(&mut self, id: &str, component: Option<&str>, sha256: Option<&str>) -> usize {
         let Some(g) = self.sets.get_mut(id) else { return 0 };
         let before = g.pins.len();
-        g.pins.retain(|p| !(component.map_or(true, |c| p.component == c) && sha256.map_or(true, |d| p.sha256 == d)));
+        g.pins.retain(|p| {
+            !(component.map_or(true, |c| p.component == c) && sha256.map_or(true, |d| p.sha256 == d))
+        });
         before - g.pins.len()
     }
 }
@@ -582,7 +615,9 @@ mod tests {
         assert_eq!(g.unanswered("veil", &v1), v1);
         g.answer("veil", "0.1.0", &v1, true);
         assert!(g.unanswered("veil", &v1).is_empty());
-        let v2 = caps(json!({"net": ["refractiveindex.info", "example.org"], "threads": true, "fs": ["$PROJECT"]}));
+        let v2 = caps(
+            json!({"net": ["refractiveindex.info", "example.org"], "threads": true, "fs": ["$PROJECT"]}),
+        );
         let new = g.unanswered("veil", &v2);
         assert_eq!(new, caps(json!({"net": ["example.org"], "fs": ["$PROJECT"]})));
         g.answer("veil", "0.2.0", &new, false);
@@ -615,7 +650,10 @@ mod tests {
         assert!(!g.pinned("local/scratch_wasm", "scratch_wasm.gain", &b), "void for any other digest");
         assert!(!g.pinned("local/scratch_wasm", "scratch_wasm.other", &a), "and for another component");
         assert!(!g.pinned("local/other", "scratch_wasm.gain", &a), "and for another set");
-        assert!(g.unanswered("local/scratch_wasm", &caps(json!({"threads": true}))).threads, "a pin grants nothing");
+        assert!(
+            g.unanswered("local/scratch_wasm", &caps(json!({"threads": true}))).threads,
+            "a pin grants nothing"
+        );
         g.pin("local/scratch_wasm", "scratch_wasm.gain", &b, "2026-10-25T11:00:00Z");
         // Kept in the record, and read back.
         let text = g.to_json();
@@ -646,8 +684,9 @@ mod tests {
 
     #[test]
     fn a_net_entry_that_is_no_host_domain_address_or_network_is_wl322() {
-        let (caps, problems) =
-            Capabilities::from_json(&json!({"net": ["example.org:443", "*.example.org", "10.0.0.0/8", "[::1]:80", "a b", "x.org:0"]}));
+        let (caps, problems) = Capabilities::from_json(
+            &json!({"net": ["example.org:443", "*.example.org", "10.0.0.0/8", "[::1]:80", "a b", "x.org:0"]}),
+        );
         assert_eq!(caps.net.len(), 6, "kept as asked; they grant nothing");
         let bad: Vec<_> = problems.iter().filter(|p| p.1 == "WL322").map(|p| p.2.clone()).collect();
         assert_eq!(bad.len(), 2, "{bad:?}");
@@ -656,7 +695,8 @@ mod tests {
 
     #[test]
     fn unknown_names_and_types_are_problems() {
-        let (_, problems) = Capabilities::from_json(&json!({"telepathy": true, "net": "everything", "gpu": 1}));
+        let (_, problems) =
+            Capabilities::from_json(&json!({"telepathy": true, "net": "everything", "gpu": 1}));
         let rules: Vec<&str> = problems.iter().map(|p| p.1).collect();
         assert_eq!(rules.iter().filter(|r| **r == "WL313").count(), 1);
         assert_eq!(rules.iter().filter(|r| **r == "WL302").count(), 2);

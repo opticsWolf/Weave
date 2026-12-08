@@ -10,7 +10,9 @@
 use num_complex::Complex64 as C;
 use weave_array::DType;
 
-use crate::nd::{broadcast_index, broadcast_shapes, fam, is_unsigned, not_supported, pick_loop, wrap, Data, Fam, Nd, LOOPS};
+use crate::nd::{
+    broadcast_index, broadcast_shapes, fam, is_unsigned, not_supported, pick_loop, wrap, Data, Fam, Nd, LOOPS,
+};
 
 /// Every loop (`?` to `D`).
 const ALL: &[DType] = &LOOPS;
@@ -597,7 +599,9 @@ pub fn unary(op: Un, a: &Nd) -> Result<Nd, String> {
     let a = a.astype(l);
     let shape = a.shape.clone();
     Ok(match &a.data {
-        Data::Bool(v) => Nd::new(l, shape, Data::Bool(v.iter().map(|b| if op == Un::Invert { !b } else { *b }).collect())),
+        Data::Bool(v) => {
+            Nd::new(l, shape, Data::Bool(v.iter().map(|b| if op == Un::Invert { !b } else { *b }).collect()))
+        }
         Data::Int(v) => {
             let unsigned = is_unsigned(l);
             let f = |p: i64| -> i64 {
@@ -618,7 +622,11 @@ pub fn unary(op: Un, a: &Nd) -> Result<Nd, String> {
             Nd::new(
                 l,
                 shape,
-                Data::Int(v.iter().map(|p| if unsigned && op == Un::Sign { sign_u(*p) } else { wrap(l, f(*p)) }).collect()),
+                Data::Int(
+                    v.iter()
+                        .map(|p| if unsigned && op == Un::Sign { sign_u(*p) } else { wrap(l, f(*p)) })
+                        .collect(),
+                ),
             )
         }
         Data::Float(v) => Nd::new(l, shape, Data::Float(v.iter().map(|x| float_unary(op, *x)).collect())),
@@ -699,12 +707,16 @@ fn complex_unary(op: Un, z: C) -> C {
         Tan => z.tan(),
         // On a branch cut the side is the sign of the zero part (C99, as
         // NumPy's npymath); num-complex's formulas lose it.
-        Arcsin if z.im == 0.0 && z.re.abs() > 1.0 => C::new(FRAC_PI_2.copysign(z.re), z.re.abs().acosh().copysign(z.im)),
+        Arcsin if z.im == 0.0 && z.re.abs() > 1.0 => {
+            C::new(FRAC_PI_2.copysign(z.re), z.re.abs().acosh().copysign(z.im))
+        }
         Arccos if z.im == 0.0 && z.re.abs() > 1.0 => {
             C::new(if z.re > 0.0 { 0.0 } else { PI }, -z.re.abs().acosh().copysign(z.im))
         }
         Arctanh if z.im == 0.0 && z.re.abs() > 1.0 => C::new((1.0 / z.re).atanh(), FRAC_PI_2.copysign(z.im)),
-        Arcsinh if z.re == 0.0 && z.im.abs() > 1.0 => C::new(z.im.abs().acosh().copysign(z.re), FRAC_PI_2.copysign(z.im)),
+        Arcsinh if z.re == 0.0 && z.im.abs() > 1.0 => {
+            C::new(z.im.abs().acosh().copysign(z.re), FRAC_PI_2.copysign(z.im))
+        }
         Arctan if z.re == 0.0 && z.im.abs() > 1.0 => C::new(FRAC_PI_2.copysign(z.re), (1.0 / z.im).atanh()),
         Arccosh if z.im == 0.0 && z.re < 1.0 => {
             if z.re < -1.0 {
@@ -761,10 +773,14 @@ fn complex_unary(op: Un, z: C) -> C {
 /// `np.round(a)`: round half to even, integers unchanged.
 pub fn round(a: &Nd) -> Nd {
     match &a.data {
-        Data::Float(v) => Nd::new(a.dtype, a.shape.clone(), Data::Float(v.iter().map(|x| rint(*x)).collect())),
-        Data::Complex(v) => {
-            Nd::new(a.dtype, a.shape.clone(), Data::Complex(v.iter().map(|z| C::new(rint(z.re), rint(z.im))).collect()))
+        Data::Float(v) => {
+            Nd::new(a.dtype, a.shape.clone(), Data::Float(v.iter().map(|x| rint(*x)).collect()))
         }
+        Data::Complex(v) => Nd::new(
+            a.dtype,
+            a.shape.clone(),
+            Data::Complex(v.iter().map(|z| C::new(rint(z.re), rint(z.im))).collect()),
+        ),
         _ => a.clone(),
     }
 }
@@ -772,7 +788,9 @@ pub fn round(a: &Nd) -> Nd {
 /// `np.real(a)`.
 pub fn real(a: &Nd) -> Nd {
     match &a.data {
-        Data::Complex(v) => Nd::new(a.dtype.real(), a.shape.clone(), Data::Float(v.iter().map(|z| z.re).collect())),
+        Data::Complex(v) => {
+            Nd::new(a.dtype.real(), a.shape.clone(), Data::Float(v.iter().map(|z| z.re).collect()))
+        }
         _ => a.clone(),
     }
 }
@@ -780,7 +798,9 @@ pub fn real(a: &Nd) -> Nd {
 /// `np.imag(a)`.
 pub fn imag(a: &Nd) -> Nd {
     match &a.data {
-        Data::Complex(v) => Nd::new(a.dtype.real(), a.shape.clone(), Data::Float(v.iter().map(|z| z.im).collect())),
+        Data::Complex(v) => {
+            Nd::new(a.dtype.real(), a.shape.clone(), Data::Float(v.iter().map(|z| z.im).collect()))
+        }
         _ => Nd::new(a.dtype, a.shape.clone(), Data::Int(vec![0; a.size()])),
     }
 }
@@ -788,7 +808,9 @@ pub fn imag(a: &Nd) -> Nd {
 /// `np.conj(a)`.
 pub fn conj(a: &Nd) -> Nd {
     match &a.data {
-        Data::Complex(v) => Nd::new(a.dtype, a.shape.clone(), Data::Complex(v.iter().map(|z| z.conj()).collect())),
+        Data::Complex(v) => {
+            Nd::new(a.dtype, a.shape.clone(), Data::Complex(v.iter().map(|z| z.conj()).collect()))
+        }
         _ => a.clone(),
     }
 }
@@ -797,10 +819,18 @@ pub fn conj(a: &Nd) -> Nd {
 /// float loop its dtype casts to (`int64` gives `float64`).
 pub fn angle(a: &Nd) -> Result<Nd, String> {
     match &a.data {
-        Data::Complex(v) => Ok(Nd::new(a.dtype.real(), a.shape.clone(), Data::Float(v.iter().map(|z| z.im.atan2(z.re)).collect()))),
+        Data::Complex(v) => Ok(Nd::new(
+            a.dtype.real(),
+            a.shape.clone(),
+            Data::Float(v.iter().map(|z| z.im.atan2(z.re)).collect()),
+        )),
         _ => {
             let l = pick_loop(FLOAT, &[a.dtype]).ok_or_else(|| not_supported("arctan2"))?;
-            Ok(Nd::new(l, a.shape.clone(), Data::Float(a.to_f64().into_iter().map(|x| 0f64.atan2(x)).collect())))
+            Ok(Nd::new(
+                l,
+                a.shape.clone(),
+                Data::Float(a.to_f64().into_iter().map(|x| 0f64.atan2(x)).collect()),
+            ))
         }
     }
 }

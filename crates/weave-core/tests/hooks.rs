@@ -334,12 +334,14 @@ impl Hooks for PulserHooks {
 fn a_pulse_runs_a_manual_node_downstream_and_dirties_any_other() {
     let mut eng = Engine::new();
     let saver = eng.add_node(
-        &NodeSpec::new("Saver").output("on_saved", "exec").action("save", "Save", true).action("nowhere", "N", true),
+        &NodeSpec::new("Saver")
+            .output("on_saved", "exec")
+            .action("save", "Save", true)
+            .action("nowhere", "N", true),
         Box::new(Pulser),
     );
-    let probe = |manual: bool| {
-        NodeSpec::new("Probe").input("go", "exec").output("out", "float").manual(manual)
-    };
+    let probe =
+        |manual: bool| NodeSpec::new("Probe").input("go", "exec").output("out", "float").manual(manual);
     let (manual_runs, auto_runs) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
     let manual = eng.add_node(&probe(true), Box::new(Probe(manual_runs.clone())));
     let auto = eng.add_node(&probe(false), Box::new(Probe(auto_runs.clone())));
@@ -361,7 +363,10 @@ fn a_host_driven_engine_hands_a_pulsed_manual_node_to_its_host() {
     let mut eng = Engine::new();
     eng.set_host_driven(true);
     eng.record_events(true);
-    let saver = eng.add_node(&NodeSpec::new("Saver").output("on_saved", "exec").action("save", "Save", true), Box::new(Pulser));
+    let saver = eng.add_node(
+        &NodeSpec::new("Saver").output("on_saved", "exec").action("save", "Save", true),
+        Box::new(Pulser),
+    );
     let runs = Arc::new(Mutex::new(0));
     let manual = eng.add_node(
         &NodeSpec::new("Probe").input("go", "exec").output("out", "float").manual(true),

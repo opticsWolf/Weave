@@ -39,8 +39,7 @@ use weave_dev::compile::{
     CompileTarget, WitContract,
 };
 use weave_dev::sidecar::{
-    self, discover_status, install_sidecar, load_manifest, verify_manifest, InstallOptions,
-    SidecarEntry,
+    self, discover_status, install_sidecar, load_manifest, verify_manifest, InstallOptions, SidecarEntry,
 };
 use weave_dev::{check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
 use weave_lint::Finding;

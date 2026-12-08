@@ -106,12 +106,7 @@ struct SubwayRect {
 
 impl From<Rect> for SubwayRect {
     fn from(rect: Rect) -> Self {
-        Self {
-            x: rect.origin.x,
-            y: rect.origin.y,
-            w: rect.size.width,
-            h: rect.size.height,
-        }
+        Self { x: rect.origin.x, y: rect.origin.y, w: rect.size.width, h: rect.size.height }
     }
 }
 
@@ -129,12 +124,7 @@ pub struct SubwayConnection {
 
 impl SubwayConnection {
     pub const fn new(start: Point, end: Point) -> Self {
-        Self {
-            start,
-            end,
-            start_obstacle: None,
-            end_obstacle: None,
-        }
+        Self { start, end, start_obstacle: None, end_obstacle: None }
     }
 }
 
@@ -201,10 +191,7 @@ fn route_intersects_subway_rect(pts: &[Point], rect: SubwayRect, pad: f32) -> bo
     let bottom = rect.y + rect.h + pad;
     pts.windows(2).any(|w| {
         let (a, b) = (w[0], w[1]);
-        a.x.max(b.x) >= left
-            && a.x.min(b.x) <= right
-            && a.y.max(b.y) >= top
-            && a.y.min(b.y) <= bottom
+        a.x.max(b.x) >= left && a.x.min(b.x) <= right && a.y.max(b.y) >= top && a.y.min(b.y) <= bottom
     })
 }
 
@@ -253,9 +240,7 @@ fn compute_subway_routes_with_stats_internal(
     }
 
     // Unmeasured nodes (zero size) are not obstacles.
-    let valid: Vec<usize> = (0..rects.len())
-        .filter(|&i| rects[i].w > 0.0 && rects[i].h > 0.0)
-        .collect();
+    let valid: Vec<usize> = (0..rects.len()).filter(|&i| rects[i].w > 0.0 && rects[i].h > 0.0).collect();
     let valid_rects: Vec<SubwayRect> = valid.iter().map(|&i| rects[i]).collect();
 
     // Per-side inflation, clamped to half the gap to the nearest neighbour on
@@ -306,13 +291,7 @@ fn compute_subway_routes_with_stats_internal(
     // staggered stub column, ranked so the corners nest: among down-turning
     // wires the topmost pin turns furthest out, among up-turners the
     // bottommost does. Same-pin wires share one column (they're a trunk).
-    apply_escape_lanes(
-        &mut jobs,
-        &slot,
-        &valid_rects,
-        &inflations,
-        options.lane_gap,
-    );
+    apply_escape_lanes(&mut jobs, &slot, &valid_rects, &inflations, options.lane_gap);
 
     let inflated: Vec<InflatedRect> = valid_rects
         .iter()
@@ -408,12 +387,8 @@ fn compute_subway_routes_with_stats_internal(
     let mut occ = Occupancy::default();
     let mut order: Vec<usize> = (0..jobs.len()).collect();
     order.sort_by(|&a, &b| {
-        let span =
-            |j: &Job| (j.stub_end.x - j.stub_start.x).abs() + (j.stub_end.y - j.stub_start.y).abs();
-        span(&jobs[a])
-            .partial_cmp(&span(&jobs[b]))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.cmp(&b))
+        let span = |j: &Job| (j.stub_end.x - j.stub_start.x).abs() + (j.stub_end.y - j.stub_start.y).abs();
+        span(&jobs[a]).partial_cmp(&span(&jobs[b])).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b))
     });
 
     for oi in order {
@@ -423,11 +398,8 @@ fn compute_subway_routes_with_stats_internal(
         let exi = index_of(&xs, j.stub_end.x);
         let eyi = index_of(&ys, j.stub_end.y);
 
-        let budget = options.max_expansions.min(
-            options
-                .max_total_expansions
-                .saturating_sub(scratch.expansions_used),
-        );
+        let budget =
+            options.max_expansions.min(options.max_total_expansions.saturating_sub(scratch.expansions_used));
 
         let s_key = anchor_key(j.conn.start);
         let e_key = anchor_key(j.conn.end);
@@ -641,18 +613,15 @@ fn apply_escape_lanes(
             };
             let rect = valid_rects[s];
             let dir = stub_direction(pin, Some(rect));
-            groups
-                .entry((s, if dir > 0.0 { 1 } else { -1 }))
-                .or_default()
-                .push(EscapeRef {
-                    job: ji,
-                    is_end,
-                    node_slot: s,
-                    pin_y: pin.y,
-                    away_y: away.y,
-                    dir,
-                    anchor: anchor_key(pin),
-                });
+            groups.entry((s, if dir > 0.0 { 1 } else { -1 })).or_default().push(EscapeRef {
+                job: ji,
+                is_end,
+                node_slot: s,
+                pin_y: pin.y,
+                away_y: away.y,
+                dir,
+                anchor: anchor_key(pin),
+            });
         }
     }
 
@@ -675,10 +644,7 @@ fn apply_escape_lanes(
         }
 
         let min_y = anchors.values().map(|a| a.0).fold(f32::INFINITY, f32::min);
-        let max_y = anchors
-            .values()
-            .map(|a| a.0)
-            .fold(f32::NEG_INFINITY, f32::max);
+        let max_y = anchors.values().map(|a| a.0).fold(f32::NEG_INFINITY, f32::max);
 
         // Nesting depth: a wire turning down must clear every pin below it, so
         // the topmost down-turner sits outermost; mirrored for up-turners.
@@ -686,11 +652,7 @@ fn apply_escape_lanes(
             .iter()
             .map(|(&k, &(pin_y, away_sum, n))| {
                 let away = away_sum / n as f32;
-                let depth = if away > pin_y {
-                    max_y - pin_y
-                } else {
-                    pin_y - min_y
-                };
+                let depth = if away > pin_y { max_y - pin_y } else { pin_y - min_y };
                 (k, depth, pin_y)
             })
             .collect();
@@ -700,8 +662,7 @@ fn apply_escape_lanes(
                 .then(p.2.partial_cmp(&q.2).unwrap_or(std::cmp::Ordering::Equal))
                 .then(p.0.cmp(&q.0))
         });
-        let rank_of: HashMap<AnchorKey, usize> =
-            ranked.iter().enumerate().map(|(i, r)| (r.0, i)).collect();
+        let rank_of: HashMap<AnchorKey, usize> = ranked.iter().enumerate().map(|(i, r)| (r.0, i)).collect();
 
         for m in group {
             let rank = rank_of[&m.anchor];
@@ -709,20 +670,12 @@ fn apply_escape_lanes(
                 continue;
             }
             let s = inflations[m.node_slot];
-            let (inf, clear) = if m.dir > 0.0 {
-                (s.right, s.clear_right)
-            } else {
-                (s.left, s.clear_left)
-            };
+            let (inf, clear) = if m.dir > 0.0 { (s.right, s.clear_right) } else { (s.left, s.clear_left) };
             let max_spread = ESCAPE_SPREAD_BUDGET.min(clear - inf - 4.0).max(0.0);
             let ext = (rank as f32 * lane_gap).min(max_spread);
             if ext > 0.0 {
                 let job = &mut jobs[m.job];
-                let stub = if m.is_end {
-                    &mut job.stub_end
-                } else {
-                    &mut job.stub_start
-                };
+                let stub = if m.is_end { &mut job.stub_end } else { &mut job.stub_start };
                 stub.x += m.dir * ext;
             }
         }
@@ -821,10 +774,7 @@ fn astar(
     scratch.g_score[start_state] = 0.0;
     scratch.came_from[start_state] = -1;
     scratch.generation[start_state] = generation;
-    scratch.heap.push(
-        start_state,
-        ((ex - xs[sxi]).abs() + (ey - ys[syi]).abs()) * HEURISTIC_WEIGHT,
-    );
+    scratch.heap.push(start_state, ((ex - xs[sxi]).abs() + (ey - ys[syi]).abs()) * HEURISTIC_WEIGHT);
 
     let mut expansions = 0usize;
     while let Some(current) = scratch.heap.pop() {
@@ -866,29 +816,13 @@ fn astar(
                     continue;
                 }
             }
-            let mut cost =
-                len * if yi == eyi {
-                    1.0
-                } else {
-                    1.0 + OFF_GOAL_ROW_BIAS
-                } + if dir == DIR_V {
-                    options.bend_penalty
-                } else {
-                    0.0
-                };
+            let mut cost = len * if yi == eyi { 1.0 } else { 1.0 + OFF_GOAL_ROW_BIAS }
+                + if dir == DIR_V { options.bend_penalty } else { 0.0 };
             if let Some(occ) = occ {
-                if occ
-                    .h_edge
-                    .get(&edge)
-                    .is_some_and(|s| has_foreign(s, s_key, e_key))
-                {
+                if occ.h_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
                     cost += len * options.overlap_factor;
                 }
-                if occ
-                    .v_vertex
-                    .get(&(yi * nx + nxi))
-                    .is_some_and(|s| has_foreign(s, s_key, e_key))
-                {
+                if occ.v_vertex.get(&(yi * nx + nxi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
                     cost += options.crossing_penalty;
                 }
             }
@@ -918,25 +852,12 @@ fn astar(
                     continue;
                 }
             }
-            let mut cost = len
-                + if dir == DIR_H {
-                    options.bend_penalty
-                } else {
-                    0.0
-                };
+            let mut cost = len + if dir == DIR_H { options.bend_penalty } else { 0.0 };
             if let Some(occ) = occ {
-                if occ
-                    .v_edge
-                    .get(&edge)
-                    .is_some_and(|s| has_foreign(s, s_key, e_key))
-                {
+                if occ.v_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
                     cost += len * options.overlap_factor;
                 }
-                if occ
-                    .h_vertex
-                    .get(&(nyi * nx + xi))
-                    .is_some_and(|s| has_foreign(s, s_key, e_key))
-                {
+                if occ.h_vertex.get(&(nyi * nx + xi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
                     cost += options.crossing_penalty;
                 }
             }
@@ -974,8 +895,7 @@ fn mark_occupancy(
             let Some(yi) = index_of(ys, a.y) else {
                 continue;
             };
-            let (Some(i1), Some(i2)) = (index_of(xs, a.x.min(b.x)), index_of(xs, a.x.max(b.x)))
-            else {
+            let (Some(i1), Some(i2)) = (index_of(xs, a.x.min(b.x)), index_of(xs, a.x.max(b.x))) else {
                 continue;
             };
             for e in i1..i2 {
@@ -988,8 +908,7 @@ fn mark_occupancy(
             let Some(xi) = index_of(xs, a.x) else {
                 continue;
             };
-            let (Some(i1), Some(i2)) = (index_of(ys, a.y.min(b.y)), index_of(ys, a.y.max(b.y)))
-            else {
+            let (Some(i1), Some(i2)) = (index_of(ys, a.y.min(b.y)), index_of(ys, a.y.max(b.y))) else {
                 continue;
             };
             for e in i1..i2 {
@@ -1099,12 +1018,7 @@ fn lane_nesting_preference(a: &LaneSegment, b: &LaneSegment) -> f32 {
 fn aggregate_nesting_scores(representatives: &[LaneSegment]) -> Vec<f32> {
     representatives
         .iter()
-        .map(|a| {
-            representatives
-                .iter()
-                .map(|b| lane_nesting_preference(a, b))
-                .sum()
-        })
+        .map(|a| representatives.iter().map(|b| lane_nesting_preference(a, b)).sum())
         .collect()
 }
 
@@ -1162,11 +1076,7 @@ fn nudge_overlaps(routes: &mut [Vec<Point>], lane_gap: f32, rects: &[SubwayRect]
                     // lo end = smaller y; its connecting neighbour is prev when
                     // the segment travels downward (a above b), next otherwise
                     let travel_down = b.y > a.y;
-                    let (lo_nbr, hi_nbr) = if travel_down {
-                        (prev_pt, next_pt)
-                    } else {
-                        (next_pt, prev_pt)
-                    };
+                    let (lo_nbr, hi_nbr) = if travel_down { (prev_pt, next_pt) } else { (next_pt, prev_pt) };
                     v_segs.push(LaneSegment {
                         route: ri,
                         i,
@@ -1182,11 +1092,7 @@ fn nudge_overlaps(routes: &mut [Vec<Point>], lane_gap: f32, rects: &[SubwayRect]
                     let prev = prev_pt.map_or(a.y, |p| p.y);
                     let next = next_pt.map_or(a.y, |p| p.y);
                     let travel_right = b.x > a.x;
-                    let (lo_nbr, hi_nbr) = if travel_right {
-                        (prev_pt, next_pt)
-                    } else {
-                        (next_pt, prev_pt)
-                    };
+                    let (lo_nbr, hi_nbr) = if travel_right { (prev_pt, next_pt) } else { (next_pt, prev_pt) };
                     h_segs.push(LaneSegment {
                         route: ri,
                         i,
@@ -1228,7 +1134,11 @@ trait SignumOrZero {
 impl SignumOrZero for f32 {
     /// `f32::signum` returns ±1 for zero; lane nesting needs a true zero.
     fn signum_or_zero(self) -> f32 {
-        if self == 0.0 { 0.0 } else { self.signum() }
+        if self == 0.0 {
+            0.0
+        } else {
+            self.signum()
+        }
     }
 }
 
@@ -1281,9 +1191,7 @@ fn cluster_by_overlap(
     routes: &[Vec<Point>],
 ) {
     corridor.sort_by(|a, b| {
-        a.lo.partial_cmp(&b.lo)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then((a.route, a.i).cmp(&(b.route, b.i)))
+        a.lo.partial_cmp(&b.lo).unwrap_or(std::cmp::Ordering::Equal).then((a.route, a.i).cmp(&(b.route, b.i)))
     });
 
     let mut cluster: Vec<LaneSegment> = Vec::new();
@@ -1312,16 +1220,10 @@ fn cluster_by_overlap(
 fn lane_blocked(seg: &LaneSegment, axis: Axis, target: f32, rects: &[SubwayRect]) -> bool {
     rects.iter().any(|r| match axis {
         Axis::X => {
-            target > r.x + 1.0
-                && target < r.x + r.w - 1.0
-                && seg.hi > r.y + 1.0
-                && seg.lo < r.y + r.h - 1.0
+            target > r.x + 1.0 && target < r.x + r.w - 1.0 && seg.hi > r.y + 1.0 && seg.lo < r.y + r.h - 1.0
         }
         Axis::Y => {
-            target > r.y + 1.0
-                && target < r.y + r.h - 1.0
-                && seg.hi > r.x + 1.0
-                && seg.lo < r.x + r.w - 1.0
+            target > r.y + 1.0 && target < r.y + r.h - 1.0 && seg.hi > r.x + 1.0 && seg.lo < r.x + r.w - 1.0
         }
     })
 }
@@ -1420,11 +1322,7 @@ fn assign_lanes(
         for f in [1.0, 0.75, 0.5, 0.25] {
             let t = seg.coord + want * f;
             if !lane_blocked(seg, axis, t, rects) {
-                out.push(Shift {
-                    seg: *seg,
-                    axis,
-                    offset: want * f,
-                });
+                out.push(Shift { seg: *seg, axis, offset: want * f });
                 return;
             }
         }
@@ -1533,11 +1431,7 @@ fn assign_lanes(
             spacing = 0.0;
             start = center;
         } else {
-            spacing = if n > 1 {
-                lane_gap.min(width / (n as f32 - 1.0))
-            } else {
-                0.0
-            };
+            spacing = if n > 1 { lane_gap.min(width / (n as f32 - 1.0)) } else { 0.0 };
             start = center - (spacing * (n as f32 - 1.0)) / 2.0;
             start = start.max(lo).min(hi - spacing * (n as f32 - 1.0));
         }
@@ -1557,11 +1451,7 @@ fn assign_lanes(
             if lane_blocked(seg, axis, target, rects) {
                 continue;
             }
-            out.push(Shift {
-                seg: *seg,
-                axis,
-                offset,
-            });
+            out.push(Shift { seg: *seg, axis, offset });
         }
     }
 }
@@ -1713,10 +1603,7 @@ pub fn compute_subway_route(
     } else {
         RouteKind::Routed
     };
-    SubwayRoute {
-        points: routes.pop().unwrap_or_default(),
-        kind,
-    }
+    SubwayRoute { points: routes.pop().unwrap_or_default(), kind }
 }
 
 #[cfg(test)]
@@ -1732,12 +1619,7 @@ mod tests {
         for w in route.windows(2) {
             let dx = (w[0].x - w[1].x).abs();
             let dy = (w[0].y - w[1].y).abs();
-            assert!(
-                dx < EPS || dy < EPS,
-                "diagonal segment {:?} → {:?}",
-                w[0],
-                w[1]
-            );
+            assert!(dx < EPS || dy < EPS, "diagonal segment {:?} → {:?}", w[0], w[1]);
         }
     }
 
@@ -1756,18 +1638,8 @@ mod tests {
     #[test]
     fn routes_are_orthogonal_and_touch_both_anchors() {
         let rects = [
-            SubwayRect {
-                x: 0.0,
-                y: 0.0,
-                w: 100.0,
-                h: 60.0,
-            },
-            SubwayRect {
-                x: 300.0,
-                y: 200.0,
-                w: 100.0,
-                h: 60.0,
-            },
+            SubwayRect { x: 0.0, y: 0.0, w: 100.0, h: 60.0 },
+            SubwayRect { x: 300.0, y: 200.0, w: 100.0, h: 60.0 },
         ];
         let conns = [SubwayConnection {
             start: p(100.0, 30.0),
@@ -1788,24 +1660,9 @@ mod tests {
     fn route_goes_around_a_blocking_node() {
         // A wall sits directly between the two endpoints, on their shared row.
         let rects = [
-            SubwayRect {
-                x: 0.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 150.0,
-                y: -60.0,
-                w: 60.0,
-                h: 160.0,
-            },
-            SubwayRect {
-                x: 300.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
+            SubwayRect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 150.0, y: -60.0, w: 60.0, h: 160.0 },
+            SubwayRect { x: 300.0, y: 0.0, w: 80.0, h: 40.0 },
         ];
         let conns = [SubwayConnection {
             start: p(80.0, 20.0),
@@ -1816,10 +1673,7 @@ mod tests {
         let routes = compute_subway_routes_internal(&rects, &conns, &SubwayOptions::default());
         let r = &routes[0];
         assert_orthogonal(r);
-        assert!(
-            !crosses_interior(r, rects[1]),
-            "route tunnels the wall: {r:?}"
-        );
+        assert!(!crosses_interior(r, rects[1]), "route tunnels the wall: {r:?}");
         // Going around costs bends — a straight shot would be 2 points.
         assert!(r.len() > 2, "expected a detour, got {r:?}");
     }
@@ -1829,30 +1683,10 @@ mod tests {
         // Two independent node pairs stacked so their natural mid-x elbows would
         // land on the same vertical corridor.
         let rects = [
-            SubwayRect {
-                x: 0.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 400.0,
-                y: 300.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 0.0,
-                y: 100.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 400.0,
-                y: 400.0,
-                w: 80.0,
-                h: 40.0,
-            },
+            SubwayRect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 400.0, y: 300.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 0.0, y: 100.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 400.0, y: 400.0, w: 80.0, h: 40.0 },
         ];
         let conns = [
             SubwayConnection {
@@ -1882,10 +1716,7 @@ mod tests {
             for b in verticals(&routes[1]) {
                 let same_corridor = (a.0 - b.0).abs() < EPS;
                 let overlaps = a.1 < b.2 - EPS && b.1 < a.2 - EPS;
-                assert!(
-                    !(same_corridor && overlaps),
-                    "vertical runs overlap: {a:?} vs {b:?}"
-                );
+                assert!(!(same_corridor && overlaps), "vertical runs overlap: {a:?} vs {b:?}");
             }
         }
     }
@@ -1895,39 +1726,14 @@ mod tests {
         // A fan-out from a single output pin is ONE subway line: the segments
         // leaving the pin must stay on a common column, not fan into lanes.
         let rects = [
-            SubwayRect {
-                x: 0.0,
-                y: 0.0,
-                w: 80.0,
-                h: 120.0,
-            },
-            SubwayRect {
-                x: 300.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 300.0,
-                y: 200.0,
-                w: 80.0,
-                h: 40.0,
-            },
+            SubwayRect { x: 0.0, y: 0.0, w: 80.0, h: 120.0 },
+            SubwayRect { x: 300.0, y: 0.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 300.0, y: 200.0, w: 80.0, h: 40.0 },
         ];
         let start = p(80.0, 60.0);
         let conns = [
-            SubwayConnection {
-                start,
-                end: p(300.0, 20.0),
-                start_obstacle: Some(0),
-                end_obstacle: Some(1),
-            },
-            SubwayConnection {
-                start,
-                end: p(300.0, 220.0),
-                start_obstacle: Some(0),
-                end_obstacle: Some(2),
-            },
+            SubwayConnection { start, end: p(300.0, 20.0), start_obstacle: Some(0), end_obstacle: Some(1) },
+            SubwayConnection { start, end: p(300.0, 220.0), start_obstacle: Some(0), end_obstacle: Some(2) },
         ];
         let routes = compute_subway_routes_internal(&rects, &conns, &SubwayOptions::default());
         for r in &routes {
@@ -1962,24 +1768,9 @@ mod tests {
     #[test]
     fn solving_is_deterministic() {
         let rects = [
-            SubwayRect {
-                x: 0.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 200.0,
-                y: 90.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 120.0,
-                y: -40.0,
-                w: 40.0,
-                h: 200.0,
-            },
+            SubwayRect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 200.0, y: 90.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 120.0, y: -40.0, w: 40.0, h: 200.0 },
         ];
         let conns = [
             SubwayConnection {
@@ -2002,34 +1793,15 @@ mod tests {
 
     #[test]
     fn simplify_drops_duplicates_and_collinear_points() {
-        let pts = [
-            p(0.0, 0.0),
-            p(0.0, 0.0),
-            p(10.0, 0.0),
-            p(20.0, 0.0),
-            p(20.0, 10.0),
-        ];
-        assert_eq!(
-            simplify(&pts),
-            vec![p(0.0, 0.0), p(20.0, 0.0), p(20.0, 10.0)]
-        );
+        let pts = [p(0.0, 0.0), p(0.0, 0.0), p(10.0, 0.0), p(20.0, 0.0), p(20.0, 10.0)];
+        assert_eq!(simplify(&pts), vec![p(0.0, 0.0), p(20.0, 0.0), p(20.0, 10.0)]);
     }
 
     #[test]
     fn route_intersects_rect_detects_near_misses() {
         let route = [p(0.0, 0.0), p(100.0, 0.0), p(100.0, 100.0)];
-        let far = SubwayRect {
-            x: 200.0,
-            y: 200.0,
-            w: 10.0,
-            h: 10.0,
-        };
-        let near = SubwayRect {
-            x: 50.0,
-            y: 5.0,
-            w: 10.0,
-            h: 10.0,
-        };
+        let far = SubwayRect { x: 200.0, y: 200.0, w: 10.0, h: 10.0 };
+        let near = SubwayRect { x: 50.0, y: 5.0, w: 10.0, h: 10.0 };
         assert!(!route_intersects_subway_rect(&route, far, 4.0));
         assert!(route_intersects_subway_rect(&route, near, 8.0));
     }
@@ -2056,14 +1828,8 @@ mod tests {
         assert!(lane_nesting_preference(&b, &c) < 0.0);
         assert!(lane_nesting_preference(&c, &a) < 0.0);
 
-        let permutations = [
-            vec![a, b, c],
-            vec![a, c, b],
-            vec![b, a, c],
-            vec![b, c, a],
-            vec![c, a, b],
-            vec![c, b, a],
-        ];
+        let permutations =
+            [vec![a, b, c], vec![a, c, b], vec![b, a, c], vec![b, c, a], vec![c, a, b], vec![c, b, a]];
         for representatives in permutations {
             let scores = aggregate_nesting_scores(&representatives);
             let mut ranked: Vec<_> = representatives.into_iter().zip(scores).collect();
@@ -2084,10 +1850,7 @@ mod tests {
                 )
             });
             assert_eq!(
-                ranked
-                    .into_iter()
-                    .map(|(segment, _)| segment.route)
-                    .collect::<Vec<_>>(),
+                ranked.into_iter().map(|(segment, _)| segment.route).collect::<Vec<_>>(),
                 vec![0, 1, 2]
             );
         }
@@ -2096,18 +1859,8 @@ mod tests {
     #[test]
     fn oversized_grid_falls_back_to_elbows() {
         let rects = [
-            SubwayRect {
-                x: 0.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
-            SubwayRect {
-                x: 300.0,
-                y: 0.0,
-                w: 80.0,
-                h: 40.0,
-            },
+            SubwayRect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 },
+            SubwayRect { x: 300.0, y: 0.0, w: 80.0, h: 40.0 },
         ];
         let conns = [SubwayConnection {
             start: p(80.0, 20.0),
@@ -2115,10 +1868,7 @@ mod tests {
             start_obstacle: Some(0),
             end_obstacle: Some(1),
         }];
-        let opts = SubwayOptions {
-            max_grid_cells: 1,
-            ..Default::default()
-        };
+        let opts = SubwayOptions { max_grid_cells: 1, ..Default::default() };
         let routes = compute_subway_routes_internal(&rects, &conns, &opts);
         assert_orthogonal(&routes[0]);
         assert_eq!(routes[0][0], conns[0].start);
@@ -2127,13 +1877,7 @@ mod tests {
 
     #[test]
     fn dense_public_batch_is_deterministic_and_orthogonal() {
-        let rects = [Rect {
-            origin: Point::new(140.0, -40.0),
-            size: Size {
-                width: 80.0,
-                height: 320.0,
-            },
-        }];
+        let rects = [Rect { origin: Point::new(140.0, -40.0), size: Size { width: 80.0, height: 320.0 } }];
         let connections: Vec<_> = (0..24)
             .map(|i| SubwayConnection {
                 start: Point::new(0.0, i as f32 * 10.0),

@@ -209,7 +209,13 @@ pub fn arange(start: f64, stop: f64, step: f64, dtype: DType) -> Result<Nd, Stri
             let (s, delta) = (v[0], v[1] - v[0]);
             Data::Complex(
                 (0..n)
-                    .map(|i| if i < 2 { v[i] } else { C::new(s.re + i as f64 * delta.re, s.im + i as f64 * delta.im) })
+                    .map(|i| {
+                        if i < 2 {
+                            v[i]
+                        } else {
+                            C::new(s.re + i as f64 * delta.re, s.im + i as f64 * delta.im)
+                        }
+                    })
                     .collect(),
             )
         }
@@ -382,7 +388,8 @@ impl RangeND {
         let dims = clamp_dims(get(inputs, "dims"));
         let gen_mode = get_str(inputs, "gen_mode", "arange").to_lowercase().trim().to_string();
         let result_mode = get_str(inputs, "result_mode", "shape_fill").to_lowercase().trim().to_string();
-        let fill_type = get_str(inputs, "fill_type", "zeros").to_lowercase().replace(' ', "_").trim().to_string();
+        let fill_type =
+            get_str(inputs, "fill_type", "zeros").to_lowercase().replace(' ', "_").trim().to_string();
         let dtype = dtype_of(&get_str(inputs, "dtype", "float64"))?;
         let mut arrays = Vec::new();
         let mut sizes = Vec::new();
@@ -582,7 +589,9 @@ impl Kernel for ListToArray {
 fn to_float64(v: &Value, imag: bool) -> Result<Nd, String> {
     match v {
         Value::None => Ok(Nd::floats(vec![1], vec![0.0])),
-        Value::Bool(_) | Value::Int(_) | Value::Float(_) => Ok(Nd::floats(vec![1], vec![weave_stdlib::py::float(v)?])),
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
+            Ok(Nd::floats(vec![1], vec![weave_stdlib::py::float(v)?]))
+        }
         Value::List(_) => {
             let a = Nd::from_value(v)?.astype(DType::F64);
             Ok(if a.ndim() == 0 { a.reshaped(vec![1]) } else { a })
@@ -677,7 +686,11 @@ impl ComplexCombiner {
         let ii = nd::broadcast_index(&im.shape, &shape);
         let (x, y) = (re.to_f64(), im.to_f64());
         // `re + 1j * im`: `1j * im` is `(0 * im - 0) + (0 + im) j`.
-        let v = ir.iter().zip(&ii).map(|(i, j)| C::new(x[*i] + (0.0 * y[*j] - 0.0), 0.0 + (0.0 + y[*j]))).collect();
+        let v = ir
+            .iter()
+            .zip(&ii)
+            .map(|(i, j)| C::new(x[*i] + (0.0 * y[*j] - 0.0), 0.0 + (0.0 + y[*j])))
+            .collect();
         Ok(Nd::complex(shape, v))
     }
 }
@@ -762,7 +775,9 @@ impl Wave {
                 };
                 env * (two_pi * freq * c + ph).cos()
             }
-            "chirp_linear" => (two_pi * (freq * t + (self.f_end - freq) * (t * t) / (2.0 * big_t)) + ph).sin(),
+            "chirp_linear" => {
+                (two_pi * (freq * t + (self.f_end - freq) * (t * t) / (2.0 * big_t)) + ph).sin()
+            }
             "chirp_exp" => {
                 let k = self.f_end / freq;
                 // `np.isclose(k, 1.0)`.

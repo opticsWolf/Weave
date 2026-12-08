@@ -30,7 +30,9 @@ use weave_lint::Finding;
 use weave_node::Value;
 
 use crate::backend::Backend;
-use crate::conform::{distance, example_inputs, finding, numbers, open_set, run_once, shaped_for, short, Options, Ran};
+use crate::conform::{
+    distance, example_inputs, finding, numbers, open_set, run_once, shaped_for, short, Options, Ran,
+};
 
 /// What scaled variants multiply an example's numbers by.
 const FACTORS: [f64; 6] = [-1.5, 0.5, 2.0, 0.0, 3.25, -0.25];
@@ -74,7 +76,9 @@ fn scale_json(j: &Json, f: f64) -> Json {
         Json::Number(n) if n.is_i64() || n.is_u64() => {
             Json::from((n.as_f64().unwrap_or(0.0) * f).round() as i64)
         }
-        Json::Number(n) => serde_json::Number::from_f64(n.as_f64().unwrap_or(0.0) * f).map(Json::Number).unwrap_or(Json::Null),
+        Json::Number(n) => serde_json::Number::from_f64(n.as_f64().unwrap_or(0.0) * f)
+            .map(Json::Number)
+            .unwrap_or(Json::Null),
         other => other.clone(),
     }
 }
@@ -129,7 +133,12 @@ fn kinds(set_dir: &Path, opts: &Options, policy: weave_contracts::Policy) -> Res
 }
 
 /// One evaluation's outputs, or why there are none.
-fn evaluate(backend: &Arc<dyn Backend>, kind: &str, case: &Case, limit: Duration) -> Result<Vec<(String, Value)>, String> {
+fn evaluate(
+    backend: &Arc<dyn Backend>,
+    kind: &str,
+    case: &Case,
+    limit: Duration,
+) -> Result<Vec<(String, Value)>, String> {
     match run_once(backend, kind, &case.inputs, &case.params, limit, None).0 {
         Ran::Done(out, _, _) => out,
         Ran::Overran => Err(format!("still running after {:.1} s", limit.as_secs_f64())),
@@ -144,8 +153,12 @@ pub struct Proof {
 }
 
 /// Hold the set in *candidate* to the one in *reference*.
-pub fn prove_sets(candidate: &Path, reference: &Path, opts: &ProveOptions, policy: weave_contracts::Policy)
-    -> Result<Proof, String> {
+pub fn prove_sets(
+    candidate: &Path,
+    reference: &Path,
+    opts: &ProveOptions,
+    policy: weave_contracts::Policy,
+) -> Result<Proof, String> {
     let (plugin, cand) = kinds(candidate, &opts.harness, policy)?;
     let (_, refr) = kinds(reference, &opts.harness, policy)?;
     if cand.is_empty() {
@@ -155,14 +168,24 @@ pub fn prove_sets(candidate: &Path, reference: &Path, opts: &ProveOptions, polic
     let mut proof = Proof { findings: Vec::new(), cases: 0, agreed: 0 };
     for (kind, (cb, decl)) in &cand {
         let Some((rb, _)) = refr.get(kind) else {
-            proof.findings.push(finding("WL216", &plugin, kind, "kind", format!(
-                "{kind} is not in the reference {}", reference.display())));
+            proof.findings.push(finding(
+                "WL216",
+                &plugin,
+                kind,
+                "kind",
+                format!("{kind} is not in the reference {}", reference.display()),
+            ));
             continue;
         };
         let cases = cases(cb, decl, opts.variants, opts.harness.tolerance);
         if cases.is_empty() {
-            proof.findings.push(finding("WL216", &plugin, kind, "examples", format!(
-                "{kind} declares no examples, so there is no case to compare")));
+            proof.findings.push(finding(
+                "WL216",
+                &plugin,
+                kind,
+                "examples",
+                format!("{kind} declares no examples, so there is no case to compare"),
+            ));
             continue;
         }
         for case in &cases {
@@ -176,13 +199,23 @@ pub fn prove_sets(candidate: &Path, reference: &Path, opts: &ProveOptions, polic
                     continue;
                 }
                 (Err(e), Ok(_)) => {
-                    proof.findings.push(finding("WL215", &plugin, kind, &case.label, format!(
-                        "the candidate failed where the reference computes: {e}")));
+                    proof.findings.push(finding(
+                        "WL215",
+                        &plugin,
+                        kind,
+                        &case.label,
+                        format!("the candidate failed where the reference computes: {e}"),
+                    ));
                     continue;
                 }
                 (Ok(_), Err(e)) => {
-                    proof.findings.push(finding("WL215", &plugin, kind, &case.label, format!(
-                        "the candidate computes where the reference fails: {e}")));
+                    proof.findings.push(finding(
+                        "WL215",
+                        &plugin,
+                        kind,
+                        &case.label,
+                        format!("the candidate computes where the reference fails: {e}"),
+                    ));
                     continue;
                 }
             };
@@ -205,9 +238,19 @@ pub fn prove_sets(candidate: &Path, reference: &Path, opts: &ProveOptions, polic
                 let off = distance(&g, &w);
                 if !matches!(off, Some(d) if d <= allowed) {
                     agrees = false;
-                    proof.findings.push(finding("WL214", &plugin, kind, &format!("{}.outputs.{name}", case.label), format!(
-                        "{name:?} is {} and the reference gives {}{}", short(&g), short(&w),
-                        off.map(|d| format!(" (off by {d:e}, tolerance {allowed:e})")).unwrap_or_default())));
+                    proof.findings.push(finding(
+                        "WL214",
+                        &plugin,
+                        kind,
+                        &format!("{}.outputs.{name}", case.label),
+                        format!(
+                            "{name:?} is {} and the reference gives {}{}",
+                            short(&g),
+                            short(&w),
+                            off.map(|d| format!(" (off by {d:e}, tolerance {allowed:e})"))
+                                .unwrap_or_default()
+                        ),
+                    ));
                 }
             }
             if agrees {
@@ -219,15 +262,24 @@ pub fn prove_sets(candidate: &Path, reference: &Path, opts: &ProveOptions, polic
 }
 
 /// Time each example of each kind the set in *set_dir* provides.
-pub fn bench_set(set_dir: &Path, opts: &ProveOptions, policy: weave_contracts::Policy) -> Result<Vec<Finding>, String> {
+pub fn bench_set(
+    set_dir: &Path,
+    opts: &ProveOptions,
+    policy: weave_contracts::Policy,
+) -> Result<Vec<Finding>, String> {
     let (plugin, all) = kinds(set_dir, &opts.harness, policy)?;
     let limit = opts.harness.time + opts.harness.cancel_grace;
     let mut out = Vec::new();
     for (kind, (backend, decl)) in &all {
         let cases = cases(backend, decl, 0, opts.harness.tolerance);
         if cases.is_empty() {
-            out.push(finding("WL216", &plugin, kind, "examples", format!(
-                "{kind} declares no examples, so there is nothing to time")));
+            out.push(finding(
+                "WL216",
+                &plugin,
+                kind,
+                "examples",
+                format!("{kind} declares no examples, so there is nothing to time"),
+            ));
             continue;
         }
         'case: for case in &cases {
@@ -235,12 +287,23 @@ pub fn bench_set(set_dir: &Path, opts: &ProveOptions, policy: weave_contracts::P
             for run in 0..=opts.runs.max(1) {
                 match run_once(backend, kind, &case.inputs, &case.params, limit, None).0 {
                     Ran::Overran => {
-                        out.push(finding("WL205", &plugin, kind, &case.label, format!(
-                            "still running after {:.1} s", limit.as_secs_f64())));
+                        out.push(finding(
+                            "WL205",
+                            &plugin,
+                            kind,
+                            &case.label,
+                            format!("still running after {:.1} s", limit.as_secs_f64()),
+                        ));
                         continue 'case;
                     }
                     Ran::Done(Err(e), _, _) => {
-                        out.push(finding("WL200", &plugin, kind, &case.label, format!("{kind} failed on its example: {e}")));
+                        out.push(finding(
+                            "WL200",
+                            &plugin,
+                            kind,
+                            &case.label,
+                            format!("{kind} failed on its example: {e}"),
+                        ));
                         continue 'case;
                     }
                     // Run 0 warms up (a first call loads and caches).
@@ -250,9 +313,19 @@ pub fn bench_set(set_dir: &Path, opts: &ProveOptions, policy: weave_contracts::P
             }
             times.sort();
             let ms = |d: Duration| d.as_secs_f64() * 1e3;
-            out.push(finding("WL217", &plugin, kind, &case.label, format!(
-                "median {:.3} ms, min {:.3} ms, max {:.3} ms over {} runs",
-                ms(times[times.len() / 2]), ms(times[0]), ms(times[times.len() - 1]), times.len())));
+            out.push(finding(
+                "WL217",
+                &plugin,
+                kind,
+                &case.label,
+                format!(
+                    "median {:.3} ms, min {:.3} ms, max {:.3} ms over {} runs",
+                    ms(times[times.len() / 2]),
+                    ms(times[0]),
+                    ms(times[times.len() - 1]),
+                    times.len()
+                ),
+            ));
         }
     }
     Ok(out)

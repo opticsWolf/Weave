@@ -81,7 +81,9 @@ impl Panel {
                 }
                 e
             }
-            PanelKind::Mirror { uid } => json!({"node_uuid": uid, "title": self.title, "hidden": self.hidden}),
+            PanelKind::Mirror { uid } => {
+                json!({"node_uuid": uid, "title": self.title, "hidden": self.hidden})
+            }
         };
         // The compiled app's layout hints, only when a panel has them: an
         // editor's panels write exactly the keys they always did.
@@ -128,7 +130,8 @@ pub const DOCK_KEY: &str = "gpui_layout";
 /// A panel state as the Qt file has it: `dynamic` (inspectors), `static`
 /// (mirrors), and the docks' arrangements.
 fn panel_state(panels: &[Panel], dock: &J, qt_dock: &J) -> J {
-    let (dynamic, stat): (Vec<&Panel>, Vec<&Panel>) = panels.iter().partition(|p| matches!(p.kind, PanelKind::Inspector { .. }));
+    let (dynamic, stat): (Vec<&Panel>, Vec<&Panel>) =
+        panels.iter().partition(|p| matches!(p.kind, PanelKind::Inspector { .. }));
     let mut state = json!({
         "dynamic": dynamic.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
         "static": stat.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
@@ -157,7 +160,10 @@ fn read_panel_state(v: &J) -> Option<(Vec<Panel>, J, J)> {
         for e in state.get("dynamic").and_then(J::as_array).into_iter().flatten() {
             let title = e["title"].as_str().unwrap_or(INSPECTOR).to_string();
             let key = e["name"].as_str().map(String::from).unwrap_or_else(|| format!("inspector:{title}"));
-            let pinned = e["pinned_node_uuid"].as_str().filter(|_| e["pinned"].as_bool() != Some(false)).map(String::from);
+            let pinned = e["pinned_node_uuid"]
+                .as_str()
+                .filter(|_| e["pinned"].as_bool() != Some(false))
+                .map(String::from);
             let (section, order) = layout_hints(e);
             panels.push(Panel {
                 key,
@@ -354,7 +360,12 @@ impl Panels {
         if !self.can_add_layout() || self.layout_name_problem(name, None).is_some() {
             return false;
         }
-        self.layouts.push(Layout { name: name.to_string(), panels: self.panels.clone(), dock, qt_dock: J::Null });
+        self.layouts.push(Layout {
+            name: name.to_string(),
+            panels: self.panels.clone(),
+            dock,
+            qt_dock: J::Null,
+        });
         self.active = Some(name.to_string());
         true
     }
@@ -472,7 +483,9 @@ pub struct LayoutDraft {
 
 impl LayoutDraft {
     pub fn of(panels: &Panels) -> LayoutDraft {
-        LayoutDraft { entries: panels.layouts.iter().enumerate().map(|(i, l)| (l.name.clone(), i, false)).collect() }
+        LayoutDraft {
+            entries: panels.layouts.iter().enumerate().map(|(i, l)| (l.name.clone(), i, false)).collect(),
+        }
     }
 
     pub fn rename(&mut self, i: usize, name: &str) {
@@ -498,7 +511,11 @@ impl LayoutDraft {
         }
         let taken = |n: &str| self.entries.iter().any(|e| e.0 == n);
         let base = format!("{name} copy");
-        let copy = if taken(&base) { (2..).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap() } else { base };
+        let copy = if taken(&base) {
+            (2..).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap()
+        } else {
+            base
+        };
         self.entries.insert(i + 1, (copy, source, true));
     }
 
@@ -532,7 +549,10 @@ mod tests {
         let mut p = Panels::with_inspector();
         let b = p.add_inspector();
         p.add_inspector();
-        assert_eq!(p.panels.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["Inspector", "Inspector (2)", "Inspector (3)"]);
+        assert_eq!(
+            p.panels.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
+            ["Inspector", "Inspector (2)", "Inspector (3)"]
+        );
         p.close(&b);
         p.add_inspector();
         assert_eq!(p.panels.last().unwrap().title, "Inspector (2)");
@@ -618,7 +638,10 @@ mod tests {
         assert_eq!(r.read_document(&qt, |_| true), Some(J::Null));
         assert_eq!(r.document_json(J::Null)["layouts"][0]["panels"]["layout"], json!({"lace": true}));
         r.replace_layout("Qt", J::Null);
-        assert!(r.document_json(J::Null)["layouts"][0]["panels"].get("layout").is_none(), "saved over here, it is ours");
+        assert!(
+            r.document_json(J::Null)["layouts"][0]["panels"].get("layout").is_none(),
+            "saved over here, it is ours"
+        );
 
         // A file without panels keeps the open ones, and drops the layouts.
         assert_eq!(q.read_document(&J::Null, |_| true), None);
@@ -634,7 +657,10 @@ mod tests {
         assert_eq!(plain.panels[0].section, None);
         assert_eq!(plain.panels[0].order, None);
         let doc = plain.document_json(J::Null);
-        assert_eq!(doc["dynamic"][0], json!({"title": "Inspector", "name": "inspector:Inspector", "hidden": false, "pinned": false}));
+        assert_eq!(
+            doc["dynamic"][0],
+            json!({"title": "Inspector", "name": "inspector:Inspector", "hidden": false, "pinned": false})
+        );
         assert_eq!(doc["static"][0], json!({"node_uuid": "n1", "title": "Float", "hidden": false}));
         let mut back = Panels::default();
         back.read_document(&doc, |_| true);
@@ -693,7 +719,10 @@ mod tests {
         d.duplicate(0);
         d.rename(0, "Alpha");
         d.shift(2, -1);
-        assert_eq!(d.entries, [("Alpha".into(), 0, false), ("B".into(), 1, false), ("A copy".into(), 0, true)]);
+        assert_eq!(
+            d.entries,
+            [("Alpha".into(), 0, false), ("B".into(), 1, false), ("A copy".into(), 0, true)]
+        );
         d.rename(1, "Alpha");
         assert!(d.problem().is_some());
         d.rename(1, "B");

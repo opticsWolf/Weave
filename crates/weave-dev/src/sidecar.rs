@@ -146,9 +146,7 @@ pub struct SidecarManifest {
 impl SidecarManifest {
     /// The row for one sidecar on one backend and platform, if pinned.
     pub fn entry(&self, name: &str, backend: &str, platform: &str) -> Option<&SidecarEntry> {
-        self.sidecars
-            .iter()
-            .find(|e| e.name == name && e.backend == backend && e.platform == platform)
+        self.sidecars.iter().find(|e| e.name == name && e.backend == backend && e.platform == platform)
     }
 
     /// Every distinct sidecar name in the manifest, in manifest order.
@@ -273,8 +271,7 @@ pub fn load_manifest(path: Option<&Path>) -> Result<SidecarManifest, String> {
     match path {
         None => parse_manifest(DEFAULT_MANIFEST_JSON),
         Some(path) => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
             parse_manifest(&text).map_err(|e| format!("{}: {e}", path.display()))
         }
     }
@@ -294,10 +291,7 @@ pub fn verify_manifest(manifest: &SidecarManifest, strict: bool) -> VerifyReport
     let mut pending = 0;
 
     if manifest.format != MANIFEST_FORMAT {
-        errors.push(format!(
-            "format is {:?}; expected {MANIFEST_FORMAT}",
-            manifest.format
-        ));
+        errors.push(format!("format is {:?}; expected {MANIFEST_FORMAT}", manifest.format));
     }
     if manifest.updated.trim().is_empty() {
         errors.push("updated: empty".into());
@@ -536,8 +530,8 @@ impl std::error::Error for SidecarError {}
 /// on disk with the recorded hash, and without `--force` downloads nothing and
 /// returns the receipt it found.
 pub fn install_sidecar(opts: &InstallOptions) -> Result<Vec<InstallReceipt>, SidecarError> {
-    let manifest = load_manifest(opts.manifest.as_deref())
-        .map_err(|message| SidecarError::Manifest { message })?;
+    let manifest =
+        load_manifest(opts.manifest.as_deref()).map_err(|message| SidecarError::Manifest { message })?;
     let platform = opts.platform.clone().unwrap_or_else(|| current_platform().to_string());
     let root = opts.dir.clone().unwrap_or_else(default_install_root);
     let entries = select_entries(&manifest, &opts.name, opts.backend.as_deref(), &platform)?;
@@ -627,9 +621,7 @@ fn select_entries<'a>(
             Some(backend) => {
                 SidecarError::UnknownBackend { name: "all".to_string(), backend: backend.to_string() }
             }
-            None => {
-                SidecarError::NoEntry { name: "all".to_string(), platform: platform.to_string() }
-            }
+            None => SidecarError::NoEntry { name: "all".to_string(), platform: platform.to_string() },
         });
     }
     Ok(out)
@@ -647,8 +639,8 @@ fn install_one(
 
     if !opts.force {
         if let Some(receipt) = read_receipt(&target_dir) {
-            let untouched = target.is_file()
-                && sha256_file(&target).is_ok_and(|hash| hash == receipt.binary_sha256);
+            let untouched =
+                target.is_file() && sha256_file(&target).is_ok_and(|hash| hash == receipt.binary_sha256);
             if receipt_matches(&receipt, entry, &expected) && untouched {
                 return Ok(receipt);
             }
@@ -659,8 +651,8 @@ fn install_one(
     let staging = Staging::new(entry)?;
     let archive = staging.dir.join(archive_name(entry));
     fetch(entry, opts, &archive)?;
-    let actual = sha256_file(&archive)
-        .map_err(|message| SidecarError::Io { path: archive.clone(), message })?;
+    let actual =
+        sha256_file(&archive).map_err(|message| SidecarError::Io { path: archive.clone(), message })?;
     if actual != expected {
         // The staging folder is removed by `Drop` either way; delete the file
         // first so a mismatch can never be mistaken for a usable download.
@@ -684,8 +676,8 @@ fn install_one(
     }
     set_executable(&target);
 
-    let binary_sha256 = sha256_file(&target)
-        .map_err(|message| SidecarError::Io { path: target.clone(), message })?;
+    let binary_sha256 =
+        sha256_file(&target).map_err(|message| SidecarError::Io { path: target.clone(), message })?;
     let receipt = InstallReceipt {
         name: entry.name.clone(),
         release_tag: entry.release_tag.clone(),
@@ -708,9 +700,12 @@ struct Staging {
 
 impl Staging {
     fn new(entry: &SidecarEntry) -> Result<Staging, SidecarError> {
-        let dir = std::env::temp_dir()
-            .join("weave-sidecar")
-            .join(format!("{}-{}-{}", entry.name, std::process::id(), now_nanos()));
+        let dir = std::env::temp_dir().join("weave-sidecar").join(format!(
+            "{}-{}-{}",
+            entry.name,
+            std::process::id(),
+            now_nanos()
+        ));
         fs::create_dir_all(&dir)
             .map_err(|e| SidecarError::Io { path: dir.clone(), message: e.to_string() })?;
         Ok(Staging { dir })
@@ -765,9 +760,7 @@ fn fetch(entry: &SidecarEntry, opts: &InstallOptions, dest: &Path) -> Result<(),
                 message: "curl is not installed: install it, or pass --source <FILE>".into(),
             })
         }
-        Err(e) => {
-            return Err(SidecarError::Download { url: entry.url.clone(), message: e.to_string() })
-        }
+        Err(e) => return Err(SidecarError::Download { url: entry.url.clone(), message: e.to_string() }),
     };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -904,7 +897,9 @@ fn collect_binary(dir: &Path, binary: &str, depth: usize, found: &mut Vec<PathBu
 /// Whether every component of *path* is an ordinary name: no `..`, and nothing
 /// that would resolve outside the tree it was found in.
 fn is_safe_path(path: &Path) -> bool {
-    path.components().all(|component| matches!(component, Component::Normal(_) | Component::Prefix(_) | Component::RootDir))
+    path.components().all(|component| {
+        matches!(component, Component::Normal(_) | Component::Prefix(_) | Component::RootDir)
+    })
 }
 
 /// The shared libraries that must sit beside a binary it loads: the same
@@ -913,10 +908,7 @@ fn shared_library(path: &Path) -> bool {
     let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()) else {
         return false;
     };
-    name.ends_with(".dll")
-        || name.ends_with(".dylib")
-        || name.ends_with(".so")
-        || name.contains(".so.")
+    name.ends_with(".dll") || name.ends_with(".dylib") || name.ends_with(".so") || name.contains(".so.")
 }
 
 /// Copy a binary's sibling libraries next to it, so a `llama-server` whose
@@ -943,12 +935,14 @@ fn place_siblings(binary: &Path, target_dir: &Path) -> Result<(), SidecarError> 
 /// written binary is never visible where one is expected.
 fn place_file(from: &Path, to: &Path) -> Result<(), SidecarError> {
     let dir = to.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(dir).map_err(|e| SidecarError::Io { path: dir.to_path_buf(), message: e.to_string() })?;
-    let temp = dir.join(format!(".{}.{}.tmp", to.file_name().unwrap_or_default().to_string_lossy(), now_nanos()));
-    copy_file(from, &temp)
-        .map_err(|message| SidecarError::Io { path: temp.clone(), message })?;
+    fs::create_dir_all(dir)
+        .map_err(|e| SidecarError::Io { path: dir.to_path_buf(), message: e.to_string() })?;
+    let temp =
+        dir.join(format!(".{}.{}.tmp", to.file_name().unwrap_or_default().to_string_lossy(), now_nanos()));
+    copy_file(from, &temp).map_err(|message| SidecarError::Io { path: temp.clone(), message })?;
     if to.exists() {
-        fs::remove_file(to).map_err(|e| SidecarError::Io { path: to.to_path_buf(), message: e.to_string() })?;
+        fs::remove_file(to)
+            .map_err(|e| SidecarError::Io { path: to.to_path_buf(), message: e.to_string() })?;
     }
     fs::rename(&temp, to).map_err(|e| {
         let _ = fs::remove_file(&temp);
@@ -992,7 +986,8 @@ fn receipt_matches(receipt: &InstallReceipt, entry: &SidecarEntry, expected: &st
 /// Write the receipt beside the binary, atomically: a reader sees the old one
 /// or the new one, never half of either.
 fn write_receipt(dir: &Path, receipt: &InstallReceipt) -> Result<(), SidecarError> {
-    fs::create_dir_all(dir).map_err(|e| SidecarError::Io { path: dir.to_path_buf(), message: e.to_string() })?;
+    fs::create_dir_all(dir)
+        .map_err(|e| SidecarError::Io { path: dir.to_path_buf(), message: e.to_string() })?;
     let text = serde_json::to_string_pretty(receipt)
         .map_err(|e| SidecarError::Io { path: dir.join(RECEIPT_FILE), message: e.to_string() })?;
     let temp = dir.join(format!("{RECEIPT_FILE}.{}.tmp", now_nanos()));
@@ -1093,12 +1088,7 @@ pub fn discover_status(manifest: &SidecarManifest, dir: Option<&Path>, platform:
 }
 
 /// One sidecar's status, searching in the order §11 documents.
-fn discover_one(
-    manifest: &SidecarManifest,
-    name: &str,
-    dir: Option<&Path>,
-    platform: &str,
-) -> SidecarStatus {
+fn discover_one(manifest: &SidecarManifest, name: &str, dir: Option<&Path>, platform: &str) -> SidecarStatus {
     let subdir = manifest
         .entries_of(name)
         .first()
@@ -1144,7 +1134,9 @@ fn discover_one(
     let beside_exe = Path::new("sidecars").join(&subdir).display().to_string();
     let installed = install_root.join(&subdir).display().to_string();
     status.notes.push(match dir {
-        Some(dir) => format!("not found in {}, {beside_exe}, {installed} or PATH", dir.join(&subdir).display()),
+        Some(dir) => {
+            format!("not found in {}, {beside_exe}, {installed} or PATH", dir.join(&subdir).display())
+        }
         None => format!("not found in {beside_exe}, {installed} or PATH (no --dir)"),
     });
     status

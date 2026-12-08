@@ -38,7 +38,8 @@ pub fn pairwise(a: &[f64], r: impl Fn(f64) -> f64 + Copy) -> f64 {
             }
             i += 8;
         }
-        let mut res = r(r(r(acc[0] + acc[1]) + r(acc[2] + acc[3])) + r(r(acc[4] + acc[5]) + r(acc[6] + acc[7])));
+        let mut res =
+            r(r(r(acc[0] + acc[1]) + r(acc[2] + acc[3])) + r(r(acc[4] + acc[5]) + r(acc[6] + acc[7])));
         while i < n {
             res = r(res + a[i]);
             i += 1;
@@ -110,9 +111,9 @@ pub fn sum(a: &Nd, axis: Axis, keepdims: bool, dtype: Option<DType>) -> Nd {
     let (lanes, contiguous) = reduction_lanes(&a.shape, axis);
     let data = match &a.data {
         Data::Bool(v) => Data::Bool(lanes.iter().map(|l| l.iter().any(|i| v[*i])).collect()),
-        Data::Int(v) => {
-            Data::Int(lanes.iter().map(|l| wrap(d, l.iter().fold(0i64, |acc, i| acc.wrapping_add(v[*i])))).collect())
-        }
+        Data::Int(v) => Data::Int(
+            lanes.iter().map(|l| wrap(d, l.iter().fold(0i64, |acc, i| acc.wrapping_add(v[*i])))).collect(),
+        ),
         Data::Float(v) => Data::Float(float_sums(v, &lanes, contiguous, rounder(d))),
         Data::Complex(v) => {
             let re: Vec<f64> = v.iter().map(|z| z.re).collect();
@@ -134,10 +135,12 @@ pub fn prod(a: &Nd, axis: Axis, keepdims: bool) -> Nd {
     let r = rounder(d);
     let data = match &a.data {
         Data::Bool(v) => Data::Bool(lanes.iter().map(|l| l.iter().all(|i| v[*i])).collect()),
-        Data::Int(v) => {
-            Data::Int(lanes.iter().map(|l| wrap(d, l.iter().fold(1i64, |acc, i| acc.wrapping_mul(v[*i])))).collect())
+        Data::Int(v) => Data::Int(
+            lanes.iter().map(|l| wrap(d, l.iter().fold(1i64, |acc, i| acc.wrapping_mul(v[*i])))).collect(),
+        ),
+        Data::Float(v) => {
+            Data::Float(lanes.iter().map(|l| l.iter().fold(1.0, |acc, i| r(acc * v[*i]))).collect())
         }
-        Data::Float(v) => Data::Float(lanes.iter().map(|l| l.iter().fold(1.0, |acc, i| r(acc * v[*i]))).collect()),
         Data::Complex(v) => Data::Complex(
             lanes
                 .iter()
@@ -169,7 +172,12 @@ pub fn extreme(a: &Nd, axis: Axis, keepdims: bool, max: bool, skip_nan: bool) ->
         return Err(format!("zero-size array to reduction operation {name} which has no identity"));
     }
     let data = match &a.data {
-        Data::Bool(v) => Data::Bool(lanes.iter().map(|l| if max { l.iter().any(|i| v[*i]) } else { l.iter().all(|i| v[*i]) }).collect()),
+        Data::Bool(v) => Data::Bool(
+            lanes
+                .iter()
+                .map(|l| if max { l.iter().any(|i| v[*i]) } else { l.iter().all(|i| v[*i]) })
+                .collect(),
+        ),
         Data::Int(v) => {
             let unsigned = crate::nd::is_unsigned(a.dtype);
             let key = |x: i64| if unsigned { x as u64 as i128 } else { x as i128 };
@@ -224,7 +232,12 @@ pub fn extreme(a: &Nd, axis: Axis, keepdims: bool, max: bool, skip_nan: bool) ->
                         }
                         out = Some(match out {
                             None => z,
-                            Some(o) if (max && crate::ufunc::c_lt(o, z)) || (!max && crate::ufunc::c_lt(z, o)) => z,
+                            Some(o)
+                                if (max && crate::ufunc::c_lt(o, z))
+                                    || (!max && crate::ufunc::c_lt(z, o)) =>
+                            {
+                                z
+                            }
                             Some(o) => o,
                         });
                     }
@@ -241,7 +254,8 @@ pub fn any_all(a: &Nd, axis: Axis, keepdims: bool, all: bool) -> Nd {
     let shape = reduced_shape(&a.shape, axis, keepdims);
     let (lanes, _) = reduction_lanes(&a.shape, axis);
     let b = a.to_bool();
-    let v = lanes.iter().map(|l| if all { l.iter().all(|i| b[*i]) } else { l.iter().any(|i| b[*i]) }).collect();
+    let v =
+        lanes.iter().map(|l| if all { l.iter().all(|i| b[*i]) } else { l.iter().any(|i| b[*i]) }).collect();
     Nd::bools(shape, v)
 }
 
@@ -274,7 +288,9 @@ fn divide(s: &Nd, n: &[f64]) -> Nd {
     let r = rounder(s.dtype);
     let data = match &s.data {
         Data::Float(v) => Data::Float(v.iter().zip(n).map(|(x, k)| r(x / r(*k))).collect()),
-        Data::Complex(v) => Data::Complex(v.iter().zip(n).map(|(z, k)| C::new(r(z.re / r(*k)), r(z.im / r(*k)))).collect()),
+        Data::Complex(v) => {
+            Data::Complex(v.iter().zip(n).map(|(z, k)| C::new(r(z.re / r(*k)), r(z.im / r(*k)))).collect())
+        }
         _ => unreachable!("a mean is a float"),
     };
     Nd::new(s.dtype, s.shape.clone(), data)
@@ -318,7 +334,11 @@ pub fn var(a: &Nd, axis: Axis, keepdims: bool, std: bool) -> Nd {
     let mut out = divide(&s, &vec![n as f64; s.size()]);
     if std {
         let r = rounder(out.dtype);
-        out = Nd::new(out.dtype, out.shape.clone(), Data::Float(out.to_f64().into_iter().map(|v| r(v.sqrt())).collect()));
+        out = Nd::new(
+            out.dtype,
+            out.shape.clone(),
+            Data::Float(out.to_f64().into_iter().map(|v| r(v.sqrt())).collect()),
+        );
     }
     out
 }
@@ -334,7 +354,10 @@ pub fn replace_nan(a: &Nd) -> (Nd, Vec<bool>) {
         }
         Data::Complex(v) => {
             let mask: Vec<bool> = v.iter().map(|z| z.re.is_nan() || z.im.is_nan()).collect();
-            let v = v.iter().map(|z| if z.re.is_nan() || z.im.is_nan() { C::new(0.0, 0.0) } else { *z }).collect();
+            let v = v
+                .iter()
+                .map(|z| if z.re.is_nan() || z.im.is_nan() { C::new(0.0, 0.0) } else { *z })
+                .collect();
             (Nd::new(a.dtype, a.shape.clone(), Data::Complex(v)), mask)
         }
         _ => (a.clone(), vec![false; a.size()]),
@@ -350,7 +373,11 @@ pub fn nansum(a: &Nd, axis: Axis, keepdims: bool) -> Nd {
 pub fn nanprod(a: &Nd, axis: Axis, keepdims: bool) -> Nd {
     let (b, mask) = replace_nan(a);
     let b = match &b.data {
-        Data::Float(v) => Nd::new(b.dtype, b.shape.clone(), Data::Float(v.iter().zip(&mask).map(|(x, m)| if *m { 1.0 } else { *x }).collect())),
+        Data::Float(v) => Nd::new(
+            b.dtype,
+            b.shape.clone(),
+            Data::Float(v.iter().zip(&mask).map(|(x, m)| if *m { 1.0 } else { *x }).collect()),
+        ),
         Data::Complex(v) => Nd::new(
             b.dtype,
             b.shape.clone(),
@@ -391,7 +418,11 @@ pub fn nanvar(a: &Nd, axis: Axis, keepdims: bool, std: bool) -> Nd {
     let mut out = divide(&s, &cnt);
     if std {
         let r = rounder(out.dtype);
-        out = Nd::new(out.dtype, out.shape.clone(), Data::Float(out.to_f64().into_iter().map(|v| r(v.sqrt())).collect()));
+        out = Nd::new(
+            out.dtype,
+            out.shape.clone(),
+            Data::Float(out.to_f64().into_iter().map(|v| r(v.sqrt())).collect()),
+        );
     }
     out
 }

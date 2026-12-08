@@ -18,7 +18,8 @@ const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.jso
 #[test]
 fn saved_state_matches_the_v6_manifest() {
     let manifest: Json = serde_json::from_str(MANIFEST).unwrap();
-    let decls: Vec<_> = weave_stdlib::kinds().iter().map(|k| (*weave_stdlib::declaration(k)).clone()).collect();
+    let decls: Vec<_> =
+        weave_stdlib::kinds().iter().map(|k| (*weave_stdlib::declaration(k)).clone()).collect();
     for d in &decls {
         let recorded = manifest["classes"][&d.kind]["declaration_signature"].as_str();
         assert_eq!(recorded, Some(d.signature().as_str()), "{}: declaration signature", d.kind);
@@ -55,14 +56,28 @@ fn dynamic_nodes_build_the_v6_facts_and_structures() {
         let Some(entry) = catalog.get(kind) else { continue };
         let hooks = (entry.make)().hooks().unwrap_or_else(|| panic!("{kind} has no hooks"));
         for row in rows.as_array().unwrap() {
-            let values: ValueMap =
-                row["values"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect();
+            let values: ValueMap = row["values"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::from_json(v)))
+                .collect();
             let facts = hooks.facts(&values).unwrap();
             assert_eq!(facts.to_json(), Some(row["facts"].clone()), "{kind} facts of {}", row["values"]);
-            assert_eq!(weave_stdlib::structure(kind, &row["facts"]), row["structure"], "{kind} structure of {}", row["facts"]);
+            assert_eq!(
+                weave_stdlib::structure(kind, &row["facts"]),
+                row["structure"],
+                "{kind} structure of {}",
+                row["facts"]
+            );
             let shape = hooks.shape(&facts).unwrap();
             let outputs: Vec<&str> = shape.outputs.iter().map(|p| p.name.as_str()).collect();
-            let want: Vec<&str> = row["structure"]["outputs"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+            let want: Vec<&str> = row["structure"]["outputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["name"].as_str().unwrap())
+                .collect();
             assert!(outputs.ends_with(&want), "{kind}: {outputs:?}");
             checked += 1;
         }
@@ -76,7 +91,10 @@ fn dynamic_nodes_build_the_v6_facts_and_structures() {
 fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
     let entry = weave_stdlib::catalog().get(kind).unwrap().clone();
     let mut kernel = (entry.make)();
-    let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), entry.spec.outputs.iter().map(|p| p.name.clone()).collect());
+    let mut ctx = Context::new(
+        Arc::new(AtomicBool::new(false)),
+        entry.spec.outputs.iter().map(|p| p.name.clone()).collect(),
+    );
     let inputs: ValueMap = inputs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     let out = match kernel.compute(&inputs, &mut ctx).unwrap() {
         KernelOutput::Map(m) => m,
@@ -91,9 +109,15 @@ fn basic_nodes_compute_as_v6() {
     assert_eq!(o["value"], Value::Int(3));
     let (o, _) = run("TextListNode", &[("raw_text", Value::str(" a \n\n b\r\n"))]);
     assert_eq!(o["list"], Value::list(vec![Value::str("a"), Value::str("b")]));
-    let (o, _) = run("IntRangeListNode", &[("start", Value::Int(5)), ("stop", Value::Int(0)), ("step", Value::Int(-2))]);
+    let (o, _) = run(
+        "IntRangeListNode",
+        &[("start", Value::Int(5)), ("stop", Value::Int(0)), ("step", Value::Int(-2))],
+    );
     assert_eq!(o["list"], Value::list(vec![Value::Int(5), Value::Int(3), Value::Int(1)]));
-    let (o, _) = run("FloatRangeListNode", &[("start", Value::Float(0.0)), ("stop", Value::Float(1.0)), ("step", Value::Float(0.5))]);
+    let (o, _) = run(
+        "FloatRangeListNode",
+        &[("start", Value::Float(0.0)), ("stop", Value::Float(1.0)), ("step", Value::Float(0.5))],
+    );
     assert_eq!(o["list"], Value::list(vec![Value::Float(0.0), Value::Float(0.5)]));
     let (o, _) = run("MultiTextOutputNode", &[("count", Value::Int(3)), ("internal_text_1", Value::Int(7))]);
     assert_eq!(o.keys().collect::<Vec<_>>(), ["text_0", "text_1", "text_2"]);
@@ -112,7 +136,9 @@ fn text_files_save_and_load_as_v6() {
     let mut saver = (entry.make)();
     let hooks = saver.hooks().unwrap();
     let inputs: ValueMap =
-        [("text".to_string(), Value::str("a\nb")), ("filepath".to_string(), Value::str(&file_s))].into_iter().collect();
+        [("text".to_string(), Value::str("a\nb")), ("filepath".to_string(), Value::str(&file_s))]
+            .into_iter()
+            .collect();
     let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
     let KernelOutput::Map(o) = saver.compute(&inputs, &mut ctx).unwrap() else { panic!() };
     assert_eq!(o["saved_path"], Value::None);
@@ -128,7 +154,8 @@ fn text_files_save_and_load_as_v6() {
     let (o, d) = run("TextFileLoaderNode", &[("internal_path", Value::str(&file_s))]);
     assert_eq!(o["text"], Value::str("a\nb"));
     assert_eq!(d["status"], Value::str("Loaded 3 chars."));
-    let (_, d) = run("AdvancedTextLoaderNode", &[("filepath", Value::str(dir.join("none.txt").to_string_lossy()))]);
+    let (_, d) =
+        run("AdvancedTextLoaderNode", &[("filepath", Value::str(dir.join("none.txt").to_string_lossy()))]);
     assert_eq!(d["status"], Value::str("File not found."));
     std::fs::write(&file, b"caf\xe9").unwrap();
     let (_, d) = run("TextFileLoaderNode", &[("internal_path", Value::str(&file_s))]);
@@ -149,13 +176,23 @@ fn sample_value(v: &Json) -> Value {
 
 fn sample_array(spec: &Json) -> Value {
     use weave_array::Array;
-    let shape: Vec<usize> = spec["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect();
+    let shape: Vec<usize> =
+        spec["shape"].as_array().unwrap().iter().map(|d| d.as_u64().unwrap() as usize).collect();
     let data = spec["data"].as_array().unwrap();
-    let floats = || data.iter().map(|x| match sample_value(x) { Value::Float(f) => f, v => v.as_f64().unwrap() }).collect::<Vec<f64>>();
+    let floats = || {
+        data.iter()
+            .map(|x| match sample_value(x) {
+                Value::Float(f) => f,
+                v => v.as_f64().unwrap(),
+            })
+            .collect::<Vec<f64>>()
+    };
     let a = match spec["dtype"].as_str().unwrap() {
         "float64" => Array::from_vec(floats(), shape),
         "int64" => Array::from_vec(data.iter().map(|x| x.as_i64().unwrap()).collect::<Vec<i64>>(), shape),
-        "int32" => Array::from_vec(data.iter().map(|x| x.as_i64().unwrap() as i32).collect::<Vec<i32>>(), shape),
+        "int32" => {
+            Array::from_vec(data.iter().map(|x| x.as_i64().unwrap() as i32).collect::<Vec<i32>>(), shape)
+        }
         "bool" => Array::from_vec(data.iter().map(|x| x.as_bool().unwrap()).collect::<Vec<bool>>(), shape),
         other => panic!("no sample arrays of {other}"),
     };
@@ -177,7 +214,10 @@ fn the_display_writes_what_v6_wrote() {
 
 #[test]
 fn code_nodes_follow_v6() {
-    let (o, _) = run("CodeDiffNode", &[("old", Value::str("a\nb\n")), ("new", Value::str("a\nc\n")), ("language", Value::str("x.rs"))]);
+    let (o, _) = run(
+        "CodeDiffNode",
+        &[("old", Value::str("a\nb\n")), ("new", Value::str("a\nc\n")), ("language", Value::str("x.rs"))],
+    );
     assert_eq!(o["diff"], Value::str("--- before\n+++ after\n@@ -1,2 +1,2 @@\n a\n-b\n+c"));
     assert_eq!(o["language"], Value::str("rust"));
 
@@ -189,7 +229,9 @@ fn code_nodes_follow_v6() {
     assert!(hooks.wants_finished());
     let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), vec![]);
     let inputs = |up: &str, local: &str| -> ValueMap {
-        [("code_in".to_string(), Value::str(up)), ("internal_code".to_string(), Value::str(local))].into_iter().collect()
+        [("code_in".to_string(), Value::str(up)), ("internal_code".to_string(), Value::str(local))]
+            .into_iter()
+            .collect()
     };
     let KernelOutput::Map(o) = k.compute(&inputs("up", "local"), &mut ctx).unwrap() else { panic!() };
     assert_eq!(o["code_out"], Value::str("up"));
@@ -216,7 +258,8 @@ fn the_converter_reports_as_v6() {
         .collect();
     let cases = [(0, 2.5, 2), (1, 2.1, 3), (2, 2.5, 2), (2, 3.5, 4), (3, -2.7, -2)];
     for (m, x, want) in cases {
-        let (o, d) = run("FloatToIntConverterNode", &[("val", Value::Float(x)), ("method", Value::str(&labels[m]))]);
+        let (o, d) =
+            run("FloatToIntConverterNode", &[("val", Value::Float(x)), ("method", Value::str(&labels[m]))]);
         assert_eq!(o["result"], Value::Int(want), "{} of {x}", labels[m]);
         assert_eq!(d["status"], Value::str(format!("Converted: {want}")));
     }
@@ -260,7 +303,12 @@ fn the_keyword_search_cuts_passages_as_v6() {
     std::fs::write(&hit, "alpha\r\nbeta needle\r\ngamma\r\n").unwrap();
     std::fs::write(&miss, "nothing here\n").unwrap();
     std::fs::write(&binary, b"needle\0\x01").unwrap();
-    let files = Value::list([&hit, &miss, &binary, &dir.join("gone.txt")].iter().map(|p| Value::str(p.display().to_string())).collect());
+    let files = Value::list(
+        [&hit, &miss, &binary, &dir.join("gone.txt")]
+            .iter()
+            .map(|p| Value::str(p.display().to_string()))
+            .collect(),
+    );
     let (o, d) = run("FileKeywordSearchNode", &[("files", files), ("keyword", Value::str(" Needle "))]);
     let Value::Map(results) = &o["results"] else { panic!("{:?}", o["results"]) };
     assert_eq!(results.keys().collect::<Vec<_>>(), [&hit.display().to_string()]);
@@ -284,7 +332,10 @@ fn file_access_nodes_narrow_as_v6() {
         "FileSelectorNode",
         &[
             ("root_path", Value::str(" /data ")),
-            ("path_modes", Value::list(vec![rule("/data/a", "read_write"), rule("/data/b", "blocked"), Value::Int(3)])),
+            (
+                "path_modes",
+                Value::list(vec![rule("/data/a", "read_write"), rule("/data/b", "blocked"), Value::Int(3)]),
+            ),
         ],
     );
     assert_eq!(o["selected_files"], Value::list(vec![Value::str("/data/a")]));
@@ -318,7 +369,10 @@ fn file_access_nodes_narrow_as_v6() {
     let Value::Map(scope) = &d["ui_state"] else { panic!() };
     assert_eq!(scope["ceiling"], Value::list(vec![]));
 
-    let (o, _) = run("FolderListNode", &[("folder_paths", Value::list(vec![Value::str(" a "), Value::str(""), Value::str("b")]))]);
+    let (o, _) = run(
+        "FolderListNode",
+        &[("folder_paths", Value::list(vec![Value::str(" a "), Value::str(""), Value::str("b")]))],
+    );
     assert_eq!(o["folders"], Value::list(vec![Value::str("a"), Value::str("b")]));
 }
 

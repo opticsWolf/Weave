@@ -86,12 +86,12 @@ pub use kinds::{
     legacy_v6_reason, legacy_v6_replacement, register_catalog, register_types,
 };
 pub use live::{COALESCE_WINDOW, CoalescingDetachedLive, ContextLiveSink, json_to_value, value_to_json};
-pub use runtime::{
-    SilkHost, attach, attach_to_catalog, attached, detach, finish_compiled_session, finish_session, native_session,
-    process_host, shutdown_attached,
-};
 #[cfg(feature = "plugins")]
 pub use runtime::native_plugins_session;
+pub use runtime::{
+    SilkHost, attach, attach_to_catalog, attached, detach, finish_compiled_session, finish_session,
+    native_session, process_host, shutdown_attached,
+};
 // The runtime's own types, so a front end names the `Arc` it hands
 // [`native_session`] without depending on `silk-runtime` itself.
 pub use silk_runtime::{RuntimeConfig, SilkRuntime};

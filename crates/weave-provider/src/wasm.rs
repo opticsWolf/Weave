@@ -60,21 +60,27 @@ pub fn ipc_stream(array: &Array) -> Result<Vec<u8>, String> {
     use arrow_schema::ffi::FFI_ArrowSchema;
     use arrow_schema::{Field, Schema};
     let (ours_schema, ours_array) = weave_array::ffi::export(array);
-    let (ours_schema, ours_array) = (std::mem::ManuallyDrop::new(ours_schema), std::mem::ManuallyDrop::new(ours_array));
+    let (ours_schema, ours_array) =
+        (std::mem::ManuallyDrop::new(ours_schema), std::mem::ManuallyDrop::new(ours_array));
     // The structs are the C Data Interface's on both sides: move ours into
     // arrow-rs's, which then owns (and releases) them.
-    let schema: FFI_ArrowSchema =
-        unsafe { std::ptr::read(&*ours_schema as *const weave_array::ffi::FfiSchema as *const FFI_ArrowSchema) };
+    let schema: FFI_ArrowSchema = unsafe {
+        std::ptr::read(&*ours_schema as *const weave_array::ffi::FfiSchema as *const FFI_ArrowSchema)
+    };
     let ffi: arrow_array::ffi::FFI_ArrowArray = unsafe {
-        std::ptr::read(&*ours_array as *const weave_array::ffi::FfiArray as *const arrow_array::ffi::FFI_ArrowArray)
+        std::ptr::read(
+            &*ours_array as *const weave_array::ffi::FfiArray as *const arrow_array::ffi::FFI_ArrowArray,
+        )
     };
     let field = Field::try_from(&schema).map_err(|e| e.to_string())?.with_name("value");
     let data = unsafe { arrow_array::ffi::from_ffi(ffi, &schema) }.map_err(|e| e.to_string())?;
     let column = make_array(data);
-    let batch = RecordBatch::try_new(Arc::new(Schema::new(vec![field])), vec![column]).map_err(|e| e.to_string())?;
+    let batch =
+        RecordBatch::try_new(Arc::new(Schema::new(vec![field])), vec![column]).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     {
-        let mut w = arrow_ipc::writer::StreamWriter::try_new(&mut out, &batch.schema()).map_err(|e| e.to_string())?;
+        let mut w =
+            arrow_ipc::writer::StreamWriter::try_new(&mut out, &batch.schema()).map_err(|e| e.to_string())?;
         w.write(&batch).map_err(|e| e.to_string())?;
         w.finish().map_err(|e| e.to_string())?;
     }
@@ -133,7 +139,11 @@ impl Sandbox {
     /// (`$PROJECT` seen as `/project`, `$PLUGIN_DATA` as `/data`, `$HOME`
     /// as `/home`, other paths as themselves; one that does not exist is
     /// left out), `net` entries are checked host by host ([`crate::net`]).
-    pub fn from_capabilities(caps: &weave_plugin::Capabilities, project: Option<&Path>, plugin_data: Option<&Path>) -> Sandbox {
+    pub fn from_capabilities(
+        caps: &weave_plugin::Capabilities,
+        project: Option<&Path>,
+        plugin_data: Option<&Path>,
+    ) -> Sandbox {
         Self::from_capabilities_with_home(caps, project, plugin_data, crate::home_dir().as_deref())
     }
 
@@ -150,13 +160,9 @@ impl Sandbox {
                 "$PROJECT" => (project.map(Path::to_path_buf), "/project".to_string()),
                 "$PLUGIN_DATA" => (plugin_data.map(Path::to_path_buf), "/data".to_string()),
                 "$HOME" => (home.clone(), "/home".to_string()),
-                other => match other
-                    .strip_prefix("$HOME/")
-                    .or_else(|| other.strip_prefix("$HOME\\"))
-                {
+                other => match other.strip_prefix("$HOME/").or_else(|| other.strip_prefix("$HOME\\")) {
                     Some(rel) => {
-                        let segments: Vec<&str> =
-                            rel.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
+                        let segments: Vec<&str> = rel.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
                         let host = home.as_ref().map(|h| {
                             let mut p = h.clone();
                             for seg in &segments {
@@ -186,7 +192,8 @@ impl Sandbox {
         let mut b = WasiCtxBuilder::new();
         b.inherit_stderr();
         for (host, guest, write) in &self.dirs {
-            let perms = if *write { wasmtime_wasi::FsPerms::ReadWrite } else { wasmtime_wasi::FsPerms::ReadOnly };
+            let perms =
+                if *write { wasmtime_wasi::FsPerms::ReadWrite } else { wasmtime_wasi::FsPerms::ReadOnly };
             b.preopened_dir(host, guest, perms).map_err(|e| format!("{}: {e:#}", host.display()))?;
         }
         // Entries that do not read grant nothing (the manifest lint reports
@@ -242,7 +249,11 @@ use lookup::wasi::sockets::ip_name_lookup as ipnl;
 use wasmtime_wasi::p2::bindings::sockets::network::{ErrorCode, IpAddress, Network};
 
 impl ipnl::Host for GuestState {
-    fn resolve_addresses(&mut self, network: Resource<Network>, name: String) -> R<Result<Resource<Addresses>, ErrorCode>> {
+    fn resolve_addresses(
+        &mut self,
+        network: Resource<Network>,
+        name: String,
+    ) -> R<Result<Resource<Addresses>, ErrorCode>> {
         self.table.get(&network)?;
         let answer = match self.net.resolve(&name) {
             Ok(addrs) => Ok(self.table.push(Addresses(addrs.into_iter()))?),
@@ -255,7 +266,10 @@ impl ipnl::Host for GuestState {
 }
 
 impl ipnl::HostResolveAddressStream for GuestState {
-    fn resolve_next_address(&mut self, stream: Resource<Addresses>) -> R<Result<Option<IpAddress>, ErrorCode>> {
+    fn resolve_next_address(
+        &mut self,
+        stream: Resource<Addresses>,
+    ) -> R<Result<Option<IpAddress>, ErrorCode>> {
         Ok(Ok(self.table.get_mut(&stream)?.0.next().map(Into::into)))
     }
 
@@ -312,7 +326,8 @@ pub(crate) fn wasi_linker(engine: &Engine) -> Result<Linker<GuestState>, String>
     let mut linker: Linker<GuestState> = Linker::new(engine);
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("{e:#}"))?;
     linker.allow_shadowing(true);
-    ipnl::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(|e| format!("{e:#}"))?;
+    ipnl::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
+        .map_err(|e| format!("{e:#}"))?;
     linker.allow_shadowing(false);
     Ok(linker)
 }
@@ -372,7 +387,8 @@ impl v11::weave::node::types::Host for GuestState {}
 
 impl v11::weave::node::types::HostBlob for GuestState {
     fn new(&mut self, dtype: String, shape: Vec<u64>, values: Vec<u8>) -> R<Resource<Blob>> {
-        let d = weave_array::DType::from_name(&dtype).ok_or_else(|| wasmtime::Error::msg(format!("{dtype:?} is not a dtype")))?;
+        let d = weave_array::DType::from_name(&dtype)
+            .ok_or_else(|| wasmtime::Error::msg(format!("{dtype:?} is not a dtype")))?;
         let shape: Vec<usize> = shape.into_iter().map(|n| n as usize).collect();
         let array = Array::new(d, shape, Arc::new(weave_array::Buffer::copy_of(&values)), 0)
             .map_err(|e| wasmtime::Error::msg(e.0))?;
@@ -631,15 +647,24 @@ impl WasmBackend {
 
     /// Load the component at *path* for contract *revision* under *limits*,
     /// in *sandbox*.
-    pub fn open_with(path: &Path, revision: &str, limits: Limits, sandbox: Sandbox) -> Result<WasmBackend, String> {
-        let wanted: weave_contracts::ContractRef = revision.parse().map_err(|e: weave_contracts::Refused| e.message)?;
+    pub fn open_with(
+        path: &Path,
+        revision: &str,
+        limits: Limits,
+        sandbox: Sandbox,
+    ) -> Result<WasmBackend, String> {
+        let wanted: weave_contracts::ContractRef =
+            revision.parse().map_err(|e: weave_contracts::Refused| e.message)?;
         let copy = versioned_copy(path)?;
         let fuel = limits.fuel.is_some();
         let engine = engine(fuel);
-        let component = Component::from_file(engine, &copy).map_err(|e| format!("{}: {e:#}", path.display()))?;
+        let component =
+            Component::from_file(engine, &copy).map_err(|e| format!("{}: {e:#}", path.display()))?;
         match imported_minor(&component, engine) {
             Some(m) if m != wanted.minor => {
-                return Err(format!("the component is built against weave-node 1.{m}; its manifest entry says {revision}"))
+                return Err(format!(
+                    "the component is built against weave-node 1.{m}; its manifest entry says {revision}"
+                ))
             }
             _ => {}
         }
@@ -649,20 +674,32 @@ impl WasmBackend {
             0 => {
                 v10::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
                     .map_err(|e| format!("{e:#}"))?;
-                let ip = linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
-                Pre::V10(v10::NodePre::new(ip).map_err(|e| format!("the component is not a weave-node 1.0 node: {e:#}"))?)
+                let ip =
+                    linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
+                Pre::V10(
+                    v10::NodePre::new(ip)
+                        .map_err(|e| format!("the component is not a weave-node 1.0 node: {e:#}"))?,
+                )
             }
             1 => {
                 v11::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
                     .map_err(|e| format!("{e:#}"))?;
-                let ip = linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
-                Pre::V11(v11::NodePre::new(ip).map_err(|e| format!("the component is not a weave-node 1.1 node: {e:#}"))?)
+                let ip =
+                    linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
+                Pre::V11(
+                    v11::NodePre::new(ip)
+                        .map_err(|e| format!("the component is not a weave-node 1.1 node: {e:#}"))?,
+                )
             }
             3 => {
                 v13::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
                     .map_err(|e| format!("{e:#}"))?;
-                let ip = linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
-                Pre::V13(v13::NodePre::new(ip).map_err(|e| format!("the component is not a weave-node 1.3 node: {e:#}"))?)
+                let ip =
+                    linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
+                Pre::V13(
+                    v13::NodePre::new(ip)
+                        .map_err(|e| format!("the component is not a weave-node 1.3 node: {e:#}"))?,
+                )
             }
             m => return Err(format!("this Weave binds weave-node 1.0, 1.1, and 1.3 components, not 1.{m}")),
         };
@@ -695,7 +732,10 @@ impl WasmBackend {
         let state = GuestState {
             table: ResourceTable::new(),
             wasi,
-            limits: StoreLimitsBuilder::new().memory_size(self.limits.memory).trap_on_grow_failure(true).build(),
+            limits: StoreLimitsBuilder::new()
+                .memory_size(self.limits.memory)
+                .trap_on_grow_failure(true)
+                .build(),
             host: None,
             net,
         };
@@ -718,11 +758,13 @@ impl WasmBackend {
     fn read_declarations(&self, inst: &mut Instance) -> Result<Vec<Declaration>, String> {
         match &inst.bound {
             Bound::V13(n) => {
-                let text = n.call_declarations(&mut inst.store).map_err(|e| format!("declarations: {e:#}"))?;
+                let text =
+                    n.call_declarations(&mut inst.store).map_err(|e| format!("declarations: {e:#}"))?;
                 read_declarations(&text, "wasm")
             }
             Bound::V11(n) => {
-                let text = n.call_declarations(&mut inst.store).map_err(|e| format!("declarations: {e:#}"))?;
+                let text =
+                    n.call_declarations(&mut inst.store).map_err(|e| format!("declarations: {e:#}"))?;
                 read_declarations(&text, "wasm")
             }
             Bound::V10(n) => {
@@ -845,7 +887,9 @@ fn from_wit_10(store: &mut Store<GuestState>, v: v10::weave::node::types::Value)
         W::Int(i) => Value::Int(i),
         W::Float(f) => Value::Float(f),
         W::Text(s) => Value::Text(s),
-        W::Json(s) => Value::Json(serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?),
+        W::Json(s) => Value::Json(
+            serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?,
+        ),
         W::Array(r) => Value::Array(store.data_mut().table.delete(r).map_err(|e| e.to_string())?.array),
     })
 }
@@ -858,7 +902,9 @@ fn from_wit_11(store: &mut Store<GuestState>, v: v11::weave::node::types::Value)
         W::Int(i) => Value::Int(i),
         W::Float(f) => Value::Float(f),
         W::Text(s) => Value::Text(s),
-        W::Json(s) => Value::Json(serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?),
+        W::Json(s) => Value::Json(
+            serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?,
+        ),
         W::Array(r) => Value::Array(store.data_mut().table.delete(r).map_err(|e| e.to_string())?.array),
     })
 }
@@ -871,7 +917,9 @@ fn from_wit_13_table(table: &mut ResourceTable, v: v13::weave::node::types::Valu
         W::Int(i) => Value::Int(i),
         W::Float(f) => Value::Float(f),
         W::Text(s) => Value::Text(s),
-        W::Json(s) => Value::Json(serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?),
+        W::Json(s) => Value::Json(
+            serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?,
+        ),
         W::Array(r) => Value::Array(table.delete(r).map_err(|e| e.to_string())?.array),
     })
 }
@@ -880,7 +928,10 @@ fn from_wit_13(store: &mut Store<GuestState>, v: v13::weave::node::types::Value)
     from_wit_13_table(&mut store.data_mut().table, v)
 }
 
-fn from_wit_outcome(store: &mut Store<GuestState>, o: v13::weave::node::types::HookOutcome) -> Result<HookOutcome, String> {
+fn from_wit_outcome(
+    store: &mut Store<GuestState>,
+    o: v13::weave::node::types::HookOutcome,
+) -> Result<HookOutcome, String> {
     use v13::weave::node::types::UiEffect as W;
     let mut effects = Vec::with_capacity(o.effects.len());
     for eff in o.effects {
@@ -906,7 +957,11 @@ fn declaration_of_1_0(d: v10::weave::node::types::Declaration) -> Result<Declara
     } else {
         serde_json::from_str(&d.params_schema).map_err(|e| format!("{}: params-schema: {e}", d.kind))?
     };
-    let port = |p: &v10::weave::node::types::Port| PortDecl { name: p.name.clone(), datatype: p.datatype.clone(), description: String::new() };
+    let port = |p: &v10::weave::node::types::Port| PortDecl {
+        name: p.name.clone(),
+        datatype: p.datatype.clone(),
+        description: String::new(),
+    };
     let mut decl = Declaration {
         format: FORMAT.into(),
         kind: d.kind.clone(),
@@ -944,11 +999,8 @@ impl WasmBackend {
         host: Option<&mut dyn Host>,
         f: impl FnOnce(&mut Instance) -> Result<Result<T, String>, wasmtime::Error>,
     ) -> Result<T, String> {
-        let pinned_id = if self.minor >= 3 && self.is_resident(kind) {
-            instance.filter(|&id| id != 0)
-        } else {
-            None
-        };
+        let pinned_id =
+            if self.minor >= 3 && self.is_resident(kind) { instance.filter(|&id| id != 0) } else { None };
         let mut inst = match pinned_id {
             Some(id) => match self.pinned.lock().unwrap().remove(&id) {
                 Some(inst) => inst,
@@ -1086,16 +1138,18 @@ impl Backend for WasmBackend {
             for (name, v) in inputs {
                 ins.push((name, wit_value_13(store, v).map_err(wasmtime::Error::msg)?));
             }
-            Ok(match n.call_compute_instance(&mut *store, instance, kind, &ins, &params, state.as_deref())? {
-                Ok(outs) => {
-                    let mut out = Vec::with_capacity(outs.len());
-                    for (name, v) in outs {
-                        out.push((name, from_wit_13(store, v).map_err(wasmtime::Error::msg)?));
+            Ok(
+                match n.call_compute_instance(&mut *store, instance, kind, &ins, &params, state.as_deref())? {
+                    Ok(outs) => {
+                        let mut out = Vec::with_capacity(outs.len());
+                        for (name, v) in outs {
+                            out.push((name, from_wit_13(store, v).map_err(wasmtime::Error::msg)?));
+                        }
+                        Ok(out)
                     }
-                    Ok(out)
-                }
-                Err(message) => Err(message),
-            })
+                    Err(message) => Err(message),
+                },
+            )
         })
     }
 
@@ -1120,12 +1174,7 @@ impl Backend for WasmBackend {
         self.minor >= 3
     }
 
-    fn facts(
-        &self,
-        kind: &str,
-        values: Vec<(String, Value)>,
-        state: Option<String>,
-    ) -> Result<Json, String> {
+    fn facts(&self, kind: &str, values: Vec<(String, Value)>, state: Option<String>) -> Result<Json, String> {
         if self.minor < 3 {
             return Err(format!("{kind} ({}) does not support facts", self.revision));
         }
@@ -1143,12 +1192,7 @@ impl Backend for WasmBackend {
         serde_json::from_str(&text).map_err(|e| format!("facts JSON: {e}"))
     }
 
-    fn structure(
-        &self,
-        kind: &str,
-        facts: &Json,
-        state: Option<String>,
-    ) -> Result<Json, String> {
+    fn structure(&self, kind: &str, facts: &Json, state: Option<String>) -> Result<Json, String> {
         if self.minor < 3 {
             return Err(format!("{kind} ({}) does not support structure", self.revision));
         }
@@ -1185,10 +1229,20 @@ impl Backend for WasmBackend {
             for (name, v) in cached {
                 c_vals.push((name, wit_value_13(store, v).map_err(wasmtime::Error::msg)?));
             }
-            Ok(match n.call_on_action(&mut *store, kind, instance, action, &params, &c_vals, state.as_deref())? {
-                Ok(outcome) => from_wit_outcome(store, outcome),
-                Err(message) => Err(message),
-            })
+            Ok(
+                match n.call_on_action(
+                    &mut *store,
+                    kind,
+                    instance,
+                    action,
+                    &params,
+                    &c_vals,
+                    state.as_deref(),
+                )? {
+                    Ok(outcome) => from_wit_outcome(store, outcome),
+                    Err(message) => Err(message),
+                },
+            )
         })
     }
 
@@ -1267,58 +1321,37 @@ mod tests {
 
     #[test]
     fn sandbox_from_capabilities_with_home_expands_existing_dirs_and_skips_missing() {
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let home = std::env::temp_dir().join(format!(
-            "weave-wasm-sandbox-home-{}-{}",
-            std::process::id(),
-            nanos
-        ));
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let home =
+            std::env::temp_dir().join(format!("weave-wasm-sandbox-home-{}-{}", std::process::id(), nanos));
         let sub = home.join("sub");
         std::fs::create_dir_all(&sub).expect("create temp home/sub");
 
         let caps = weave_plugin::Capabilities {
-            fs: [
-                "$HOME".to_string(),
-                "$HOME/sub".to_string(),
-                "$HOME/missing".to_string(),
-            ]
-            .into_iter()
-            .collect(),
+            fs: ["$HOME".to_string(), "$HOME/sub".to_string(), "$HOME/missing".to_string()]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
 
         let sb = Sandbox::from_capabilities_with_home(&caps, None, None, Some(&home));
         assert_eq!(
             sb.dirs,
-            vec![
-                (home.clone(), "/home".to_string(), true),
-                (sub.clone(), "/home/sub".to_string(), true),
-            ]
+            vec![(home.clone(), "/home".to_string(), true), (sub.clone(), "/home/sub".to_string(), true),]
         );
 
         let nested = home.join("nested").join("dir");
         std::fs::create_dir_all(&nested).expect("create temp home/nested/dir");
         let caps_backslash = weave_plugin::Capabilities {
-            fs: [
-                r"$HOME\sub".to_string(),
-                r"$HOME\nested\dir".to_string(),
-                "$HOME2".to_string(),
-            ]
-            .into_iter()
-            .collect(),
+            fs: [r"$HOME\sub".to_string(), r"$HOME\nested\dir".to_string(), "$HOME2".to_string()]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
-        let sb_backslash =
-            Sandbox::from_capabilities_with_home(&caps_backslash, None, None, Some(&home));
+        let sb_backslash = Sandbox::from_capabilities_with_home(&caps_backslash, None, None, Some(&home));
         assert_eq!(
             sb_backslash.dirs,
-            vec![
-                (nested, "/home/nested/dir".to_string(), true),
-                (sub, "/home/sub".to_string(), true),
-            ]
+            vec![(nested, "/home/nested/dir".to_string(), true), (sub, "/home/sub".to_string(), true),]
         );
 
         let sb_none = Sandbox::from_capabilities_with_home(&caps, None, None, None);
@@ -1342,7 +1375,10 @@ mod tests {
             Some(PathBuf::from(r"C:\Users\Alice"))
         );
         assert_eq!(
-            crate::home_dir_from(Some(OsString::from("/home/alice")), Some(OsString::from(r"C:\Users\Alice"))),
+            crate::home_dir_from(
+                Some(OsString::from("/home/alice")),
+                Some(OsString::from(r"C:\Users\Alice"))
+            ),
             Some(PathBuf::from("/home/alice"))
         );
     }

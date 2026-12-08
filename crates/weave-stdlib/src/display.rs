@@ -180,8 +180,15 @@ fn scalars(a: &Array) -> Vec<String> {
     match a.dtype() {
         DType::Bool => a.bytes().iter().map(|b| if *b != 0 { "True" } else { "False" }.to_string()).collect(),
         DType::F32 | DType::F64 => a.to_f64().into_iter().map(fmt_float).collect(),
-        DType::C64 => a.as_slice::<Complex32>().unwrap_or(&[]).iter().map(|c| fmt_complex(f64::from(c.re), f64::from(c.im))).collect(),
-        DType::C128 => a.as_slice::<Complex64>().unwrap_or(&[]).iter().map(|c| fmt_complex(c.re, c.im)).collect(),
+        DType::C64 => a
+            .as_slice::<Complex32>()
+            .unwrap_or(&[])
+            .iter()
+            .map(|c| fmt_complex(f64::from(c.re), f64::from(c.im)))
+            .collect(),
+        DType::C128 => {
+            a.as_slice::<Complex64>().unwrap_or(&[]).iter().map(|c| fmt_complex(c.re, c.im)).collect()
+        }
         DType::U64 => a.as_slice::<u64>().unwrap_or(&[]).iter().map(|x| int_commas(i128::from(*x))).collect(),
         DType::I64 => a.as_slice::<i64>().unwrap_or(&[]).iter().map(|x| int_commas(i128::from(*x))).collect(),
         _ => a.to_f64().into_iter().map(|x| int_commas(x as i128)).collect(),
@@ -205,7 +212,8 @@ fn min_max(a: &Array) -> (String, String) {
 fn fmt_ndarray(a: &Array) -> String {
     let shape = a.shape();
     let shape_str = shape.iter().map(usize::to_string).collect::<Vec<_>>().join("×");
-    let mut lines = vec![format!("ndarray  shape=({shape_str})  dtype={}", a.dtype().name()), DIVIDER.to_string()];
+    let mut lines =
+        vec![format!("ndarray  shape=({shape_str})  dtype={}", a.dtype().name()), DIVIDER.to_string()];
     let count = Array::count(shape);
     if count == 0 {
         lines.push("  [empty]".into());

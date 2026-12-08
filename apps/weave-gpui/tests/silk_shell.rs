@@ -1,5 +1,4 @@
 #![cfg(feature = "silk")]
-
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
@@ -19,12 +18,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
-use serde_json::{json, Value as J};
-use weave_gpui::weave_gpui_ext::ExtensionRegistry;
+use serde_json::{Value as J, json};
 use weave_gpui::WeaveWindow;
+use weave_gpui::weave_gpui_ext::ExtensionRegistry;
+use weave_silk::gpui::{cached_views_for as cached_silk_views, clear_cached_views};
 use weave_silk::silk_core::decision::{Decision, DecisionRequest};
 use weave_silk::silk_core::toolbox::Floor;
-use weave_silk::gpui::{cached_views_for as cached_silk_views, clear_cached_views};
 use weave_silk::{RuntimeConfig, SilkHost, SilkRuntime};
 use weave_view::Local;
 
@@ -75,8 +74,9 @@ fn open(cx: &mut TestAppContext, client: Local, extensions: ExtensionRegistry) -
 /// must keep the first window's views (that is what it is about).
 fn open_again(cx: &mut TestAppContext, client: Local, extensions: ExtensionRegistry) -> Shell {
     cx.update(gpui_kit::init);
-    let win: WindowHandle<WeaveWindow> = cx
-        .add_window(move |_w, _cx| WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(extensions));
+    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| {
+        WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(extensions)
+    });
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -246,7 +246,8 @@ fn the_silk_namespace_answers_through_the_windows_own_client(cx: &mut TestAppCon
     assert_eq!(rows[0]["floor"], "write", "the tree's badge, not the enum's name");
 
     // ... and answering it resolves the ticket.
-    let answered = call(&mut s, "silk.decisions.answer", json!({"request_id": "d1", "decision": "allow_run"}));
+    let answered =
+        call(&mut s, "silk.decisions.answer", json!({"request_id": "d1", "decision": "allow_run"}));
     assert_eq!(answered, json!({"ok": true}));
     assert_eq!(ticket.answered(), Some(Decision::AllowRun), "the ticket saw the answer");
     assert_eq!(call(&mut s, "silk.decisions.list", json!({})), json!([]), "nothing waits now");
@@ -270,7 +271,8 @@ fn view_select_view_focus_and_the_relaunch_banner_follow_the_events(cx: &mut Tes
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.selected_uids()), vec![a.clone()], "the agent is selected");
 
     // ... and a selection naming a node that is gone is refused, not drawn.
-    let refused = s.view.update(&mut s.vcx, |w, _| w.canvas.client.call("view.select", json!({"uids": ["gone"]})));
+    let refused =
+        s.view.update(&mut s.vcx, |w, _| w.canvas.client.call("view.select", json!({"uids": ["gone"]})));
     let refused = refused.expect_err("an unknown uid is refused");
     assert!(refused.message.contains("gone"), "{}", refused.message);
     refresh(&mut s);
@@ -283,7 +285,11 @@ fn view_select_view_focus_and_the_relaunch_banner_follow_the_events(cx: &mut Tes
     // `view.focus` selects the node and brings it into view.
     call(&mut s, "view.focus", json!({"uid": &b}));
     refresh(&mut s);
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.selected_uids()), vec![b.clone()], "the display is selected");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.selected_uids()),
+        vec![b.clone()],
+        "the display is selected"
+    );
     assert!(s.vcx.debug_bounds(leak(format!("node:{b}"))).is_some(), "and drawn");
 
     // §17.3 / D79: a relaunch request is a banner, never a restart.
@@ -378,7 +384,10 @@ fn nodes_of(described: &J) -> Vec<(String, String)> {
         .expect("a node list")
         .iter()
         .map(|node| {
-            (node["uid"].as_str().expect("a uid").to_string(), node["kind"].as_str().expect("a kind").to_string())
+            (
+                node["uid"].as_str().expect("a uid").to_string(),
+                node["kind"].as_str().expect("a kind").to_string(),
+            )
         })
         .collect()
 }
@@ -420,11 +429,7 @@ fn silk_controls(kind: &str) -> Vec<(String, String)> {
 /// The four native v7 fixtures, and what each one draws beyond its nodes: its
 /// Form R bodies and the Form C controls its kinds carry (§15.1's rows).
 const V7_SHELLS: [(&str, &[&str], &[&str]); 4] = [
-    (
-        "prompt_agent_chat",
-        &["silk.agent_body", "silk.prompt_composer"],
-        &["silk.control.model_picker"],
-    ),
+    ("prompt_agent_chat", &["silk.agent_body", "silk.prompt_composer"], &["silk.control.model_picker"]),
     (
         "toolbox_role_agent",
         &["silk.agent_body"],
@@ -436,11 +441,7 @@ const V7_SHELLS: [(&str, &[&str], &[&str]); 4] = [
         ],
     ),
     ("orchestrator_workers", &["silk.agent_body", "silk.prompt_composer"], &[]),
-    (
-        "classifier_kg_pipeline",
-        &[],
-        &["silk.control.preset_bar", "silk.control.bands_table"],
-    ),
+    ("classifier_kg_pipeline", &[], &["silk.control.preset_bar", "silk.control.bands_table"]),
 ];
 
 #[gpui_kit::test]
@@ -560,7 +561,8 @@ fn two_windows_of_the_same_document_keep_their_own_views(cx: &mut TestAppContext
         .to_string();
     fit(&mut a);
     fit(&mut b);
-    let counts = |s: &mut Shell| call(s, "graph.describe", json!({}))["nodes"].as_array().map(Vec::len).unwrap_or(0);
+    let counts =
+        |s: &mut Shell| call(s, "graph.describe", json!({}))["nodes"].as_array().map(Vec::len).unwrap_or(0);
     assert_eq!(counts(&mut a), uids.len() + 1, "the node is in the window that added it");
     assert_eq!(counts(&mut b), uids.len(), "and not in the other window's session");
     assert!(a.vcx.debug_bounds(leak(format!("node:{added}"))).is_some(), "window a draws it");
@@ -668,10 +670,7 @@ fn closing_one_window_frees_its_views_and_the_other_keeps_drawing(cx: &mut TestA
     assert!(drawn.is_some(), "window 2 draws after window 1 closed");
     let nodes = call(&mut b, "graph.describe", json!({}))["nodes"].as_array().map(Vec::len).unwrap_or(0);
     assert_eq!(nodes, uids.len() + 1, "window 2 still edits its own document");
-    assert!(
-        cached_silk_views(window_b) >= cached_b,
-        "and its views are the ones it rebuilds"
-    );
+    assert!(cached_silk_views(window_b) >= cached_b, "and its views are the ones it rebuilds");
 
     // Releasing the closed window's view is the same cleanup, not a second
     // one: the close already told the hooks, and `WeaveWindow`'s release must
@@ -818,7 +817,8 @@ fn approvals_work_across_agent_strip_and_decision_inbox_dock(cx: &mut TestAppCon
 
     // One answer through `silk.decisions.answer`: its ticket resolves, its row
     // goes, and the other question stands.
-    let answered = call(&mut s, "silk.decisions.answer", json!({"request_id": "d-worker", "decision": "allow_run"}));
+    let answered =
+        call(&mut s, "silk.decisions.answer", json!({"request_id": "d-worker", "decision": "allow_run"}));
     assert_eq!(answered, json!({ "ok": true }));
     assert_eq!(worker_ticket.answered(), Some(Decision::AllowRun), "the worker's ticket saw it");
     assert_eq!(agent_ticket.answered(), None, "the agent's question is still open");
@@ -836,7 +836,8 @@ fn approvals_work_across_agent_strip_and_decision_inbox_dock(cx: &mut TestAppCon
 
     // The last one, answered the same way, empties both views: the row goes and
     // the strip keeps its frame with no question left to answer.
-    let answered = call(&mut s, "silk.decisions.answer", json!({"request_id": "d-agent", "decision": "allow_once"}));
+    let answered =
+        call(&mut s, "silk.decisions.answer", json!({"request_id": "d-agent", "decision": "allow_once"}));
     assert_eq!(answered, json!({ "ok": true }));
     assert_eq!(agent_ticket.answered(), Some(Decision::AllowOnce), "the agent's ticket saw it");
     assert_eq!(call(&mut s, "silk.decisions.list", json!({})), json!([]), "nothing waits now");
@@ -902,13 +903,7 @@ fn field_keys(s: &Shell, uid: &str) -> Vec<String> {
     s.view.read_with(&s.vcx, |w, _| {
         w.canvas
             .form(uid)
-            .map(|f| {
-                f.fields
-                    .into_iter()
-                    .filter(|f| f.visible)
-                    .map(|f| f.name.unwrap_or(f.kind))
-                    .collect()
-            })
+            .map(|f| f.fields.into_iter().filter(|f| f.visible).map(|f| f.name.unwrap_or(f.kind)).collect())
             .unwrap_or_default()
     })
 }
@@ -951,7 +946,8 @@ fn every_silk_form_r_and_form_c_node_encloses_its_controls_and_body_without_over
         let (b_left, b_right, b_top, b_bottom) = b;
         let (left, right, _, bottom) = node;
         if b_left < left - 1.0 || b_right > right + 1.0 {
-            problems.push(format!("{what} is outside its node across: {b_left}..{b_right} in {left}..{right}"));
+            problems
+                .push(format!("{what} is outside its node across: {b_left}..{b_right} in {left}..{right}"));
         }
         if b_top < top - 1.0 {
             problems.push(format!("{what} starts above {top}: {b_top}"));
@@ -966,10 +962,7 @@ fn every_silk_form_r_and_form_c_node_encloses_its_controls_and_body_without_over
         let node = bounds(&mut s, format!("node:{uid}"));
         let (left, right, node_top, bottom) = edges(node);
         let node_rect = (left, right, node_top, bottom);
-        assert!(
-            s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(),
-            "{kind} is drawn"
-        );
+        assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{kind} is drawn");
         let header_bottom = edges(bounds(&mut s, format!("header:{uid}"))).3;
         if header_bottom <= node_top {
             problems.push(format!("{kind}: the header is not at the top of its node"));
@@ -983,10 +976,8 @@ fn every_silk_form_r_and_form_c_node_encloses_its_controls_and_body_without_over
             let row = edges(bounds(&mut s, format!("node-field:{uid}:{key}")));
             outside(&mut problems, format!("{kind}: {key}"), row, node_rect, header_bottom);
             if let Some((above_key, above_bottom)) = above.as_ref().filter(|(_, b)| *b > row.2 + 1.0) {
-                problems.push(format!(
-                    "{kind}: {key} overlaps {above_key} above it: {above_bottom} > {}",
-                    row.2
-                ));
+                problems
+                    .push(format!("{kind}: {key} overlaps {above_key} above it: {above_bottom} > {}", row.2));
             }
             above = Some((key.clone(), row.3));
         }

@@ -73,7 +73,8 @@ impl Namespaces {
 
     /// Drop every name *set* owns; returns them.
     pub fn release(&mut self, set: &str) -> Vec<String> {
-        let names: Vec<String> = self.owner.iter().filter(|(_, o)| *o == set).map(|(n, _)| n.clone()).collect();
+        let names: Vec<String> =
+            self.owner.iter().filter(|(_, o)| *o == set).map(|(n, _)| n.clone()).collect();
         for n in &names {
             self.owner.remove(n);
         }

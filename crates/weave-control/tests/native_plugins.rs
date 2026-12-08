@@ -31,7 +31,13 @@ fn demo_library() -> PathBuf {
             .output()
             .expect("cargo");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let name = if cfg!(target_os = "macos") { "libdemo_kernels.dylib" } else if cfg!(windows) { "demo_kernels.dll" } else { "libdemo_kernels.so" };
+        let name = if cfg!(target_os = "macos") {
+            "libdemo_kernels.dylib"
+        } else if cfg!(windows) {
+            "demo_kernels.dll"
+        } else {
+            "libdemo_kernels.so"
+        };
         target.join("debug").join(name)
     })
     .clone()
@@ -107,29 +113,67 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
     assert_eq!(report["loaded"], json!(["local/scratch"]), "{report}");
     let listed = ok(&mut c, &mut s, "plugins.list", json!({}));
     let set = &listed["sets"][0];
-    assert_eq!((set["id"].as_str(), set["short_id"].as_str(), set["unreviewed"].as_bool()), (Some("local/scratch"), Some("scratch"), Some(true)));
+    assert_eq!(
+        (set["id"].as_str(), set["short_id"].as_str(), set["unreviewed"].as_bool()),
+        (Some("local/scratch"), Some("scratch"), Some(true))
+    );
     let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
     let gain = kinds["kinds"].as_array().unwrap().iter().find(|d| d["kind"] == "DemoGain").expect("served");
-    assert!(gain["meta"]["tags"].as_array().unwrap().iter().any(|t| t == "unreviewed"), "a scratch set's kind");
+    assert!(
+        gain["meta"]["tags"].as_array().unwrap().iter().any(|t| t == "unreviewed"),
+        "a scratch set's kind"
+    );
 
-    let k = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "params": {"value": [1.0, 2.0]}}))["uid"]
-        .as_str().unwrap().to_string();
-    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "DemoGain", "params": {"k": 3.0}}))["uid"].as_str().unwrap().to_string();
-    ok(&mut c, &mut s, "wire.connect", json!({"src": k, "output": "out", "dst": g, "input": "signal", "check_types": false}));
-    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([3.0, 6.0]));
+    let k = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.core.constant", "params": {"value": [1.0, 2.0]}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "DemoGain", "params": {"k": 3.0}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mut c,
+        &mut s,
+        "wire.connect",
+        json!({"src": k, "output": "out", "dst": g, "input": "signal", "check_types": false}),
+    );
+    assert_eq!(
+        ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"],
+        json!([3.0, 6.0])
+    );
 
     let out = ok(&mut c, &mut s, "plugins.unload", json!({"set": "scratch"}));
-    assert_eq!(out, json!({"set": "local/scratch", "kinds": ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"], "open": 1}));
-    assert!(c.call(&mut s, "node.add", &json!({"kind": "DemoGain"})).is_err(), "no new node of an unloaded kind");
-    assert!(c.call(&mut s, "plugins.unload", &json!({"set": "scratch"})).is_err_and(|e| e.code == RpcError::REFUSED));
+    assert_eq!(
+        out,
+        json!({"set": "local/scratch", "kinds": ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"], "open": 1})
+    );
+    assert!(
+        c.call(&mut s, "node.add", &json!({"kind": "DemoGain"})).is_err(),
+        "no new node of an unloaded kind"
+    );
+    assert!(c
+        .call(&mut s, "plugins.unload", &json!({"set": "scratch"}))
+        .is_err_and(|e| e.code == RpcError::REFUSED));
     ok(&mut c, &mut s, "param.set", json!({"uid": g, "name": "k", "value": 4.0}));
-    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([4.0, 8.0]),
-               "the open node runs on");
+    assert_eq!(
+        ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"],
+        json!([4.0, 8.0]),
+        "the open node runs on"
+    );
 
     ok(&mut c, &mut s, "events.take", json!({}));
     assert_eq!(ok(&mut c, &mut s, "plugins.load", json!({}))["loaded"], json!(["local/scratch"]));
     assert!(rebound(&mut c, &mut s, &g), "the open node moved to the loaded build");
-    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([4.0, 8.0]));
+    assert_eq!(
+        ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"],
+        json!([4.0, 8.0])
+    );
 
     // A rebuilt artefact reloads in place.
     let bin = root.join("scratch").join("bin").join(demo_library().file_name().unwrap());
@@ -139,7 +183,11 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
     std::fs::write(&tmp, bytes).unwrap();
     std::fs::rename(&tmp, &bin).unwrap();
     let reports = ok(&mut c, &mut s, "plugins.reload", json!({}))["reports"].clone();
-    assert_eq!((reports[0]["outcome"].as_str(), reports[0]["swapped"].as_u64()), (Some("loaded"), Some(1)), "{reports}");
+    assert_eq!(
+        (reports[0]["outcome"].as_str(), reports[0]["swapped"].as_u64()),
+        (Some("loaded"), Some(1)),
+        "{reports}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -220,10 +268,21 @@ fn a_rust_only_weave_runs_a_python_sets_nodes_in_workers() {
     assert_eq!(report["loaded"], json!(["local/pyset"]), "{report}");
     assert_eq!(report["refused"], json!(["local/empty"]), "a package with no nodes: {report}");
 
-    let k = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "params": {"value": 2.0}}))["uid"]
-        .as_str().unwrap().to_string();
-    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "PyGain", "params": {"k": 3.0}}))["uid"].as_str().unwrap().to_string();
-    ok(&mut c, &mut s, "wire.connect", json!({"src": k, "output": "out", "dst": g, "input": "x", "check_types": false}));
+    let k = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "params": {"value": 2.0}}))
+        ["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "PyGain", "params": {"k": 3.0}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mut c,
+        &mut s,
+        "wire.connect",
+        json!({"src": k, "output": "out", "dst": g, "input": "x", "check_types": false}),
+    );
     assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "y"}))["value"], json!(6.0));
     let p = ok(&mut c, &mut s, "node.add", json!({"kind": "PyPid"}))["uid"].as_str().unwrap().to_string();
     let pid = ok(&mut c, &mut s, "node.request", json!({"uid": p, "port": "pid"}))["value"].as_u64().unwrap();
@@ -231,7 +290,11 @@ fn a_rust_only_weave_runs_a_python_sets_nodes_in_workers() {
 
     // An edit to a module of the package (not its __init__.py) is a change
     // to the component; a reload restarts its workers on the new source.
-    std::fs::write(dir.join("pyset_nodes").join("nodes.py"), PY_NODES.replace("(x or 0.0) * k", "(x or 0.0) * k + 1.0")).unwrap();
+    std::fs::write(
+        dir.join("pyset_nodes").join("nodes.py"),
+        PY_NODES.replace("(x or 0.0) * k", "(x or 0.0) * k + 1.0"),
+    )
+    .unwrap();
     let listed = ok(&mut c, &mut s, "plugins.list", json!({}));
     let set = listed["sets"].as_array().unwrap().iter().find(|s| s["id"] == "local/pyset").unwrap();
     assert_eq!(set["components"][0]["changed"], json!(true), "{set}");
@@ -250,7 +313,11 @@ fn without_a_plugin_host_or_a_grant_nothing_loads() {
     let root = fresh("grant");
     let dir = write_set(&root, "netty");
     let text = std::fs::read_to_string(dir.join("weave-plugin.toml")).unwrap();
-    std::fs::write(dir.join("weave-plugin.toml"), text.replace("threads = true", "threads = true\nnet = [\"example.org\"]")).unwrap();
+    std::fs::write(
+        dir.join("weave-plugin.toml"),
+        text.replace("threads = true", "threads = true\nnet = [\"example.org\"]"),
+    )
+    .unwrap();
     let mut s = NativeSession::with_plugins(vec![root.clone()], None, false, None).unwrap();
     let report = ok(&mut c, &mut s, "plugins.load", json!({}));
     assert_eq!(report["refused"], json!(["local/netty"]), "the API never grants: {report}");
@@ -275,16 +342,39 @@ fn a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants() {
     write_set(&native_root, "scratch");
     let grants = root.join("project/.weave/grants.json");
     let mut c = Control::new().with_drafts(true);
-    let mut s = NativeSession::with_plugins(vec![wasm_root.clone()], Some(grants.as_path()), true, None).unwrap();
+    let mut s =
+        NativeSession::with_plugins(vec![wasm_root.clone()], Some(grants.as_path()), true, None).unwrap();
     let report = ok(&mut c, &mut s, "plugins.load", json!({}));
     assert_eq!(report["loaded"], json!(["local/scratch_wasm"]), "{report}");
-    assert_eq!(ok(&mut c, &mut s, "plugins.list", json!({}))["sets"][0]["unreviewed"], json!(true), "a scratch set");
-    let k = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "params": {"value": [1.0, 2.0]}}))["uid"]
-        .as_str().unwrap().to_string();
-    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "DemoGain", "params": {"k": 3.0}}))["uid"].as_str().unwrap().to_string();
-    ok(&mut c, &mut s, "wire.connect", json!({"src": k, "output": "out", "dst": g, "input": "signal", "check_types": false}));
-    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([3.0, 6.0]),
-               "the SDK's WASM build computes");
+    assert_eq!(
+        ok(&mut c, &mut s, "plugins.list", json!({}))["sets"][0]["unreviewed"],
+        json!(true),
+        "a scratch set"
+    );
+    let k = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.core.constant", "params": {"value": [1.0, 2.0]}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "DemoGain", "params": {"k": 3.0}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &mut c,
+        &mut s,
+        "wire.connect",
+        json!({"src": k, "output": "out", "dst": g, "input": "signal", "check_types": false}),
+    );
+    assert_eq!(
+        ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"],
+        json!([3.0, 6.0]),
+        "the SDK's WASM build computes"
+    );
 
     let digest = |p: &Path| -> String {
         use sha2::Digest;
@@ -292,25 +382,51 @@ fn a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants() {
     };
     let one = digest(&dir.join("bin/demo.wasm"));
     assert_eq!(ok(&mut c, &mut s, "plugins.pins", json!({}))["pins"], json!([]));
-    let pin = ok(&mut c, &mut s, "plugins.pin", json!({"set": "scratch_wasm", "component": "scratch_wasm.demo", "sha256": one}));
-    assert_eq!((pin["set"].as_str(), pin["new"].as_bool()), (Some("local/scratch_wasm"), Some(true)), "{pin}");
+    let pin = ok(
+        &mut c,
+        &mut s,
+        "plugins.pin",
+        json!({"set": "scratch_wasm", "component": "scratch_wasm.demo", "sha256": one}),
+    );
+    assert_eq!(
+        (pin["set"].as_str(), pin["new"].as_bool()),
+        (Some("local/scratch_wasm"), Some(true)),
+        "{pin}"
+    );
     let kept: J = serde_json::from_str(&std::fs::read_to_string(&grants).unwrap()).unwrap();
-    assert_eq!(kept["sets"]["local/scratch_wasm"]["pins"][0]["sha256"], json!(one), "in the project's grants: {kept}");
-    assert_eq!(ok(&mut c, &mut s, "plugins.pins", json!({"set": "scratch_wasm"}))["pins"][0]["component"], "scratch_wasm.demo");
+    assert_eq!(
+        kept["sets"]["local/scratch_wasm"]["pins"][0]["sha256"],
+        json!(one),
+        "in the project's grants: {kept}"
+    );
+    assert_eq!(
+        ok(&mut c, &mut s, "plugins.pins", json!({"set": "scratch_wasm"}))["pins"][0]["component"],
+        "scratch_wasm.demo"
+    );
 
     // Never another digest; never native code.
-    let other = c.call(&mut s, "plugins.pin", &json!({"set": "scratch_wasm", "component": "scratch_wasm.demo", "sha256": "0".repeat(64)}));
+    let other = c.call(
+        &mut s,
+        "plugins.pin",
+        &json!({"set": "scratch_wasm", "component": "scratch_wasm.demo", "sha256": "0".repeat(64)}),
+    );
     assert!(other.is_err_and(|e| e.message.contains("only the build approved")));
-    let mut n = NativeSession::with_plugins(vec![native_root.clone()], Some(grants.as_path()), true, None).unwrap();
+    let mut n =
+        NativeSession::with_plugins(vec![native_root.clone()], Some(grants.as_path()), true, None).unwrap();
     ok(&mut c, &mut n, "plugins.load", json!({}));
     let lib = native_root.join("scratch/bin").join(demo_library().file_name().unwrap());
-    let native = c.call(&mut n, "plugins.pin", &json!({"set": "scratch", "component": "scratch.kernels", "sha256": digest(&lib)}));
+    let native = c.call(
+        &mut n,
+        "plugins.pin",
+        &json!({"set": "scratch", "component": "scratch.kernels", "sha256": digest(&lib)}),
+    );
     assert!(native.is_err_and(|e| e.code == RpcError::REFUSED && e.message.contains("only a WASM build")));
     drop(n);
 
     // A new session reads the pin back; unpinning takes it out of the file.
     drop(s);
-    let mut s = NativeSession::with_plugins(vec![wasm_root.clone()], Some(grants.as_path()), true, None).unwrap();
+    let mut s =
+        NativeSession::with_plugins(vec![wasm_root.clone()], Some(grants.as_path()), true, None).unwrap();
     assert_eq!(ok(&mut c, &mut s, "plugins.pins", json!({}))["pins"][0]["sha256"], json!(one));
     assert_eq!(ok(&mut c, &mut s, "plugins.unpin", json!({"set": "scratch_wasm"}))["removed"], json!(1));
     let kept: J = serde_json::from_str(&std::fs::read_to_string(&grants).unwrap()).unwrap();

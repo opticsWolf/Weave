@@ -13,7 +13,7 @@
 //!   shows and can undo (checked by the Python side afterwards).
 
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient};
 
@@ -38,7 +38,8 @@ fn open(cx: &mut TestAppContext, addr: &str, session: Option<String>) -> Shell {
         client.call("session.load", json!({"text": text})).expect("loads");
     }
     let client: Box<dyn Client> = Box::new(client);
-    let win: WindowHandle<WeaveWindow> = cx.add_window(move |_w, _cx| WeaveWindow::open(client).expect("opens"));
+    let win: WindowHandle<WeaveWindow> =
+        cx.add_window(move |_w, _cx| WeaveWindow::open(client).expect("opens"));
     let view = win.root(cx).unwrap();
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
@@ -56,7 +57,11 @@ fn refresh(s: &mut Shell) {
 }
 
 fn click(s: &mut Shell, selector: String) {
-    let at = s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}")).center();
+    let at = s
+        .vcx
+        .debug_bounds(leak(selector.clone()))
+        .unwrap_or_else(|| panic!("nothing drawn as {selector}"))
+        .center();
     s.vcx.simulate_click(at, Modifiers::none());
     s.vcx.run_until_parked();
 }
@@ -71,7 +76,12 @@ fn type_into(s: &mut Shell, selector: String, text: &str) {
 
 fn uid_of(s: &mut Shell, kind: &str) -> String {
     s.view.read_with(&s.vcx, |w, _| {
-        w.canvas.graph.ordered().find(|n| n.kind == kind).map(|n| n.uid.clone()).unwrap_or_else(|| panic!("no {kind} node"))
+        w.canvas
+            .graph
+            .ordered()
+            .find(|n| n.kind == kind)
+            .map(|n| n.uid.clone())
+            .unwrap_or_else(|| panic!("no {kind} node"))
     })
 }
 
@@ -102,9 +112,15 @@ fn a_saved_veil_graph_opens_evaluates_and_is_edited(cx: &mut TestAppContext) {
         .unwrap()["value"]
         .clone();
     assert_eq!(angle, json!(30.0));
-    assert_eq!(call(&mut s, "history.state", json!({}))["undo_depth"].as_u64().unwrap(), depth + 1, "one step on the server");
+    assert_eq!(
+        call(&mut s, "history.state", json!({}))["undo_depth"].as_u64().unwrap(),
+        depth + 1,
+        "one step on the server"
+    );
     click(&mut s, "tool:evaluate".into());
-    let tilted = call(&mut s, "node.cached", json!({"uid": veil, "port": "spectra"}))["value"]["channels"]["R_avg"].clone();
+    let tilted =
+        call(&mut s, "node.cached", json!({"uid": veil, "port": "spectra"}))["value"]["channels"]["R_avg"]
+            .clone();
     let tilted = if tilted.is_object() { tilted["data"].clone() } else { tilted };
     assert!((tilted[1].as_f64().unwrap() - expect).abs() > 1e-6, "30 degrees reflects differently");
     println!("WEAVE_GPUI_OK veil {veil}");

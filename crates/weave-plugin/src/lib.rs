@@ -62,10 +62,12 @@ pub fn is_scratch(id: &str) -> bool {
 
 /// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
 pub const UNREVIEWED: &str = "unreviewed";
-pub use manifest::{discover, full_id, parse, split_id, Component, FoundSet, Manifest, ProviderKind, StaticBuild, FILE_NAME, FIRST_PARTY, LOCAL_PUBLISHER};
+pub use manifest::{
+    discover, full_id, parse, split_id, Component, FoundSet, Manifest, ProviderKind, StaticBuild, FILE_NAME,
+    FIRST_PARTY, LOCAL_PUBLISHER,
+};
 pub use namespace::Namespaces;
 pub use resolve::{resolve, HostInfo, Planned, Resolution};
-
 
 use manifest::finding;
 
@@ -116,8 +118,11 @@ pub trait Provider {
     /// Start *component*'s artefact as it is now, beside the running one,
     /// and read its declarations. Nothing changes yet.
     fn stage(&mut self, _set: &Planned, component: &Component) -> Result<Started, String> {
-        Err(format!("{} ({}) does not reload in place; restart Weave to load a new build",
-                    component.id, component.provider.as_str()))
+        Err(format!(
+            "{} ({}) does not reload in place; restart Weave to load a new build",
+            component.id,
+            component.provider.as_str()
+        ))
     }
     /// Give every open node of *kinds* the staged build's kernel (all or
     /// nothing per document); how many nodes were swapped.
@@ -387,17 +392,27 @@ impl Host {
                 .manifest
                 .requires
                 .iter()
-                .filter(|r| !matches!(resolve::requirement_target(&r.id, self.loaded.keys()),
-                                      Ok(Some(t)) if self.loaded.contains_key(&t)))
+                .filter(|r| {
+                    !matches!(resolve::requirement_target(&r.id, self.loaded.keys()),
+                                      Ok(Some(t)) if self.loaded.contains_key(&t))
+                })
                 .map(|r| r.id.clone())
                 .collect();
             if !lost.is_empty() {
                 let mut findings = planned.findings.clone();
                 for id in lost {
-                    findings.push(finding("WL306", Severity::Error, &planned.manifest.id, "plugin.requires",
-                                          format!("it requires {id}, which does not load")));
+                    findings.push(finding(
+                        "WL306",
+                        Severity::Error,
+                        &planned.manifest.id,
+                        "plugin.requires",
+                        format!("it requires {id}, which does not load"),
+                    ));
                 }
-                refused.insert(planned.manifest.full_id(), (planned.dir.clone(), Some(planned.manifest.clone()), findings));
+                refused.insert(
+                    planned.manifest.full_id(),
+                    (planned.dir.clone(), Some(planned.manifest.clone()), findings),
+                );
                 continue;
             }
             let line = self.load_one(planned, provider, asker, &mut grants_dirty);
@@ -472,9 +487,16 @@ impl Host {
         let wanted = &planned.manifest.capabilities;
         let before = self.grants.refused(&id, wanted);
         if !before.is_empty() {
-            findings.push(finding("WL314", Severity::Error, &id, "capabilities", format!(
-                "this project refused {id}: {} (change .weave/grants.json to ask again)",
-                before.describe().join("; "))));
+            findings.push(finding(
+                "WL314",
+                Severity::Error,
+                &id,
+                "capabilities",
+                format!(
+                    "this project refused {id}: {} (change .weave/grants.json to ask again)",
+                    before.describe().join("; ")
+                ),
+            ));
             line.findings = findings;
             return line;
         }
@@ -484,8 +506,13 @@ impl Host {
             self.grants.answer(&id, &planned.manifest.version.to_string(), &new, yes);
             *grants_dirty = true;
             if !yes {
-                findings.push(finding("WL314", Severity::Error, &id, "capabilities",
-                                      format!("not granted: {}", new.describe().join("; "))));
+                findings.push(finding(
+                    "WL314",
+                    Severity::Error,
+                    &id,
+                    "capabilities",
+                    format!("not granted: {}", new.describe().join("; ")),
+                ));
                 line.findings = findings;
                 return line;
             }
@@ -502,7 +529,13 @@ impl Host {
                     started.push((c.clone(), s.declarations));
                 }
                 Err(e) => {
-                    findings.push(finding("WL315", Severity::Error, &id, &c.id, format!("{} did not start: {e}", c.id)));
+                    findings.push(finding(
+                        "WL315",
+                        Severity::Error,
+                        &id,
+                        &c.id,
+                        format!("{} did not start: {e}", c.id),
+                    ));
                     line.components.push((c.id.clone(), c.provider.as_str(), "failed"));
                     failed = true;
                     break;
@@ -524,8 +557,13 @@ impl Host {
         let all: Vec<String> = started.iter().flat_map(|(_, d)| d.iter().map(|d| d.kind.clone())).collect();
         if let Err(taken) = self.namespaces.claim(&id, &all) {
             for t in taken {
-                findings.push(finding("WL316", Severity::Error, &id, &t.name,
-                                      format!("{} is registered by {} already", t.name, t.owner)));
+                findings.push(finding(
+                    "WL316",
+                    Severity::Error,
+                    &id,
+                    &t.name,
+                    format!("{} is registered by {} already", t.name, t.owner),
+                ));
             }
             for (c, _) in started.iter().rev() {
                 provider.discard(&planned, c);
@@ -537,7 +575,13 @@ impl Host {
         for (c, decls) in &started {
             let kinds: Vec<String> = decls.iter().map(|d| d.kind.clone()).collect();
             if let Err(e) = provider.register(&planned, c, &kinds) {
-                findings.push(finding("WL315", Severity::Error, &id, &c.id, format!("{} did not register: {e}", c.id)));
+                findings.push(finding(
+                    "WL315",
+                    Severity::Error,
+                    &id,
+                    &c.id,
+                    format!("{} did not register: {e}", c.id),
+                ));
                 self.namespaces.release(&id);
                 for (c, _) in started.iter().rev() {
                     provider.discard(&planned, c);
@@ -554,22 +598,30 @@ impl Host {
         // 6. Reconcile.
         match provider.reconcile(&planned, &all) {
             Ok(n) => line.reconciled = n,
-            Err(e) => findings.push(finding("WL315", Severity::Warning, &id, "reconcile",
-                                            format!("its nodes in the open document stay ghosts: {e}"))),
+            Err(e) => findings.push(finding(
+                "WL315",
+                Severity::Warning,
+                &id,
+                "reconcile",
+                format!("its nodes in the open document stay ghosts: {e}"),
+            )),
         }
 
         line.outcome = Outcome::Loaded;
         line.kinds = all;
         line.findings = findings.clone();
         let granted = self.grants.granted(&id).intersect(wanted);
-        self.loaded.insert(id, LoadedSet {
-            manifest: planned.manifest,
-            dir: planned.dir,
-            components: registered,
-            skipped,
-            granted,
-            findings,
-        });
+        self.loaded.insert(
+            id,
+            LoadedSet {
+                manifest: planned.manifest,
+                dir: planned.dir,
+                components: registered,
+                skipped,
+                granted,
+                findings,
+            },
+        );
         line
     }
 
@@ -609,8 +661,13 @@ impl Host {
                 .and_then(|m| weave_lint::check_manifest(&m, &decls, &opts));
             match read {
                 Ok(found) => out.extend(found),
-                Err(e) => out.push(finding("WL300", Severity::Error, id, "lint.state_manifest",
-                                           format!("{}: {e}", file.display()))),
+                Err(e) => out.push(finding(
+                    "WL300",
+                    Severity::Error,
+                    id,
+                    "lint.state_manifest",
+                    format!("{}: {e}", file.display()),
+                )),
             }
         }
         for (c, decls) in started {
@@ -620,14 +677,24 @@ impl Host {
             let have: Vec<&str> = decls.iter().map(|d| d.kind.as_str()).collect();
             for listed in &c.nodes {
                 if !have.contains(&listed.as_str()) {
-                    out.push(finding("WL317", Severity::Warning, id, &format!("{}.nodes", c.id),
-                                     format!("{} lists {listed}, and does not provide it", c.id)));
+                    out.push(finding(
+                        "WL317",
+                        Severity::Warning,
+                        id,
+                        &format!("{}.nodes", c.id),
+                        format!("{} lists {listed}, and does not provide it", c.id),
+                    ));
                 }
             }
             for kind in &have {
                 if !c.nodes.iter().any(|n| n == kind) {
-                    out.push(finding("WL317", Severity::Warning, id, &format!("{}.nodes", c.id),
-                                     format!("{} provides {kind}, and does not list it", c.id)));
+                    out.push(finding(
+                        "WL317",
+                        Severity::Warning,
+                        id,
+                        &format!("{}.nodes", c.id),
+                        format!("{} provides {kind}, and does not list it", c.id),
+                    ));
                 }
             }
         }
@@ -639,8 +706,13 @@ impl Host {
                     .into_iter()
                     .filter(|n| !planned.manifest.capabilities.names().contains(n))
                     .collect();
-                let mut f = finding("WL319", Severity::Error, id, "capabilities", format!(
-                    "{} asks for {}, which {id} does not request", d.kind, missing.join(", ")));
+                let mut f = finding(
+                    "WL319",
+                    Severity::Error,
+                    id,
+                    "capabilities",
+                    format!("{} asks for {}, which {id} does not request", d.kind, missing.join(", ")),
+                );
                 f.kind = d.kind.clone();
                 f.fix = Some(format!("add {} to [capabilities] in {FILE_NAME}", missing.join(", ")));
                 out.push(f);
@@ -675,12 +747,23 @@ impl Host {
             r
         };
         let Some(held) = self.loaded.get(set) else {
-            report.findings.push(finding("WL320", Severity::Error, set, "reload", format!("{set} is not loaded")));
+            report.findings.push(finding(
+                "WL320",
+                Severity::Error,
+                set,
+                "reload",
+                format!("{set} is not loaded"),
+            ));
             return finish(report);
         };
         let Some(lc) = held.components.iter().find(|c| c.component.id == component).cloned() else {
-            report.findings.push(finding("WL320", Severity::Error, set, "reload",
-                                         format!("{set} has no started component {component}")));
+            report.findings.push(finding(
+                "WL320",
+                Severity::Error,
+                set,
+                "reload",
+                format!("{set} has no started component {component}"),
+            ));
             return finish(report);
         };
         if lc.component.sha256.is_some() {
@@ -697,24 +780,40 @@ impl Host {
         let staged = match provider.stage(&planned, &lc.component) {
             Ok(s) => s,
             Err(e) => {
-                report.findings.push(finding("WL315", Severity::Error, set, component,
-                                             format!("the new build of {component} did not start: {e}")));
+                report.findings.push(finding(
+                    "WL315",
+                    Severity::Error,
+                    set,
+                    component,
+                    format!("the new build of {component} did not start: {e}"),
+                ));
                 return finish(report);
             }
         };
         let decls = staged.declarations.clone();
-        let mut findings = self.check_declarations(&planned, &[(lc.component.clone(), decls.clone())], &staged.types);
+        let mut findings =
+            self.check_declarations(&planned, &[(lc.component.clone(), decls.clone())], &staged.types);
         let now: Vec<String> = decls.iter().map(|d| d.kind.clone()).collect();
         for gone in lc.kinds.iter().filter(|k| !now.contains(k)) {
-            findings.push(finding("WL320", Severity::Error, set, component, format!(
-                "the new build drops {gone}; a reload cannot remove a kind (restart Weave to)")));
+            findings.push(finding(
+                "WL320",
+                Severity::Error,
+                set,
+                component,
+                format!("the new build drops {gone}; a reload cannot remove a kind (restart Weave to)"),
+            ));
         }
         let added: Vec<String> = now.iter().filter(|k| !lc.kinds.contains(k)).cloned().collect();
         if !has_error(&findings) && !added.is_empty() {
             if let Err(taken) = self.namespaces.claim(set, &added) {
                 for t in taken {
-                    findings.push(finding("WL316", Severity::Error, set, &t.name,
-                                          format!("{} is registered by {} already", t.name, t.owner)));
+                    findings.push(finding(
+                        "WL316",
+                        Severity::Error,
+                        set,
+                        &t.name,
+                        format!("{} is registered by {} already", t.name, t.owner),
+                    ));
                 }
             }
         }
@@ -726,8 +825,13 @@ impl Host {
         match provider.swap(&planned, &lc.component, &now) {
             Ok(n) => report.swapped = n,
             Err(e) => {
-                findings.push(finding("WL321", Severity::Error, set, component,
-                                      format!("the open nodes keep the running build: {e}")));
+                findings.push(finding(
+                    "WL321",
+                    Severity::Error,
+                    set,
+                    component,
+                    format!("the open nodes keep the running build: {e}"),
+                ));
                 provider.abandon(&planned, &lc.component);
                 for k in &added {
                     self.namespaces.release_kind(set, k);
@@ -773,8 +877,11 @@ impl Host {
             return Err(format!("{id} has no started component {component}"));
         };
         if lc.component.provider != ProviderKind::Wasm {
-            return Err(format!("{component} is a {} component: only a WASM build, sandboxed by its set's \
-                                grants, can be pinned", lc.component.provider.as_str()));
+            return Err(format!(
+                "{component} is a {} component: only a WASM build, sandboxed by its set's \
+                                grants, can be pinned",
+                lc.component.provider.as_str()
+            ));
         }
         if !capability::is_sha256(sha256) {
             return Err(format!("{sha256:?} is not a SHA-256 (64 lower-case hex digits)"));
@@ -782,7 +889,9 @@ impl Host {
         let artefact = held.dir.join(lc.component.path.as_deref().unwrap_or(""));
         let on_disk = resolve::sha256_file(&artefact).map_err(|e| format!("{}: {e}", artefact.display()))?;
         if on_disk != sha256 {
-            return Err(format!("{component}'s build is {on_disk}, not {sha256}: only the build approved can be pinned"));
+            return Err(format!(
+                "{component}'s build is {on_disk}, not {sha256}: only the build approved can be pinned"
+            ));
         }
         let new = self.grants.pin(&id, component, sha256, at);
         Ok(json!({"set": id, "component": component, "sha256": sha256, "at": at, "new": new}))
@@ -804,11 +913,13 @@ impl Host {
             .sets
             .iter()
             .filter(|(id, _)| only.as_ref().map_or(true, |o| o == *id))
-            .flat_map(|(id, g)| g.pins.iter().map(move |p| {
-                let mut j = p.to_json();
-                j["set"] = json!(id);
-                j
-            }))
+            .flat_map(|(id, g)| {
+                g.pins.iter().map(move |p| {
+                    let mut j = p.to_json();
+                    j["set"] = json!(id);
+                    j
+                })
+            })
             .collect()
     }
 
@@ -827,8 +938,11 @@ impl Host {
         match resolve::requirement_target(id, self.loaded.keys()) {
             Ok(Some(full)) if self.loaded.contains_key(&full) => Ok(full),
             Ok(_) => Err(format!("no loaded plugin set {id:?}")),
-            Err(several) => Err(format!("WL325: {id:?} names {} loaded sets ({}); give the full id",
-                                        several.len(), several.join(", "))),
+            Err(several) => Err(format!(
+                "WL325: {id:?} names {} loaded sets ({}); give the full id",
+                several.len(),
+                several.join(", ")
+            )),
         }
     }
 
@@ -868,8 +982,12 @@ impl Host {
 }
 
 /// [`HostInfo`] for a Weave of *version* with these providers and crates.
-pub fn host_info(version: &str, providers: &[ProviderKind], crates: &[&str], policy: weave_contracts::Policy)
-    -> Result<HostInfo, String> {
+pub fn host_info(
+    version: &str,
+    providers: &[ProviderKind],
+    crates: &[&str],
+    policy: weave_contracts::Policy,
+) -> Result<HostInfo, String> {
     Ok(HostInfo {
         weave: Version::parse(version).map_err(|e| format!("{version:?}: {e}"))?,
         policy,

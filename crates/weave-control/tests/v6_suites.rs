@@ -18,7 +18,10 @@ use weave_core::engine::Engine;
 const SESSION: &str = include_str!("fixtures/v6_suites.weave");
 
 fn uid_of(session: &J, class: &str) -> String {
-    session["nodes"].as_array().unwrap().iter().find(|n| n["class"] == class).unwrap()["id"].as_str().unwrap().to_string()
+    session["nodes"].as_array().unwrap().iter().find(|n| n["class"] == class).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn open(session: &J) -> (Engine, Document, weave_core::document::persist::Loaded) {
@@ -75,12 +78,17 @@ fn a_v6_session_of_the_numpy_and_polars_nodes_opens_evaluates_and_saves_back() {
         }
         let class = t["class"].as_str().unwrap();
         let decl = &catalog.get(class).unwrap().declaration;
-        let actions: Vec<_> = decl.controls.iter().filter(|c| c.kind == "action").filter_map(|c| c.name.clone()).collect();
+        let actions: Vec<_> =
+            decl.controls.iter().filter(|c| c.kind == "action").filter_map(|c| c.name.clone()).collect();
         td["params"].as_object_mut().unwrap().retain(|k, _| !actions.contains(k));
         assert_eq!(od, td, "{class}: the document part");
     }
 
     let again: J = serde_json::from_str(&first).unwrap();
     let (eng2, mut doc2, loaded2) = open(&again);
-    assert_eq!(to_text(&doc2.save(&eng2, loaded2.sections).unwrap()), first, "save, load, save: the same bytes");
+    assert_eq!(
+        to_text(&doc2.save(&eng2, loaded2.sections).unwrap()),
+        first,
+        "save, load, save: the same bytes"
+    );
 }

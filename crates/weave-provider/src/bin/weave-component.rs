@@ -44,7 +44,8 @@ fn fail(message: String) -> ! {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut artefact, mut provider, mut id, mut rel, mut pin, mut write) = (None, None, None, None, false, None);
+    let (mut artefact, mut provider, mut id, mut rel, mut pin, mut write) =
+        (None, None, None, None, false, None);
     let mut declarations: Option<String> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
@@ -61,9 +62,13 @@ fn main() {
         }
     }
     let artefact = artefact.unwrap_or_else(|| usage());
-    let provider = provider.as_deref().and_then(ProviderKind::parse).filter(|p| *p != ProviderKind::Python)
+    let provider = provider
+        .as_deref()
+        .and_then(ProviderKind::parse)
+        .filter(|p| *p != ProviderKind::Python)
         .unwrap_or_else(|| usage());
-    let artefact = std::fs::canonicalize(&artefact).unwrap_or_else(|e| fail(format!("{}: {e}", artefact.display())));
+    let artefact =
+        std::fs::canonicalize(&artefact).unwrap_or_else(|e| fail(format!("{}: {e}", artefact.display())));
     let name = artefact.file_name().and_then(|n| n.to_str()).unwrap_or("artefact").to_string();
 
     // The set this goes into, if any.
@@ -77,9 +82,20 @@ fn main() {
     });
     let id = id.unwrap_or_else(|| match &set_id {
         Some(s) => format!("{s}.kernels"),
-        None => artefact.file_stem().and_then(|s| s.to_str()).unwrap_or("kernels").trim_start_matches("lib").to_string(),
+        None => artefact
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("kernels")
+            .trim_start_matches("lib")
+            .to_string(),
     });
-    let rel = rel.unwrap_or_else(|| if write.is_some() { format!("bin/{name}") } else { artefact.display().to_string() });
+    let rel = rel.unwrap_or_else(|| {
+        if write.is_some() {
+            format!("bin/{name}")
+        } else {
+            artefact.display().to_string()
+        }
+    });
 
     let (entry, kinds, decls) = describe(&artefact, provider, &id, &rel, pin).unwrap_or_else(|e| fail(e));
     if let Some(out) = &declarations {
@@ -99,12 +115,15 @@ fn main() {
             let target = dir.join(&rel);
             if target != artefact {
                 if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent).unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
+                    std::fs::create_dir_all(parent)
+                        .unwrap_or_else(|e| fail(format!("{}: {e}", parent.display())));
                 }
-                std::fs::copy(&artefact, &target).unwrap_or_else(|e| fail(format!("{}: {e}", target.display())));
+                std::fs::copy(&artefact, &target)
+                    .unwrap_or_else(|e| fail(format!("{}: {e}", target.display())));
             }
             let path = dir.join(weave_plugin::FILE_NAME);
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+            let text =
+                std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
             std::fs::write(&path, put_component(&text, &id, &entry))
                 .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
             eprintln!("{}: {id} ({} kinds)", path.display(), kinds);
@@ -121,7 +140,8 @@ fn describe(
     pin: bool,
 ) -> Result<(String, usize, serde_json::Value), String> {
     let dir = artefact.parent().unwrap_or(Path::new("."));
-    let mut revisions: Vec<_> = weave_contracts::revisions("weave-node").filter(|r| r.status == Status::Stable).collect();
+    let mut revisions: Vec<_> =
+        weave_contracts::revisions("weave-node").filter(|r| r.status == Status::Stable).collect();
     revisions.sort_by_key(|r| std::cmp::Reverse((r.major, r.minor)));
     let mut tried = Vec::new();
     for rev in revisions {
@@ -139,12 +159,16 @@ fn describe(
         let place = weave_provider::Place { set_dir: dir.to_path_buf(), ..Default::default() };
         match weave_provider::open(&place, &component, 1) {
             Ok(backend) => {
-                let kinds: Vec<String> = backend.declarations().iter().map(|d| format!("{:?}", d.kind)).collect();
+                let kinds: Vec<String> =
+                    backend.declarations().iter().map(|d| format!("{:?}", d.kind)).collect();
                 let mut entry = format!(
                     "[[component]]\nid = {id:?}\nprovider = {:?}\npath = {rel:?}\ncontract = {:?}\nnodes = [{}]\n",
                     provider.as_str(), rev.name(), kinds.join(", "));
                 if pin {
-                    entry.push_str(&format!("sha256 = {:?}\n", weave_provider::backend::file_digest(artefact)?));
+                    entry.push_str(&format!(
+                        "sha256 = {:?}\n",
+                        weave_provider::backend::file_digest(artefact)?
+                    ));
                 }
                 let decls = serde_json::to_value(backend.declarations()).map_err(|e| e.to_string())?;
                 return Ok((entry, kinds.len(), decls));
@@ -166,7 +190,8 @@ fn put_component(text: &str, id: &str, entry: &str) -> String {
             let end = (i + 1..lines.len()).find(|&j| header(lines[j])).unwrap_or(lines.len());
             let ours = lines[i + 1..end].iter().any(|l| {
                 let l = l.trim();
-                l.starts_with("id") && l.split_once('=').is_some_and(|(_, v)| v.trim().trim_matches('"') == id)
+                l.starts_with("id")
+                    && l.split_once('=').is_some_and(|(_, v)| v.trim().trim_matches('"') == id)
             });
             if ours {
                 // Keep the blank lines that separated it from what follows.

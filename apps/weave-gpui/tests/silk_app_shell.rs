@@ -1,5 +1,4 @@
 #![cfg(feature = "silk")]
-
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
@@ -31,7 +30,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_control::native::NativeSession;
 use weave_gpui::{AppShellConfig, AppSurface, WeaveWindow};
 use weave_silk::gpui::{cached_views_for as cached_silk_views, clear_cached_views};
@@ -107,7 +106,9 @@ fn window_of(s: &mut Shell) -> gpui_kit::WindowId {
 }
 
 fn call(s: &mut Shell, method: &str, params: J) -> J {
-    s.view.update(&mut s.vcx, |w, _| w.canvas.client.call(method, params)).unwrap_or_else(|e| panic!("{method}: {e}"))
+    s.view
+        .update(&mut s.vcx, |w, _| w.canvas.client.call(method, params))
+        .unwrap_or_else(|e| panic!("{method}: {e}"))
 }
 
 fn refresh(s: &mut Shell) {
@@ -179,10 +180,25 @@ fn compiled_silk_app_draws_its_bodies_docks_and_no_canvas_chrome(cx: &mut TestAp
     let config = AppShellConfig {
         title: "Silk Researcher".into(),
         surfaces: vec![
-            AppSurface { uid: prompt.clone(), title: "Prompt".into(), section: Some("chat".into()), order: 0 },
+            AppSurface {
+                uid: prompt.clone(),
+                title: "Prompt".into(),
+                section: Some("chat".into()),
+                order: 0,
+            },
             AppSurface { uid: agent.clone(), title: "Agent".into(), section: Some("chat".into()), order: 1 },
-            AppSurface { uid: chat.clone(), title: "Transcript".into(), section: Some("views".into()), order: 2 },
-            AppSurface { uid: toolbox.clone(), title: "Tools".into(), section: Some("views".into()), order: 3 },
+            AppSurface {
+                uid: chat.clone(),
+                title: "Transcript".into(),
+                section: Some("views".into()),
+                order: 2,
+            },
+            AppSurface {
+                uid: toolbox.clone(),
+                title: "Tools".into(),
+                section: Some("views".into()),
+                order: 3,
+            },
         ],
         show_ext_docks: true,
     };
