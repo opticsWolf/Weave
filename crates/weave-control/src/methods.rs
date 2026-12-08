@@ -5,6 +5,9 @@
 //! Schema of its parameters. `weave.methods` returns this table; the MCP
 //! adapter turns each entry into a tool.
 
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
 use serde_json::{json, Map, Value as J};
 
 /// One method of `weave-control`.
@@ -65,8 +68,24 @@ fn op() -> J {
            "required": ["op"]})
 }
 
-/// The whole method table, in the order `weave.methods` lists it.
+/// The whole method table, in the order `weave.methods` lists it: a copy of
+/// the catalogue built once in [`STABLE_SPECS`].
 pub fn method_specs() -> Vec<MethodSpec> {
+    STABLE_SPECS.clone()
+}
+
+/// The `weave-control 1.0` methods, built once.
+static STABLE_SPECS: LazyLock<Vec<MethodSpec>> = LazyLock::new(build_method_specs);
+
+/// [`STABLE_SPECS`] by name: the per-request lookups of [`is_mutating`] and
+/// [`is_draft`] allocate nothing.
+static STABLE_INDEX: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| index_of(&STABLE_SPECS));
+
+fn index_of(specs: &[MethodSpec]) -> HashMap<&'static str, usize> {
+    specs.iter().enumerate().map(|(i, m)| (m.name, i)).collect()
+}
+
+fn build_method_specs() -> Vec<MethodSpec> {
     let m = |name, summary, read_only, fields: &[Field]| MethodSpec {
         name,
         summary,
@@ -312,6 +331,21 @@ pub const DRAFT: &str = "1.1-draft";
 /// person answers. Served only when drafts are (`WEAVE_CONTRACT_DRAFTS=1`,
 /// or [`crate::Control::with_drafts`]).
 pub fn draft_method_specs() -> Vec<MethodSpec> {
+    DRAFT_SPECS.clone()
+}
+
+/// The draft methods, built once.
+static DRAFT_SPECS: LazyLock<Vec<MethodSpec>> = LazyLock::new(build_draft_method_specs);
+
+/// [`DRAFT_SPECS`] by name.
+static DRAFT_INDEX: LazyLock<HashMap<&'static str, usize>> = LazyLock::new(|| index_of(&DRAFT_SPECS));
+
+/// The top-level namespace of every built-in method (`graph`, `node`, ...).
+static BUILTIN_NS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    STABLE_SPECS.iter().chain(DRAFT_SPECS.iter()).filter_map(|m| m.name.split('.').next()).collect()
+});
+
+fn build_draft_method_specs() -> Vec<MethodSpec> {
     let m = |name, summary, read_only, fields: &[Field]| MethodSpec {
         name,
         summary,
@@ -540,9 +574,30 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
     ]
 }
 
+/// The spec called *name*, looking in the draft table only when `drafts`.
+fn spec_of(name: &str, drafts: bool) -> Option<&'static MethodSpec> {
+    match STABLE_INDEX.get(name) {
+        Some(&i) => Some(&STABLE_SPECS[i]),
+        None if drafts => DRAFT_INDEX.get(name).map(|&i| &DRAFT_SPECS[i]),
+        None => None,
+    }
+}
+
 /// Whether *name* is a draft method.
 pub fn is_draft(name: &str) -> bool {
-    draft_method_specs().iter().any(|m| m.name == name)
+    DRAFT_INDEX.contains_key(name)
+}
+
+/// Whether *name* is a served method that changes the document (or runs a
+/// node): `graph.apply`, `node.add`, `graph.start` ... A name this revision
+/// does not serve is not mutating.
+pub fn is_mutating(name: &str, drafts: bool) -> bool {
+    spec_of(name, drafts).is_some_and(|m| !m.read_only)
+}
+
+/// Whether *prefix* is the namespace of a built-in method.
+pub fn is_method_namespace(prefix: &str) -> bool {
+    BUILTIN_NS.contains(prefix)
 }
 
 /// One control-plane event kind documented under `weave-control`.
@@ -628,6 +683,52 @@ mod tests {
         assert_eq!(names.len(), specs.len());
         for m in &specs {
             assert_eq!(m.params["type"], "object", "{}", m.name);
+        }
+    }
+
+    /// The cached lookups answer exactly what the served table says: they are
+    /// what `Control::call` and `Control::dispatch` consult in place of
+    /// scanning `Control::specs()` per request.
+    #[test]
+    fn cached_lookups_agree_with_control_specs() {
+        for drafts in [false, true] {
+            let served = crate::Control::new().with_drafts(drafts).specs();
+            let expected: Vec<&MethodSpec> = if drafts {
+                STABLE_SPECS.iter().chain(DRAFT_SPECS.iter()).collect()
+            } else {
+                STABLE_SPECS.iter().collect()
+            };
+            // The cache is the table, in the same order, with the same contents.
+            assert_eq!(served.len(), expected.len(), "drafts={drafts}");
+            for (got, want) in served.iter().zip(&expected) {
+                assert_eq!(got.name, want.name, "drafts={drafts}");
+                assert_eq!(got.summary, want.summary, "{}", got.name);
+                assert_eq!(got.read_only, want.read_only, "{}", got.name);
+                assert_eq!(got.params, want.params, "{}", got.name);
+                assert!(STABLE_INDEX.contains_key(got.name) || DRAFT_INDEX.contains_key(got.name));
+            }
+            for m in &served {
+                assert_eq!(
+                    is_mutating(m.name, drafts),
+                    !m.read_only,
+                    "is_mutating({}, drafts={drafts})",
+                    m.name
+                );
+                assert_eq!(is_draft(m.name), DRAFT_INDEX.contains_key(m.name), "{}", m.name);
+            }
+            // A method this revision does not serve is neither: with drafts off
+            // the draft table is out of reach, and a name in neither table is a
+            // custom namespace's, which `call` and `dispatch` never count.
+            for name in STABLE_SPECS.iter().chain(DRAFT_SPECS.iter()).map(|m| m.name) {
+                if served.iter().all(|m| m.name != name) {
+                    assert!(!is_mutating(name, drafts), "{name} is not served with drafts={drafts}");
+                }
+            }
+        }
+        for unknown in ["", "graph", "graph.nope", "no.such.method", "silk.custom", "plugins.nope"] {
+            assert!(!is_mutating(unknown, false), "{unknown}");
+            assert!(!is_mutating(unknown, true), "{unknown}");
+            assert!(!is_draft(unknown), "{unknown}");
         }
     }
 }

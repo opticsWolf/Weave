@@ -184,12 +184,7 @@ pub fn is_valid_namespace_prefix(prefix: &str) -> bool {
 /// Whether *prefix* collides with any built-in `weave-control` (`1.0` or
 /// `1.1-draft`) or transport/MCP namespace.
 pub fn is_builtin_namespace(prefix: &str) -> bool {
-    methods::method_specs()
-        .iter()
-        .chain(methods::draft_method_specs().iter())
-        .filter_map(|m| m.name.split('.').next())
-        .any(|ns| ns == prefix)
-        || matches!(prefix, "events" | "weave" | "notifications")
+    methods::is_method_namespace(prefix) || matches!(prefix, "events" | "weave" | "notifications")
 }
 
 /// Registry of custom `<prefix>.*` namespace handlers held by a [`Session`].
@@ -1199,7 +1194,7 @@ impl Control {
         }
         // An edit may stop a detached run (disabling, deleting, or stopping
         // its node): what is reported running afterwards is what runs.
-        if self.specs().iter().any(|m| m.name == method && !m.read_only) {
+        if methods::is_mutating(method, self.drafts) {
             let flight = &mut self.flight;
             let _ = s.graph(&mut |eng, _doc| {
                 flight.forget_stopped(eng);
@@ -1259,7 +1254,7 @@ impl Control {
         if matches!(method, "session.load" | "session.clear") {
             self.flight.reset();
         }
-        if method != "graph.start" && self.specs().iter().any(|m| m.name == method && !m.read_only) {
+        if method != "graph.start" && methods::is_mutating(method, self.drafts) {
             self.flight.edited();
         }
         match method {
