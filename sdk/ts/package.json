@@ -1,0 +1,38 @@
+{
+  "name": "@opticswolf/weave-node",
+  "version": "0.2.0",
+  "description": "weave-node 1.3's child-process binding for TypeScript: declarative node kinds and the stdio worker loop, with no runtime dependencies.",
+  "license": "AGPL-3.0-only",
+  "author": "opticsWolf",
+  "homepage": "https://github.com/opticsWolf/Weave/tree/main/sdk/ts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opticsWolf/Weave.git",
+    "directory": "sdk/ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "test": "node --test tests/worker.test.mjs",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5.8"
+  },
+  "keywords": [
+    "weave",
+    "weave-node",
+    "plugin",
+    "node-graph"
+  ]
+}

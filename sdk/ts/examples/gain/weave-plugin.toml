@@ -1,0 +1,28 @@
+# Gain: one node kind, as a child process (weave-node 1.3's stdio protocol).
+#
+# Nothing to build: Weave starts a `process` component as `node <path>`, and
+# Node 23.6 or later runs `.ts` by stripping the types.
+#
+#   node nodes.ts            the worker by hand (it says hello, then waits)
+#   weave-dev check .
+#   weave-dev conform .
+#   weave-dev serve .
+
+format = "weave-plugin 1.1"
+
+[plugin]
+publisher = "local"
+id = "gain_ts"
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+name = "Gain (TypeScript)"
+license = "AGPL-3.0-only"
+
+# A process component is a node file Weave runs and talks to over pipes: a
+# crash takes the worker down, not the app, and a reload starts a new one.
+[[component]]
+id = "gain_ts.nodes"
+provider = "process"
+path = "nodes.ts"
+contract = "weave-node 1.3"
+nodes = ["Gain"]

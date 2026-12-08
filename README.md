@@ -115,8 +115,11 @@ nodes expose. Weave loads four kinds, all through the same declaration contract
 |---|---|---|
 | **Compiled-in kernels** | `sdk/rust/weave-node` | Rust, in process; `plugins/*` are examples |
 | **WASM components** | `sdk/rust/weave-node`, target `wasm32-wasip2` | run on wasmtime, loaded with `--plugins-wasm` |
-| **Native libraries** | the C ABI, in any language | `dlopen`ed into the process |
-| **Child processes** | any language over pipes | survives a crash; optional shared memory |
+| **Native libraries** | `sdk/c`'s `weave_node.h`, or `sdk/rust/weave-node --features library` | `dlopen`ed into the process, in any language |
+| **Child processes** | `sdk/ts`, `sdk/python`, `sdk/rust/weave-node --features process` | survives a crash; optional shared memory |
+
+[`sdk/README.md`](sdk/README.md) is the guide to all four, and to the WIT
+contracts they answer to.
 
 The Rust SDK is one crate that builds to any of those — a WASM component, a
 native library, a child process or a compiled-in kernel:
@@ -151,6 +154,21 @@ Contracts, tiers and the lint rules are in
 [`docs/WRITING_A_PLUGIN.md`](docs/WRITING_A_PLUGIN.md); the node rulebook is
 [`docs/WEAVE_LINTER_RULEBOOK.md`](docs/WEAVE_LINTER_RULEBOOK.md).
 
+### TypeScript and C
+
+The other two process-and-library SDKs need nothing installed:
+
+```bash
+node sdk/ts/examples/gain/nodes.ts     # a node kind, no build step: Node strips the types
+cd sdk/c/examples/gain && cmake -S . -B build && cmake --build build   # a shared library
+```
+
+`sdk/ts` is `@opticswolf/weave-node`, the `weave-node 1.3` stdio binding in
+typed TypeScript with **no runtime dependencies**; `sdk/c` is `weave_node.h` (a
+byte-for-byte copy of the contract, held by `cargo test -p weave-contracts`) and
+a CMake example for C and C++. Both, with the Rust and Python paths and the
+WIT contracts, are documented in [`sdk/README.md`](sdk/README.md).
+
 ## Repository layout
 
 ```
@@ -174,8 +192,11 @@ crates/
 ├── weave-lint-rust/        tier 3: Weave's rules plus clippy over a Rust crate
 └── weave-gpui-ext/         the extension registry the window renders nodes from
 plugins/                    example sets: demo-kernels, veil-kernels, weave-polars
-sdk/rust/weave-node/        the Rust guest SDK (weave-node 1.3)
-sdk/python/                 the Qt-free Python worker SDK and its linters
+sdk/                        the plugin SDKs, one per language (see sdk/README.md)
+├── rust/weave-node/        the Rust guest SDK: WASM, native library, process, compiled in
+├── python/                 the Qt-free Python worker SDK and its linters
+├── c/                      weave_node.h and a CMake example, for C and C++
+└── ts/                     @opticswolf/weave-node: TypeScript over stdio
 bench/                      bench.py, the engine benchmark driver
 packaging/                  sidecars.json (pinned SHA-256s), per-platform staging and installers
 docs/                       plans, the rulebook, the node contracts, change notes
@@ -195,7 +216,8 @@ cargo clippy --workspace --all-targets --no-deps -- -D warnings
 ```
 
 The Python SDK has its own suite, run from `sdk/python` with `PYTHONPATH=src`:
-`python -m unittest discover -s tests -v`.
+`python -m unittest discover -s tests -v`. The TypeScript one needs no install:
+`node --test sdk/ts/tests/worker.test.mjs`.
 
 ## The retired Python/PySide6 codebase
 
