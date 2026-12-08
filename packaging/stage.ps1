@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Stage Weave's single-folder Windows bundle from a built `rust/target`.
+    Stage Weave's single-folder Windows bundle from a built `target`.
 
 .DESCRIPTION
     The bundle is the thing the installers wrap, and the thing a user can run in
@@ -27,7 +27,7 @@
     Version stamped into README.txt and the portable archive's file name.
 
 .PARAMETER TargetDir
-    Directory holding the built binaries (default `rust/target/release`). Relative
+    Directory holding the built binaries (default `target/release`). Relative
     paths are resolved from the repo root.
 
 .PARAMETER OutDir
@@ -65,7 +65,7 @@
 [CmdletBinding()]
 param(
     [string]$Version = "0.0.0-dev",
-    [string]$TargetDir = "rust/target/release",
+    [string]$TargetDir = "target/release",
     [string]$OutDir = "dist/weave-windows-x86_64",
     [string]$OnnxServe = "",
     [switch]$Sign,

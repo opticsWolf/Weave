@@ -3,8 +3,8 @@
 # Three operating systems, because the things that break here are the things a
 # single Linux runner cannot see: GPUI's window links Wayland/Vulkan/XKB on
 # Linux, Objective-C frameworks on macOS, and Win32/Job Objects on Windows.
-# `rust/` builds headless by default (`default-members` leaves weave-gpui and
-# weave-silk out), so every GUI target is asked for by name.
+# The workspace root builds headless by default (`default-members` leaves
+# weave-gpui and Silk out), so every GUI target is asked for by name.
 #
 # The second job holds the line the plan actually cares about: the M7 compiler
 # end-to-end suites (`compile_m7*`), which build real executables, and the
@@ -39,9 +39,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
-    defaults:
-      run:
-        working-directory: rust
     steps:
       - uses: actions/checkout@v4
 
@@ -73,7 +70,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust -> target
+          workspaces: . -> target
 
       - name: Prefetch host and wasm32-wasip2 crates
         shell: bash
@@ -183,9 +180,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    defaults:
-      run:
-        working-directory: rust
     steps:
       - uses: actions/checkout@v4
 
@@ -216,7 +210,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust -> target
+          workspaces: . -> target
 
       - name: Prefetch host and wasm32-wasip2 crates
         shell: bash
@@ -246,7 +240,6 @@ jobs:
       # ------------------------------------------------- packaging script gates
       - name: packaging scripts are sh-syntax clean
         if: runner.os == 'Linux'
-        working-directory: .
         run: |
           set -euo pipefail
           bash -n packaging/stage.sh
@@ -257,7 +250,6 @@ jobs:
       - name: packaging/stage.ps1 parses under PowerShell 5.1
         if: runner.os == 'Windows'
         shell: powershell
-        working-directory: .
         run: |
           $errors = $null
           $tokens = $null
@@ -271,16 +263,15 @@ jobs:
 
       - name: staging dry run stages a bundle and smoke-tests it (Linux)
         if: runner.os == 'Linux'
-        working-directory: .
         run: |
           set -euo pipefail
           # A full GPUI release link is not what this gate is about: the staging
           # script only needs two executables that answer `--help`. The real
           # release workflow stages the real binaries.
-          cargo build --manifest-path rust/Cargo.toml -p weave-dev
+          cargo build -p weave-dev
           stub="$(mktemp -d)"
-          cp rust/target/debug/weave-dev "$stub/weave-dev"
-          cp rust/target/debug/weave-dev "$stub/weave-gpui"
+          cp target/debug/weave-dev "$stub/weave-dev"
+          cp target/debug/weave-dev "$stub/weave-gpui"
           packaging/stage.sh --target-dir "$stub" --out-dir dist/weave-stage-smoke \
             --version 0.0.0-ci --smoke-test --tarball
           test -x dist/weave-stage-smoke/weave
@@ -292,16 +283,15 @@ jobs:
       - name: staging dry run stages a bundle and smoke-tests it (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        working-directory: .
         run: |
           # Same reasoning as the Linux gate: the script needs two binaries that
           # answer `--help`, and the release workflow stages the real ones.
           $ErrorActionPreference = "Stop"
-          cargo build --manifest-path rust/Cargo.toml -p weave-dev
+          cargo build -p weave-dev
           $stub = Join-Path $env:RUNNER_TEMP "weave-stage-stub"
           New-Item -ItemType Directory -Force -Path $stub | Out-Null
-          Copy-Item rust/target/debug/weave-dev.exe (Join-Path $stub "weave-dev.exe")
-          Copy-Item rust/target/debug/weave-dev.exe (Join-Path $stub "weave-gpui.exe")
+          Copy-Item target/debug/weave-dev.exe (Join-Path $stub "weave-dev.exe")
+          Copy-Item target/debug/weave-dev.exe (Join-Path $stub "weave-gpui.exe")
           & packaging/stage.ps1 -TargetDir $stub -OutDir dist/weave-stage-smoke `
               -Version 0.0.0-ci -SmokeTest -Zip
           if (-not (Test-Path dist/weave-stage-smoke/weave.exe)) { throw "bundle has no weave.exe" }

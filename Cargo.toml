@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+  "apps/weave-gpui",
+  "crates/weave-array",
+  "crates/weave-contracts",
+  "crates/weave-control",
+  "crates/weave-core",
+  "crates/weave-dev",
+  "crates/weave-gpui-ext",
+  "crates/weave-lint",
+  "crates/weave-lint-rust",
+  "crates/weave-numpy",
+  "crates/weave-plugin",
+  "crates/weave-provider",
+  # Silk's kinds, live effects, runtime and `silk.*` control namespace
+  # (SILK_RUST_PLAN §17.1). Left out of `default-members` below, so a headless
+  # CI host builds the default set without Silk.
+  "crates/weave-silk",
+  "crates/weave-stdlib",
+  "crates/weave-view",
+  "plugins/veil-kernels",
+  "plugins/weave-polars",
+  "plugins/demo-kernels",
+  "sdk/rust/weave-node",
+  "sdk/rust/weave-node-macros",
+]
+# Headless default build: excludes apps/weave-gpui unless requested via
+# `-p weave-gpui` or `--workspace`, so CI hosts without GUI system libraries
+# can still run `cargo check` / `cargo test` at the workspace root.
+default-members = [
+  "crates/weave-array",
+  "crates/weave-contracts",
+  "crates/weave-control",
+  "crates/weave-core",
+  "crates/weave-dev",
+  "crates/weave-gpui-ext",
+  "crates/weave-lint",
+  "crates/weave-lint-rust",
+  "crates/weave-numpy",
+  "crates/weave-plugin",
+  "crates/weave-provider",
+  "crates/weave-stdlib",
+  "crates/weave-view",
+  "plugins/veil-kernels",
+  "plugins/weave-polars",
+  "plugins/demo-kernels",
+  "sdk/rust/weave-node",
+  "sdk/rust/weave-node-macros",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+authors = ["opticsWolf"]
+rust-version = "1.85"
+
+[workspace.dependencies]
+indexmap = { version = "2", features = ["serde"] }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage Weave's single-folder Linux/macOS bundle from a built `rust/target`.
+# Stage Weave's single-folder Linux/macOS bundle from a built `target`.
 #
 # The bundle is what the installers wrap and what a user can run in place:
 #
@@ -23,7 +23,7 @@
 set -euo pipefail
 
 version="0.0.0-dev"
-target_dir="rust/target/release"
+target_dir="target/release"
 out_dir=""
 onnx_serve=""
 smoke_test=0
@@ -38,7 +38,7 @@ usage() {
 usage: packaging/stage.sh [options]
 
   --version V        version stamped into README.txt and the archive name
-  --target-dir DIR   directory holding the built binaries (rust/target/release)
+  --target-dir DIR   directory holding the built binaries (target/release)
   --out-dir DIR      bundle directory to create (dist/weave-<target>)
   --onnx-serve PATH  built silk-onnx-serve (or the folder holding it)
   --smoke-test       run `weave-dev --help` and `weave --help` with no Python on PATH

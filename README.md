@@ -32,7 +32,7 @@ optional **Silk** agent suite is Rust too.
 
 ```bash
 git clone https://github.com/opticsWolf/Weave.git
-cd Weave/rust
+cd Weave
 
 cargo run -p weave-gpui --features silk,plugins-wasm
 ```
@@ -54,7 +54,7 @@ cargo build --release -p weave-dev
 cargo build --release -p weave-gpui --features silk,plugins-wasm
 ```
 
-`weave-dev` is the CLI used below; put `rust/target/release/` on `PATH`, or call
+`weave-dev` is the CLI used below; put `target/release/` on `PATH`, or call
 it by path. The workspace's `default-members` leave `apps/weave-gpui` out, so a
 headless host can still run `cargo build` and `cargo test` at the workspace
 root without GUI system libraries.
@@ -113,8 +113,8 @@ nodes expose. Weave loads four kinds, all through the same declaration contract
 
 | Kind | Built with | Notes |
 |---|---|---|
-| **Compiled-in kernels** | `rust/sdk/weave-node` | Rust, in process; `rust/plugins/*` are examples |
-| **WASM components** | `rust/sdk/weave-node`, target `wasm32-wasip2` | run on wasmtime, loaded with `--plugins-wasm` |
+| **Compiled-in kernels** | `sdk/rust/weave-node` | Rust, in process; `plugins/*` are examples |
+| **WASM components** | `sdk/rust/weave-node`, target `wasm32-wasip2` | run on wasmtime, loaded with `--plugins-wasm` |
 | **Native libraries** | the C ABI, in any language | `dlopen`ed into the process |
 | **Child processes** | any language over pipes | survives a crash; optional shared memory |
 
@@ -130,13 +130,13 @@ weave-dev conform .                     # run its examples in the harness
 
 ### Python worker SDK
 
-Python nodes are **Qt-free** and optional: `sdk/weave-node-py` is a standalone,
+Python nodes are **Qt-free** and optional: `sdk/python` is a standalone,
 dependency-free distribution that speaks `weave-declaration-1` and
 `weave-node 1.3`, so a node file written against it runs in any host that does —
 `weave-gpui`, `weave-control`, or a Python process of your own.
 
 ```bash
-pip install ./sdk/weave-node-py         # from a checkout
+pip install ./sdk/python                # from a checkout
 weave-node-py --help                    # the worker
 ```
 
@@ -154,28 +154,29 @@ Contracts, tiers and the lint rules are in
 ## Repository layout
 
 ```
-rust/
-├── Cargo.toml              the workspace; apps/weave-gpui is out of default-members
-├── apps/weave-gpui/        the window: canvas, node forms, themes, docks
-├── crates/
-│   ├── weave-core/         the dataflow engine: graph, dirty propagation, lazy pull, caches
-│   ├── weave-control/      the control API: JSON-RPC and MCP, in process, TCP or stdio
-│   ├── weave-provider/     out-of-process and out-of-build providers: WASM, native, child process
-│   ├── weave-view/         what the canvas needs from a session, local or over TCP
-│   ├── weave-dev/          the node developer CLI and the graph compiler
-│   ├── weave-silk/         Silk's node kinds, runtime and `silk.*` control namespace
-│   ├── weave-stdlib/       the standard node library
-│   ├── weave-array/        the array buffer and dtype layer
-│   ├── weave-numpy/        NumPy ports and kernels, in Rust
-│   ├── weave-contracts/    the declaration and manifest contracts, typed
-│   ├── weave-plugin/       plugin set discovery and `weave-plugin.toml`
-│   ├── weave-lint/         tier 1: lint node declarations (WV rules)
-│   ├── weave-lint-rust/    tier 3: Weave's rules plus clippy over a Rust crate
-│   └── weave-gpui-ext/     the extension registry the window renders nodes from
-├── plugins/                example sets: demo-kernels, veil-kernels, weave-polars
-├── sdk/weave-node/         the Rust guest SDK (weave-node 1.3)
-└── bench/                  bench.py, the engine benchmark driver
-sdk/weave-node-py/          the Qt-free Python worker SDK and its linters
+Cargo.toml                  the workspace; apps/weave-gpui is out of default-members
+Cargo.lock                  the resolved dependency graph, in the workspace
+THIRD_PARTY_NOTICES.md      licences of the code Weave ports and links
+apps/weave-gpui/            the window: canvas, node forms, themes, docks
+crates/
+├── weave-core/             the dataflow engine: graph, dirty propagation, lazy pull, caches
+├── weave-control/          the control API: JSON-RPC and MCP, in process, TCP or stdio
+├── weave-provider/         out-of-process and out-of-build providers: WASM, native, child process
+├── weave-view/             what the canvas needs from a session, local or over TCP
+├── weave-dev/              the node developer CLI and the graph compiler
+├── weave-silk/             Silk's node kinds, runtime and `silk.*` control namespace
+├── weave-stdlib/           the standard node library
+├── weave-array/            the array buffer and dtype layer
+├── weave-numpy/            NumPy ports and kernels, in Rust
+├── weave-contracts/        the declaration and manifest contracts, typed
+├── weave-plugin/           plugin set discovery and `weave-plugin.toml`
+├── weave-lint/             tier 1: lint node declarations (WV rules)
+├── weave-lint-rust/        tier 3: Weave's rules plus clippy over a Rust crate
+└── weave-gpui-ext/         the extension registry the window renders nodes from
+plugins/                    example sets: demo-kernels, veil-kernels, weave-polars
+sdk/rust/weave-node/        the Rust guest SDK (weave-node 1.3)
+sdk/python/                 the Qt-free Python worker SDK and its linters
+bench/                      bench.py, the engine benchmark driver
 packaging/                  sidecars.json (pinned SHA-256s), per-platform staging and installers
 docs/                       plans, the rulebook, the node contracts, change notes
 weave_lint/                 the node state manifest the declaration linter checks against
@@ -184,7 +185,7 @@ weave/resources/            icons and assets the window loads
 
 ## Testing
 
-From `rust/`:
+From the repository root:
 
 ```bash
 cargo test                                   # the default-members, headless
@@ -193,7 +194,8 @@ cargo test -p weave-gpui --features silk --test silk_shell
 cargo clippy --workspace --all-targets --no-deps -- -D warnings
 ```
 
-The Python SDK has its own suite: `python -m pytest sdk/weave-node-py/tests`.
+The Python SDK has its own suite, run from `sdk/python` with `PYTHONPATH=src`:
+`python -m unittest discover -s tests -v`.
 
 ## The retired Python/PySide6 codebase
 
@@ -215,7 +217,7 @@ only — bug fixes land on the Rust tree.
 [`LICENSES/AGPL-3.0-only.txt`](LICENSES/AGPL-3.0-only.txt).
 
 Code ported from other projects keeps its own licence alongside, listed in
-[`rust/THIRD_PARTY_NOTICES.md`](rust/THIRD_PARTY_NOTICES.md). The pinned
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The pinned
 sidecars are fetched at install time and keep their upstream licences
 (`llama-server` is MIT, `okf` is AGPL-3.0-only), as does Silk
 ([its own LICENSE](https://github.com/opticsWolf/Silk/blob/main/LICENSE)).

@@ -2,7 +2,7 @@
 #
 # The PySide6/Qt tree this workflow used to lint and test is retired; the Qt
 # test suite lives on the `legacy-qt-v0.1` archive tag. What is left of Weave's
-# Python is `sdk/weave-node-py`: the Qt-free node SDK (declarative nodes, the
+# Python is `sdk/python`: the Qt-free node SDK (declarative nodes, the
 # weave-node worker and the node linters, standard library only). Its contract
 # is what a Python plugin author writes against, so this job holds two lines:
 #
@@ -31,7 +31,7 @@ jobs:
     name: weave-node-py SDK
     runs-on: ubuntu-latest
     env:
-      PYTHONPATH: sdk/weave-node-py/src
+      PYTHONPATH: sdk/python/src
       # The SDK is dependency-free by design; a user site-packages could
       # silently supply one and hide the break.
       PYTHONNOUSERSITE: "1"
@@ -46,17 +46,17 @@ jobs:
         run: |
           set -euo pipefail
           pattern='PySide6|weave\.canvas|weave\.engine|weave\.node|weave\.registry|weave\.library|weave_rs'
-          hits="$(grep -rEn "$pattern" sdk/weave-node-py/src || true)"
+          hits="$(grep -rEn "$pattern" sdk/python/src || true)"
           if [ -n "$hits" ]; then
             printf '%s\n' "$hits" >&2
-            printf '::error::sdk/weave-node-py/src has %s forbidden reference(s)\n' \
+            printf '::error::sdk/python/src has %s forbidden reference(s)\n' \
               "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
             exit 1
           fi
-          echo "sdk/weave-node-py/src: 0 forbidden references"
+          echo "sdk/python/src: 0 forbidden references"
 
       - name: unittest
-        run: python -m unittest discover -s sdk/weave-node-py/tests -v
+        run: python -m unittest discover -s sdk/python/tests -v
 
       - name: clean install and entry-point smoke test
         # Installed the way a plugin author installs it, from the checkout,
@@ -68,6 +68,6 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          pip install --no-deps ./sdk/weave-node-py
+          pip install --no-deps ./sdk/python
           python -c "import weave.sdk; print(weave.sdk.SDK_VERSION)"
           weave-node-py --help

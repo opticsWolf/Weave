@@ -1,16 +1,16 @@
 # Repository-level tooling configuration for Weave.
 #
-# Weave's Python is now `sdk/weave-node-py` alone (RUST_MASTER_PLAN §7.1, M9):
+# Weave's Python is now `sdk/python` alone (RUST_MASTER_PLAN §7.1, M9):
 # the Qt application's Python tree is retired, and the legacy PySide6 test
 # suite is archived on the `legacy-qt-v0.1` archive tag. The SDK is a standalone,
 # dependency-free distribution with its own `pyproject.toml`, tests and CI
 # (`.github/workflows/checks.yml`), so what is left here is the dev-tool
 # configuration that a `ruff check` from the repository root picks up.
 #
-#   pip install ./sdk/weave-node-py     # the SDK, from a checkout
+#   pip install ./sdk/python           # the SDK, from a checkout
 #
 # Python plugin authors write against `weave.sdk`; see
-# `sdk/weave-node-py/README.md` for the node, worker and linter contract.
+# `sdk/python/README.md` for the node, worker and linter contract.
 
 [tool.ruff]
 # The SDK's floor, not this machine's interpreter: targeting 3.12 here would
@@ -31,7 +31,7 @@ select = ["F", "E9", "W", "B"]
 python_version = "3.10"
 follow_imports = "silent"
 files = [
-    "sdk/weave-node-py/src",
+    "sdk/python/src",
 ]
 ignore_missing_imports = true
 warn_unused_ignores = true

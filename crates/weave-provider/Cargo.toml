@@ -1,0 +1,42 @@
+[package]
+name = "weave-provider"
+description = "Weave's out-of-process and out-of-build providers (manifest P4): WASM components on wasmtime, native libraries over the C ABI, child processes over pipes and shared memory; their kernels, and hot reload."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["wasm"]
+wasm = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-ipc"]
+
+[dependencies]
+weave-array = { path = "../weave-array" }
+weave-contracts = { path = "../weave-contracts" }
+weave-core = { path = "../weave-core" }
+weave-lint = { path = "../weave-lint" }
+weave-node = { path = "../../sdk/rust/weave-node" }
+weave-plugin = { path = "../weave-plugin" }
+indexmap.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+libloading = "0.8"
+arrow-array = { version = "60", optional = true, features = ["ffi"] }
+arrow-schema = { version = "60", optional = true, features = ["ffi"] }
+arrow-ipc = { version = "60", optional = true }
+wasmtime = { version = "49", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std", "cache", "parallel-compilation", "anyhow", "pooling-allocator"] }
+wasmtime-wasi = { version = "49", optional = true, default-features = false, features = ["p2"] }
+
+[dev-dependencies]
+demo-kernels = { path = "../../plugins/demo-kernels" }
+weave-view = { path = "../weave-view" }
+indexmap.workspace = true
+# Building C guests for the WASM tests (zig from PyPI compiles them).
+wit-bindgen-c = "0.46"
+wit-bindgen-core = "0.46"
+wit-component = "0.239"
+wit-parser = "0.239"
+wasi-preview1-component-adapter-provider = "37"
+arrow-ipc = "60"
+arrow-array = "60" 
