@@ -3,8 +3,11 @@
 
 //! A weave-fn 1.0 component whose functions probe what the host gives a
 //! call: arithmetic on JSON arguments, an error, a loop that never ends,
-//! memory past the cap, the environment, the filesystem, and memory left
-//! by an earlier call.
+//! memory past the cap, the environment, the filesystem, memory left by an
+//! earlier call, and a trap.
+//!
+//! Its functions are the ones `contracts/weave-fn/1.0/conformance.json`
+//! names, so the same scenarios run against Silk's fixture of this guest.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -35,6 +38,7 @@ impl Guest for FnGuest {
             decl("env", "counts environment variables", false),
             decl("files", "lists the root directory", true),
             decl("calls", "how many calls this instance has seen", false),
+            decl("panic", "panics in the guest", false),
         ]
     }
 
@@ -61,6 +65,7 @@ impl Guest for FnGuest {
             "env" => Ok(serde_json::json!({ "vars": std::env::vars().count() }).to_string()),
             "files" => Ok(serde_json::json!({ "root": std::fs::read_dir("/").is_ok() }).to_string()),
             "calls" => Ok(calls.to_string()),
+            "panic" => panic!("the guest panicked on purpose"),
             other => Err(format!("no function {other}")),
         }
     }

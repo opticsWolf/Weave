@@ -19,10 +19,16 @@
 //! **Limits.** Every call runs under an epoch deadline that checks the
 //! host's cancellation every tick, so a cancelled evaluation stops even in
 //! a kernel that never asks. [`Limits`] add a time budget, a memory cap
-//! and a fuel budget (the conformance lint's).
+//! and a fuel budget (the conformance lint's). A call a host stops is a
+//! [`HostAbort`] in the error's chain, and a memory cap is a denial
+//! [`TrackedLimits`] records, so [`classify_error`] names the outcome
+//! without reading an error's text: the strings it answers with are the
+//! contract's (`contracts/weave-fn/1.0/conformance.json`).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -283,11 +289,164 @@ impl ipnl::HostResolveAddressStream for GuestState {
     }
 }
 
+/// What a host itself stops a call for: a typed cause in the error's
+/// chain, so [`classify_error`] reads it with a downcast and never with a
+/// string match on the trap's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostAbort {
+    /// The caller raised the call's cancel flag.
+    Cancelled,
+    /// The call outlived its wall-clock budget.
+    TimeBudgetExceeded,
+}
+
+impl fmt::Display for HostAbort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            HostAbort::Cancelled => CANCELLED,
+            HostAbort::TimeBudgetExceeded => TIME_BUDGET_EXCEEDED,
+        })
+    }
+}
+
+impl std::error::Error for HostAbort {}
+
+/// The outcome texts `weave-fn 1.0`'s `conformance.json` holds both hosts
+/// to; a call's cancellation and time budget stop it, a memory cap and a
+/// fuel budget run out.
+pub(crate) const CANCELLED: &str = "cancelled";
+pub(crate) const TIME_BUDGET_EXCEEDED: &str = "time budget exceeded";
+pub(crate) const MEMORY_BUDGET_EXCEEDED: &str = "memory budget exceeded";
+pub(crate) const FUEL_BUDGET_EXCEEDED: &str = "fuel budget exceeded";
+
+/// A store's resource limiter: [`StoreLimits`], plus whether linear memory
+/// was refused since the last [`TrackedLimits::reset`].
+///
+/// The record is what makes a memory stop name itself. With
+/// `trap_on_grow_failure` a denied growth traps, but the trap is whatever
+/// the guest got up to when its allocation failed (an allocator aborting
+/// is a bare `unreachable`), and without the flag `memory.grow` merely
+/// answers -1. Neither text says "the budget"; this flag does.
+#[derive(Debug)]
+pub(crate) struct TrackedLimits {
+    inner: StoreLimits,
+    memory_exceeded: Arc<AtomicBool>,
+}
+
+impl TrackedLimits {
+    /// A limiter of *memory* bytes per instance, with nothing refused yet.
+    pub(crate) fn new(memory: usize) -> TrackedLimits {
+        TrackedLimits {
+            inner: StoreLimitsBuilder::new().memory_size(memory).trap_on_grow_failure(true).build(),
+            memory_exceeded: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Whether linear memory was refused since the last
+    /// [`TrackedLimits::reset`].
+    pub(crate) fn memory_exceeded(&self) -> bool {
+        self.memory_exceeded.load(Ordering::Relaxed)
+    }
+
+    /// Start a call: a reused instance carries no denial from the last one.
+    pub(crate) fn reset(&self) {
+        self.memory_exceeded.store(false, Ordering::Relaxed);
+    }
+
+    fn refuse(&mut self) {
+        self.memory_exceeded.store(true, Ordering::Relaxed);
+    }
+}
+
+impl wasmtime::ResourceLimiter for TrackedLimits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        match self.inner.memory_growing(current, desired, maximum) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.refuse();
+                Ok(false)
+            }
+            Err(e) => {
+                self.refuse();
+                Err(e)
+            }
+        }
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.inner.memory_grow_failed(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.inner.table_growing(current, desired, maximum)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.inner.table_grow_failed(error)
+    }
+
+    fn instances(&self) -> usize {
+        wasmtime::ResourceLimiter::instances(&self.inner)
+    }
+
+    fn tables(&self) -> usize {
+        wasmtime::ResourceLimiter::tables(&self.inner)
+    }
+
+    fn memories(&self) -> usize {
+        wasmtime::ResourceLimiter::memories(&self.inner)
+    }
+}
+
+/// Why a call failed, as the contract names it: the host's own reason
+/// first (a [`HostAbort`] anywhere in the chain), then a refused memory
+/// growth, then the guest's trap (fuel is a budget of Weave's, any other
+/// trap is what the component did), then whatever is left as a trap.
+///
+/// The memory check comes before the trap's: a guest whose allocation was
+/// refused traps *because* of the cap, and reporting the trap would name
+/// the symptom instead of the budget.
+pub(crate) fn classify_error(e: &wasmtime::Error, memory_exceeded: bool) -> String {
+    for cause in e.chain() {
+        match cause.downcast_ref::<HostAbort>() {
+            Some(HostAbort::Cancelled) => return CANCELLED.to_string(),
+            Some(HostAbort::TimeBudgetExceeded) => return TIME_BUDGET_EXCEEDED.to_string(),
+            None => {}
+        }
+    }
+    if memory_exceeded {
+        return MEMORY_BUDGET_EXCEEDED.to_string();
+    }
+    // The guest's trap, which a component call may wrap in contexts: fuel
+    // is a budget of Weave's, any other trap is what the component did.
+    if let Some(trap) = e.chain().find_map(|c| c.downcast_ref::<wasmtime::Trap>()) {
+        return classify_trap(*trap);
+    }
+    format!("the component trapped: {e:#}")
+}
+
+fn classify_trap(trap: wasmtime::Trap) -> String {
+    match trap {
+        wasmtime::Trap::OutOfFuel => FUEL_BUDGET_EXCEEDED.to_string(),
+        other => format!("the component trapped: {other}"),
+    }
+}
+
 /// One instance's store data.
 pub struct GuestState {
     table: ResourceTable,
     wasi: WasiCtx,
-    limits: StoreLimits,
+    limits: TrackedLimits,
     host: Option<CallHost>,
     net: Arc<Policy>,
 }
@@ -309,14 +468,19 @@ impl GuestState {
         Ok(GuestState {
             table: ResourceTable::new(),
             wasi,
-            limits: StoreLimitsBuilder::new().memory_size(memory).trap_on_grow_failure(true).build(),
+            limits: TrackedLimits::new(memory),
             host: None,
             net,
         })
     }
 
-    pub(crate) fn store_limits(&mut self) -> &mut StoreLimits {
+    pub(crate) fn store_limits(&mut self) -> &mut TrackedLimits {
         &mut self.limits
+    }
+
+    /// Whether this instance's last call was refused linear memory.
+    pub(crate) fn memory_exceeded(&self) -> bool {
+        self.limits.memory_exceeded()
     }
 }
 
@@ -732,10 +896,7 @@ impl WasmBackend {
         let state = GuestState {
             table: ResourceTable::new(),
             wasi,
-            limits: StoreLimitsBuilder::new()
-                .memory_size(self.limits.memory)
-                .trap_on_grow_failure(true)
-                .build(),
+            limits: TrackedLimits::new(self.limits.memory),
             host: None,
             net,
         };
@@ -776,14 +937,17 @@ impl WasmBackend {
 
     /// Arm the store for one call: deadline, fuel, the host.
     fn arm(&self, store: &mut Store<GuestState>, host: Option<&mut dyn Host>) {
+        // The instance is pooled: this call starts with no refusal from the
+        // last one.
+        store.data_mut().limits.reset();
         let deadline = self.limits.time.map(|t| Instant::now() + t);
         store.epoch_deadline_callback(move |mut ctx| {
             let cancelled = ctx.data_mut().host().map(|h| h.cancelled()).unwrap_or(false);
             if cancelled {
-                return Err(wasmtime::Error::msg("cancelled"));
+                return Err(wasmtime::Error::new(HostAbort::Cancelled));
             }
             if deadline.is_some_and(|d| Instant::now() >= d) {
-                return Err(wasmtime::Error::msg("time budget exceeded"));
+                return Err(wasmtime::Error::new(HostAbort::TimeBudgetExceeded));
             }
             Ok(UpdateDeadline::Continue(1))
         });
@@ -819,24 +983,6 @@ impl WasmBackend {
     pub fn fuel_used(&self, budget: u64) -> Option<u64> {
         let idle = self.idle.lock().unwrap();
         idle.last().and_then(|i| i.store.get_fuel().ok()).map(|left| budget.saturating_sub(left))
-    }
-
-    pub(crate) fn trap_text(e: &wasmtime::Error) -> String {
-        let text = format!("{e:#}");
-        if text.contains("cancelled") {
-            "cancelled".to_string()
-        } else if text.contains("time budget exceeded") {
-            "time budget exceeded".to_string()
-        } else if text.contains("growing memory") || text.contains("memory limit") {
-            "memory budget exceeded".to_string()
-        } else if let Some(t) = e.downcast_ref::<wasmtime::Trap>() {
-            match t {
-                wasmtime::Trap::OutOfFuel => "fuel budget exceeded".to_string(),
-                other => format!("the component trapped: {other}"),
-            }
-        } else {
-            format!("the component trapped: {text}")
-        }
     }
 }
 
@@ -1021,7 +1167,7 @@ impl WasmBackend {
                 r
             }
             // A trap leaves the instance in an unknown state: it is not reused.
-            Err(trap) => Err(Self::trap_text(&trap)),
+            Err(trap) => Err(classify_error(&trap, inst.store.data().memory_exceeded())),
         }
     }
 }
@@ -1283,7 +1429,7 @@ impl Backend for WasmBackend {
                 Self::disarm(&mut inst.store);
                 match r {
                     Ok(r) => r,
-                    Err(trap) => return Err(Self::trap_text(&trap)),
+                    Err(trap) => return Err(classify_error(&trap, inst.store.data().memory_exceeded())),
                 }
             }
             Bound::V11(n) => {
@@ -1292,7 +1438,7 @@ impl Backend for WasmBackend {
                 Self::disarm(&mut inst.store);
                 match r {
                     Ok(r) => r,
-                    Err(trap) => return Err(Self::trap_text(&trap)),
+                    Err(trap) => return Err(classify_error(&trap, inst.store.data().memory_exceeded())),
                 }
             }
             Bound::V10(_) => {
