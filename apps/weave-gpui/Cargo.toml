@@ -1,10 +1,10 @@
 [package]
 name = "weave-gpui"
 description = "A GPUI front end for Weave: a canvas and node forms over the control API (weave-view), in process or over TCP."
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
-license = "AGPL-3.0-only"
-authors = ["opticsWolf"]
+license.workspace = true
+authors.workspace = true
 publish = false
 
 # Member of the unified root Cargo workspace (omitted from `default-members`
@@ -30,22 +30,21 @@ silk = ["dep:weave-silk", "weave-silk/gpui"]
 
 [dependencies]
 # `syntect`: syntax highlighting in the code editors (the `code` kind).
-gpui-kit = { version = "0.8.0", features = ["syntect"] }
+gpui-kit = { workspace = true, features = ["syntect"] }
 # Lace's OKLCH theme engine for gpui-kit: the palettes the node themes are
 # built on, and the skin that paints the kit widgets to match.
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12", features = ["gpui-kit"] }
+lace-gpui = { workspace = true, features = ["gpui-kit"] }
 # LaceStyle controls and the tree/table/list item views (RUST_APP_PLAN M3).
-# Same tag as lace-gpui: the two crates are one workspace and move together.
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12" }
+lace-widgets.workspace = true
 # Line caps and joins for the strokes gpui tessellates (its own lyon).
 lyon = "1"
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json.workspace = true
 weave-gpui-ext = { path = "../../crates/weave-gpui-ext" }
 weave-view = { path = "../../crates/weave-view" }
 weave-silk = { path = "../../crates/weave-silk", optional = true }
 
 [dev-dependencies]
-gpui-kit = { version = "0.8.0", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 weave-control = { path = "../../crates/weave-control" }
 weave-core = { path = "../../crates/weave-core" }
 

@@ -25,16 +25,17 @@ members = [
   "sdk/rust/weave-node",
   "sdk/rust/weave-node-macros",
 ]
-# Headless default build: excludes apps/weave-gpui unless requested via
-# `-p weave-gpui` or `--workspace`, so CI hosts without GUI system libraries
-# can still run `cargo check` / `cargo test` at the workspace root.
+# Headless default build: excludes `apps/weave-gpui` and `crates/weave-gpui-ext`
+# unless requested via `-p` / `--workspace`, so CI hosts without GUI system
+# libraries can still run `cargo check` / `cargo test` at the workspace root.
+# Both belong out: `weave-gpui-ext` depends on `gpui-kit`, so leaving it here
+# would drag GPUI and Lace into the bare default set.
 default-members = [
   "crates/weave-array",
   "crates/weave-contracts",
   "crates/weave-control",
   "crates/weave-core",
   "crates/weave-dev",
-  "crates/weave-gpui-ext",
   "crates/weave-lint",
   "crates/weave-lint-rust",
   "crates/weave-numpy",
@@ -57,6 +58,16 @@ authors = ["opticsWolf"]
 rust-version = "1.85"
 
 [workspace.dependencies]
+# Only dependencies that two or more manifests link live here; a pin with one
+# owner stays in its own manifest. `gpui-kit` is the one that drifted:
+# `weave-gpui` and `weave-gpui-ext` carried the caret range `0.8.0` while
+# `weave-silk` pinned `=0.8.0`, so a lock update could have put two GPUI copies
+# in one window. The exact pin is Silk's, adopted here for all three.
+gpui-kit = "=0.8.0"
+# Lace's two crates are one workspace and move together, so the tag has one
+# home: a member cannot bump `lace-gpui` and forget `lace-widgets`.
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12" }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
