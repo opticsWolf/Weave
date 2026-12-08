@@ -59,9 +59,10 @@ tokio = { version = "1.53", default-features = false, features = ["rt", "rt-mult
 silk-gpui = { git = "https://github.com/opticsWolf/Silk", tag = "v0.3.0", optional = true }
 weave-gpui-ext = { path = "../weave-gpui-ext", optional = true }
 weave-view = { path = "../weave-view", optional = true }
-# Exactly the versions `weave-gpui` links, so a window holds one copy of each.
-gpui-kit = { version = "=0.8.0", optional = true }
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12", optional = true }
+# Exactly the versions `weave-gpui` links, so a window holds one copy of each;
+# the root `[workspace.dependencies]` pins are now the single source of both.
+gpui-kit = { workspace = true, optional = true }
+lace-widgets = { workspace = true, optional = true }
 
 # No `silk-gpui` and no `gpui-kit` here: a dev-dependency is built for *every*
 # test target, so naming them would drag GPUI into the headless

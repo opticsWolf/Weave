@@ -12,10 +12,10 @@ publish = false
 gpui-fast = ["gpui-kit/gpui-fast"]
 
 [dependencies]
-gpui-kit = { version = "0.8.0" }
+gpui-kit.workspace = true
 serde_json.workspace = true
 weave-view = { path = "../weave-view", default-features = false }
 
 [dev-dependencies]
-gpui-kit = { version = "0.8.0", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 weave-control = { path = "../weave-control" }
