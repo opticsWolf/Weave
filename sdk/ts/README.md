@@ -38,9 +38,29 @@ tests/worker.test.mjs       node --test, no install
 ```
 
 From a checkout, import it by path (`../../src/index.ts`) or install the folder
-(`npm install ./sdk/ts`). A set made with `weave-dev scaffold ts my-set` vendors
-the same protocol as `src/weave_node.ts` and writes its own manifest, which is
-what you want when the set must build without this repository.
+(`npm install ./sdk/ts`), which is what you want when the set should track this
+SDK.
+
+## In a set: vendored, not copied
+
+`weave-dev scaffold ts my-set` writes `src/weave_node.ts` — **this module,
+vendored**: `weave-dev` embeds `sdk/ts/src/index.ts` with `include_str!` and
+writes it out as the set's runtime, so `examples/gain/nodes.ts` and a scaffolded
+`src/nodes.ts` import one implementation, not two that drift. The vendored file
+is rewritten by every `scaffold`, so a set picks up the runtime it was scaffolded
+with; the files the author edits (`src/nodes.ts`, `package.json`,
+`tsconfig.json`, `weave-plugin.toml`) are kept unless `scaffold` is given
+`--force`.
+
+Because the vendored copy *is* the source file, the names a set imports are this
+README's: `PortDecl` and `ControlDecl` (through `port(...)`, `float(...)` and the
+other builders). A set scaffolded before this change carries the older
+hand-written `src/weave_node.ts`, where those two types were called `Port` and
+`Control`; re-scaffold the set to replace it. If the set's own `src/nodes.ts`
+spelled the types out, rename them (`Port` → `PortDecl`, `Control` →
+`ControlDecl`) or switch to the builders — `weave-dev scaffold ts my-set --force`
+rewrites `nodes.ts` too, if the set has nothing worth keeping. A set that is
+never re-scaffolded keeps its copy and keeps working as it did.
 
 ## The declaration
 

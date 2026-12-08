@@ -9,8 +9,10 @@
 //!   names (MSVC's `cl` found through the registry on Windows, `$CC` /
 //!   `$CXX` or `cc` / `c++` elsewhere).
 //! * **TypeScript**: the scaffold is `src/nodes.ts` and the protocol in
-//!   `src/weave_node.ts`; Weave runs it as `node src/nodes.ts` (Node 23.6 or
-//!   later strips the types), so there is nothing to build.
+//!   `src/weave_node.ts`, vendored from the SDK at `sdk/ts/src/index.ts` so a
+//!   set and `@opticswolf/weave-node` are the same module; Weave runs it as
+//!   `node src/nodes.ts` (Node 23.6 or later strips the types), so there is
+//!   nothing to build.
 //! * **Python**: a `NodeDef` file served by `weave.sdk.worker`.
 //!
 //! Tier 3 for them, beside the external tools when they are installed
@@ -121,7 +123,10 @@ fn component_scripts(dir: &Path) -> Vec<PathBuf> {
 const HEADER: &str = include_str!("../../weave-contracts/contracts/weave-node/1.3/weave_node.h");
 const C_NODE: &str = include_str!("../templates/c/node.c");
 const CPP_NODE: &str = include_str!("../templates/c/node.cpp");
-const TS_RUNTIME: &str = include_str!("../templates/ts/weave_node.ts");
+/// The TypeScript protocol, vendored from the SDK rather than copied: a
+/// scaffolded set and `@opticswolf/weave-node` are one module, written as
+/// `src/weave_node.ts` so a set imports it without an install.
+const TS_RUNTIME: &str = include_str!("../../../sdk/ts/src/index.ts");
 const TS_NODE: &str = include_str!("../templates/ts/nodes.ts");
 const PY_NODE: &str = include_str!("../templates/python/nodes.py");
 
@@ -194,8 +199,9 @@ fn package_json(name: &str) -> String {
 
 /// Write a C, C++, TypeScript or Python node project into *dest*. Files
 /// the author edits (the node source, the manifest) are kept unless
-/// *force*; the contract's own files (`weave_node.h`, `weave_node.ts`)
-/// are written each time, so a re-scaffold updates them.
+/// *force*; the contract's own files (`weave_node.h`, and `weave_node.ts`
+/// vendored from `sdk/ts/src/index.ts`) are written each time, so a
+/// re-scaffold updates them.
 pub fn scaffold(lang: Lang, dest: &Path, name: &str, kind: &str, force: bool) -> Result<Scaffolded, String> {
     let id = name.replace('-', "_");
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
@@ -224,6 +230,8 @@ pub fn scaffold(lang: Lang, dest: &Path, name: &str, kind: &str, force: bool) ->
             put(".gitignore", "/build\n/bin\n".into(), true)?;
         }
         Lang::Ts => {
+            // The SDK's module, under the name a set imports: rewritten on
+            // every scaffold, so a set picks up the runtime it was built with.
             put("src/weave_node.ts", TS_RUNTIME.to_string(), false)?;
             put("src/nodes.ts", fill(TS_NODE), true)?;
             put("package.json", package_json(name), true)?;
