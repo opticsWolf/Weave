@@ -7,10 +7,19 @@ Qt. A node file written against it runs in any host that speaks
 a Python process of your own.
 
 ```sh
-pip install ./sdk/python            # from a checkout
-uv pip install ./sdk/python         # or with uv
-pip install weave-node-py            # from an index, once published
+pip install ./sdk/python                  # from a checkout
+uv pip install ./sdk/python               # or with uv
+
+pip install ./weave_node_py-0.2.0-py3-none-any.whl   # a wheel from a release
+pip install weave-node-py                 # from an index, once published
 ```
+
+Every Weave release attaches the wheel and the sdist
+(`weave_node_py-<version>-py3-none-any.whl`, `weave_node_py-<version>.tar.gz`)
+to its GitHub Release, checksummed in the release's `SHA256SUMS.txt` — download
+one from <https://github.com/opticsWolf/Weave/releases>, check it against that
+file, and install it by path. The wheel is pure Python (`py3-none-any`), so the
+same file installs on Windows, Linux and macOS.
 
 `requires-python >= 3.10`. Nothing else is installed: NumPy, when it is
 already there, only adds array ports.
@@ -147,4 +156,6 @@ canvas, the engine or the Rust extension.
 
 ## Licence
 
-AGPL-3.0-only. See the repository's `LICENSE`.
+AGPL-3.0-only. `sdk/python/LICENSE` — a copy of the repository's `LICENSE` —
+ships inside the wheel (`*.dist-info/licenses/LICENSE`) and the sdist, and the
+metadata declares the expression `AGPL-3.0-only`.

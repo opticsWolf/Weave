@@ -4,13 +4,15 @@
 # test suite lives on the `legacy-qt-v0.1` archive tag. What is left of Weave's
 # Python is `sdk/python`: the Qt-free node SDK (declarative nodes, the
 # weave-node worker and the node linters, standard library only). Its contract
-# is what a Python plugin author writes against, so this job holds two lines:
+# is what a Python plugin author writes against, so this job holds three lines:
 #
 #   * purity — the SDK must never re-acquire Qt, the retired `weave.*`
 #     modules, or `weave_rs`;
 #   * the contract itself — the suite, plus a clean install of the package
 #     and a smoke test of both entry points, exactly as a plugin author gets
-#     them from pip.
+#     them from pip;
+#   * the packaging — the wheel and the sdist build, and the wheel still holds
+#     the worker and the licence without shadowing another `weave`.
 #
 # It needs no Qt, no display server, no Rust toolchain and no submodules.
 
@@ -71,3 +73,50 @@ jobs:
           pip install --no-deps ./sdk/python
           python -c "import weave.sdk; print(weave.sdk.SDK_VERSION)"
           weave-node-py --help
+
+      - name: wheel and sdist build
+        # This is the packaging the release workflow attaches to a GitHub
+        # Release, built the way an index builds it: isolated, from the sdist
+        # and the tree. It is the only gate that reads the metadata a reader of
+        # the index sees (the PEP 639 licence expression and its file, the
+        # project URLs) and the only one that proves the wheel still ships the
+        # worker and keeps `weave` a PEP 420 namespace portion rather than
+        # growing a top-level `__init__.py` that would shadow another `weave`.
+        env:
+          PYTHONPATH: ""
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip build
+          out="${RUNNER_TEMP:-/tmp}/sdk-dist"
+          rm -rf "${out}"
+          python -m build sdk/python --outdir "${out}"
+          ls -l "${out}"
+          wheel="$(ls "${out}"/*.whl)"
+          sdist="$(ls "${out}"/*.tar.gz)"
+          echo "wheel: ${wheel}"
+          echo "sdist: ${sdist}"
+
+          entries="$(python -m zipfile --list "${wheel}")"
+          sdist_entries="$(tar -tzf "${sdist}")"
+          printf '%s\n' "${entries}"
+          # grep -c, never -q: -q closes the pipe on the first match, and under
+          # `pipefail` the writer's SIGPIPE then reads as a failed check.
+          missing=0
+          for required in 'weave/sdk/worker.py' 'weave/spec/__init__.py' 'licenses/LICENSE'; do
+            if [ "$(printf '%s\n' "${entries}" | grep -cF -- "${required}")" -eq 0 ]; then
+              printf '::error::the wheel is missing %s\n' "${required}"
+              missing=1
+            fi
+          done
+          if [ "$(printf '%s\n' "${entries}" | grep -cF -- 'weave/__init__.py')" -ne 0 ]; then
+            echo "::error::the wheel ships a top-level weave/__init__.py; the weave namespace must stay a PEP 420 portion"
+            missing=1
+          fi
+          if [ "$(printf '%s\n' "${sdist_entries}" | grep -cF -- '/LICENSE')" -eq 0 ]; then
+            echo "::error::the sdist is missing LICENSE"
+            missing=1
+          fi
+          if [ "${missing}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "wheel and sdist: worker and LICENSE present, no top-level weave/__init__.py"
