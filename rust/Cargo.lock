@@ -130,6 +130,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-client-protocol"
+version = "5.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2889673b9bc92e57857cb780f5431b684840c78a95a8edaa4afc00293d10dda"
+dependencies = [
+ "agent-client-protocol-derive",
+ "agent-client-protocol-schema",
+ "anyhow",
+ "async-io",
+ "async-process",
+ "futures",
+ "futures-concurrency",
+ "rustc-hash 2.1.3",
+ "rustix 1.1.5",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "agent-client-protocol-derive"
+version = "5.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28022fad62329e9d350c3ddf818b6966b91196ef948e772d9a4d27f441f955f3"
+dependencies = [
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
+name = "agent-client-protocol-schema"
+version = "1.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "650e76dae0c8d3e772acb35184e6dd4defa0e15e130c96bf4c4586597f1f2d91"
+dependencies = [
+ "anyhow",
+ "derive_more 2.1.1",
+ "indexmap 2.14.2",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "strum",
+]
+
+[[package]]
 name = "ahash"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1069,6 +1117,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bs58"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1219,7 +1276,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eadd868a2ce9ca38de7eeafdcec9c7065ef89b42b32f0839278d55f35c54d1ff"
 dependencies = [
  "heck 0.4.1",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "proc-macro2",
  "quote",
@@ -2085,6 +2142,7 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.119",
+ "unicode-xid",
 ]
 
 [[package]]
@@ -2422,7 +2480,7 @@ dependencies = [
  "anstream",
  "anstyle",
  "env_filter",
- "jiff",
+ "jiff 1.1.0",
  "log",
 ]
 
@@ -3019,7 +3077,7 @@ checksum = "0bf7f043f89559805f8c7cacc432749b2fa0d0a0a9ee46ce47164ed5ba7f126c"
 dependencies = [
  "fnv",
  "hashbrown 0.16.1",
- "indexmap",
+ "indexmap 2.14.2",
  "stable_deref_trait",
 ]
 
@@ -3186,7 +3244,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "ropey",
- "schemars",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "smallvec",
@@ -3232,7 +3290,7 @@ dependencies = [
  "resvg 0.45.1",
  "ropey",
  "rust-i18n",
- "schemars",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_repr",
@@ -3309,7 +3367,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "resvg 0.46.0",
- "schemars",
+ "schemars 1.2.3",
  "seahash",
  "serde",
  "serde_json",
@@ -3656,7 +3714,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "resvg 0.46.0",
- "schemars",
+ "schemars 1.2.3",
  "seahash",
  "serde",
  "serde_json",
@@ -3725,7 +3783,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "920c2f5b2f1a7813114d89f4841f26f6060d9c35d7c8a852a4205d1a767a7ce0"
 dependencies = [
  "gpui-pre-util",
- "indexmap",
+ "indexmap 2.14.2",
  "rustc-hash 2.1.3",
 ]
 
@@ -3977,7 +4035,7 @@ version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71f488bf4780735f6b2dad24f8db1e3d9e2593de0ec298e3574c788f571b81c4"
 dependencies = [
- "schemars",
+ "schemars 1.2.3",
  "serde",
  "smol_str",
 ]
@@ -4178,7 +4236,7 @@ dependencies = [
  "futures-core",
  "futures-sink",
  "http",
- "indexmap",
+ "indexmap 2.14.2",
  "slab",
  "tokio",
  "tokio-util",
@@ -4227,6 +4285,12 @@ checksum = "ab5ef0d4909ef3724cc8cce6ccc8572c5c817592e9285f5464f8e86f8bd3726e"
 dependencies = [
  "ahash 0.7.9",
 ]
+
+[[package]]
+name = "hashbrown"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888"
 
 [[package]]
 name = "hashbrown"
@@ -4708,6 +4772,17 @@ checksum = "6e44b0a4eaa4c82f441d50a963f2d5f05a787240aeee097597033e72accfd22f"
 
 [[package]]
 name = "indexmap"
+version = "1.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd070e393353796e801d209ad339e89596eb4c8d430d18ede6a1cced8fafbd99"
+dependencies = [
+ "autocfg",
+ "hashbrown 0.12.3",
+ "serde",
+]
+
+[[package]]
+name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
@@ -4878,16 +4953,43 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jiff"
-version = "1.1.0"
+version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
+ "jiff-tzdb-platform 0.1.3",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+dependencies = [
+ "jiff-core 1.1.0",
+ "jiff-static 1.1.0",
+ "jiff-tzdb-platform 1.0.0",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff-core"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -4901,14 +5003,56 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
+version = "0.2.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+dependencies = [
+ "jiff-core 0.1.8",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
 dependencies = [
- "jiff-core",
+ "jiff-core 1.1.0",
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
+dependencies = [
+ "jiff-tzdb 0.1.10",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -5754,7 +5898,7 @@ dependencies = [
  "half",
  "hashbrown 0.16.1",
  "hexf-parse",
- "indexmap",
+ "indexmap 2.14.2",
  "libm",
  "log",
  "num-traits",
@@ -5779,7 +5923,7 @@ dependencies = [
  "codespan-reporting",
  "half",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.2",
  "libm",
  "log",
  "naga-types",
@@ -5798,7 +5942,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
 dependencies = [
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.2",
  "rustc-hash 1.1.0",
  "thiserror 2.0.21",
 ]
@@ -6484,7 +6628,7 @@ checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
  "crc32fast",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.2",
  "memchr",
 ]
 
@@ -6959,7 +7103,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb7a42747bbcc4374e6922a15040dccacf720e4ce48a77e668f7116b9aa19a0a"
 dependencies = [
  "base64 0.23.1",
- "indexmap",
+ "indexmap 2.14.2",
  "quick-xml 0.42.0",
  "serde",
  "time",
@@ -7158,7 +7302,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "89291549ac1d51b93677833a3de18d4ad0bc97b25cbea8a7b3dc5377c3990dab"
 dependencies = [
  "futures",
- "indexmap",
+ "indexmap 2.14.2",
  "nix 0.31.4",
  "tokio",
  "tracing",
@@ -7907,7 +8051,7 @@ dependencies = [
  "chrono",
  "futures",
  "http",
- "indexmap",
+ "indexmap 2.14.2",
  "libc",
  "percent-encoding",
  "pin-project-lite",
@@ -8268,12 +8412,24 @@ dependencies = [
 
 [[package]]
 name = "schemars"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cd191f9397d57d581cddd31014772520aa448f65ef991055d7f61582c65165f"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "schemars"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
  "dyn-clone",
- "indexmap",
+ "indexmap 2.14.2",
  "ref-cast",
  "schemars_derive",
  "serde",
@@ -8481,7 +8637,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
  "foldhash 0.2.0",
- "indexmap",
+ "indexmap 2.14.2",
  "itoa",
  "memchr",
  "serde",
@@ -8531,6 +8687,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_with"
+version = "3.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
+dependencies = [
+ "base64 0.23.1",
+ "bs58",
+ "chrono",
+ "hex",
+ "indexmap 1.9.3",
+ "indexmap 2.14.2",
+ "jiff 0.2.46",
+ "jiff 1.1.0",
+ "schemars 0.9.0",
+ "schemars 1.2.3",
+ "serde_core",
+ "serde_json",
+ "serde_with_macros",
+ "time",
+]
+
+[[package]]
+name = "serde_with_macros"
+version = "3.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f"
+dependencies = [
+ "darling",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "servo_arc"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8568,6 +8758,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "shell-words"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77"
+
+[[package]]
 name = "shellexpand"
 version = "3.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8599,9 +8795,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "silk-acp"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
+dependencies = [
+ "agent-client-protocol",
+ "async-trait",
+ "futures",
+ "serde",
+ "serde_json",
+ "silk-core",
+ "silk-ledger",
+ "silk-runtime",
+ "silk-sandbox",
+ "silk-wire",
+ "similar",
+ "tokio",
+]
+
+[[package]]
 name = "silk-core"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "async-trait",
  "futures",
@@ -8614,8 +8829,8 @@ dependencies = [
 
 [[package]]
 name = "silk-gpui"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -8628,8 +8843,8 @@ dependencies = [
 
 [[package]]
 name = "silk-ledger"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "macrame-db",
  "regex",
@@ -8641,8 +8856,8 @@ dependencies = [
 
 [[package]]
 name = "silk-mcp"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "async-trait",
  "futures",
@@ -8660,8 +8875,8 @@ dependencies = [
 
 [[package]]
 name = "silk-models"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "async-trait",
  "bytes",
@@ -8682,11 +8897,12 @@ dependencies = [
 
 [[package]]
 name = "silk-nodes"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "serde",
  "serde_json",
+ "silk-acp",
  "silk-core",
  "silk-ledger",
  "silk-mcp",
@@ -8700,8 +8916,8 @@ dependencies = [
 
 [[package]]
 name = "silk-okf"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "okfgraph",
  "serde",
@@ -8711,8 +8927,8 @@ dependencies = [
 
 [[package]]
 name = "silk-runtime"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "async-trait",
  "reqwest 0.13.5",
@@ -8732,8 +8948,8 @@ dependencies = [
 
 [[package]]
 name = "silk-sandbox"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "libc",
  "serde",
@@ -8746,8 +8962,8 @@ dependencies = [
 
 [[package]]
 name = "silk-tools"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "async-trait",
  "chrono",
@@ -8771,8 +8987,8 @@ dependencies = [
 
 [[package]]
 name = "silk-wire"
-version = "0.2.2"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.2.2#d98a9e8da9005252d385cc69b167ffdfc4828aa3"
+version = "0.3.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.3.0#bac950cfc163f2f1762431c66168dce4f3c54dba"
 dependencies = [
  "serde",
  "serde_json",
@@ -9602,7 +9818,7 @@ version = "0.9.12+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "serde_core",
  "serde_spanned 1.1.2",
  "toml_datetime 0.7.5+spec-1.1.0",
@@ -9617,7 +9833,7 @@ version = "1.1.8+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "serde_core",
  "serde_spanned 1.1.2",
  "toml_datetime 1.1.3+spec-1.1.0",
@@ -9659,7 +9875,7 @@ version = "0.22.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "serde",
  "serde_spanned 0.6.9",
  "toml_datetime 0.6.11",
@@ -9673,7 +9889,7 @@ version = "0.25.19+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd43688c4858d7264ae1cf9a9f874a67c3feb74a883b1cd7bebd6a4ea8307218"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
  "winnow 1.0.4",
@@ -10133,7 +10349,7 @@ dependencies = [
 name = "veil-kernels"
 version = "0.1.0"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "mimalloc",
  "navette",
  "num-complex",
@@ -10307,7 +10523,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20b3ec880a9ac69ccd92fbdbcf46ee833071cf09f82bb005b2327c7ae6025ae2"
 dependencies = [
  "anyhow",
- "indexmap",
+ "indexmap 2.14.2",
  "wasm-encoder 0.239.0",
  "wasmparser 0.239.0",
 ]
@@ -10319,7 +10535,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e10808eb27efde692f1b1706089fe19296728bf872291f5b4e0d50fba88f2f"
 dependencies = [
  "anyhow",
- "indexmap",
+ "indexmap 2.14.2",
  "wasm-encoder 0.258.3",
  "wasmparser 0.258.3",
 ]
@@ -10370,7 +10586,7 @@ checksum = "8c9d90bb93e764f6beabf1d02028c70a2156a6583e63ac4218dd07ef733368b0"
 dependencies = [
  "bitflags 2.13.2",
  "hashbrown 0.15.5",
- "indexmap",
+ "indexmap 2.14.2",
  "semver",
 ]
 
@@ -10382,7 +10598,7 @@ checksum = "fe9269dd817e0e7021bf534ccd9761bc2d64778b6708e41228b8439d75eaa0b1"
 dependencies = [
  "bitflags 2.13.2",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.2",
  "semver",
  "serde",
 ]
@@ -10454,7 +10670,7 @@ dependencies = [
  "cranelift-entity",
  "gimli 0.33.0",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "object",
  "postcard",
@@ -10618,7 +10834,7 @@ dependencies = [
  "anyhow",
  "bitflags 2.13.2",
  "heck 0.5.0",
- "indexmap",
+ "indexmap 2.14.2",
  "wit-component 0.258.3",
  "wit-parser 0.258.3",
 ]
@@ -10779,7 +10995,7 @@ dependencies = [
 name = "weave-control"
 version = "0.1.0"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "serde_json",
  "sha2 0.10.9",
  "weave-contracts",
@@ -10795,7 +11011,7 @@ dependencies = [
 name = "weave-core"
 version = "0.1.0"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "rayon",
  "serde",
  "serde_json",
@@ -10809,7 +11025,7 @@ name = "weave-dev"
 version = "0.1.0"
 dependencies = [
  "find-msvc-tools",
- "indexmap",
+ "indexmap 2.14.2",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -10900,7 +11116,7 @@ dependencies = [
 name = "weave-numpy"
 version = "0.1.0"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "num-complex",
  "rand 0.9.5",
  "rand_distr",
@@ -10932,7 +11148,7 @@ name = "weave-polars"
 version = "0.1.0"
 dependencies = [
  "calamine",
- "indexmap",
+ "indexmap 2.14.2",
  "rust_xlsxwriter",
  "serde_json",
  "weave-core",
@@ -10948,7 +11164,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "demo-kernels",
- "indexmap",
+ "indexmap 2.14.2",
  "libloading",
  "serde_json",
  "sha2 0.10.9",
@@ -10998,7 +11214,7 @@ dependencies = [
 name = "weave-stdlib"
 version = "0.1.0"
 dependencies = [
- "indexmap",
+ "indexmap 2.14.2",
  "markdown",
  "serde_json",
  "weave-array",
@@ -11151,7 +11367,7 @@ dependencies = [
  "cfg_aliases",
  "document-features",
  "hashbrown 0.16.1",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "naga 29.0.4",
  "once_cell",
@@ -11185,7 +11401,7 @@ dependencies = [
  "cfg_aliases",
  "document-features",
  "hashbrown 0.17.1",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "naga 30.0.2",
  "naga-types",
@@ -12163,7 +12379,7 @@ checksum = "71b16befd50133a7bc7e3e8115d6dc4ad3aa33b654d04fd8cb8d118806b689a8"
 dependencies = [
  "anyhow",
  "heck 0.5.0",
- "indexmap",
+ "indexmap 2.14.2",
  "wasm-encoder 0.239.0",
  "wasm-metadata 0.239.0",
  "wit-bindgen-core",
@@ -12189,7 +12405,7 @@ checksum = "9a4232e841089fa5f3c4fc732a92e1c74e1a3958db3b12f1de5934da2027f1f4"
 dependencies = [
  "anyhow",
  "heck 0.5.0",
- "indexmap",
+ "indexmap 2.14.2",
  "prettyplease 0.2.37",
  "syn 2.0.119",
  "wasm-metadata 0.239.0",
@@ -12220,7 +12436,7 @@ checksum = "88a866b19dba2c94d706ec58c92a4c62ab63e482b4c935d2a085ac94caecb136"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "serde",
  "serde_derive",
@@ -12239,7 +12455,7 @@ checksum = "f0fca88950af0c1f42bc77e17315e48798b8d68340171b6d204f62bc19a878a6"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "serde",
  "serde_derive",
@@ -12258,7 +12474,7 @@ checksum = "55c92c939d667b7bf0c6bf2d1f67196529758f99a2a45a3355cc56964fd5315d"
 dependencies = [
  "anyhow",
  "id-arena",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "semver",
  "serde",
@@ -12277,7 +12493,7 @@ dependencies = [
  "anyhow",
  "hashbrown 0.17.1",
  "id-arena",
- "indexmap",
+ "indexmap 2.14.2",
  "log",
  "semver",
  "serde",
@@ -12294,7 +12510,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb731d4c4d93eacc69a1ad2f270f905788a98e4a3438267bcafbe08d3431c8d8"
 dependencies = [
  "font-types 0.11.3",
- "indexmap",
+ "indexmap 2.14.2",
  "kurbo 0.13.1",
  "log",
  "read-fonts 0.39.2",
@@ -12842,7 +13058,7 @@ checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
 dependencies = [
  "crc32fast",
  "flate2",
- "indexmap",
+ "indexmap 2.14.2",
  "memchr",
  "typed-path 0.12.4",
  "zopfli",
@@ -12858,7 +13074,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "getrandom 0.4.3",
- "indexmap",
+ "indexmap 2.14.2",
  "libc",
  "memchr",
  "nix 0.32.0",

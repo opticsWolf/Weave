@@ -121,7 +121,7 @@ jobs:
           set -euo pipefail
           tag="$(sed -n 's|.*github\.com/opticsWolf/Silk".*tag *= *"\([^"]*\)".*|\1|p' \
             crates/weave-silk/Cargo.toml | head -n1)"
-          tag="${tag:-v0.2.2}"
+          tag="${tag:-v0.3.0}"
           silk_root="${RUNNER_TEMP:-/tmp}/silk-onnx-src"
           echo "silk-onnx-serve: tag ${tag} -> ${silk_root}"
           rm -rf "${silk_root}"
