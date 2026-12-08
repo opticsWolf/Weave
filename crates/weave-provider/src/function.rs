@@ -10,9 +10,11 @@
 //! call sees what an earlier one left in memory, under the guarantees the
 //! contract names: WASI 0.2 with no environment variables, no network
 //! unless the [`Sandbox`] grants hosts, only the directories it grants, a
-//! linear-memory cap (64 MiB unless set) and a wall-clock timeout enforced
-//! by epoch interruption, which also stops a call when its cancel flag is
-//! raised.
+//! linear-memory cap (64 MiB unless set), a wall-clock timeout and an
+//! optional fuel budget. The timeout and the cancel flag are enforced by
+//! epoch interruption; whatever stops a call is classified once
+//! ([`crate::wasm::classify_error`]), so the strings this host answers
+//! with are `weave-fn 1.0`'s `conformance.json`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,7 +30,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::wasm::{engine, wasi_linker, GuestState, Sandbox, WasmBackend};
+use crate::wasm::{classify_error, engine, wasi_linker, GuestState, HostAbort, Sandbox};
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -60,11 +62,13 @@ pub struct FnLimits {
     pub time: Duration,
     /// Linear memory per call, in bytes.
     pub memory: usize,
+    /// Fuel per call (instructions, roughly); `None` meters none.
+    pub fuel: Option<u64>,
 }
 
 impl Default for FnLimits {
     fn default() -> Self {
-        FnLimits { time: Duration::from_secs(30), memory: 64 << 20 }
+        FnLimits { time: Duration::from_secs(30), memory: 64 << 20, fuel: None }
     }
 }
 
@@ -85,7 +89,7 @@ impl FunctionComponent {
     /// Load the component at *path* in *sandbox* under *limits*, and list
     /// its functions.
     pub fn open(path: &Path, sandbox: Sandbox, limits: FnLimits) -> Result<FunctionComponent, String> {
-        let engine = engine(false);
+        let engine = engine(limits.fuel.is_some());
         let component =
             Component::from_file(engine, path).map_err(|e| format!("{}: {e:#}", path.display()))?;
         // The world has no imports of its own: WASI is all a function gets.
@@ -150,22 +154,31 @@ impl FunctionComponent {
         f: impl FnOnce(&bindings::ToolComponent, &mut Store<GuestState>) -> wasmtime::Result<T>,
     ) -> Result<T, String> {
         let state = GuestState::sandboxed(&self.sandbox, self.limits.memory, self.refused_net.clone())?;
-        let mut store = Store::new(engine(false), state);
+        let mut store = Store::new(engine(self.limits.fuel.is_some()), state);
         store.limiter(|s| s.store_limits());
+        if let Some(fuel) = self.limits.fuel {
+            store.set_fuel(fuel).map_err(|e| format!("{e:#}"))?;
+        }
         let deadline = Instant::now() + self.limits.time;
         store.epoch_deadline_callback(move |_| {
             if cancel.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-                return Err(wasmtime::Error::msg("cancelled"));
+                return Err(wasmtime::Error::new(HostAbort::Cancelled));
             }
             if Instant::now() >= deadline {
-                return Err(wasmtime::Error::msg("time budget exceeded"));
+                return Err(wasmtime::Error::new(HostAbort::TimeBudgetExceeded));
             }
             Ok(UpdateDeadline::Continue(1))
         });
         store.set_epoch_deadline(1);
         self.made.fetch_add(1, Ordering::Relaxed);
-        let inst = self.pre.instantiate(&mut store).map_err(|e| WasmBackend::trap_text(&e))?;
-        f(&inst, &mut store).map_err(|e| WasmBackend::trap_text(&e))
+        let inst = match self.pre.instantiate(&mut store) {
+            Ok(inst) => inst,
+            Err(e) => return Err(classify_error(&e, store.data().memory_exceeded())),
+        };
+        match f(&inst, &mut store) {
+            Ok(answer) => Ok(answer),
+            Err(e) => Err(classify_error(&e, store.data().memory_exceeded())),
+        }
     }
 }
 

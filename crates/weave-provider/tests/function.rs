@@ -5,7 +5,8 @@
 //! wasm32-wasip2 (`fixtures/fn-guest`), listed and called through
 //! `FunctionComponent` and the `WasmFunctionNode`, under the contract's
 //! guarantees: a fresh instance per call, no environment, no files, a
-//! memory cap and a timeout, and cancellation.
+//! memory cap and a timeout, and cancellation. The shared half of those
+//! guarantees is `conformance.json`, which this host runs as scenarios.
 
 mod common;
 
@@ -16,6 +17,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::{guest_target, workspace};
+use serde_json::Value as Json;
 use weave_core::node::{Context, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 use weave_provider::function::{FnLimits, FunctionComponent};
@@ -66,7 +68,7 @@ fn open(limits: FnLimits) -> Option<FunctionComponent> {
 fn a_component_lists_its_functions_and_answers_a_call() {
     let Some(c) = open(FnLimits::default()) else { return };
     let names: Vec<&str> = c.functions().iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["add", "echo", "fail", "spin", "grow", "env", "files", "calls"]);
+    assert_eq!(names, ["add", "echo", "fail", "spin", "grow", "env", "files", "calls", "panic"]);
     let files = &c.functions()[6];
     assert!(files.side_effects && files.description == "lists the root directory");
     assert_eq!(c.functions()[0].params_schema, r#"{"type":"object"}"#);
@@ -76,6 +78,9 @@ fn a_component_lists_its_functions_and_answers_a_call() {
     assert!(missing.starts_with("the component has no function \"mul\"; it has add, echo"), "{missing}");
 }
 
+/// The sandbox probe is this host's own test, not part of the shared spec:
+/// Weave's node grants no directory, while Silk's ToolLoader preopens what
+/// it grants by design, so the two cannot assert one string.
 #[test]
 fn every_call_runs_in_a_fresh_sandboxed_instance() {
     let Some(c) = open(FnLimits::default()) else { return };
@@ -102,7 +107,9 @@ fn a_granted_directory_is_all_a_call_sees() {
 
 #[test]
 fn memory_and_time_are_capped() {
-    let Some(c) = open(FnLimits { time: Duration::from_millis(300), memory: 64 << 20 }) else { return };
+    let Some(c) = open(FnLimits { time: Duration::from_millis(300), ..FnLimits::default() }) else {
+        return;
+    };
     assert_eq!(c.call("grow", "{}", None).unwrap_err(), "memory budget exceeded");
     let t = Instant::now();
     assert_eq!(c.call("spin", "{}", None).unwrap_err(), "time budget exceeded");
@@ -124,6 +131,96 @@ fn a_raised_cancel_flag_stops_a_call() {
     assert_eq!(c.call("spin", "{}", Some(cancel)).unwrap_err(), "cancelled");
     assert!(t.elapsed() < Duration::from_secs(5));
     stopper.join().unwrap();
+}
+
+/// `weave-fn 1.0`'s conformance spec: the outcomes every host owes a
+/// component, with the error string of each
+/// (`crates/weave-contracts/contracts/weave-fn/1.0/conformance.json`).
+fn conformance() -> &'static Json {
+    static SPEC: OnceLock<Json> = OnceLock::new();
+    SPEC.get_or_init(|| {
+        serde_json::from_str(include_str!("../../weave-contracts/contracts/weave-fn/1.0/conformance.json"))
+            .expect("the conformance spec is JSON")
+    })
+}
+
+/// The budgets a scenario runs under.
+fn limits_of(scenario: &Json) -> FnLimits {
+    let limits = &scenario["limits"];
+    FnLimits {
+        time: Duration::from_millis(limits["time_ms"].as_u64().expect("time_ms")),
+        memory: limits["memory_bytes"].as_u64().expect("memory_bytes") as usize,
+        fuel: limits["fuel"].as_u64(),
+    }
+}
+
+/// This host's half of the shared spec: every scenario whose `hosts` names
+/// `"weave"` runs against `fn-guest` and answers with the outcome and the
+/// string the contract names. A budget that stops the guest must stop it
+/// in seconds, so no scenario can pass by finishing on its own.
+#[test]
+fn the_shared_conformance_spec_holds_for_this_host() {
+    let scenarios = conformance()["scenarios"].as_array().expect("scenarios");
+    assert_eq!(conformance()["contract"].as_str(), Some("weave-fn 1.0"));
+    let Some(path) = component() else { return };
+    let mut ran: Vec<&str> = Vec::new();
+    for scenario in scenarios {
+        let name = scenario["name"].as_str().expect("a scenario name");
+        let hosts: Vec<&str> = scenario["hosts"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: no hosts"))
+            .iter()
+            .map(|h| h.as_str().expect("a host"))
+            .collect();
+        assert!(hosts.iter().all(|h| ["weave", "silk"].contains(h)), "{name}: {hosts:?}");
+        if !hosts.contains(&"weave") {
+            continue;
+        }
+        ran.push(name);
+        let c = FunctionComponent::open(&path, Sandbox::default(), limits_of(scenario))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let function = scenario["function"].as_str().expect("a function");
+        let args = scenario["args"].as_str().unwrap_or("{}");
+        let stopper = scenario["cancel_after_ms"].as_u64().map(|ms| {
+            let flag = Arc::new(AtomicBool::new(false));
+            let raised = flag.clone();
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                raised.store(true, Ordering::Relaxed);
+            });
+            (flag, t)
+        });
+        let t = Instant::now();
+        let answer = c.call(function, args, stopper.as_ref().map(|(flag, _)| flag.clone()));
+        let elapsed = t.elapsed();
+        if let Some((_, stopper)) = stopper {
+            stopper.join().unwrap();
+        }
+        let expect = &scenario["expect"];
+        let outcome = expect["outcome"].as_str().expect("an outcome");
+        match outcome {
+            "ok" => {
+                let output = answer.unwrap_or_else(|e| panic!("{name} failed: {e}"));
+                assert_eq!(output, expect["output"].as_str().expect("output"), "{name}");
+            }
+            "cancelled" | "time_budget" | "memory_budget" | "fuel" | "trap" => {
+                let why = match answer {
+                    Ok(output) => panic!("{name} answered {output} instead of failing"),
+                    Err(why) => why,
+                };
+                match expect["error"].as_str() {
+                    Some(exact) => assert_eq!(why, exact, "{name}"),
+                    None => {
+                        let prefix = expect["error_prefix"].as_str().expect("error, or error_prefix");
+                        assert!(why.starts_with(prefix), "{name}: {why}");
+                    }
+                }
+                assert!(elapsed < Duration::from_secs(5), "{name} took {elapsed:?}");
+            }
+            other => panic!("{name}: {other:?} is not an outcome the spec may name"),
+        }
+    }
+    assert_eq!(ran, ["ok", "cancelled", "time_budget", "memory_budget", "fuel", "trap"]);
 }
 
 fn run_node(inputs: &[(&str, Value)]) -> (Result<ValueMap, String>, Vec<(String, Value)>) {

@@ -9,7 +9,8 @@
 //!   compiled in, Python's `PyKernel`) bind it through the `Kernel` trait of
 //!   `weave-core`; components bind the WIT world in `contracts/weave-node/`.
 //! * `weave-fn`: a function component (`WasmFunctionNode`, Silk's
-//!   `ToolLoader`): the WIT world in `contracts/weave-fn/`.
+//!   `ToolLoader`): the WIT world and the outcomes both hosts must give
+//!   (`conformance.json`) in `contracts/weave-fn/`.
 //! * `weave-control`: the control API (`weave-control` crate), with the
 //!   method table frozen as `methods.json`.
 //! * `weave-ops`: the op schema documents and clients exchange.
@@ -222,11 +223,12 @@ pub const TABLE: &[Revision] = &[
         minor: 0,
         status: Status::Stable,
         binders: &[Binder::Component],
-        files: files!("weave-fn/1.0": "fn.wit"),
-        frozen: Some("6ce41a0ed550a47bfe4e3e0cb20ac13da3c6d724209031f7067df97fbcc4e540"),
+        files: files!("weave-fn/1.0": "fn.wit", "conformance.json"),
+        frozen: Some("77f0e013ad9e2184a3360489d6f30e2e9ead2f706f1e32d3402e8c8086053825"),
         summary: "A function component (WasmFunctionNode, Silk's ToolLoader): it lists its functions \
                   (name, description, argument and answer schemas, side effects) and is called by name \
-                  with JSON arguments; a fresh sandboxed instance per call.",
+                  with JSON arguments; a fresh sandboxed instance per call. `conformance.json` holds \
+                  the outcomes both hosts must give, with the error string each.",
     },
     Revision {
         contract: "weave-control",

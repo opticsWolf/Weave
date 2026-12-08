@@ -1,0 +1,99 @@
+{
+  "contract": "weave-fn 1.0",
+  "component": "fn-guest",
+  "summary": "The outcomes every weave-fn 1.0 host gives a component, so Weave's WasmFunctionNode (crates/weave-provider) and Silk's ToolLoader (crates/silk-tools) fail the same way: one outcome class and one error string each. A host builds its own fn-guest and runs every scenario whose hosts name it against it. Not covered here: the sandbox preopen probe, which each host keeps in its own security tests because its grants differ by design (Weave's node preopens nothing, Silk preopens what it grants).",
+  "scenarios": [
+    {
+      "name": "ok",
+      "summary": "A call that answers: its JSON output is what the function returned.",
+      "function": "add",
+      "args": "{\"a\": 2, \"b\": 0.5}",
+      "hosts": ["weave", "silk"],
+      "limits": {
+        "time_ms": 30000,
+        "memory_bytes": 67108864
+      },
+      "expect": {
+        "outcome": "ok",
+        "output": "{\"sum\":2.5}"
+      }
+    },
+    {
+      "name": "cancelled",
+      "summary": "The host raises its cancel flag under a call that never returns on its own; the call stops within a tick.",
+      "function": "spin",
+      "args": "{}",
+      "hosts": ["weave", "silk"],
+      "limits": {
+        "time_ms": 30000,
+        "memory_bytes": 67108864
+      },
+      "cancel_after_ms": 100,
+      "expect": {
+        "outcome": "cancelled",
+        "error": "cancelled"
+      }
+    },
+    {
+      "name": "time_budget",
+      "summary": "A call that outlives its wall-clock budget.",
+      "function": "spin",
+      "args": "{}",
+      "hosts": ["weave", "silk"],
+      "limits": {
+        "time_ms": 300,
+        "memory_bytes": 67108864
+      },
+      "expect": {
+        "outcome": "time_budget",
+        "error": "time budget exceeded"
+      }
+    },
+    {
+      "name": "memory_budget",
+      "summary": "A call that asks for more linear memory than its budget (grow asks for 256 MiB under a 64 MiB cap).",
+      "function": "grow",
+      "args": "{}",
+      "hosts": ["weave", "silk"],
+      "limits": {
+        "time_ms": 30000,
+        "memory_bytes": 67108864
+      },
+      "expect": {
+        "outcome": "memory_budget",
+        "error": "memory budget exceeded"
+      }
+    },
+    {
+      "name": "fuel",
+      "summary": "A call that outlives its fuel budget: Weave meters fuel, and reports it apart from a wall-clock stop. Silk meters no fuel, so this one is Weave's.",
+      "function": "spin",
+      "args": "{}",
+      "hosts": ["weave"],
+      "limits": {
+        "time_ms": 30000,
+        "memory_bytes": 67108864,
+        "fuel": 10000000
+      },
+      "expect": {
+        "outcome": "fuel",
+        "error": "fuel budget exceeded"
+      }
+    },
+    {
+      "name": "trap",
+      "summary": "A guest that traps (it panics): the host says the component trapped, then what the guest did.",
+      "function": "panic",
+      "args": "{}",
+      "hosts": ["weave", "silk"],
+      "limits": {
+        "time_ms": 30000,
+        "memory_bytes": 67108864
+      },
+      "expect": {
+        "outcome": "trap",
+        "error_prefix": "the component trapped:"
+      }
+    }
+  ]
+}
