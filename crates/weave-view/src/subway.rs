@@ -1086,72 +1086,95 @@ struct Shift {
 fn nudge_overlaps(routes: &mut [Vec<Point>], lane_gap: f32, rects: &[SubwayRect]) {
     const MAX_PASSES: usize = 3;
     for _ in 0..MAX_PASSES {
-        let mut v_segs: Vec<LaneSegment> = Vec::new();
-        let mut h_segs: Vec<LaneSegment> = Vec::new();
-
-        for (ri, pts) in routes.iter().enumerate() {
-            if pts.len() < 2 {
-                continue;
-            }
-            for i in 0..pts.len() - 1 {
-                let a = pts[i];
-                let b = pts[i + 1];
-                let pinned = i == 0 || i == pts.len() - 2;
-                let prev_pt = if i >= 1 { Some(pts[i - 1]) } else { None };
-                let next_pt = pts.get(i + 2).copied();
-                if (a.x - b.x).abs() < EPS && (a.y - b.y).abs() >= EPS {
-                    let prev = prev_pt.map_or(a.x, |p| p.x);
-                    let next = next_pt.map_or(a.x, |p| p.x);
-                    // lo end = smaller y; its connecting neighbour is prev when
-                    // the segment travels downward (a above b), next otherwise
-                    let travel_down = b.y > a.y;
-                    let (lo_nbr, hi_nbr) = if travel_down { (prev_pt, next_pt) } else { (next_pt, prev_pt) };
-                    v_segs.push(LaneSegment {
-                        route: ri,
-                        i,
-                        coord: a.x,
-                        lo: a.y.min(b.y),
-                        hi: a.y.max(b.y),
-                        pinned,
-                        sort_key: (prev + next) / 2.0,
-                        lo_dir: lo_nbr.map_or(0.0, |p| (p.x - a.x).signum_or_zero()),
-                        hi_dir: hi_nbr.map_or(0.0, |p| (p.x - a.x).signum_or_zero()),
-                    });
-                } else if (a.y - b.y).abs() < EPS && (a.x - b.x).abs() >= EPS {
-                    let prev = prev_pt.map_or(a.y, |p| p.y);
-                    let next = next_pt.map_or(a.y, |p| p.y);
-                    let travel_right = b.x > a.x;
-                    let (lo_nbr, hi_nbr) = if travel_right { (prev_pt, next_pt) } else { (next_pt, prev_pt) };
-                    h_segs.push(LaneSegment {
-                        route: ri,
-                        i,
-                        coord: a.y,
-                        lo: a.x.min(b.x),
-                        hi: a.x.max(b.x),
-                        pinned,
-                        sort_key: (prev + next) / 2.0,
-                        lo_dir: lo_nbr.map_or(0.0, |p| (p.y - a.y).signum_or_zero()),
-                        hi_dir: hi_nbr.map_or(0.0, |p| (p.y - a.y).signum_or_zero()),
-                    });
-                }
-            }
-        }
-
+        let (mut v_segs, mut h_segs) = lane_segments(routes);
         let mut shifts: Vec<Shift> = Vec::new();
         collect_shifts(&mut v_segs, Axis::X, &mut shifts, lane_gap, rects, routes);
         collect_shifts(&mut h_segs, Axis::Y, &mut shifts, lane_gap, rects, routes);
-
         if shifts.is_empty() {
             break;
         }
+        apply_shifts(routes, shifts);
+    }
+}
 
-        for Shift { seg, axis, offset } in shifts {
-            for k in [seg.i, seg.i + 1] {
-                let p = &mut routes[seg.route][k];
-                match axis {
-                    Axis::X => p.x += offset,
-                    Axis::Y => p.y += offset,
-                }
+/// Every route's axis-aligned segments, as (vertical, horizontal).
+fn lane_segments(routes: &[Vec<Point>]) -> (Vec<LaneSegment>, Vec<LaneSegment>) {
+    let mut v_segs: Vec<LaneSegment> = Vec::new();
+    let mut h_segs: Vec<LaneSegment> = Vec::new();
+    for (ri, pts) in routes.iter().enumerate() {
+        for i in 0..pts.len().saturating_sub(1) {
+            match lane_segment(pts, ri, i) {
+                Some((Axis::X, seg)) => v_segs.push(seg),
+                Some((Axis::Y, seg)) => h_segs.push(seg),
+                None => {}
+            }
+        }
+    }
+    (v_segs, h_segs)
+}
+
+/// Segment `pts[i] → pts[i+1]` of route *ri* as a lane segment, with the axis
+/// its corridor coordinate lies on (`X` for a vertical); `None` when it is
+/// neither vertical nor horizontal.
+fn lane_segment(pts: &[Point], ri: usize, i: usize) -> Option<(Axis, LaneSegment)> {
+    let a = pts[i];
+    let b = pts[i + 1];
+    let pinned = i == 0 || i == pts.len() - 2;
+    let prev_pt = if i >= 1 { Some(pts[i - 1]) } else { None };
+    let next_pt = pts.get(i + 2).copied();
+    if (a.x - b.x).abs() < EPS && (a.y - b.y).abs() >= EPS {
+        let prev = prev_pt.map_or(a.x, |p| p.x);
+        let next = next_pt.map_or(a.x, |p| p.x);
+        // lo end = smaller y; its connecting neighbour is prev when
+        // the segment travels downward (a above b), next otherwise
+        let travel_down = b.y > a.y;
+        let (lo_nbr, hi_nbr) = if travel_down { (prev_pt, next_pt) } else { (next_pt, prev_pt) };
+        return Some((
+            Axis::X,
+            LaneSegment {
+                route: ri,
+                i,
+                coord: a.x,
+                lo: a.y.min(b.y),
+                hi: a.y.max(b.y),
+                pinned,
+                sort_key: (prev + next) / 2.0,
+                lo_dir: lo_nbr.map_or(0.0, |p| (p.x - a.x).signum_or_zero()),
+                hi_dir: hi_nbr.map_or(0.0, |p| (p.x - a.x).signum_or_zero()),
+            },
+        ));
+    }
+    if (a.y - b.y).abs() < EPS && (a.x - b.x).abs() >= EPS {
+        let prev = prev_pt.map_or(a.y, |p| p.y);
+        let next = next_pt.map_or(a.y, |p| p.y);
+        let travel_right = b.x > a.x;
+        let (lo_nbr, hi_nbr) = if travel_right { (prev_pt, next_pt) } else { (next_pt, prev_pt) };
+        return Some((
+            Axis::Y,
+            LaneSegment {
+                route: ri,
+                i,
+                coord: a.y,
+                lo: a.x.min(b.x),
+                hi: a.x.max(b.x),
+                pinned,
+                sort_key: (prev + next) / 2.0,
+                lo_dir: lo_nbr.map_or(0.0, |p| (p.y - a.y).signum_or_zero()),
+                hi_dir: hi_nbr.map_or(0.0, |p| (p.y - a.y).signum_or_zero()),
+            },
+        ));
+    }
+    None
+}
+
+/// Move both ends of each shifted segment.
+fn apply_shifts(routes: &mut [Vec<Point>], shifts: Vec<Shift>) {
+    for Shift { seg, axis, offset } in shifts {
+        for k in [seg.i, seg.i + 1] {
+            let p = &mut routes[seg.route][k];
+            match axis {
+                Axis::X => p.x += offset,
+                Axis::Y => p.y += offset,
             }
         }
     }
@@ -1257,179 +1280,172 @@ fn lane_blocked(seg: &LaneSegment, axis: Axis, target: f32, rects: &[SubwayRect]
     })
 }
 
-fn assign_lanes(
-    cluster: &[LaneSegment],
-    axis: Axis,
-    out: &mut Vec<Shift>,
-    lane_gap: f32,
-    rects: &[SubwayRect],
-    routes: &[Vec<Point>],
-) {
-    // Routes sharing a start or end anchor are ONE subway line — union their
-    // segments into trunk units that ride a single coordinate instead of
-    // fanning into separate lanes.
-    let n = cluster.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn find(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
+/// Segments of one cluster that ride one coordinate together: routes sharing
+/// a start or end anchor are one subway line.
+struct LaneUnit {
+    segs: Vec<LaneSegment>,
+    pinned: bool,
+    coord: f32,
+    sort_key: f32,
+    /// Longest member — its end-connections stand in for the unit when
+    /// deciding nesting order.
+    rep: LaneSegment,
+}
+
+impl LaneUnit {
+    fn new(segs: Vec<LaneSegment>) -> Self {
+        let mut rep = segs[0];
+        for s in &segs {
+            if s.hi - s.lo > rep.hi - rep.lo {
+                rep = *s;
+            }
         }
-        i
+        LaneUnit {
+            pinned: segs.iter().any(|s| s.pinned),
+            coord: segs.iter().map(|s| s.coord).sum::<f32>() / segs.len() as f32,
+            sort_key: segs.iter().map(|s| s.sort_key).sum::<f32>() / segs.len() as f32,
+            rep,
+            segs,
+        }
     }
+
+    fn order_key(&self, nesting_score: f32) -> LaneOrderKey {
+        LaneOrderKey {
+            nesting_score,
+            sort_key: self.sort_key,
+            coord: self.coord,
+            stable_key: (self.rep.route, self.rep.i),
+        }
+    }
+}
+
+fn find_root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+/// Union-find over the cluster: members whose routes share a start or end
+/// anchor end up under one root.
+fn union_shared_anchors(cluster: &[LaneSegment], routes: &[Vec<Point>]) -> Vec<usize> {
+    let mut parent: Vec<usize> = (0..cluster.len()).collect();
     let mut by_key: HashMap<(bool, AnchorKey), usize> = HashMap::new();
-    for i in 0..n {
-        let pts = &routes[cluster[i].route];
+    for (i, seg) in cluster.iter().enumerate() {
+        let pts = &routes[seg.route];
         let Some((&first, &last)) = pts.first().zip(pts.last()) else {
             continue;
         };
         for key in [(false, anchor_key(first)), (true, anchor_key(last))] {
-            match by_key.get(&key) {
-                None => {
-                    by_key.insert(key, i);
-                }
-                Some(&seen) => {
-                    let a = find(&mut parent, seen);
-                    let b = find(&mut parent, i);
-                    if a != b {
-                        parent[b] = a;
-                    }
-                }
+            let Some(&seen) = by_key.get(&key) else {
+                by_key.insert(key, i);
+                continue;
+            };
+            let a = find_root(&mut parent, seen);
+            let b = find_root(&mut parent, i);
+            if a != b {
+                parent[b] = a;
             }
         }
     }
+    parent
+}
+
+/// Routes sharing a start or end anchor are ONE subway line — union their
+/// segments into trunk units that ride a single coordinate instead of
+/// fanning into separate lanes.
+fn trunk_units(cluster: &[LaneSegment], routes: &[Vec<Point>]) -> Vec<LaneUnit> {
+    let mut parent = union_shared_anchors(cluster, routes);
     let mut unit_map: HashMap<usize, Vec<LaneSegment>> = HashMap::new();
-    // Insertion order is kept separately: lane assignment below is
-    // order-sensitive and `HashMap` iteration isn't stable.
+    // Insertion order is kept separately: lane assignment is order-sensitive
+    // and `HashMap` iteration isn't stable.
     let mut unit_order: Vec<usize> = Vec::new();
     for (i, seg) in cluster.iter().enumerate() {
-        let root = find(&mut parent, i);
+        let root = find_root(&mut parent, i);
         let unit = unit_map.entry(root).or_insert_with(|| {
             unit_order.push(root);
             Vec::new()
         });
         unit.push(*seg);
     }
+    unit_order.iter().map(|root| LaneUnit::new(unit_map[root].clone())).collect()
+}
 
-    struct LaneUnit {
-        segs: Vec<LaneSegment>,
-        pinned: bool,
-        coord: f32,
-        sort_key: f32,
-        /// Longest member — its end-connections stand in for the unit when
-        /// deciding nesting order.
-        rep: LaneSegment,
+/// Shift *seg* onto *target*. When the full lane offset would push a segment
+/// into a node box (tight corridors between packed nodes), back off
+/// progressively — partial separation beats either tunnelling a box or
+/// staying coincident.
+fn push_shift(seg: &LaneSegment, target: f32, axis: Axis, rects: &[SubwayRect], out: &mut Vec<Shift>) {
+    let want = target - seg.coord;
+    if want.abs() <= EPS / 2.0 {
+        return;
     }
-    let units: Vec<LaneUnit> = unit_order
-        .iter()
-        .map(|root| {
-            let segs = unit_map[root].clone();
-            let mut rep = segs[0];
-            for s in &segs {
-                if s.hi - s.lo > rep.hi - rep.lo {
-                    rep = *s;
-                }
-            }
-            LaneUnit {
-                pinned: segs.iter().any(|s| s.pinned),
-                coord: segs.iter().map(|s| s.coord).sum::<f32>() / segs.len() as f32,
-                sort_key: segs.iter().map(|s| s.sort_key).sum::<f32>() / segs.len() as f32,
-                rep,
-                segs,
-            }
-        })
-        .collect();
-
-    // When the full lane offset would push a segment into a node box (tight
-    // corridors between packed nodes), back off progressively — partial
-    // separation beats either tunnelling a box or staying coincident.
-    let push_shift = |seg: &LaneSegment, target: f32, out: &mut Vec<Shift>| {
-        let want = target - seg.coord;
-        if want.abs() <= EPS / 2.0 {
+    for f in [1.0, 0.75, 0.5, 0.25] {
+        let t = seg.coord + want * f;
+        if !lane_blocked(seg, axis, t, rects) {
+            out.push(Shift { seg: *seg, axis, offset: want * f });
             return;
         }
-        for f in [1.0, 0.75, 0.5, 0.25] {
-            let t = seg.coord + want * f;
-            if !lane_blocked(seg, axis, t, rects) {
-                out.push(Shift { seg: *seg, axis, offset: want * f });
-                return;
-            }
-        }
-    };
+    }
+}
 
-    // Pinned units hold their anchor line; their movable members snap onto it
-    // so a trunk shared with a stub reads as one continuous line.
-    let pinned_units: Vec<&LaneUnit> = units.iter().filter(|u| u.pinned).collect();
-    for u in &pinned_units {
+/// Pinned units hold their anchor line; their movable members snap onto it
+/// so a trunk shared with a stub reads as one continuous line.
+fn snap_to_pinned_lines(pinned_units: &[&LaneUnit], axis: Axis, rects: &[SubwayRect], out: &mut Vec<Shift>) {
+    for u in pinned_units {
         let anchored: Vec<&LaneSegment> = u.segs.iter().filter(|s| s.pinned).collect();
         let line = anchored.iter().map(|s| s.coord).sum::<f32>() / anchored.len() as f32;
-        for seg in &u.segs {
-            if !seg.pinned {
-                push_shift(seg, line, out);
-            }
+        for seg in u.segs.iter().filter(|s| !s.pinned) {
+            push_shift(seg, line, axis, rects, out);
         }
     }
+}
 
-    // Lane targets are absolute positions centred on the cluster, so
-    // near-coincident corridors collapse into an evenly spaced fan. Units are
-    // ordered by where their segments come from / go to, so parallel runs peel
-    // off in a stable order and avoid gratuitous criss-crossing.
+/// The movable units in lane order: by where their segments come from / go
+/// to, so parallel runs peel off in a stable order and avoid gratuitous
+/// criss-crossing.
+fn order_movable_units(units: &[LaneUnit]) -> Vec<&LaneUnit> {
     let movable_units: Vec<&LaneUnit> = units.iter().filter(|unit| !unit.pinned).collect();
     let representatives: Vec<_> = movable_units.iter().map(|unit| unit.rep).collect();
     let nesting_scores = aggregate_nesting_scores(&representatives);
     let mut movable: Vec<_> = movable_units.into_iter().zip(nesting_scores).collect();
     movable.sort_by(|(a, a_score), (b, b_score)| {
-        compare_lane_order(
-            LaneOrderKey {
-                nesting_score: *a_score,
-                sort_key: a.sort_key,
-                coord: a.coord,
-                stable_key: (a.rep.route, a.rep.i),
-            },
-            LaneOrderKey {
-                nesting_score: *b_score,
-                sort_key: b.sort_key,
-                coord: b.coord,
-                stable_key: (b.rep.route, b.rep.i),
-            },
-        )
+        compare_lane_order(a.order_key(*a_score), b.order_key(*b_score))
     });
-    let movable: Vec<_> = movable.into_iter().map(|(unit, _)| unit).collect();
-    if movable.is_empty() {
-        return;
-    }
+    movable.into_iter().map(|(unit, _)| unit).collect()
+}
 
-    if !pinned_units.is_empty() {
-        // Fan movable units around the pinned centre, alternating sides.
-        let center = pinned_units.iter().map(|u| u.coord).sum::<f32>() / pinned_units.len() as f32;
-        for (k, u) in movable.iter().enumerate() {
-            let lane = (k / 2) as f32 + 1.0;
-            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let target = center + side * lane * lane_gap;
-            for seg in &u.segs {
-                push_shift(seg, target, out);
-            }
+/// Fan movable units around the pinned centre, alternating sides.
+fn fan_around_pinned(
+    movable: &[&LaneUnit],
+    pinned_units: &[&LaneUnit],
+    axis: Axis,
+    lane_gap: f32,
+    rects: &[SubwayRect],
+    out: &mut Vec<Shift>,
+) {
+    let center = pinned_units.iter().map(|u| u.coord).sum::<f32>() / pinned_units.len() as f32;
+    for (k, u) in movable.iter().enumerate() {
+        let lane = (k / 2) as f32 + 1.0;
+        let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let target = center + side * lane * lane_gap;
+        for seg in &u.segs {
+            push_shift(seg, target, axis, rects, out);
         }
-        return;
     }
+}
 
-    let n = movable.len();
-    let center = movable.iter().map(|u| u.coord).sum::<f32>() / n as f32;
-
-    // Free corridor band: the widest interval around the cluster centre —
-    // across the cluster's combined run-range — that touches no node box. Lanes
-    // are spread evenly inside it (graceful fan-out, in nesting order so no two
-    // lanes swap), compressing spacing only when the corridor is genuinely
-    // narrower than the full fan.
+/// Free corridor band: the widest interval around *center* — across the
+/// units' combined run-range — that touches no node box, as `(lo, hi)`
+/// (infinite on a side no box bounds).
+fn free_band(movable: &[&LaneUnit], axis: Axis, center: f32, rects: &[SubwayRect]) -> (f32, f32) {
     let mut range_lo = f32::INFINITY;
     let mut range_hi = f32::NEG_INFINITY;
-    for u in &movable {
-        for s in &u.segs {
-            range_lo = range_lo.min(s.lo);
-            range_hi = range_hi.max(s.hi);
-        }
+    for s in movable.iter().flat_map(|u| &u.segs) {
+        range_lo = range_lo.min(s.lo);
+        range_hi = range_hi.max(s.hi);
     }
-    const PAD: f32 = 2.0;
     let mut band_lo = f32::NEG_INFINITY;
     let mut band_hi = f32::INFINITY;
     for r in rects {
@@ -1448,36 +1464,66 @@ fn assign_lanes(
         // A rect spanning the centre means the cluster already runs through it
         // (shouldn't happen) — ignore rather than produce an empty band.
     }
+    (band_lo, band_hi)
+}
 
+/// Where *n* lanes start and how far apart they sit, centred on *center*
+/// inside *band*: spread evenly (graceful fan-out), compressing spacing only
+/// when the corridor is genuinely narrower than the full fan.
+fn lane_interval(n: usize, center: f32, lane_gap: f32, band: (f32, f32)) -> (f32, f32) {
+    const PAD: f32 = 2.0;
     let span = (n as f32 - 1.0) * lane_gap;
-    let mut spacing = lane_gap;
-    let mut start = center - span / 2.0;
-    let lo = band_lo + PAD;
-    let hi = band_hi - PAD;
-    if lo.is_finite() && hi.is_finite() {
-        let width = hi - lo;
-        if width <= 0.0 {
-            spacing = 0.0;
-            start = center;
-        } else {
-            spacing = if n > 1 { lane_gap.min(width / (n as f32 - 1.0)) } else { 0.0 };
-            start = center - (spacing * (n as f32 - 1.0)) / 2.0;
-            start = start.max(lo).min(hi - spacing * (n as f32 - 1.0));
+    let start = center - span / 2.0;
+    let lo = band.0 + PAD;
+    let hi = band.1 - PAD;
+    match (lo.is_finite(), hi.is_finite()) {
+        (true, true) => {
+            let width = hi - lo;
+            if width <= 0.0 {
+                return (center, 0.0);
+            }
+            let spacing = if n > 1 { lane_gap.min(width / (n as f32 - 1.0)) } else { 0.0 };
+            let start = center - (spacing * (n as f32 - 1.0)) / 2.0;
+            (start.max(lo).min(hi - spacing * (n as f32 - 1.0)), spacing)
         }
-    } else if lo.is_finite() {
-        start = start.max(lo);
-    } else if hi.is_finite() {
-        start = start.min(hi - span);
+        (true, false) => (start.max(lo), lane_gap),
+        (false, true) => (start.min(hi - span), lane_gap),
+        (false, false) => (start, lane_gap),
+    }
+}
+
+fn assign_lanes(
+    cluster: &[LaneSegment],
+    axis: Axis,
+    out: &mut Vec<Shift>,
+    lane_gap: f32,
+    rects: &[SubwayRect],
+    routes: &[Vec<Point>],
+) {
+    let units = trunk_units(cluster, routes);
+    let pinned_units: Vec<&LaneUnit> = units.iter().filter(|u| u.pinned).collect();
+    snap_to_pinned_lines(&pinned_units, axis, rects, out);
+
+    // Lane targets are absolute positions centred on the cluster, so
+    // near-coincident corridors collapse into an evenly spaced fan.
+    let movable = order_movable_units(&units);
+    if movable.is_empty() {
+        return;
+    }
+    if !pinned_units.is_empty() {
+        fan_around_pinned(&movable, &pinned_units, axis, lane_gap, rects, out);
+        return;
     }
 
+    let n = movable.len();
+    let center = movable.iter().map(|u| u.coord).sum::<f32>() / n as f32;
+    let band = free_band(&movable, axis, center, rects);
+    let (start, spacing) = lane_interval(n, center, lane_gap, band);
     for (k, u) in movable.iter().enumerate() {
         let target = start + k as f32 * spacing;
         for seg in &u.segs {
             let offset = target - seg.coord;
-            if offset.abs() <= EPS / 2.0 {
-                continue;
-            }
-            if lane_blocked(seg, axis, target, rects) {
+            if offset.abs() <= EPS / 2.0 || lane_blocked(seg, axis, target, rects) {
                 continue;
             }
             out.push(Shift { seg: *seg, axis, offset });
