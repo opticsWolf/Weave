@@ -37,6 +37,7 @@
 pub mod flight;
 pub mod fs;
 pub(crate) mod handlers;
+pub mod live_channel;
 pub mod mcp;
 pub mod methods;
 pub mod native;

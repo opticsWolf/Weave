@@ -79,7 +79,8 @@ pub struct Timeout {
 /// Wait, bounded, for one async runtime call from a synchronous control call.
 ///
 /// The future runs on *handle* — the runtime's own tokio — and the answer comes
-/// back over a standard channel, so this is safe on any thread:
+/// back over a **one-slot bounded** reply channel, so this is safe on any
+/// thread:
 ///
 /// * nothing here is `block_on`, so a control call that happens to sit on a
 ///   runtime worker cannot panic on a nested runtime, and no worker is held
@@ -88,6 +89,9 @@ pub struct Timeout {
 ///   `block_in_place`, so the runtime keeps its other workers busy (a
 ///   `current_thread` runtime has no worker to hand over to, and panics if
 ///   asked);
+/// * the reply channel holds at most one answer and the task posts it with
+///   `try_send` (`09` §A6), so a waiter that has already given up costs the
+///   runtime worker nothing: it never parks on a queue nobody reads;
 /// * *what* names the call in the error, so a person reading it knows which of
 ///   Silk's actors did not answer.
 pub fn wait<T, F>(handle: &tokio::runtime::Handle, what: &str, future: F) -> Result<T, Timeout>
@@ -95,10 +99,10 @@ where
     F: Future<Output = T> + Send + 'static,
     T: Send + 'static,
 {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let task = handle.spawn(async move {
         // A closed receiver is the timeout's doing, not an error to report.
-        let _ = tx.send(future.await);
+        let _ = tx.try_send(future.await);
     });
     let multi_thread = tokio::runtime::Handle::try_current()
         .is_ok_and(|current| current.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
