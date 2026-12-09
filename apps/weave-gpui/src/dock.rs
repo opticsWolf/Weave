@@ -1420,242 +1420,16 @@ impl WeaveWindow {
     /// The canvas: the grid, groups, wires, nodes, minimap and menus, and
     /// the pointer gestures over them (the dock's centre panel draws it).
     pub(crate) fn surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.center_on_open {
-            let screen = self.screen();
-            // Once the canvas has a size and keeps it a frame (the dock
-            // settles its splits over the first frames).
-            let settled = self.cards.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
-            if screen.w > 0.0 && screen.h > 0.0 && settled {
-                if let Some(b) = self.canvas.layout.bounds() {
-                    let zoom = self.canvas.viewport.zoom;
-                    self.canvas.viewport.pan = Point::new(
-                        screen.w / 2.0 - (b.x + b.w / 2.0) * zoom,
-                        screen.h / 2.0 - (b.y + b.h / 2.0) * zoom,
-                    );
-                }
-                self.center_on_open = false;
-            } else {
-                // The canvas is laid out on this frame: centre on the next
-                // that has the same size.
-                window.request_animation_frame();
-            }
-        }
-        let vp = self.canvas.viewport;
-        let area = self.cards.area.clone();
+        self.center_when_settled(window);
         let shown = self.canvas.visible(self.screen(), CULL_MARGIN);
-        // What the paint step strokes, layer by layer.
-        let world_view = vp.rect_to_world(self.screen());
-        let groups: Vec<Rect> =
-            shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
-        // Wires in their source port's type colour, each over its shadow and
-        // its outline (Qt's trace); one whose port has gone is drawn in red
-        // to its node's edge.
-        let th = self.theme.clone();
-        let g = th.geometry;
-        let z = vp.zoom as f32;
-        let mut strokes: Vec<Stroke> = Vec::new();
-        let detached = self.canvas.detached_wire().cloned();
-        for &i in &shown.wires {
-            let w = &self.canvas.layout.wires[i];
-            // A wire picked up by its input end is drawn as the pending wire.
-            if detached.as_ref() == Some(&w.wire) {
-                continue;
-            }
-            let line = w.polyline(32);
-            let src = self.canvas.graph.nodes.get(&w.wire.src);
-            // A wire from a passthrough, disabled or failed node takes its
-            // tint and fades with it.
-            let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
-            let fade = |c: Rgba| with_alpha(c, (c[3] as f64 * wire_fade(overlay)).round() as u8);
-            let color = if w.dangling {
-                [255, 70, 70, 255]
-            } else {
-                let datatype = src
-                    .and_then(|n| n.outputs.iter().find(|p| p.name == w.wire.output))
-                    .map(|p| p.datatype.clone())
-                    .unwrap_or_default();
-                fade(blend(th.port_color(&datatype), overlay))
-            };
-            let width = g.trace_width as f32 * z;
-            // Qt's shadow pen is a pixel wider than the trace.
-            strokes.push(Stroke {
-                line: line.clone(),
-                color: fade(th.trace_shadow),
-                width: width + z,
-                offset: (1.5 * z, 2.5 * z),
-            });
-            strokes.push(Stroke {
-                line: line.clone(),
-                color: fade(th.trace_outline),
-                width: width + 2.0 * g.trace_outline_width as f32 * z,
-                offset: (0.0, 0.0),
-            });
-            strokes.push(Stroke { line, color, width, offset: (0.0, 0.0) });
-        }
-        // The wire being drawn: Qt's `DragTrace`, a dashed pen (`drag_style`)
-        // in the wire style.
-        let mut dashed: Vec<Stroke> = Vec::new();
-        // Let go over nothing, it stays drawn to where it was let go while
-        // the menu it opened is up.
-        let dropped = match self.menu.as_ref().map(|m| (&m.target, m.at)) {
-            Some((menu::MenuTarget::Drop { node, port, output }, at)) => {
-                self.canvas.loose_wire(node, port, *output, at)
-            }
-            _ => None,
-        };
-        if let Some(line) = self.canvas.pending_wire().or(dropped) {
-            dashed.push(Stroke {
-                line,
-                color: th.drag_color,
-                width: g.drag_width as f32 * z,
-                offset: (0.0, 0.0),
-            });
-        }
-        if let Some(b) = self.canvas.band() {
-            let corners = vec![
-                Point::new(b.x, b.y),
-                Point::new(b.x + b.w, b.y),
-                Point::new(b.x + b.w, b.y + b.h),
-                Point::new(b.x, b.y + b.h),
-                Point::new(b.x, b.y),
-            ];
-            strokes.push(Stroke { line: corners, color: th.sel_border, width: 1.0, offset: (0.0, 0.0) });
-        }
-        for gd in &self.canvas.guides {
-            let line = if gd.vertical {
-                vec![Point::new(gd.at, world_view.y), Point::new(gd.at, world_view.y + world_view.h)]
-            } else {
-                vec![Point::new(world_view.x, gd.at), Point::new(world_view.x + world_view.w, gd.at)]
-            };
-            strokes.push(Stroke {
-                line,
-                color: with_alpha(th.sel_border, 200),
-                width: 1.0,
-                offset: (0.0, 0.0),
-            });
-        }
-        // The grid, as Qt's `GridRenderer` draws it (none when too dense).
-        let grid_type = self.canvas.grid_type;
-        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
-        let mut dots: Vec<(Point, bool)> = Vec::new();
-        if grid_type.dots() {
-            for &(x, ax) in &xs {
-                for &(y, ay) in &ys {
-                    dots.push((Point::new(x, y), ax && ay));
-                }
-            }
-        }
-        let (grid_lines, grid_ys) = if grid_type.dots() { (Vec::new(), Vec::new()) } else { (xs, ys) };
-        let (grid_color, group_color) = (hsla(th.grid_color), hsla(with_alpha(th.sel_border, 170)));
-        // Qt's pens scale with the zoom and antialias, so a pen thinner than
-        // a pixel draws fainter, not thinner: a quad that small would snap
-        // to whole pixels unevenly (the grid shimmers). Each mark keeps a
-        // floor size, its color faded by the share of it the pen covers.
-        // Sizes are in device pixels (*sf* per logical one) and whole: a
-        // fractional pen would land on the pixel grid differently for each
-        // line and at each pan (the width flickers). The fraction the
-        // rounding drops comes back as alpha.
-        let dot_w = move |major: bool, sf: f32| {
-            let w = if major { weave_view::grid::DOT_MAJOR_WIDTH } else { weave_view::grid::DOT_WIDTH };
-            let (d, floor) = (w as f32 * z * sf, 1.5f32 * sf);
-            let mut c = grid_color;
-            if d < floor {
-                c.a *= (d / floor) * (d / floor);
-            }
-            let d = d.max(floor);
-            let n = d.round().max(1.0);
-            c.a *= ((d / n) * (d / n)).min(1.0);
-            (n, c)
-        };
-        let line_w = move |major: bool, sf: f32| {
-            let w = if major { weave_view::grid::LINE_MAJOR_WIDTH } else { weave_view::grid::LINE_WIDTH };
-            let d = w as f32 * z * sf;
-            let n = d.round().max(1.0);
-            let mut c = grid_color;
-            c.a *= (d / n).min(1.0);
-            (n, c)
-        };
+        let scene = self.canvas_scene(&shown);
+        let area = self.cards.area.clone();
         let painter = canvas(
             move |bounds, _window, _cx| {
                 area.set(bounds);
                 bounds
             },
-            move |bounds, _prepaint, window, _cx| {
-                let o = bounds.origin;
-                let at = move |p: Point| {
-                    let s = vp.to_screen(p);
-                    point(o.x + px(s.x as f32), o.y + px(s.y as f32))
-                };
-                let sf = window.scale_factor().max(0.5);
-                // A mark *n* device pixels wide centred on *c* starts on a
-                // whole device pixel, so equal pens look equal everywhere.
-                let edge = move |c: Pixels, n: f32| px((f32::from(c) * sf - n / 2.0).round() / sf);
-                for (p, major) in &dots {
-                    let (c, (n, color)) = (at(*p), dot_w(*major, sf));
-                    let d = px(n / sf);
-                    window.paint_quad(
-                        fill(Bounds::new(point(edge(c.x, n), edge(c.y, n)), size(d, d)), color)
-                            .corner_radii(d / 2.0),
-                    );
-                }
-                let (top, bottom) = (o.y, o.y + bounds.size.height);
-                let (left, right) = (o.x, o.x + bounds.size.width);
-                for &(x, major) in &grid_lines {
-                    let (c, (n, color)) = (at(Point::new(x, 0.0)).x, line_w(major, sf));
-                    window.paint_quad(fill(
-                        Bounds::new(point(edge(c, n), top), size(px(n / sf), bottom - top)),
-                        color,
-                    ));
-                }
-                for &(y, major) in &grid_ys {
-                    let (c, (n, color)) = (at(Point::new(0.0, y)).y, line_w(major, sf));
-                    window.paint_quad(fill(
-                        Bounds::new(point(left, edge(c, n)), size(right - left, px(n / sf))),
-                        color,
-                    ));
-                }
-                for r in &groups {
-                    let mut b = PathBuilder::stroke(px(1.5));
-                    let sat = |x: f64, y: f64| point(o.x + px(x as f32), o.y + px(y as f32));
-                    b.move_to(sat(r.x, r.y));
-                    b.line_to(sat(r.x + r.w, r.y));
-                    b.line_to(sat(r.x + r.w, r.y + r.h));
-                    b.line_to(sat(r.x, r.y + r.h));
-                    b.close();
-                    if let Ok(path) = b.build() {
-                        window.paint_path(path, group_color);
-                    }
-                }
-                for s in dashed {
-                    // Qt's DashLine: 4 widths on, 2 off.
-                    let wd = s.width.max(0.5);
-                    let mut b = round_stroke(wd).dash_array(&[px(4.0 * wd), px(2.0 * wd)]);
-                    for (i, p) in s.line.iter().enumerate() {
-                        if i == 0 {
-                            b.move_to(at(*p));
-                        } else {
-                            b.line_to(at(*p));
-                        }
-                    }
-                    if let Ok(path) = b.build() {
-                        window.paint_path(path, hsla(s.color));
-                    }
-                }
-                for s in strokes {
-                    let mut b = round_stroke(s.width.max(0.5));
-                    let d = point(px(s.offset.0), px(s.offset.1));
-                    for (i, p) in s.line.iter().enumerate() {
-                        if i == 0 {
-                            b.move_to(at(*p) + d);
-                        } else {
-                            b.line_to(at(*p) + d);
-                        }
-                    }
-                    if let Ok(path) = b.build() {
-                        window.paint_path(path, hsla(s.color));
-                    }
-                }
-            },
+            move |bounds, _prepaint, window, _cx| scene.paint(bounds, window),
         )
         .absolute()
         .size_full();
@@ -1663,241 +1437,395 @@ impl WeaveWindow {
         let nodes = self.nodes(&shown.boxes, window, cx);
         let minimap = self.minimap_overlay(window, cx);
         let catalog = self.menu_overlay(cx);
-        let surface = div()
+        let resizing = self.cards.grip_hovered.is_some()
+            || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. });
+        div()
             .id("canvas")
             .debug_selector(sel("canvas".into()))
             .relative()
             .flex_1()
             .h_full()
             .overflow_hidden()
-            .bg(hsla(th.canvas_bg))
-            .when(
-                self.cards.grip_hovered.is_some()
-                    || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. }),
-                |s| s.cursor_nwse_resize(),
-            )
+            .bg(hsla(self.theme.canvas_bg))
+            .when(resizing, |s| s.cursor_nwse_resize())
             // A group's splitter handle: along its axis.
             .when_some(self.gutter_cursor(), |s, horizontal| {
                 if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
             })
-            // Off the canvas, no grip is under the pointer.
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if !*over
-                    && (this.cards.grip_hovered.take().is_some() | this.cards.gutter_hovered.take().is_some())
-                {
-                    cx.notify();
-                }
-            }))
+            .on_hover(cx.listener(Self::on_canvas_hover))
             .child(painter)
             .children(nodes)
             .children(minimap)
             .children(catalog)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    this.focus_canvas(window, cx);
-                    // A press moves the selection, and the keyboard with it: an
-                    // edit left without it is committed first (a headless click
-                    // sends no blur, `09` §A5.2).
-                    this.flush_pending_edits_in(window, cx);
-                    let p = this.local(ev.position);
-                    if this.menu.is_some() {
-                        // A click outside the menu closes it (its own
-                        // entries handle their clicks first).
-                        this.menu = None;
-                        this.menus.menu_input = None;
-                        this.menus.menu_subscription = None;
-                    }
-                    if ev.click_count >= 2 {
-                        let ctrl = ev.modifiers.control || ev.modifiers.platform;
-                        match this.canvas.hit(p) {
-                            // A double-click on a port takes its wires off
-                            // (Qt's `_clear_port_connections`).
-                            weave_view::Hit::Port { node, name, output } => {
-                                this.canvas.cancel();
-                                let r = this.canvas.disconnect_port(&node, &name, output);
-                                this.report(r);
-                                cx.notify();
-                                return;
-                            }
-                            // Ctrl + double-click clones the node (Qt's
-                            // `_execute_clone`).
-                            weave_view::Hit::Node { uid, .. } if ctrl => {
-                                this.canvas.cancel();
-                                let r = this.canvas.clone_node(&uid);
-                                this.report(r);
-                                cx.notify();
-                                return;
-                            }
-                            _ => {}
-                        }
-                        // A group's header: a double-click on its title
-                        // renames it there; elsewhere on it, nothing (its
-                        // diamond configures it).
-                        let world = this.canvas.viewport.to_world(p);
-                        let group = match this.canvas.hit(p) {
-                            weave_view::Hit::Node { uid, header: true } => this
-                                .canvas
-                                .layout
-                                .group_of(&uid)
-                                .filter(|g| g.header.contains(world))
-                                .map(|g| g.uid.clone()),
-                            _ => None,
-                        };
-                        if let Some(g) = group {
-                            this.canvas.cancel();
-                            if this.on_group_title(&g, p, window) {
-                                cx.defer_in(window, move |this, window, cx| this.edit_title(&g, window, cx));
-                            }
-                            return;
-                        }
-                        // A double-click on a title renames the node there.
-                        if let Some(uid) = this.title_at(p) {
-                            this.canvas.cancel();
-                            // After the press: the window's own focus
-                            // handling would take the field's focus back.
-                            cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
-                            return;
-                        }
-                    }
-                    this.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                    this.focus_canvas(window, cx);
-                    this.flush_pending_edits_in(window, cx);
-                    let p = this.local(ev.position);
-                    this.menu = None;
-                    // Ctrl + right double-click frames the node there, or
-                    // everything (Qt's `_focus_on_item`).
-                    if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
-                        this.menus.right_down = None;
-                        this.canvas.selection = match this.canvas.hit(p) {
-                            weave_view::Hit::Node { uid, .. } => [uid].into_iter().collect(),
-                            _ => Default::default(),
-                        };
-                        let screen = this.screen();
-                        this.canvas.focus_selection(screen);
-                        cx.notify();
-                        return;
-                    }
-                    this.menus.right_down = Some(p);
-                    // A right drag on the empty canvas pans, as in Qt.
-                    this.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
-                    let p = this.local(ev.position);
-                    this.last_outcome = Some(this.canvas.pointer_up(p));
-                    // A click, not a drag: the menu for what is under it
-                    // (not with Ctrl, which Qt keeps for framing).
-                    let ctrl = ev.modifiers.control || ev.modifiers.platform;
-                    if this
-                        .menus
-                        .right_down
-                        .take()
-                        .is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
-                        && !ctrl
-                    {
-                        this.context_menu(p, window, cx);
-                    }
-                    this.menus.right_field = None;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
-                    let p = this.local(ev.position);
-                    this.canvas.pointer_down(p, PointerButton::Middle, mods(&ev.modifiers));
-                    cx.notify();
-                }),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_canvas_left_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_canvas_right_down))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_canvas_right_up))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_canvas_middle_down))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui_kit::ModifiersChangedEvent, _w, cx| {
                 this.canvas.modifiers = mods(&ev.modifiers);
                 cx.notify();
             }))
-            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
-                this.canvas.modifiers = mods(&ev.modifiers);
-                let p = this.local(ev.position);
-                let (was, due) = (this.minimap.minimized(), this.minimap.due());
-                if this.minimap_move(p) {
-                    this.cards.grip_hovered = None;
-                    cx.notify();
-                } else if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
-                    this.canvas.pointer_move(p);
-                    cx.notify();
-                } else {
-                    // The grip under the pointer, by the canvas's own hit
-                    // test, so it lights up wherever a press would take it.
-                    let grip = this.canvas.grip_at(p);
-                    let gutter = if grip.is_none() { this.canvas.gutter_at(p) } else { None };
-                    if grip != this.cards.grip_hovered || gutter != this.cards.gutter_hovered {
-                        this.cards.grip_hovered = grip;
-                        this.cards.gutter_hovered = gutter;
-                        cx.notify();
-                    } else if this.minimap.minimized() != was || this.minimap.due() != due {
-                        cx.notify();
-                    }
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
-                    if this.minimap_release() {
-                        cx.notify();
-                        return;
-                    }
-                    let p = this.local(ev.position);
-                    let outcome = this.canvas.pointer_up(p);
-                    match &outcome {
-                        Outcome::Refused(e) => this.status = Some(e.to_string()),
-                        Outcome::Dropped { node, port, output, at } => {
-                            let target =
-                                MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
-                            this.open_menu(target, *at, window, cx);
-                        }
-                        _ => {}
-                    }
-                    this.last_outcome = Some(outcome);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|this, ev: &MouseUpEvent, _w, cx| {
-                    let p = this.local(ev.position);
-                    this.last_outcome = Some(this.canvas.pointer_up(p));
-                    cx.notify();
-                }),
-            )
-            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _w, cx| {
-                // Qt zooms one step a wheel event, in when the wheel turns
-                // up (a positive delta); smooth scrolling adds up to steps.
-                let notches = match ev.delta {
-                    ScrollDelta::Lines(l) if l.y != 0.0 => l.y.signum() as i32,
-                    ScrollDelta::Lines(_) => 0,
-                    ScrollDelta::Pixels(p) => {
-                        this.cards.wheel_rest += f32::from(p.y);
-                        let n = (this.cards.wheel_rest / WHEEL_NOTCH_PX).trunc();
-                        this.cards.wheel_rest -= n * WHEEL_NOTCH_PX;
-                        n as i32
-                    }
-                };
-                if notches != 0 {
-                    let p = this.local(ev.position);
-                    this.canvas.scroll(p, notches);
-                    cx.notify();
-                }
-            }));
+            .on_mouse_move(cx.listener(Self::on_canvas_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_canvas_left_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_canvas_middle_up))
+            .on_scroll_wheel(cx.listener(Self::on_canvas_wheel))
+            .into_any_element()
+    }
 
-        surface.into_any_element()
+    /// Centre the view on the graph once the canvas has a size and keeps it
+    /// a frame (the dock settles its splits over the first frames).
+    fn center_when_settled(&mut self, window: &mut Window) {
+        if !self.center_on_open {
+            return;
+        }
+        let screen = self.screen();
+        let settled = self.cards.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
+        if !(screen.w > 0.0 && screen.h > 0.0 && settled) {
+            // The canvas is laid out on this frame: centre on the next
+            // that has the same size.
+            window.request_animation_frame();
+            return;
+        }
+        if let Some(b) = self.canvas.layout.bounds() {
+            let zoom = self.canvas.viewport.zoom;
+            self.canvas.viewport.pan = Point::new(
+                screen.w / 2.0 - (b.x + b.w / 2.0) * zoom,
+                screen.h / 2.0 - (b.y + b.h / 2.0) * zoom,
+            );
+        }
+        self.center_on_open = false;
+    }
+
+    /// What the paint step strokes, layer by layer.
+    fn canvas_scene(&self, shown: &weave_view::Visible) -> CanvasScene {
+        let vp = self.canvas.viewport;
+        let th = &self.theme;
+        let world_view = vp.rect_to_world(self.screen());
+        let groups =
+            shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
+        let mut strokes = self.wire_strokes(shown);
+        if let Some(b) = self.canvas.band() {
+            strokes.push(band_stroke(b, th.sel_border));
+        }
+        strokes.extend(self.guide_strokes(world_view));
+        // The grid, as Qt's `GridRenderer` draws it (none when too dense).
+        let grid_type = self.canvas.grid_type;
+        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
+        let (dots, grid_xs, grid_ys) = if grid_type.dots() {
+            (grid_dots(&xs, &ys), Vec::new(), Vec::new())
+        } else {
+            (Vec::new(), xs, ys)
+        };
+        CanvasScene {
+            vp,
+            z: vp.zoom as f32,
+            groups,
+            dots,
+            grid_xs,
+            grid_ys,
+            grid_color: hsla(th.grid_color),
+            group_color: hsla(with_alpha(th.sel_border, 170)),
+            dashed: self.pending_stroke().into_iter().collect(),
+            strokes,
+        }
+    }
+
+    /// Wires in their source port's type colour, each over its shadow and
+    /// its outline (Qt's trace); one whose port has gone is drawn in red
+    /// to its node's edge.
+    fn wire_strokes(&self, shown: &weave_view::Visible) -> Vec<Stroke> {
+        let detached = self.canvas.detached_wire().cloned();
+        let mut strokes: Vec<Stroke> = Vec::new();
+        for &i in &shown.wires {
+            let w = &self.canvas.layout.wires[i];
+            // A wire picked up by its input end is drawn as the pending wire.
+            if detached.as_ref() != Some(&w.wire) {
+                strokes.extend(self.wire_stroke(w));
+            }
+        }
+        strokes
+    }
+
+    /// One wire's shadow, outline and trace.
+    fn wire_stroke(&self, w: &weave_view::geometry::WireCurve) -> [Stroke; 3] {
+        let (th, z) = (&self.theme, self.canvas.viewport.zoom as f32);
+        let g = th.geometry;
+        let line = w.polyline(32);
+        let src = self.canvas.graph.nodes.get(&w.wire.src);
+        // A wire from a passthrough, disabled or failed node takes its
+        // tint and fades with it.
+        let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let fade = |c: Rgba| with_alpha(c, (c[3] as f64 * wire_fade(overlay)).round() as u8);
+        let color = if w.dangling {
+            [255, 70, 70, 255]
+        } else {
+            let datatype = src
+                .and_then(|n| n.outputs.iter().find(|p| p.name == w.wire.output))
+                .map(|p| p.datatype.clone())
+                .unwrap_or_default();
+            fade(blend(th.port_color(&datatype), overlay))
+        };
+        let width = g.trace_width as f32 * z;
+        [
+            // Qt's shadow pen is a pixel wider than the trace.
+            Stroke {
+                line: line.clone(),
+                color: fade(th.trace_shadow),
+                width: width + z,
+                offset: (1.5 * z, 2.5 * z),
+            },
+            Stroke {
+                line: line.clone(),
+                color: fade(th.trace_outline),
+                width: width + 2.0 * g.trace_outline_width as f32 * z,
+                offset: (0.0, 0.0),
+            },
+            Stroke { line, color, width, offset: (0.0, 0.0) },
+        ]
+    }
+
+    /// The wire being drawn: Qt's `DragTrace`, a dashed pen (`drag_style`)
+    /// in the wire style. Let go over nothing, it stays drawn to where it
+    /// was let go while the menu it opened is up.
+    fn pending_stroke(&self) -> Option<Stroke> {
+        let dropped = match self.menu.as_ref().map(|m| (&m.target, m.at)) {
+            Some((menu::MenuTarget::Drop { node, port, output }, at)) => {
+                self.canvas.loose_wire(node, port, *output, at)
+            }
+            _ => None,
+        };
+        let line = self.canvas.pending_wire().or(dropped)?;
+        let z = self.canvas.viewport.zoom as f32;
+        Some(Stroke {
+            line,
+            color: self.theme.drag_color,
+            width: self.theme.geometry.drag_width as f32 * z,
+            offset: (0.0, 0.0),
+        })
+    }
+
+    /// The snap guides, across the visible world.
+    fn guide_strokes(&self, world_view: Rect) -> Vec<Stroke> {
+        let color = with_alpha(self.theme.sel_border, 200);
+        self.canvas
+            .guides
+            .iter()
+            .map(|gd| {
+                let line = if gd.vertical {
+                    vec![Point::new(gd.at, world_view.y), Point::new(gd.at, world_view.y + world_view.h)]
+                } else {
+                    vec![Point::new(world_view.x, gd.at), Point::new(world_view.x + world_view.w, gd.at)]
+                };
+                Stroke { line, color, width: 1.0, offset: (0.0, 0.0) }
+            })
+            .collect()
+    }
+
+    /// Off the canvas, no grip is under the pointer.
+    fn on_canvas_hover(&mut self, over: &bool, _: &mut Window, cx: &mut Context<Self>) {
+        if !*over && (self.cards.grip_hovered.take().is_some() | self.cards.gutter_hovered.take().is_some()) {
+            cx.notify();
+        }
+    }
+
+    fn on_canvas_left_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_canvas(window, cx);
+        // A press moves the selection, and the keyboard with it: an edit
+        // left without it is committed first (a headless click sends no
+        // blur, `09` §A5.2).
+        self.flush_pending_edits_in(window, cx);
+        let p = self.local(ev.position);
+        if self.menu.is_some() {
+            // A click outside the menu closes it (its own entries handle
+            // their clicks first).
+            self.menu = None;
+            self.menus.menu_input = None;
+            self.menus.menu_subscription = None;
+        }
+        if ev.click_count >= 2 && self.canvas_double_click(p, ev, window, cx) {
+            return;
+        }
+        self.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
+        cx.notify();
+    }
+
+    /// A left double-click at *p*; true when it was taken (the press then
+    /// starts no gesture).
+    fn canvas_double_click(
+        &mut self,
+        p: Point,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ctrl = ev.modifiers.control || ev.modifiers.platform;
+        match self.canvas.hit(p) {
+            // A double-click on a port takes its wires off (Qt's
+            // `_clear_port_connections`).
+            weave_view::Hit::Port { node, name, output } => {
+                self.canvas.cancel();
+                let r = self.canvas.disconnect_port(&node, &name, output);
+                self.report(r);
+                cx.notify();
+                return true;
+            }
+            // Ctrl + double-click clones the node (Qt's `_execute_clone`).
+            weave_view::Hit::Node { uid, .. } if ctrl => {
+                self.canvas.cancel();
+                let r = self.canvas.clone_node(&uid);
+                self.report(r);
+                cx.notify();
+                return true;
+            }
+            _ => {}
+        }
+        // A group's header: a double-click on its title renames it there;
+        // elsewhere on it, nothing (its diamond configures it).
+        if let Some(g) = self.group_header_at(p) {
+            self.canvas.cancel();
+            if self.on_group_title(&g, p, window) {
+                cx.defer_in(window, move |this, window, cx| this.edit_title(&g, window, cx));
+            }
+            return true;
+        }
+        // A double-click on a title renames the node there.
+        if let Some(uid) = self.title_at(p) {
+            self.canvas.cancel();
+            // After the press: the window's own focus handling would take
+            // the field's focus back.
+            cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
+            return true;
+        }
+        false
+    }
+
+    /// The group whose header is under *p*.
+    fn group_header_at(&self, p: Point) -> Option<String> {
+        let world = self.canvas.viewport.to_world(p);
+        match self.canvas.hit(p) {
+            weave_view::Hit::Node { uid, header: true } => {
+                self.canvas.layout.group_of(&uid).filter(|g| g.header.contains(world)).map(|g| g.uid.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn on_canvas_right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_canvas(window, cx);
+        self.flush_pending_edits_in(window, cx);
+        let p = self.local(ev.position);
+        self.menu = None;
+        // Ctrl + right double-click frames the node there, or everything
+        // (Qt's `_focus_on_item`).
+        if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
+            self.menus.right_down = None;
+            self.canvas.selection = match self.canvas.hit(p) {
+                weave_view::Hit::Node { uid, .. } => [uid].into_iter().collect(),
+                _ => Default::default(),
+            };
+            let screen = self.screen();
+            self.canvas.focus_selection(screen);
+            cx.notify();
+            return;
+        }
+        self.menus.right_down = Some(p);
+        // A right drag on the empty canvas pans, as in Qt.
+        self.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
+        cx.notify();
+    }
+
+    fn on_canvas_right_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let p = self.local(ev.position);
+        self.last_outcome = Some(self.canvas.pointer_up(p));
+        // A click, not a drag: the menu for what is under it (not with
+        // Ctrl, which Qt keeps for framing).
+        let ctrl = ev.modifiers.control || ev.modifiers.platform;
+        if self.menus.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
+            && !ctrl
+        {
+            self.context_menu(p, window, cx);
+        }
+        self.menus.right_field = None;
+        cx.notify();
+    }
+
+    fn on_canvas_middle_down(&mut self, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let p = self.local(ev.position);
+        self.canvas.pointer_down(p, PointerButton::Middle, mods(&ev.modifiers));
+        cx.notify();
+    }
+
+    fn on_canvas_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.canvas.modifiers = mods(&ev.modifiers);
+        let p = self.local(ev.position);
+        let (was, due) = (self.minimap.minimized(), self.minimap.due());
+        if self.minimap_move(p) {
+            self.cards.grip_hovered = None;
+            cx.notify();
+        } else if !matches!(self.canvas.gesture, weave_view::Gesture::Idle) {
+            self.canvas.pointer_move(p);
+            cx.notify();
+        } else if self.hover_grips(p) || self.minimap.minimized() != was || self.minimap.due() != due {
+            cx.notify();
+        }
+    }
+
+    /// Light up the grip or gutter under *p*, by the canvas's own hit test
+    /// so it lights up wherever a press would take it; true when it changed.
+    fn hover_grips(&mut self, p: Point) -> bool {
+        let grip = self.canvas.grip_at(p);
+        let gutter = if grip.is_none() { self.canvas.gutter_at(p) } else { None };
+        if grip == self.cards.grip_hovered && gutter == self.cards.gutter_hovered {
+            return false;
+        }
+        self.cards.grip_hovered = grip;
+        self.cards.gutter_hovered = gutter;
+        true
+    }
+
+    fn on_canvas_left_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.minimap_release() {
+            cx.notify();
+            return;
+        }
+        let p = self.local(ev.position);
+        let outcome = self.canvas.pointer_up(p);
+        match &outcome {
+            Outcome::Refused(e) => self.status = Some(e.to_string()),
+            Outcome::Dropped { node, port, output, at } => {
+                let target = MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
+                self.open_menu(target, *at, window, cx);
+            }
+            _ => {}
+        }
+        self.last_outcome = Some(outcome);
+        cx.notify();
+    }
+
+    fn on_canvas_middle_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let p = self.local(ev.position);
+        self.last_outcome = Some(self.canvas.pointer_up(p));
+        cx.notify();
+    }
+
+    fn on_canvas_wheel(&mut self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Qt zooms one step a wheel event, in when the wheel turns up (a
+        // positive delta); smooth scrolling adds up to steps.
+        let notches = match ev.delta {
+            ScrollDelta::Lines(l) if l.y != 0.0 => l.y.signum() as i32,
+            ScrollDelta::Lines(_) => 0,
+            ScrollDelta::Pixels(p) => {
+                self.cards.wheel_rest += f32::from(p.y);
+                let n = (self.cards.wheel_rest / WHEEL_NOTCH_PX).trunc();
+                self.cards.wheel_rest -= n * WHEEL_NOTCH_PX;
+                n as i32
+            }
+        };
+        if notches != 0 {
+            let p = self.local(ev.position);
+            self.canvas.scroll(p, notches);
+            cx.notify();
+        }
     }
 
     pub(crate) fn ext_panel_body(
@@ -1985,5 +1913,156 @@ impl WeaveWindow {
             zoom,
             self.extension_host(cx),
         )
+    }
+}
+
+/// What the canvas's paint step draws, worked out before it runs (the
+/// paint closure owns it).
+struct CanvasScene {
+    vp: weave_view::Viewport,
+    z: f32,
+    /// Group outlines, in screen space.
+    groups: Vec<Rect>,
+    /// Grid dots and whether each is on a major line.
+    dots: Vec<(Point, bool)>,
+    grid_xs: weave_view::grid::GridLines,
+    grid_ys: weave_view::grid::GridLines,
+    grid_color: Hsla,
+    group_color: Hsla,
+    dashed: Vec<Stroke>,
+    strokes: Vec<Stroke>,
+}
+
+/// The rubber band's outline.
+fn band_stroke(b: Rect, color: Rgba) -> Stroke {
+    let corners = vec![
+        Point::new(b.x, b.y),
+        Point::new(b.x + b.w, b.y),
+        Point::new(b.x + b.w, b.y + b.h),
+        Point::new(b.x, b.y + b.h),
+        Point::new(b.x, b.y),
+    ];
+    Stroke { line: corners, color, width: 1.0, offset: (0.0, 0.0) }
+}
+
+/// A dot grid's dots: where its lines cross, major where both are.
+fn grid_dots(xs: &[(f64, bool)], ys: &[(f64, bool)]) -> Vec<(Point, bool)> {
+    xs.iter().flat_map(|&(x, ax)| ys.iter().map(move |&(y, ay)| (Point::new(x, y), ax && ay))).collect()
+}
+
+/// A path through *line*'s points (each mapped by *at*).
+fn trace(mut b: PathBuilder, line: &[Point], at: impl Fn(Point) -> gpui_kit::Point<Pixels>) -> PathBuilder {
+    for (i, p) in line.iter().enumerate() {
+        if i == 0 {
+            b.move_to(at(*p));
+        } else {
+            b.line_to(at(*p));
+        }
+    }
+    b
+}
+
+// Qt's pens scale with the zoom and antialias, so a pen thinner than a
+// pixel draws fainter, not thinner: a quad that small would snap to whole
+// pixels unevenly (the grid shimmers). Each mark keeps a floor size, its
+// color faded by the share of it the pen covers. Sizes are in device pixels
+// (*sf* per logical one) and whole: a fractional pen would land on the
+// pixel grid differently for each line and at each pan (the width
+// flickers). The fraction the rounding drops comes back as alpha.
+impl CanvasScene {
+    /// A grid dot's size in device pixels, and its color.
+    fn dot_w(&self, major: bool, sf: f32) -> (f32, Hsla) {
+        let w = if major { weave_view::grid::DOT_MAJOR_WIDTH } else { weave_view::grid::DOT_WIDTH };
+        let (d, floor) = (w as f32 * self.z * sf, 1.5f32 * sf);
+        let mut c = self.grid_color;
+        if d < floor {
+            c.a *= (d / floor) * (d / floor);
+        }
+        let d = d.max(floor);
+        let n = d.round().max(1.0);
+        c.a *= ((d / n) * (d / n)).min(1.0);
+        (n, c)
+    }
+
+    /// A grid line's width in device pixels, and its color.
+    fn line_w(&self, major: bool, sf: f32) -> (f32, Hsla) {
+        let w = if major { weave_view::grid::LINE_MAJOR_WIDTH } else { weave_view::grid::LINE_WIDTH };
+        let d = w as f32 * self.z * sf;
+        let n = d.round().max(1.0);
+        let mut c = self.grid_color;
+        c.a *= (d / n).min(1.0);
+        (n, c)
+    }
+
+    /// Paint the grid, group outlines and strokes into *bounds*.
+    fn paint(self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let sf = window.scale_factor().max(0.5);
+        self.paint_grid(bounds, sf, window);
+        let o = bounds.origin;
+        for r in &self.groups {
+            let mut b = PathBuilder::stroke(px(1.5));
+            let sat = |x: f64, y: f64| point(o.x + px(x as f32), o.y + px(y as f32));
+            b.move_to(sat(r.x, r.y));
+            b.line_to(sat(r.x + r.w, r.y));
+            b.line_to(sat(r.x + r.w, r.y + r.h));
+            b.line_to(sat(r.x, r.y + r.h));
+            b.close();
+            if let Ok(path) = b.build() {
+                window.paint_path(path, self.group_color);
+            }
+        }
+        let vp = self.vp;
+        let at = move |p: Point| {
+            let s = vp.to_screen(p);
+            point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+        };
+        for s in &self.dashed {
+            // Qt's DashLine: 4 widths on, 2 off.
+            let wd = s.width.max(0.5);
+            let b = round_stroke(wd).dash_array(&[px(4.0 * wd), px(2.0 * wd)]);
+            if let Ok(path) = trace(b, &s.line, at).build() {
+                window.paint_path(path, hsla(s.color));
+            }
+        }
+        for s in &self.strokes {
+            let d = point(px(s.offset.0), px(s.offset.1));
+            if let Ok(path) = trace(round_stroke(s.width.max(0.5)), &s.line, |p| at(p) + d).build() {
+                window.paint_path(path, hsla(s.color));
+            }
+        }
+    }
+
+    /// Paint the grid's dots or lines.
+    fn paint_grid(&self, bounds: Bounds<Pixels>, sf: f32, window: &mut Window) {
+        let o = bounds.origin;
+        let vp = self.vp;
+        let at = move |p: Point| {
+            let s = vp.to_screen(p);
+            point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+        };
+        // A mark *n* device pixels wide centred on *c* starts on a whole
+        // device pixel, so equal pens look equal everywhere.
+        let edge = move |c: Pixels, n: f32| px((f32::from(c) * sf - n / 2.0).round() / sf);
+        for (p, major) in &self.dots {
+            let (c, (n, color)) = (at(*p), self.dot_w(*major, sf));
+            let d = px(n / sf);
+            window.paint_quad(
+                fill(Bounds::new(point(edge(c.x, n), edge(c.y, n)), size(d, d)), color).corner_radii(d / 2.0),
+            );
+        }
+        let (top, bottom) = (o.y, o.y + bounds.size.height);
+        let (left, right) = (o.x, o.x + bounds.size.width);
+        for &(x, major) in &self.grid_xs {
+            let (c, (n, color)) = (at(Point::new(x, 0.0)).x, self.line_w(major, sf));
+            window
+                .paint_quad(fill(Bounds::new(point(edge(c, n), top), size(px(n / sf), bottom - top)), color));
+        }
+        for &(y, major) in &self.grid_ys {
+            let (c, (n, color)) = (at(Point::new(0.0, y)).y, self.line_w(major, sf));
+            window.paint_quad(fill(
+                Bounds::new(point(left, edge(c, n)), size(right - left, px(n / sf))),
+                color,
+            ));
+        }
     }
 }

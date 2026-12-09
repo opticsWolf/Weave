@@ -1256,63 +1256,113 @@ impl WeaveWindow {
         }
     }
 
-    /// Run the open menu's entry at *path*.
+    /// Run the open menu's entry at *path*. Each category's handler says
+    /// whether the menu closes after it (one that closes it first, or keeps
+    /// it, says no); a greyed-out entry (or a submenu's) does nothing, and
+    /// the menu stays open.
     pub fn menu_run(&mut self, path: &[usize], window: &mut Window, cx: &mut Context<Self>) {
+        use MenuItem as M;
         let Some(menu) = self.menu.clone() else { return };
         let Some(Row::Item(entry)) = row_at(&self.menu_rows(&menu), path).cloned() else { return };
         // A menu entry is a state change that reads or replaces the graph (a
         // save, Open Recent, a layout, a panel): what an editor still holds
         // goes first (`09` §A5.2 — zero lost edits).
         self.flush_all_edits(cx);
-        match entry.item {
-            // Greyed out (or a submenu's): nothing happens, and the menu
-            // stays open.
-            MenuItem::Disabled(_) | MenuItem::Submenu => return,
+        let close_after = match entry.item {
+            M::Disabled(_) | M::Submenu => false,
+            item
+            @ (M::NewSession | M::OpenSession | M::SaveSession | M::SaveSessionAs | M::OpenRecent(_)) => {
+                self.menu_run_file(item, window, cx)
+            }
+            item @ (M::Text(_) | M::AddFor | M::Action(_) | M::Field(_)) => {
+                self.menu_run_edit(item, &menu, window, cx)
+            }
+            item @ (M::AddInspector
+            | M::TogglePanel(_)
+            | M::ToggleExtPanel(_)
+            | M::ShowAllPanels
+            | M::HideAllPanels
+            | M::CloseAllPanels
+            | M::Mirror
+            | M::CloseMirror) => self.menu_run_panels(item, &menu, cx),
+            item @ (M::ApplyLayout(_) | M::AddLayout | M::ReplaceLayout | M::ManageLayouts) => {
+                self.menu_run_layout(item, window, cx)
+            }
+            item @ (M::ConfigureGroup | M::MinimizeGroup | M::Color(_)) => {
+                self.menu_run_group(item, &menu, window, cx)
+            }
+            item @ (M::Theme(_) | M::LoadTheme | M::Grid(_) | M::PanelAccent | M::Wires(_)) => {
+                self.menu_run_view(item, window, cx)
+            }
+            item @ (M::Place(_) | M::PlaceConnected { .. } | M::Disconnect | M::DeleteWire) => {
+                self.menu_run_graph(item, &menu)
+            }
+        };
+        if close_after {
+            self.close_menu(window, cx);
+        }
+    }
+
+    /// The File entries: each closes the menu before it runs (they may ask).
+    fn menu_run_file(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_menu(window, cx);
+        match item {
+            MenuItem::NewSession => self.new_session_asking(window, cx),
+            MenuItem::OpenSession => self.open_asking(window, cx),
+            MenuItem::SaveSession => self.save_then(None, window, cx),
+            MenuItem::SaveSessionAs => self.save_as_then(None, window, cx),
+            MenuItem::OpenRecent(i) => {
+                if let Some(path) = self.file.recent.get(i).cloned() {
+                    self.open_path_asking(path, window, cx);
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+
+    /// The editing entries: a field's text edit or command, an action, or
+    /// a port's Add menu.
+    fn menu_run_edit(
+        &mut self,
+        item: MenuItem,
+        menu: &CanvasMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match item {
             MenuItem::Text(edit) => {
                 self.close_menu(window, cx);
                 if let MenuTarget::Field { node, field, .. } = &menu.target {
                     self.text_edit(node, field, edit, window, cx);
                 }
-                return;
+                false
             }
+            // The menu turns into the port's Add menu.
             MenuItem::AddFor => {
-                if let MenuTarget::Port { node, port, output } = menu.target {
+                if let MenuTarget::Port { node, port, output } = menu.target.clone() {
                     self.open_menu(MenuTarget::Drop { node, port, output }, menu.at, window, cx);
                 }
-                return;
+                false
             }
             MenuItem::Action(id) => {
                 self.close_menu(window, cx);
                 self.run_action(id, cx);
-                return;
+                false
             }
-            MenuItem::NewSession => {
-                self.close_menu(window, cx);
-                self.new_session_asking(window, cx);
-                return;
-            }
-            MenuItem::OpenSession => {
-                self.close_menu(window, cx);
-                self.open_asking(window, cx);
-                return;
-            }
-            MenuItem::SaveSession => {
-                self.close_menu(window, cx);
-                self.save_then(None, window, cx);
-                return;
-            }
-            MenuItem::SaveSessionAs => {
-                self.close_menu(window, cx);
-                self.save_as_then(None, window, cx);
-                return;
-            }
-            MenuItem::OpenRecent(i) => {
-                self.close_menu(window, cx);
-                if let Some(path) = self.file.recent.get(i).cloned() {
-                    self.open_path_asking(path, window, cx);
+            MenuItem::Field(command) => {
+                if let MenuTarget::Field { node, field, .. } = &menu.target {
+                    self.field_command(node, field, &command, cx);
                 }
-                return;
+                true
             }
+            _ => true,
+        }
+    }
+
+    /// The panel entries: inspectors, mirrors, and showing or hiding panels.
+    fn menu_run_panels(&mut self, item: MenuItem, menu: &CanvasMenu, cx: &mut Context<Self>) -> bool {
+        match item {
             MenuItem::AddInspector => {
                 self.add_inspector(cx);
             }
@@ -1345,6 +1395,14 @@ impl WeaveWindow {
                     self.close_panel(&weave_view::panels::mirror_key(&target), cx);
                 }
             }
+            _ => {}
+        }
+        true
+    }
+
+    /// The Layouts entries.
+    fn menu_run_layout(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match item {
             MenuItem::ApplyLayout(i) => {
                 self.apply_layout_at(i, cx);
             }
@@ -1355,68 +1413,66 @@ impl WeaveWindow {
             MenuItem::ManageLayouts => {
                 self.close_menu(window, cx);
                 self.manage_layouts(window, cx);
-                return;
+                return false;
             }
+            _ => {}
+        }
+        true
+    }
+
+    /// The group entries, and a node or group's colour.
+    fn menu_run_group(
+        &mut self,
+        item: MenuItem,
+        menu: &CanvasMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let node = match &menu.target {
+            MenuTarget::Node(uid) => Some(uid.as_str()),
+            _ => None,
+        };
+        match item {
             MenuItem::ConfigureGroup => {
                 self.close_menu(window, cx);
-                if let MenuTarget::Node(uid) = &menu.target {
-                    let group =
-                        self.canvas.group_of(uid).and_then(|g| g["uuid"].as_str()).map(str::to_string);
-                    if let Some(group) = group {
-                        self.configure_group(&group, window, cx);
-                    }
+                let group = node
+                    .and_then(|uid| self.canvas.group_of(uid))
+                    .and_then(|g| g["uuid"].as_str())
+                    .map(str::to_string);
+                if let Some(group) = group {
+                    self.configure_group(&group, window, cx);
                 }
-                return;
+                return false;
             }
             MenuItem::MinimizeGroup => {
-                if let MenuTarget::Node(uid) = &menu.target {
-                    let group = self.canvas.layout.group_of(uid).map(|g| g.uid.clone());
-                    if let Some(group) = group {
-                        let r = self.canvas.toggle_group_minimized(&group);
-                        self.report(r);
-                    }
+                let group = node.and_then(|uid| self.canvas.layout.group_of(uid)).map(|g| g.uid.clone());
+                if let Some(group) = group {
+                    let r = self.canvas.toggle_group_minimized(&group);
+                    self.report(r);
                 }
             }
-            MenuItem::Field(command) => {
-                if let MenuTarget::Field { node, field, .. } = &menu.target {
-                    self.field_command(node, field, &command, cx);
-                }
-            }
-            MenuItem::Theme(name) => self.choose_theme(&name, cx),
             MenuItem::Color(c) => {
                 // A member's caption when it was right-clicked showing one;
                 // else the selection (a group: its own header).
-                let r = match self
-                    .menus
-                    .color_member
-                    .take()
-                    .filter(|_| matches!(menu.target, MenuTarget::Node(_)))
-                {
+                let r = match self.menus.color_member.take().filter(|_| node.is_some()) {
                     Some(m) => self.canvas.set_node_color(&m, c),
                     None => self.canvas.set_color(c),
                 };
                 self.report(r);
             }
+            _ => {}
+        }
+        true
+    }
+
+    /// The View entries: theme, grid, wires and the panel accent.
+    fn menu_run_view(&mut self, item: MenuItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match item {
+            MenuItem::Theme(name) => self.choose_theme(&name, cx),
             MenuItem::LoadTheme => {
                 self.close_menu(window, cx);
-                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some("Load Theme".into()),
-                });
-                cx.spawn_in(window, async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = paths.await else { return };
-                    let Some(path) = paths.into_iter().next() else { return };
-                    let _ = this.update(cx, |w, cx| {
-                        if let Err(e) = w.load_theme_file(&path, cx) {
-                            w.status = Some(e);
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-                return;
+                self.load_theme_asking(window, cx);
+                return false;
             }
             MenuItem::Grid(g) => {
                 self.canvas.grid_type = g;
@@ -1430,31 +1486,50 @@ impl WeaveWindow {
                 self.canvas.set_wire_style(w);
                 self.save_settings();
             }
-            MenuItem::Place(kind) => {
-                let at = self.canvas.viewport.to_screen(menu.at);
-                let r = self.canvas.add_node(&kind, at);
-                self.report(r);
-            }
-            MenuItem::PlaceConnected { kind, port } => {
-                if let MenuTarget::Drop { node, port: from, output } = &menu.target {
-                    let r = self.canvas.place_connected(&kind, menu.at, (node, from, *output), &port);
-                    self.report(r);
-                }
-            }
-            MenuItem::Disconnect => {
-                if let MenuTarget::Port { node, port, output } = &menu.target {
-                    let r = self.canvas.disconnect_port(node, port, *output);
-                    self.report(r);
-                }
-            }
-            MenuItem::DeleteWire => {
-                if let MenuTarget::Wire(w) = &menu.target {
-                    let r = self.canvas.remove_wire(w);
-                    self.report(r);
-                }
-            }
+            _ => {}
         }
-        self.close_menu(window, cx);
+        true
+    }
+
+    /// Ask for a theme file and load it.
+    fn load_theme_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Load Theme".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |w, cx| {
+                if let Err(e) = w.load_theme_file(&path, cx) {
+                    w.status = Some(e);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The graph entries: placing nodes and taking wires off.
+    fn menu_run_graph(&mut self, item: MenuItem, menu: &CanvasMenu) -> bool {
+        let r = match (item, &menu.target) {
+            (MenuItem::Place(kind), _) => {
+                let at = self.canvas.viewport.to_screen(menu.at);
+                self.canvas.add_node(&kind, at).map(|_| ())
+            }
+            (MenuItem::PlaceConnected { kind, port }, MenuTarget::Drop { node, port: from, output }) => {
+                self.canvas.place_connected(&kind, menu.at, (node, from, *output), &port).map(|_| ())
+            }
+            (MenuItem::Disconnect, MenuTarget::Port { node, port, output }) => {
+                self.canvas.disconnect_port(node, port, *output).map(|_| ())
+            }
+            (MenuItem::DeleteWire, MenuTarget::Wire(w)) => self.canvas.remove_wire(w).map(|_| ()),
+            _ => return true,
+        };
+        self.report(r);
+        true
     }
 
     /// The open menu, drawn where it opened.

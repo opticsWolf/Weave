@@ -116,6 +116,108 @@ pub(crate) struct Fold {
     last: Option<(NodeBox, NodeView)>,
 }
 
+impl Fold {
+    /// Follow the node's fold: when it minimizes, or its ports fold away
+    /// (or back), the body eases to its new height, drawn as it is now.
+    fn advance(&mut self, b: &NodeBox, node: &NodeView, now: Instant) {
+        if self.minimized != node.minimized {
+            self.minimized = node.minimized;
+            self.expanded = if node.minimized { self.last.clone() } else { None };
+            self.ease_to(b.rect.h, now);
+        } else if self.collapsed != node.ports_collapsed {
+            self.ease_to(b.rect.h, now);
+        } else if !self.height.running(now) {
+            self.height = Tween::still(b.rect.h);
+        }
+        self.collapsed = node.ports_collapsed;
+        if !node.minimized {
+            self.last = Some((b.clone(), node.clone()));
+        }
+    }
+
+    fn ease_to(&mut self, to: f64, now: Instant) {
+        let from = self.height.value(now);
+        self.height = Tween { from, to, start: now, secs: MINIMIZE_SECS };
+    }
+}
+
+/// What the wire being drawn lights on the ports it passes (Qt's
+/// `_set_global_port_dimming` and snap feedback): the port it starts from,
+/// the one it would snap to, and those it can reach.
+pub(crate) struct WireHints {
+    wiring: bool,
+    source: Option<(String, String, bool)>,
+    snapped: Option<(String, String, bool)>,
+    targets: std::collections::BTreeSet<(String, String, bool)>,
+}
+
+/// A frame's pass over the node cards: what they share, and what it
+/// gathers from them.
+struct CardPass {
+    now: Instant,
+    hints: WireHints,
+    /// Whether a card eases or pulses (the next frame is asked for).
+    animating: bool,
+    /// The (node, field) pairs whose widgets were drawn.
+    shown_fields: Vec<(String, String)>,
+}
+
+/// A card's colours: its header, outline, body and title ink.
+#[derive(Clone, Copy)]
+struct CardPalette {
+    header: Rgba,
+    outline: Rgba,
+    body: Rgba,
+    title: Rgba,
+}
+
+/// One node card as a frame draws it: its (eased) box and node, where it
+/// lands on screen and how it looks.
+struct Card {
+    uid: String,
+    b: NodeBox,
+    node: NodeView,
+    /// A ghost's note (its kind is not loaded).
+    ghost: Option<String>,
+    /// On screen, on whole pixels; its width and height, the zoom and the
+    /// header's height.
+    r: Rect,
+    w: f32,
+    h: f32,
+    z: f32,
+    header_h: f32,
+    selected: bool,
+    pal: CardPalette,
+    opacity: f32,
+    /// How far its labels show while it folds (1 when it does not).
+    fade: f32,
+    folding: bool,
+}
+
+/// Where a group header's buttons sit, right to left: the minimize circle,
+/// the state slider and the configure diamond.
+struct GroupHeaderLayout {
+    mini_x: f32,
+    slider_x: f32,
+    button_x: f32,
+}
+
+impl GroupHeaderLayout {
+    fn new(w: f32, z: f32) -> Self {
+        let mini = (MINIMIZE_SIZE * z).round();
+        let mini_x = (w - HEADER_RIGHT_PADDING * z - mini).round();
+        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + SLIDER_EDGE * z).round();
+        let slider_x = (mini_x - HEADER_ITEM_SPACING * z - track_w).round();
+        let button_x = (slider_x - HEADER_ITEM_SPACING * z - mini).round();
+        Self { mini_x, slider_x, button_x }
+    }
+}
+
+/// The port rows a node's body holds (none while its ports are folded).
+fn port_rows(node: &NodeView) -> f64 {
+    if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 }
+}
+
 /// The port type index a summary port is drawn in: Qt's visual-only
 /// `Dummy` (`port_registry.py`), not one a port can have.
 const SUMMARY_PORT_TYPE: usize = 1;
@@ -422,20 +524,9 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    pub(crate) fn nodes(
-        &mut self,
-        visible: &[usize],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    /// What the wire being drawn lights on the ports it passes.
+    fn wire_hints(&self) -> WireHints {
         let vp = self.canvas.viewport;
-        let m = self.canvas.metrics;
-        let z = vp.zoom as f32;
-        let t = self.theme.clone();
-        let g = t.geometry;
-        let muted = cx.theme().muted_foreground;
-        let targets = self.canvas.wire_targets();
-        let wiring = matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. });
         let (source, snapped) = match &self.canvas.gesture {
             weave_view::Gesture::Wire { node, port, output, to, .. } => (
                 Some((node.clone(), port.clone(), *output)),
@@ -443,397 +534,552 @@ impl WeaveWindow {
             ),
             _ => (None, None),
         };
-        let now = Instant::now();
-        let mut animating = false;
+        WireHints {
+            wiring: matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. }),
+            source,
+            snapped,
+            targets: self.canvas.wire_targets(),
+        }
+    }
+
+    pub(crate) fn nodes(
+        &mut self,
+        visible: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut pass = CardPass {
+            now: Instant::now(),
+            hints: self.wire_hints(),
+            animating: false,
+            shown_fields: Vec::new(),
+        };
         let mut out = Vec::new();
-        let mut shown_fields: Vec<(String, String)> = Vec::new();
         for &i in visible {
-            let mut b = self.canvas.layout.boxes[i].clone();
+            let b = self.canvas.layout.boxes[i].clone();
             // A group is drawn as one node, its members' panes on it.
             if let Some(gi) = b.group {
-                out.push(self.group_element(gi, &b, wiring, &source, &snapped, &targets, cx));
+                out.push(self.group_element(gi, &b, &pass.hints, cx));
                 continue;
             }
-            let Some(mut node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
+            let Some(node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
             if b.pane.is_some() {
-                out.push(self.pane_element(&b, &node, window, cx, &mut shown_fields));
+                out.push(self.pane_element(&b, &node, window, cx, &mut pass.shown_fields));
                 continue;
             }
-            let uid = b.uid.clone();
-            // A ghost (its kind not loaded) is marked in its title, as Qt's
-            // `GhostNode` is, and says what it stands for in its body.
-            let ghost = self.canvas.ghost_note(&uid);
-            if ghost.is_some() {
-                node.title = format!("{}  \u{27e8}?\u{27e9}", node.title);
-            }
-
-            // Minimizing eases the height (Qt's 50 ms OutQuad); while a node
-            // folds away it is drawn as it was expanded, its labels fading.
-            let fold = self.cards.folds.entry(uid.clone()).or_insert_with(|| Fold {
-                minimized: node.minimized,
-                collapsed: node.ports_collapsed,
-                height: Tween::still(b.rect.h),
-                expanded: None,
-                last: None,
-            });
-            if fold.minimized != node.minimized {
-                fold.minimized = node.minimized;
-                fold.expanded = if node.minimized { fold.last.clone() } else { None };
-                let from = fold.height.value(now);
-                fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
-            } else if fold.collapsed != node.ports_collapsed {
-                // The ports fold away (or back): the body eases to its
-                // new height, drawn as it is now.
-                let from = fold.height.value(now);
-                fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
-            } else if !fold.height.running(now) {
-                fold.height = Tween::still(b.rect.h);
-            }
-            fold.collapsed = node.ports_collapsed;
-            if !node.minimized {
-                fold.last = Some((b.clone(), node.clone()));
-            }
-            let folding = fold.height.running(now);
-            let mut fade = 1.0f32;
-            if folding {
-                animating = true;
-                let drawn_h = fold.height.value(now);
-                if let Some((eb, en)) = fold.expanded.clone() {
-                    let (dx, dy) = (b.rect.x - eb.rect.x, b.rect.y - eb.rect.y);
-                    b.ports = eb.ports;
-                    for p in &mut b.ports {
-                        p.at = Point::new(p.at.x + dx, p.at.y + dy);
-                    }
-                    node = en;
-                }
-                let open = fold.height.from.max(fold.height.to);
-                if open - m.header > 0.1 {
-                    fade = ((drawn_h - m.header) / (open - m.header)).clamp(0.0, 1.0) as f32;
-                }
-                node.minimized = false;
-                b.rect.h = drawn_h;
-            }
-
-            // On whole pixels: GPUI rounds each quad's bounds out to them,
-            // which would bend the node's discs and pills off a fraction.
-            let mut r = vp.rect_to_screen(b.rect);
-            (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
-            let (w, h) = (r.w as f32, r.h as f32);
-            let selected = self.canvas.selection.contains(&uid);
-            let hovered = self.cards.hovered.as_deref() == Some(uid.as_str());
-            // The node's colours as `NodeConfigMixin._update_colors` sets them.
-            let header_base = t.header(node.color);
-            let outline_base = highlight(header_base, -25, -25);
-            let title_base = title_on(t.title_ink, header_base);
-            let (header, outline, body, title) = if selected {
-                (
-                    highlight(header_base, 15, 25),
-                    highlight(outline_base, 10, 0),
-                    highlight(t.body_bg, 5, 0),
-                    highlight(title_base, 25, 0),
-                )
-            } else {
-                (header_base, outline_base, t.body_bg, title_base)
-            };
-            // Passthrough, disabled and failed nodes: tinted and faded.
-            let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
-            let (header, body) = (blend(header, overlay), blend(body, overlay));
-            let radius = px(g.radius as f32 * z);
-            let bw = px((g.border_width as f32 * z).max(1.0));
-            let header_h = (m.header as f32 * z).min(h);
-
-            let u0 = uid.clone();
-            let mut el = div()
-                .id(SharedString::from(format!("node:{uid}")))
-                .absolute()
-                .left(px(r.x as f32))
-                .top(px(r.y as f32))
-                .w(px(w))
-                .h(px(h))
-                .debug_selector(sel(format!("node:{uid}")))
-                .opacity(opacity)
-                .when_some(self.font.clone(), |d, f| d.font_family(f))
-                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                    if *over {
-                        this.cards.hovered = Some(u0.clone());
-                    } else if this.cards.hovered.as_deref() == Some(u0.as_str()) {
-                        this.cards.hovered = None;
-                    }
-                    cx.notify();
-                }));
-            // Under the node, as `Node.paint` draws them: the drop shadow
-            // (always: a solid core `shadow_offset` away at 60 degrees, and
-            // its soft edge), then the glow (selected: in the header's
-            // colour round the selection frame; hovered: a fainter one
-            // closer in). GPUI blurs each as one Gaussian box shadow; its sigma
-            // is fitted to the pixels Qt's layered strokes give.
-            let (sx, sy) =
-                (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
-            let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
-            let under = vec![
-                BoxShadow {
-                    color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
-                    offset: shadow_at,
-                    blur_radius: px(0.0),
-                    spread_radius: px(0.0),
-                    inset: false,
-                },
-                BoxShadow {
-                    color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
-                    offset: shadow_at,
-                    blur_radius: px(g.shadow_blur_radius as f32 / 2.0 * z),
-                    spread_radius: px(0.0),
-                    inset: false,
-                },
-            ];
-            let glow = if selected {
-                Some((g.sel_border_offset + SEL_GLOW_OFFSET, g.sel_glow_width, SEL_GLOW_ALPHA))
-            } else if hovered {
-                Some((HOVER_GLOW_OFFSET, g.hover_glow_width, HOVER_GLOW_ALPHA))
-            } else {
-                None
-            };
-            el = el.child(div().absolute().size_full().rounded(radius).shadow(under));
-            if let Some((off, width, alpha)) = glow {
-                // Above the shadow, as Qt paints it. GPUI keeps a drop
-                // shadow's corner radii when it spreads it, so the glow is
-                // cast by a box the size of Qt's glow path instead, whose
-                // corners are rounded `radius + offset` as Qt's are.
-                let e = ((off + width / 5.0) as f32 * z).round();
-                el = el.child(
-                    div()
-                        .absolute()
-                        .left(px(-e))
-                        .top(px(-e))
-                        .w(px(w + 2.0 * e))
-                        .h(px(h + 2.0 * e))
-                        .rounded(radius + px(e))
-                        .shadow(vec![BoxShadow {
-                            color: hsla(with_alpha(header, alpha)),
-                            offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(width as f32 / 5.0 * z),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        }]),
-                );
-            }
-            // Qt pulses a node while it computes, or while a hook says busy.
-            if node.busy || node.state == "COMPUTING" {
-                let start = *self.cards.pulses.entry(uid.clone()).or_insert(now);
-                el = el.children(self.pulse_glow(
-                    &uid,
-                    now.duration_since(start).as_secs_f64(),
-                    header,
-                    w,
-                    h,
-                    z,
-                ));
-                animating = true;
-            } else {
-                self.cards.pulses.remove(&uid);
-            }
-            if selected {
-                // The selection frame: Qt strokes it centred `sel_border_offset`
-                // off the body, in the header's colour.
-                let sw = g.sel_border_width as f32 * z;
-                let off = g.sel_border_offset as f32 * z + sw / 2.0;
-                el = el.child(
-                    div()
-                        .absolute()
-                        .left(px(-off))
-                        .top(px(-off))
-                        .w(px(w + 2.0 * off))
-                        .h(px(h + 2.0 * off))
-                        .rounded(px(g.radius as f32 * z + off))
-                        .border(px(sw.max(1.0)))
-                        .border_color(hsla(header)),
-                );
-            }
-            // Qt strokes the outline centred on the node's edge; a GPUI border
-            // lies inside its box, so the box reaches half a border out.
-            let o = f32::from(bw) / 2.0;
-            el = el.child(
-                div()
-                    .absolute()
-                    .left(px(-o))
-                    .top(px(-o))
-                    .w(px(w + 2.0 * o))
-                    .h(px(h + 2.0 * o))
-                    .rounded(radius + px(o))
-                    .bg(hsla(body))
-                    .border(bw)
-                    .border_color(hsla(outline)),
-            );
-            // The header: a left-to-right gradient, the outline around its top,
-            // a lighter line under it; title, state slider, minimize button.
-            let state_i = STATES.iter().position(|(s, _)| *s == node.state).unwrap_or(0);
-            let slide = self.cards.slides.entry(uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
-            slide.retarget(state_i as f64, SLIDER_SECS, now);
-            animating |= slide.running(now);
-            let v = slide.value(now) as f32;
-            let props =
-                HeaderRowProps { node: &node, header, outline, title, body, selected, slide: v, w, header_h };
-            el = el.children(self.header_row(props, cx));
-            if !node.minimized {
-                // The line under the header, Qt's FlatCap pen centred on the
-                // header's bottom edge: the half above it shows, the body
-                // covers the rest, and it runs to the outline either side.
-                let line = highlight(header, t.header_bottom_line_shift, t.header_bottom_line_shift);
-                el = el.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px(header_h - g.header_bottom_line_width as f32 / 2.0 * z))
-                        .w(px(w))
-                        .px(px(o))
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0)))
-                                .bg(hsla(line)),
-                        ),
-                );
-                // Port labels: "name (Type)", bold and lighter once wired,
-                // eliding to their side's share of the width (Qt's
-                // `_fit_port_labels`). None while the ports are folded.
-                let (in_room, out_room) = self.label_rooms(&node, w, z, window);
-                for spot in b.ports.iter().filter(|_| !node.ports_collapsed) {
-                    let side = if spot.output { &node.outputs } else { &node.inputs };
-                    let Some(p) = side.iter().find(|p| p.name == spot.name) else { continue };
-                    let s = vp.to_screen(spot.at);
-                    if (s.y - r.y) as f32 > h {
-                        continue;
-                    }
-                    let color = if p.connected {
-                        highlight(t.port_label, t.port_label_connected_shift, 0)
-                    } else {
-                        t.port_label
-                    };
-                    let row = (m.port_row as f32) * z;
-                    let room = if spot.output { out_room } else { in_room };
-                    let text = div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .when(room.is_some(), |d| d.w_full())
-                        .when(spot.output, |d| d.text_right())
-                        .child(SharedString::from(port_label(&p.name, &p.datatype)));
-                    let mut label = div()
-                        .absolute()
-                        .top(px((s.y - r.y) as f32 - row / 2.0))
-                        .h(px(row))
-                        .flex()
-                        .items_center()
-                        .text_size(px(LABEL_PX * z * self.font_scale))
-                        .text_color(hsla(color))
-                        .opacity(fade)
-                        .whitespace_nowrap()
-                        .when_some(room, |d, room| d.w(px(room)))
-                        .when(p.connected, |d| d.font_weight(FontWeight::BOLD))
-                        .debug_selector(sel(format!(
-                            "label:{}:{}:{}",
-                            spot.node,
-                            if spot.output { "out" } else { "in" },
-                            spot.name
-                        )))
-                        .child(text);
-                    label = if spot.output {
-                        label.right(px(LABEL_INSET as f32 * z)).justify_end()
-                    } else {
-                        label.left(px(LABEL_INSET as f32 * z))
-                    };
-                    el = el.child(label);
-                }
-                // A ghost's note, where its form would be: it has no form,
-                // since nothing here knows its kind's rows.
-                if let Some(note) = ghost.clone().filter(|_| vp.zoom >= FORM_MIN_ZOOM && !folding) {
-                    let rows = if node.ports_collapsed {
-                        0.0
-                    } else {
-                        node.inputs.len().max(node.outputs.len()) as f64
-                    };
-                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
-                    let tip = SharedString::from(note.clone());
-                    let first = note.lines().next().unwrap_or_default().to_string();
-                    el = el.child(
-                        div()
-                            .id(SharedString::from(format!("ghost:{uid}")))
-                            .absolute()
-                            .top(px(top))
-                            .left(px(FORM_INSET as f32 * z))
-                            .right(px(FORM_INSET as f32 * z))
-                            .h(px(m.field_row as f32 * z))
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .debug_selector(sel(format!("ghost:{uid}")))
-                            .text_size(px(LABEL_PX * z * self.font_scale))
-                            .text_color(hsla(with_alpha(t.port_label, 160)))
-                            .opacity(fade)
-                            .italic()
-                            .child(SharedString::from(first))
-                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
-                    );
-                }
-                // The form, in the body under the ports.
-                if ghost.is_none() && vp.zoom >= FORM_MIN_ZOOM && !folding {
-                    let rows = if node.ports_collapsed {
-                        0.0
-                    } else {
-                        node.inputs.len().max(node.outputs.len()) as f64
-                    };
-                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
-                    let natural = m.header + rows * m.port_row + 2.0 * m.body_padding + node.form_height;
-                    if let Some(form) =
-                        self.node_form(&node, top, b.rect.h - natural, window, cx, &mut shown_fields)
-                    {
-                        el = el.child(form);
-                    }
-                }
-                el = el.children(self.grip_element(&uid, w, h, outline));
-            }
-            if b.summary {
-                // One summary port a side that has ports, where they meet.
-                for (output, ports) in [(false, &node.inputs), (true, &node.outputs)] {
-                    if let Some(spot) =
-                        b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
-                    {
-                        el = el.child(self.summary_port_element(&uid, spot.at, output, ports, &r, outline));
-                    }
-                }
-            }
-            el = el.children(self.port_elements(&b, &r, outline, wiring, &source, &snapped, &targets));
-            if let Some(e) = &node.error {
-                el = el.child(self.error_note(&uid, e, node.waiting, h, z, muted));
-            }
-            out.push(el.into_any_element());
+            out.push(self.node_card(b, node, &mut pass, window, cx));
         }
-        if animating {
+        if pass.animating {
             window.request_animation_frame();
         }
-        // Widgets of fields no longer drawn in a node are dropped, and the
-        // animations of nodes that are gone.
-        self.edits
-            .inputs
-            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
-        self.edits
-            .markdown_edits
-            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
-        self.edits
-            .code_editors
-            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
-        self.edits
-            .text_areas
-            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
-        self.inspector
-            .item_views
-            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
+        self.prune_cards(&pass.shown_fields);
+        out
+    }
+
+    /// Widgets of fields no longer drawn in a node are dropped, and the
+    /// animations of nodes that are gone.
+    fn prune_cards(&mut self, shown_fields: &[(String, String)]) {
+        let shown = |uid: &String, field: &String| shown_fields.iter().any(|(u, f)| u == uid && f == field);
+        self.edits.inputs.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.markdown_edits.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         let nodes = &self.canvas.graph.nodes;
         self.cards.slides.retain(|u, _| nodes.contains_key(u));
         self.cards.pulses.retain(|u, _| nodes.contains_key(u));
         self.cards.folds.retain(|u, _| nodes.contains_key(u));
+    }
+
+    /// One node's card: shadow, glow and pulse under it, its body and
+    /// outline, header, port labels, form, grip, ports and error note.
+    fn node_card(
+        &mut self,
+        b: NodeBox,
+        mut node: NodeView,
+        pass: &mut CardPass,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // A ghost (its kind not loaded) is marked in its title, as Qt's
+        // `GhostNode` is, and says what it stands for in its body.
+        let ghost = self.canvas.ghost_note(&b.uid);
+        if ghost.is_some() {
+            node.title = format!("{}  \u{27e8}?\u{27e9}", node.title);
+        }
+        let card = self.card(b, node, ghost, pass);
+        let muted = cx.theme().muted_foreground;
+        let mut el = self.card_frame(&card, cx);
+        el = el.children(self.card_pulse(&card, pass));
+        if card.selected {
+            el = el.child(self.selection_frame(card.pal.header, card.w, card.h, card.z));
+        }
+        el = el.child(self.outline_body(card.pal, card.w, card.h, card.z));
+        el = el.children(self.card_header(&card, pass, cx));
+        if !card.node.minimized {
+            el = el.children(self.card_body(&card, pass, window, cx));
+        }
+        el = el.children(self.card_summary_ports(&card));
+        el = el.children(self.port_elements(&card.b, &card.r, card.pal.outline, &pass.hints));
+        if let Some(e) = &card.node.error {
+            el = el.child(self.error_note(&card.uid, e, card.node.waiting, card.h, card.z, muted));
+        }
+        el.into_any_element()
+    }
+
+    /// Node *node* in box *b* as this frame draws it: eased while it folds,
+    /// on whole screen pixels, in its colours.
+    fn card(
+        &mut self,
+        mut b: NodeBox,
+        mut node: NodeView,
+        ghost: Option<String>,
+        pass: &mut CardPass,
+    ) -> Card {
+        let fade = self.fold_card(&mut b, &mut node, pass.now);
+        pass.animating |= fade.is_some();
+        let z = self.canvas.viewport.zoom as f32;
+        let r = self.screen_box(b.rect);
+        let (w, h) = (r.w as f32, r.h as f32);
+        let selected = self.canvas.selection.contains(&b.uid);
+        // Passthrough, disabled and failed nodes: tinted and faded.
+        let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+        let pal = self.card_palette(self.theme.header(node.color), selected, overlay);
+        Card {
+            uid: b.uid.clone(),
+            header_h: (self.canvas.metrics.header as f32 * z).min(h),
+            b,
+            node,
+            ghost,
+            r,
+            w,
+            h,
+            z,
+            selected,
+            pal,
+            opacity,
+            fade: fade.unwrap_or(1.0),
+            folding: fade.is_some(),
+        }
+    }
+
+    /// Minimizing eases the height (Qt's 50 ms OutQuad); while a node folds
+    /// away it is drawn as it was expanded, its labels fading. Some(fade)
+    /// while it folds, with *b* and *node* as drawn this frame.
+    fn fold_card(&mut self, b: &mut NodeBox, node: &mut NodeView, now: Instant) -> Option<f32> {
+        let m = self.canvas.metrics;
+        let fold = self.cards.folds.entry(b.uid.clone()).or_insert_with(|| Fold {
+            minimized: node.minimized,
+            collapsed: node.ports_collapsed,
+            height: Tween::still(b.rect.h),
+            expanded: None,
+            last: None,
+        });
+        fold.advance(b, node, now);
+        if !fold.height.running(now) {
+            return None;
+        }
+        let drawn_h = fold.height.value(now);
+        if let Some((eb, en)) = fold.expanded.clone() {
+            let (dx, dy) = (b.rect.x - eb.rect.x, b.rect.y - eb.rect.y);
+            b.ports = eb.ports;
+            for p in &mut b.ports {
+                p.at = Point::new(p.at.x + dx, p.at.y + dy);
+            }
+            *node = en;
+        }
+        let open = fold.height.from.max(fold.height.to);
+        let mut fade = 1.0f32;
+        if open - m.header > 0.1 {
+            fade = ((drawn_h - m.header) / (open - m.header)).clamp(0.0, 1.0) as f32;
+        }
+        node.minimized = false;
+        b.rect.h = drawn_h;
+        Some(fade)
+    }
+
+    /// *rect* on screen, on whole pixels: GPUI rounds each quad's bounds out
+    /// to them, which would bend a card's discs and pills off a fraction.
+    fn screen_box(&self, rect: Rect) -> Rect {
+        let mut r = self.canvas.viewport.rect_to_screen(rect);
+        (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
+        r
+    }
+
+    /// A card's colours as `NodeConfigMixin._update_colors` sets them, its
+    /// header and body tinted by *overlay*.
+    fn card_palette(&self, header_base: Rgba, selected: bool, overlay: Rgba) -> CardPalette {
+        let t = &self.theme;
+        let outline_base = highlight(header_base, -25, -25);
+        let title_base = title_on(t.title_ink, header_base);
+        let (header, outline, body, title) = if selected {
+            (
+                highlight(header_base, 15, 25),
+                highlight(outline_base, 10, 0),
+                highlight(t.body_bg, 5, 0),
+                highlight(title_base, 25, 0),
+            )
+        } else {
+            (header_base, outline_base, t.body_bg, title_base)
+        };
+        CardPalette { header: blend(header, overlay), outline, body: blend(body, overlay), title }
+    }
+
+    /// A card's outline width, and half of it (how far the outline's box
+    /// reaches out of the card).
+    fn card_border(&self, z: f32) -> (Pixels, f32) {
+        let bw = px((self.theme.geometry.border_width as f32 * z).max(1.0));
+        (bw, f32::from(bw) / 2.0)
+    }
+
+    /// The card's box: where it sits, its hover tracking, and under it the
+    /// drop shadow and (selected or hovered) the glow.
+    fn card_frame(&self, card: &Card, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let (uid, r) = (&card.uid, &card.r);
+        let u0 = uid.clone();
+        div()
+            .id(SharedString::from(format!("node:{uid}")))
+            .absolute()
+            .left(px(r.x as f32))
+            .top(px(r.y as f32))
+            .w(px(card.w))
+            .h(px(card.h))
+            .debug_selector(sel(format!("node:{uid}")))
+            .opacity(card.opacity)
+            .when_some(self.font.clone(), |d, f| d.font_family(f))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.cards.hovered = Some(u0.clone());
+                } else if this.cards.hovered.as_deref() == Some(u0.as_str()) {
+                    this.cards.hovered = None;
+                }
+                cx.notify();
+            }))
+            .child(self.card_shadow(card.z))
+            .children(self.card_glow(card))
+    }
+
+    /// Under a card, as `Node.paint` draws it: the drop shadow (always: a
+    /// solid core `shadow_offset` away at 60 degrees, and its soft edge).
+    /// GPUI blurs each as one Gaussian box shadow; its sigma is fitted to
+    /// the pixels Qt's layered strokes give.
+    fn card_shadow(&self, z: f32) -> gpui_kit::Div {
+        let g = self.theme.geometry;
+        let (sx, sy) =
+            (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
+        let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
+        let under = vec![
+            BoxShadow {
+                color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
+                offset: shadow_at,
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
+                offset: shadow_at,
+                blur_radius: px(g.shadow_blur_radius as f32 / 2.0 * z),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ];
+        div().absolute().size_full().rounded(px(g.radius as f32 * z)).shadow(under)
+    }
+
+    /// The glow over the shadow: selected, in the header's colour round
+    /// the selection frame; hovered, a fainter one closer in.
+    fn card_glow(&self, card: &Card) -> Option<gpui_kit::Div> {
+        let g = self.theme.geometry;
+        let hovered = self.cards.hovered.as_deref() == Some(card.uid.as_str());
+        let (off, width, alpha) = if card.selected {
+            (g.sel_border_offset + SEL_GLOW_OFFSET, g.sel_glow_width, SEL_GLOW_ALPHA)
+        } else if hovered {
+            (HOVER_GLOW_OFFSET, g.hover_glow_width, HOVER_GLOW_ALPHA)
+        } else {
+            return None;
+        };
+        let (z, w, h) = (card.z, card.w, card.h);
+        // Above the shadow, as Qt paints it. GPUI keeps a drop shadow's
+        // corner radii when it spreads it, so the glow is cast by a box the
+        // size of Qt's glow path instead, whose corners are rounded
+        // `radius + offset` as Qt's are.
+        let e = ((off + width / 5.0) as f32 * z).round();
+        Some(
+            div()
+                .absolute()
+                .left(px(-e))
+                .top(px(-e))
+                .w(px(w + 2.0 * e))
+                .h(px(h + 2.0 * e))
+                .rounded(px(g.radius as f32 * z) + px(e))
+                .shadow(vec![BoxShadow {
+                    color: hsla(with_alpha(card.pal.header, alpha)),
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(width as f32 / 5.0 * z),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }]),
+        )
+    }
+
+    /// Qt pulses a node while it computes, or while a hook says busy.
+    fn card_pulse(&mut self, card: &Card, pass: &mut CardPass) -> Vec<AnyElement> {
+        if !(card.node.busy || card.node.state == "COMPUTING") {
+            self.cards.pulses.remove(&card.uid);
+            return Vec::new();
+        }
+        let start = *self.cards.pulses.entry(card.uid.clone()).or_insert(pass.now);
+        pass.animating = true;
+        let secs = pass.now.duration_since(start).as_secs_f64();
+        self.pulse_glow(&card.uid, secs, card.pal.header, card.w, card.h, card.z)
+    }
+
+    /// The selection frame: Qt strokes it centred `sel_border_offset` off
+    /// the body, in the header's colour.
+    fn selection_frame(&self, header: Rgba, w: f32, h: f32, z: f32) -> gpui_kit::Div {
+        let g = self.theme.geometry;
+        let sw = g.sel_border_width as f32 * z;
+        let off = g.sel_border_offset as f32 * z + sw / 2.0;
+        div()
+            .absolute()
+            .left(px(-off))
+            .top(px(-off))
+            .w(px(w + 2.0 * off))
+            .h(px(h + 2.0 * off))
+            .rounded(px(g.radius as f32 * z + off))
+            .border(px(sw.max(1.0)))
+            .border_color(hsla(header))
+    }
+
+    /// The body and its outline. Qt strokes the outline centred on the
+    /// card's edge; a GPUI border lies inside its box, so the box reaches
+    /// half a border out.
+    fn outline_body(&self, pal: CardPalette, w: f32, h: f32, z: f32) -> gpui_kit::Div {
+        let radius = px(self.theme.geometry.radius as f32 * z);
+        let (bw, o) = self.card_border(z);
+        div()
+            .absolute()
+            .left(px(-o))
+            .top(px(-o))
+            .w(px(w + 2.0 * o))
+            .h(px(h + 2.0 * o))
+            .rounded(radius + px(o))
+            .bg(hsla(pal.body))
+            .border(bw)
+            .border_color(hsla(pal.outline))
+    }
+
+    /// The header: a left-to-right gradient, the outline around its top, a
+    /// lighter line under it; title, state slider (eased to the node's
+    /// state), minimize button.
+    fn card_header(&mut self, card: &Card, pass: &mut CardPass, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let now = pass.now;
+        let state_i = STATES.iter().position(|(s, _)| *s == card.node.state).unwrap_or(0);
+        let slide = self.cards.slides.entry(card.uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
+        slide.retarget(state_i as f64, SLIDER_SECS, now);
+        pass.animating |= slide.running(now);
+        let v = slide.value(now) as f32;
+        let CardPalette { header, outline, body, title } = card.pal;
+        let props = HeaderRowProps {
+            node: &card.node,
+            header,
+            outline,
+            title,
+            body,
+            selected: card.selected,
+            slide: v,
+            w: card.w,
+            header_h: card.header_h,
+        };
+        self.header_row(props, cx)
+    }
+
+    /// An expanded card's body: the line under its header, its port labels,
+    /// a ghost's note or the form, and the resize grip.
+    fn card_body(
+        &mut self,
+        card: &Card,
+        pass: &mut CardPass,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = vec![self.header_line(card)];
+        out.extend(self.port_labels(card, window));
+        out.extend(self.ghost_body(card));
+        out.extend(self.card_form(card, pass, window, cx));
+        out.extend(self.grip_element(&card.uid, card.w, card.h, card.pal.outline));
+        out
+    }
+
+    /// The line under the header, Qt's FlatCap pen centred on the header's
+    /// bottom edge: the half above it shows, the body covers the rest, and
+    /// it runs to the outline either side.
+    fn header_line(&self, card: &Card) -> AnyElement {
+        let (t, z) = (&self.theme, card.z);
+        let g = t.geometry;
+        let (_, o) = self.card_border(z);
+        let line = highlight(card.pal.header, t.header_bottom_line_shift, t.header_bottom_line_shift);
+        div()
+            .absolute()
+            .left_0()
+            .top(px(card.header_h - g.header_bottom_line_width as f32 / 2.0 * z))
+            .w(px(card.w))
+            .px(px(o))
+            .child(
+                div().w_full().h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0))).bg(hsla(line)),
+            )
+            .into_any_element()
+    }
+
+    /// Port labels: "name (Type)", bold and lighter once wired, eliding to
+    /// their side's share of the width (Qt's `_fit_port_labels`). None
+    /// while the ports are folded.
+    fn port_labels(&self, card: &Card, window: &mut Window) -> Vec<AnyElement> {
+        let node = &card.node;
+        if node.ports_collapsed {
+            return Vec::new();
+        }
+        let vp = self.canvas.viewport;
+        let (in_room, out_room) = self.label_rooms(node, card.w, card.z, window);
+        let mut out = Vec::new();
+        for spot in &card.b.ports {
+            let side = if spot.output { &node.outputs } else { &node.inputs };
+            let Some(p) = side.iter().find(|p| p.name == spot.name) else { continue };
+            let y = (vp.to_screen(spot.at).y - card.r.y) as f32;
+            if y <= card.h {
+                let room = if spot.output { out_room } else { in_room };
+                out.push(self.port_label_element(card, spot, p, y, room));
+            }
+        }
+        out
+    }
+
+    /// One port's label, centred on its row at *y* down the card.
+    fn port_label_element(
+        &self,
+        card: &Card,
+        spot: &weave_view::geometry::PortSpot,
+        p: &weave_view::graph::PortView,
+        y: f32,
+        room: Option<f32>,
+    ) -> AnyElement {
+        let (t, z) = (&self.theme, card.z);
+        let color =
+            if p.connected { highlight(t.port_label, t.port_label_connected_shift, 0) } else { t.port_label };
+        let row = (self.canvas.metrics.port_row as f32) * z;
+        let text = div()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .when(room.is_some(), |d| d.w_full())
+            .when(spot.output, |d| d.text_right())
+            .child(SharedString::from(port_label(&p.name, &p.datatype)));
+        let label = div()
+            .absolute()
+            .top(px(y - row / 2.0))
+            .h(px(row))
+            .flex()
+            .items_center()
+            .text_size(px(LABEL_PX * z * self.font_scale))
+            .text_color(hsla(color))
+            .opacity(card.fade)
+            .whitespace_nowrap()
+            .when_some(room, |d, room| d.w(px(room)))
+            .when(p.connected, |d| d.font_weight(FontWeight::BOLD))
+            .debug_selector(sel(format!(
+                "label:{}:{}:{}",
+                spot.node,
+                if spot.output { "out" } else { "in" },
+                spot.name
+            )))
+            .child(text);
+        let label = if spot.output {
+            label.right(px(LABEL_INSET as f32 * z)).justify_end()
+        } else {
+            label.left(px(LABEL_INSET as f32 * z))
+        };
+        label.into_any_element()
+    }
+
+    /// Where a card's form (or a ghost's note) starts, under its ports.
+    fn form_top(&self, card: &Card) -> f32 {
+        let m = self.canvas.metrics;
+        (m.header + m.body_padding + port_rows(&card.node) * m.port_row + FORM_TOP) as f32 * card.z
+    }
+
+    /// A ghost's note, where its form would be: it has no form, since
+    /// nothing here knows its kind's rows.
+    fn ghost_body(&self, card: &Card) -> Option<AnyElement> {
+        let z = card.z;
+        let note =
+            card.ghost.clone().filter(|_| self.canvas.viewport.zoom >= FORM_MIN_ZOOM && !card.folding)?;
+        let uid = &card.uid;
+        let tip = SharedString::from(note.clone());
+        let first = note.lines().next().unwrap_or_default().to_string();
+        Some(
+            div()
+                .id(SharedString::from(format!("ghost:{uid}")))
+                .absolute()
+                .top(px(self.form_top(card)))
+                .left(px(FORM_INSET as f32 * z))
+                .right(px(FORM_INSET as f32 * z))
+                .h(px(self.canvas.metrics.field_row as f32 * z))
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .debug_selector(sel(format!("ghost:{uid}")))
+                .text_size(px(LABEL_PX * z * self.font_scale))
+                .text_color(hsla(with_alpha(self.theme.port_label, 160)))
+                .opacity(card.fade)
+                .italic()
+                .child(SharedString::from(first))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// The form, in the body under the ports (not a ghost's, nor while the
+    /// card folds or is zoomed too far out).
+    fn card_form(
+        &mut self,
+        card: &Card,
+        pass: &mut CardPass,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if card.ghost.is_some() || self.canvas.viewport.zoom < FORM_MIN_ZOOM || card.folding {
+            return None;
+        }
+        let m = self.canvas.metrics;
+        let node = &card.node;
+        let natural = m.header + port_rows(node) * m.port_row + 2.0 * m.body_padding + node.form_height;
+        let top = self.form_top(card);
+        self.node_form(node, top, card.b.rect.h - natural, window, cx, &mut pass.shown_fields)
+    }
+
+    /// One summary port a side that has ports, where they meet.
+    fn card_summary_ports(&self, card: &Card) -> Vec<AnyElement> {
+        if !card.b.summary {
+            return Vec::new();
+        }
+        let node = &card.node;
+        let mut out = Vec::new();
+        for (output, ports) in [(false, &node.inputs), (true, &node.outputs)] {
+            if let Some(spot) = card.b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
+            {
+                out.push(self.summary_port_element(
+                    &card.uid,
+                    spot.at,
+                    output,
+                    ports,
+                    &card.r,
+                    card.pal.outline,
+                ));
+            }
+        }
         out
     }
 
@@ -1018,17 +1264,14 @@ impl WeaveWindow {
     /// A node's ports, lit or dimmed while a wire is drawn (Qt's
     /// `_set_global_port_dimming` and snap feedback): the port it would end
     /// on lights up, the ports it cannot reach dim, its own port stays.
-    #[allow(clippy::too_many_arguments)]
     fn port_elements(
         &self,
         b: &weave_view::NodeBox,
         r: &Rect,
         outline: Rgba,
-        wiring: bool,
-        source: &Option<(String, String, bool)>,
-        snapped: &Option<(String, String, bool)>,
-        targets: &std::collections::BTreeSet<(String, String, bool)>,
+        hints: &WireHints,
     ) -> Vec<AnyElement> {
+        let WireHints { wiring, source, snapped, targets } = hints;
         let vp = self.canvas.viewport;
         let mut out = Vec::new();
         for spot in b.ports.iter().filter(|_| !b.summary) {
@@ -1292,70 +1535,25 @@ impl WeaveWindow {
     /// configure and minimize buttons, its alias ports labelled "Member ·
     /// port", the handles between its panes and its resize grip. Its
     /// members' panes are drawn over it, each by [`Self::pane_element`].
-    #[allow(clippy::too_many_arguments)]
     fn group_element(
         &self,
         gi: usize,
         b: &weave_view::NodeBox,
-        wiring: bool,
-        source: &Option<(String, String, bool)>,
-        snapped: &Option<(String, String, bool)>,
-        targets: &std::collections::BTreeSet<(String, String, bool)>,
+        hints: &WireHints,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let gb = &self.canvas.layout.group_boxes[gi];
-        let t = &self.theme;
-        let geo = t.geometry;
-        let vp = self.canvas.viewport;
-        let m = self.canvas.metrics;
-        let z = vp.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let uid = gb.uid.clone();
-        let mut r = vp.rect_to_screen(b.rect);
-        (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
+        let r = self.screen_box(b.rect);
         let (w, h) = (r.w as f32, r.h as f32);
         let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
-        let header_base = t.header(gb.color);
-        let outline_base = highlight(header_base, -25, -25);
-        let title_base = title_on(t.title_ink, header_base);
-        let (header, outline, body, title) = if selected {
-            (
-                highlight(header_base, 15, 25),
-                highlight(outline_base, 10, 0),
-                highlight(t.body_bg, 5, 0),
-                highlight(title_base, 25, 0),
-            )
-        } else {
-            (header_base, outline_base, t.body_bg, title_base)
-        };
         // Its members' state, as a node shows its own: passthrough and
         // disabled tinted and faded, a failed member's group red.
         let failure = self.canvas.group_error(&uid);
         let state = self.canvas.group_state(&uid).unwrap_or_default();
         let (overlay, opacity) = state_visual(&state, failure.is_some());
-        let (header, body) = (blend(header, overlay), blend(body, overlay));
-        let radius = px(geo.radius as f32 * z);
-        let bw = px((geo.border_width as f32 * z).max(1.0));
-        let o = f32::from(bw) / 2.0;
-        let header_h = (m.header as f32 * z).min(h);
-        let (sx, sy) =
-            (geo.shadow_offset * 60f64.to_radians().cos(), geo.shadow_offset * 60f64.to_radians().sin());
-        let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
-        let under = vec![
-            BoxShadow {
-                color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
-                offset: shadow_at,
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-            BoxShadow {
-                color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
-                offset: shadow_at,
-                blur_radius: px(geo.shadow_blur_radius as f32 / 2.0 * z),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-        ];
+        let pal = self.card_palette(self.theme.header(gb.color), selected, overlay);
         let mut el = div()
             .id(SharedString::from(format!("group:{uid}")))
             .absolute()
@@ -1366,74 +1564,95 @@ impl WeaveWindow {
             .debug_selector(sel(format!("group:{uid}")))
             .opacity(opacity)
             .when_some(self.font.clone(), |d, f| d.font_family(f))
-            .child(div().absolute().size_full().rounded(radius).shadow(under));
+            .child(self.card_shadow(z));
         // A failed member's error under the group, as under a node.
         if let Some((e, waiting)) = &failure {
-            let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
+            let muted = hsla(mix_rgb(self.theme.body_text, self.theme.body_bg, 0.55, 255));
             el = el.child(self.error_note(&uid, e, *waiting, h, z, muted));
         }
         if selected {
-            let sw = geo.sel_border_width as f32 * z;
-            let off = geo.sel_border_offset as f32 * z + sw / 2.0;
-            el = el.child(
-                div()
-                    .absolute()
-                    .left(px(-off))
-                    .top(px(-off))
-                    .w(px(w + 2.0 * off))
-                    .h(px(h + 2.0 * off))
-                    .rounded(px(geo.radius as f32 * z + off))
-                    .border(px(sw.max(1.0)))
-                    .border_color(hsla(header)),
-            );
+            el = el.child(self.selection_frame(pal.header, w, h, z));
         }
-        el = el.child(
-            div()
-                .absolute()
-                .left(px(-o))
-                .top(px(-o))
-                .w(px(w + 2.0 * o))
-                .h(px(h + 2.0 * o))
-                .rounded(radius + px(o))
-                .bg(hsla(body))
-                .border(bw)
-                .border_color(hsla(outline)),
-        );
-        // The second outline, a little inside the first: a group, not a node.
+        el = el
+            .child(self.outline_body(pal, w, h, z))
+            .child(self.group_inner_outline(&uid, pal.outline, w, h, z))
+            .child(self.group_header(gb, pal, selected, w, h, cx))
+            .children(self.group_header_buttons(gb, pal, w, h, cx));
+        if gb.minimized || gb.ports_collapsed {
+            el = el.children(self.group_summary_ports(gb, b, &r, pal.outline));
+            if gb.minimized {
+                return el.into_any_element();
+            }
+        }
+        el = el.children(self.group_port_labels(gb, b, &r)).children(self.group_gutters(gb, &r, cx));
+        if !gb.ports_collapsed {
+            el = el.children(self.port_elements(b, &r, pal.outline, hints));
+        }
+        el.children(self.grip_element(&uid, w, h, pal.outline)).into_any_element()
+    }
+
+    /// The second outline, a little inside the first: a group, not a node.
+    fn group_inner_outline(&self, uid: &str, outline: Rgba, w: f32, h: f32, z: f32) -> gpui_kit::Div {
+        let radius = px(self.theme.geometry.radius as f32 * z);
         let inset = (GROUP_OUTLINE_GAP * z).round().max(2.0);
-        el = el.child(
+        div()
+            .absolute()
+            .left(px(inset))
+            .top(px(inset))
+            .w(px((w - 2.0 * inset).max(0.0)))
+            .h(px((h - 2.0 * inset).max(0.0)))
+            // As round as the edge, so its corners read as rounded
+            // (the concentric radius, less the gap, all but squares them).
+            .rounded(radius.max(px(2.0)))
+            .border(px(1.0f32.max(z * 0.75)))
+            .border_color(hsla(with_alpha(outline, 200)))
+            .debug_selector(sel(format!("group-outline:{uid}")))
+    }
+
+    /// The header: the node's gradient, the group's icon and title (its
+    /// buttons are [`Self::group_header_buttons`]).
+    fn group_header(
+        &self,
+        gb: &weave_view::GroupBox,
+        pal: CardPalette,
+        selected: bool,
+        w: f32,
+        h: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let geo = self.theme.geometry;
+        let z = self.canvas.viewport.zoom as f32;
+        let uid = &gb.uid;
+        let radius = px(geo.radius as f32 * z);
+        let (bw, o) = self.card_border(z);
+        let header_h = (self.canvas.metrics.header as f32 * z).min(h);
+        let lay = GroupHeaderLayout::new(w, z);
+        let icon_size = (TITLE_PX * 1.3 * self.font_scale).round() * z;
+        let icon = icons::header_icon(
+            gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
+            if selected { 700 } else { 400 },
+        )
+        .map(|svg| {
+            gpui_kit::svg()
+                .data(&svg)
+                .flex_none()
+                .size(px(icon_size))
+                .text_color(hsla(pal.title))
+                .into_any_element()
+        });
+        let title = self.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
             div()
-                .absolute()
-                .left(px(inset))
-                .top(px(inset))
-                .w(px((w - 2.0 * inset).max(0.0)))
-                .h(px((h - 2.0 * inset).max(0.0)))
-                // As round as the edge, so its corners read as rounded
-                // (the concentric radius, less the gap, all but squares them).
-                .rounded(radius.max(px(2.0)))
-                .border(px(1.0f32.max(z * 0.75)))
-                .border_color(hsla(with_alpha(outline, 200)))
-                .debug_selector(sel(format!("group-outline:{uid}"))),
-        );
-        // The header: the node's gradient, the group's icon and title,
-        // then (V6's group header) its configure diamond, the state slider
-        // over its members and the minimize circle.
-        let mini = (MINIMIZE_SIZE * z).round();
-        let mini_x = (w - HEADER_RIGHT_PADDING * z - mini).round();
-        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + SLIDER_EDGE * z).round();
-        let slider_x = (mini_x - HEADER_ITEM_SPACING * z - track_w).round();
-        let button_x = (slider_x - HEADER_ITEM_SPACING * z - mini).round();
-        let icon = |stem: &str, size: f32| {
-            icons::header_icon(stem, if selected { 700 } else { 400 }).map(|svg| {
-                gpui_kit::svg()
-                    .data(&svg)
-                    .flex_none()
-                    .size(px(size))
-                    .text_color(hsla(title))
-                    .into_any_element()
-            })
-        };
-        let mut head = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .debug_selector(sel(format!("group-title:{uid}")))
+                .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
+                .child(SharedString::from(gb.title.clone()))
+                .into_any_element()
+        });
+        div()
             .absolute()
             .top(px(-o))
             .left(px(-o))
@@ -1443,154 +1662,184 @@ impl WeaveWindow {
             .rounded_tr(radius + px(o))
             .bg(linear_gradient(
                 90.0,
-                linear_color_stop(hsla(header), 0.0),
-                linear_color_stop(hsla(shift(header, geo.header_gradient_shift)), 1.0),
+                linear_color_stop(hsla(pal.header), 0.0),
+                linear_color_stop(hsla(shift(pal.header, geo.header_gradient_shift)), 1.0),
             ))
             .border_t(bw)
             .border_l(bw)
             .border_r(bw)
-            .border_color(hsla(outline))
+            .border_color(hsla(pal.outline))
             .flex()
             .items_center()
             .gap(px(6.0 * z))
             .pl(px(10.0 * z))
-            .pr(px(w - button_x + HEADER_ITEM_SPACING * z))
+            .pr(px(w - lay.button_x + HEADER_ITEM_SPACING * z))
             .text_size(px(TITLE_PX * z * self.font_scale))
-            .text_color(hsla(title))
+            .text_color(hsla(pal.title))
             .debug_selector(sel(format!("group-header:{uid}")))
-            .children(icon(
-                gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
-                (TITLE_PX * 1.3 * self.font_scale).round() * z,
-            ))
-            .child(self.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .debug_selector(sel(format!("group-title:{uid}")))
-                    .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
-                    .child(SharedString::from(gb.title.clone()))
-                    .into_any_element()
-            }));
-        if gb.minimized {
-            head = head.rounded(radius + px(o)).border_b(bw);
-        }
-        el = el.child(head);
+            .children(icon)
+            .child(title)
+            .when(gb.minimized, |head| head.rounded(radius + px(o)).border_b(bw))
+            .into_any_element()
+    }
+
+    /// The group header's buttons (V6's group header): its configure
+    /// diamond, the state slider over its members and the minimize circle.
+    fn group_header_buttons(
+        &self,
+        gb: &weave_view::GroupBox,
+        pal: CardPalette,
+        w: f32,
+        h: f32,
+        cx: &mut Context<Self>,
+    ) -> [AnyElement; 3] {
+        let z = self.canvas.viewport.zoom as f32;
+        let uid = &gb.uid;
+        let header_h = (self.canvas.metrics.header as f32 * z).min(h);
+        let lay = GroupHeaderLayout::new(w, z);
         let (u1, u2, u3) = (uid.clone(), uid.clone(), uid.clone());
         // The knob at the members' worst state (an error reads as normal:
         // a click takes them all there).
-        let v = match self.canvas.group_state(&uid).as_deref() {
+        let v = match self.canvas.group_state(uid).as_deref() {
             Some("PASSTHROUGH") => 1.0,
             Some("DISABLED") => 2.0,
             _ => 0.0,
         };
-        el = el
-            .child(
-                self.diamond_button(&uid, button_x, header_h)
-                    .on_click(cx.listener(move |w, _, window, cx| w.configure_group(&u1, window, cx))),
-            )
-            .child(self.state_slider(&uid, slider_x, v, outline, body, header_h).on_click(cx.listener(
-                move |w, _, _, cx| {
+        [
+            self.diamond_button(uid, lay.button_x, header_h)
+                .on_click(cx.listener(move |w, _, window, cx| w.configure_group(&u1, window, cx)))
+                .into_any_element(),
+            self.state_slider(uid, lay.slider_x, v, pal.outline, pal.body, header_h)
+                .on_click(cx.listener(move |w, _, _, cx| {
                     let r = w.canvas.cycle_group_state(&u3);
                     w.report(r);
                     cx.notify();
-                },
-            )))
-            .child(self.minimize_button(&uid, mini_x, header_h, gb.minimized, gb.ports_collapsed).on_click(
-                cx.listener(move |w, ev: &ClickEvent, _, cx| {
+                }))
+                .into_any_element(),
+            self.minimize_button(uid, lay.mini_x, header_h, gb.minimized, gb.ports_collapsed)
+                .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| {
                     let r = w.canvas.step_group_minimize(&u2, ev.modifiers().shift);
                     w.report(r);
                     cx.notify();
-                }),
-            ));
-        if gb.minimized || gb.ports_collapsed {
-            // One summary port a side, for the ports it stands for.
-            for output in [false, true] {
-                let ports: Vec<weave_view::graph::PortView> = gb
-                    .spec
-                    .side(output)
-                    .iter()
-                    .filter_map(|e| {
-                        let n = self.canvas.graph.nodes.get(&e.member)?;
-                        let side = if output { &n.outputs } else { &n.inputs };
-                        side.iter().find(|p| p.name == e.port).map(|p| weave_view::graph::PortView {
-                            name: e.label.clone().unwrap_or_else(|| format!("{} · {}", n.title, p.name)),
-                            ..p.clone()
-                        })
-                    })
-                    .collect();
-                if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
-                {
-                    el = el.child(self.summary_port_element(&uid, spot.at, output, &ports, &r, outline));
-                }
-            }
-            if gb.minimized {
-                return el.into_any_element();
+                }))
+                .into_any_element(),
+        ]
+    }
+
+    /// One summary port a side, for the ports it stands for.
+    fn group_summary_ports(
+        &self,
+        gb: &weave_view::GroupBox,
+        b: &weave_view::NodeBox,
+        r: &Rect,
+        outline: Rgba,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        for output in [false, true] {
+            let ports = self.group_side_ports(gb, output);
+            if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty()) {
+                out.push(self.summary_port_element(&gb.uid, spot.at, output, &ports, r, outline));
             }
         }
-        // Each alias port's label, "Member · port" unless renamed, eliding
-        // to half the width.
-        let room = ((w - PORT_LABEL_GAP * z) / 2.0 - LABEL_INSET as f32 * z).max(0.0);
-        let row = m.port_row as f32 * z;
-        for (spot, label) in b.ports.iter().zip(&gb.labels).filter(|_| !gb.ports_collapsed) {
-            let s = vp.to_screen(spot.at);
-            let connected = self.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
-                let side = if spot.output { &n.outputs } else { &n.inputs };
-                side.iter().any(|p| p.name == spot.name && p.connected)
-            });
-            let color = if connected {
-                highlight(t.port_label, t.port_label_connected_shift, 0)
-            } else {
-                t.port_label
-            };
-            let mut l = div()
-                .absolute()
-                .top(px((s.y - r.y) as f32 - row / 2.0))
-                .h(px(row))
-                .w(px(room))
-                .flex()
-                .items_center()
-                .text_size(px(LABEL_PX * z * self.font_scale))
-                .text_color(hsla(color))
-                .when(connected, |d| d.font_weight(FontWeight::BOLD))
-                .debug_selector(sel(format!(
-                    "label:{}:{}:{}",
-                    spot.node,
-                    if spot.output { "out" } else { "in" },
-                    spot.name
-                )))
-                .child(
-                    div()
-                        .w_full()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .when(spot.output, |d| d.text_right())
-                        .child(SharedString::from(label.clone())),
-                );
-            l = if spot.output {
-                l.right(px(LABEL_INSET as f32 * z)).justify_end()
-            } else {
-                l.left(px(LABEL_INSET as f32 * z))
-            };
-            el = el.child(l);
+        out
+    }
+
+    /// The member ports one side of group *gb* stands for, each named as
+    /// its alias ("Member · port" unless renamed).
+    fn group_side_ports(&self, gb: &weave_view::GroupBox, output: bool) -> Vec<weave_view::graph::PortView> {
+        gb.spec
+            .side(output)
+            .iter()
+            .filter_map(|e| {
+                let n = self.canvas.graph.nodes.get(&e.member)?;
+                let side = if output { &n.outputs } else { &n.inputs };
+                side.iter().find(|p| p.name == e.port).map(|p| weave_view::graph::PortView {
+                    name: e.label.clone().unwrap_or_else(|| format!("{} · {}", n.title, p.name)),
+                    ..p.clone()
+                })
+            })
+            .collect()
+    }
+
+    /// Each alias port's label, "Member · port" unless renamed, eliding to
+    /// half the width.
+    fn group_port_labels(
+        &self,
+        gb: &weave_view::GroupBox,
+        b: &weave_view::NodeBox,
+        r: &Rect,
+    ) -> Vec<AnyElement> {
+        if gb.ports_collapsed {
+            return Vec::new();
         }
-        // The handles between its panes: Lace's splitter grip, lit (accent,
-        // thicker) under the pointer or while dragged.
+        b.ports.iter().zip(&gb.labels).map(|(spot, label)| self.group_port_label(spot, label, r)).collect()
+    }
+
+    /// One alias port's label.
+    fn group_port_label(&self, spot: &weave_view::geometry::PortSpot, label: &str, r: &Rect) -> AnyElement {
+        let t = &self.theme;
+        let vp = self.canvas.viewport;
+        let z = vp.zoom as f32;
+        let room = ((r.w as f32 - PORT_LABEL_GAP * z) / 2.0 - LABEL_INSET as f32 * z).max(0.0);
+        let row = self.canvas.metrics.port_row as f32 * z;
+        let s = vp.to_screen(spot.at);
+        let connected = self.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
+            let side = if spot.output { &n.outputs } else { &n.inputs };
+            side.iter().any(|p| p.name == spot.name && p.connected)
+        });
+        let color =
+            if connected { highlight(t.port_label, t.port_label_connected_shift, 0) } else { t.port_label };
+        let l = div()
+            .absolute()
+            .top(px((s.y - r.y) as f32 - row / 2.0))
+            .h(px(row))
+            .w(px(room))
+            .flex()
+            .items_center()
+            .text_size(px(LABEL_PX * z * self.font_scale))
+            .text_color(hsla(color))
+            .when(connected, |d| d.font_weight(FontWeight::BOLD))
+            .debug_selector(sel(format!(
+                "label:{}:{}:{}",
+                spot.node,
+                if spot.output { "out" } else { "in" },
+                spot.name
+            )))
+            .child(
+                div()
+                    .w_full()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .when(spot.output, |d| d.text_right())
+                    .child(SharedString::from(label.to_string())),
+            );
+        let l = if spot.output {
+            l.right(px(LABEL_INSET as f32 * z)).justify_end()
+        } else {
+            l.left(px(LABEL_INSET as f32 * z))
+        };
+        l.into_any_element()
+    }
+
+    /// The handles between its panes: Lace's splitter grip, lit (accent,
+    /// thicker) under the pointer or while dragged.
+    fn group_gutters(&self, gb: &weave_view::GroupBox, r: &Rect, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.ensure_lace(cx);
         let style = cx.global::<lace_widgets::LaceStyle>().clone();
+        let vp = self.canvas.viewport;
+        let uid = &gb.uid;
+        let mut out = Vec::new();
         for (i, g) in gb.gutters.iter().enumerate() {
             let gr = vp.rect_to_screen(g.rect);
             let (gx, gy) = ((gr.x - r.x) as f32, (gr.y - r.y) as f32);
-            let lit = self.gutter_lit(&uid, i);
+            let lit = self.gutter_lit(uid, i);
             let state = lace_widgets::State {
                 hovered: lit,
                 pressed: lit && self.gutter_dragged(),
                 ..lace_widgets::State::NORMAL
             };
-            el = el.child(
+            out.push(
                 div()
                     .absolute()
                     .left(px(gx))
@@ -1598,14 +1847,11 @@ impl WeaveWindow {
                     .w(px(gr.w as f32))
                     .h(px(gr.h as f32))
                     .debug_selector(sel(format!("gutter:{uid}:{i}")))
-                    .child(lace_widgets::controls::splitter_grip(&style, state, g.horizontal)),
+                    .child(lace_widgets::controls::splitter_grip(&style, state, g.horizontal))
+                    .into_any_element(),
             );
         }
-        if !gb.ports_collapsed {
-            el = el.children(self.port_elements(b, &r, outline, wiring, source, snapped, targets));
-        }
-        el = el.children(self.grip_element(&uid, w, h, outline));
-        el.into_any_element()
+        out
     }
 
     /// A node's header: its gradient and outline, the title, then the state
