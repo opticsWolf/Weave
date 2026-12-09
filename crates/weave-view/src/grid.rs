@@ -80,11 +80,15 @@ impl GridType {
     }
 }
 
+/// One axis's lines: the world coordinate of each and whether it is an
+/// accent line.
+pub type GridLines = Vec<(f64, bool)>;
+
 /// The grid's lines within *view* (world): the x of each vertical line and
 /// the y of each horizontal one, each with whether it is an accent line.
 /// Empty for [`GridType::None`] and when the grid would be too dense to
 /// draw.
-pub fn lines(view: Rect, spacing: f64, style: GridType) -> (Vec<(f64, bool)>, Vec<(f64, bool)>) {
+pub fn lines(view: Rect, spacing: f64, style: GridType) -> (GridLines, GridLines) {
     if style == GridType::None || spacing <= 0.0 {
         return (Vec::new(), Vec::new());
     }

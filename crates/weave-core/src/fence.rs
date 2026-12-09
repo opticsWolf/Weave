@@ -200,7 +200,7 @@ mod tests {
         let _a = f.acquire_node("a", "A");
         let _b = f.acquire_node("b", "B");
         let _host = f.acquire_for("subprocess");
-        let only_a = f.count_where(|n| n.map_or(true, |u| u == "a"));
+        let only_a = f.count_where(|n| n.is_none_or(|u| u == "a"));
         assert_eq!(only_a, 2, "a's token and the host token, which every scope counts");
         assert_eq!(f.holders().iter().filter_map(|h| h.node.clone()).count(), 2);
     }

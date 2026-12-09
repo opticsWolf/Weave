@@ -565,14 +565,16 @@ fn control_display_format_table_and_plot_lint_clean_without_wl126() {
     assert_eq!(controls[1].default, Some(json!({})));
     assert_eq!(controls[2].default, Some(json!({"x": [1]})));
 
-    let mut decl = Declaration::default();
-    decl.format = weave_core::declaration::FORMAT.into();
-    decl.kind = "DynDisplayTest".into();
-    decl.execution = "native".into();
+    let mut decl = Declaration {
+        format: weave_core::declaration::FORMAT.into(),
+        kind: "DynDisplayTest".into(),
+        execution: "native".into(),
+        controls,
+        ..Declaration::default()
+    };
     decl.meta.name = Some("DynDisplayTest".into());
     decl.meta.class = Some("Test".into());
     decl.meta.description = Some("Test".into());
-    decl.controls = controls;
     decl.state.api = 1;
     decl.state.signature = decl.signature();
 

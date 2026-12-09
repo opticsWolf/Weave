@@ -962,8 +962,12 @@ impl Drop for ResidentSlot {
     }
 }
 
-fn instances() -> &'static Mutex<HashMap<(usize, u64), Arc<Mutex<ResidentSlot>>>> {
-    static MAP: OnceLock<Mutex<HashMap<(usize, u64), Arc<Mutex<ResidentSlot>>>>> = OnceLock::new();
+/// The resident instances, keyed by `(plugin id, instance id)`. A slot is
+/// behind its own `Mutex` so one instance's call does not block another's.
+type ResidentSlots = Mutex<HashMap<(usize, u64), Arc<Mutex<ResidentSlot>>>>;
+
+fn instances() -> &'static ResidentSlots {
+    static MAP: OnceLock<ResidentSlots> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -1412,10 +1416,8 @@ pub fn control(mut row: Json, choices: Json) -> Json {
                     m.remove("multiline");
                 }
             }
-            "list" => {
-                if m.get("mode").and_then(Json::as_str) == Some("") {
-                    m.remove("mode");
-                }
+            "list" if m.get("mode").and_then(Json::as_str) == Some("") => {
+                m.remove("mode");
             }
             _ => {}
         }

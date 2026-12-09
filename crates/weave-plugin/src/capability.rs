@@ -592,7 +592,7 @@ impl Grants {
         let Some(g) = self.sets.get_mut(id) else { return 0 };
         let before = g.pins.len();
         g.pins.retain(|p| {
-            !(component.map_or(true, |c| p.component == c) && sha256.map_or(true, |d| p.sha256 == d))
+            !(component.is_none_or(|c| p.component == c) && sha256.is_none_or(|d| p.sha256 == d))
         });
         before - g.pins.len()
     }

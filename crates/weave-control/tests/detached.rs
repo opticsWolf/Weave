@@ -270,7 +270,7 @@ fn a_detached_job_leaves_the_pool_free_while_another_node_computes_and_finishes(
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(flight.is_detached(d), "the run is the flight's, elsewhere");
-    assert_eq!(flight.detached_running(), [duid.clone()]);
+    assert_eq!(flight.detached_running(), vec![duid.clone()]);
     assert!(!flight.running().contains(&duid), "it holds no compute thread: {:?}", flight.running());
     assert_eq!(flight.detached_token(d), Some("token-run"));
     assert!(flight.busy(), "the other node's job is still out");
@@ -347,7 +347,7 @@ fn a_completion_wakes_the_downstream_node_on_the_next_step_and_clears_detached()
 
     let mut flight = Flight::default();
     let first = flight.step(&mut eng);
-    assert_eq!(first.started, [duid.clone()], "only the detached node starts");
+    assert_eq!(first.started, vec![duid.clone()], "only the detached node starts");
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut steps = Vec::new();
     while eng.cached(d, "out").unwrap() == Value::None {
@@ -431,7 +431,7 @@ fn graph_start_reports_a_detached_run_and_an_unrelated_evaluation_never_waits_fo
     assert!(started.get("detached").is_some(), "graph.start names what runs elsewhere: {started}");
 
     until(&mut s, &mut c, |c, s| ok(c, s, "node.describe", json!({"uid": uid}))["detached"] == json!(true));
-    assert_eq!(c.detached(), [uid.clone()]);
+    assert_eq!(c.detached(), vec![uid.clone()]);
     let described = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
     assert_eq!(described["state"], "COMPUTING", "a run elsewhere shows as busy");
     assert_eq!(described["detached"], json!(true));
@@ -522,7 +522,7 @@ fn disabling_or_deleting_a_detached_node_stops_its_run_by_token() {
     until(&mut s, &mut c, |c, _| c.detached().len() == 2);
 
     ok(&mut c, &mut s, "node.set_state", json!({"uid": first, "state": "DISABLED"}));
-    assert_eq!(c.detached(), [second.clone()], "the disabled node's run is stopped");
+    assert_eq!(c.detached(), vec![second.clone()], "the disabled node's run is stopped");
     let described = ok(&mut c, &mut s, "node.describe", json!({"uid": first}));
     assert_eq!(described["detached"], json!(false));
     assert_eq!(described["state"], "DISABLED");

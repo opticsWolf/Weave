@@ -1464,7 +1464,7 @@ fn dedupe_sorted(mut values: Vec<f32>) -> Vec<f32> {
     values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut out: Vec<f32> = Vec::with_capacity(values.len());
     for v in values {
-        if out.last().map_or(true, |&last| v - last > EPS) {
+        if out.last().is_none_or(|&last| v - last > EPS) {
             out.push(v);
         }
     }

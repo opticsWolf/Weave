@@ -1,12 +1,30 @@
-# Rust CI (RUST_MASTER_PLAN §6, M8).
+# Rust CI (RUST_MASTER_PLAN §6, M8; formatted and tiered per `10` §5 W2.2).
 #
 # Three operating systems, because the things that break here are the things a
 # single Linux runner cannot see: GPUI's window links Wayland/Vulkan/XKB on
 # Linux, Objective-C frameworks on macOS, and Win32/Job Objects on Windows.
-# The workspace root builds headless by default (`default-members` leaves
-# weave-gpui and Silk out), so every GUI target is asked for by name.
 #
-# The second job holds the line the plan actually cares about: the M7 compiler
+# `rust-matrix` is split into three explicit tiers rather than one flat list of
+# steps, because the workspace has three dependency boundaries and a gate that
+# mixes them cannot say which one it is holding:
+#
+#   Tier 1 — the headless default members. Zero GPUI, zero Silk. A bare
+#            `cargo clippy` / `cargo test` at the root resolves exactly this
+#            set, which is the whole point of `default-members` in the root
+#            `Cargo.toml`; every command that needs more asks for it by name.
+#   Tier 2 — the GUI crates without Silk. `weave-gpui-ext` and `weave-gpui`,
+#            whose `TestAppContext` suites are headless but which still link
+#            the real window stack, which is what makes them worth running on
+#            all three OSes.
+#   Tier 3 — Silk, headless and under GPUI. `weave-silk`'s default build links
+#            none of the window stack and `--features gpui` links all of it, so
+#            both are compiled and both are tested.
+#
+# The second job is `cargo deny` (see `deny.toml`): the licence and source
+# audit that the three tiers above have nothing to do with, cheap enough to be
+# its own entry so a licence problem reports as one.
+#
+# The third job holds the line the plan actually cares about: the M7 compiler
 # end-to-end suites (`compile_m7*`), which build real executables, and the
 # packaging scripts, which must at least stage and smoke-test a bundle.
 
@@ -65,7 +83,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip2
-          components: clippy
+          # `rustfmt` is here for the format gate below; `clippy` for the rest.
+          components: clippy, rustfmt
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -85,46 +104,79 @@ jobs:
             fi
           done
 
-      # ------------------------------------------------------------------ clippy
-      - name: clippy (weave-dev)
-        run: cargo clippy -p weave-dev --no-deps -- -D warnings
+      # ------------------------------------------------------------ formatting
+      # One OS is enough: `cargo fmt` is a property of the source, not of the
+      # host. Step 0's `cargo fmt --all` commit is what makes this gate green;
+      # `rustfmt.toml` (`max_width = 110`) is the style it checks.
+      - name: cargo fmt --all --check
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
 
-      - name: clippy (weave-silk, headless)
-        run: cargo clippy -p weave-silk --no-deps -- -D warnings
+      # ====================================================================
+      # Tier 1 — headless default members (zero GPUI, zero Silk)
+      # ====================================================================
+      # Bare `--all-targets` with no `-p` resolves `default-members`, which by
+      # construction links no `gpui*`, `lace*` or `silk-*` crate. That covers
+      # the seven crates no gate checked before: `weave-array`, `weave-lint`,
+      # `weave-lint-rust`, `weave-node`, `weave-node-macros`, `demo-kernels`
+      # and the polars/veil plugin crates, alongside the headless core.
+      - name: tier 1 — clippy (headless default members)
+        run: cargo clippy --all-targets --no-deps -- -D warnings
 
-      - name: clippy (weave-silk with gpui)
-        run: cargo clippy -p weave-silk --features gpui --no-deps -- -D warnings
-
-      # ------------------------------------------------------------ core suites
-      - name: cargo test (kernel, control and view crates)
+      - name: tier 1 — cargo test (headless default members, minus weave-dev)
+        # `--exclude` is only accepted together with `--workspace`, so the
+        # members outside the headless set are named explicitly. That is not
+        # cosmetic: dropping them here is what keeps Silk's git dependency
+        # tree out of the headless step (see the tiers below, which own them).
         run: >
           cargo test
-          -p weave-contracts
-          -p weave-core
-          -p weave-plugin
-          -p weave-stdlib
-          -p weave-numpy
-          -p weave-polars
-          -p veil-kernels
-          -p weave-control
-          -p weave-view
-          -p weave-provider
-          -p weave-silk
+          --workspace
+          --exclude weave-dev
+          --exclude weave-gpui
+          --exclude weave-gpui-ext
+          --exclude weave-silk
 
-      - name: cargo test (weave-dev library, compile surface and sidecar manifest)
-        run: cargo test -p weave-dev --lib --test compile --test sidecar
+      - name: tier 1 — cargo test (weave-dev library, compile surface, sidecar, ts scaffold)
+        # `weave-dev`'s M7 end-to-end suites build real executables and belong
+        # to `compiler-gates`; these four are the fast ones. `ts_scaffold`
+        # skips itself when the Node it finds is older than 23.6.
+        run: cargo test -p weave-dev --lib --test compile --test sidecar --test ts_scaffold
 
-      # ------------------------------------------------------------- GPUI shell
-      # TestAppContext is headless, but the shell still links the real window
-      # stack, which is what makes this row worth running on all three OSes.
-      - name: cargo test (weave-silk extensions under gpui)
+      # ====================================================================
+      # Tier 2 — GUI crates without Silk
+      # ====================================================================
+      - name: tier 2 — clippy (weave-gpui-ext, weave-gpui)
+        run: cargo clippy -p weave-gpui-ext -p weave-gpui --all-targets --no-deps -- -D warnings
+
+      - name: tier 2 — cargo test (weave-gpui-ext)
+        run: cargo test -p weave-gpui-ext
+
+      - name: tier 2 — cargo test (weave-gpui)
+        # The whole crate, not one target: `app_shell`, `shell`, `remote` and
+        # `theme` are all `TestAppContext` suites, plus the unit tests. It links
+        # no Silk, which is the boundary this tier exists to hold.
+        run: cargo test -p weave-gpui
+
+      # ====================================================================
+      # Tier 3 — Silk integration (headless and under GPUI)
+      # ====================================================================
+      - name: tier 3 — clippy (weave-silk, headless)
+        run: cargo clippy -p weave-silk --all-targets --no-deps -- -D warnings
+
+      - name: tier 3 — clippy (weave-silk with gpui)
+        run: cargo clippy -p weave-silk --features gpui --all-targets --no-deps -- -D warnings
+
+      - name: tier 3 — clippy (weave-gpui with silk)
+        run: cargo clippy -p weave-gpui --features silk --all-targets --no-deps -- -D warnings
+
+      - name: tier 3 — cargo test (weave-silk, headless)
+        run: cargo test -p weave-silk
+
+      - name: tier 3 — cargo test (weave-silk with gpui)
         run: cargo test -p weave-silk --features gpui
 
-      - name: cargo test (weave-gpui app shell)
-        run: cargo test -p weave-gpui --test app_shell
-
-      - name: cargo test (weave-gpui app shell with Silk)
-        run: cargo test -p weave-gpui --features silk --test silk_app_shell
+      - name: tier 3 — cargo test (weave-gpui's Silk suites)
+        run: cargo test -p weave-gpui --features silk --test silk_app_shell --test silk_shell
 
       # -------------------------------------------------------- dependency gates
       - name: dependency hygiene
@@ -171,6 +223,32 @@ jobs:
           # no ML runtime, no database, no Qt, no llama.cpp.
           hygiene "weave-silk stays headless" weave-silk \
             '^(gpui|gpui-.*|lace|lace-.*|ort|ort-.*|lbug|pyo3|pyo3-.*|rusqlite|libsqlite3-sys|qt.*|llama.*)$'
+
+  cargo-deny:
+    # A dependency audit is a property of `Cargo.lock` and `deny.toml`, so it
+    # needs one OS, no window libraries and no other job's target directory.
+    # It is deliberately not in `rust-matrix`: a licence or an advisory is not
+    # something a macOS runner would find that a Linux one would miss, and this
+    # job answers in under a minute where a matrix leg takes twenty.
+    name: cargo deny (bans, licenses, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # `bans licenses sources` only. `advisories` is not in this list on
+      # purpose: the RustSec database moves on its own schedule and its
+      # findings here would be transitive entries in wasmtime's and GPUI's
+      # trees, none of which this repository can patch. A gate that goes red
+      # for a reason nobody here can fix gets switched off, which is worse than
+      # not having it. `deny.toml` still configures `[advisories]`, so
+      # `cargo deny check advisories` runs locally whenever the tree moves.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          # No `arguments: --all-features`: `cargo deny check` dropped that flag
+          # (it is a `[graph]` key in `deny.toml` now, where it is already set),
+          # and passing it makes the action's cargo-deny exit 2 on the argument
+          # rather than on a finding.
+          command: check bans licenses sources
 
   compiler-gates:
     name: compiler gates (${{ matrix.os }})

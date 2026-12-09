@@ -253,7 +253,7 @@ fn py_pow(iv: f64, iw: f64) -> Result<Pow, String> {
         ix = -ix;
     }
     if ix.is_infinite() {
-        return Err(format!("(34, '{ERANGE_TEXT}')").into());
+        return Err(format!("(34, '{ERANGE_TEXT}')"));
     }
     Ok(Pow::Real(ix))
 }
