@@ -1,0 +1,1941 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The canvas pane: the node cards the canvas paints -- header gradient and
+//! bottom line, state slider and minimize button, typed and labelled ports, the
+//! node's form as kit widgets in its body, the resize grip, the group outline
+//! and its splitters -- and the state drawing keeps between frames: the hover
+//! lights, the eased slider and fold tweens, each computing node's pulse, and
+//! where the canvas was laid out. The gestures are `weave_view`'s; this pane
+//! draws them and keeps the canvas in step with the server.
+
+use super::*;
+
+/// What a node card's header row is drawn from: the node, the four colours the
+/// theme gives its header and body, whether it is selected, the eased state
+/// slider position, and the card's size in screen pixels.
+#[derive(Clone, Copy)]
+pub(crate) struct HeaderRowProps<'a> {
+    pub(crate) node: &'a NodeView,
+    /// The header's gradient start, and the outline around it.
+    pub(crate) header: Rgba,
+    pub(crate) outline: Rgba,
+    /// The title's ink, and the body the header meets at its bottom line.
+    pub(crate) title: Rgba,
+    pub(crate) body: Rgba,
+    pub(crate) selected: bool,
+    /// The state slider's knob, eased 0 (normal) to 2 (disabled).
+    pub(crate) slide: f32,
+    /// The card's width and header height (screen pixels).
+    pub(crate) w: f32,
+    pub(crate) header_h: f32,
+}
+
+/// The canvas pane's own state: where it was laid out, what the pointer is over,
+/// and the animations a frame's easing reads.
+pub(crate) struct CanvasPane {
+    /// Where the canvas area was laid out (window pixels), for pointer input.
+    pub(crate) area: Rc<Cell<Bounds<Pixels>>>,
+    /// Smooth (trackpad) scrolling not yet a whole zoom notch, pixels.
+    pub(crate) wheel_rest: f32,
+    /// The canvas's size the first time it had one.
+    pub(crate) open_size: Option<(f64, f64)>,
+    /// The node under the pointer (its hover glow).
+    pub(crate) hovered: Option<String>,
+    /// The node whose resize grip is under the pointer.
+    pub(crate) grip_hovered: Option<String>,
+    /// The group splitter handle under the pointer: (group, handle).
+    pub(crate) gutter_hovered: Option<(String, usize)>,
+    /// Each node's state slider knob (0 normal, 1 passthrough, 2 disabled)
+    /// and its height, eased as Qt eases them.
+    pub(crate) slides: HashMap<String, Tween>,
+    pub(crate) folds: HashMap<String, Fold>,
+    /// When each computing node's pulse started.
+    pub(crate) pulses: HashMap<String, Instant>,
+    /// The waveform computing nodes pulse with (Qt's `pulse_waveform`).
+    pub(crate) pulse: pulse::Waveform,
+}
+
+impl CanvasPane {
+    /// Forget what was drawn for the session that has gone.
+    pub(crate) fn forget(&mut self) {
+        self.slides.clear();
+        self.folds.clear();
+        self.pulses.clear();
+        self.hovered = None;
+        self.grip_hovered = None;
+        self.gutter_hovered = None;
+    }
+}
+
+/// Qt's OutQuad easing between two values over *secs*.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Tween {
+    from: f64,
+    to: f64,
+    start: Instant,
+    secs: f64,
+}
+
+impl Tween {
+    fn still(at: f64) -> Self {
+        Tween { from: at, to: at, start: Instant::now(), secs: 0.0 }
+    }
+
+    fn progress(&self, now: Instant) -> f64 {
+        if self.secs <= 0.0 {
+            return 1.0;
+        }
+        let t = (now.saturating_duration_since(self.start).as_secs_f64() / self.secs).min(1.0);
+        1.0 - (1.0 - t) * (1.0 - t)
+    }
+
+    fn value(&self, now: Instant) -> f64 {
+        self.from + (self.to - self.from) * self.progress(now)
+    }
+
+    fn running(&self, now: Instant) -> bool {
+        self.progress(now) < 1.0
+    }
+
+    /// Head for *to* from wherever it is now.
+    fn retarget(&mut self, to: f64, secs: f64, now: Instant) {
+        if to != self.to {
+            *self = Tween { from: self.value(now), to, start: now, secs };
+        }
+    }
+}
+
+/// A node's height between minimized and expanded (Qt's 50 ms animation),
+/// with what it looked like expanded, drawn while it folds away.
+pub(crate) struct Fold {
+    minimized: bool,
+    collapsed: bool,
+    height: Tween,
+    expanded: Option<(NodeBox, NodeView)>,
+    last: Option<(NodeBox, NodeView)>,
+}
+
+/// The port type index a summary port is drawn in: Qt's visual-only
+/// `Dummy` (`port_registry.py`), not one a port can have.
+const SUMMARY_PORT_TYPE: usize = 1;
+
+/// How a port looks while a wire is drawn (Qt's `set_connection_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PortWire {
+    /// No wire drawn, the wire's own port, or one it can reach.
+    Plain,
+    /// The port the wire would end on now.
+    Snapped,
+    /// One it cannot end on.
+    Unreachable,
+}
+
+/// A port's label beside its node: `name (type)`, as the canvas measures the
+/// room it keeps for one (`weave_view::geometry::labels_least_width`).
+fn port_label(name: &str, datatype: &str) -> String {
+    weave_view::geometry::port_label(name, datatype)
+}
+
+/// A line the canvas strokes: a wire's shadow, outline or core, a guide.
+pub(crate) struct Stroke {
+    pub(crate) line: Vec<Point>,
+    pub(crate) color: Rgba,
+    pub(crate) width: f32,
+    pub(crate) offset: (f32, f32),
+}
+
+/// What a summary port's tooltip says: the ports it stands for, one a
+/// line, wired ones marked.
+pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> String {
+    let head = if output { "Outputs" } else { "Inputs" };
+    let lines: Vec<String> = ports
+        .iter()
+        .map(|p| format!("{} {}", if p.connected { "●" } else { "○" }, port_label(&p.name, &p.datatype)))
+        .collect();
+    format!("{head}\n{}", lines.join("\n"))
+}
+
+/// The canvas pane's drawing: the node cards and their parts, and keeping the
+/// canvas in step with the server (`sync`, `poll`) -- nothing here commits an
+/// edit or writes a title.
+impl WeaveWindow {
+    /// How wide *text* is drawn at *size* (in the canvas font).
+    fn text_width(&self, text: &str, size: Pixels, bold: bool, window: &Window) -> f32 {
+        let mut style = window.text_style();
+        if let Some(f) = &self.font {
+            style.font_family = f.clone();
+        }
+        if bold {
+            style.font_weight = FontWeight::BOLD;
+        }
+        let run = style.to_run(text.len());
+        f32::from(
+            window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width,
+        )
+    }
+
+    /// The width each side's port labels may take on a node *w* wide (Qt's
+    /// `_fit_port_labels`): none (`None`) when both sides fit beside the
+    /// middle gap; else each its share of the room by its widest label,
+    /// never under its shortest elision.
+    fn label_rooms(&self, node: &NodeView, w: f32, z: f32, window: &Window) -> (Option<f32>, Option<f32>) {
+        let size = px(LABEL_PX * z * self.font_scale);
+        let inset = LABEL_INSET as f32 * z;
+        let widest = |ports: &[weave_view::graph::PortView]| {
+            ports
+                .iter()
+                .map(|p| {
+                    self.text_width(&port_label(&p.name, &p.datatype), size, p.connected, window) + inset
+                })
+                .fold(0.0f32, f32::max)
+        };
+        let (in_full, out_full) = (widest(&node.inputs), widest(&node.outputs));
+        let room = (w - PORT_LABEL_GAP * z).max(0.0);
+        if in_full + out_full <= room || in_full + out_full <= 0.0 {
+            return (None, None);
+        }
+        // The shortest elision: a letter or two and the ellipsis.
+        let floor = |full: f32| full.min(inset + 2.0 * LABEL_PX * z);
+        let (in_floor, out_floor) = (floor(in_full), floor(out_full));
+        let mut in_room = in_floor.max(room * in_full / (in_full + out_full));
+        let mut out_room = room - in_room;
+        if out_room < out_floor {
+            out_room = out_floor;
+            in_room = in_floor.max(room - out_floor);
+        }
+        ((in_room - inset).max(0.0).into(), (out_room - inset).max(0.0).into())
+    }
+
+    /// A node's minimize button, Qt's two steps (`_step_minimize`): a full
+    /// node folds its ports into the summary ports, one with its ports
+    /// folded minimizes, a minimized one comes back in full. With Shift
+    /// (`_toggle_ports_collapsed`) only the ports fold or unfold; a
+    /// minimized node comes back with its ports folded.
+    pub fn toggle_minimized(&mut self, uid: &str, shift: bool, cx: &mut Context<Self>) {
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
+        let (method, params) = match (node.minimized, node.ports_collapsed, shift) {
+            (true, _, false) => {
+                ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false}))
+            }
+            (true, _, true) => {
+                ("node.collapse_ports", json!({"uid": uid, "collapsed": true, "minimized": false}))
+            }
+            (false, collapsed, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": !collapsed})),
+            (false, false, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true})),
+            (false, true, false) => ("node.minimize", json!({"uid": uid, "minimized": true})),
+        };
+        let r = self.canvas.client.call(method, params);
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
+        cx.notify();
+    }
+
+    /// Whether node *uid*'s resize grip is lit: under the pointer, or
+    /// being dragged.
+    pub fn grip_lit(&self, uid: &str) -> bool {
+        self.cards.grip_hovered.as_deref() == Some(uid)
+            || matches!(&self.canvas.gesture, weave_view::canvas::Gesture::Resize { uid: u, .. } if u == uid)
+    }
+
+    /// Whether group *uid*'s splitter handle *i* is lit: under the
+    /// pointer, or being dragged.
+    pub fn gutter_lit(&self, uid: &str, i: usize) -> bool {
+        if self.cards.gutter_hovered.as_ref().is_some_and(|(g, j)| g == uid && *j == i) {
+            return true;
+        }
+        let Some(shown) = self.canvas.layout.group(uid).and_then(|g| g.gutters.get(i)) else { return false };
+        matches!(&self.canvas.gesture, weave_view::Gesture::Gutter { group, gutter, .. }
+            if group == uid && gutter.path == shown.path && gutter.index == shown.index)
+    }
+
+    fn gutter_dragged(&self) -> bool {
+        matches!(self.canvas.gesture, weave_view::Gesture::Gutter { .. })
+    }
+
+    /// The axis of the splitter handle under the pointer or being dragged
+    /// (`true`: panes side by side, the cursor left-right).
+    pub(crate) fn gutter_cursor(&self) -> Option<bool> {
+        if let weave_view::Gesture::Gutter { gutter, .. } = &self.canvas.gesture {
+            return Some(gutter.horizontal);
+        }
+        let (g, i) = self.cards.gutter_hovered.as_ref()?;
+        self.canvas.layout.group(g)?.gutters.get(*i).map(|x| x.horizontal)
+    }
+
+    /// The canvas area point a world point is drawn at, in window pixels.
+    pub fn window_point(&self, world: Point) -> gpui_kit::Point<Pixels> {
+        let s = self.canvas.viewport.to_screen(world);
+        let o = self.cards.area.get().origin;
+        point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+    }
+
+    /// A computing node's pulse, *secs* in, round a *w* by *h* node in
+    /// *color* (its header's): the glow under the body, then the border
+    /// `sel_border_offset` out; orbital adds a spot running round the edge.
+    fn pulse_glow(&self, uid: &str, secs: f64, color: Rgba, w: f32, h: f32, z: f32) -> Vec<AnyElement> {
+        use pulse::Waveform;
+        let g = self.theme.geometry;
+        let radius = g.radius as f32 * z;
+        let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
+        let (phase, band) = if self.cards.pulse == Waveform::Orbital {
+            let b = pulse::orbital_breath(t);
+            (b, 4.0 + b * 8.0)
+        } else {
+            let p = self.cards.pulse.phase(secs);
+            (p, pulse::width(p))
+        };
+        let mut out = Vec::new();
+        let band = band as f32 * z;
+        if phase > 0.001 || self.cards.pulse == Waveform::Orbital {
+            // Qt's eight stacked strokes add up to about twice their
+            // tightest one's opacity at the edge.
+            let alpha = (2.0
+                * (pulse::OPACITY.0 as f64 + phase * (pulse::OPACITY.1 - pulse::OPACITY.0) as f64))
+                .min(255.0) as u8;
+            out.push(
+                div()
+                    .debug_selector(sel(format!("pulse:{uid}")))
+                    .absolute()
+                    .size_full()
+                    .rounded(px(radius))
+                    .shadow(vec![BoxShadow {
+                        color: hsla(with_alpha(color, alpha)),
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px(band / 4.0),
+                        spread_radius: px(band / 4.0),
+                        inset: false,
+                    }])
+                    .into_any_element(),
+            );
+        }
+        if self.cards.pulse == Waveform::Orbital {
+            // A comet: a bright head and a fading tail, clockwise.
+            for k in 0..14 {
+                let (x, y) = pulse::around(w as f64, h as f64, radius as f64, t - k as f64 * 0.01);
+                let d = (1.4 * band * (1.0 - k as f32 * 0.05)).max(2.0);
+                let a = (255.0 * (1.0 - k as f32 / 14.0)) as u8;
+                out.push(
+                    div()
+                        .absolute()
+                        .left(px(x as f32 - d / 2.0))
+                        .top(px(y as f32 - d / 2.0))
+                        .size(px(d))
+                        .rounded_full()
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(highlight(color, 30, 0), a)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(d / 2.0),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }])
+                        .into_any_element(),
+                );
+            }
+        }
+        let sw = pulse::BORDER.0 as f32 * z;
+        let off = g.sel_border_offset as f32 * z + sw / 2.0;
+        let alpha = (pulse::BORDER.1 as f64 * (0.5 + 0.5 * phase)) as u8;
+        out.push(
+            div()
+                .absolute()
+                .left(px(-off))
+                .top(px(-off))
+                .w(px(w + 2.0 * off))
+                .h(px(h + 2.0 * off))
+                .rounded(px(radius + off))
+                .border(px(sw.max(1.0)))
+                .border_color(hsla(with_alpha(color, alpha)))
+                .into_any_element(),
+        );
+        out
+    }
+
+    /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
+    /// as the title's line and `header_item_spacing / 3` before it.
+    pub(crate) fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
+        let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
+        let svg = icons::header_icon(&stem, if bold { 700 } else { 400 })?;
+        let side = (TITLE_PX * 1.3 * self.font_scale).round() * z;
+        Some(
+            gpui_kit::svg()
+                .data(&svg)
+                .debug_selector(sel(format!("icon:{}", node.uid)))
+                .flex_none()
+                .size(px(side))
+                // The row's gap is 8; Qt leaves a third of its 10 here.
+                .mr(px((10.0 / 3.0 - 8.0) * z))
+                .text_color(hsla(ink))
+                .into_any_element(),
+        )
+    }
+
+    /// The node whose title (its header, short of the slider and the
+    /// minimize button) is under canvas point *p*.
+    pub(crate) fn title_at(&self, p: Point) -> Option<String> {
+        let uid = match self.canvas.hit(p) {
+            weave_view::Hit::Node { uid, .. } => uid,
+            _ => return None,
+        };
+        let b = self.canvas.layout.node(&uid)?;
+        let head = self.canvas.viewport.rect_to_screen(b.header);
+        // A group member's caption has no controls: all of it is the title.
+        if self.canvas.layout.group_of(&uid).is_some() {
+            return (head.h > 0.0 && head.contains(p)).then_some(uid);
+        }
+        let controls = (HEADER_RIGHT_PADDING
+            + MINIMIZE_SIZE
+            + 2.0 * HEADER_ITEM_SPACING
+            + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) as f64
+            * self.canvas.viewport.zoom;
+        (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
+    }
+
+    /// Whether screen point *p* is on group *g*'s icon or title text (as
+    /// its header lays them out: 10 px in, the icon, 6 px, the title).
+    pub(crate) fn on_group_title(&self, g: &str, p: Point, window: &Window) -> bool {
+        let Some(gb) = self.canvas.layout.group(g) else { return false };
+        let z = self.canvas.viewport.zoom as f32;
+        let head = self.canvas.viewport.rect_to_screen(gb.header);
+        let icon = (TITLE_PX * 1.3 * self.font_scale).round() * z;
+        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
+        let text = self.text_width(&gb.title, px(TITLE_PX * z * self.font_scale), selected, window);
+        let controls = (HEADER_RIGHT_PADDING
+            + 2.0 * MINIMIZE_SIZE
+            + 3.0 * HEADER_ITEM_SPACING
+            + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO)
+            * z;
+        let end =
+            (head.x as f32 + 10.0 * z + icon + 6.0 * z + text).min(head.x as f32 + head.w as f32 - controls);
+        head.contains(p) && (p.x as f32) < end
+    }
+
+    /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.
+    pub fn cycle_state(&mut self, uid: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
+        let i = STATES.iter().position(|(s, _)| *s == node.state).map_or(0, |i| (i + 1) % STATES.len());
+        let r = self.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
+        cx.notify();
+    }
+
+    pub(crate) fn nodes(
+        &mut self,
+        visible: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let vp = self.canvas.viewport;
+        let m = self.canvas.metrics;
+        let z = vp.zoom as f32;
+        let t = self.theme.clone();
+        let g = t.geometry;
+        let muted = cx.theme().muted_foreground;
+        let targets = self.canvas.wire_targets();
+        let wiring = matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. });
+        let (source, snapped) = match &self.canvas.gesture {
+            weave_view::Gesture::Wire { node, port, output, to, .. } => (
+                Some((node.clone(), port.clone(), *output)),
+                self.canvas.snap_target(vp.to_screen(*to)).map(|(n, p, o, _)| (n, p, o)),
+            ),
+            _ => (None, None),
+        };
+        let now = Instant::now();
+        let mut animating = false;
+        let mut out = Vec::new();
+        let mut shown_fields: Vec<(String, String)> = Vec::new();
+        for &i in visible {
+            let mut b = self.canvas.layout.boxes[i].clone();
+            // A group is drawn as one node, its members' panes on it.
+            if let Some(gi) = b.group {
+                out.push(self.group_element(gi, &b, wiring, &source, &snapped, &targets, cx));
+                continue;
+            }
+            let Some(mut node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
+            if b.pane.is_some() {
+                out.push(self.pane_element(&b, &node, window, cx, &mut shown_fields));
+                continue;
+            }
+            let uid = b.uid.clone();
+            // A ghost (its kind not loaded) is marked in its title, as Qt's
+            // `GhostNode` is, and says what it stands for in its body.
+            let ghost = self.canvas.ghost_note(&uid);
+            if ghost.is_some() {
+                node.title = format!("{}  \u{27e8}?\u{27e9}", node.title);
+            }
+
+            // Minimizing eases the height (Qt's 50 ms OutQuad); while a node
+            // folds away it is drawn as it was expanded, its labels fading.
+            let fold = self.cards.folds.entry(uid.clone()).or_insert_with(|| Fold {
+                minimized: node.minimized,
+                collapsed: node.ports_collapsed,
+                height: Tween::still(b.rect.h),
+                expanded: None,
+                last: None,
+            });
+            if fold.minimized != node.minimized {
+                fold.minimized = node.minimized;
+                fold.expanded = if node.minimized { fold.last.clone() } else { None };
+                let from = fold.height.value(now);
+                fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
+            } else if fold.collapsed != node.ports_collapsed {
+                // The ports fold away (or back): the body eases to its
+                // new height, drawn as it is now.
+                let from = fold.height.value(now);
+                fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
+            } else if !fold.height.running(now) {
+                fold.height = Tween::still(b.rect.h);
+            }
+            fold.collapsed = node.ports_collapsed;
+            if !node.minimized {
+                fold.last = Some((b.clone(), node.clone()));
+            }
+            let folding = fold.height.running(now);
+            let mut fade = 1.0f32;
+            if folding {
+                animating = true;
+                let drawn_h = fold.height.value(now);
+                if let Some((eb, en)) = fold.expanded.clone() {
+                    let (dx, dy) = (b.rect.x - eb.rect.x, b.rect.y - eb.rect.y);
+                    b.ports = eb.ports;
+                    for p in &mut b.ports {
+                        p.at = Point::new(p.at.x + dx, p.at.y + dy);
+                    }
+                    node = en;
+                }
+                let open = fold.height.from.max(fold.height.to);
+                if open - m.header > 0.1 {
+                    fade = ((drawn_h - m.header) / (open - m.header)).clamp(0.0, 1.0) as f32;
+                }
+                node.minimized = false;
+                b.rect.h = drawn_h;
+            }
+
+            // On whole pixels: GPUI rounds each quad's bounds out to them,
+            // which would bend the node's discs and pills off a fraction.
+            let mut r = vp.rect_to_screen(b.rect);
+            (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
+            let (w, h) = (r.w as f32, r.h as f32);
+            let selected = self.canvas.selection.contains(&uid);
+            let hovered = self.cards.hovered.as_deref() == Some(uid.as_str());
+            // The node's colours as `NodeConfigMixin._update_colors` sets them.
+            let header_base = t.header(node.color);
+            let outline_base = highlight(header_base, -25, -25);
+            let title_base = title_on(t.title_ink, header_base);
+            let (header, outline, body, title) = if selected {
+                (
+                    highlight(header_base, 15, 25),
+                    highlight(outline_base, 10, 0),
+                    highlight(t.body_bg, 5, 0),
+                    highlight(title_base, 25, 0),
+                )
+            } else {
+                (header_base, outline_base, t.body_bg, title_base)
+            };
+            // Passthrough, disabled and failed nodes: tinted and faded.
+            let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+            let (header, body) = (blend(header, overlay), blend(body, overlay));
+            let radius = px(g.radius as f32 * z);
+            let bw = px((g.border_width as f32 * z).max(1.0));
+            let header_h = (m.header as f32 * z).min(h);
+
+            let u0 = uid.clone();
+            let mut el = div()
+                .id(SharedString::from(format!("node:{uid}")))
+                .absolute()
+                .left(px(r.x as f32))
+                .top(px(r.y as f32))
+                .w(px(w))
+                .h(px(h))
+                .debug_selector(sel(format!("node:{uid}")))
+                .opacity(opacity)
+                .when_some(self.font.clone(), |d, f| d.font_family(f))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        this.cards.hovered = Some(u0.clone());
+                    } else if this.cards.hovered.as_deref() == Some(u0.as_str()) {
+                        this.cards.hovered = None;
+                    }
+                    cx.notify();
+                }));
+            // Under the node, as `Node.paint` draws them: the drop shadow
+            // (always: a solid core `shadow_offset` away at 60 degrees, and
+            // its soft edge), then the glow (selected: in the header's
+            // colour round the selection frame; hovered: a fainter one
+            // closer in). GPUI blurs each as one Gaussian box shadow; its sigma
+            // is fitted to the pixels Qt's layered strokes give.
+            let (sx, sy) =
+                (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
+            let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
+            let under = vec![
+                BoxShadow {
+                    color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
+                    offset: shadow_at,
+                    blur_radius: px(0.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
+                    offset: shadow_at,
+                    blur_radius: px(g.shadow_blur_radius as f32 / 2.0 * z),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ];
+            let glow = if selected {
+                Some((g.sel_border_offset + SEL_GLOW_OFFSET, g.sel_glow_width, SEL_GLOW_ALPHA))
+            } else if hovered {
+                Some((HOVER_GLOW_OFFSET, g.hover_glow_width, HOVER_GLOW_ALPHA))
+            } else {
+                None
+            };
+            el = el.child(div().absolute().size_full().rounded(radius).shadow(under));
+            if let Some((off, width, alpha)) = glow {
+                // Above the shadow, as Qt paints it. GPUI keeps a drop
+                // shadow's corner radii when it spreads it, so the glow is
+                // cast by a box the size of Qt's glow path instead, whose
+                // corners are rounded `radius + offset` as Qt's are.
+                let e = ((off + width / 5.0) as f32 * z).round();
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left(px(-e))
+                        .top(px(-e))
+                        .w(px(w + 2.0 * e))
+                        .h(px(h + 2.0 * e))
+                        .rounded(radius + px(e))
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(header, alpha)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(width as f32 / 5.0 * z),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }]),
+                );
+            }
+            // Qt pulses a node while it computes, or while a hook says busy.
+            if node.busy || node.state == "COMPUTING" {
+                let start = *self.cards.pulses.entry(uid.clone()).or_insert(now);
+                el = el.children(self.pulse_glow(
+                    &uid,
+                    now.duration_since(start).as_secs_f64(),
+                    header,
+                    w,
+                    h,
+                    z,
+                ));
+                animating = true;
+            } else {
+                self.cards.pulses.remove(&uid);
+            }
+            if selected {
+                // The selection frame: Qt strokes it centred `sel_border_offset`
+                // off the body, in the header's colour.
+                let sw = g.sel_border_width as f32 * z;
+                let off = g.sel_border_offset as f32 * z + sw / 2.0;
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left(px(-off))
+                        .top(px(-off))
+                        .w(px(w + 2.0 * off))
+                        .h(px(h + 2.0 * off))
+                        .rounded(px(g.radius as f32 * z + off))
+                        .border(px(sw.max(1.0)))
+                        .border_color(hsla(header)),
+                );
+            }
+            // Qt strokes the outline centred on the node's edge; a GPUI border
+            // lies inside its box, so the box reaches half a border out.
+            let o = f32::from(bw) / 2.0;
+            el = el.child(
+                div()
+                    .absolute()
+                    .left(px(-o))
+                    .top(px(-o))
+                    .w(px(w + 2.0 * o))
+                    .h(px(h + 2.0 * o))
+                    .rounded(radius + px(o))
+                    .bg(hsla(body))
+                    .border(bw)
+                    .border_color(hsla(outline)),
+            );
+            // The header: a left-to-right gradient, the outline around its top,
+            // a lighter line under it; title, state slider, minimize button.
+            let state_i = STATES.iter().position(|(s, _)| *s == node.state).unwrap_or(0);
+            let slide = self.cards.slides.entry(uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
+            slide.retarget(state_i as f64, SLIDER_SECS, now);
+            animating |= slide.running(now);
+            let v = slide.value(now) as f32;
+            let props =
+                HeaderRowProps { node: &node, header, outline, title, body, selected, slide: v, w, header_h };
+            el = el.children(self.header_row(props, cx));
+            if !node.minimized {
+                // The line under the header, Qt's FlatCap pen centred on the
+                // header's bottom edge: the half above it shows, the body
+                // covers the rest, and it runs to the outline either side.
+                let line = highlight(header, t.header_bottom_line_shift, t.header_bottom_line_shift);
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(header_h - g.header_bottom_line_width as f32 / 2.0 * z))
+                        .w(px(w))
+                        .px(px(o))
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0)))
+                                .bg(hsla(line)),
+                        ),
+                );
+                // Port labels: "name (Type)", bold and lighter once wired,
+                // eliding to their side's share of the width (Qt's
+                // `_fit_port_labels`). None while the ports are folded.
+                let (in_room, out_room) = self.label_rooms(&node, w, z, window);
+                for spot in b.ports.iter().filter(|_| !node.ports_collapsed) {
+                    let side = if spot.output { &node.outputs } else { &node.inputs };
+                    let Some(p) = side.iter().find(|p| p.name == spot.name) else { continue };
+                    let s = vp.to_screen(spot.at);
+                    if (s.y - r.y) as f32 > h {
+                        continue;
+                    }
+                    let color = if p.connected {
+                        highlight(t.port_label, t.port_label_connected_shift, 0)
+                    } else {
+                        t.port_label
+                    };
+                    let row = (m.port_row as f32) * z;
+                    let room = if spot.output { out_room } else { in_room };
+                    let text = div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(room.is_some(), |d| d.w_full())
+                        .when(spot.output, |d| d.text_right())
+                        .child(SharedString::from(port_label(&p.name, &p.datatype)));
+                    let mut label = div()
+                        .absolute()
+                        .top(px((s.y - r.y) as f32 - row / 2.0))
+                        .h(px(row))
+                        .flex()
+                        .items_center()
+                        .text_size(px(LABEL_PX * z * self.font_scale))
+                        .text_color(hsla(color))
+                        .opacity(fade)
+                        .whitespace_nowrap()
+                        .when_some(room, |d, room| d.w(px(room)))
+                        .when(p.connected, |d| d.font_weight(FontWeight::BOLD))
+                        .debug_selector(sel(format!(
+                            "label:{}:{}:{}",
+                            spot.node,
+                            if spot.output { "out" } else { "in" },
+                            spot.name
+                        )))
+                        .child(text);
+                    label = if spot.output {
+                        label.right(px(LABEL_INSET as f32 * z)).justify_end()
+                    } else {
+                        label.left(px(LABEL_INSET as f32 * z))
+                    };
+                    el = el.child(label);
+                }
+                // A ghost's note, where its form would be: it has no form,
+                // since nothing here knows its kind's rows.
+                if let Some(note) = ghost.clone().filter(|_| vp.zoom >= FORM_MIN_ZOOM && !folding) {
+                    let rows = if node.ports_collapsed {
+                        0.0
+                    } else {
+                        node.inputs.len().max(node.outputs.len()) as f64
+                    };
+                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
+                    let tip = SharedString::from(note.clone());
+                    let first = note.lines().next().unwrap_or_default().to_string();
+                    el = el.child(
+                        div()
+                            .id(SharedString::from(format!("ghost:{uid}")))
+                            .absolute()
+                            .top(px(top))
+                            .left(px(FORM_INSET as f32 * z))
+                            .right(px(FORM_INSET as f32 * z))
+                            .h(px(m.field_row as f32 * z))
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(sel(format!("ghost:{uid}")))
+                            .text_size(px(LABEL_PX * z * self.font_scale))
+                            .text_color(hsla(with_alpha(t.port_label, 160)))
+                            .opacity(fade)
+                            .italic()
+                            .child(SharedString::from(first))
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                    );
+                }
+                // The form, in the body under the ports.
+                if ghost.is_none() && vp.zoom >= FORM_MIN_ZOOM && !folding {
+                    let rows = if node.ports_collapsed {
+                        0.0
+                    } else {
+                        node.inputs.len().max(node.outputs.len()) as f64
+                    };
+                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
+                    let natural = m.header + rows * m.port_row + 2.0 * m.body_padding + node.form_height;
+                    if let Some(form) =
+                        self.node_form(&node, top, b.rect.h - natural, window, cx, &mut shown_fields)
+                    {
+                        el = el.child(form);
+                    }
+                }
+                el = el.children(self.grip_element(&uid, w, h, outline));
+            }
+            if b.summary {
+                // One summary port a side that has ports, where they meet.
+                for (output, ports) in [(false, &node.inputs), (true, &node.outputs)] {
+                    if let Some(spot) =
+                        b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
+                    {
+                        el = el.child(self.summary_port_element(&uid, spot.at, output, ports, &r, outline));
+                    }
+                }
+            }
+            el = el.children(self.port_elements(&b, &r, outline, wiring, &source, &snapped, &targets));
+            if let Some(e) = &node.error {
+                el = el.child(self.error_note(&uid, e, node.waiting, h, z, muted));
+            }
+            out.push(el.into_any_element());
+        }
+        if animating {
+            window.request_animation_frame();
+        }
+        // Widgets of fields no longer drawn in a node are dropped, and the
+        // animations of nodes that are gone.
+        self.edits
+            .inputs
+            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
+        self.edits
+            .markdown_edits
+            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
+        self.edits
+            .code_editors
+            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
+        self.edits
+            .text_areas
+            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
+        self.inspector
+            .item_views
+            .retain(|k, _| !k.is_node() || shown_fields.contains(&(k.uid.clone(), k.field.clone())));
+        let nodes = &self.canvas.graph.nodes;
+        self.cards.slides.retain(|u, _| nodes.contains_key(u));
+        self.cards.pulses.retain(|u, _| nodes.contains_key(u));
+        self.cards.folds.retain(|u, _| nodes.contains_key(u));
+        out
+    }
+
+    /// A port as the Qt canvas paints it: a half circle on the node's edge
+    /// while it is free, a full one (or split with the feeding type's
+    /// colour) once wired, and an inner dot from the node's outline.
+    fn port_element(
+        &self,
+        spot: &weave_view::geometry::PortSpot,
+        r: &Rect,
+        outline: Rgba,
+        wire: PortWire,
+    ) -> AnyElement {
+        let t = &self.theme;
+        let vp = self.canvas.viewport;
+        let z = vp.zoom as f32;
+        let node = self.canvas.graph.nodes.get(&spot.node);
+        let port = node.and_then(|n| {
+            let side = if spot.output { &n.outputs } else { &n.inputs };
+            side.iter().find(|p| p.name == spot.name)
+        });
+        let datatype = port.map(|p| p.datatype.as_str()).unwrap_or("any");
+        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        // Qt's `set_connection_state`: the port a wire would end on is
+        // brighter (`compatible_brightness`, `compatible_saturation`), one
+        // it cannot reach darker and faded (`incompatible_*`).
+        let lit = |c: Rgba| match wire {
+            PortWire::Plain => c,
+            PortWire::Snapped => highlight(c, 40, 30),
+            PortWire::Unreachable => highlight(c, -60, -60),
+        };
+        let own = lit(blend(t.port_color(datatype), overlay));
+        let connected = port.is_some_and(|p| p.connected);
+        // An input fed by another type shows both colours.
+        let feeding = if connected && !spot.output {
+            self.canvas
+                .graph
+                .wires
+                .iter()
+                .find(|w| w.dst == spot.node && w.input == spot.name)
+                .and_then(|w| {
+                    self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output)
+                })
+                .map(|p| p.datatype.clone())
+                .filter(|d| !d.eq_ignore_ascii_case(datatype))
+        } else {
+            None
+        };
+        let s = vp.to_screen(spot.at);
+        let rad = (t.geometry.port_radius as f32 * z).max(3.0);
+        let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5);
+        let base = highlight(outline, 50, 0);
+        let inner = match wire {
+            PortWire::Snapped => highlight(base, 66, 20),
+            PortWire::Unreachable => highlight(base, -60, -60),
+            PortWire::Plain if connected => highlight(base, 50, 0),
+            PortWire::Plain => base,
+        };
+        // Free: the half inside the node (an output's left, an input's
+        // right); wired: the whole disc, split when fed by another type.
+        let halves: Vec<(Option<bool>, Rgba)> = match (connected, feeding) {
+            (false, _) => vec![(Some(!spot.output), own)],
+            (true, Some(other)) => {
+                vec![(Some(true), own), (Some(false), lit(blend(t.port_color(&other), overlay)))]
+            }
+            (true, None) => vec![(None, own)],
+        };
+        // Discs are GPUI quads (an antialiased SDF, unlike a tessellated
+        // path); GPUI rounds a quad's bounds out to whole pixels, so the
+        // port is placed on whole pixels and its sizes kept whole.
+        let rad = rad.round();
+        let inner_r = inner_r.round();
+        let d = rad * 2.0;
+        let disc = |c: Rgba| div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(c));
+        let mut el = div()
+            .absolute()
+            .left(px(((s.x - r.x) as f32 - rad).round()))
+            .top(px(((s.y - r.y) as f32 - rad).round()))
+            .size(px(d))
+            .opacity(if wire == PortWire::Unreachable { 0.67 } else { 1.0 })
+            .debug_selector(sel(format!(
+                "port:{}:{}:{}",
+                spot.node,
+                if spot.output { "out" } else { "in" },
+                spot.name
+            )));
+        for (half, color) in halves {
+            el = el.child(match half {
+                None => disc(color).left_0().into_any_element(),
+                // A half: the whole disc, clipped to that side.
+                Some(right) => div()
+                    .absolute()
+                    .top_0()
+                    .left(px(if right { rad } else { 0.0 }))
+                    .w(px(rad))
+                    .h(px(d))
+                    .overflow_hidden()
+                    .child(disc(color).left(px(if right { -rad } else { 0.0 })))
+                    .into_any_element(),
+            });
+        }
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(rad - inner_r))
+                .top(px(rad - inner_r))
+                .size(px(inner_r * 2.0))
+                .rounded_full()
+                .bg(hsla(inner)),
+        );
+        el.into_any_element()
+    }
+
+    /// A minimized node's summary port on one side (Qt's `_summary_input`
+    /// / `_summary_output`): one disc where that side's ports meet, in the
+    /// summary port type's colour, whole once any of them is wired. It
+    /// takes no wire; hovering it lists the ports it stands for.
+    fn summary_port_element(
+        &self,
+        uid: &str,
+        at: Point,
+        output: bool,
+        ports: &[weave_view::graph::PortView],
+        r: &Rect,
+        outline: Rgba,
+    ) -> AnyElement {
+        let t = &self.theme;
+        let z = self.canvas.viewport.zoom as f32;
+        let node = self.canvas.graph.nodes.get(uid);
+        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let color = blend(t.traces[SUMMARY_PORT_TYPE % t.traces.len()], overlay);
+        let connected = ports.iter().any(|p| p.connected);
+        let s = self.canvas.viewport.to_screen(at);
+        let rad = (t.geometry.port_radius as f32 * z).max(3.0).round();
+        let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5).round();
+        let inner =
+            if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
+        let d = rad * 2.0;
+        let side = if output { "out" } else { "in" };
+        let tip = SharedString::from(summary_tip(output, ports));
+        let disc = if connected {
+            div().absolute().top_0().left_0().size(px(d)).rounded_full().bg(hsla(color)).into_any_element()
+        } else {
+            // Free: the half inside the node, as a free port's.
+            div()
+                .absolute()
+                .top_0()
+                .left(px(if output { 0.0 } else { rad }))
+                .w(px(rad))
+                .h(px(d))
+                .overflow_hidden()
+                .child(
+                    div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(color)).left(px(if output {
+                        0.0
+                    } else {
+                        -rad
+                    })),
+                )
+                .into_any_element()
+        };
+        div()
+            .id(SharedString::from(format!("summary:{uid}:{side}")))
+            .absolute()
+            .left(px(((s.x - r.x) as f32 - rad).round()))
+            .top(px(((s.y - r.y) as f32 - rad).round()))
+            .size(px(d))
+            .debug_selector(sel(format!("summary:{uid}:{side}")))
+            .child(disc)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(rad - inner_r))
+                    .top(px(rad - inner_r))
+                    .size(px(inner_r * 2.0))
+                    .rounded_full()
+                    .bg(hsla(inner)),
+            )
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .into_any_element()
+    }
+
+    /// A node's ports, lit or dimmed while a wire is drawn (Qt's
+    /// `_set_global_port_dimming` and snap feedback): the port it would end
+    /// on lights up, the ports it cannot reach dim, its own port stays.
+    #[allow(clippy::too_many_arguments)]
+    fn port_elements(
+        &self,
+        b: &weave_view::NodeBox,
+        r: &Rect,
+        outline: Rgba,
+        wiring: bool,
+        source: &Option<(String, String, bool)>,
+        snapped: &Option<(String, String, bool)>,
+        targets: &std::collections::BTreeSet<(String, String, bool)>,
+    ) -> Vec<AnyElement> {
+        let vp = self.canvas.viewport;
+        let mut out = Vec::new();
+        for spot in b.ports.iter().filter(|_| !b.summary) {
+            if (vp.to_screen(spot.at).y - r.y) > r.h + 0.5 {
+                continue;
+            }
+            let key = (spot.node.clone(), spot.name.clone(), spot.output);
+            let wire_state = if !wiring || source.as_ref() == Some(&key) {
+                PortWire::Plain
+            } else if snapped.as_ref() == Some(&key) {
+                PortWire::Snapped
+            } else if targets.contains(&key) {
+                PortWire::Plain
+            } else {
+                PortWire::Unreachable
+            };
+            out.push(self.port_element(spot, r, outline, wire_state));
+        }
+        out
+    }
+
+    /// A node's error, in one column under it as wide as it: the error
+    /// wraps in it and the waiting note follows it, never over it.
+    fn error_note(
+        &self,
+        uid: &str,
+        e: &str,
+        waiting: bool,
+        h: f32,
+        z: f32,
+        muted: gpui_kit::Hsla,
+    ) -> AnyElement {
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(h + 4.0 * z))
+            .flex()
+            .flex_col()
+            .gap(px(2.0 * z))
+            .text_size(px(11.0 * z * self.font_scale))
+            .line_height(gpui_kit::relative(1.3))
+            .debug_selector(sel(format!("error:{uid}")))
+            .children(
+                e.lines().map(|l| {
+                    div().text_color(hsla([255, 70, 70, 255])).child(SharedString::from(l.to_string()))
+                }),
+            )
+            .when(waiting, |d| {
+                d.child(
+                    div().debug_selector(sel(format!("waiting:{uid}"))).text_color(muted).child(WAITING_NOTE),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The resize grip of a *w* by *h* box (screen px) for *uid*,
+    /// `ResizeHandle`'s path from the body's corner: an arc of the corner's
+    /// own radius about the corner's centre (the offset runs along the
+    /// diagonal), so it lies on the outline, with straight legs `extend`
+    /// long and round caps. One stroked path, so arc and legs meet exactly
+    /// (separate quads each snap to pixels apart).
+    fn grip_element(&self, uid: &str, w: f32, h: f32, outline: Rgba) -> Vec<AnyElement> {
+        let t = &self.theme;
+        let g = t.geometry;
+        let z = self.canvas.viewport.zoom as f32;
+        let rr = g.resize_handle_radius as f32 * z;
+        let ext = g.resize_handle_extend as f32 * z;
+        // Lit, in its hover colour and width, while the pointer is on it
+        // or it is being dragged (Qt's `_hovered or _active`).
+        let lit = self.grip_lit(uid);
+        let width = if lit { g.resize_handle_hover_width } else { g.resize_handle_width };
+        let sw = (width as f32 * z).max(1.0);
+        let c = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
+        let grip = hsla(mix_rgb(if lit { t.grip_hover } else { t.grip }, outline, 0.25, 255));
+        // Where the grip is (tests press there): the arc's middle.
+        let mid = rr * std::f32::consts::FRAC_1_SQRT_2;
+        let (mx, my) = (w + c + mid, h + c + mid);
+        vec![
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let o = bounds.origin;
+                    let at = |x: f32, y: f32| point(o.x + px(w + c + x), o.y + px(h + c + y));
+                    let mut b = round_stroke(sw);
+                    b.move_to(at(rr, -ext));
+                    b.line_to(at(rr, 0.0));
+                    b.arc_to(point(px(rr), px(rr)), px(0.0), false, true, at(0.0, rr));
+                    b.line_to(at(-ext, rr));
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, grip);
+                    }
+                },
+            )
+            .absolute()
+            .left(px(0.0))
+            .top(px(0.0))
+            .w(px(w))
+            .h(px(h))
+            .into_any_element(),
+            div()
+                .debug_selector(sel(format!("grip:{uid}")))
+                .absolute()
+                .left(px(mx - 1.0))
+                .top(px(my - 1.0))
+                .size(px(2.0))
+                .into_any_element(),
+        ]
+    }
+
+    /// Node *node*'s form at *top* (screen px in its box) over its body,
+    /// *spare* world units taller than it needs (shared among its tall
+    /// rows); `None` with nothing to show.
+    pub(crate) fn node_form(
+        &mut self,
+        node: &NodeView,
+        top: f32,
+        spare: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        shown_fields: &mut Vec<(String, String)>,
+    ) -> Option<AnyElement> {
+        let z = self.canvas.viewport.zoom as f32;
+        let uid = node.uid.clone();
+        {
+            {
+                {
+                    let body_ext = self.extensions.body_arc(&node.kind);
+                    let full_body = body_ext
+                        .as_ref()
+                        .is_some_and(|b| b.placement() == weave_gpui_ext::BodyPlacement::Full);
+                    let fields = if full_body {
+                        Vec::new()
+                    } else {
+                        self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
+                    };
+                    let column = caption_column(&fields, z, window);
+                    let mut form = div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(FORM_INSET as f32 * z))
+                        .right(px(FORM_INSET as f32 * z))
+                        .flex()
+                        .flex_col()
+                        .debug_selector(sel(format!("form:{uid}")))
+                        // Its clicks are the widgets', not the canvas's;
+                        // they select the node first (Qt's
+                        // `_ensure_node_selected`: Ctrl or Shift adds it).
+                        .on_mouse_down(MouseButton::Left, {
+                            let u = uid.clone();
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if !this.canvas.selection.contains(&u) {
+                                    if !(ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform)
+                                    {
+                                        this.canvas.selection.clear();
+                                    }
+                                    this.canvas.selection.insert(u.clone());
+                                    // A pane's node selects its whole group.
+                                    let sel = std::mem::take(&mut this.canvas.selection);
+                                    this.canvas.selection = this.canvas.layout.whole_groups(sel);
+                                    this.canvas.generation += 1;
+                                    cx.notify();
+                                }
+                            })
+                        });
+                    // A node sized taller than its form needs gives the
+                    // room left to its tall rows (tables, editors, plots),
+                    // shared evenly, so a table fills the node.
+                    let tall = fields
+                        .iter()
+                        .filter(|f| {
+                            f.visible
+                                && self
+                                    .extensions
+                                    .control_arc(&f.kind)
+                                    .map_or_else(|| f.row_size(), |r| r.row_size(f))
+                                    == RowSize::Tall
+                        })
+                        .count();
+                    let extra = if tall > 0 { (spare.max(0.0) / tall as f64) as f32 } else { 0.0 };
+                    let mut any = false;
+                    for f in &fields {
+                        if let Some(row) =
+                            self.node_field(&uid, f, RowGeometry { zoom: z, extra, column }, window, cx)
+                        {
+                            // A right-click on it opens the field's menu
+                            // (on release, as the canvas's menus open).
+                            let row = match f.name.clone() {
+                                Some(name) => {
+                                    let u = uid.clone();
+                                    div()
+                                        .w_full()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, _: &MouseDownEvent, _w, _cx| {
+                                                this.menus.right_field = Some((u.clone(), name.clone()));
+                                            }),
+                                        )
+                                        .child(row)
+                                        .into_any_element()
+                                }
+                                None => row,
+                            };
+                            form = form.child(row);
+                            any = true;
+                            shown_fields.push((uid.clone(), f.name.clone().unwrap_or_default()));
+                        }
+                    }
+                    if let Some(renderer) = body_ext {
+                        let ctx = weave_gpui_ext::BodyCtx::new(
+                            node.clone(),
+                            weave_gpui_ext::BodyPlace::Canvas { zoom: z },
+                            self.extension_host(cx),
+                        );
+                        let built = renderer.build(&ctx, window, cx);
+                        // The height the canvas measured the body at, scaled
+                        // as the metrics are (logical pixels at font scale 1,
+                        // then the zoom), plus a sized node's spare room when
+                        // no tall row claimed it -- and clipped, so a body
+                        // never spills out of the node's box.
+                        let body_h = renderer.preferred_height(node);
+                        let body_h = if body_h > 0.0 { body_h } else { FIELD_ROW * 2.0 };
+                        let grow = if tall > 0 { 0.0 } else { spare.max(0.0) };
+                        let body_h = ((body_h + grow) * f64::from(self.font_scale) * f64::from(z)) as f32;
+                        form = form.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .h(px(body_h))
+                                .overflow_hidden()
+                                .debug_selector(sel(format!("node-body:{uid}")))
+                                .child(built),
+                        );
+                        any = true;
+                    }
+                    if any {
+                        // Drawn at font scale `zoom` times the central font
+                        // size (Lace's sizes and the kit's rem), the widgets
+                        // scale with the node like Qt's proxy widgets do
+                        // with the view, their text the size of the
+                        // captions beside them.
+                        // ...and, as V6's node palette (`build_theme_palette`),
+                        // in the node's header colour for their accent:
+                        // checks, focus rings, slider and progress fills.
+                        let accent = self.theme.header(node.color);
+                        return Some(
+                            lace_widgets::with_font_scale(z * self.font_scale, form)
+                                .accent(accent)
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Group *gi* drawn as one node (V6's view group): a node's shadow,
+    /// body and header under a double outline, the group's icon, title,
+    /// configure and minimize buttons, its alias ports labelled "Member ·
+    /// port", the handles between its panes and its resize grip. Its
+    /// members' panes are drawn over it, each by [`Self::pane_element`].
+    #[allow(clippy::too_many_arguments)]
+    fn group_element(
+        &self,
+        gi: usize,
+        b: &weave_view::NodeBox,
+        wiring: bool,
+        source: &Option<(String, String, bool)>,
+        snapped: &Option<(String, String, bool)>,
+        targets: &std::collections::BTreeSet<(String, String, bool)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let gb = &self.canvas.layout.group_boxes[gi];
+        let t = &self.theme;
+        let geo = t.geometry;
+        let vp = self.canvas.viewport;
+        let m = self.canvas.metrics;
+        let z = vp.zoom as f32;
+        let uid = gb.uid.clone();
+        let mut r = vp.rect_to_screen(b.rect);
+        (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
+        let (w, h) = (r.w as f32, r.h as f32);
+        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
+        let header_base = t.header(gb.color);
+        let outline_base = highlight(header_base, -25, -25);
+        let title_base = title_on(t.title_ink, header_base);
+        let (header, outline, body, title) = if selected {
+            (
+                highlight(header_base, 15, 25),
+                highlight(outline_base, 10, 0),
+                highlight(t.body_bg, 5, 0),
+                highlight(title_base, 25, 0),
+            )
+        } else {
+            (header_base, outline_base, t.body_bg, title_base)
+        };
+        // Its members' state, as a node shows its own: passthrough and
+        // disabled tinted and faded, a failed member's group red.
+        let failure = self.canvas.group_error(&uid);
+        let state = self.canvas.group_state(&uid).unwrap_or_default();
+        let (overlay, opacity) = state_visual(&state, failure.is_some());
+        let (header, body) = (blend(header, overlay), blend(body, overlay));
+        let radius = px(geo.radius as f32 * z);
+        let bw = px((geo.border_width as f32 * z).max(1.0));
+        let o = f32::from(bw) / 2.0;
+        let header_h = (m.header as f32 * z).min(h);
+        let (sx, sy) =
+            (geo.shadow_offset * 60f64.to_radians().cos(), geo.shadow_offset * 60f64.to_radians().sin());
+        let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
+        let under = vec![
+            BoxShadow {
+                color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
+                offset: shadow_at,
+                blur_radius: px(0.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
+                offset: shadow_at,
+                blur_radius: px(geo.shadow_blur_radius as f32 / 2.0 * z),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+        ];
+        let mut el = div()
+            .id(SharedString::from(format!("group:{uid}")))
+            .absolute()
+            .left(px(r.x as f32))
+            .top(px(r.y as f32))
+            .w(px(w))
+            .h(px(h))
+            .debug_selector(sel(format!("group:{uid}")))
+            .opacity(opacity)
+            .when_some(self.font.clone(), |d, f| d.font_family(f))
+            .child(div().absolute().size_full().rounded(radius).shadow(under));
+        // A failed member's error under the group, as under a node.
+        if let Some((e, waiting)) = &failure {
+            let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
+            el = el.child(self.error_note(&uid, e, *waiting, h, z, muted));
+        }
+        if selected {
+            let sw = geo.sel_border_width as f32 * z;
+            let off = geo.sel_border_offset as f32 * z + sw / 2.0;
+            el = el.child(
+                div()
+                    .absolute()
+                    .left(px(-off))
+                    .top(px(-off))
+                    .w(px(w + 2.0 * off))
+                    .h(px(h + 2.0 * off))
+                    .rounded(px(geo.radius as f32 * z + off))
+                    .border(px(sw.max(1.0)))
+                    .border_color(hsla(header)),
+            );
+        }
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(-o))
+                .top(px(-o))
+                .w(px(w + 2.0 * o))
+                .h(px(h + 2.0 * o))
+                .rounded(radius + px(o))
+                .bg(hsla(body))
+                .border(bw)
+                .border_color(hsla(outline)),
+        );
+        // The second outline, a little inside the first: a group, not a node.
+        let inset = (GROUP_OUTLINE_GAP * z).round().max(2.0);
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(inset))
+                .top(px(inset))
+                .w(px((w - 2.0 * inset).max(0.0)))
+                .h(px((h - 2.0 * inset).max(0.0)))
+                // As round as the edge, so its corners read as rounded
+                // (the concentric radius, less the gap, all but squares them).
+                .rounded(radius.max(px(2.0)))
+                .border(px(1.0f32.max(z * 0.75)))
+                .border_color(hsla(with_alpha(outline, 200)))
+                .debug_selector(sel(format!("group-outline:{uid}"))),
+        );
+        // The header: the node's gradient, the group's icon and title,
+        // then (V6's group header) its configure diamond, the state slider
+        // over its members and the minimize circle.
+        let mini = (MINIMIZE_SIZE * z).round();
+        let mini_x = (w - HEADER_RIGHT_PADDING * z - mini).round();
+        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + SLIDER_EDGE * z).round();
+        let slider_x = (mini_x - HEADER_ITEM_SPACING * z - track_w).round();
+        let button_x = (slider_x - HEADER_ITEM_SPACING * z - mini).round();
+        let icon = |stem: &str, size: f32| {
+            icons::header_icon(stem, if selected { 700 } else { 400 }).map(|svg| {
+                gpui_kit::svg()
+                    .data(&svg)
+                    .flex_none()
+                    .size(px(size))
+                    .text_color(hsla(title))
+                    .into_any_element()
+            })
+        };
+        let mut head = div()
+            .absolute()
+            .top(px(-o))
+            .left(px(-o))
+            .w(px(w + 2.0 * o))
+            .h(px(header_h + if gb.minimized { 2.0 * o } else { o }))
+            .rounded_tl(radius + px(o))
+            .rounded_tr(radius + px(o))
+            .bg(linear_gradient(
+                90.0,
+                linear_color_stop(hsla(header), 0.0),
+                linear_color_stop(hsla(shift(header, geo.header_gradient_shift)), 1.0),
+            ))
+            .border_t(bw)
+            .border_l(bw)
+            .border_r(bw)
+            .border_color(hsla(outline))
+            .flex()
+            .items_center()
+            .gap(px(6.0 * z))
+            .pl(px(10.0 * z))
+            .pr(px(w - button_x + HEADER_ITEM_SPACING * z))
+            .text_size(px(TITLE_PX * z * self.font_scale))
+            .text_color(hsla(title))
+            .debug_selector(sel(format!("group-header:{uid}")))
+            .children(icon(
+                gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
+                (TITLE_PX * 1.3 * self.font_scale).round() * z,
+            ))
+            .child(self.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .debug_selector(sel(format!("group-title:{uid}")))
+                    .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
+                    .child(SharedString::from(gb.title.clone()))
+                    .into_any_element()
+            }));
+        if gb.minimized {
+            head = head.rounded(radius + px(o)).border_b(bw);
+        }
+        el = el.child(head);
+        let (u1, u2, u3) = (uid.clone(), uid.clone(), uid.clone());
+        // The knob at the members' worst state (an error reads as normal:
+        // a click takes them all there).
+        let v = match self.canvas.group_state(&uid).as_deref() {
+            Some("PASSTHROUGH") => 1.0,
+            Some("DISABLED") => 2.0,
+            _ => 0.0,
+        };
+        el = el
+            .child(
+                self.diamond_button(&uid, button_x, header_h)
+                    .on_click(cx.listener(move |w, _, window, cx| w.configure_group(&u1, window, cx))),
+            )
+            .child(self.state_slider(&uid, slider_x, v, outline, body, header_h).on_click(cx.listener(
+                move |w, _, _, cx| {
+                    let r = w.canvas.cycle_group_state(&u3);
+                    w.report(r);
+                    cx.notify();
+                },
+            )))
+            .child(self.minimize_button(&uid, mini_x, header_h, gb.minimized, gb.ports_collapsed).on_click(
+                cx.listener(move |w, ev: &ClickEvent, _, cx| {
+                    let r = w.canvas.step_group_minimize(&u2, ev.modifiers().shift);
+                    w.report(r);
+                    cx.notify();
+                }),
+            ));
+        if gb.minimized || gb.ports_collapsed {
+            // One summary port a side, for the ports it stands for.
+            for output in [false, true] {
+                let ports: Vec<weave_view::graph::PortView> = gb
+                    .spec
+                    .side(output)
+                    .iter()
+                    .filter_map(|e| {
+                        let n = self.canvas.graph.nodes.get(&e.member)?;
+                        let side = if output { &n.outputs } else { &n.inputs };
+                        side.iter().find(|p| p.name == e.port).map(|p| weave_view::graph::PortView {
+                            name: e.label.clone().unwrap_or_else(|| format!("{} · {}", n.title, p.name)),
+                            ..p.clone()
+                        })
+                    })
+                    .collect();
+                if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty())
+                {
+                    el = el.child(self.summary_port_element(&uid, spot.at, output, &ports, &r, outline));
+                }
+            }
+            if gb.minimized {
+                return el.into_any_element();
+            }
+        }
+        // Each alias port's label, "Member · port" unless renamed, eliding
+        // to half the width.
+        let room = ((w - PORT_LABEL_GAP * z) / 2.0 - LABEL_INSET as f32 * z).max(0.0);
+        let row = m.port_row as f32 * z;
+        for (spot, label) in b.ports.iter().zip(&gb.labels).filter(|_| !gb.ports_collapsed) {
+            let s = vp.to_screen(spot.at);
+            let connected = self.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
+                let side = if spot.output { &n.outputs } else { &n.inputs };
+                side.iter().any(|p| p.name == spot.name && p.connected)
+            });
+            let color = if connected {
+                highlight(t.port_label, t.port_label_connected_shift, 0)
+            } else {
+                t.port_label
+            };
+            let mut l = div()
+                .absolute()
+                .top(px((s.y - r.y) as f32 - row / 2.0))
+                .h(px(row))
+                .w(px(room))
+                .flex()
+                .items_center()
+                .text_size(px(LABEL_PX * z * self.font_scale))
+                .text_color(hsla(color))
+                .when(connected, |d| d.font_weight(FontWeight::BOLD))
+                .debug_selector(sel(format!(
+                    "label:{}:{}:{}",
+                    spot.node,
+                    if spot.output { "out" } else { "in" },
+                    spot.name
+                )))
+                .child(
+                    div()
+                        .w_full()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(spot.output, |d| d.text_right())
+                        .child(SharedString::from(label.clone())),
+                );
+            l = if spot.output {
+                l.right(px(LABEL_INSET as f32 * z)).justify_end()
+            } else {
+                l.left(px(LABEL_INSET as f32 * z))
+            };
+            el = el.child(l);
+        }
+        // The handles between its panes: Lace's splitter grip, lit (accent,
+        // thicker) under the pointer or while dragged.
+        self.ensure_lace(cx);
+        let style = cx.global::<lace_widgets::LaceStyle>().clone();
+        for (i, g) in gb.gutters.iter().enumerate() {
+            let gr = vp.rect_to_screen(g.rect);
+            let (gx, gy) = ((gr.x - r.x) as f32, (gr.y - r.y) as f32);
+            let lit = self.gutter_lit(&uid, i);
+            let state = lace_widgets::State {
+                hovered: lit,
+                pressed: lit && self.gutter_dragged(),
+                ..lace_widgets::State::NORMAL
+            };
+            el = el.child(
+                div()
+                    .absolute()
+                    .left(px(gx))
+                    .top(px(gy))
+                    .w(px(gr.w as f32))
+                    .h(px(gr.h as f32))
+                    .debug_selector(sel(format!("gutter:{uid}:{i}")))
+                    .child(lace_widgets::controls::splitter_grip(&style, state, g.horizontal)),
+            );
+        }
+        if !gb.ports_collapsed {
+            el = el.children(self.port_elements(b, &r, outline, wiring, source, snapped, targets));
+        }
+        el = el.children(self.grip_element(&uid, w, h, outline));
+        el.into_any_element()
+    }
+
+    /// A node's header: its gradient and outline, the title, then the state
+    /// slider (`StateSlider`: a pill `state_slider_height` high plus its
+    /// padding, 1.9 times as wide, outlined in the node's outline colour
+    /// over the body's, its knob sliding between the three states and
+    /// blending their colours) and the minimize button.
+    #[allow(clippy::too_many_arguments)]
+    fn header_row(&self, props: HeaderRowProps<'_>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let HeaderRowProps { node, header, outline, title, body, selected, slide: v, w, header_h } = props;
+        let t = &self.theme;
+        let g = t.geometry;
+        let z = self.canvas.viewport.zoom as f32;
+        let uid = node.uid.clone();
+        let radius = px(g.radius as f32 * z);
+        let bw = px((g.border_width as f32 * z).max(1.0));
+        // On whole pixels (GPUI rounds quads out to them) and placed from
+        // the node's corner, not by the header's flex row, whose centring
+        // lands on half pixels: Qt's 22.8 x 16 pill and its 1.5 px edge,
+        // centred on the rim, come to 24 x 18 here.
+        let edge = SLIDER_EDGE * z;
+        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
+        let mini = (MINIMIZE_SIZE * z).round();
+        let mini_x = (w - HEADER_RIGHT_PADDING * z - mini).round();
+        let slider_x = (mini_x - HEADER_ITEM_SPACING * z - track_w).round();
+        let (u1, u2) = (uid.clone(), uid.clone());
+        let slider = self
+            .state_slider(&uid, slider_x, v, outline, body, header_h)
+            .on_click(cx.listener(move |w, _, _, cx| w.cycle_state(&u1, cx)));
+        let minimize = self
+            .minimize_button(&uid, mini_x, header_h, node.minimized, node.ports_collapsed)
+            .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| {
+                w.toggle_minimized(&u2, ev.modifiers().shift, cx)
+            }));
+        // Half a border out, as the body (Qt's outline is centred on the edge).
+        let o = f32::from(bw) / 2.0;
+        let mut head = div()
+            .absolute()
+            .top(px(-o))
+            .left(px(-o))
+            .w(px(w + 2.0 * o))
+            .h(px(header_h + if node.minimized { 2.0 * o } else { o }))
+            .rounded_tl(radius + px(o))
+            .rounded_tr(radius + px(o))
+            .bg(linear_gradient(
+                90.0,
+                linear_color_stop(hsla(header), 0.0),
+                linear_color_stop(hsla(shift(header, g.header_gradient_shift)), 1.0),
+            ))
+            .border_t(bw)
+            .border_l(bw)
+            .border_r(bw)
+            .border_color(hsla(outline))
+            .flex()
+            .items_center()
+            .gap(px(8.0 * z))
+            .pl(px(10.0 * z))
+            .pr(px(w - slider_x + HEADER_ITEM_SPACING * z))
+            .text_size(px(TITLE_PX * z * self.font_scale))
+            .text_color(hsla(title))
+            .debug_selector(sel(format!("header:{uid}")))
+            .children(self.header_icon(node, title, selected, z))
+            .child(self.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .debug_selector(sel(format!("title:{uid}")))
+                    .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
+                    .child(SharedString::from(node.title.clone()))
+                    .into_any_element()
+            }))
+            .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
+                h.child(
+                    div()
+                        .debug_selector(sel(format!("unreviewed:{uid}")))
+                        .text_size(px(10.0 * z * self.font_scale))
+                        .text_color(hsla([235, 203, 139, 255]))
+                        .child(SharedString::from("unreviewed")),
+                )
+            });
+        if node.minimized {
+            head = head.rounded(radius + px(o)).border_b(bw);
+        }
+        vec![head.into_any_element(), slider.into_any_element(), minimize.into_any_element()]
+    }
+
+    /// The header's state slider (`StateSlider`) for *uid* at *x*, its knob
+    /// at *v* (0 normal, 1 passthrough, 2 disabled); the caller adds the click.
+    fn state_slider(
+        &self,
+        uid: &str,
+        x: f32,
+        v: f32,
+        outline: Rgba,
+        body: Rgba,
+        header_h: f32,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let z = self.canvas.viewport.zoom as f32;
+        let edge = SLIDER_EDGE * z;
+        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
+        let track_h = ((SLIDER_HEIGHT + 2.0 * SLIDER_PADDING) * z + edge).round();
+        let knob = (SLIDER_HEIGHT * z).round();
+        let inset = ((track_h - knob) / 2.0).round();
+        let knob_x = (inset + (track_w - 2.0 * inset - knob) * v / 2.0).round();
+        let knob_color = if v <= 1.0 {
+            mix_rgb(STATES[0].1, STATES[1].1, v as f64, 255)
+        } else {
+            mix_rgb(STATES[1].1, STATES[2].1, (v - 1.0) as f64, 255)
+        };
+        let group = SharedString::from(format!("state:{uid}"));
+        // The knob is placed from the padding box, inside the border.
+        div()
+            .id(SharedString::from(format!("state:{uid}")))
+            .debug_selector(sel(format!("state:{uid}")))
+            .group(group.clone())
+            .absolute()
+            .left(px(x))
+            .top(px(((header_h - track_h) / 2.0).round()))
+            .w(px(track_w))
+            .h(px(track_h))
+            .rounded_full()
+            .border(px(edge))
+            .border_color(hsla(outline))
+            .bg(hsla(body))
+            .hover(|s| s.bg(hsla(highlight(body, 5, 0))))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(inset - edge))
+                    .left(px(knob_x - edge))
+                    .size(px(knob))
+                    .rounded_full()
+                    .bg(hsla(knob_color))
+                    .group_hover(group, |s| s.bg(hsla(highlight(knob_color, 20, 0)))),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// The header's minimize circle (`MinimizeButton`) for *uid* at *x*:
+    /// the hover colour under the pointer, the minimized colour while
+    /// *minimized*, its lower half in it while only the ports are
+    /// *collapsed*. The caller adds the click.
+    fn minimize_button(
+        &self,
+        uid: &str,
+        x: f32,
+        header_h: f32,
+        minimized: bool,
+        collapsed: bool,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let t = &self.theme;
+        let z = self.canvas.viewport.zoom as f32;
+        let mini = (MINIMIZE_SIZE * z).round();
+        let hover = t.minimize_hover;
+        let group = SharedString::from(format!("minimize:{uid}"));
+        div()
+            .id(SharedString::from(format!("minimize:{uid}")))
+            .debug_selector(sel(format!("minimize:{uid}")))
+            .group(group.clone())
+            .absolute()
+            .left(px(x))
+            .top(px(((header_h - mini) / 2.0).round()))
+            .size(px(mini))
+            .rounded_full()
+            .bg(hsla(if minimized { t.minimize_minimized } else { t.minimize_normal }))
+            .hover(move |s| s.bg(hsla(hover)))
+            .when(collapsed && !minimized, |d| {
+                // The lower half: as wide as the circle, half as high, its
+                // lower corners rounded by the radius.
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .w(px(mini))
+                        .h(px(mini / 2.0))
+                        .rounded_bl(px(mini / 2.0))
+                        .rounded_br(px(mini / 2.0))
+                        .bg(hsla(t.minimize_minimized))
+                        .debug_selector(sel(format!("minimize-half:{uid}")))
+                        .group_hover(group, move |s| s.bg(hsla(hover))),
+                )
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// A group header's configure button (`DiamondButton`) for *uid* at
+    /// *x*: a square with rounded corners turned by 45°, as wide and tall
+    /// as the minimize circle and painted like it.
+    fn diamond_button(&self, uid: &str, x: f32, header_h: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let t = &self.theme;
+        let z = self.canvas.viewport.zoom as f32;
+        let mini = (MINIMIZE_SIZE * z).round();
+        let hover = t.minimize_hover;
+        let group = SharedString::from(format!("group-configure:{uid}"));
+        div()
+            .id(SharedString::from(format!("group-configure:{uid}")))
+            .debug_selector(sel(format!("group-configure:{uid}")))
+            .group(group.clone())
+            .absolute()
+            .left(px(x))
+            .top(px(((header_h - mini) / 2.0).round()))
+            .size(px(mini))
+            .child(
+                gpui_kit::svg()
+                    .data(DIAMOND_SVG.as_bytes())
+                    .size(px(mini))
+                    .text_color(hsla(t.minimize_normal))
+                    .group_hover(group, move |s| s.text_color(hsla(hover))),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .tooltip(|window, cx| Tooltip::new("Configure group").build(window, cx))
+    }
+
+    /// Follow the server (another client's edits, evaluations).
+    pub fn sync(&mut self, cx: &mut Context<Self>) {
+        // A session another client switched, a server that reconnected to
+        // another, or a graph reload that takes the node an editor is typing
+        // into away: what that editor holds goes first, before the view
+        // changes under it (`09` §A5.2). The live window polls, so this is
+        // where a lost blur would otherwise lose an edit.
+        self.flush_pending_edits(cx);
+        let generation = self.canvas.generation;
+        let synced = self.canvas.sync();
+        let stale = self.report(synced);
+        let asked = stale.as_ref().is_some_and(|stale| self.follow_view(stale));
+        // A reload that replaced the graph (another client's session, a
+        // reconnected server) may have taken the node an editor is typing into
+        // away: what it still holds goes now, rather than with a view that is
+        // already gone (`09` §A5.2).
+        if stale.as_ref().is_some_and(|stale| stale.graph) {
+            self.flush_all_edits(cx);
+        }
+        self.refresh_title(cx);
+        if asked || self.canvas.generation != generation {
+            // GPUI Fast reuses what did not change: say that this did.
+            cx.notify();
+        }
+    }
+
+    /// §17.3: what a control client asked the front end to do, from the events
+    /// the sync just read. `true` when the canvas changed.
+    ///
+    /// * `view.select` — select these nodes (the groups they are in come with
+    ///   them, as a click's selection does);
+    /// * `view.focus` — select one node and bring it into view;
+    /// * `app.relaunch_requested` — say so in a banner, and *never* restart by
+    ///   itself (D79): a person answers it.
+    fn follow_view(&mut self, stale: &weave_view::graph::Stale) -> bool {
+        let mut changed = false;
+        if let Some(uids) = &stale.view_select {
+            let known: Vec<String> =
+                uids.iter().filter(|uid| self.canvas.graph.nodes.contains_key(*uid)).cloned().collect();
+            self.canvas.selection = self.canvas.layout.whole_groups(known);
+            changed = true;
+        }
+        if let Some(uid) = &stale.view_focus
+            && self.canvas.graph.nodes.contains_key(uid)
+        {
+            self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+            let screen = self.screen();
+            match self.canvas.layout.node(uid).map(|b| b.rect) {
+                // Centre it, keeping the zoom a person chose: an agent pointing
+                // at a node must not undo their view.
+                Some(rect) => {
+                    self.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen)
+                }
+                None => self.canvas.focus_selection(screen),
+            }
+            changed = true;
+        }
+        if let Some(reason) = &stale.relaunch_requested {
+            self.relaunch_banner = Some(reason.clone());
+            changed = true;
+        }
+        if changed {
+            self.canvas.generation += 1;
+        }
+        changed
+    }
+
+    /// One poll: move the server's background evaluation on (what turned
+    /// dirty evaluates by itself, as in Qt), then follow the server.
+    ///
+    /// A control call an extension made while drawing (`silk.decisions.list`, a
+    /// run action) could not write the toolbar from inside the render; its
+    /// refusal lands here, the frame after.
+    pub fn poll(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = self.ext_notice.borrow_mut().take() {
+            self.status = Some(notice);
+        }
+        let r = self.canvas.start();
+        self.report(r);
+        self.sync(cx);
+    }
+
+    /// Poll the server every *interval* (a live window).
+    pub fn start_polling(&self, interval: Duration, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(interval).await;
+                if this.update(cx, |w, cx| w.poll(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tween_eases_out_and_retargets_from_where_it_is() {
+        let start = Instant::now();
+        let mut t = Tween { from: 0.0, to: 2.0, start, secs: 0.1 };
+        let half = start + Duration::from_millis(50);
+        // OutQuad: three quarters of the way at half the time.
+        assert!((t.value(half) - 1.5).abs() < 1e-9);
+        assert!(t.running(half));
+        assert_eq!(t.value(start + Duration::from_millis(100)), 2.0);
+        assert!(!t.running(start + Duration::from_millis(100)));
+        t.retarget(0.0, 0.1, half);
+        assert!((t.from - 1.5).abs() < 1e-9);
+        assert_eq!(t.to, 0.0);
+        assert!(!Tween::still(1.0).running(Instant::now()));
+    }
+}

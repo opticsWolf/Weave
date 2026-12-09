@@ -170,17 +170,9 @@ impl WeaveWindow {
         let r = self.canvas.reread();
         self.report(r);
         // What was drawn for the old session's nodes.
-        self.inputs.clear();
-        self.markdown_edits.clear();
-        self.code_editors.clear();
-        self.text_areas.clear();
-        self.text_dirty.clear();
-        self.code_dirty.clear();
-        self.item_views.clear();
-        self.slides.clear();
-        self.folds.clear();
-        self.pulses.clear();
-        self.hovered = None;
+        self.edits.clear();
+        self.inspector.forget();
+        self.cards.forget();
         self.title_edit = None;
         self.menu = None;
         if self.screen().w > 0.0 {

@@ -16,20 +16,24 @@
 //! Entries run `weave_view::actions` commands or `CanvasView` calls, each
 //! one undo step. Up, Down, Enter, Right and Left move through it; Esc
 //! closes a submenu, then the menu.
+//!
+//! The toolbar (undo, redo, evaluate, fit, arrange, wire style, copy, paste,
+//! delete, the theme) and the relaunch banner are drawn and dispatched here too,
+//! over [`MenuController`]'s input and focus and the window's own state.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AnyElement, Context, Entity, MouseButton, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{AnyElement, Context, Entity, MouseButton, SharedString, Window, div, px};
 use lace_widgets::ActiveStyle as _;
 use lace_widgets::controls::{Activation, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, Slider};
 use weave_view::field_menu::{self, FieldCommand};
 use weave_view::grid::GridType;
 use weave_view::{Point, WireStyle, actions, graph::WireView};
 
+use super::*;
 use crate::{WeaveWindow, sel};
 
 /// The key context of an open menu (and of its search field).
@@ -1147,13 +1151,13 @@ impl WeaveWindow {
                     cx.notify();
                 }
             });
-            self.menu_subscription = Some(sub);
+            self.menus.menu_subscription = Some(sub);
             input.update(cx, |s, cx| s.focus(window, cx));
-            self.menu_input = Some(input);
+            self.menus.menu_input = Some(input);
         } else {
-            self.menu_input = None;
-            self.menu_subscription = None;
-            let focus = self.menu_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+            self.menus.menu_input = None;
+            self.menus.menu_subscription = None;
+            let focus = self.menus.menu_focus.get_or_insert_with(|| cx.focus_handle()).clone();
             window.focus(&focus, cx);
         }
         self.menu = Some(menu);
@@ -1169,7 +1173,7 @@ impl WeaveWindow {
     fn menu_first(&mut self, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.as_ref() else { return };
         let rows = self.menu_rows(menu);
-        let entries = lace_entries(&rows, self.menu_input.as_ref(), cx);
+        let entries = lace_entries(&rows, self.menus.menu_input.as_ref(), cx);
         let mut nav = MenuNav::first(&entries);
         if !menu.query.trim().is_empty() {
             let result = rows.iter().position(|r| matches!(r, Row::Search(_))).and_then(|s| {
@@ -1187,8 +1191,8 @@ impl WeaveWindow {
     /// Close the open menu and give the canvas the keyboard back.
     pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        self.menu_input = None;
-        self.menu_subscription = None;
+        self.menus.menu_input = None;
+        self.menus.menu_subscription = None;
         self.focus_canvas(window, cx);
         cx.notify();
     }
@@ -1200,7 +1204,7 @@ impl WeaveWindow {
         f: impl FnOnce(&mut MenuNav, &[MenuEntry]) -> R,
     ) -> Option<R> {
         let menu = self.menu.as_ref()?;
-        let entries = lace_entries(&self.menu_rows(menu), self.menu_input.as_ref(), cx);
+        let entries = lace_entries(&self.menu_rows(menu), self.menus.menu_input.as_ref(), cx);
         let out = f(&mut self.menu.as_mut()?.nav, &entries);
         cx.notify();
         Some(out)
@@ -1382,7 +1386,11 @@ impl WeaveWindow {
             MenuItem::Color(c) => {
                 // A member's caption when it was right-clicked showing one;
                 // else the selection (a group: its own header).
-                let r = match self.color_member.take().filter(|_| matches!(menu.target, MenuTarget::Node(_)))
+                let r = match self
+                    .menus
+                    .color_member
+                    .take()
+                    .filter(|_| matches!(menu.target, MenuTarget::Node(_)))
                 {
                     Some(m) => self.canvas.set_node_color(&m, c),
                     None => self.canvas.set_color(c),
@@ -1454,7 +1462,7 @@ impl WeaveWindow {
         let menu = self.menu.as_ref()?;
         self.ensure_lace(cx);
         let rows = self.menu_rows(menu);
-        let entries = lace_entries(&rows, self.menu_input.as_ref(), cx);
+        let entries = lace_entries(&rows, self.menus.menu_input.as_ref(), cx);
         let s = self.canvas.viewport.to_screen(menu.at);
         let empty = match menu.target {
             MenuTarget::Drop { .. } if menu.query.is_empty() => "Nothing takes this wire",
@@ -1494,7 +1502,7 @@ impl WeaveWindow {
         }
         // A dropped wire's catalog keeps its search on top, over the list
         // it filters; the canvas menu's is a row of its own at the bottom.
-        if let Some(input) = self.menu_input.clone().filter(|_| menu.searchable() && !canvas_menu) {
+        if let Some(input) = self.menus.menu_input.clone().filter(|_| menu.searchable() && !canvas_menu) {
             lace = lace.header(
                 div()
                     .h(gpui_kit::rems(1.5))
@@ -1505,7 +1513,7 @@ impl WeaveWindow {
                     ),
             );
         }
-        let focus = (!menu.searchable()).then(|| self.menu_focus.clone()).flatten();
+        let focus = (!menu.searchable()).then(|| self.menus.menu_focus.clone()).flatten();
         // Opened near the canvas's right or bottom edge, it opens leftward or
         // upward, so it stays whole.
         let el = div()
@@ -1588,5 +1596,461 @@ mod tests {
     fn an_empty_submenu_is_greyed_out() {
         let Row::Sub(e, _) = submenu("Dock Panels", "x").sub(vec![Row::Separator]) else { panic!() };
         assert!(!e.item.is_enabled());
+    }
+}
+
+/// The menu controller's state: the menu's own input and focus, and where the
+/// right button went down.
+#[derive(Default)]
+pub(crate) struct MenuController {
+    pub(crate) menu_input: Option<Entity<InputState>>,
+    pub(crate) menu_subscription: Option<Subscription>,
+    pub(crate) menu_focus: Option<gpui_kit::FocusHandle>,
+    /// Where the right button went down (a click there opens a menu).
+    pub(crate) right_down: Option<Point>,
+    /// The form row (node, field) the right button went down on.
+    pub(crate) right_field: Option<(String, String)>,
+    /// The group member whose caption the open menu's Set Header Color
+    /// colours (right-clicked with its caption showing).
+    pub(crate) color_member: Option<String>,
+}
+
+/// The window's menus and the actions they run: the canvas's right-click
+/// menus and the catalog a dropped wire opens ([`CanvasMenu`]), the toolbar,
+/// the relaunch banner, and the canvas and theme actions each of them
+/// dispatches -- one undo step per action, as the Qt canvas has them.
+impl WeaveWindow {
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        // Undo undoes what was typed, so what was typed goes first.
+        self.flush_all_edits(cx);
+        let r = self.canvas.undo();
+        self.report(r);
+        self.refresh_title(cx);
+        cx.notify();
+    }
+
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        self.flush_all_edits(cx);
+        let r = self.canvas.redo();
+        self.report(r);
+        self.refresh_title(cx);
+        cx.notify();
+    }
+
+    pub fn evaluate(&mut self, cx: &mut Context<Self>) {
+        // `graph.start` reads the graph's values: the pending ones count.
+        self.flush_all_edits(cx);
+        let r = self.canvas.evaluate();
+        self.report(r);
+        self.refresh_title(cx);
+        cx.notify();
+    }
+
+    pub fn fit(&mut self, cx: &mut Context<Self>) {
+        let screen = self.screen();
+        self.canvas.fit(screen);
+        cx.notify();
+    }
+
+    pub fn arrange(&mut self, cx: &mut Context<Self>) {
+        let r = self.canvas.arrange();
+        self.report(r);
+        cx.notify();
+    }
+
+    pub fn toggle_wires(&mut self, cx: &mut Context<Self>) {
+        let next = self.canvas.wire_style.next();
+        self.canvas.set_wire_style(next);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
+        let r = self.canvas.copy();
+        self.report(r);
+        cx.notify();
+    }
+
+    /// Paste the copy beside the selection's place (or the view's corner).
+    pub fn paste(&mut self, cx: &mut Context<Self>) {
+        let at = self
+            .canvas
+            .selection
+            .iter()
+            .filter_map(|u| self.canvas.graph.nodes.get(u))
+            .map(|n| Point::new(n.pos.0 + 40.0, n.pos.1 + 40.0))
+            .next()
+            .unwrap_or_else(|| self.canvas.viewport.to_world(Point::new(40.0, 40.0)));
+        let r = self.canvas.paste(at);
+        self.report(r);
+        cx.notify();
+    }
+
+    pub fn delete(&mut self, cx: &mut Context<Self>) {
+        let r = self.canvas.remove_selected();
+        self.report(r);
+        cx.notify();
+    }
+
+    /// Run the canvas command *id* (`weave_view::actions`): what its key,
+    /// its menu entry and its toolbar button do. `false` for an unknown id.
+    pub fn run_action(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        match id {
+            actions::UNDO => self.undo(cx),
+            actions::REDO => self.redo(cx),
+            actions::COPY => self.copy(cx),
+            actions::PASTE => self.paste(cx),
+            actions::DELETE => self.delete(cx),
+            actions::EVALUATE => self.evaluate(cx),
+            actions::RUN => {
+                let r = self.canvas.run_selected();
+                self.report(r);
+            }
+            actions::FIT => self.fit(cx),
+            actions::ARRANGE => self.arrange(cx),
+            actions::WIRE_STYLE => self.toggle_wires(cx),
+            actions::DUPLICATE => {
+                let r = self.canvas.duplicate();
+                self.report(r);
+            }
+            actions::SELECT_ALL => self.canvas.select_all(),
+            actions::GROUP => {
+                let r = self.canvas.group_selected();
+                self.report(r);
+            }
+            actions::UNGROUP => {
+                let r = self.canvas.ungroup_selected();
+                self.report(r);
+            }
+            actions::RESET_ZOOM => {
+                let screen = self.screen();
+                self.canvas.reset_zoom(screen);
+            }
+            actions::FOCUS => {
+                let screen = self.screen();
+                self.canvas.focus_selection(screen);
+            }
+            actions::GRID_TYPE => {
+                self.canvas.grid_type = self.canvas.grid_type.next();
+                self.save_settings();
+            }
+            actions::GRID_SNAP => {
+                self.canvas.grid_snap = !self.canvas.grid_snap;
+                self.save_settings();
+            }
+            actions::CANCEL => {
+                self.canvas.cancel();
+                self.menu = None;
+                self.menus.menu_input = None;
+                self.menus.menu_subscription = None;
+            }
+            id => match actions::LAYOUTS.iter().position(|l| *l == id) {
+                Some(i) => return self.apply_layout_at(i, cx),
+                None => return false,
+            },
+        }
+        cx.notify();
+        true
+    }
+
+    /// The menu a right-click at the canvas point *p* opens: a node's (it
+    /// becomes the selection unless it is in it), a port's, a wire's, or
+    /// the canvas's own.
+    pub fn context_menu(&mut self, p: Point, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.canvas.viewport.to_world(p);
+        // Pressed on a form row: that field's own menu.
+        if let Some((node, field)) = self.menus.right_field.take()
+            && self.menu_field(&node, &field).is_some()
+        {
+            let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+            let text = self.edits.inputs.get(&FieldKey::node(&node, &field)).map(|state| {
+                let s = state.read(cx);
+                let caps = s.context_menu_capabilities();
+                menu::TextBox {
+                    editable: caps.is_editable(),
+                    copyable: caps.is_copyable(),
+                    has_text: !s.value().is_empty(),
+                }
+            });
+            let row = self.selected_path(&node, &field, cx);
+            self.open_menu(MenuTarget::Field { node, field, can_paste, text, row }, at, window, cx);
+            return;
+        }
+        // On a group member with its caption showing (not on the group's
+        // own header): Set Header Color colours that member's caption.
+        self.menus.color_member = match self.canvas.hit(p) {
+            weave_view::Hit::Node { uid, .. } => self
+                .canvas
+                .layout
+                .group_of(&uid)
+                .filter(|g| g.spec.captions && !g.minimized && !g.header.contains(at))
+                .map(|_| uid),
+            _ => None,
+        };
+        let target = match self.canvas.hit(p) {
+            weave_view::Hit::Port { node, name, output } => MenuTarget::Port { node, port: name, output },
+            weave_view::Hit::Node { uid, .. } => {
+                if !self.canvas.selection.contains(&uid) {
+                    self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+                }
+                MenuTarget::Node(uid)
+            }
+            weave_view::Hit::Wire(w) => MenuTarget::Wire(w),
+            // A group's frame: its members' menu (Qt's group is one node,
+            // with a node's menu).
+            weave_view::Hit::Group(g) => {
+                let members: Vec<String> = self
+                    .canvas
+                    .graph
+                    .groups
+                    .iter()
+                    .find(|s| s["uuid"].as_str() == Some(g.as_str()))
+                    .and_then(|s| s["members"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str().map(str::to_string))
+                    .collect();
+                match members.first().cloned() {
+                    Some(first) => {
+                        self.canvas.selection = members.into_iter().collect();
+                        MenuTarget::Node(first)
+                    }
+                    None => MenuTarget::Canvas,
+                }
+            }
+            _ => MenuTarget::Canvas,
+        };
+        self.open_menu(target, at, window, cx);
+    }
+
+    /// Give the canvas the keyboard (a click on it, a toolbar button).
+    pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        window.focus(&focus, cx);
+    }
+
+    /// Run a field menu entry on (*uid*, *name*): an edit (one `param.set`),
+    /// or the clipboard.
+    pub fn field_command(&mut self, uid: &str, name: &str, command: &FieldCommand, cx: &mut Context<Self>) {
+        let Some((field, default)) = self.menu_field(uid, name) else { return };
+        if *command == FieldCommand::CopyValue {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(field_menu::copy_text(&field)));
+            return;
+        }
+        if let FieldCommand::CopyPath(path) = command {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.clone()));
+            return;
+        }
+        if let (FieldCommand::SetAccess { .. }, Widget::PermissionTree { scope }) = (command, &field.widget) {
+            // Repainted in place, as a click is, so the opened folders stay
+            // open; then committed like one.
+            let Some(value) = field_menu::apply(&field, command, default.as_ref(), None) else { return };
+            let ceiling = scope.ceiling.clone();
+            let slots: Vec<_> =
+                self.inspector.item_views.keys().filter(|k| k.is_field(uid, name)).cloned().collect();
+            for slot in &slots {
+                let Some(held) = self.inspector.item_views.get_mut(slot) else { continue };
+                let (values, live, model) = (held.values.clone(), held.live, held.model.clone());
+                held.shown = value.clone();
+                model.update(cx, |m, cx| {
+                    paint_permissions(m, &values, &value, ceiling.as_ref(), live);
+                    cx.notify();
+                });
+            }
+            if value != field.value {
+                self.edit_field(uid, &field, value, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
+        match field_menu::apply(&field, command, default.as_ref(), clipboard.as_deref()) {
+            Some(value) if value != field.value => self.edit_field(uid, &field, value, cx),
+            Some(_) => {}
+            None if *command == FieldCommand::PasteValue => {
+                self.status = Some(format!("{name}: the clipboard holds no value for it"));
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let style = format!("Wires: {}", self.canvas.wire_style.label());
+        div()
+            .h(px(TOOLBAR))
+            .w_full()
+            .flex()
+            .gap_2()
+            .items_center()
+            .px_2()
+            .bg(cx.theme().title_bar)
+            .text_color(cx.theme().foreground)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(self.file_tool(cx))
+            .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
+            .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
+            .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
+            .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
+            .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
+            .child(self.tool("wires", &style, |w, cx| w.toggle_wires(cx), cx))
+            .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
+            .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
+            .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
+            .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
+            .child(self.tool(
+                "geometry",
+                if self.theme.neo { "Neo" } else { "Basic" },
+                |w, cx| w.toggle_geometry(cx),
+                cx,
+            ))
+            .child(SharedString::from(format!(
+                "rev {}{}",
+                self.canvas.graph.revision,
+                if self.unsaved() { " *" } else { "" }
+            )))
+            .children(self.status.clone().map(|s| {
+                div()
+                    .text_color(cx.theme().danger)
+                    .debug_selector(sel("status".into()))
+                    .child(SharedString::from(s))
+            }))
+            .into_any_element()
+    }
+
+    /// The toolbar over the dock.
+    /// §17.3's relaunch banner: what an agent asked for, and the two answers a
+    /// person has — **Restart** and **Not now**. Drawn above the dock while
+    /// [`WeaveWindow::relaunch_banner`] is set; Weave never restarts on its own
+    /// (D79).
+    pub(crate) fn relaunch_banner_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let reason = self.relaunch_banner.clone()?;
+        self.ensure_lace(cx);
+        let handle = cx.entity().downgrade();
+        let restart =
+            banner_button("banner:relaunch:restart", "Restart", handle.clone(), |w| w.accept_relaunch());
+        let dismiss =
+            banner_button("banner:relaunch:dismiss", "Not now", handle, |w| w.dismiss_relaunch_banner());
+        Some(
+            div()
+                .id("banner:relaunch")
+                .debug_selector(sel("banner:relaunch".into()))
+                .w_full()
+                .flex()
+                .gap_2()
+                .items_center()
+                .px_2()
+                .py_1()
+                .bg(cx.theme().title_bar)
+                .text_color(cx.theme().foreground)
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .flex_1()
+                        .child(SharedString::from(format!("An agent asks to restart Weave: {reason}"))),
+                )
+                .child(restart)
+                .child(dismiss)
+                .into_any_element(),
+        )
+    }
+
+    /// Draw every widget, menu and panel at central font scale *scale*
+    /// (clamped to Lace's range), and keep it in the settings. The canvas's
+    /// nodes draw their text at it too, times the zoom, their rows grown
+    /// to fit.
+    pub fn set_font_scale(&mut self, scale: f32, cx: &mut gpui_kit::App) {
+        let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
+        let scale = scale.clamp(lo, hi);
+        lace_widgets::set_font_scale(scale, cx);
+        if self.font_scale != scale {
+            self.font_scale = scale;
+            self.canvas.set_metrics(metrics_for(&self.theme, scale));
+            // Rows and bodies grow with it, so their measures do too.
+            self.install_measures();
+            self.save_settings();
+        }
+    }
+
+    /// Draw in theme *name* (`dark`, `dark_neo`, ...; see
+    /// [`theme::theme_names`]): the canvas and the kit chrome, which
+    /// `lace-gpui` skins from the same Lace palette. `false` for a name
+    /// that is not one of the sixteen.
+    pub fn set_theme(&mut self, name: &str, cx: &mut gpui_kit::App) -> bool {
+        let file = self.file_themes.iter().find(|t| t.name == name).cloned();
+        let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
+        lace_gpui::skin::apply_spec(&theme.chrome, cx);
+        lace_widgets::install(
+            lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)),
+            cx,
+        );
+        if self.font.is_none() {
+            let installed = cx.text_system().all_font_names();
+            self.font =
+                NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
+        }
+        self.canvas.set_metrics(metrics_for(&theme, self.font_scale));
+        self.theme = theme;
+        self.install_measures();
+        self.restyle_dock(cx);
+        true
+    }
+
+    /// Every theme the window can draw in: the sixteen, then those loaded
+    /// from files.
+    pub fn theme_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = theme::theme_names();
+        for t in &self.file_themes {
+            if !names.contains(&t.name) {
+                names.push(t.name.clone());
+            }
+        }
+        names
+    }
+
+    /// Load the theme file at *path* (see [`theme_file`]), draw in it and
+    /// keep it for later sessions; its name, or why not.
+    pub fn load_theme_file(
+        &mut self,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let theme = theme_file::load(path)?;
+        let name = theme.name.clone();
+        self.file_themes.retain(|t| t.name != name);
+        self.file_themes.push(theme);
+        if !self.theme_files.iter().any(|p| p == path) {
+            self.theme_files.push(path.to_path_buf());
+        }
+        self.set_theme(&name, cx);
+        self.save_settings();
+        cx.notify();
+        Ok(name)
+    }
+
+    /// Draw in theme *name*, as a menu picks it, and keep the choice.
+    pub fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.set_theme(name, cx) {
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
+    /// The next Lace palette, on the same geometry.
+    pub fn next_palette(&mut self, cx: &mut Context<Self>) {
+        let names = theme::BASIC_NAMES;
+        let i = names.iter().position(|n| *n == self.theme.lace).map_or(0, |i| (i + 1) % names.len());
+        let name = if self.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
+        self.set_theme(&name, cx);
+        cx.notify();
+    }
+
+    /// Basic <-> Neo, on the same palette.
+    pub fn toggle_geometry(&mut self, cx: &mut Context<Self>) {
+        let name = if self.theme.neo { self.theme.lace.clone() } else { format!("{}_neo", self.theme.lace) };
+        self.set_theme(&name, cx);
+        cx.notify();
     }
 }

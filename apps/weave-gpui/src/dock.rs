@@ -11,12 +11,14 @@
 //! panels and the dock's arrangement (`DockArea::dump`); applying one
 //! closes every panel and puts its own back where they were. Layouts live
 //! in the graph file (`file.rs`), and Ctrl+1...9 (or Alt) apply them.
+//!
+//! The dock's own state is [`DockHost`]: the `DockArea` view, Lace's skin on
+//! it, the canvas panel and each node or extension panel's view.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{
     BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, Panel as DockPanel,
     PanelControl, PanelEvent, PanelId, PanelInfo, PanelState, panel_handle,
@@ -24,7 +26,7 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription,
-    WeakEntity, Window, div, prelude::*, px,
+    WeakEntity, Window, div, px,
 };
 use lace_gpui::geometry::{
     DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength,
@@ -34,6 +36,7 @@ use lace_widgets::controls::LineEdit;
 use serde_json::{Value as J, json};
 use weave_view::panels::{LayoutDraft, PanelKind};
 
+use super::*;
 use crate::{INSPECTOR, WeaveWindow, sel};
 
 /// What the layouts dialog's buttons run when clicked.
@@ -364,7 +367,7 @@ impl WeaveWindow {
     /// The dock, made on the first frame: the canvas in the centre, the
     /// sidebars around it.
     fn ensure_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<DockArea> {
-        if let Some(d) = &self.dock {
+        if let Some(d) = &self.docks.dock {
             return d.clone();
         }
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -379,16 +382,16 @@ impl WeaveWindow {
             a.set_center(center, window, cx);
         });
         let sidebars = cx.new(|cx| Sidebars::new(area.clone(), &skin, cx));
-        self.canvas_panel = Some(canvas);
-        self.dock = Some(area.clone());
-        self.dock_skin = Some(skin);
+        self.docks.canvas_panel = Some(canvas);
+        self.docks.dock = Some(area.clone());
+        self.docks.dock_skin = Some(skin);
         self.sidebars = Some(sidebars);
         area
     }
 
     /// Restyle the dock for the theme the kit wears now.
     pub(crate) fn restyle_dock(&self, cx: &mut App) {
-        if let Some(skin) = &self.dock_skin {
+        if let Some(skin) = &self.docks.dock_skin {
             skin.set_style(dock_style(cx), cx);
         }
     }
@@ -399,7 +402,7 @@ impl WeaveWindow {
 
     /// In the dock, or pinned out of it to a sidebar.
     fn in_dock(&self, id: PanelId, cx: &App) -> bool {
-        self.dock.as_ref().is_some_and(|d| d.read(cx).panel(id).is_some()) || self.pinned(id, cx)
+        self.docks.dock.as_ref().is_some_and(|d| d.read(cx).panel(id).is_some()) || self.pinned(id, cx)
     }
 
     /// Put a pinned panel back in the dock (to take it out, or lay the dock
@@ -411,7 +414,7 @@ impl WeaveWindow {
     }
 
     pub(crate) fn panel_view(&mut self, key: &str, cx: &mut Context<Self>) -> Entity<NodePanel> {
-        if let Some(v) = self.panel_views.get(key) {
+        if let Some(v) = self.docks.panel_views.get(key) {
             return v.clone();
         }
         let (weave, this) = (cx.entity().downgrade(), cx.entity());
@@ -431,7 +434,7 @@ impl WeaveWindow {
         if let Some(s) = &self.sidebars {
             s.update(cx, |s, _| s.pinnable(&v, None));
         }
-        self.panel_views.insert(key.to_string(), v.clone());
+        self.docks.panel_views.insert(key.to_string(), v.clone());
         v
     }
 
@@ -441,7 +444,7 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) -> Entity<ExtPanel> {
         let id = ext.id();
-        if let Some(v) = self.ext_panel_views.get(id) {
+        if let Some(v) = self.docks.ext_panel_views.get(id) {
             return v.clone();
         }
         let (weave, this) = (cx.entity().downgrade(), cx.entity());
@@ -456,7 +459,7 @@ impl WeaveWindow {
         if let Some(s) = &self.sidebars {
             s.update(cx, |s, _| s.pinnable(&v, None));
         }
-        self.ext_panel_views.insert(id.to_string(), v.clone());
+        self.docks.ext_panel_views.insert(id.to_string(), v.clone());
         v
     }
 
@@ -472,7 +475,7 @@ impl WeaveWindow {
             self.arrange_dock(&area, dock, window, cx);
         }
         let views: Vec<(String, Entity<NodePanel>)> =
-            self.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            self.docks.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, view) in views {
             let shown = self.panels.get(&key).is_some_and(|p| !p.hidden);
             let id = PanelId::from(view.entity_id());
@@ -481,11 +484,11 @@ impl WeaveWindow {
                 area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
             }
             if self.panels.get(&key).is_none() {
-                self.panel_views.remove(&key);
+                self.docks.panel_views.remove(&key);
             }
         }
         let ext_views: Vec<(String, Entity<ExtPanel>)> =
-            self.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            self.docks.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (id, view) in ext_views {
             // A panel whose extension has gone has no views left to keep;
             // whether it belongs in the dock is `sync_ext_docks`' call.
@@ -495,7 +498,7 @@ impl WeaveWindow {
                     self.unpin(pid, window, cx);
                     area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
                 }
-                self.ext_panel_views.remove(&id);
+                self.docks.ext_panel_views.remove(&id);
             }
         }
         // A dock left with nothing in it goes, rather than stand empty.
@@ -547,7 +550,7 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) {
         let ext_views: Vec<(String, Entity<ExtPanel>)> =
-            self.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            self.docks.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (id, view) in ext_views {
             let registered = self.extensions.has_dock_extension(&id);
             let shown = registered && self.ext_open.get(&id).copied().unwrap_or(false);
@@ -557,7 +560,7 @@ impl WeaveWindow {
                 area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
             }
             if !registered {
-                self.ext_panel_views.remove(&id);
+                self.docks.ext_panel_views.remove(&id);
             }
         }
         self.retire_empty_docks(area, window, cx);
@@ -587,7 +590,7 @@ impl WeaveWindow {
     /// panel at all** — the app's mirrored surfaces are its whole centre —
     /// and the extension docks around them.
     fn ensure_app_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<DockArea> {
-        if let Some(d) = &self.dock {
+        if let Some(d) = &self.docks.dock {
             return d.clone();
         }
         let (area, skin) = GeometryDockSkin::dock_area("weave-app", Some(1), dock_style(cx), window, cx);
@@ -595,8 +598,8 @@ impl WeaveWindow {
         let center = self.app_center_layout(cx);
         area.update(cx, |a, cx| a.set_center(center, window, cx));
         let sidebars = cx.new(|cx| Sidebars::new(area.clone(), &skin, cx));
-        self.dock = Some(area.clone());
-        self.dock_skin = Some(skin);
+        self.docks.dock = Some(area.clone());
+        self.docks.dock_skin = Some(skin);
         self.sidebars = Some(sidebars);
         area
     }
@@ -677,16 +680,17 @@ impl WeaveWindow {
         let Ok(state) = serde_json::from_value::<DockAreaState>(dock) else { return };
         // The layout places every panel; none stays in a sidebar.
         let pinned: Vec<PanelId> = self
+            .docks
             .panel_views
             .values()
             .map(|v| PanelId::from(v.entity_id()))
-            .chain(self.ext_panel_views.values().map(|v| PanelId::from(v.entity_id())))
+            .chain(self.docks.ext_panel_views.values().map(|v| PanelId::from(v.entity_id())))
             .collect();
         for id in pinned {
             self.unpin(id, window, cx);
         }
         let mut views: HashMap<String, Arc<dyn BasePanelView>> = HashMap::new();
-        if let Some(c) = &self.canvas_panel {
+        if let Some(c) = &self.docks.canvas_panel {
             views.insert(CANVAS_KEY.to_string(), panel_handle(c.clone()));
         }
         let keys: Vec<String> =
@@ -745,17 +749,17 @@ impl WeaveWindow {
     /// Panel *key* left the dock. Its close button closes it; the window's
     /// own removals (hiding, a layout) find it hidden, closed or back.
     pub(crate) fn panel_removed(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(view) = self.panel_views.get(key) else { return };
+        let Some(view) = self.docks.panel_views.get(key) else { return };
         let shown = self.panels.get(key).is_some_and(|p| !p.hidden);
         if shown && !self.in_dock(PanelId::from(view.entity_id()), cx) {
             self.panels.close(key);
-            self.panel_views.remove(key);
+            self.docks.panel_views.remove(key);
             cx.notify();
         }
     }
 
     pub(crate) fn ext_panel_removed(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(view) = self.ext_panel_views.get(id) else { return };
+        let Some(view) = self.docks.ext_panel_views.get(id) else { return };
         let shown = self.ext_open.get(id).copied().unwrap_or(false);
         if shown && !self.in_dock(PanelId::from(view.entity_id()), cx) {
             self.ext_open.insert(id.to_string(), false);
@@ -773,17 +777,21 @@ impl WeaveWindow {
     }
 
     pub fn ext_panel_entity(&self, id: &str) -> Option<Entity<ExtPanel>> {
-        self.ext_panel_views.get(id).cloned()
+        self.docks.ext_panel_views.get(id).cloned()
     }
 
     /// The dock's arrangement, as a layout keeps it.
     pub fn dock_state(&self, cx: &App) -> J {
-        self.dock.as_ref().and_then(|d| serde_json::to_value(d.read(cx).dump(cx)).ok()).unwrap_or(J::Null)
+        self.docks
+            .dock
+            .as_ref()
+            .and_then(|d| serde_json::to_value(d.read(cx).dump(cx)).ok())
+            .unwrap_or(J::Null)
     }
 
     /// The dock (tests read it).
     pub fn dock(&self) -> Option<&Entity<DockArea>> {
-        self.dock.as_ref()
+        self.docks.dock.as_ref()
     }
 
     /// The dock's sidebars, which the window draws in its place (tests
@@ -794,12 +802,12 @@ impl WeaveWindow {
 
     /// The dock's Lace skin (tests read its style).
     pub fn dock_skin(&self) -> Option<&Rc<GeometryDockSkin>> {
-        self.dock_skin.as_ref()
+        self.docks.dock_skin.as_ref()
     }
 
     /// Panel *key*'s view, while it has one (tests read it).
     pub fn panel_entity(&self, key: &str) -> Option<Entity<NodePanel>> {
-        self.panel_views.get(key).cloned()
+        self.docks.panel_views.get(key).cloned()
     }
 
     // ── Panel commands ───────────────────────────────────────────────────
@@ -922,7 +930,7 @@ impl WeaveWindow {
     }
 
     fn set_draft(&mut self, draft: LayoutDraft, window: &mut Window, cx: &mut Context<Self>) {
-        self.layout_names = draft
+        self.inspector.layout_names = draft
             .entries
             .iter()
             .map(|(name, _, _)| {
@@ -930,15 +938,15 @@ impl WeaveWindow {
                 cx.new(|cx| InputState::new(window, cx).default_value(name))
             })
             .collect();
-        self.layout_draft = Some(draft);
-        self.layout_problem = None;
+        self.inspector.layout_draft = Some(draft);
+        self.inspector.layout_problem = None;
         cx.notify();
     }
 
     /// The draft with the names as typed.
     fn typed_draft(&self, cx: &App) -> Option<LayoutDraft> {
-        let mut d = self.layout_draft.clone()?;
-        for (i, input) in self.layout_names.iter().enumerate() {
+        let mut d = self.inspector.layout_draft.clone()?;
+        for (i, input) in self.inspector.layout_names.iter().enumerate() {
             d.rename(i, input.read(cx).value().as_ref());
         }
         Some(d)
@@ -959,33 +967,33 @@ impl WeaveWindow {
     pub fn accept_layouts(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(d) = self.typed_draft(cx) else { return false };
         if let Some(problem) = d.problem() {
-            self.layout_problem = Some(problem);
+            self.inspector.layout_problem = Some(problem);
             cx.notify();
             return false;
         }
         let before = (self.panels.layouts.clone(), self.panels.active.clone());
         self.panels.edit_layouts(&d.entries);
         self.file.layouts_changed |= before != (self.panels.layouts.clone(), self.panels.active.clone());
-        self.layout_draft = None;
-        self.layout_names.clear();
+        self.inspector.layout_draft = None;
+        self.inspector.layout_names.clear();
         cx.notify();
         true
     }
 
     pub fn cancel_layouts(&mut self, cx: &mut Context<Self>) {
-        self.layout_draft = None;
-        self.layout_names.clear();
+        self.inspector.layout_draft = None;
+        self.inspector.layout_names.clear();
         cx.notify();
     }
 
     /// Whether the Manage Layouts dialog is open (tests read it).
     pub fn managing_layouts(&self) -> bool {
-        self.layout_draft.is_some()
+        self.inspector.layout_draft.is_some()
     }
 
     /// The dialog over the window, while it is open.
     pub(crate) fn layouts_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let draft = self.layout_draft.clone()?;
+        let draft = self.inspector.layout_draft.clone()?;
         let handle = cx.entity().downgrade();
         self.ensure_lace(cx);
         let button = |id: String, label: &str, on: ButtonAction| {
@@ -998,7 +1006,7 @@ impl WeaveWindow {
         };
         let n = draft.entries.len();
         let mut list = div().flex().flex_col().gap_1();
-        for (i, input) in self.layout_names.iter().enumerate() {
+        for (i, input) in self.inspector.layout_names.iter().enumerate() {
             let hint = format!("{}{}", crate::menu::key_hint("secondary-"), i + 1);
             list = list.child(
                 div()
@@ -1064,7 +1072,8 @@ impl WeaveWindow {
             .items_center()
             .gap_2()
             .children(
-                self.layout_problem
+                self.inspector
+                    .layout_problem
                     .clone()
                     .map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))),
             )
@@ -1109,6 +1118,709 @@ impl WeaveWindow {
                         .child(footer),
                 )
                 .into_any_element(),
+        )
+    }
+}
+
+/// The dock host's state: the kit `DockArea` in Lace's geometry skin, the canvas
+/// panel, and the view of each node or extension panel by key.
+#[derive(Default)]
+pub(crate) struct DockHost {
+    /// The dock: the canvas, and the panels' views by key.
+    pub(crate) dock: Option<Entity<gpui_kit::component::dock::DockArea>>,
+    /// Lace's skin on it (its sidebars are the window's).
+    pub(crate) dock_skin: Option<std::rc::Rc<lace_gpui::geometry::GeometryDockSkin>>,
+    pub(crate) canvas_panel: Option<Entity<dock::CanvasPanel>>,
+    pub(crate) panel_views: HashMap<String, Entity<dock::NodePanel>>,
+    pub(crate) ext_panel_views: HashMap<String, Entity<dock::ExtPanel>>,
+}
+
+/// The window's dock: the kit `DockArea` in Lace's geometry skin, the canvas
+/// panel, the node and extension panels that open in it, and the session
+/// layouts that put them back.
+impl WeaveWindow {
+    /// Group member *node* drawn as a pane of its group: a caption (its
+    /// icon and title, in its own header colour, red while it failed),
+    /// then its form; no ports (the group's alias ports stand for them).
+    pub(crate) fn pane_element(
+        &mut self,
+        b: &weave_view::NodeBox,
+        node: &NodeView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        shown_fields: &mut Vec<(String, String)>,
+    ) -> AnyElement {
+        let vp = self.canvas.viewport;
+        let m = self.canvas.metrics;
+        let z = vp.zoom as f32;
+        let t = self.theme.clone();
+        let uid = node.uid.clone();
+        let mut r = vp.rect_to_screen(b.rect);
+        (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
+        let (w, h) = (r.w as f32, r.h as f32);
+        let header_base = t.header(node.color);
+        let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+        let hovered = self.cards.hovered.as_deref() == Some(uid.as_str());
+        let edge = highlight(header_base, -25, -25);
+        let cap_h = (b.header.h as f32 * z).round();
+        let u0 = uid.clone();
+        let mut el = div()
+            .id(SharedString::from(format!("node:{uid}")))
+            .absolute()
+            .left(px(r.x as f32))
+            .top(px(r.y as f32))
+            .w(px(w))
+            .h(px(h))
+            .debug_selector(sel(format!("node:{uid}")))
+            .opacity(opacity)
+            .when_some(self.font.clone(), |d, f| d.font_family(f))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.cards.hovered = Some(u0.clone());
+                } else if this.cards.hovered.as_deref() == Some(u0.as_str()) {
+                    this.cards.hovered = None;
+                }
+                cx.notify();
+            }))
+            .child(if cap_h > 0.0 {
+                // Captions on: each pane its own box, lined round.
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(4.0 * z))
+                    .bg(hsla(blend(highlight(t.body_bg, if hovered { 4 } else { -4 }, 0), overlay)))
+                    .border(px(1.0))
+                    .border_color(hsla(with_alpha(edge, 140)))
+                    .debug_selector(sel(format!("pane:{uid}")))
+            } else {
+                // Without: no line, the group's body shows through, tinted
+                // only by the member's state (passthrough, disabled).
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(4.0 * z))
+                    .bg(hsla(overlay))
+                    .debug_selector(sel(format!("pane:{uid}")))
+            });
+        if cap_h > 0.0 {
+            let failed = node.error.is_some();
+            let ink = if failed { [255, 90, 90, 255] } else { title_on(t.title_ink, header_base) };
+            let tip = node.error.clone().map(SharedString::from);
+            el = el.child(
+                div()
+                    .id(SharedString::from(format!("caption:{uid}")))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(px(w))
+                    .h(px(cap_h))
+                    .rounded_t(px(4.0 * z))
+                    .bg(hsla(blend(with_alpha(header_base, 150), overlay)))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * z))
+                    .px(px(8.0 * z))
+                    .text_size(px(LABEL_PX * 1.1 * z * self.font_scale))
+                    .text_color(hsla(ink))
+                    .debug_selector(sel(format!("caption:{uid}")))
+                    .children(
+                        self.header_icon(node, ink, false, z)
+                            .map(|i| div().flex_none().ml(px(-2.0 * z)).child(i)),
+                    )
+                    // A double-click renames it here, as a node's header.
+                    .child(self.title_field(&uid, hsla(ink), false, z, cx).unwrap_or_else(|| {
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(sel(format!("title:{uid}")))
+                            .child(SharedString::from(node.title.clone()))
+                            .into_any_element()
+                    }))
+                    .when_some(tip, |d, tip| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    }),
+            );
+        }
+        if vp.zoom >= FORM_MIN_ZOOM && self.canvas.ghost_note(&uid).is_none() {
+            let top = cap_h + ((m.body_padding + FORM_TOP) as f32 * z);
+            let natural = b.header.h + 2.0 * m.body_padding + node.form_height;
+            if let Some(form) = self.node_form(node, top, b.rect.h - natural, window, cx, shown_fields) {
+                el = el.child(form);
+            }
+        }
+        el.into_any_element()
+    }
+
+    /// The canvas: the grid, groups, wires, nodes, minimap and menus, and
+    /// the pointer gestures over them (the dock's centre panel draws it).
+    pub(crate) fn surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.center_on_open {
+            let screen = self.screen();
+            // Once the canvas has a size and keeps it a frame (the dock
+            // settles its splits over the first frames).
+            let settled = self.cards.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
+            if screen.w > 0.0 && screen.h > 0.0 && settled {
+                if let Some(b) = self.canvas.layout.bounds() {
+                    let zoom = self.canvas.viewport.zoom;
+                    self.canvas.viewport.pan = Point::new(
+                        screen.w / 2.0 - (b.x + b.w / 2.0) * zoom,
+                        screen.h / 2.0 - (b.y + b.h / 2.0) * zoom,
+                    );
+                }
+                self.center_on_open = false;
+            } else {
+                // The canvas is laid out on this frame: centre on the next
+                // that has the same size.
+                window.request_animation_frame();
+            }
+        }
+        let vp = self.canvas.viewport;
+        let area = self.cards.area.clone();
+        let shown = self.canvas.visible(self.screen(), CULL_MARGIN);
+        // What the paint step strokes, layer by layer.
+        let world_view = vp.rect_to_world(self.screen());
+        let groups: Vec<Rect> =
+            shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
+        // Wires in their source port's type colour, each over its shadow and
+        // its outline (Qt's trace); one whose port has gone is drawn in red
+        // to its node's edge.
+        let th = self.theme.clone();
+        let g = th.geometry;
+        let z = vp.zoom as f32;
+        let mut strokes: Vec<Stroke> = Vec::new();
+        let detached = self.canvas.detached_wire().cloned();
+        for &i in &shown.wires {
+            let w = &self.canvas.layout.wires[i];
+            // A wire picked up by its input end is drawn as the pending wire.
+            if detached.as_ref() == Some(&w.wire) {
+                continue;
+            }
+            let line = w.polyline(32);
+            let src = self.canvas.graph.nodes.get(&w.wire.src);
+            // A wire from a passthrough, disabled or failed node takes its
+            // tint and fades with it.
+            let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+            let fade = |c: Rgba| with_alpha(c, (c[3] as f64 * wire_fade(overlay)).round() as u8);
+            let color = if w.dangling {
+                [255, 70, 70, 255]
+            } else {
+                let datatype = src
+                    .and_then(|n| n.outputs.iter().find(|p| p.name == w.wire.output))
+                    .map(|p| p.datatype.clone())
+                    .unwrap_or_default();
+                fade(blend(th.port_color(&datatype), overlay))
+            };
+            let width = g.trace_width as f32 * z;
+            // Qt's shadow pen is a pixel wider than the trace.
+            strokes.push(Stroke {
+                line: line.clone(),
+                color: fade(th.trace_shadow),
+                width: width + z,
+                offset: (1.5 * z, 2.5 * z),
+            });
+            strokes.push(Stroke {
+                line: line.clone(),
+                color: fade(th.trace_outline),
+                width: width + 2.0 * g.trace_outline_width as f32 * z,
+                offset: (0.0, 0.0),
+            });
+            strokes.push(Stroke { line, color, width, offset: (0.0, 0.0) });
+        }
+        // The wire being drawn: Qt's `DragTrace`, a dashed pen (`drag_style`)
+        // in the wire style.
+        let mut dashed: Vec<Stroke> = Vec::new();
+        // Let go over nothing, it stays drawn to where it was let go while
+        // the menu it opened is up.
+        let dropped = match self.menu.as_ref().map(|m| (&m.target, m.at)) {
+            Some((menu::MenuTarget::Drop { node, port, output }, at)) => {
+                self.canvas.loose_wire(node, port, *output, at)
+            }
+            _ => None,
+        };
+        if let Some(line) = self.canvas.pending_wire().or(dropped) {
+            dashed.push(Stroke {
+                line,
+                color: th.drag_color,
+                width: g.drag_width as f32 * z,
+                offset: (0.0, 0.0),
+            });
+        }
+        if let Some(b) = self.canvas.band() {
+            let corners = vec![
+                Point::new(b.x, b.y),
+                Point::new(b.x + b.w, b.y),
+                Point::new(b.x + b.w, b.y + b.h),
+                Point::new(b.x, b.y + b.h),
+                Point::new(b.x, b.y),
+            ];
+            strokes.push(Stroke { line: corners, color: th.sel_border, width: 1.0, offset: (0.0, 0.0) });
+        }
+        for gd in &self.canvas.guides {
+            let line = if gd.vertical {
+                vec![Point::new(gd.at, world_view.y), Point::new(gd.at, world_view.y + world_view.h)]
+            } else {
+                vec![Point::new(world_view.x, gd.at), Point::new(world_view.x + world_view.w, gd.at)]
+            };
+            strokes.push(Stroke {
+                line,
+                color: with_alpha(th.sel_border, 200),
+                width: 1.0,
+                offset: (0.0, 0.0),
+            });
+        }
+        // The grid, as Qt's `GridRenderer` draws it (none when too dense).
+        let grid_type = self.canvas.grid_type;
+        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
+        let mut dots: Vec<(Point, bool)> = Vec::new();
+        if grid_type.dots() {
+            for &(x, ax) in &xs {
+                for &(y, ay) in &ys {
+                    dots.push((Point::new(x, y), ax && ay));
+                }
+            }
+        }
+        let (grid_lines, grid_ys) = if grid_type.dots() { (Vec::new(), Vec::new()) } else { (xs, ys) };
+        let (grid_color, group_color) = (hsla(th.grid_color), hsla(with_alpha(th.sel_border, 170)));
+        // Qt's pens scale with the zoom and antialias, so a pen thinner than
+        // a pixel draws fainter, not thinner: a quad that small would snap
+        // to whole pixels unevenly (the grid shimmers). Each mark keeps a
+        // floor size, its color faded by the share of it the pen covers.
+        // Sizes are in device pixels (*sf* per logical one) and whole: a
+        // fractional pen would land on the pixel grid differently for each
+        // line and at each pan (the width flickers). The fraction the
+        // rounding drops comes back as alpha.
+        let dot_w = move |major: bool, sf: f32| {
+            let w = if major { weave_view::grid::DOT_MAJOR_WIDTH } else { weave_view::grid::DOT_WIDTH };
+            let (d, floor) = (w as f32 * z * sf, 1.5f32 * sf);
+            let mut c = grid_color;
+            if d < floor {
+                c.a *= (d / floor) * (d / floor);
+            }
+            let d = d.max(floor);
+            let n = d.round().max(1.0);
+            c.a *= ((d / n) * (d / n)).min(1.0);
+            (n, c)
+        };
+        let line_w = move |major: bool, sf: f32| {
+            let w = if major { weave_view::grid::LINE_MAJOR_WIDTH } else { weave_view::grid::LINE_WIDTH };
+            let d = w as f32 * z * sf;
+            let n = d.round().max(1.0);
+            let mut c = grid_color;
+            c.a *= (d / n).min(1.0);
+            (n, c)
+        };
+        let painter = canvas(
+            move |bounds, _window, _cx| {
+                area.set(bounds);
+                bounds
+            },
+            move |bounds, _prepaint, window, _cx| {
+                let o = bounds.origin;
+                let at = move |p: Point| {
+                    let s = vp.to_screen(p);
+                    point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+                };
+                let sf = window.scale_factor().max(0.5);
+                // A mark *n* device pixels wide centred on *c* starts on a
+                // whole device pixel, so equal pens look equal everywhere.
+                let edge = move |c: Pixels, n: f32| px((f32::from(c) * sf - n / 2.0).round() / sf);
+                for (p, major) in &dots {
+                    let (c, (n, color)) = (at(*p), dot_w(*major, sf));
+                    let d = px(n / sf);
+                    window.paint_quad(
+                        fill(Bounds::new(point(edge(c.x, n), edge(c.y, n)), size(d, d)), color)
+                            .corner_radii(d / 2.0),
+                    );
+                }
+                let (top, bottom) = (o.y, o.y + bounds.size.height);
+                let (left, right) = (o.x, o.x + bounds.size.width);
+                for &(x, major) in &grid_lines {
+                    let (c, (n, color)) = (at(Point::new(x, 0.0)).x, line_w(major, sf));
+                    window.paint_quad(fill(
+                        Bounds::new(point(edge(c, n), top), size(px(n / sf), bottom - top)),
+                        color,
+                    ));
+                }
+                for &(y, major) in &grid_ys {
+                    let (c, (n, color)) = (at(Point::new(0.0, y)).y, line_w(major, sf));
+                    window.paint_quad(fill(
+                        Bounds::new(point(left, edge(c, n)), size(right - left, px(n / sf))),
+                        color,
+                    ));
+                }
+                for r in &groups {
+                    let mut b = PathBuilder::stroke(px(1.5));
+                    let sat = |x: f64, y: f64| point(o.x + px(x as f32), o.y + px(y as f32));
+                    b.move_to(sat(r.x, r.y));
+                    b.line_to(sat(r.x + r.w, r.y));
+                    b.line_to(sat(r.x + r.w, r.y + r.h));
+                    b.line_to(sat(r.x, r.y + r.h));
+                    b.close();
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, group_color);
+                    }
+                }
+                for s in dashed {
+                    // Qt's DashLine: 4 widths on, 2 off.
+                    let wd = s.width.max(0.5);
+                    let mut b = round_stroke(wd).dash_array(&[px(4.0 * wd), px(2.0 * wd)]);
+                    for (i, p) in s.line.iter().enumerate() {
+                        if i == 0 {
+                            b.move_to(at(*p));
+                        } else {
+                            b.line_to(at(*p));
+                        }
+                    }
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, hsla(s.color));
+                    }
+                }
+                for s in strokes {
+                    let mut b = round_stroke(s.width.max(0.5));
+                    let d = point(px(s.offset.0), px(s.offset.1));
+                    for (i, p) in s.line.iter().enumerate() {
+                        if i == 0 {
+                            b.move_to(at(*p) + d);
+                        } else {
+                            b.line_to(at(*p) + d);
+                        }
+                    }
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, hsla(s.color));
+                    }
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+
+        let nodes = self.nodes(&shown.boxes, window, cx);
+        let minimap = self.minimap_overlay(window, cx);
+        let catalog = self.menu_overlay(cx);
+        let surface = div()
+            .id("canvas")
+            .debug_selector(sel("canvas".into()))
+            .relative()
+            .flex_1()
+            .h_full()
+            .overflow_hidden()
+            .bg(hsla(th.canvas_bg))
+            .when(
+                self.cards.grip_hovered.is_some()
+                    || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. }),
+                |s| s.cursor_nwse_resize(),
+            )
+            // A group's splitter handle: along its axis.
+            .when_some(self.gutter_cursor(), |s, horizontal| {
+                if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
+            })
+            // Off the canvas, no grip is under the pointer.
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !*over
+                    && (this.cards.grip_hovered.take().is_some() | this.cards.gutter_hovered.take().is_some())
+                {
+                    cx.notify();
+                }
+            }))
+            .child(painter)
+            .children(nodes)
+            .children(minimap)
+            .children(catalog)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_canvas(window, cx);
+                    // A press moves the selection, and the keyboard with it: an
+                    // edit left without it is committed first (a headless click
+                    // sends no blur, `09` §A5.2).
+                    this.flush_pending_edits_in(window, cx);
+                    let p = this.local(ev.position);
+                    if this.menu.is_some() {
+                        // A click outside the menu closes it (its own
+                        // entries handle their clicks first).
+                        this.menu = None;
+                        this.menus.menu_input = None;
+                        this.menus.menu_subscription = None;
+                    }
+                    if ev.click_count >= 2 {
+                        let ctrl = ev.modifiers.control || ev.modifiers.platform;
+                        match this.canvas.hit(p) {
+                            // A double-click on a port takes its wires off
+                            // (Qt's `_clear_port_connections`).
+                            weave_view::Hit::Port { node, name, output } => {
+                                this.canvas.cancel();
+                                let r = this.canvas.disconnect_port(&node, &name, output);
+                                this.report(r);
+                                cx.notify();
+                                return;
+                            }
+                            // Ctrl + double-click clones the node (Qt's
+                            // `_execute_clone`).
+                            weave_view::Hit::Node { uid, .. } if ctrl => {
+                                this.canvas.cancel();
+                                let r = this.canvas.clone_node(&uid);
+                                this.report(r);
+                                cx.notify();
+                                return;
+                            }
+                            _ => {}
+                        }
+                        // A group's header: a double-click on its title
+                        // renames it there; elsewhere on it, nothing (its
+                        // diamond configures it).
+                        let world = this.canvas.viewport.to_world(p);
+                        let group = match this.canvas.hit(p) {
+                            weave_view::Hit::Node { uid, header: true } => this
+                                .canvas
+                                .layout
+                                .group_of(&uid)
+                                .filter(|g| g.header.contains(world))
+                                .map(|g| g.uid.clone()),
+                            _ => None,
+                        };
+                        if let Some(g) = group {
+                            this.canvas.cancel();
+                            if this.on_group_title(&g, p, window) {
+                                cx.defer_in(window, move |this, window, cx| this.edit_title(&g, window, cx));
+                            }
+                            return;
+                        }
+                        // A double-click on a title renames the node there.
+                        if let Some(uid) = this.title_at(p) {
+                            this.canvas.cancel();
+                            // After the press: the window's own focus
+                            // handling would take the field's focus back.
+                            cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
+                            return;
+                        }
+                    }
+                    this.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_canvas(window, cx);
+                    this.flush_pending_edits_in(window, cx);
+                    let p = this.local(ev.position);
+                    this.menu = None;
+                    // Ctrl + right double-click frames the node there, or
+                    // everything (Qt's `_focus_on_item`).
+                    if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
+                        this.menus.right_down = None;
+                        this.canvas.selection = match this.canvas.hit(p) {
+                            weave_view::Hit::Node { uid, .. } => [uid].into_iter().collect(),
+                            _ => Default::default(),
+                        };
+                        let screen = this.screen();
+                        this.canvas.focus_selection(screen);
+                        cx.notify();
+                        return;
+                    }
+                    this.menus.right_down = Some(p);
+                    // A right drag on the empty canvas pans, as in Qt.
+                    this.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    let p = this.local(ev.position);
+                    this.last_outcome = Some(this.canvas.pointer_up(p));
+                    // A click, not a drag: the menu for what is under it
+                    // (not with Ctrl, which Qt keeps for framing).
+                    let ctrl = ev.modifiers.control || ev.modifiers.platform;
+                    if this
+                        .menus
+                        .right_down
+                        .take()
+                        .is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
+                        && !ctrl
+                    {
+                        this.context_menu(p, window, cx);
+                    }
+                    this.menus.right_field = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
+                    let p = this.local(ev.position);
+                    this.canvas.pointer_down(p, PointerButton::Middle, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_modifiers_changed(cx.listener(|this, ev: &gpui_kit::ModifiersChangedEvent, _w, cx| {
+                this.canvas.modifiers = mods(&ev.modifiers);
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
+                this.canvas.modifiers = mods(&ev.modifiers);
+                let p = this.local(ev.position);
+                let (was, due) = (this.minimap.minimized(), this.minimap.due());
+                if this.minimap_move(p) {
+                    this.cards.grip_hovered = None;
+                    cx.notify();
+                } else if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
+                    this.canvas.pointer_move(p);
+                    cx.notify();
+                } else {
+                    // The grip under the pointer, by the canvas's own hit
+                    // test, so it lights up wherever a press would take it.
+                    let grip = this.canvas.grip_at(p);
+                    let gutter = if grip.is_none() { this.canvas.gutter_at(p) } else { None };
+                    if grip != this.cards.grip_hovered || gutter != this.cards.gutter_hovered {
+                        this.cards.grip_hovered = grip;
+                        this.cards.gutter_hovered = gutter;
+                        cx.notify();
+                    } else if this.minimap.minimized() != was || this.minimap.due() != due {
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    if this.minimap_release() {
+                        cx.notify();
+                        return;
+                    }
+                    let p = this.local(ev.position);
+                    let outcome = this.canvas.pointer_up(p);
+                    match &outcome {
+                        Outcome::Refused(e) => this.status = Some(e.to_string()),
+                        Outcome::Dropped { node, port, output, at } => {
+                            let target =
+                                MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
+                            this.open_menu(target, *at, window, cx);
+                        }
+                        _ => {}
+                    }
+                    this.last_outcome = Some(outcome);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, ev: &MouseUpEvent, _w, cx| {
+                    let p = this.local(ev.position);
+                    this.last_outcome = Some(this.canvas.pointer_up(p));
+                    cx.notify();
+                }),
+            )
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _w, cx| {
+                // Qt zooms one step a wheel event, in when the wheel turns
+                // up (a positive delta); smooth scrolling adds up to steps.
+                let notches = match ev.delta {
+                    ScrollDelta::Lines(l) if l.y != 0.0 => l.y.signum() as i32,
+                    ScrollDelta::Lines(_) => 0,
+                    ScrollDelta::Pixels(p) => {
+                        this.cards.wheel_rest += f32::from(p.y);
+                        let n = (this.cards.wheel_rest / WHEEL_NOTCH_PX).trunc();
+                        this.cards.wheel_rest -= n * WHEEL_NOTCH_PX;
+                        n as i32
+                    }
+                };
+                if notches != 0 {
+                    let p = this.local(ev.position);
+                    this.canvas.scroll(p, notches);
+                    cx.notify();
+                }
+            }));
+
+        surface.into_any_element()
+    }
+
+    pub(crate) fn ext_panel_body(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut body = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .bg(cx.theme().sidebar)
+            .text_color(cx.theme().sidebar_foreground)
+            .debug_selector(sel(format!("ext-panel:{id}")));
+        match self.extensions.resolve_dock_or_fallback(
+            id,
+            cx.theme().muted_foreground,
+            &format!("ext-panel:{id}"),
+        ) {
+            Ok(ext) => {
+                let ctx = weave_gpui_ext::DockCtx::new(id, self.extension_host(cx));
+                body = body.child(ext.build(&ctx, window, cx));
+            }
+            Err(fallback) => body = body.child(fallback),
+        }
+        body.into_any_element()
+    }
+
+    /// Show every registered `silk.*` dock: the next frame's placement pass
+    /// (`sync_dock`) brings them into the dock.
+    pub(crate) fn show_all_ext_panels(&mut self) {
+        for v in self.ext_open.values_mut() {
+            *v = true;
+        }
+    }
+
+    /// Close every registered `silk.*` dock (`show_all_ext_panels`, reversed).
+    pub(crate) fn hide_all_ext_panels(&mut self) {
+        for v in self.ext_open.values_mut() {
+            *v = false;
+        }
+    }
+
+    pub(crate) fn extension_host(&self, cx: &Context<Self>) -> Rc<dyn weave_gpui_ext::ExtensionHost> {
+        Rc::new(WeaveHost {
+            window: cx.entity().downgrade(),
+            client: self.canvas.client.shared(),
+            notice: self.ext_notice.clone(),
+        })
+    }
+
+    pub(crate) fn build_field_ctx(
+        &self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        zoom: f32,
+        cx: &Context<Self>,
+    ) -> weave_gpui_ext::FieldCtx {
+        let (node_kind, displays) = self
+            .canvas
+            .graph
+            .nodes
+            .get(uid)
+            .map(|n| (n.kind.clone(), n.displays.clone()))
+            .unwrap_or_default();
+        let scope = f.name.as_deref().and_then(|n| displays.get(n).cloned());
+        let default = f.name.as_deref().and_then(|n| {
+            self.canvas
+                .kinds
+                .get(&node_kind)
+                .and_then(|decl| Form::from_declaration(decl).get(n).map(|d| d.value.clone()))
+        });
+        weave_gpui_ext::FieldCtx::new(
+            uid,
+            node_kind,
+            f.clone(),
+            displays,
+            scope,
+            default,
+            place,
+            zoom,
+            self.extension_host(cx),
         )
     }
 }
