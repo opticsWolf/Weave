@@ -43,3 +43,37 @@ fn the_binary_prints_its_usage() {
     assert!(usage.starts_with("usage: weave-control"), "{usage}");
     assert!(usage.contains("--tcp ADDR") && usage.contains("--mcp"), "{usage}");
 }
+
+/// Q1: a stdio client that writes large requests, closes stdin, and only starts
+/// reading stdout after the TCP writer grace would have elapsed must still
+/// receive every queued reply (never dropped by a detached writer on exit).
+#[test]
+fn stdio_client_that_closes_stdin_before_reading_gets_every_reply() {
+    use std::io::Read;
+    use std::time::Duration;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weave-control"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for id in 1..=3 {
+            writeln!(stdin, r#"{{"jsonrpc":"2.0","id":{id},"method":"graph.kinds"}}"#).unwrap();
+        }
+        stdin.flush().unwrap();
+    }
+    // Pause well past the TCP writer grace (500 ms + 600 ms) before reading stdout.
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut stdout = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut stdout).unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    let replies: Vec<J> = stdout.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(replies.len(), 3, "expected all 3 replies, got {}", replies.len());
+    for (idx, reply) in replies.iter().enumerate() {
+        assert_eq!(reply["id"], (idx + 1) as i64);
+        assert!(reply["result"]["kinds"].is_array(), "{reply}");
+    }
+}

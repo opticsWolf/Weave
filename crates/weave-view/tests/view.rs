@@ -1708,6 +1708,10 @@ fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
                 _ => Ok(json!({})),
             }
         }
+
+        fn needs_resync(&mut self) -> bool {
+            false
+        }
     }
 
     let client = ScriptedClient {

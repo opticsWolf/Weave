@@ -3172,3 +3172,84 @@ fn every_builtin_method_is_asked_the_same_of_its_host() {
         "the dispatcher's pre-dispatch behaviour changed: every row is a method's hooks, in order"
     );
 }
+
+/// Q2: a live TCP subscriber that stops reading for longer than the socket
+/// write timeout (500 ms) while large events are logged must NOT be
+/// disconnected — once it resumes reading, its next request is still answered.
+#[test]
+fn a_tcp_subscriber_that_stalls_past_the_write_timeout_stays_connected() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+    use weave_control::server::{Protocol, Server, TcpConfig};
+
+    let mut server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let mut control = Control::new().with_drafts(true);
+    let mut session = NativeSession::with_catalog();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_srv = stop.clone();
+
+    let srv = std::thread::spawn(move || {
+        while !stop_srv.load(std::sync::atomic::Ordering::Acquire) {
+            server.poll(&mut control, &mut session);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+
+    // Subscriber connection: subscribes from 0, then stops reading.
+    let mut sub_stream = TcpStream::connect(addr).unwrap();
+    sub_stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut sub_reader = BufReader::new(sub_stream.try_clone().unwrap());
+    writeln!(sub_stream, r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#)
+        .unwrap();
+    sub_stream.flush().unwrap();
+    let mut line = String::new();
+    sub_reader.read_line(&mut line).unwrap();
+    let sub: J = serde_json::from_str(&line).unwrap();
+    assert_eq!(sub["id"], 1);
+
+    // Producer connection: logs 400 x 64 KiB events while subscriber is stalled.
+    let mut prod = TcpStream::connect(addr).unwrap();
+    let mut prod_reader = BufReader::new(prod.try_clone().unwrap());
+    let pad = "x".repeat(64 * 1024);
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "app.request_relaunch",
+        "params": { "reason": pad }
+    })
+    .to_string();
+    let mut prod_line = String::new();
+    for _ in 0..400 {
+        writeln!(prod, "{req}").unwrap();
+        prod.flush().unwrap();
+        prod_line.clear();
+        prod_reader.read_line(&mut prod_line).unwrap();
+    }
+
+    // Stall subscriber reading for 1.8 s (> 3x the 500 ms write timeout).
+    std::thread::sleep(Duration::from_millis(1800));
+
+    // Now send a fresh request on the stalled subscriber and drain until we see its reply.
+    writeln!(sub_stream, r#"{{"jsonrpc":"2.0","id":2,"method":"graph.describe","params":{{}}}}"#).unwrap();
+    sub_stream.flush().unwrap();
+
+    loop {
+        line.clear();
+        let n = sub_reader.read_line(&mut line).expect("stalled subscriber must stay connected");
+        assert!(n > 0, "connection closed during stall");
+        let msg: J = serde_json::from_str(&line).unwrap();
+        if msg.get("id") == Some(&json!(2)) {
+            assert!(msg["result"]["nodes"].is_array(), "{msg}");
+            break;
+        }
+    }
+
+    drop(prod_reader);
+    drop(prod);
+    drop(sub_reader);
+    drop(sub_stream);
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    srv.join().unwrap();
+}

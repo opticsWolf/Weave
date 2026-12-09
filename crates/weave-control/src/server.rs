@@ -85,16 +85,15 @@ pub const REPLY_RESERVE: usize = 64;
 /// How many messages may wait for [`Server::poll`] before the readers wait:
 /// a flood backs up on the sockets behind this, rather than in memory.
 pub const SERVER_QUEUE: usize = 1024;
-/// How long a write may make no progress at all on an accepted socket before
-/// it fails: a peer that half-closed and stopped reading must not park a
-/// writer thread for good (P13).
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long [`Server::end`] lets a writer flush what was queued for it -- the
-/// replies to the last requests -- before it shuts the socket to unblock it.
+/// How long [`Server::end`] lets a TCP writer flush what was queued for it --
+/// the replies to the last requests -- before it shuts the socket to unblock it
+/// (P13). No `SO_SNDTIMEO` is set on accepted sockets: a live stalled
+/// subscriber must never be disconnected (Q2), and retrying after a Winsock
+/// send timeout risks duplicate bytes on the stream.
 const WRITER_GRACE: Duration = Duration::from_millis(500);
-/// How long a writer whose socket was shut is given to notice before its
-/// thread is left detached: a blocking write a `shutdown` cannot interrupt
-/// (Winsock) must not freeze the server loop.
+/// How long a TCP writer whose socket was shut is given to notice before its
+/// thread is left detached (e.g. Winsock where `shutdown` may not interrupt a
+/// blocked `send`).
 const WRITER_EXIT: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,11 +470,6 @@ impl Server {
         let counting = active.clone();
         thread::Builder::new().name("weave-control-accept".into()).spawn(move || {
             for stream in listener.incoming().flatten() {
-                // A peer that stops reading must not park a writer for good:
-                // a write that makes no progress for this long fails, so
-                // `Server::end` can join a writer whose socket it could not
-                // unblock itself (P13).
-                let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
                 if counting.load(Ordering::Acquire) >= max_connections {
                     // Over the cap: refuse the socket before a thread is
                     // made for it, so a flood costs no memory.
@@ -623,20 +617,27 @@ impl Server {
     /// Forget one connection, letting its writer write what was queued first:
     /// the replies to the last requests.
     ///
-    /// The wait for that writer is bounded, because a peer that stopped reading
-    /// parks it in a blocking write that never returns (P13). Dropping the queue
-    /// is what tells the writer there is nothing more to come; once the grace
-    /// is up the socket is shut, which fails that write at once, and a writer
-    /// that still does not finish -- a blocking write a `shutdown` cannot
-    /// interrupt, or a pipe with no halves to shut -- is left detached rather
-    /// than joined. It ends when its own write times out; joining it would
-    /// freeze every other connection in the meantime.
+    /// For a local pipe (`Transport::Local`, e.g. stdio), the peer is this
+    /// process's own trusted client and may close stdin before reading stdout:
+    /// we always join its writer so no queued replies are lost at process exit
+    /// (Q1).
+    ///
+    /// For a TCP socket, the wait is bounded (P13): once `WRITER_GRACE` is up,
+    /// `abort_write` is set and the socket is shut so a stalled writer wakes
+    /// promptly instead of freezing the server loop.
     fn end(&mut self, conn: u64) {
         let Some(mut c) = self.conns.remove(&conn) else { return };
+        let transport = c.transport;
         let writer = c.writer.take();
         let finished = c.finished.take();
         let socket = c.socket.take();
         drop(c);
+        if transport == Transport::Local {
+            if let Some(w) = writer {
+                let _ = w.join();
+            }
+            return;
+        }
         let mut flushed = finished_writing(finished.as_ref(), WRITER_GRACE);
         if !flushed {
             if let Some(socket) = &socket {
@@ -1124,12 +1125,49 @@ fn error_response(id: J, e: RpcError) -> J {
 
 // ── the launch token ─────────────────────────────────────────────────────
 
-/// The token a launch's socket connections authenticate with, and the file
-/// this process generated it into (kept until `serve` returns, then
-/// removed).
+/// Where a TCP launch's token came from, so the startup banner reports the
+/// truth rather than claiming `--no-auth` whenever no generated file exists (Q6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TokenSource {
+    /// `--no-auth`: connections are genuinely unauthenticated.
+    Disabled,
+    /// Literal token from `--token`.
+    Flag,
+    /// Token read from `--token-file <path>`.
+    FlagFile(PathBuf),
+    /// Token read from `WEAVE_CONTROL_TOKEN`.
+    Env,
+    /// Fresh 32-byte token written to this launch's own token file.
+    GeneratedFile(PathBuf),
+}
+
+impl TokenSource {
+    /// Human-readable stderr startup banner line for *program*.
+    pub fn banner(&self, program: &str) -> String {
+        match self {
+            TokenSource::GeneratedFile(path) => format!(
+                "{program}: token in {} (pass --connect-token-file, WEAVE_CONTROL_TOKEN_FILE or WEAVE_CONTROL_TOKEN)",
+                path.display()
+            ),
+            TokenSource::Flag => format!("{program}: TCP connections authenticated (token from --token)"),
+            TokenSource::FlagFile(path) => {
+                format!("{program}: TCP connections authenticated (token from --token-file {})", path.display())
+            }
+            TokenSource::Env => {
+                format!("{program}: TCP connections authenticated (token from WEAVE_CONTROL_TOKEN)")
+            }
+            TokenSource::Disabled => format!("{program}: --no-auth: TCP connections are not authenticated"),
+        }
+    }
+}
+
+/// The token a launch's socket connections authenticate with, how it was
+/// sourced, and the file this process generated it into (kept until `serve`
+/// returns, then removed).
 pub struct Launch {
     pub token: Option<String>,
     pub file: Option<TokenFile>,
+    pub source: TokenSource,
 }
 
 /// A per-process token file: `0600` under a `0700` folder on Unix, the
@@ -1169,9 +1207,10 @@ pub struct TcpOptions {
 impl TcpOptions {
     /// The listener's terms for *addr*: refuse what cannot be, take the
     /// token from where it was named, or make one and write it to this
-    /// process's token file. The caller holds the [`TokenFile`] it returns
-    /// until it stops serving, and the file goes with it.
-    pub fn config(self, addr: impl Into<String>) -> std::io::Result<(TcpConfig, Option<TokenFile>)> {
+    /// process's token file. The caller holds the returned [`Launch`] (and its
+    /// [`TokenFile`], if any) until it stops serving, and prints
+    /// `launch.source.banner(...)`.
+    pub fn config(self, addr: impl Into<String>) -> std::io::Result<(TcpConfig, Launch)> {
         if self.no_auth && self.allow_remote {
             return Err(invalid_input(
                 "--no-auth refuses --allow-remote: a server on the network must authenticate",
@@ -1184,12 +1223,12 @@ impl TcpOptions {
         let config = TcpConfig {
             addr: addr.into(),
             allow_remote: self.allow_remote,
-            token: launch.token,
+            token: launch.token.clone(),
             allow_plugins: self.allow_plugins,
             allow_namespaces: self.allow_namespaces,
             ..TcpConfig::default()
         };
-        Ok((config, launch.file))
+        Ok((config, launch))
     }
 }
 
@@ -1197,48 +1236,49 @@ fn invalid_input(message: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
 }
 
-/// The token a launch's socket connections authenticate with: `--token`,
-/// `--token-file`, `WEAVE_CONTROL_TOKEN_FILE`, `WEAVE_CONTROL_TOKEN`,
-/// `--no-auth` (none), or a fresh 32-byte secret written to this process's
-/// token file.
+/// The token a launch's socket connections authenticate with: `--no-auth`
+/// (none), `--token`, `--token-file`, `WEAVE_CONTROL_TOKEN`, or a fresh
+/// 32-byte secret written to this process's token file.
 ///
-/// A flag beats an environment variable, and the file variable beats the
-/// literal one, because a file is where a launcher that generated a token put
-/// it: `--token` / `--token-file`, then `WEAVE_CONTROL_TOKEN_FILE`, then
-/// `WEAVE_CONTROL_TOKEN`. `--no-auth` is a flag of its own and says what the
-/// launch is -- without a token -- so it is honoured before either variable.
+/// `WEAVE_CONTROL_TOKEN_FILE` is deliberately **client-side only** (Q3): a
+/// user exports it to point `weave-gpui --connect` or Silk at a running
+/// server's generated token file, which is deleted when that server exits. If
+/// the server read it too, a stale export would prevent the next server from
+/// starting and a live export would silently hijack another server's token.
 pub fn launch_token(
     literal: Option<String>,
     token_file: Option<PathBuf>,
     no_auth: bool,
 ) -> std::io::Result<Launch> {
+    launch_token_with(literal, token_file, no_auth, |name| std::env::var_os(name))
+}
+
+fn launch_token_with(
+    literal: Option<String>,
+    token_file: Option<PathBuf>,
+    no_auth: bool,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> std::io::Result<Launch> {
     if no_auth {
-        return Ok(Launch { token: None, file: None });
+        return Ok(Launch { token: None, file: None, source: TokenSource::Disabled });
     }
     if let Some(token) = literal {
-        return Ok(Launch { token: Some(token), file: None });
+        return Ok(Launch { token: Some(token), file: None, source: TokenSource::Flag });
     }
     if let Some(path) = token_file {
-        return Ok(Launch { token: Some(read_token(&path)?), file: None });
+        let token = read_token(&path)?;
+        return Ok(Launch { token: Some(token), file: None, source: TokenSource::FlagFile(path) });
     }
-    // `WEAVE_CONTROL_TOKEN_FILE`: where a launcher that generated the token
-    // wrote it -- Silk's, and now Weave's own (`weave-control --tcp` prints the
-    // path of the file it made, and a client hands the same path back) (P11).
-    if let Some(path) = std::env::var_os("WEAVE_CONTROL_TOKEN_FILE") {
-        let path = PathBuf::from(path);
-        if !path.as_os_str().is_empty() {
-            return Ok(Launch { token: Some(read_token(&path)?), file: None });
-        }
-    }
-    if let Some(token) = std::env::var_os("WEAVE_CONTROL_TOKEN") {
+    if let Some(token) = env("WEAVE_CONTROL_TOKEN") {
         let token = token.to_string_lossy().trim().to_string();
         if !token.is_empty() {
-            return Ok(Launch { token: Some(token), file: None });
+            return Ok(Launch { token: Some(token), file: None, source: TokenSource::Env });
         }
     }
     let token = fresh_token()?;
     let file = write_token(&token)?;
-    Ok(Launch { token: Some(token), file: Some(file) })
+    let source = TokenSource::GeneratedFile(file.path().to_path_buf());
+    Ok(Launch { token: Some(token), file: Some(file), source })
 }
 
 /// The token *path* holds, trimmed: a file with nothing but whitespace is a
@@ -1370,11 +1410,27 @@ fn host_label() -> String {
 }
 
 /// This machine's name as the platform reports it, or empty when it cannot be
-/// read: the kernel's own name first, because an environment variable can be
-/// set to anything a shell was told and two launches on one machine must agree
-/// on the label for either to sweep the other's files; then `HOSTNAME` (how a
-/// shell reports it) and `%COMPUTERNAME%` on Windows, which has no such file.
+/// read: `gethostname(2)` first on Unix (so macOS, Linux, and BSDs all get the
+/// real host name rather than falling back to `"local"`, Q7), then `/proc` /
+/// `/etc/hostname`, then `HOSTNAME` / `COMPUTERNAME`.
 fn host_name() -> String {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn gethostname(name: *mut core::ffi::c_char, len: usize) -> i32;
+        }
+        let mut buf = [0u8; 256];
+        // SAFETY: `buf` is a writable byte buffer of length `buf.len()`.
+        if unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0 {
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            if let Ok(name) = std::str::from_utf8(&buf[..end]) {
+                let name = name.trim().to_string();
+                if !name.is_empty() {
+                    return name;
+                }
+            }
+        }
+    }
     let files: &[&str] = if cfg!(unix) { &["/proc/sys/kernel/hostname", "/etc/hostname"] } else { &[] };
     for path in files {
         if let Ok(name) = std::fs::read_to_string(path) {
@@ -1871,54 +1927,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Serializes the test that owns this process's two token variables: they
-    /// are the process's, not a thread's.
-    static TOKEN_ENV_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
-    fn a_token_file_in_the_environment_is_read_before_the_token_itself() {
-        // P11: `WEAVE_CONTROL_TOKEN_FILE` is the other of Weave's own two
-        // names, and it wins over `WEAVE_CONTROL_TOKEN` exactly as
-        // `--token-file` wins over `--token`.
-        let _gate = TOKEN_ENV_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    fn launch_token_ignores_client_token_file_env_and_reports_truthful_banners() {
+        // Q3 & Q6 & Q10: no global `set_var`; server ignores client-side
+        // `WEAVE_CONTROL_TOKEN_FILE` (a stale path must not break server start),
+        // honours flags + `WEAVE_CONTROL_TOKEN`, and reports the real source.
         let dir = std::env::temp_dir().join(format!("weave-control-token-env-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a folder for the tokens");
-        let path = dir.join("handed-over.token");
-        std::fs::write(&path, "from-a-file\n").expect("a token file");
         let flag = dir.join("flag.token");
         std::fs::write(&flag, "from-the-flag\n").expect("a token file");
+        let stale = dir.join("does-not-exist.token");
 
-        let previous_file = std::env::var_os("WEAVE_CONTROL_TOKEN_FILE");
-        let previous_token = std::env::var_os("WEAVE_CONTROL_TOKEN");
-        std::env::set_var("WEAVE_CONTROL_TOKEN_FILE", &path);
-        std::env::set_var("WEAVE_CONTROL_TOKEN", "from-the-variable");
-
-        let launch = launch_token(None, None, false).expect("the environment's token file");
-        assert_eq!(launch.token.as_deref(), Some("from-a-file"), "the file wins over the variable");
-        assert!(launch.file.is_none(), "a token somebody else wrote is not this launch's to remove");
-
-        // A flag wins over both, and `--no-auth` says the launch has no token.
-        let launch = launch_token(None, Some(flag), false).expect("the flag's token file");
-        assert_eq!(launch.token.as_deref(), Some("from-the-flag"));
-        let launch = launch_token(None, None, true).expect("no auth");
-        assert!(launch.token.is_none() && launch.file.is_none());
-
-        // Without the file variable the literal one is read, as before.
-        std::env::remove_var("WEAVE_CONTROL_TOKEN_FILE");
-        let launch = launch_token(None, None, false).expect("the literal variable");
+        // Stale WEAVE_CONTROL_TOKEN_FILE with WEAVE_CONTROL_TOKEN set uses the env token.
+        let launch = launch_token_with(None, None, false, |name| match name {
+            "WEAVE_CONTROL_TOKEN_FILE" => Some(stale.as_os_str().to_os_string()),
+            "WEAVE_CONTROL_TOKEN" => Some(std::ffi::OsString::from("from-the-variable")),
+            _ => None,
+        })
+        .expect("stale client token file env must not block server start");
         assert_eq!(launch.token.as_deref(), Some("from-the-variable"));
+        assert_eq!(launch.source, TokenSource::Env);
+        assert!(
+            !launch.source.banner("weave-control").contains("--no-auth"),
+            "banner must not claim --no-auth when authenticated: {}",
+            launch.source.banner("weave-control")
+        );
 
-        restore("WEAVE_CONTROL_TOKEN_FILE", previous_file);
-        restore("WEAVE_CONTROL_TOKEN", previous_token);
+        // --token-file wins over WEAVE_CONTROL_TOKEN.
+        let launch = launch_token_with(None, Some(flag.clone()), false, |name| {
+            (name == "WEAVE_CONTROL_TOKEN").then(|| std::ffi::OsString::from("from-the-variable"))
+        })
+        .expect("the flag's token file");
+        assert_eq!(launch.token.as_deref(), Some("from-the-flag"));
+        assert_eq!(launch.source, TokenSource::FlagFile(flag));
+        assert!(launch.source.banner("weave-control").contains("--token-file"));
+
+        // --token reports Flag, never --no-auth.
+        let launch = launch_token_with(Some("abc".into()), None, false, |_| None).expect("literal flag");
+        assert_eq!(launch.token.as_deref(), Some("abc"));
+        assert_eq!(launch.source, TokenSource::Flag);
+        assert!(launch.source.banner("weave-control").contains("--token"));
+        assert!(!launch.source.banner("weave-control").contains("--no-auth"));
+
+        // --no-auth is the only case that reports --no-auth.
+        let launch = launch_token_with(None, None, true, |_| None).expect("no auth");
+        assert!(launch.token.is_none() && launch.file.is_none());
+        assert_eq!(launch.source, TokenSource::Disabled);
+        assert!(launch.source.banner("weave-control").contains("--no-auth"));
+
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Put one of the process's token variables back the way the test found it.
-    fn restore(name: &str, previous: Option<std::ffi::OsString>) {
-        match previous {
-            Some(value) => std::env::set_var(name, value),
-            None => std::env::remove_var(name),
-        }
     }
 }

@@ -294,6 +294,10 @@ impl Client for Recorded {
     fn pushed(&mut self) -> Vec<J> {
         self.inner.pushed()
     }
+
+    fn needs_resync(&mut self) -> bool {
+        self.inner.needs_resync()
+    }
 }
 
 /// How many `param.set` calls went out for *name* since *from*.

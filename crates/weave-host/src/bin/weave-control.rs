@@ -34,7 +34,7 @@ const USAGE: &str = "usage: weave-control [--mcp] [--tcp ADDR [TCP OPTIONS]] [--
   --tcp ADDR              serve ADDR (loopback only unless --allow-remote)
   --allow-remote          serve a non-loopback address: a decision, not a default
   --token TOKEN           the token a connection must present (or WEAVE_CONTROL_TOKEN)
-  --token-file PATH       read that token from PATH (or WEAVE_CONTROL_TOKEN_FILE)
+  --token-file PATH       read that token from PATH
   --no-auth               serve TCP without a token (refused with --allow-remote)
   --allow-tcp-plugins     let TCP connections call plugins.load/reload/unload
   --allow-tcp-silk        let TCP connections call the silk.* namespace
@@ -119,17 +119,10 @@ fn main() {
     let mut token_file = None;
     match tcp {
         Some(addr) => {
-            let (config, file) =
+            let (config, launch) =
                 tcp_options.config(addr.clone()).unwrap_or_else(|e| die(&format!("--tcp {addr}: {e}")));
-            token_file = file;
-            match &token_file {
-                Some(file) => eprintln!(
-                    "weave-control: token in {} (pass --token-file, WEAVE_CONTROL_TOKEN_FILE or \
-                     WEAVE_CONTROL_TOKEN)",
-                    file.path().display()
-                ),
-                None => eprintln!("weave-control: --no-auth: TCP connections are not authenticated"),
-            }
+            eprintln!("{}", launch.source.banner("weave-control"));
+            token_file = launch.file;
             match server.listen_tcp(config, protocol) {
                 Ok(local) => eprintln!("weave-control: listening on {local}"),
                 Err(e) => die(&format!("--tcp {addr}: {e}")),

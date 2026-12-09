@@ -52,10 +52,9 @@ pub trait Client {
     /// Whether a pushed `weave.events` note said it is **incomplete**: the
     /// server's event log no longer reaches back to this client, so the events
     /// the note left out are gone for good. A view answers that by reading the
-    /// whole graph again (P4); reading this clears it.
-    fn needs_resync(&mut self) -> bool {
-        false
-    }
+    /// whole graph again (P4); reading this clears it. Required (no default
+    /// `false`) so wrapper clients cannot silently drop the flag (Q11).
+    fn needs_resync(&mut self) -> bool;
 }
 
 impl<C: Client + ?Sized> Client for Box<C> {
@@ -217,5 +216,9 @@ impl Client for Local {
         self.control
             .call(self.session.as_mut(), method, &params)
             .map_err(|e| ViewError::new(e.code, e.message))
+    }
+
+    fn needs_resync(&mut self) -> bool {
+        false
     }
 }

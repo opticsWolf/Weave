@@ -851,6 +851,10 @@ impl Client for ArrayDisplay {
             _ => self.inner.call(method, params),
         }
     }
+
+    fn needs_resync(&mut self) -> bool {
+        self.inner.needs_resync()
+    }
 }
 
 #[gpui_kit::test]
@@ -3752,6 +3756,10 @@ impl Client for Recorded {
 
     fn pushed(&mut self) -> Vec<J> {
         self.inner.pushed()
+    }
+
+    fn needs_resync(&mut self) -> bool {
+        self.inner.needs_resync()
     }
 }
 

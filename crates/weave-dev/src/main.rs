@@ -107,7 +107,7 @@ const USAGE: &str = "usage: weave-dev <command> ...
       (JSON-RPC, or MCP) on stdio or TCP
         --allow-remote          serve a non-loopback address
         --token TOKEN           the token a connection must present (or WEAVE_CONTROL_TOKEN)
-        --token-file PATH       read that token from PATH (or WEAVE_CONTROL_TOKEN_FILE)
+        --token-file PATH       read that token from PATH
         --no-auth               serve TCP without a token (refused with --allow-remote)
         --allow-tcp-plugins     let TCP connections call plugins.load/reload/unload
         --allow-tcp-silk        let TCP connections call the silk.* namespace
@@ -413,19 +413,10 @@ fn serve(
     let mut token_file = None;
     match tcp {
         Some(addr) => {
-            let (config, file) =
+            let (config, launch) =
                 tcp_options.config(addr.clone()).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
-            token_file = file;
-            match &token_file {
-                Some(file) => eprintln!(
-                    "weave-dev serve: token in {} (pass --token-file, WEAVE_CONTROL_TOKEN_FILE or \
-                     WEAVE_CONTROL_TOKEN)",
-                    file.path().display()
-                ),
-                None => {
-                    eprintln!("weave-dev serve: --no-auth: TCP connections are not authenticated")
-                }
-            }
+            eprintln!("{}", launch.source.banner("weave-dev serve"));
+            token_file = launch.file;
             let local =
                 server.listen_tcp(config, protocol).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
             eprintln!("weave-dev serve: listening on {local}");
