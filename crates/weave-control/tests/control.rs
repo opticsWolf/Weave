@@ -1281,6 +1281,62 @@ fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
     }
 }
 
+/// A run that overflowed a stream port while nobody drained says so in the
+/// `node.live` event: what the editor and every `events.subscribe` client read,
+/// so a short stream is shown short instead of silently shorter (N2).
+#[test]
+fn a_node_live_event_carries_the_chunks_its_ports_lost() {
+    let _gate = LIVE_HZ_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    // 40 chunks of 60 KiB against the 1 MiB port cap: an undrained burst
+    // refuses the tail of the stream.
+    const STEPS: u64 = 40;
+    let tag = "x".repeat(60 * 1024);
+
+    let mut s = NativeSession::new(Arc::new(live_streamer::Factory), live_streamer::declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": live_streamer::KIND, "params": {"tag": tag, "steps": STEPS, "step_ms": 1}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({"run": [uid]}))["started"], json!([uid]));
+
+    // Nothing drains while the burst is posted, so the tick that follows it is
+    // the one that sees the whole stream and what the cap made of it.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    ok(&mut c, &mut s, "graph.start", json!({}));
+
+    let events = ok(&mut c, &mut s, "events.take", json!({"since": 0}));
+    let live: Vec<J> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "node.live" && e["uid"] == json!(uid))
+        .cloned()
+        .collect();
+    assert!(!live.is_empty(), "the run reported something to the host");
+    let truncated: Vec<J> =
+        live.iter().flat_map(|event| event["truncated"].as_array().cloned().unwrap_or_default()).collect();
+    assert!(!truncated.is_empty(), "a port that lost chunks is named in the event: {live:?}");
+    assert!(
+        truncated.iter().all(|t| t["port"] == json!("tokens")),
+        "each entry names the port it belongs to: {truncated:?}"
+    );
+    let dropped: u64 = truncated.iter().map(|t| t["dropped"].as_u64().unwrap()).sum();
+    assert_eq!(
+        dropped,
+        STEPS - 17,
+        "17 chunks of 60 KiB fit a 1 MiB cap, so the other {STEPS} - 17 are counted: {truncated:?}"
+    );
+    // The stream it carries is the chunks that did fit, never a marker.
+    let chunks: usize = live.iter().filter_map(|e| e["streams"].as_array()).map(Vec::len).sum();
+    assert_eq!(chunks as u64, 17, "the values the cap kept, in the event's own streams");
+}
+
 #[test]
 fn stale_run_gen_live_frames_are_discarded_on_mid_compute_edit_and_rerun() {
     let mut s = NativeSession::new(Arc::new(live_streamer::Factory), live_streamer::declarations());
@@ -1935,6 +1991,46 @@ fn assert_closed(reader: &mut impl std::io::Read) {
     }
 }
 
+/// The server refused this line with *code* and then closed: what a client
+/// must see instead of a silent drop (N16).
+fn assert_refused_then_closed(reader: &mut BufReader<TcpStream>, code: i64) {
+    let reply = maybe_line(reader).expect("the error reply before the close");
+    assert_eq!(reply["error"]["code"], json!(code), "{reply}");
+    assert_eq!(reply["id"], J::Null, "a refusal answers no request: {reply}");
+    assert_closed(reader);
+}
+
+/// The notification that logs one `app.relaunch_requested` event, whose reason
+/// is whatever it is given: one event of a known size per notification.
+fn relaunch_note(reason: &str) -> String {
+    let mut line = json!({"jsonrpc": "2.0", "method": "app.request_relaunch",
+                          "params": {"reason": reason}})
+    .to_string();
+    line.push('\n');
+    line
+}
+
+/// Read every `weave.events` note waiting, in order: the sequence numbers each
+/// carries, and the most events one note carried. The notes must be
+/// contiguous -- one ends where the next begins -- because a note that did not
+/// fit is resent with everything since the last one sent.
+fn collect_notes(reader: &mut BufReader<TcpStream>, spans: &mut Vec<(u64, u64)>, biggest: &mut usize) {
+    while let Some(msg) = maybe_line(reader) {
+        if msg.get("method") != Some(&json!("weave.events")) {
+            continue;
+        }
+        let events = msg["params"]["events"].as_array().cloned().unwrap_or_default();
+        *biggest = (*biggest).max(events.len());
+        let (Some(first), Some(last)) = (events.first(), events.last()) else { continue };
+        let (first, last) = (first["seq"].as_u64().unwrap(), last["seq"].as_u64().unwrap());
+        assert_eq!(msg["params"]["last"], json!(last), "a note runs to the log head: {msg}");
+        if let Some((_, seen)) = spans.last() {
+            assert_eq!(first, seen + 1, "the subscriber was skipped: it saw up to {seen}, then {first}");
+        }
+        spans.push((first, last));
+    }
+}
+
 #[test]
 fn tcp_refuses_non_loopback_without_allow_remote() {
     let server = Server::new();
@@ -2241,7 +2337,8 @@ fn tcp_enforces_per_line_max_bytes_and_invalid_utf8() {
     }
     drop((reader, writer));
 
-    // One line over the cap closes the socket, without a reply.
+    // One line over the cap ends the connection, after saying why: a client
+    // can tell a refusal from a drop (N16).
     let (mut reader, mut writer) = tcp_client(addr);
     let long = format!(
         r#"{{"jsonrpc":"2.0","id":9,"method":"weave.handshake","params":{{"client":"{}"}}}}"#,
@@ -2249,10 +2346,11 @@ fn tcp_enforces_per_line_max_bytes_and_invalid_utf8() {
     );
     writeln!(writer, "{long}").unwrap();
     writer.flush().unwrap();
-    assert_closed(&mut reader);
+    assert_refused_then_closed(&mut reader, RpcError::PARSE);
 
-    // So does a line that is not UTF-8: the same bytes, framed twice, are
-    // exactly what a second protocol would smuggle through.
+    // So does a line that is not UTF-8, and it gets no reply at all: the same
+    // bytes, framed twice, are exactly what a second protocol would smuggle
+    // through, so nothing comes back that another parser could read.
     let (mut reader, mut writer) = tcp_client(addr);
     writer
         .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"weave.handshake\",\"params\":{\"client\":\"\xff\xfe\"}}\n")
@@ -2281,12 +2379,40 @@ fn tcp_serves_a_line_of_exactly_max_bytes_and_closes_on_one_more() {
     writer.flush().unwrap();
     assert_eq!(maybe_line(&mut reader).expect("a reply to an exact-cap line")["id"], 1);
 
-    // One byte of content more closes the socket, without a reply.
+    // One byte of content more ends the socket, after a parse error says so.
     let over = format!("{head}{}{tail}", "x".repeat(pad + 1));
     assert_eq!(over.len(), MAX + 1);
     writeln!(writer, "{over}").unwrap();
     writer.flush().unwrap();
-    assert_closed(&mut reader);
+    assert_refused_then_closed(&mut reader, RpcError::PARSE);
+}
+
+/// A JSON-RPC batch names no top-level method, so the socket gate cannot see
+/// what it calls: framing refuses it, and the client is told (N16).
+#[test]
+fn tcp_refuses_a_json_rpc_batch_with_an_error_and_then_closes() {
+    let server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let _serving =
+        Serving::new(server, Control::new().with_drafts(true), || Box::new(NativeSession::with_catalog()));
+
+    let (mut reader, mut writer) = tcp_client(addr);
+    let batch = json!([
+        {"jsonrpc": "2.0", "id": 1, "method": "plugins.list"},
+        {"jsonrpc": "2.0", "id": 2, "method": "plugins.pin",
+         "params": {"set": "set", "component": "c", "sha256": "00"}},
+    ]);
+    writeln!(writer, "{batch}").unwrap();
+    writer.flush().unwrap();
+    // One error line and the close: had the batch been dispatched, the pin
+    // (and the list) would have answered one id each, refused or not.
+    assert_refused_then_closed(&mut reader, RpcError::INVALID_REQUEST);
+
+    // An honest client of the same server is untouched.
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":7,"method":"graph.describe"}}"#).unwrap();
+    writer.flush().unwrap();
+    assert_eq!(maybe_line(&mut reader).expect("a reply")["id"], 7);
 }
 
 #[test]
@@ -2372,8 +2498,93 @@ fn tcp_gives_up_a_socket_that_does_not_read() {
     assert_eq!(server.connections(), 0, "the unreading connection is gone");
 }
 
+// ── N4: a stalled subscriber loses notes, never its connection ──────────
+
+#[test]
+fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
+    // Serialized with the live-rate tests, which measure a wall clock: this one
+    // moves megabytes through two server threads and must not be what makes
+    // them miss a tick.
+    let _gate = LIVE_HZ_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    // Every `app.request_relaunch` logs one event carrying its own reason, so
+    // a subscriber that stops reading fills the socket and then the server's
+    // bounded note queue with a few hundred notes behind them.
+    const NOTES: usize = 900;
+    const REASON: usize = 8 * 1024;
+
+    let server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let _serving =
+        Serving::new(server, Control::new().with_drafts(true), || Box::new(NativeSession::with_catalog()));
+
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#)
+        .unwrap();
+    writer.flush().unwrap();
+    assert_eq!(maybe_line(&mut reader).expect("the subscribe reply")["id"], 1);
+
+    // Stalled: the subscriber writes, and reads nothing at all, while the
+    // notes that do not fit are skipped by the server.
+    let reason = "x".repeat(REASON);
+    let mut burst = String::new();
+    for round in 0..NOTES {
+        burst.push_str(&relaunch_note(&format!("{round}:{reason}")));
+    }
+    writer.write_all(burst.as_bytes()).unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+
+    // Reading resumes. A note that did not fit is resent with everything since
+    // the last one the subscriber got, so what arrives is contiguous -- and the
+    // connection is still there to send it.
+    reader.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(750))).unwrap();
+    let mut spans: Vec<(u64, u64)> = Vec::new();
+    let mut biggest = 0;
+    collect_notes(&mut reader, &mut spans, &mut biggest);
+    assert!(!spans.is_empty(), "the subscriber was sent notes after the stall");
+    assert_eq!(spans[0].0, 1, "the notes queued before the stall are the ones it reads first");
+
+    // An event after the stall is what makes the server send what it skipped:
+    // the note that follows picks up exactly where the last one ended.
+    writeln!(writer, "{}", relaunch_note("after the stall")).unwrap();
+    writer.flush().unwrap();
+    collect_notes(&mut reader, &mut spans, &mut biggest);
+    let last_seq = spans.last().unwrap().1;
+    assert!(
+        biggest as u64 > spans.len() as u64,
+        "the notes that did not fit are resent as one note holding everything since the last one \
+         that went: {biggest} events in one note, over {} notes for 1..={last_seq}",
+        spans.len()
+    );
+
+    // And the connection still serves: a request written now is answered.
+    let ask = json!({"jsonrpc": "2.0", "id": 9, "method": "events.take", "params": {"since": 0}});
+    writeln!(writer, "{ask}").unwrap();
+    writer.flush().unwrap();
+    let mut answer = None;
+    while let Some(msg) = maybe_line(&mut reader) {
+        if msg.get("id") == Some(&json!(9)) {
+            answer = Some(msg);
+            break;
+        }
+    }
+    let answer = answer.expect("a subscriber that stalled is still connected");
+    assert_eq!(answer["result"]["dropped"], json!(false), "the log still holds every event");
+    assert_eq!(
+        answer["result"]["last"],
+        json!(spans.last().unwrap().1),
+        "the note that caught it up carried everything up to the log head"
+    );
+}
+
+/// Serializes the tests that write this process's token file: its name is the
+/// pid's, and `write_token` creates it `create_new`, so two of them at once is
+/// a collision rather than a test.
+static TOKEN_FILE_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_token_file_replaces_a_stale_one_whole_and_is_removed() {
+    let _gate = TOKEN_FILE_GATE.lock().unwrap_or_else(|e| e.into_inner());
     // A launch that crashed leaves this pid's token file behind, and pids
     // are reused: the next launch with that pid must make the file whole
     // rather than truncate one whose mode it did not set.
@@ -2387,6 +2598,53 @@ fn a_token_file_replaces_a_stale_one_whole_and_is_removed() {
     drop(fresh);
     drop(stale);
     assert!(!path.exists(), "the token file outlived its launch: {}", path.display());
+}
+
+#[test]
+fn a_dead_runs_token_file_is_swept_and_a_live_one_kept() {
+    // A launch cannot remove what a crash left behind, and pids are reused: a
+    // tool that finds servers by globbing the token folder must not find the
+    // dead ones (N15).
+    let _gate = TOKEN_FILE_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mine = weave_control::server::write_token("live").unwrap();
+    let dir = mine.path().parent().unwrap().to_path_buf();
+
+    // A process nothing runs under any more: a child of this test, waited for.
+    let dead = {
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("cmd").args(["/c", "exit"]).spawn().unwrap()
+        } else {
+            std::process::Command::new("true").spawn().unwrap()
+        };
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    };
+    let stale = dir.join(format!("control-{dead}.token"));
+    std::fs::write(&stale, "old\n").unwrap();
+
+    // A process that is running keeps its file: the sweep asks first.
+    let mut live = if cfg!(windows) {
+        std::process::Command::new("cmd")
+            .args(["/c", "ping -n 6 127.0.0.1 > nul"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    } else {
+        std::process::Command::new("sleep").arg("5").spawn().unwrap()
+    };
+    let running = dir.join(format!("control-{}.token", live.id()));
+    std::fs::write(&running, "live\n").unwrap();
+
+    let fresh = weave_control::server::write_token("fresh").unwrap();
+    assert!(!stale.exists(), "the dead run's token file is swept: {}", stale.display());
+    assert!(running.exists(), "a running launch's token file stays: {}", running.display());
+
+    let _ = live.kill();
+    let _ = live.wait();
+    let _ = std::fs::remove_file(&running);
+    drop(fresh);
+    drop(mine);
 }
 
 #[test]

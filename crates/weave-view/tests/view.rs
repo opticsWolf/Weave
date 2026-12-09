@@ -1536,6 +1536,56 @@ fn node_progress_displays_and_node_live_events_update_without_describe() {
 }
 
 #[test]
+fn node_live_truncations_are_recorded_per_port_and_summed() {
+    use weave_view::graph::{GraphModel, NodeView};
+
+    let mut g = GraphModel::new();
+    g.insert(NodeView::from_json(
+        &json!({"uid": "n1", "kind": "FrameStream", "title": "Frames", "pos": [0, 0]}),
+    ));
+    assert!(g.nodes["n1"].stream_dropped.is_empty(), "a fresh node has lost nothing");
+
+    let stale = g.stale(&[
+        json!({"seq": 1, "kind": "node.live", "uid": "n1", "run_gen": 1,
+               "streams": [{"port": "frames", "value": 1}],
+               "truncated": [{"port": "frames", "dropped": 7}]}),
+        // A tick whose only news is the loss: the count moves even when the
+        // port had nothing left that the cap would admit.
+        json!({"seq": 2, "kind": "node.live", "uid": "n1", "run_gen": 1,
+               "streams": [],
+               "truncated": [{"port": "frames", "dropped": 3}, {"port": "log", "dropped": 2}]}),
+    ]);
+    assert!(stale.live.contains("n1"), "a truncation is news about the node: {stale:?}");
+
+    let n = &g.nodes["n1"];
+    assert_eq!(
+        n.stream_dropped.get("frames"),
+        Some(&10),
+        "the chunk counts add up per port: {:?}",
+        n.stream_dropped
+    );
+    assert_eq!(n.stream_dropped.get("log"), Some(&2));
+    assert_eq!(
+        n.streams,
+        vec![("frames".to_string(), json!(1))],
+        "the stream itself keeps only the values it was given"
+    );
+
+    // A later run adds to the same port's count rather than clearing what a
+    // person was already told was missing.
+    let _ = g.stale(&[json!({"seq": 3, "kind": "node.live", "uid": "n1", "run_gen": 2,
+                             "streams": [{"port": "frames", "value": 2}],
+                             "truncated": [{"port": "frames", "dropped": 5}]})]);
+    assert_eq!(g.nodes["n1"].stream_dropped.get("frames"), Some(&15));
+    assert_eq!(g.nodes["n1"].streams, vec![("frames".to_string(), json!(2))], "the new run's chunks");
+
+    // An event with no `truncated` claims nothing was lost on top of it.
+    let _ = g.stale(&[json!({"seq": 4, "kind": "node.live", "uid": "n1", "run_gen": 2,
+                             "streams": [{"port": "frames", "value": 3}]})]);
+    assert_eq!(g.nodes["n1"].stream_dropped.get("frames"), Some(&15), "unchanged by a clean tick");
+}
+
+#[test]
 fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
     use std::cell::RefCell;
     use std::collections::VecDeque;

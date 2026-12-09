@@ -81,6 +81,11 @@ pub struct NodeView {
     pub progress: Option<i32>,
     /// Live streamed chunks `(port, value)` for the current `run_gen`.
     pub streams: Vec<(String, J)>,
+    /// Chunks its stream ports lost to the live mailbox's byte cap, per port,
+    /// summed over its runs: `node.live` reports them out of band
+    /// (`"truncated": [{"port", "dropped"}]`), so a shell can show that a
+    /// stream it drew is short instead of silently drawing less.
+    pub stream_dropped: BTreeMap<String, u64>,
     /// Monotonic run generation for filtering stale `node.live` frames.
     pub run_gen: u64,
     /// Set to `Some(run_gen)` when `node.live` has updated this run, so a
@@ -234,6 +239,7 @@ impl NodeView {
             busy: j["busy"].as_bool().unwrap_or(false),
             progress,
             streams: Vec::new(),
+            stream_dropped: BTreeMap::new(),
             run_gen: j.get("run_gen").and_then(J::as_u64).unwrap_or(0),
             live_run_gen: None,
             explicit_displays,
@@ -301,6 +307,7 @@ impl GraphModel {
                 node.error = node.error.or_else(|| previous.error.clone());
                 node.progress = node.progress.or(previous.progress);
                 node.streams = previous.streams.clone();
+                node.stream_dropped = previous.stream_dropped.clone();
                 node.run_gen = node.run_gen.max(previous.run_gen);
                 node.live_run_gen = previous.live_run_gen;
                 node.explicit_displays = previous.explicit_displays.clone();
@@ -333,6 +340,7 @@ impl GraphModel {
         node.described = self.reads.1;
         if let Some(previous) = self.nodes.get(uid) {
             node.streams = previous.streams.clone();
+            node.stream_dropped = previous.stream_dropped.clone();
             node.run_gen = node.run_gen.max(previous.run_gen);
             node.live_run_gen = previous.live_run_gen;
             let mut explicit = previous.explicit_displays.clone();
@@ -440,6 +448,19 @@ impl GraphModel {
                                 for chunk in chunks {
                                     if let Some(port) = chunk.get("port").and_then(J::as_str) {
                                         node.streams.push((port.to_string(), chunk["value"].clone()));
+                                    }
+                                }
+                            }
+                            // A port whose chunks the mailbox's cap refused: the
+                            // event says which and how many, so the count a panel
+                            // shows follows the stream it belongs to. It is summed
+                            // over the node's runs: a stream lost in an earlier run
+                            // is still stream missing from what a person saw.
+                            if let Some(truncated) = event["truncated"].as_array() {
+                                for entry in truncated {
+                                    if let Some(port) = entry["port"].as_str() {
+                                        let dropped = entry["dropped"].as_u64().unwrap_or(0);
+                                        *node.stream_dropped.entry(port.to_string()).or_insert(0) += dropped;
                                     }
                                 }
                             }

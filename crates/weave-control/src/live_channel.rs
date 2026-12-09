@@ -24,7 +24,7 @@
 //! into a bounded mailbox, so what is *retained* is bounded by the rules below
 //! and not by how fast a host happens to tick.
 //!
-//! ## The merge rules: one ordered queue, coalesced only where adjacent
+//! ## The merge rules: one ordered queue, one item per replaced key
 //!
 //! What a drain hands back is **in the order the runs sent it**: a `progress`
 //! tick that came after a stream's last chunk is applied after it, and a
@@ -33,22 +33,31 @@
 //! streaming into one reader stay interleaved as they produced instead of
 //! being regrouped node by node.
 //!
-//! Merging therefore only ever joins **adjacent** items that *replace*
-//! something -- two items of the same kind for the same run with nothing else
-//! between them:
+//! Two kinds of frame *replace* what they show, so only the newest of them is
+//! kept, whatever fell between them:
 //!
-//! * `display` -- **latest wins** per control name, for consecutive displays
-//!   of the same `(node, run_gen, name)`. A display *replaces* what it shows,
-//!   so only the newest value is worth keeping.
-//! * `progress` -- **latest wins** for consecutive `(node, run_gen)` progress
-//!   ticks: a percentage is a position, not an event.
+//! * `display` -- **latest wins** per control name, for one `(node, run_gen,
+//!   name)`. A display *replaces* what it shows, so an older queued value for
+//!   that name is taken out and the newest takes the queue's end: a reader
+//!   applies the value the run showed last, after everything sent before it.
+//! * `progress` -- **latest wins** per `(node, run_gen)`: a percentage is a
+//!   position, not an event, so a tick a later one superseded is not a
+//!   position anybody needs back.
+//!
+//! One item per key is what bounds an undrained mailbox: what it retains is
+//! the number of distinct keys, never the number of frames sent. A training
+//! loop that alternates `display` and `progress` fifty thousand times with
+//! nobody draining leaves two items, not a hundred thousand.
+//!
+//! The other two kinds are kept as sent:
+//!
 //! * `stream` -- **appended**, in the order it was sent, for consecutive
 //!   chunks of one `(node, run_gen, port)`. A stream chunk is a piece of a
 //!   sequence (`weave-stdlib/tests/display_stream.rs` checks a chat display
 //!   grows chunk by chunk), so dropping or reordering one changes what a
 //!   person reads. Anything else arriving in between starts a new item: the
 //!   interleaving a run produced is what a host sees.
-//! * an ending (`LiveEffect::Complete`) -- **never coalesced away**: at most
+//! * an ending (`LiveEffect::Complete`) -- **never merged away**: at most
 //!   one is kept per run, because a second ending for the same run has nothing
 //!   left to apply. An ending is not a position in the queue: it is applied
 //!   after the updates of every run in the batch ([`Batch::endings`]).
@@ -102,7 +111,7 @@
 //! worth of updates, and every frame in it is merged -- bounded by the caps
 //! above -- as soon as it is reached.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -176,13 +185,15 @@ impl fmt::Display for StreamTruncation {
     }
 }
 
-/// What one [`LiveChannel::take`] drained: the runs' updates in the exact
-/// order they were sent, the chunks the caps refused, and the runs' endings,
-/// which apply after the updates.
+/// What one [`LiveChannel::take`] drained: the runs' updates in the order they
+/// were sent, the chunks the caps refused, and the runs' endings, which apply
+/// after the updates.
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
     /// Every `display`, `progress` and `stream` frame a run reported, in the
-    /// order it was sent -- across kinds and across nodes.
+    /// order it was sent -- across kinds and across nodes. A display name and
+    /// a run's progress appear once, with the value last sent, at the place
+    /// that value was sent (see the module docs).
     pub updates: Vec<LiveFrame>,
     /// Chunks a port's cap refused, per port: never injected into the data.
     pub truncations: Vec<StreamTruncation>,
@@ -237,8 +248,17 @@ struct Held {
     dropped: u64,
 }
 
-/// One entry in the mailbox's ordered queue: a coalesced display, a coalesced
-/// progress, or the consecutive chunks of one port.
+/// The queue slot one *replace*-semantics update owns: one display name of one
+/// run, or one run's progress. A key holds at most one queued item, so a newer
+/// value can take the older one out instead of piling up behind it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Display(NodeId, u64, String),
+    Progress(NodeId, u64),
+}
+
+/// One entry in the mailbox's ordered queue: a display, a progress, or the
+/// consecutive chunks of one port.
 enum Item {
     Display { node: NodeId, run_gen: u64, name: String, value: Value },
     Progress { node: NodeId, run_gen: u64, percent: i32 },
@@ -254,6 +274,17 @@ impl Item {
             | Item::Stream { node, run_gen, .. } => (*node, *run_gen),
         }
     }
+
+    /// The key this item replaces, if it replaces anything: a display name, a
+    /// run's progress. A stream chunk is a piece of a sequence, never a value
+    /// that a later one supersedes, so it has no key.
+    fn key(&self) -> Option<Key> {
+        match self {
+            Item::Display { node, run_gen, name, .. } => Some(Key::Display(*node, *run_gen, name.clone())),
+            Item::Progress { node, run_gen, .. } => Some(Key::Progress(*node, *run_gen)),
+            Item::Stream { .. } => None,
+        }
+    }
 }
 
 /// What the coalescer has merged and what a drain has not taken yet.
@@ -261,6 +292,9 @@ impl Item {
 struct State {
     /// Everything waiting, in the order the runs sent it.
     queue: VecDeque<Item>,
+    /// Where each replace-semantics key's one queued item sits, so a newer
+    /// value for that key replaces it rather than queueing behind it.
+    slots: HashMap<Key, usize>,
     endings: Vec<LiveFrame>,
     /// What each port holds, for the caps: by run, then by port.
     held: IndexMap<(NodeId, u64), IndexMap<String, Held>>,
@@ -278,6 +312,41 @@ impl State {
     /// The port's budget, made on first use.
     fn port(&mut self, node: NodeId, run_gen: u64, port: &str) -> &mut Held {
         self.held.entry((node, run_gen)).or_default().entry(port.to_owned()).or_default()
+    }
+
+    /// Put a replace-semantics *item* at the end of the queue, taking out the
+    /// older queued value for its key: one display name and one run's progress
+    /// hold one item each (see the module docs). The queue's tail is where the
+    /// newest value belongs -- a display that says `done` must apply after the
+    /// chunks it refers to -- and the slots map keeps the search at one hash
+    /// lookup rather than a walk of the queue.
+    fn push_replacing(&mut self, item: Item) {
+        let Some(key) = item.key() else {
+            self.queue.push_back(item);
+            return;
+        };
+        if let Some(index) = self.slots.remove(&key) {
+            // The map is exact: every path that moves the queue either pushes
+            // at the end (recording the new index) or removes here (moving the
+            // slots behind it down one), and a drain clears both.
+            debug_assert_eq!(self.queue.get(index).and_then(Item::key), Some(key.clone()));
+            if index < self.queue.len() {
+                self.queue.remove(index);
+                for slot in self.slots.values_mut() {
+                    if *slot > index {
+                        *slot -= 1;
+                    }
+                }
+            }
+        }
+        self.slots.insert(key, self.queue.len());
+        self.queue.push_back(item);
+    }
+
+    /// Forget the queue, and where its replace-semantics items sat.
+    fn take_queue(&mut self) -> VecDeque<Item> {
+        self.slots.clear();
+        std::mem::take(&mut self.queue)
     }
 }
 
@@ -319,9 +388,9 @@ impl Inner {
         }
     }
 
-    /// Merge one frame: append it in send order, joining the queue's last item
-    /// only when that item is the same kind of update for the same thing (see
-    /// the module docs).
+    /// Merge one frame: append it in send order, and where the kind *replaces*
+    /// what it shows -- a display name, a run's progress -- keep one item for
+    /// that key, holding the newest value (see the module docs).
     fn merge(&self, state: &mut State, frame: LiveFrame) {
         let (node, run_gen) = (frame.node, frame.run_gen);
         match frame.effect {
@@ -331,35 +400,14 @@ impl Inner {
                 state.endings.push(LiveFrame { node, run_gen, effect: LiveEffect::Complete(outcome) });
             }
             LiveEffect::Display { name, value } => {
-                // A display replaces what it shows, so an adjacent display of
-                // the same control keeps the queue's position and takes the
-                // newest value.
-                if let Some(Item::Display {
-                    node: held_node,
-                    run_gen: held_run,
-                    name: held_name,
-                    value: held_value,
-                }) = state.queue.back_mut()
-                {
-                    if *held_node == node && *held_run == run_gen && *held_name == name {
-                        *held_value = value;
-                        return;
-                    }
-                }
-                state.queue.push_back(Item::Display { node, run_gen, name, value });
+                // A display replaces what it shows: the older value for this
+                // control goes, and the newest takes the queue's end.
+                state.push_replacing(Item::Display { node, run_gen, name, value });
             }
             LiveEffect::Progress { percent } => {
-                // A percentage is a position, not an event: adjacent ticks of
-                // one run keep the first one's place and the last one's value.
-                if let Some(Item::Progress { node: held_node, run_gen: held_run, percent: held_percent }) =
-                    state.queue.back_mut()
-                {
-                    if *held_node == node && *held_run == run_gen {
-                        *held_percent = percent;
-                        return;
-                    }
-                }
-                state.queue.push_back(Item::Progress { node, run_gen, percent });
+                // A percentage is a position, not an event: the run's own tick
+                // is one item, holding the last percentage it reported.
+                state.push_replacing(Item::Progress { node, run_gen, percent });
             }
             LiveEffect::Stream { port, value } => self.push_chunk(state, node, run_gen, port, value),
         }
@@ -602,7 +650,7 @@ impl LiveChannel {
     /// Take the mailbox's contents; *state* is left empty.
     fn new_batch(&self, state: &mut State) -> Batch {
         let mut batch = Batch::default();
-        for item in std::mem::take(&mut state.queue) {
+        for item in state.take_queue() {
             match item {
                 Item::Display { node, run_gen, name, value } => batch.updates.push(LiveFrame {
                     node,

@@ -778,14 +778,24 @@ impl Control {
             }
             let streams: Vec<J> =
                 u.streams.iter().map(|(port, v)| json!({"port": port, "value": s.value_json(v)})).collect();
-            self.log_event(json!({
+            let mut event = json!({
                 "kind": "node.live",
                 "uid": u.uid,
                 "run_gen": u.run_gen,
                 "displays": displays,
                 "progress": u.progress,
                 "streams": streams,
-            }));
+            });
+            // Chunks a port's cap refused, named by port and counted: out of
+            // band, so a reader that needs every chunk knows its stream is
+            // short without a marker inside the values themselves (C2), and
+            // can show it (N2).
+            if !u.truncations.is_empty() {
+                let truncated: Vec<J> =
+                    u.truncations.iter().map(|t| json!({"port": t.port, "dropped": t.dropped})).collect();
+                event["truncated"] = J::Array(truncated);
+            }
+            self.log_event(event);
         }
     }
 

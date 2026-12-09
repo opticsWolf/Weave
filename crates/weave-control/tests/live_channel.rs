@@ -11,11 +11,13 @@
 //! `mpsc::channel` between a kernel and a window's tick) only shows up at that
 //! scale.
 //!
-//! Three review findings have their own tests below: a chunk larger than the
+//! Four review findings have their own tests below: a chunk larger than the
 //! cap still passes into an empty port (C1), a truncated stream reports its
-//! loss out of band instead of injecting a string into typed data (C2), and a
+//! loss out of band instead of injecting a string into typed data (C2), a
 //! drain keeps the relative order of displays, progress and chunks across
-//! kinds and across nodes (C3).
+//! kinds and across nodes (C3), and an interleaved flood of replace-semantics
+//! frames stays bounded by its keys instead of growing one item per frame
+//! (N1).
 
 use std::time::{Duration, Instant};
 
@@ -201,6 +203,51 @@ fn chunks_within_the_cap_are_all_kept_in_order() {
     assert!(live.stats().stream_bytes <= DEFAULT_STREAM_CAP);
 }
 
+// ── an interleaved burst of replaced keys stays two items (N1) ──────────
+
+#[test]
+fn interleaved_display_and_progress_frames_are_bounded_by_their_keys() {
+    const NODE: u32 = 7;
+    const RUN_GEN: u64 = 1;
+    // The "loss = x; progress i" loop of a training node: 50,000 rounds with no
+    // host draining. Each kind replaces what it showed before, so the flood is
+    // two items, not one per frame.
+    const ROUNDS: usize = 50_000;
+
+    let live = LiveChannel::new();
+    let sender = live.sender();
+    for round in 0..ROUNDS {
+        sender.send(display(NODE, RUN_GEN, "loss", Value::Float(round as f64))).expect("a display");
+        sender.send(progress(NODE, RUN_GEN, (round % 100) as i32)).expect("a progress");
+    }
+
+    live.flush();
+    let stats = live.stats();
+    assert_eq!(stats.received, (ROUNDS * 2) as u64, "every frame the producer sent is merged");
+    assert_eq!(stats.stream_bytes, 0, "no stream was sent, so no port holds anything");
+    assert_eq!(stats.pending, 1, "one run has something waiting, not one frame per round");
+
+    let batch = live.take();
+    assert_eq!(
+        batch.updates.len(),
+        2,
+        "retention is bounded by the keys, not by the frames sent: {} item(s) for {} frames",
+        batch.updates.len(),
+        ROUNDS * 2
+    );
+    assert_eq!(
+        batch.updates[0].effect,
+        LiveEffect::Display { name: "loss".to_string(), value: Value::Float((ROUNDS - 1) as f64) },
+        "the newest loss value, at the place it was sent"
+    );
+    assert_eq!(
+        batch.updates[1].effect,
+        LiveEffect::Progress { percent: ((ROUNDS - 1) % 100) as i32 },
+        "the newest percentage, after it: the order the newest values were sent"
+    );
+    assert!(live.take().is_empty(), "a take leaves the mailbox empty");
+}
+
 // ── the cap is soft: one chunk of any size into an empty port (C1) ──────
 
 #[test]
@@ -312,27 +359,27 @@ fn updates_drain_in_send_order_across_kinds_and_across_nodes() {
 }
 
 #[test]
-fn only_adjacent_replacements_are_coalesced() {
+fn a_replaced_value_keeps_the_newest_at_its_latest_place() {
     let live = LiveChannel::new();
     let sender = live.sender();
     // Consecutive progress for one run is a position: the last one wins.
     sender.send(progress(1, 1, 10)).expect("a progress");
     sender.send(progress(1, 1, 20)).expect("a progress");
     sender.send(progress(1, 1, 30)).expect("a progress");
-    // A chunk in between ends that run of progress: order is not rewritten to
-    // make the two progress ticks one.
+    // A chunk in between does not make an older tick worth keeping: a
+    // percentage is where the run is, not an entry in a log.
     sender.send(chunk(1, 1, "out", Value::str("midway"))).expect("a chunk");
     sender.send(progress(1, 1, 40)).expect("a progress");
-    // Two displays of one name with nothing between them: the later replaces
-    // the earlier in place.
+    // Two displays of one name: the later replaces the earlier, at the place
+    // it was sent.
     sender.send(display(1, 1, "status", Value::str("working"))).expect("a display");
     sender.send(display(1, 1, "status", Value::str("done"))).expect("a display");
 
     let batch = live.take();
     assert_eq!(
         batch.updates.iter().map(label).collect::<Vec<String>>(),
-        vec!["progress 1 30", "stream 1 out \"midway\"", "progress 1 40", "display 1 status \"done\"",],
-        "replace-semantics merge only while the items are adjacent"
+        vec!["stream 1 out \"midway\"", "progress 1 40", "display 1 status \"done\"",],
+        "one item per replaced key, holding the newest value, where that value was sent"
     );
 }
 

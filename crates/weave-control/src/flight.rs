@@ -37,14 +37,15 @@
 //! **The live channel is stream-safe** (`09` §A6, W6.1). A run's `display`,
 //! `progress` and `stream` frames go to a [`LiveChannel`]: a non-blocking
 //! `mpsc` hand-off into a bounded mailbox that keeps one ordered queue of
-//! them, merges only adjacent replace-semantics items (a display name, a
-//! progress tick), appends each port's stream chunks in order under a soft
-//! byte cap, and never waits on a host to drain it. A tick takes one batch and
-//! applies it in the order the runs sent it -- across kinds and across nodes --
-//! so a "done" display never overtakes the chunks it refers to. A chunk a cap
-//! refused is reported out of band ([`StreamTruncation`]), never as a marker
-//! inside a port's own values. Nothing a job sent before it finished is left
-//! behind for a later tick (see [`LiveChannel::take`]).
+//! them, holds one item per replace-semantics key (a display name, a run's
+//! progress) with the newest value at its latest place, appends each port's
+//! stream chunks in order under a soft byte cap, and never waits on a host to
+//! drain it. A tick takes one batch and applies it in the order the runs sent
+//! it -- across kinds and across nodes -- so a "done" display never overtakes
+//! the chunks it refers to. A chunk a cap refused is reported out of band
+//! ([`StreamTruncation`]), never as a marker inside a port's own values.
+//! Nothing a job sent before it finished is left behind for a later tick (see
+//! [`LiveChannel::take`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -300,9 +301,9 @@ impl Flight {
 
     /// Drain the live frames of the runs out -- pool jobs and detached runs
     /// alike -- as the coalesced batch the channel holds (see
-    /// [`LiveChannel`]: one queue in send order, adjacent display names and
-    /// progress ticks latest-wins, each port's chunks in order under a soft
-    /// byte cap).
+    /// [`LiveChannel`]: one queue in send order, one item per display name and
+    /// per run's progress holding the newest value, each port's chunks in order
+    /// under a soft byte cap).
     ///
     /// The frames are applied **in the order the runs sent them**, across
     /// kinds and across nodes, so a run's "done" display cannot overtake the
