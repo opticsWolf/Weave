@@ -304,6 +304,139 @@ pub(crate) fn input_text(f: &Field) -> String {
     }
 }
 
+/// A tree field's model: its items, ticked from *value* when checkable,
+/// else the item whose value it is current; *values* gets each row's value.
+fn tree_model(
+    items: &[TreeItem],
+    checkable: bool,
+    value: &J,
+    values: &mut Vec<J>,
+) -> (ItemModel, Mode, Option<usize>) {
+    let mut m = ItemModel::new([""]);
+    add_tree_items(&mut m, None, items, values);
+    let mut current = None;
+    if checkable {
+        let ticked = value.as_array().cloned().unwrap_or_default();
+        for (id, on) in tree_ticks(items, &ticked).into_iter().enumerate() {
+            m.set_checkable(id, Some(if on { CheckState::Checked } else { CheckState::Unchecked }));
+        }
+        m.sync_tristate();
+    } else {
+        current = values.iter().position(|v| v == value && !v.is_null());
+    }
+    m.expand_all();
+    (m, Mode::Tree, current)
+}
+
+/// Add *items* (and their children) under *parent*, read-only, each
+/// row's value in *values*.
+fn add_tree_items(m: &mut ItemModel, parent: Option<NodeId>, items: &[TreeItem], values: &mut Vec<J>) {
+    for item in items {
+        let id = m.add_row(parent, vec![ItemValue::from(item.label.as_str())]);
+        m.set_editable(id, false);
+        if values.len() <= id {
+            values.resize(id + 1, J::Null);
+        }
+        values[id] = item.value.clone();
+        add_tree_items(m, Some(id), &item.children, values);
+    }
+}
+
+/// A table of *value*'s rows, each editable or not.
+fn table_model(value: &J, columns: &[String], editable: bool) -> ItemModel {
+    let (columns, rows) = table_parts(value, columns);
+    let mut m = ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
+    for id in 0..rows.len() {
+        m.set_editable(id, editable);
+    }
+    m
+}
+
+/// The model and its view. A table's last column takes what its box has
+/// left, so a narrow table fills its node or panel; a wide one still
+/// scrolls. A tree's one column is its box's width, long names eliding.
+fn new_item_view(
+    model: ItemModel,
+    mode: Mode,
+    current: Option<usize>,
+    cx: &mut App,
+) -> (Entity<ItemModel>, Entity<ItemView>) {
+    let header = mode == Mode::Table;
+    let last = if header || mode == Mode::Tree { model.column_count().checked_sub(1) } else { None };
+    let model = cx.new(|_| model);
+    let view = cx.new(|cx| {
+        let mut v = ItemView::new(&model, mode, cx).header(header);
+        if let Some(ix) = last {
+            v = v.column(ix, lace_widgets::views::Column::stretch());
+        }
+        match current {
+            Some(id) => v.with_selected(&[id], cx),
+            None => v,
+        }
+    });
+    (model, view)
+}
+
+/// *parent*'s rows, depth first.
+fn walk_rows(m: &ItemModel, parent: Option<NodeId>, out: &mut Vec<NodeId>) {
+    for &id in m.children(parent) {
+        out.push(id);
+        walk_rows(m, Some(id), out);
+    }
+}
+
+/// The rows of a `node.table` window's cells.
+fn table_cells(w: &J) -> Vec<Vec<ItemValue>> {
+    w["cells"]
+        .as_array()
+        .map(|r| {
+            r.iter()
+                .map(|r| r.as_array().map(|c| c.iter().map(item_value).collect()).unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// *row* with field *f*'s caption: in the caption column (`column` wide,
+/// Qt's `QFormLayout`, so the widgets beside them line up), or beside it.
+fn with_caption(row: gpui_kit::Div, f: &Field, column: Pixels) -> gpui_kit::Div {
+    match &f.caption {
+        Some(c) if f.in_caption_column() => row.child(
+            div().flex_none().w(column).whitespace_nowrap().child(SharedString::from(caption_text(c))),
+        ),
+        Some(c) if !c.is_empty() => row.child(div().flex_none().child(SharedString::from(caption_text(c)))),
+        _ => row,
+    }
+}
+
+/// A one-line control's box in a field row, a rem and a half tall so it
+/// zooms with the node.
+fn control_box(selector: String, control: impl IntoElement) -> gpui_kit::Div {
+    div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(selector)).child(control)
+}
+
+/// A node field's row as [`WeaveWindow::node_field`] lays it out: its
+/// selector id, the row itself, the caption column's width, a tall
+/// control's height, and the zoom and font scale.
+struct FieldRow {
+    id: String,
+    row: gpui_kit::Div,
+    column: Pixels,
+    tall: Pixels,
+    z: f32,
+    fs: f32,
+}
+
+/// What one split (or pane) of a group's inspector is drawn in: the
+/// group, its id, and the panel's prefix and key.
+#[derive(Clone, Copy)]
+struct InspectorSplitProps<'a> {
+    id: &'a str,
+    g: &'a weave_view::GroupBox,
+    prefix: &'a str,
+    key: &'a str,
+}
+
 /// The inspector's drawing: a field's row as the kit widget its control asks
 /// for, the node panels that show a form, and the item views (trees, tables,
 /// lists) behind them.
@@ -590,29 +723,8 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) -> Entity<ItemView> {
         let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
-        if let Some(s) =
-            self.inspector.item_views.get(&slot).filter(|s| s.shown == f.value && s.widget == f.widget)
-        {
-            return s.view.clone();
-        }
-        // A new array in a table display that showed one: the same view,
-        // which keeps its scroll and reads the rows it draws again.
-        let lazy = self
-            .inspector
-            .item_views
-            .get(&slot)
-            .filter(|s| f.value.get("$table").is_some() && s.widget == f.widget && s.model.read(cx).is_lazy())
-            .map(|s| s.model.clone());
-        if let Some(model) = lazy {
-            let (headers, rows) = self.table_head(uid, f);
-            model.update(cx, |m, cx| {
-                m.set_headers(headers);
-                m.reset_rows(rows);
-                cx.notify();
-            });
-            let s = self.inspector.item_views.get_mut(&slot).expect("held above");
-            s.shown = f.value.clone();
-            return s.view.clone();
+        if let Some(view) = self.reused_item_view(&slot, uid, f, cx) {
+            return view;
         }
         if !cx.has_global::<lace_widgets::LaceStyle>() {
             let chrome = &self.theme.chrome;
@@ -629,214 +741,11 @@ impl WeaveWindow {
             None => (None, None),
         };
         let clear_entry = old.as_ref().is_some_and(|o| o.clear_entry);
-        let (model, mode, current) = match &f.widget {
-            Widget::Tree { items, checkable } => {
-                let mut m = ItemModel::new([""]);
-                fn add(m: &mut ItemModel, parent: Option<NodeId>, items: &[TreeItem], values: &mut Vec<J>) {
-                    for item in items {
-                        let id = m.add_row(parent, vec![ItemValue::from(item.label.as_str())]);
-                        m.set_editable(id, false);
-                        if values.len() <= id {
-                            values.resize(id + 1, J::Null);
-                        }
-                        values[id] = item.value.clone();
-                        add(m, Some(id), &item.children, values);
-                    }
-                }
-                add(&mut m, None, items, &mut values);
-                let mut current = None;
-                if *checkable {
-                    let ticked = f.value.as_array().cloned().unwrap_or_default();
-                    for (id, on) in tree_ticks(items, &ticked).into_iter().enumerate() {
-                        m.set_checkable(
-                            id,
-                            Some(if on { CheckState::Checked } else { CheckState::Unchecked }),
-                        );
-                    }
-                    m.sync_tristate();
-                } else {
-                    current = values.iter().position(|v| v == &f.value && !v.is_null());
-                }
-                m.expand_all();
-                (m, Mode::Tree, current)
-            }
-            Widget::Table { columns, editable } => {
-                let (columns, rows) = table_parts(&f.value, columns);
-                let mut m =
-                    ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
-                for id in 0..rows.len() {
-                    m.set_editable(id, *editable && live);
-                }
-                (m, Mode::Table, None)
-            }
-            // An array, described by its size: a lazy table, its rows read
-            // with `node.table` as the view draws them.
-            Widget::Display { format: DisplayFormat::Table { .. }, .. }
-                if f.value.get("$table").is_some() =>
-            {
-                let (headers, rows) = self.table_head(uid, f);
-                (ItemModel::lazy_table(headers, rows), Mode::Table, None)
-            }
-            Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
-                let (columns, rows) = table_parts(&f.value, columns);
-                let mut m =
-                    ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
-                for id in 0..rows.len() {
-                    m.set_editable(id, false);
-                }
-                (m, Mode::Table, None)
-            }
-            Widget::List { editable, .. } => {
-                let items = list_items(&f.value);
-                let mut m = ItemModel::list(items.iter().map(|s| ItemValue::from(s.as_str())));
-                for id in 0..items.len() {
-                    m.set_editable(id, *editable && live);
-                }
-                (m, Mode::List, follow.filter(|&i| i < items.len()))
-            }
-            // The roots the node shows, each listed (through the host) and
-            // open; a folder below lists when it is first opened. Ticks
-            // are set from the rules, never spread by the model: a click
-            // is cycled here (see `permissions::click`).
-            Widget::PermissionTree { scope } => {
-                let mut m = ItemModel::new([""]);
-                m.auto_tristate = false;
-                let field = f.name.clone().unwrap_or_default();
-                // Open as another place shows it; at first, its roots.
-                let open = self
-                    .inspector
-                    .tree_open
-                    .get(&(uid.to_string(), field.clone()))
-                    .cloned()
-                    .unwrap_or_default();
-                for root in &scope.roots {
-                    let label = root
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(root);
-                    let id = m.add_row(None, vec![ItemValue::from(label)]);
-                    m.set_editable(id, false);
-                    put_value(&mut values, id, J::String(root.clone()));
-                    let entries = self.canvas.list_folder(uid, &field, root).unwrap_or_default();
-                    fill_folder(&mut m, &mut values, id, entries);
-                    if open.is_open(root, true) {
-                        m.set_expanded(id, true);
-                        open_saved(&mut self.canvas, uid, &field, &mut m, &mut values, id, &open);
-                    }
-                }
-                paint_permissions(&mut m, &values, &f.value, scope.ceiling.as_ref(), live);
-                (m, Mode::Tree, None)
-            }
-            _ => (ItemModel::new([""]), Mode::List, None),
-        };
-        let header = mode == Mode::Table;
-        // A table's last column takes what its box has left, so a narrow
-        // table fills its node or panel; a wide one still scrolls. A
-        // tree's one column is its box's width, long names eliding.
-        let last = if header || mode == Mode::Tree { model.column_count().checked_sub(1) } else { None };
-        let model = cx.new(|_| model);
-        let view = cx.new(|cx| {
-            let mut v = ItemView::new(&model, mode, cx).header(header);
-            if let Some(ix) = last {
-                v = v.column(ix, lace_widgets::views::Column::stretch());
-            }
-            match current {
-                Some(id) => v.with_selected(&[id], cx),
-                None => v,
-            }
-        });
-        let is_permissions = matches!(f.widget, Widget::PermissionTree { .. });
-        if is_permissions {
-            self.watch_permission_tree(&slot, &model, live, window, cx);
-        }
-        if live && !is_permissions {
-            let s = slot.clone();
-            let is_list = matches!(f.widget, Widget::List { .. });
-            let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
-                let value = match ev {
-                    ModelEvent::Edited { .. } if is_list => J::Array(
-                        model
-                            .read(cx)
-                            .rows()
-                            .iter()
-                            .map(|r| r.first().map(item_json).unwrap_or(J::Null))
-                            .collect(),
-                    ),
-                    ModelEvent::Edited { .. } => J::Array(
-                        model
-                            .read(cx)
-                            .rows()
-                            .iter()
-                            .map(|r| J::Array(r.iter().map(item_json).collect()))
-                            .collect(),
-                    ),
-                    ModelEvent::Checked { .. } => {
-                        let Some(slot) = this.inspector.item_views.get(&s) else { return };
-                        let m = model.read(cx);
-                        let mut order = Vec::new();
-                        fn walk(m: &ItemModel, parent: Option<NodeId>, out: &mut Vec<NodeId>) {
-                            for &id in m.children(parent) {
-                                out.push(id);
-                                walk(m, Some(id), out);
-                            }
-                        }
-                        walk(m, None, &mut order);
-                        J::Array(
-                            order
-                                .into_iter()
-                                .filter(|id| m.node(*id).and_then(|n| n.check) == Some(CheckState::Checked))
-                                .filter_map(|id| slot.values.get(id).cloned())
-                                .collect(),
-                        )
-                    }
-                    ModelEvent::Sorted { .. } | ModelEvent::FetchRows { .. } => return,
-                };
-                this.commit_item_value(&s, value, cx);
-            });
-            self.subscriptions.push(sub);
-            if matches!(f.widget, Widget::Tree { checkable: false, .. }) {
-                let s = slot.clone();
-                let sub = cx.subscribe_in(&view, window, move |this, _view, ev: &ViewEvent, _window, cx| {
-                    let ViewEvent::CurrentChanged(Some(id)) = ev else { return };
-                    let Some(value) =
-                        this.inspector.item_views.get(&s).and_then(|slot| slot.values.get(*id).cloned())
-                    else {
-                        return;
-                    };
-                    this.commit_item_value(&s, value, cx);
-                });
-                self.subscriptions.push(sub);
-            }
-        }
-        if model.read(cx).is_lazy() {
-            let (uid, name) = (slot.uid.clone(), slot.field.clone());
-            let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
-                let ModelEvent::FetchRows { first, count } = *ev else { return };
-                // A failed read leaves the rows asked for: drawn empty, not
-                // asked again every frame.
-                let Ok(w) = this.canvas.table_window(&uid, &name, first, Some(count)) else { return };
-                let rows: Vec<Vec<ItemValue>> = w["cells"]
-                    .as_array()
-                    .map(|r| {
-                        r.iter()
-                            .map(|r| {
-                                r.as_array().map(|c| c.iter().map(item_value).collect()).unwrap_or_default()
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                model.update(cx, |m, cx| {
-                    m.fill_rows(first, rows);
-                    cx.notify();
-                });
-            });
-            self.subscriptions.push(sub);
-        }
-        let shown = f.value.clone();
+        let (model, mode, current) = self.build_item_model(uid, f, live, follow, &mut values);
+        let (model, view) = new_item_view(model, mode, current, cx);
+        self.watch_item_view(&slot, f, live, &model, &view, window, cx);
         let slot_state = ItemSlot {
-            shown,
+            shown: f.value.clone(),
             widget: f.widget.clone(),
             model,
             view: view.clone(),
@@ -848,6 +757,231 @@ impl WeaveWindow {
         };
         self.inspector.item_views.insert(slot, slot_state);
         view
+    }
+
+    /// The view *slot* already holds, when it still shows *f*'s value; or,
+    /// for a new array in a table display that showed one, the same view,
+    /// which keeps its scroll and reads the rows it draws again.
+    fn reused_item_view(
+        &mut self,
+        slot: &FieldKey,
+        uid: &str,
+        f: &Field,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ItemView>> {
+        if let Some(s) =
+            self.inspector.item_views.get(slot).filter(|s| s.shown == f.value && s.widget == f.widget)
+        {
+            return Some(s.view.clone());
+        }
+        let model = self
+            .inspector
+            .item_views
+            .get(slot)
+            .filter(|s| f.value.get("$table").is_some() && s.widget == f.widget && s.model.read(cx).is_lazy())
+            .map(|s| s.model.clone())?;
+        let (headers, rows) = self.table_head(uid, f);
+        model.update(cx, |m, cx| {
+            m.set_headers(headers);
+            m.reset_rows(rows);
+            cx.notify();
+        });
+        let s = self.inspector.item_views.get_mut(slot).expect("held above");
+        s.shown = f.value.clone();
+        Some(s.view.clone())
+    }
+
+    /// The model field *f*'s widget shows, its mode, and the row current
+    /// in it; *values* gets each row's value.
+    fn build_item_model(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        live: bool,
+        follow: Option<usize>,
+        values: &mut Vec<J>,
+    ) -> (ItemModel, Mode, Option<usize>) {
+        match &f.widget {
+            Widget::Tree { items, checkable } => tree_model(items, *checkable, &f.value, values),
+            Widget::Table { columns, editable } => {
+                (table_model(&f.value, columns, *editable && live), Mode::Table, None)
+            }
+            // An array, described by its size: a lazy table, its rows read
+            // with `node.table` as the view draws them.
+            Widget::Display { format: DisplayFormat::Table { .. }, .. }
+                if f.value.get("$table").is_some() =>
+            {
+                let (headers, rows) = self.table_head(uid, f);
+                (ItemModel::lazy_table(headers, rows), Mode::Table, None)
+            }
+            Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
+                (table_model(&f.value, columns, false), Mode::Table, None)
+            }
+            Widget::List { editable, .. } => {
+                let items = list_items(&f.value);
+                let mut m = ItemModel::list(items.iter().map(|s| ItemValue::from(s.as_str())));
+                for id in 0..items.len() {
+                    m.set_editable(id, *editable && live);
+                }
+                (m, Mode::List, follow.filter(|&i| i < items.len()))
+            }
+            Widget::PermissionTree { scope } => {
+                (self.permission_model(uid, f, scope, live, values), Mode::Tree, None)
+            }
+            _ => (ItemModel::new([""]), Mode::List, None),
+        }
+    }
+
+    /// The roots the node shows, each listed (through the host) and open;
+    /// a folder below lists when it is first opened. Ticks are set from
+    /// the rules, never spread by the model: a click is cycled here (see
+    /// `permissions::click`).
+    fn permission_model(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        scope: &permissions::Scope,
+        live: bool,
+        values: &mut Vec<J>,
+    ) -> ItemModel {
+        let mut m = ItemModel::new([""]);
+        m.auto_tristate = false;
+        let field = f.name.clone().unwrap_or_default();
+        // Open as another place shows it; at first, its roots.
+        let open =
+            self.inspector.tree_open.get(&(uid.to_string(), field.clone())).cloned().unwrap_or_default();
+        for root in &scope.roots {
+            let label =
+                root.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(root);
+            let id = m.add_row(None, vec![ItemValue::from(label)]);
+            m.set_editable(id, false);
+            put_value(values, id, J::String(root.clone()));
+            let entries = self.canvas.list_folder(uid, &field, root).unwrap_or_default();
+            fill_folder(&mut m, values, id, entries);
+            if open.is_open(root, true) {
+                m.set_expanded(id, true);
+                open_saved(&mut self.canvas, uid, &field, &mut m, values, id, &open);
+            }
+        }
+        paint_permissions(&mut m, values, &f.value, scope.ceiling.as_ref(), live);
+        m
+    }
+
+    /// Commit what is edited in the item view at *slot*, and read a lazy
+    /// table's rows as it draws them.
+    #[allow(clippy::too_many_arguments)]
+    fn watch_item_view(
+        &mut self,
+        slot: &FieldKey,
+        f: &Field,
+        live: bool,
+        model: &Entity<ItemModel>,
+        view: &Entity<ItemView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_permissions = matches!(f.widget, Widget::PermissionTree { .. });
+        if is_permissions {
+            self.watch_permission_tree(slot, model, live, window, cx);
+        }
+        if live && !is_permissions {
+            self.watch_item_edits(slot, f, model, view, window, cx);
+        }
+        if model.read(cx).is_lazy() {
+            self.watch_lazy_rows(slot, model, window, cx);
+        }
+    }
+
+    /// Commit the item view's edits, ticks and (a plain tree's) current row
+    /// as the field's value.
+    fn watch_item_edits(
+        &mut self,
+        slot: &FieldKey,
+        f: &Field,
+        model: &Entity<ItemModel>,
+        view: &Entity<ItemView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = slot.clone();
+        let is_list = matches!(f.widget, Widget::List { .. });
+        let sub = cx.subscribe_in(model, window, move |this, model, ev: &ModelEvent, _window, cx| {
+            if let Some(value) = this.item_event_value(&s, is_list, model, ev, cx) {
+                this.commit_item_value(&s, value, cx);
+            }
+        });
+        self.subscriptions.push(sub);
+        if matches!(f.widget, Widget::Tree { checkable: false, .. }) {
+            let s = slot.clone();
+            let sub = cx.subscribe_in(view, window, move |this, _view, ev: &ViewEvent, _window, cx| {
+                let ViewEvent::CurrentChanged(Some(id)) = ev else { return };
+                let Some(value) =
+                    this.inspector.item_views.get(&s).and_then(|slot| slot.values.get(*id).cloned())
+                else {
+                    return;
+                };
+                this.commit_item_value(&s, value, cx);
+            });
+            self.subscriptions.push(sub);
+        }
+    }
+
+    /// The field's new value after model event *ev*: its rows (a list's
+    /// one column, a table's all), or the ticked rows' values; none for an
+    /// event that changes no value.
+    fn item_event_value(
+        &self,
+        s: &FieldKey,
+        is_list: bool,
+        model: &Entity<ItemModel>,
+        ev: &ModelEvent,
+        cx: &App,
+    ) -> Option<J> {
+        let m = model.read(cx);
+        match ev {
+            ModelEvent::Edited { .. } if is_list => {
+                Some(J::Array(m.rows().iter().map(|r| r.first().map(item_json).unwrap_or(J::Null)).collect()))
+            }
+            ModelEvent::Edited { .. } => {
+                Some(J::Array(m.rows().iter().map(|r| J::Array(r.iter().map(item_json).collect())).collect()))
+            }
+            ModelEvent::Checked { .. } => {
+                let slot = self.inspector.item_views.get(s)?;
+                let mut order = Vec::new();
+                walk_rows(m, None, &mut order);
+                Some(J::Array(
+                    order
+                        .into_iter()
+                        .filter(|id| m.node(*id).and_then(|n| n.check) == Some(CheckState::Checked))
+                        .filter_map(|id| slot.values.get(id).cloned())
+                        .collect(),
+                ))
+            }
+            ModelEvent::Sorted { .. } | ModelEvent::FetchRows { .. } => None,
+        }
+    }
+
+    /// Read a lazy table's rows with `node.table` as its view asks for them.
+    fn watch_lazy_rows(
+        &mut self,
+        slot: &FieldKey,
+        model: &Entity<ItemModel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (uid, name) = (slot.uid.clone(), slot.field.clone());
+        let sub = cx.subscribe_in(model, window, move |this, model, ev: &ModelEvent, _window, cx| {
+            let ModelEvent::FetchRows { first, count } = *ev else { return };
+            // A failed read leaves the rows asked for: drawn empty, not
+            // asked again every frame.
+            let Ok(w) = this.canvas.table_window(&uid, &name, first, Some(count)) else { return };
+            let rows = table_cells(&w);
+            model.update(cx, |m, cx| {
+                m.fill_rows(first, rows);
+                cx.notify();
+            });
+        });
+        self.subscriptions.push(sub);
     }
 
     /// A `list` field: its items in an item view (edited in place), and
@@ -1725,26 +1859,87 @@ impl WeaveWindow {
     ) -> AnyElement {
         let id = format!("{prefix}group:{}", g.uid);
         let layout = g.spec.layout.clone();
-        let inner = self.inspector_split(&layout, &id, &[], g, prefix, key, window, cx);
-        div().flex_1().min_h_0().w_full().debug_selector(sel(id)).child(inner).into_any_element()
+        let props = InspectorSplitProps { id: &id, g, prefix, key };
+        let inner = self.inspector_split(&layout, &[], props, window, cx);
+        div().flex_1().min_h_0().w_full().debug_selector(sel(id.clone())).child(inner).into_any_element()
     }
 
     /// One split (or pane) of [`inspector_group`](Self::inspector_group) at *path*.
-    #[allow(clippy::too_many_arguments)]
     fn inspector_split(
         &mut self,
         split: &weave_view::group::Split,
-        id: &str,
         path: &[usize],
-        g: &weave_view::GroupBox,
-        prefix: &str,
-        key: &str,
+        props: InspectorSplitProps<'_>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use weave_view::group::{GUTTER, Split, natural};
+        use weave_view::group::Split;
+        match split {
+            Split::Leaf(member) => self.inspector_member_pane(member, props, window, cx),
+            Split::Split { horizontal, sizes, children } => {
+                self.inspector_splitter(*horizontal, sizes, children, path, props, window, cx)
+            }
+        }
+    }
+
+    /// A member's pane: its title over its form.
+    fn inspector_member_pane(
+        &mut self,
+        member: &str,
+        props: InspectorSplitProps<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let InspectorSplitProps { id, prefix, key, .. } = props;
+        let title =
+            self.canvas.graph.nodes.get(member).map_or_else(|| member.to_string(), |n| n.title.clone());
+        let member_prefix = format!("{prefix}{member}/");
+        let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
+        for mut f in self.canvas.form(member).map(|f| f.fields).unwrap_or_default() {
+            if let Some(name) = f.name.as_deref() {
+                f.enabled &= !self.field_wired(member, name);
+            }
+            if let Some(row) = self.field_row(member, &f, &member_prefix, key, window, cx) {
+                rows = rows.child(row);
+            }
+        }
+        div()
+            .id(SharedString::from(format!("{id}/pane:{member}")))
+            .size_full()
+            .overflow_y_scroll()
+            .p_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .debug_selector(sel(format!("{prefix}group-pane:{member}")))
+            .child(
+                div()
+                    .text_color(cx.theme().muted_foreground)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(SharedString::from(title)),
+            )
+            .child(self.panel_accented(member, rows))
+            .into_any_element()
+    }
+
+    /// A split's restacking splitter, its children's panes in it.
+    #[allow(clippy::too_many_arguments)]
+    fn inspector_splitter(
+        &mut self,
+        horizontal: bool,
+        sizes: &[i64],
+        children: &[weave_view::group::Split],
+        path: &[usize],
+        props: InspectorSplitProps<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use weave_view::group::{GUTTER, natural};
         // A pane's least size: its form, under a caption row.
-        let least: HashMap<String, (f64, f64)> = g
+        let least: HashMap<String, (f64, f64)> = props
+            .g
             .members
             .iter()
             .filter_map(|u| {
@@ -1756,66 +1951,29 @@ impl WeaveWindow {
             })
             .collect();
         let leaf = |u: &str| least.get(u).copied().unwrap_or((0.0, 0.0));
-        match split {
-            Split::Leaf(member) => {
-                let title =
-                    self.canvas.graph.nodes.get(member).map_or_else(|| member.clone(), |n| n.title.clone());
-                let member_prefix = format!("{prefix}{member}/");
-                let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
-                for mut f in self.canvas.form(member).map(|f| f.fields).unwrap_or_default() {
-                    if let Some(name) = f.name.as_deref() {
-                        f.enabled &= !self.field_wired(member, name);
-                    }
-                    if let Some(row) = self.field_row(member, &f, &member_prefix, key, window, cx) {
-                        rows = rows.child(row);
-                    }
-                }
-                div()
-                    .id(SharedString::from(format!("{id}/pane:{member}")))
-                    .size_full()
-                    .overflow_y_scroll()
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .debug_selector(sel(format!("{prefix}group-pane:{member}")))
-                    .child(
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(SharedString::from(title)),
-                    )
-                    .child(self.panel_accented(member, rows))
-                    .into_any_element()
-            }
-            Split::Split { horizontal, sizes, children } => {
-                let sizes_of: Vec<(f64, f64)> = children.iter().map(|c| natural(c, &leaf)).collect();
-                let gutters = GUTTER * children.len().saturating_sub(1) as f64;
-                let across: f64 = sizes_of.iter().map(|s| s.0).sum::<f64>() + gutters;
-                let down: f64 = sizes_of.iter().map(|s| s.1).sum::<f64>() + gutters;
-                let sid =
-                    format!("{id}/{}", path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("."));
-                // Lace's default hysteresis is Weave's 30 px.
-                let mut s = lace_widgets::controls::Splitter::new(ElementId::Name(SharedString::from(sid)));
-                s = if *horizontal {
-                    // Side by side: stacks when too narrow for them.
-                    s.restack(across as f32)
-                } else {
-                    // Stacked: side by side when too short, where they fit across.
-                    s.vertical().restack(down as f32).restack_across(across as f32)
-                };
-                for (i, c) in children.iter().enumerate() {
-                    let mut p = path.to_vec();
-                    p.push(i);
-                    let pane = self.inspector_split(c, id, &p, g, prefix, key, window, cx);
-                    let stretch = sizes.get(i).copied().filter(|v| *v > 0).unwrap_or(1) as f32;
-                    s = s.pane(pane, stretch);
-                }
-                s.into_any_element()
-            }
+        let sizes_of: Vec<(f64, f64)> = children.iter().map(|c| natural(c, &leaf)).collect();
+        let gutters = GUTTER * children.len().saturating_sub(1) as f64;
+        let across: f64 = sizes_of.iter().map(|s| s.0).sum::<f64>() + gutters;
+        let down: f64 = sizes_of.iter().map(|s| s.1).sum::<f64>() + gutters;
+        let sid =
+            format!("{}/{}", props.id, path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("."));
+        // Lace's default hysteresis is Weave's 30 px.
+        let mut s = lace_widgets::controls::Splitter::new(ElementId::Name(SharedString::from(sid)));
+        s = if horizontal {
+            // Side by side: stacks when too narrow for them.
+            s.restack(across as f32)
+        } else {
+            // Stacked: side by side when too short, where they fit across.
+            s.vertical().restack(down as f32).restack_across(across as f32)
+        };
+        for (i, c) in children.iter().enumerate() {
+            let mut p = path.to_vec();
+            p.push(i);
+            let pane = self.inspector_split(c, &p, props, window, cx);
+            let stretch = sizes.get(i).copied().filter(|v| *v > 0).unwrap_or(1) as f32;
+            s = s.pane(pane, stretch);
         }
+        s.into_any_element()
     }
 
     /// One field of a node's form, drawn in the node's body the way the Qt
@@ -1828,7 +1986,6 @@ impl WeaveWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let RowGeometry { zoom: z, extra, column } = g;
         if !f.visible {
             return None;
         }
@@ -1837,19 +1994,65 @@ impl WeaveWindow {
         let mut f = f.clone();
         f.enabled &= !wired;
         let f = &f;
-        let t = self.theme.clone();
+        let ext_renderer = self.extensions.control_arc(&f.kind);
+        let fr = self.node_field_row(uid, f, g, ext_renderer.as_deref());
+        let el = if let Some(renderer) = ext_renderer {
+            let ctx = self.build_field_ctx(uid, f, "node", fr.z, cx);
+            let built = renderer.build(&ctx, window, cx);
+            // A custom control is never centred in its row, and never spills
+            // past it: the row starts at its top and clips what would hang out.
+            with_caption(fr.row.items_start().overflow_hidden(), f, fr.column)
+                .child(div().flex_1().h_full().min_w_0().overflow_hidden().child(built))
+                .into_any_element()
+        } else {
+            let editable = f.name.is_some() && f.enabled;
+            match &f.widget {
+                Widget::Float { .. } | Widget::Int { .. } | Widget::Text { .. } | Widget::Path { .. }
+                    if editable =>
+                {
+                    self.node_field_editor(uid, f, fr, window, cx)
+                }
+                Widget::Markdown
+                | Widget::Code { .. }
+                | Widget::List { .. }
+                | Widget::Tree { .. }
+                | Widget::Table { .. }
+                | Widget::PermissionTree { .. }
+                | Widget::Display {
+                    format:
+                        DisplayFormat::Markdown
+                        | DisplayFormat::Code { .. }
+                        | DisplayFormat::Diff
+                        | DisplayFormat::Plot
+                        | DisplayFormat::Table { .. },
+                    ..
+                } => self.node_field_tall(uid, f, fr, window, cx),
+                _ => self.node_field_plain(uid, f, fr, cx),
+            }
+        };
+        Some(el)
+    }
+
+    /// Field *f*'s row in node *uid*: rows grow with the central font size;
+    /// a tall row also takes `extra`, its share of a sized node's room
+    /// beyond its form.
+    fn node_field_row(
+        &self,
+        uid: &str,
+        f: &Field,
+        g: RowGeometry,
+        ext: Option<&dyn weave_gpui_ext::ControlRenderer>,
+    ) -> FieldRow {
+        let RowGeometry { zoom: z, extra, column } = g;
         let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
         let id = format!("node-field:{uid}:{key}");
-        let ext_renderer = self.extensions.control_arc(&f.kind);
-        let row_sz = ext_renderer.as_ref().map_or_else(|| f.row_size(), |r| r.row_size(f));
-        // Rows grow with the central font size; a tall row also takes
-        // `extra`, its share of a sized node's room beyond its form.
+        let row_sz = ext.map_or_else(|| f.row_size(), |r| r.row_size(f));
         let fs = self.font_scale;
         let tall_h = (TALL_ROW as f32 * fs + extra) * z;
         // An extension control says how tall it is; its row grows to hold it
         // rather than centring it in a field row, which would hang out of the
         // node above and below.
-        let ext_h = ext_renderer.as_ref().map(|r| r.preferred_height(f));
+        let ext_h = ext.map(|r| r.preferred_height(f));
         let base_h = match ext_h.filter(|h| *h > 0.0) {
             Some(h) => h as f32,
             None if row_sz == RowSize::Tall => TALL_ROW as f32,
@@ -1863,203 +2066,159 @@ impl WeaveWindow {
             .h(row_h)
             .w_full()
             .text_size(px(12.0 * z * self.font_scale))
-            .text_color(hsla(t.body_text))
+            .text_color(hsla(self.theme.body_text))
             .debug_selector(sel(id.clone()));
-        // Qt's `QFormLayout`: every caption in one column, `column` wide,
-        // so the widgets beside them line up.
-        let caption = |row: gpui_kit::Div, f: &Field| match &f.caption {
-            Some(c) if f.in_caption_column() => row.child(
-                div().flex_none().w(column).whitespace_nowrap().child(SharedString::from(caption_text(c))),
-            ),
-            Some(c) if !c.is_empty() => {
-                row.child(div().flex_none().child(SharedString::from(caption_text(c))))
+        FieldRow { id, row, column, tall: px(tall_h - 6.0 * fs * z), z, fs }
+    }
+
+    /// An editable number, text or path field.
+    fn node_field_editor(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        fr: FieldRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let FieldRow { id, row, column, tall, .. } = fr;
+        let control = match &f.widget {
+            Widget::Text { multiline: true, .. } => {
+                let area = self.text_area_box(format!("{id}:input"), uid, f, "node", tall, window, cx);
+                return with_caption(row.items_start(), f, column)
+                    .child(div().flex_1().min_w_0().child(area))
+                    .into_any_element();
             }
-            _ => row,
+            Widget::Path { .. } => {
+                let path = self.path_field(&id, uid, f, "node", window, cx);
+                return with_caption(row, f, column).child(path).into_any_element();
+            }
+            Widget::Text { .. } => {
+                let state = self.input_for(uid, f, "node", window, cx);
+                self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill().into_any_element()
+            }
+            _ => self.spin_box(format!("{id}:spin"), uid, f, "node", window, cx).into_any_element(),
         };
-        let uid_s = uid.to_string();
-        let handle = cx.entity().downgrade();
-        let el = if let Some(renderer) = ext_renderer {
-            let ctx = self.build_field_ctx(uid, f, "node", z, cx);
-            let built = renderer.build(&ctx, window, cx);
-            // A custom control is never centred in its row, and never spills
-            // past it: the row starts at its top and clips what would hang out.
-            caption(row.items_start().overflow_hidden(), f)
-                .child(div().flex_1().h_full().min_w_0().overflow_hidden().child(built))
-                .into_any_element()
-        } else {
-            match &f.widget {
-                Widget::Separator => div()
+        with_caption(row, f, column).child(control_box(format!("{id}:input"), control)).into_any_element()
+    }
+
+    /// A tall field: markdown, code, a plot, a list, or an item view (tree,
+    /// table or permissions), under its caption.
+    fn node_field_tall(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        fr: FieldRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let FieldRow { id, row, column, tall: h, .. } = fr;
+        let body = match &f.widget {
+            Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
+                self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx).into_any_element()
+            }
+            Widget::Code { .. }
+            | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
+                self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx).into_any_element()
+            }
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                self.plot_box(format!("{id}:plot"), f, h, cx).into_any_element()
+            }
+            Widget::List { .. } => {
+                self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx).into_any_element()
+            }
+            _ => self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx).into_any_element(),
+        };
+        with_caption(row.items_start(), f, column)
+            .child(div().flex_1().min_w_0().child(body))
+            .into_any_element()
+    }
+
+    /// The other fields: a separator, choice, check box, button, progress
+    /// bar or heading, a read-only value, or a control nothing here draws.
+    fn node_field_plain(&mut self, uid: &str, f: &Field, fr: FieldRow, cx: &mut Context<Self>) -> AnyElement {
+        let FieldRow { id, row, column, z, fs, .. } = fr;
+        let muted = hsla(mix_rgb(self.theme.body_text, self.theme.body_bg, 0.55, 255));
+        match &f.widget {
+            Widget::Separator => {
+                self.ensure_lace(cx);
+                div()
                     .h(px((SEPARATOR_ROW as f32) * fs * z))
                     .w_full()
                     .flex()
                     .items_center()
-                    .child({
-                        self.ensure_lace(cx);
-                        Separator::horizontal()
-                    })
-                    .into_any_element(),
-                Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
-                    let spin = self.spin_box(format!("{id}:spin"), uid, f, "node", window, cx);
-                    caption(row, f)
-                        .child(
-                            div()
-                                .flex_1()
-                                .h(gpui_kit::rems(1.5))
-                                .debug_selector(sel(format!("{id}:input")))
-                                .child(spin),
-                        )
-                        .into_any_element()
-                }
-                Widget::Text { multiline: true, .. } if f.name.is_some() && f.enabled => {
-                    let h = px(tall_h - 6.0 * fs * z);
-                    let area = self.text_area_box(format!("{id}:input"), uid, f, "node", h, window, cx);
-                    caption(row.items_start(), f)
-                        .child(div().flex_1().min_w_0().child(area))
-                        .into_any_element()
-                }
-                Widget::Text { .. } if f.name.is_some() && f.enabled => {
-                    let state = self.input_for(uid, f, "node", window, cx);
-                    let edit = self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill();
-                    caption(row, f)
-                        .child(
-                            div()
-                                .flex_1()
-                                .h(gpui_kit::rems(1.5))
-                                .debug_selector(sel(format!("{id}:input")))
-                                .child(edit),
-                        )
-                        .into_any_element()
-                }
-                Widget::Path { .. } if f.name.is_some() && f.enabled => {
-                    let path = self.path_field(&id, uid, f, "node", window, cx);
-                    caption(row, f).child(path).into_any_element()
-                }
-                Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
-                    let h = px(tall_h - 6.0 * fs * z);
-                    let md = self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx);
-                    caption(row.items_start(), f).child(div().flex_1().min_w_0().child(md)).into_any_element()
-                }
-                Widget::Code { .. }
-                | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
-                    let h = px(tall_h - 6.0 * fs * z);
-                    let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
-                    caption(row.items_start(), f)
-                        .child(div().flex_1().min_w_0().child(code))
-                        .into_any_element()
-                }
-                Widget::Display { format: DisplayFormat::Plot, .. } => {
-                    let h = px(tall_h - 6.0 * fs * z);
-                    let plot = self.plot_box(format!("{id}:plot"), f, h, cx);
-                    caption(row.items_start(), f)
-                        .child(div().flex_1().min_w_0().child(plot))
-                        .into_any_element()
-                }
-                Widget::List { .. } => {
-                    let h = px(tall_h - 6.0 * fs * z);
-                    let list = self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx);
-                    caption(row.items_start(), f)
-                        .child(div().flex_1().min_w_0().child(list))
-                        .into_any_element()
-                }
-                Widget::Tree { .. }
-                | Widget::Table { .. }
-                | Widget::PermissionTree { .. }
-                | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
-                    let h = px(tall_h - 6.0 * fs * z);
-                    let items = self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx);
-                    caption(row.items_start(), f)
-                        .child(div().flex_1().min_w_0().child(items))
-                        .into_any_element()
-                }
-                Widget::Choice { items } => {
-                    // It fills a row sized in rems, so it zooms with the node,
-                    // as the spin box does.
-                    let combo = self.combo_box(format!("{id}:combo"), uid, f, items, cx).fill();
-                    caption(row, f)
-                        .child(
-                            div()
-                                .flex_1()
-                                .h(gpui_kit::rems(1.5))
-                                .debug_selector(sel(format!("{id}:select")))
-                                .child(combo),
-                        )
-                        .into_any_element()
-                }
-                Widget::Bool { text } => {
-                    let check = self.check_box(format!("{id}:toggle"), uid, f, text, cx);
-                    caption(row, f)
-                        .child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
-                        .into_any_element()
-                }
-                Widget::Action { .. } => {
-                    let name = key.clone();
-                    row.child(
-                        div()
-                            .flex_1()
-                            .h(gpui_kit::rems(1.5))
-                            .debug_selector(sel(format!("{id}:press")))
-                            .child(
-                                self.push_button(format!("{id}:press"), &f.caption_text(), f.enabled, cx)
-                                    .fill()
-                                    .on_click(move |_, cx| {
-                                        let (u, n) = (uid_s.clone(), name.clone());
-                                        let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
-                                    }),
-                            ),
-                    )
+                    .child(Separator::horizontal())
                     .into_any_element()
-                }
-                Widget::Progress => {
-                    self.ensure_lace(cx);
-                    let pct =
-                        f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
-                    row.child(
-                        div()
-                            .flex_1()
-                            .debug_selector(sel(format!("{id}:progress")))
-                            .child(ProgressBar::new(pct).disabled(!f.enabled)),
-                    )
-                    .into_any_element()
-                }
-                Widget::Heading { text } => row
-                    .font_weight(FontWeight::BOLD)
-                    .child(SharedString::from(text.clone()))
-                    .into_any_element(),
-                // Read-only values (a disabled spin box, a display): the
-                // caption in its column, the value muted in the field's.
-                Widget::Text { .. }
-                | Widget::Path { .. }
-                | Widget::Display { .. }
-                | Widget::Float { .. }
-                | Widget::Int { .. } => {
-                    let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
-                    caption(row, f)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(muted)
-                                .child(SharedString::from(input_text(f))),
-                        )
-                        .into_any_element()
-                }
-                Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
-                Widget::Opaque { class } => {
-                    let kind_label = if weave_view::form::is_extension_control_kind(&f.kind) {
-                        f.kind.as_str()
-                    } else {
-                        class.as_str()
-                    };
-                    let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
-                    let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
-                    caption(row, f)
-                        .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
-                        .into_any_element()
-                }
             }
-        };
-        Some(el)
+            Widget::Choice { items } => {
+                // It fills a row sized in rems, so it zooms with the node,
+                // as the spin box does.
+                let combo = self.combo_box(format!("{id}:combo"), uid, f, items, cx).fill();
+                with_caption(row, f, column)
+                    .child(control_box(format!("{id}:select"), combo))
+                    .into_any_element()
+            }
+            Widget::Bool { text } => {
+                let check = self.check_box(format!("{id}:toggle"), uid, f, text, cx);
+                with_caption(row, f, column)
+                    .child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
+                    .into_any_element()
+            }
+            Widget::Action { .. } => row.child(self.node_field_button(uid, f, &id, cx)).into_any_element(),
+            Widget::Progress => {
+                self.ensure_lace(cx);
+                let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
+                row.child(
+                    div()
+                        .flex_1()
+                        .debug_selector(sel(format!("{id}:progress")))
+                        .child(ProgressBar::new(pct).disabled(!f.enabled)),
+                )
+                .into_any_element()
+            }
+            Widget::Heading { text } => {
+                row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
+            }
+            Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
+            Widget::Opaque { class } => {
+                let kind_label = if weave_view::form::is_extension_control_kind(&f.kind) {
+                    f.kind.as_str()
+                } else {
+                    class.as_str()
+                };
+                let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
+                with_caption(row, f, column)
+                    .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
+                    .into_any_element()
+            }
+            // Read-only values (a disabled spin box, a display): the
+            // caption in its column, the value muted in the field's.
+            _ => with_caption(row, f, column)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(muted)
+                        .child(SharedString::from(input_text(f))),
+                )
+                .into_any_element(),
+        }
+    }
+
+    /// An action field's push button, pressing the node's action.
+    fn node_field_button(&mut self, uid: &str, f: &Field, id: &str, cx: &mut Context<Self>) -> gpui_kit::Div {
+        let name = f.name.clone().unwrap_or_else(|| f.kind.clone());
+        let uid_s = uid.to_string();
+        let handle = cx.entity().downgrade();
+        control_box(
+            format!("{id}:press"),
+            self.push_button(format!("{id}:press"), &f.caption_text(), f.enabled, cx).fill().on_click(
+                move |_, cx| {
+                    let (u, n) = (uid_s.clone(), name.clone());
+                    let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                },
+            ),
+        )
     }
 
     pub fn press(&mut self, uid: &str, name: &str, cx: &mut Context<Self>) {
