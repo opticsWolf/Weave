@@ -14,8 +14,14 @@
 //! call every method. A socket is not: it binds loopback unless told
 //! otherwise, asks for the launch's token in its first message, reads
 //! bounded lines that must start with `{` (so an HTTP request can never be
-//! read as a JSON-RPC body), and may load plugin sets or call a custom
-//! namespace only when its [`TcpConfig`] says so.
+//! read as a JSON-RPC body), and may call `plugins.*` or a custom namespace
+//! only when its [`TcpConfig`] says so.
+//!
+//! Both queues are bounded ([`SERVER_QUEUE`], [`OUT_QUEUE`]), so neither a
+//! flood of requests nor a socket that stops reading can grow this
+//! process's memory: a connection whose writer will not drain is given up,
+//! socket and all. A connection that was told to close takes nothing more
+//! either, so nothing pipelined behind that reply runs.
 //!
 //! A JSON-RPC client may `events.subscribe` (from a sequence number): from
 //! then on the server sends it `weave.events` notifications with what
@@ -26,7 +32,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -40,6 +46,13 @@ pub const DEFAULT_MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 /// How many TCP connections one listener serves at once unless a
 /// [`TcpConfig`] says otherwise.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 32;
+/// How many lines one connection's writer may hold before the connection is
+/// given up: a socket that stops reading costs this many lines, never the
+/// process's memory.
+pub const OUT_QUEUE: usize = 256;
+/// How many messages may wait for [`Server::poll`] before the readers wait:
+/// a flood backs up on the sockets behind this, rather than in memory.
+pub const SERVER_QUEUE: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -78,9 +91,10 @@ pub struct TcpConfig {
     /// The most connections served at once; the rest are dropped as they
     /// arrive.
     pub max_connections: usize,
-    /// Whether `plugins.load`, `plugins.reload` and `plugins.unload` may be
-    /// called over TCP. Off by default: they run code the project's grants
-    /// then cover.
+    /// Whether `plugins.*` — loading a set, and the consent store a pin
+    /// writes — may be reached over TCP. Off by default: a load runs code
+    /// the project's grants then cover, and a pin records a person's
+    /// "always approve this build".
     pub allow_plugins: bool,
     /// The custom namespaces (`silk`, ...) a TCP connection may call. None
     /// by default: a host's own extension is not a stranger's.
@@ -153,10 +167,13 @@ enum Outgoing {
 enum Incoming {
     Opened {
         conn: u64,
-        out: Sender<Outgoing>,
+        out: SyncSender<Outgoing>,
         protocol: Protocol,
         writer: thread::JoinHandle<()>,
         link: Link,
+        /// A handle on the socket, for a connection the server must end
+        /// from its side.
+        socket: Option<TcpStream>,
     },
     Message {
         conn: u64,
@@ -168,18 +185,53 @@ enum Incoming {
 }
 
 struct Conn {
-    out: Sender<Outgoing>,
+    out: SyncSender<Outgoing>,
     writer: Option<thread::JoinHandle<()>>,
     protocol: Protocol,
     transport: Transport,
+    /// A handle on the socket this connection is (its own, so shutting it
+    /// down does not wait for a writer that is stuck), `None` over a pipe.
+    socket: Option<TcpStream>,
     /// Whether the handshake was done (`true` from the start over a local
     /// pipe, or a socket that has no token).
     authenticated: bool,
     token: Option<Arc<str>>,
     allow_plugins: bool,
     allow_namespaces: Arc<[String]>,
+    /// Whether a reply closed this connection, or its writer could not keep
+    /// up: every line after that is dropped without running.
+    closing: bool,
     /// Sends `weave.events` after this sequence number, if subscribed.
     subscribed: Option<u64>,
+}
+
+impl Conn {
+    /// Queue one line for this connection's writer, never blocking the
+    /// server loop: a connection whose writer is not draining is given up
+    /// instead, so a client that stops reading costs a bounded queue and
+    /// nothing more. `false` means the line did not go.
+    fn send_line(&mut self, line: String) -> bool {
+        if self.closing {
+            return false;
+        }
+        match self.out.try_send(Outgoing::Line(line)) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+                self.give_up();
+                false
+            }
+        }
+    }
+
+    /// End the connection from the server's side: nothing more is queued
+    /// for it, and the socket's halves are shut, so its writer stops waiting
+    /// for a reader that is not reading and its reader ends too.
+    fn give_up(&mut self) {
+        self.closing = true;
+        if let Some(socket) = &self.socket {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 /// A TCP connection's place in its listener's count, given back when the
@@ -192,9 +244,16 @@ impl Drop for Active {
     }
 }
 
+/// What a listener hands [`attach`] for a socket it took: a handle on the
+/// socket the server can shut, and the connection's place in the count.
+struct Socket {
+    stream: TcpStream,
+    active: Active,
+}
+
 /// A control server: connections in, one queue of requests out.
 pub struct Server {
-    tx: Sender<Incoming>,
+    tx: SyncSender<Incoming>,
     rx: Receiver<Incoming>,
     conns: HashMap<u64, Conn>,
     next: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -210,7 +269,7 @@ impl Default for Server {
 
 impl Server {
     pub fn new() -> Self {
-        let (tx, rx) = channel();
+        let (tx, rx) = sync_channel(SERVER_QUEUE);
         Server { tx, rx, conns: HashMap::new(), next: Default::default(), opened: false }
     }
 
@@ -275,8 +334,11 @@ impl Server {
                 counting.fetch_add(1, Ordering::AcqRel);
                 let guard = Active(counting.clone());
                 let conn = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                let Ok(reader) = stream.try_clone() else { continue };
-                attach(tx.clone(), conn, reader, SocketWriter(stream), protocol, link.clone(), Some(guard));
+                let (Ok(reader), Ok(close)) = (stream.try_clone(), stream.try_clone()) else {
+                    continue;
+                };
+                let socket = Some(Socket { stream: close, active: guard });
+                attach(tx.clone(), conn, reader, SocketWriter(stream), protocol, link.clone(), socket);
             }
         })?;
         Ok(local)
@@ -364,7 +426,7 @@ impl Server {
 
     fn dispatch(&mut self, incoming: Incoming, control: &mut Control, session: &mut dyn Session) -> usize {
         match incoming {
-            Incoming::Opened { conn, out, protocol, writer, link } => {
+            Incoming::Opened { conn, out, protocol, writer, link, socket } => {
                 self.opened = true;
                 let authenticated = link.transport == Transport::Local || link.token.is_none();
                 self.conns.insert(
@@ -374,10 +436,12 @@ impl Server {
                         writer: Some(writer),
                         protocol,
                         transport: link.transport,
+                        socket,
                         authenticated,
                         token: link.token,
                         allow_plugins: link.allow_plugins,
                         allow_namespaces: link.allow_namespaces,
+                        closing: false,
                         subscribed: None,
                     },
                 );
@@ -408,6 +472,12 @@ impl Server {
     /// The line is read as JSON once, and the value goes everywhere.
     fn message(&mut self, conn: u64, text: &str, control: &mut Control, session: &mut dyn Session) {
         let Some(c) = self.conns.get(&conn) else { return };
+        // A connection already told to close takes nothing more. What was
+        // pipelined behind that reply cannot be trusted to be framed, and a
+        // token guessed after a failed handshake is not a second attempt.
+        if c.closing {
+            return;
+        }
         let (protocol, transport, token, authenticated) =
             (c.protocol, c.transport, c.token.clone(), c.authenticated);
         let msg: J = match serde_json::from_str(text) {
@@ -450,8 +520,8 @@ impl Server {
     }
 
     /// Whether this connection's transport forbids what the message calls:
-    /// a plugin set or a custom namespace, over TCP, unless the listener
-    /// turned it on ([`RpcError::TRANSPORT_FORBIDDEN`]).
+    /// the `plugins.*` namespace or a custom namespace, over TCP, unless the
+    /// listener turned it on ([`RpcError::TRANSPORT_FORBIDDEN`]).
     fn forbidden(&self, conn: u64, protocol: Protocol, msg: &J) -> Option<RpcError> {
         let c = self.conns.get(&conn)?;
         if c.transport != Transport::Tcp {
@@ -509,12 +579,15 @@ impl Server {
         control.handle_value(session, msg)
     }
 
-    /// Queue one reply, and (for a socket that must go) its close.
+    /// Queue one reply, and (for a socket that must go) its close. A
+    /// connection told to close runs nothing after this reply.
     fn reply(&mut self, conn: u64, value: J, close: bool) {
-        if let Some(c) = self.conns.get(&conn) {
-            let _ = c.out.send(Outgoing::Line(value.to_string()));
-            if close {
-                let _ = c.out.send(Outgoing::Close);
+        let Some(c) = self.conns.get_mut(&conn) else { return };
+        let queued = c.send_line(value.to_string());
+        if close {
+            c.closing = true;
+            if queued {
+                let _ = c.out.try_send(Outgoing::Close);
             }
         }
     }
@@ -522,6 +595,9 @@ impl Server {
     fn notify(&mut self, control: &Control) {
         let last = control.last_seq();
         for c in self.conns.values_mut() {
+            if c.closing {
+                continue;
+            }
             let Some(since) = c.subscribed else { continue };
             if since >= last {
                 continue;
@@ -529,7 +605,7 @@ impl Server {
             let events = control.events_since(since);
             c.subscribed = Some(last);
             let note = json!({"jsonrpc": "2.0", "method": "weave.events", "params": {"events": events, "last": last}});
-            let _ = c.out.send(Outgoing::Line(note.to_string()));
+            c.send_line(note.to_string());
         }
     }
 }
@@ -554,19 +630,19 @@ impl Drop for SocketWriter {
 }
 
 fn attach<R, W>(
-    tx: Sender<Incoming>,
+    tx: SyncSender<Incoming>,
     conn: u64,
     reader: R,
     writer: W,
     protocol: Protocol,
     link: Link,
-    active: Option<Active>,
+    socket: Option<Socket>,
 ) -> u64
 where
     R: std::io::Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    let (out_tx, out_rx) = channel::<Outgoing>();
+    let (out_tx, out_rx) = sync_channel::<Outgoing>(OUT_QUEUE);
     let handle = thread::Builder::new()
         .name(format!("weave-control-write-{conn}"))
         .spawn(move || {
@@ -586,7 +662,11 @@ where
         })
         .expect("spawn writer");
     let (max_line_bytes, transport) = (link.max_line_bytes, link.transport);
-    let _ = tx.send(Incoming::Opened { conn, out: out_tx, protocol, writer: handle, link });
+    let (shut, active) = match socket {
+        Some(Socket { stream, active }) => (Some(stream), Some(active)),
+        None => (None, None),
+    };
+    let _ = tx.send(Incoming::Opened { conn, out: out_tx, protocol, writer: handle, link, socket: shut });
     thread::Builder::new()
         .name(format!("weave-control-read-{conn}"))
         .spawn(move || {
@@ -597,15 +677,25 @@ where
                 line.clear();
                 // The cap is made over again for every line: it bounds a
                 // line, never the connection, so many short lines are fine.
-                let mut take = reader.by_ref().take((max_line_bytes + 1) as u64);
+                // One byte more than the cap is read, so a line over it is
+                // seen whole; the terminator is read too, and trimmed
+                // below, so it is framing rather than content.
+                let mut take = reader.by_ref().take((max_line_bytes + 2) as u64);
                 let read = match take.read_until(b'\n', &mut line) {
                     Ok(read) => read,
                     Err(_) => break,
                 };
-                if read == 0 || line.len() > max_line_bytes {
+                if read == 0 {
                     break;
                 }
-                let Ok(text) = std::str::from_utf8(&line) else { break };
+                let mut content = line.as_slice();
+                if let Some(rest) = content.strip_suffix(b"\n") {
+                    content = rest.strip_suffix(b"\r").unwrap_or(rest);
+                }
+                if content.len() > max_line_bytes {
+                    break;
+                }
+                let Ok(text) = std::str::from_utf8(content) else { break };
                 let Some(text) = frame(text, transport) else { break };
                 if text.is_empty() {
                     continue;
@@ -651,10 +741,13 @@ const HELLO: &str = "weave.handshake";
 /// generic MCP client completes its lifecycle as usual.
 const MCP_TOKEN: &str = "weave/token";
 
-/// Whether *method* is one that runs code a socket must be allowed to run:
-/// the plugin set methods.
+/// Whether *method* is one of the plugin set's own: the calls that run a
+/// set's code, and the consent store a pin writes. The whole `plugins.*`
+/// namespace is gated rather than a list of the calls that load, so a
+/// `plugins.pin` cannot pre-approve a build a later local `plugins.load`
+/// would then run without asking.
 fn is_plugin_method(method: &str) -> bool {
-    matches!(method, "plugins.load" | "plugins.reload" | "plugins.unload")
+    method.starts_with("plugins.")
 }
 
 /// Check the first message of a socket connection: `weave.handshake` (the
@@ -830,18 +923,35 @@ pub fn fresh_token() -> std::io::Result<String> {
 
 /// Write *token* to this process's token file, and return it: the caller
 /// holds it until it is done serving, and the file goes with it.
+///
+/// A file an earlier run of this pid left behind — a crash skips
+/// [`TokenFile`]'s `Drop`, and pids are reused — is removed first, so the
+/// new one is created whole rather than truncating a file that may carry a
+/// wider mode. It is created `create_new` and then given exactly `0600` on
+/// Unix, so neither a umask nor a filesystem that ignores the creation mask
+/// can leave a token group- or world-readable.
 pub fn write_token(token: &str) -> std::io::Result<TokenFile> {
     let dir = token_dir()?;
     create_dir(&dir)?;
     let path = dir.join(format!("control-{}.token", std::process::id()));
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     file.write_all(token.as_bytes())?;
     file.write_all(b"\n")?;
     file.flush()?;

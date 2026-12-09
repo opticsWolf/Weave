@@ -4,12 +4,12 @@
     {
       "code": -32005,
       "name": "UNAUTHORIZED",
-      "summary": "A socket connection has not authenticated yet, presented the wrong token (compared in constant time), or asked for anything before its handshake. The handshake is `weave.handshake` with `params.token` for the control API, and `initialize` with `params._meta[\"weave/token\"]` for MCP, so a generic MCP client still completes its lifecycle. The server closes the connection after this error."
+      "summary": "A socket connection has not authenticated yet, presented the wrong token (compared in constant time), or asked for anything before its handshake. The handshake is `weave.handshake` with `params.token` for the control API, and `initialize` with `params._meta[\"weave/token\"]` for MCP, so a generic MCP client still completes its lifecycle. `weave.handshake` is the name the server serves and the name every document here uses; the planning text's `session.hello` is the same method under an older name, which the test `tcp_control_requires_session_hello_token` keeps only in its own name. A connection gets one handshake attempt: a wrong token fails it, and the server closes the connection, so no line pipelined after it is tried as a second attempt."
     },
     {
       "code": -32006,
       "name": "TRANSPORT_FORBIDDEN",
-      "summary": "The connection's transport does not allow what it asked for: over TCP, `plugins.load`, `plugins.reload` and `plugins.unload` need the launch's `--allow-tcp-plugins`, and a custom namespace (`silk.*`) needs `--allow-namespace <prefix>` (`--allow-tcp-silk` is the same thing for `silk`). A local connection (standard input and output, a pipe) allows both, and always did. The connection stays open."
+      "summary": "The connection's transport does not allow what it asked for: over TCP the whole `plugins.*` namespace — `plugins.load`, `plugins.reload`, `plugins.unload`, and the consent store's `plugins.list`, `plugins.pins`, `plugins.pin` and `plugins.unpin` — needs the launch's `--allow-tcp-plugins`, and a custom namespace (`silk.*`) needs `--allow-namespace <prefix>` (`--allow-tcp-silk` is the same thing for `silk`). A local connection (standard input and output, a pipe) allows both, and always did. The connection stays open."
     }
   ],
   "note": "The codes of weave-control 1.0 keep the numbers it gave them: -32000 DOCUMENT, -32001 REFUSED, -32002 NODE, -32003 REVISION and -32004 UNSUPPORTED. -32005 and -32006 take the next two, so nothing collides."
