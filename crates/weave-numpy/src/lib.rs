@@ -18,7 +18,6 @@
 //! reductions (pairwise summation, NaN variants, percentiles) and
 //! [`stats`] the SciPy tests the analysis nodes call.
 
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Value as Json;
@@ -65,29 +64,16 @@ const DECLARATIONS: &[&str] = &[
 /// V6's facts and structures of the dynamic nodes, for the parity tests.
 pub const STRUCTURES: &str = include_str!("../declarations/structures.json");
 
-fn table() -> &'static HashMap<String, Arc<Declaration>> {
-    static TABLE: OnceLock<HashMap<String, Arc<Declaration>>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut out = HashMap::new();
-        for text in DECLARATIONS {
-            let list: Vec<Declaration> =
-                serde_json::from_str(text).expect("an embedded declaration file parses");
-            for mut d in list {
-                d.language = "rust".into();
-                d.provider = "native".into();
-                d.source = "native".into();
-                d.native_kernel = Some(d.kind.clone());
-                out.insert(d.kind.clone(), Arc::new(d));
-            }
-        }
-        out
-    })
+/// This suite's declarations, read once by [`weave_stdlib::Suite`].
+fn table() -> &'static weave_stdlib::Suite {
+    static TABLE: OnceLock<weave_stdlib::Suite> = OnceLock::new();
+    TABLE.get_or_init(|| weave_stdlib::Suite::new("weave-numpy", DECLARATIONS))
 }
 
 /// The declaration of class *kind*. Panics on a kind this crate does not
 /// carry: a kernel only asks for its own.
 pub fn declaration(kind: &str) -> Arc<Declaration> {
-    table().get(kind).cloned().unwrap_or_else(|| panic!("weave-numpy has no declaration of {kind}"))
+    table().declaration(kind)
 }
 
 /// Every class this crate ports, sorted.

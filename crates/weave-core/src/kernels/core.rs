@@ -5,8 +5,8 @@
 
 use serde_json::json;
 
-use crate::declaration::{ControlDecl, Declaration, Meta, PortDecl, FORMAT};
-use crate::kernels::Entry;
+use crate::declaration::{ControlDecl, Meta, PortDecl};
+use crate::kernels::{native_decl, Entry};
 use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 
@@ -115,31 +115,6 @@ impl Kernel for SlowTask {
         out.insert("out".into(), inputs.get("in").cloned().unwrap_or_default());
         out.insert("elapsed".into(), Value::Float(elapsed));
         Ok(KernelOutput::Map(out))
-    }
-}
-
-fn native_decl(
-    kind_name: &str,
-    catalog_kind: &str,
-    meta: Meta,
-    inputs: Vec<PortDecl>,
-    outputs: Vec<PortDecl>,
-    controls: Vec<ControlDecl>,
-) -> Declaration {
-    Declaration {
-        format: FORMAT.into(),
-        kind: kind_name.into(),
-        module: catalog_kind.into(),
-        language: "rust".into(),
-        provider: "native".into(),
-        source: "native".into(),
-        meta,
-        execution: "native".into(),
-        inputs,
-        outputs,
-        controls,
-        native_kernel: Some(catalog_kind.into()),
-        ..Default::default()
     }
 }
 

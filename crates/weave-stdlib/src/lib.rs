@@ -60,11 +60,26 @@ const DECLARATIONS: &[&str] = &[
 /// V6's facts and structures of the dynamic nodes, for the parity tests.
 pub const STRUCTURES: &str = include_str!("../declarations/structures.json");
 
-fn table() -> &'static HashMap<String, Arc<Declaration>> {
-    static TABLE: OnceLock<HashMap<String, Arc<Declaration>>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut out = HashMap::new();
-        for text in DECLARATIONS {
+/// A suite's declaration table: every entry of its embedded
+/// `declarations/*.json`, by kind, marked as the native kernel of that same
+/// kind.
+///
+/// The loop that does this was the same `table()` in every suite's
+/// `lib.rs`, so V6's "the node runs natively now, but what it is and what it
+/// saves is V6's" rewrite was written out once per suite. It lives here once;
+/// a suite keeps only its own [`OnceLock`] and its [`DECLARATIONS`] list.
+pub struct Suite {
+    /// The crate this table belongs to, for [`Suite::declaration`]'s panic.
+    name: &'static str,
+    by_kind: HashMap<String, Arc<Declaration>>,
+}
+
+impl Suite {
+    /// Read *sources* -- `include_str!` of each `declarations/*.json` -- into
+    /// the table of suite *name*.
+    pub fn new(name: &'static str, sources: &[&'static str]) -> Suite {
+        let mut by_kind = HashMap::new();
+        for text in sources {
             let list: Vec<Declaration> =
                 serde_json::from_str(text).expect("an embedded declaration file parses");
             for mut d in list {
@@ -73,17 +88,32 @@ fn table() -> &'static HashMap<String, Arc<Declaration>> {
                 d.provider = "native".into();
                 d.source = "native".into();
                 d.native_kernel = Some(d.kind.clone());
-                out.insert(d.kind.clone(), Arc::new(d));
+                by_kind.insert(d.kind.clone(), Arc::new(d));
             }
         }
-        out
-    })
+        Suite { name, by_kind }
+    }
+
+    /// The declaration of class *kind*. Panics on a kind this suite does not
+    /// carry: a kernel only asks for its own.
+    pub fn declaration(&self, kind: &str) -> Arc<Declaration> {
+        self.by_kind
+            .get(kind)
+            .cloned()
+            .unwrap_or_else(|| panic!("{} has no declaration of {kind}", self.name))
+    }
+}
+
+/// This suite's declarations, read once.
+fn table() -> &'static Suite {
+    static TABLE: OnceLock<Suite> = OnceLock::new();
+    TABLE.get_or_init(|| Suite::new("weave-stdlib", DECLARATIONS))
 }
 
 /// The declaration of class *kind*. Panics on a kind this crate does not
 /// carry: a kernel only asks for its own.
 pub fn declaration(kind: &str) -> Arc<Declaration> {
-    table().get(kind).cloned().unwrap_or_else(|| panic!("weave-stdlib has no declaration of {kind}"))
+    table().declaration(kind)
 }
 
 /// Every class this crate ports, sorted.

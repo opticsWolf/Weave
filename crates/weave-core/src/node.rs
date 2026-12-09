@@ -71,7 +71,12 @@ impl Role {
 }
 
 /// `weave.engine.enums.NodeState`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// The wire name and the parser both come from the variant list:
+/// `IntoStaticStr` spells a state `NORMAL`, and `EnumString` reads one back
+/// case-insensitively, as a `.weave` file may have saved it in any case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "SCREAMING_SNAKE_CASE", ascii_case_insensitive)]
 pub enum NodeState {
     Normal,
     Passthrough,
@@ -82,24 +87,11 @@ pub enum NodeState {
 
 impl NodeState {
     pub fn parse(name: &str) -> Option<NodeState> {
-        Some(match name.to_ascii_uppercase().as_str() {
-            "NORMAL" => NodeState::Normal,
-            "PASSTHROUGH" => NodeState::Passthrough,
-            "DISABLED" => NodeState::Disabled,
-            "COMPUTING" => NodeState::Computing,
-            "ERROR" => NodeState::Error,
-            _ => return None,
-        })
+        <NodeState as std::str::FromStr>::from_str(name).ok()
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            NodeState::Normal => "NORMAL",
-            NodeState::Passthrough => "PASSTHROUGH",
-            NodeState::Disabled => "DISABLED",
-            NodeState::Computing => "COMPUTING",
-            NodeState::Error => "ERROR",
-        }
+        self.into()
     }
 }
 
@@ -700,5 +692,20 @@ where
 {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         (self.0)(inputs, ctx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_state_spells_and_reads_back_as_v6_saved_it() {
+        assert_eq!(NodeState::Error.name(), "ERROR");
+        assert_eq!(NodeState::Passthrough.name(), "PASSTHROUGH");
+        // A `.weave` file may have saved any case, and V6 upper-cased it.
+        assert_eq!(NodeState::parse("disabled"), Some(NodeState::Disabled));
+        assert_eq!(NodeState::parse("Computing"), Some(NodeState::Computing));
+        assert_eq!(NodeState::parse("NOT_A_STATE"), None);
     }
 }
