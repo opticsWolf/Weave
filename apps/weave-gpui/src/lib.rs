@@ -593,6 +593,10 @@ impl Client for SharedClient {
     fn pushed(&mut self) -> Vec<J> {
         self.client.borrow_mut().pushed()
     }
+
+    fn needs_resync(&mut self) -> bool {
+        self.client.borrow_mut().needs_resync()
+    }
 }
 
 struct WeaveHost {
