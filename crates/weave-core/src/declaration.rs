@@ -116,20 +116,11 @@ pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
 
 /// True for vendor extension control kinds of the form `x-<vendor>.<kind>`,
 /// where `<vendor>` and `<kind>` start with `[a-z]` and contain only `[a-z0-9_-]`.
-pub fn is_extension_control_kind(kind: &str) -> bool {
-    let Some(rest) = kind.strip_prefix("x-") else {
-        return false;
-    };
-    let Some((vendor, name)) = rest.split_once('.') else {
-        return false;
-    };
-    let valid = |s: &str| {
-        !s.is_empty()
-            && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-    };
-    valid(vendor) && valid(name)
-}
+///
+/// One definition, in `weave-protocol`: the guest SDK that writes a
+/// declaration and the front end that draws its form classify a control with
+/// this same function.
+pub use weave_protocol::is_extension_control_kind;
 
 /// True for built-in [`CONTROL_KINDS`] and valid `x-<vendor>.<kind>` extension controls.
 pub fn is_valid_control_kind(kind: &str) -> bool {
@@ -551,20 +542,11 @@ impl Declaration {
 /// JSON with object keys sorted at every level and no whitespace: the form
 /// [`Declaration::signature`] hashes (Python: `json.dumps(sort_keys=True,
 /// separators=(",", ":"), ensure_ascii=False)`).
+///
+/// The guest SDK hashes the same form with `weave_protocol::canonical_json`,
+/// so the two signatures agree byte for byte.
 pub fn canonical(value: &J) -> String {
-    match value {
-        J::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let items: Vec<String> = keys
-                .into_iter()
-                .map(|k| format!("{}:{}", J::String(k.clone()), canonical(&map[k])))
-                .collect();
-            format!("{{{}}}", items.join(","))
-        }
-        J::Array(items) => format!("[{}]", items.iter().map(canonical).collect::<Vec<_>>().join(",")),
-        other => other.to_string(),
-    }
+    weave_protocol::canonical_json(value)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

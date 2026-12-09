@@ -8,7 +8,7 @@
 //! Weave. The compute fails with the exit status and the next one starts a
 //! new process. Several evaluations run at once, each in a process of its
 //! own (idle processes are kept for the next). Large arrays travel through
-//! shared memory (see [`weave_node::wire`]). A reload starts the new
+//! shared memory (see [`weave_protocol::wire`]). A reload starts the new
 //! build's processes from a versioned copy and stops the old ones once
 //! their last evaluation ends.
 //!
@@ -53,8 +53,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value as Json};
 use weave_core::declaration::Declaration;
-use weave_node::wire::{self, Outgoing};
-use weave_node::{Host, UiEffect, Value};
+use weave_protocol::wire::{self, Outgoing};
+use weave_protocol::{Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 

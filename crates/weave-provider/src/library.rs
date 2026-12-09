@@ -18,10 +18,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value as Json;
 use weave_core::declaration::Declaration;
-use weave_node::abi::{
+use weave_protocol::abi::{
     self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult, WeaveValue,
 };
-use weave_node::{Host, UiEffect, Value};
+use weave_protocol::{Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 

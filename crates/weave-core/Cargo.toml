@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 weave-array = { path = "../weave-array" }
+weave-protocol = { path = "../weave-protocol" }
 indexmap.workspace = true
 rayon.workspace = true
 serde.workspace = true

@@ -13,3 +13,7 @@ sha2.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 wit-parser = "0.239"
+# `tests/sdk_headers.rs` pins `weave-protocol`'s `#[repr(C)]` structs, its
+# revision constant and its value tags to `weave_node.h`, so the ABI the host
+# calls a native library with cannot drift from the contract.
+weave-protocol = { path = "../weave-protocol" }

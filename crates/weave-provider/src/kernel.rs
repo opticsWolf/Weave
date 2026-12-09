@@ -26,7 +26,7 @@ use serde_json::Value as Json;
 use weave_core::declaration::{ControlDecl, Declaration, PortDecl};
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::{Value, ValueMap};
-use weave_node::{UiEffect as SdkUiEffect, Value as Sdk};
+use weave_protocol::{UiEffect as SdkUiEffect, Value as Sdk};
 
 use crate::backend::Backend;
 use weave_core::budget;
@@ -59,7 +59,7 @@ fn as_port_type(v: Sdk, datatype: &str) -> Sdk {
     }
     match &v {
         Sdk::Json(serde_json::Value::Array(_)) => {
-            match <weave_array::Array as weave_node::FromValue>::from_value(&v) {
+            match <weave_array::Array as weave_protocol::FromValue>::from_value(&v) {
                 Ok(a) => Sdk::Array(a),
                 Err(_) => v,
             }
@@ -132,7 +132,7 @@ struct EngineHost<'a> {
     pulses: &'a Mutex<Vec<String>>,
 }
 
-impl weave_node::Host for EngineHost<'_> {
+impl weave_protocol::Host for EngineHost<'_> {
     fn status(&mut self, text: &str) {
         self.ctx.display("status", Value::str(text));
     }
@@ -660,7 +660,7 @@ mod tests {
             _: Vec<(String, Sdk)>,
             _: serde_json::Map<String, Json>,
             _: Option<String>,
-            _: &mut dyn weave_node::Host,
+            _: &mut dyn weave_protocol::Host,
         ) -> Result<Vec<(String, Sdk)>, String> {
             Err("no backend".into())
         }

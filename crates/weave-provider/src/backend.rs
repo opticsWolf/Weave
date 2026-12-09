@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use weave_core::declaration::Declaration;
-use weave_node::{Host, UiEffect, Value};
+use weave_protocol::{Host, UiEffect, Value};
 
 /// Effects and optional state delta returned by a 1.3 `on_action` or `on_finished` hook.
 #[derive(Clone, Debug, Default, PartialEq)]

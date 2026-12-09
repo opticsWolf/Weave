@@ -16,8 +16,12 @@ weave-array = { path = "../weave-array" }
 weave-contracts = { path = "../weave-contracts" }
 weave-core = { path = "../weave-core" }
 weave-lint = { path = "../weave-lint" }
-weave-node = { path = "../../sdk/rust/weave-node" }
 weave-plugin = { path = "../weave-plugin" }
+# The host side of every boundary: values, the host callbacks, the C structs
+# of `weave_node.h`, the child-process frames. `weave-protocol` and not
+# `weave-node`, which is the *guest* SDK published for plugin authors: a host
+# links the protocol, never the SDK.
+weave-protocol = { path = "../weave-protocol" }
 indexmap.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -31,6 +35,11 @@ wasmtime-wasi = { version = "49", optional = true, default-features = false, fea
 [dev-dependencies]
 demo-kernels = { path = "../../plugins/demo-kernels" }
 weave-view = { path = "../weave-view" }
+# The guest SDK, for the tests that drive a *compiled-in* kernel and a guest
+# crate: `Plugin`, `Inputs` and `NodeUi` are the SDK's, not the protocol's, so
+# this stays a test-only dependency and never reaches a host build
+# (`cargo tree -p weave-provider -e normal` names no `weave-node`).
+weave-node = { path = "../../sdk/rust/weave-node" }
 indexmap.workspace = true
 # Building C guests for the WASM tests (zig from PyPI compiles them).
 wit-bindgen-c = "0.46"
