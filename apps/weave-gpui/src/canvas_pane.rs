@@ -1834,6 +1834,11 @@ impl WeaveWindow {
         let generation = self.canvas.generation;
         let synced = self.canvas.sync();
         let stale = self.report(synced);
+        // The panels the graph no longer holds close here, in the handler that
+        // read it: a mirror or pin of a node that has gone is a state change,
+        // and `render` changes no state (`W4.2`). The dock takes their views
+        // out as it places what is left.
+        self.retain_panel_nodes();
         let asked = stale.as_ref().is_some_and(|stale| self.follow_view(stale));
         // A reload that replaced the graph (another client's session, a
         // reconnected server) may have taken the node an editor is typing into

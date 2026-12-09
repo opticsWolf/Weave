@@ -481,7 +481,11 @@ pub struct WeaveWindow {
     /// close event and a later release are one cleanup, never two.
     pruned: Rc<Cell<bool>>,
     pub(crate) ext_open: BTreeMap<String, bool>,
-    /// A layout's dock arrangement, applied on the next frame.
+    /// A session file's dock arrangement, waiting for the window that
+    /// arranges it: a window opened on a file (`main.rs`) reads its panels
+    /// before there is one, so `first_frame` applies it. Every other way in
+    /// (New, Open, a layout) arranges the dock itself, in its handler
+    /// (`WeaveWindow::apply_dock_layout`): `render` arranges nothing (`W4.2`).
     pub(crate) pending_layout: Option<J>,
     /// The Configure Group dialog, while it is open.
     group_dialog: Option<group_dialog::GroupDialog>,
@@ -726,13 +730,28 @@ impl WeaveWindow {
     /// and not in the constructor.
     fn first_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.observe_window_close(window, cx);
+        if self.app.is_some() {
+            // A compiled app has no saved dock arrangement to apply: its
+            // mirrored panels are its whole centre, which `sync_app_dock`
+            // builds from them.
+            self.pending_layout = None;
+            self.show_app_title(window);
+            return;
+        }
+        // A session file read before this window had one (`main.rs`) has a
+        // dock arrangement waiting: this is the window it waits for.
+        if let Some(dock) = self.pending_layout.take() {
+            let this = cx.entity();
+            self.apply_dock_layout_in(&this, dock, window, cx);
+        }
         // The window's title, once: every later change goes through
         // `refresh_title`, from the handler that made it.
-        if self.app.is_some() {
-            self.show_app_title(window);
-        } else {
-            self.show_title(window);
-        }
+        self.show_title(window);
+        // The dock's first arrangement: the panels the graph holds, placed in
+        // the window that now exists. After this one-shot, every arrangement
+        // is a handler's (`sync_dock`, `apply_dock_layout`), and a frame only
+        // places what they left (`place_dock`, W4.2).
+        self.sync_dock(window, cx);
     }
 
     /// Keep the window this view draws in, and hear when it closes.
@@ -889,11 +908,12 @@ impl Render for WeaveWindow {
         }
         // The dock's placement pass: gpui-kit places a panel as the frame that
         // draws it measures it, and settles an arrangement over several frames,
-        // so this is the one piece of frame work left. It decides nothing --
-        // every panel, layout and `silk.*` dock is put there by a handler
-        // (`Panels`, `pending_layout`, `ext_open`) -- it only places what those
-        // handlers already hold.
-        self.sync_dock(window, cx);
+        // so this is the one piece of dock work left in a frame. It decides
+        // nothing and changes no state -- every panel, layout and `silk.*` dock
+        // is put there by a handler (`Panels`, `apply_dock_layout`, `ext_open`),
+        // and `place_dock` only places what those handlers already hold, which
+        // over settled state is nothing at all (W4.2).
+        self.place_dock(window, cx);
         let toolbar = self.toolbar(cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (never acted on by itself, D79).

@@ -364,24 +364,44 @@ fn app_pane(views: &[Entity<NodePanel>], cx: &App) -> DockLayout {
 }
 
 impl WeaveWindow {
+    /// Run *f* with this view's window, from a handler that has only its
+    /// context: a dock command is reached from a key action, a menu or a
+    /// panel's own callback, and the arrangement it makes needs the window
+    /// the view draws in (`W4.2`). `false` before the first frame, when there
+    /// is no window to arrange yet (the layout waits, and `first_frame`
+    /// applies it).
+    fn with_window(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Self, &Entity<Self>, &mut Window, &mut App),
+    ) -> bool {
+        let Some(handle) = self.window else { return false };
+        let this = cx.entity();
+        let view = &mut *self;
+        cx.update_window(handle, move |_root, window, app| f(view, &this, window, app)).is_ok()
+    }
+
     /// The dock, made on the first frame: the canvas in the centre, the
     /// sidebars around it.
-    fn ensure_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<DockArea> {
+    fn ensure_dock(&mut self, this: &Entity<Self>, window: &mut Window, app: &mut App) -> Entity<DockArea> {
         if let Some(d) = &self.docks.dock {
             return d.clone();
         }
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        let (weave, this) = (cx.entity().downgrade(), cx.entity());
-        let canvas =
-            cx.new(|cx| CanvasPanel { weave, focus, _redraw: cx.observe(&this, |_, _, cx| cx.notify()) });
-        let (area, skin) = GeometryDockSkin::dock_area("weave", Some(1), dock_style(cx), window, cx);
-        skin.set_close_button_visible(true, cx);
+        let focus = self.focus.get_or_insert_with(|| app.focus_handle()).clone();
+        let (weave, area_this) = (this.downgrade(), this.clone());
+        let canvas = app.new(|cx| CanvasPanel {
+            weave,
+            focus,
+            _redraw: cx.observe(&area_this, |_, _, cx| cx.notify()),
+        });
+        let (area, skin) = GeometryDockSkin::dock_area("weave", Some(1), dock_style(app), window, app);
+        skin.set_close_button_visible(true, app);
         let handle = panel_handle(canvas.clone());
-        area.update(cx, |a, cx| {
+        area.update(app, |a, cx| {
             let center = DockLayout::tabs().panel_view(handle, cx);
             a.set_center(center, window, cx);
         });
-        let sidebars = cx.new(|cx| Sidebars::new(area.clone(), &skin, cx));
+        let sidebars = app.new(|cx| Sidebars::new(area.clone(), &skin, cx));
         self.docks.canvas_panel = Some(canvas);
         self.docks.dock = Some(area.clone());
         self.docks.dock_skin = Some(skin);
@@ -413,26 +433,26 @@ impl WeaveWindow {
         }
     }
 
-    pub(crate) fn panel_view(&mut self, key: &str, cx: &mut Context<Self>) -> Entity<NodePanel> {
+    pub(crate) fn panel_view(&mut self, this: &Entity<Self>, key: &str, app: &mut App) -> Entity<NodePanel> {
         if let Some(v) = self.docks.panel_views.get(key) {
             return v.clone();
         }
-        let (weave, this) = (cx.entity().downgrade(), cx.entity());
+        let (weave, observed) = (this.downgrade(), this.clone());
         let title = self.panels.get(key).map(|p| p.title.clone()).unwrap_or_default();
         // A compiled app's mirrored panels are its whole UI: they are never
         // closed away, so their title bars offer no close button.
         let closable = self.app.is_none();
-        let v = cx.new(|cx| NodePanel {
+        let v = app.new(|cx| NodePanel {
             weave,
             key: key.to_string(),
             title: title.into(),
             closable,
             focus: cx.focus_handle(),
-            _redraw: cx.observe(&this, |_, _, cx| cx.notify()),
+            _redraw: cx.observe(&observed, |_, _, cx| cx.notify()),
         });
         // Its title bar's pin button sends it to a sidebar.
         if let Some(s) = &self.sidebars {
-            s.update(cx, |s, _| s.pinnable(&v, None));
+            s.update(app, |s, _| s.pinnable(&v, None));
         }
         self.docks.panel_views.insert(key.to_string(), v.clone());
         v
@@ -440,49 +460,81 @@ impl WeaveWindow {
 
     pub(crate) fn ext_panel_view(
         &mut self,
+        this: &Entity<Self>,
         ext: &dyn weave_gpui_ext::DockExtension,
-        cx: &mut Context<Self>,
+        app: &mut App,
     ) -> Entity<ExtPanel> {
         let id = ext.id();
         if let Some(v) = self.docks.ext_panel_views.get(id) {
             return v.clone();
         }
-        let (weave, this) = (cx.entity().downgrade(), cx.entity());
-        let v = cx.new(|cx| ExtPanel {
+        let (weave, observed) = (this.downgrade(), this.clone());
+        let v = app.new(|cx| ExtPanel {
             weave,
             id: id.to_string(),
             title: SharedString::from(ext.title().to_string()),
             closable: ext.closable(),
             focus: cx.focus_handle(),
-            _redraw: cx.observe(&this, |_, _, cx| cx.notify()),
+            _redraw: cx.observe(&observed, |_, _, cx| cx.notify()),
         });
         if let Some(s) = &self.sidebars {
-            s.update(cx, |s, _| s.pinnable(&v, None));
+            s.update(app, |s, _| s.pinnable(&v, None));
         }
         self.docks.ext_panel_views.insert(id.to_string(), v.clone());
         v
     }
 
-    /// Bring the dock in step with the panels: a layout being applied
-    /// arranges it first; then hidden and closed panels leave it, and shown
-    /// ones not in it join the right dock.
-    pub(crate) fn sync_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let area = self.ensure_dock(window, cx);
-        // Mirrors and pins of nodes and groups that have gone close.
+    /// Bring the window's panel **state** in step with the graph: the mirrors
+    /// and pins of nodes and groups that have gone close.
+    ///
+    /// This is a state change, so it runs where the state changes -- the
+    /// poll's [`WeaveWindow::sync`] -- and never in `render` (`W4.2`): a frame
+    /// nobody asked for changes nothing.
+    pub(crate) fn retain_panel_nodes(&mut self) {
         let (nodes, layout) = (&self.canvas.graph.nodes, &self.canvas.layout);
         self.panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
-        if let Some(dock) = self.pending_layout.take() {
-            self.arrange_dock(&area, dock, window, cx);
-        }
+    }
+
+    /// Bring the dock in step with the panels: the panel state the graph
+    /// decides first, then the arrangement of it. Called by the handlers that
+    /// change the graph, a layout or a panel; `render` only places what they
+    /// left ([`WeaveWindow::place_dock`], `W4.2`).
+    pub(crate) fn sync_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.retain_panel_nodes();
+        self.place_dock(window, cx);
+    }
+
+    /// The dock's arrangement of the panels as the handlers left them: hidden
+    /// and closed panels leave it, shown ones not in it join the right dock, a
+    /// title follows its panel's.
+    ///
+    /// This is the one piece of dock work `render` does, and it is idempotent:
+    /// over settled state a frame arranges nothing (`W4.2`).
+    pub(crate) fn place_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        let area = self.ensure_dock(&this, window, cx);
+        self.place_panels(&this, &area, window, cx);
+    }
+
+    /// The arrangement itself, in the dock *area*.
+    fn place_panels(
+        &mut self,
+        this: &Entity<Self>,
+        area: &Entity<DockArea>,
+        window: &mut Window,
+        app: &mut App,
+    ) {
         let views: Vec<(String, Entity<NodePanel>)> =
             self.docks.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, view) in views {
             let shown = self.panels.get(&key).is_some_and(|p| !p.hidden);
             let id = PanelId::from(view.entity_id());
-            if !shown && self.in_dock(id, cx) {
-                self.unpin(id, window, cx);
-                area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
+            if !shown && self.in_dock(id, app) {
+                self.unpin(id, window, app);
+                area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
             }
+            // A view whose panel has gone has nothing left to place: the
+            // panel's state was closed by the handler that closed it.
             if self.panels.get(&key).is_none() {
                 self.docks.panel_views.remove(&key);
             }
@@ -494,15 +546,15 @@ impl WeaveWindow {
             // whether it belongs in the dock is `sync_ext_docks`' call.
             if !self.extensions.has_dock_extension(&id) {
                 let pid = PanelId::from(view.entity_id());
-                if self.in_dock(pid, cx) {
-                    self.unpin(pid, window, cx);
-                    area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
+                if self.in_dock(pid, app) {
+                    self.unpin(pid, window, app);
+                    area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
                 }
                 self.docks.ext_panel_views.remove(&id);
             }
         }
         // A dock left with nothing in it goes, rather than stand empty.
-        self.retire_empty_docks(&area, window, cx);
+        self.retire_empty_docks(area, window, app);
         let shown: Vec<(String, String)> = self
             .panels
             .panels
@@ -511,26 +563,26 @@ impl WeaveWindow {
             .map(|p| (p.key.clone(), p.title.clone()))
             .collect();
         for (key, title) in shown {
-            let view = self.panel_view(&key, cx);
-            if view.read(cx).title.as_ref() != title {
-                view.update(cx, |v, cx| {
+            let view = self.panel_view(this, &key, app);
+            if view.read(app).title.as_ref() != title {
+                view.update(app, |v, cx| {
                     v.title = title.into();
                     cx.notify();
                 });
             }
-            if !self.in_dock(PanelId::from(view.entity_id()), cx) {
+            if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let handle = panel_handle(view);
-                area.update(cx, |a, cx| {
+                area.update(app, |a, cx| {
                     a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx)
                 });
             }
         }
-        self.sync_ext_docks(&area, window, cx);
+        self.sync_ext_docks(this, area, window, app);
     }
 
     /// The docks left with nothing in them go, rather than stand empty.
-    fn retire_empty_docks(&self, area: &Entity<DockArea>, window: &mut Window, cx: &mut Context<Self>) {
-        area.update(cx, |a, cx| {
+    fn retire_empty_docks(&self, area: &Entity<DockArea>, window: &mut Window, app: &mut App) {
+        area.update(app, |a, cx| {
             for placement in DOCKS {
                 if a.has_dock(placement) && a.is_empty(placement, cx) {
                     a.remove_dock(placement, window, cx);
@@ -545,9 +597,10 @@ impl WeaveWindow {
     /// `silk.*` dock toggles the same way in both.
     pub(crate) fn sync_ext_docks(
         &mut self,
+        this: &Entity<Self>,
         area: &Entity<DockArea>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        app: &mut App,
     ) {
         let ext_views: Vec<(String, Entity<ExtPanel>)> =
             self.docks.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -555,33 +608,35 @@ impl WeaveWindow {
             let registered = self.extensions.has_dock_extension(&id);
             let shown = registered && self.ext_open.get(&id).copied().unwrap_or(false);
             let pid = PanelId::from(view.entity_id());
-            if !shown && self.in_dock(pid, cx) {
-                self.unpin(pid, window, cx);
-                area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
+            if !shown && self.in_dock(pid, app) {
+                self.unpin(pid, window, app);
+                area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
             }
             if !registered {
                 self.docks.ext_panel_views.remove(&id);
             }
         }
-        self.retire_empty_docks(area, window, cx);
+        self.retire_empty_docks(area, window, app);
         let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
             self.extensions.dock_extensions().cloned().collect();
         for ext in exts {
             if !self.ext_open.get(ext.id()).copied().unwrap_or(false) {
                 continue;
             }
-            let view = self.ext_panel_view(ext.as_ref(), cx);
+            let view = self.ext_panel_view(this, ext.as_ref(), app);
             let title = ext.title().to_string();
-            if view.read(cx).title.as_ref() != title {
-                view.update(cx, |v, cx| {
+            if view.read(app).title.as_ref() != title {
+                view.update(app, |v, cx| {
                     v.title = title.into();
                     cx.notify();
                 });
             }
-            if !self.in_dock(PanelId::from(view.entity_id()), cx) {
+            if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let placement = dock_placement(ext.placement());
                 let handle = panel_handle(view);
-                area.update(cx, |a, cx| a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx));
+                area.update(app, |a, cx| {
+                    a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx)
+                });
             }
         }
     }
@@ -589,15 +644,20 @@ impl WeaveWindow {
     /// The dock a compiled app (`--target app`, M7.2) draws: **no canvas
     /// panel at all** — the app's mirrored surfaces are its whole centre —
     /// and the extension docks around them.
-    fn ensure_app_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<DockArea> {
+    fn ensure_app_dock(
+        &mut self,
+        this: &Entity<Self>,
+        window: &mut Window,
+        app: &mut App,
+    ) -> Entity<DockArea> {
         if let Some(d) = &self.docks.dock {
             return d.clone();
         }
-        let (area, skin) = GeometryDockSkin::dock_area("weave-app", Some(1), dock_style(cx), window, cx);
-        skin.set_close_button_visible(true, cx);
-        let center = self.app_center_layout(cx);
-        area.update(cx, |a, cx| a.set_center(center, window, cx));
-        let sidebars = cx.new(|cx| Sidebars::new(area.clone(), &skin, cx));
+        let (area, skin) = GeometryDockSkin::dock_area("weave-app", Some(1), dock_style(app), window, app);
+        skin.set_close_button_visible(true, app);
+        let center = self.app_center_layout(this, app);
+        area.update(app, |a, cx| a.set_center(center, window, cx));
+        let sidebars = app.new(|cx| Sidebars::new(area.clone(), &skin, cx));
         self.docks.dock = Some(area.clone());
         self.docks.dock_skin = Some(skin);
         self.sidebars = Some(sidebars);
@@ -609,7 +669,7 @@ impl WeaveWindow {
     /// past three, so a long list is not squeezed). Every mirrored panel is
     /// visible and clickable from the first frame, which is what
     /// `--auto-surface`'s two-pane `inputs` / `outputs` form asks for.
-    fn app_center_layout(&mut self, cx: &mut Context<Self>) -> DockLayout {
+    fn app_center_layout(&mut self, this: &Entity<Self>, app: &mut App) -> DockLayout {
         let keys: Vec<(String, Option<String>)> = self
             .panels
             .panels
@@ -619,7 +679,7 @@ impl WeaveWindow {
             .collect();
         let mut sections: Vec<(Option<String>, Vec<Entity<NodePanel>>)> = Vec::new();
         for (key, section) in keys {
-            let view = self.panel_view(&key, cx);
+            let view = self.panel_view(this, &key, app);
             match sections.iter_mut().find(|(s, _)| *s == section) {
                 Some((_, views)) => views.push(view),
                 None => sections.push((section, vec![view])),
@@ -627,11 +687,11 @@ impl WeaveWindow {
         }
         if sections.len() <= 1 {
             let views = sections.into_iter().next().map(|(_, v)| v).unwrap_or_default();
-            return app_pane(&views, cx);
+            return app_pane(&views, app);
         }
         let mut split = DockLayout::h_split();
         for (_, views) in sections {
-            split = split.child(app_pane(&views, cx), None);
+            split = split.child(app_pane(&views, app), None);
         }
         split
     }
@@ -641,10 +701,8 @@ impl WeaveWindow {
     /// first frame too), and the `silk.*` docks their sides, as the editor's
     /// do.
     pub(crate) fn sync_app_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let area = self.ensure_app_dock(window, cx);
-        // Mirrors of nodes that have gone close.
-        let (nodes, layout) = (&self.canvas.graph.nodes, &self.canvas.layout);
-        self.panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
+        let this = cx.entity();
+        let area = self.ensure_app_dock(&this, window, cx);
         let shown: Vec<(String, String)> = self
             .panels
             .panels
@@ -653,7 +711,7 @@ impl WeaveWindow {
             .map(|p| (p.key.clone(), p.title.clone()))
             .collect();
         for (key, title) in shown {
-            let view = self.panel_view(&key, cx);
+            let view = self.panel_view(&this, &key, cx);
             if view.read(cx).title.as_ref() != title {
                 view.update(cx, |v, cx| {
                     v.title = title.into();
@@ -665,17 +723,18 @@ impl WeaveWindow {
                 area.update(cx, |a, cx| a.add_panel_view(handle, DockPlacement::Center, None, window, cx));
             }
         }
-        self.sync_ext_docks(&area, window, cx);
+        self.sync_ext_docks(&this, &area, window, cx);
     }
 
     /// Lay the dock out as *dock* (a `DockArea::dump`) says, with the
     /// panels that are shown.
     fn arrange_dock(
         &mut self,
+        this: &Entity<Self>,
         area: &Entity<DockArea>,
         dock: J,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        app: &mut App,
     ) {
         let Ok(state) = serde_json::from_value::<DockAreaState>(dock) else { return };
         // The layout places every panel; none stays in a sidebar.
@@ -687,7 +746,7 @@ impl WeaveWindow {
             .chain(self.docks.ext_panel_views.values().map(|v| PanelId::from(v.entity_id())))
             .collect();
         for id in pinned {
-            self.unpin(id, window, cx);
+            self.unpin(id, window, app);
         }
         let mut views: HashMap<String, Arc<dyn BasePanelView>> = HashMap::new();
         if let Some(c) = &self.docks.canvas_panel {
@@ -696,7 +755,7 @@ impl WeaveWindow {
         let keys: Vec<String> =
             self.panels.panels.iter().filter(|p| !p.hidden).map(|p| p.key.clone()).collect();
         for key in keys {
-            let v = self.panel_view(&key, cx);
+            let v = self.panel_view(this, &key, app);
             views.insert(key, panel_handle(v));
         }
         let mut saved_keys = HashSet::new();
@@ -711,12 +770,12 @@ impl WeaveWindow {
             let in_saved_state = saved_keys.contains(&ext_key);
             self.ext_open.insert(ext.id().to_string(), in_saved_state);
             if in_saved_state {
-                let v = self.ext_panel_view(ext.as_ref(), cx);
+                let v = self.ext_panel_view(this, ext.as_ref(), app);
                 views.insert(ext_key, panel_handle(v));
             }
         }
         let mut used = HashSet::new();
-        area.update(cx, |a, cx| {
+        area.update(app, |a, cx| {
             let center = rebuild(&state.center, &views, &mut used, cx);
             if let Some(center) = center {
                 a.set_center(center, window, cx);
@@ -903,13 +962,13 @@ impl WeaveWindow {
     }
 
     /// Apply layout *name*: every panel closes, its own come back where
-    /// they were (on the next frame, which has the window). Chrome, like
-    /// the viewport: the file is not changed by it (the next save records
-    /// it as the active layout).
+    /// they were, arranged by that layout's dock now. Chrome, like the
+    /// viewport: the file is not changed by it (the next save records it as
+    /// the active layout).
     pub fn apply_layout(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
         let nodes = &self.canvas.graph.nodes;
         let Some(layout) = self.panels.apply_layout(name, |u| nodes.contains_key(u)) else { return false };
-        self.pending_layout = Some(layout.dock);
+        self.apply_dock_layout(layout.dock, cx);
         cx.notify();
         true
     }
@@ -918,6 +977,55 @@ impl WeaveWindow {
         match self.panels.layout_at(index).map(String::from) {
             Some(name) => self.apply_layout(&name, cx),
             None => false,
+        }
+    }
+
+    /// Arrange the dock as a saved layout's `DockArea::dump` says, now: a
+    /// layout is a state change, so the handler that applies it arranges it
+    /// rather than leaving it for a frame (`W4.2`).
+    pub(crate) fn apply_dock_layout(&mut self, dock: J, cx: &mut Context<Self>) {
+        let arranged = dock.clone();
+        if self
+            .with_window(cx, move |w, this, window, app| w.apply_dock_layout_in(this, arranged, window, app))
+        {
+            return;
+        }
+        // A handler that runs *inside* its own window's update (a click on a
+        // layout) cannot be handed the window a second time, and one before
+        // the first frame has none yet. The arrangement waits for the next
+        // task instead -- never for a frame: `render` decides nothing (`W4.2`).
+        // One retry task per waiting layout, so a window that has gone cannot
+        // queue them forever.
+        let retry = self.pending_layout.is_none();
+        self.pending_layout = Some(dock);
+        if retry {
+            cx.spawn(async move |this, cx| {
+                let _ = this.update(cx, |w, cx| w.apply_pending_layout(cx));
+            })
+            .detach();
+        }
+    }
+
+    /// The same, in the window the caller already holds.
+    pub(crate) fn apply_dock_layout_in(
+        &mut self,
+        this: &Entity<Self>,
+        dock: J,
+        window: &mut Window,
+        app: &mut App,
+    ) {
+        let area = self.ensure_dock(this, window, app);
+        self.arrange_dock(this, &area, dock, window, app);
+        self.place_panels(this, &area, window, app);
+    }
+
+    /// Arrange the dock by the layout waiting for a window, when one waits: a
+    /// session file's `"panels"` section, read before there was anywhere to
+    /// arrange it. A handler that has no window of its own gets one here; the
+    /// first frame (`WeaveWindow::first_frame`) applies it with its own.
+    pub(crate) fn apply_pending_layout(&mut self, cx: &mut Context<Self>) {
+        if let Some(dock) = self.pending_layout.take() {
+            self.apply_dock_layout(dock, cx);
         }
     }
 

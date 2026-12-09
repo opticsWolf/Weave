@@ -408,14 +408,17 @@ impl wasmtime::ResourceLimiter for TrackedLimits {
     }
 }
 
-/// Why a call failed, as the contract names it: the host's own reason
-/// first (a [`HostAbort`] anywhere in the chain), then a refused memory
-/// growth, then the guest's trap (fuel is a budget of Weave's, any other
-/// trap is what the component did), then whatever is left as a trap.
+/// Why a call failed, as the contract names it: the host's own reason first
+/// (a [`HostAbort`] anywhere in the chain), then the guest's trap.
 ///
-/// The memory check comes before the trap's: a guest whose allocation was
-/// refused traps *because* of the cap, and reporting the trap would name
-/// the symptom instead of the budget.
+/// A refused `memory.grow` is not on its own enough to call a call a memory
+/// stop (`F1`): a guest may take the -1, fall back to a smaller buffer, and
+/// trap later for a reason of its own (fuel, its own `unreachable`). The trap
+/// decides, and the refusal only colours what it says -- but on the two traps
+/// an allocation failure really does produce (fuel is a budget of Weave's and
+/// wins; an allocator's `unreachable` after `trap_on_grow_failure` is the
+/// memory cap) and on whatever is not a trap at all, where the refusal is the
+/// only cause there is.
 pub(crate) fn classify_error(e: &wasmtime::Error, memory_exceeded: bool) -> String {
     for cause in e.chain() {
         match cause.downcast_ref::<HostAbort>() {
@@ -424,20 +427,26 @@ pub(crate) fn classify_error(e: &wasmtime::Error, memory_exceeded: bool) -> Stri
             None => {}
         }
     }
-    if memory_exceeded {
-        return MEMORY_BUDGET_EXCEEDED.to_string();
-    }
-    // The guest's trap, which a component call may wrap in contexts: fuel
-    // is a budget of Weave's, any other trap is what the component did.
-    if let Some(trap) = e.chain().find_map(|c| c.downcast_ref::<wasmtime::Trap>()) {
-        return classify_trap(*trap);
-    }
-    format!("the component trapped: {e:#}")
-}
-
-fn classify_trap(trap: wasmtime::Trap) -> String {
+    // The guest's trap, which a component call may wrap in contexts. A
+    // refused growth leaves no trap of its own (wasmtime reports the
+    // limiter's refusal as an error), which is why the flag is read at all.
+    let Some(trap) = e.chain().find_map(|c| c.downcast_ref::<wasmtime::Trap>()) else {
+        return if memory_exceeded {
+            MEMORY_BUDGET_EXCEEDED.to_string()
+        } else {
+            format!("the component trapped: {e:#}")
+        };
+    };
     match trap {
+        // A budget of Weave's: the trap the call really ended on.
         wasmtime::Trap::OutOfFuel => FUEL_BUDGET_EXCEEDED.to_string(),
+        // What an allocator does when its growth was refused.
+        wasmtime::Trap::UnreachableCodeReached if memory_exceeded => MEMORY_BUDGET_EXCEEDED.to_string(),
+        // Any other trap is the component's own doing, whatever the cap
+        // refused earlier in the call.
+        other if memory_exceeded => {
+            format!("the component trapped: {other} (memory growth was refused earlier in this call)")
+        }
         other => format!("the component trapped: {other}"),
     }
 }
@@ -1530,5 +1539,59 @@ mod tests {
             compile_cache_dir_from(None, None, None, None, None, tmp.clone()),
             tmp.join("weave").join("wasmtime")
         );
+    }
+
+    /// An error as a guest's call leaves it: a trap, with no context on it.
+    fn trapped(trap: wasmtime::Trap) -> wasmtime::Error {
+        wasmtime::Error::new(trap)
+    }
+
+    #[test]
+    fn a_call_the_host_stopped_names_the_hosts_reason_first() {
+        let cancelled = wasmtime::Error::new(HostAbort::Cancelled);
+        let outlived = wasmtime::Error::new(HostAbort::TimeBudgetExceeded);
+        // Under a memory cap the host's own reason still wins.
+        assert_eq!(classify_error(&cancelled, false), CANCELLED);
+        assert_eq!(classify_error(&cancelled, true), CANCELLED);
+        assert_eq!(classify_error(&outlived, false), TIME_BUDGET_EXCEEDED);
+        assert_eq!(classify_error(&outlived, true), TIME_BUDGET_EXCEEDED);
+        // Wrapped, as a component call wraps what it was returned.
+        let wrapped = cancelled.context("calling add");
+        assert_eq!(classify_error(&wrapped, true), CANCELLED);
+    }
+
+    #[test]
+    fn a_refused_growth_colours_the_trap_that_ended_the_call() {
+        // An allocator aborting after its growth was refused: the cap.
+        assert_eq!(
+            classify_error(&trapped(wasmtime::Trap::UnreachableCodeReached), true),
+            MEMORY_BUDGET_EXCEEDED
+        );
+        // The same trap with no refusal behind it is the component's own.
+        assert_eq!(
+            classify_error(&trapped(wasmtime::Trap::UnreachableCodeReached), false),
+            format!("the component trapped: {}", wasmtime::Trap::UnreachableCodeReached)
+        );
+        // Fuel is a budget of Weave's: it wins over an earlier recovery, or
+        // a guest that handled its refused `memory.grow` and ran on.
+        assert_eq!(classify_error(&trapped(wasmtime::Trap::OutOfFuel), false), FUEL_BUDGET_EXCEEDED);
+        assert_eq!(classify_error(&trapped(wasmtime::Trap::OutOfFuel), true), FUEL_BUDGET_EXCEEDED);
+        // Any other trap says both: the component's own, and what the cap
+        // refused earlier in the call.
+        let other = wasmtime::Trap::IntegerOverflow;
+        assert_eq!(classify_error(&trapped(other), false), format!("the component trapped: {other}"));
+        assert_eq!(
+            classify_error(&trapped(other), true),
+            format!("the component trapped: {other} (memory growth was refused earlier in this call)")
+        );
+    }
+
+    #[test]
+    fn a_failure_that_is_no_trap_is_the_memory_cap_when_it_refused_one() {
+        // wasmtime reports the limiter's refusal as an error, not a trap.
+        let refused = wasmtime::Error::msg("forcing trap when growing memory to 268435456 bytes");
+        assert_eq!(classify_error(&refused, true), MEMORY_BUDGET_EXCEEDED);
+        assert!(classify_error(&refused, false).starts_with("the component trapped: "));
+        assert!(classify_error(&refused, false).contains("forcing trap when growing memory"));
     }
 }

@@ -2273,6 +2273,59 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The window's panel and dock state, as a frame with no event must leave it:
+/// the open panels and whether they are hidden, and the dock's arrangement.
+fn dock_state(s: &mut Shell) -> (Vec<(String, bool)>, J) {
+    s.view.read_with(&s.vcx, |w, cx| {
+        let panels = w.panels.panels.iter().map(|p| (p.key.clone(), p.hidden)).collect::<Vec<_>>();
+        (panels, w.dock_state(cx))
+    })
+}
+
+#[gpui_kit::test]
+fn a_frame_with_no_event_changes_no_panel_or_dock_state(cx: &mut TestAppContext) {
+    use weave_view::panels::mirror_key;
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let mirror = s.view.update(&mut s.vcx, |w, cx| w.mirror_node(&m, cx));
+    assert_eq!(mirror, mirror_key(&m));
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("{mirror}/field:B"))).is_some(), "the mirror is in the dock");
+    // Frames settle the arrangement gpui-kit measures; what is settled here is
+    // what the frames below must leave alone.
+    frames(&mut s);
+    let settled = dock_state(&mut s);
+
+    // The node goes behind the window's back (another client's `node.remove`),
+    // so no handler of this window has run: a frame is not one -- it places
+    // what the handlers left, and the state stays as they left it (`W4.2`).
+    call(&mut s, "node.remove", json!({"uid": m}));
+    frames(&mut s);
+    assert_eq!(dock_state(&mut s), settled, "a frame of no event changes no panel or dock state");
+    assert!(
+        s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)),
+        "its mirror waits for the handler, not for a frame"
+    );
+
+    // The handler is where the state changes: the mirror closes with its node,
+    // and the next frames leave that alone too.
+    s.view.update(&mut s.vcx, |w, cx| w.sync(cx));
+    s.vcx.run_until_parked();
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)), "the handler closes it");
+    frames(&mut s);
+    let closed = dock_state(&mut s);
+    frames(&mut s);
+    assert_eq!(dock_state(&mut s), closed, "and the frames after it change nothing either");
+}
+
+/// Three frames with no event at all: no click, no call, no sync.
+fn frames(s: &mut Shell) {
+    for _ in 0..3 {
+        s.vcx.update(|window, _| window.refresh());
+        s.vcx.run_until_parked();
+    }
+}
+
 fn scratch_dir(name: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("weave-gpui-file-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
