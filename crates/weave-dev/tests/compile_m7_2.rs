@@ -22,127 +22,18 @@
 //!   on this branch and un-ignored as soon as the two branches merge.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
 
 use serde_json::{json, Value as J};
 
 use weave_dev::compile::{analyze, CompileOptions, CompileTarget};
 
+mod common;
+
+use common::{build_cache, cargo_tree, crates, Graph, Node, TempDir};
+
 // --- a `.weave` file on disk ------------------------------------------------
-
-/// A node of a test graph, as a `.weave` file saves it under `document`.
-struct Node {
-    uid: String,
-    class: String,
-    title: String,
-    inputs: Vec<(String, String)>,
-    outputs: Vec<(String, String)>,
-    params: Vec<(String, J)>,
-}
-
-impl Node {
-    fn new(uid: &str, class: &str) -> Node {
-        Node {
-            uid: uid.into(),
-            class: class.into(),
-            title: class.into(),
-            inputs: Vec::new(),
-            outputs: Vec::new(),
-            params: Vec::new(),
-        }
-    }
-
-    fn titled(mut self, title: &str) -> Node {
-        self.title = title.into();
-        self
-    }
-
-    fn ports(mut self, inputs: &[(&str, &str)], outputs: &[(&str, &str)]) -> Node {
-        self.inputs = inputs.iter().map(|(n, t)| ((*n).to_string(), (*t).to_string())).collect();
-        self.outputs = outputs.iter().map(|(n, t)| ((*n).to_string(), (*t).to_string())).collect();
-        self
-    }
-
-    fn param(mut self, name: &str, value: J) -> Node {
-        self.params.push((name.into(), value));
-        self
-    }
-
-    fn to_json(&self) -> J {
-        json!({
-            "id": self.uid,
-            "class": self.class,
-            "document": {
-                "uid": self.uid,
-                "class": self.class,
-                "title": self.title,
-                "state": "NORMAL",
-                "recorded": false,
-                "inputs": self.inputs,
-                "outputs": self.outputs,
-                "params": J::Object(self.params.iter().cloned().collect::<serde_json::Map<String, J>>()),
-            },
-        })
-    }
-}
-
-/// A test graph, saved as `weave-document-1`.
-struct Graph {
-    nodes: Vec<Node>,
-    wires: Vec<(String, String, String, String)>,
-    panels: Vec<J>,
-}
-
-impl Graph {
-    fn new() -> Graph {
-        Graph { nodes: Vec::new(), wires: Vec::new(), panels: Vec::new() }
-    }
-
-    fn node(mut self, node: Node) -> Graph {
-        self.nodes.push(node);
-        self
-    }
-
-    fn wire(mut self, src: &str, src_port: &str, dst: &str, dst_port: &str) -> Graph {
-        self.wires.push((src.into(), src_port.into(), dst.into(), dst_port.into()));
-        self
-    }
-
-    /// Mirror *uid* into *section* at *order*, the way an M7.2 layout does.
-    fn surface(mut self, uid: &str, title: &str, section: &str, order: i32) -> Graph {
-        self.panels.push(json!({
-            "node_uuid": uid,
-            "title": title,
-            "section": section,
-            "order": order,
-        }));
-        self
-    }
-
-    fn text(&self) -> String {
-        let nodes: Vec<J> = self.nodes.iter().map(Node::to_json).collect();
-        let connections: Vec<J> = self
-            .wires
-            .iter()
-            .map(|(src, src_port, dst, dst_port)| {
-                json!({"source_node_id": src, "target_node_id": dst,
-                       "source_port_name": src_port, "target_port_name": dst_port, "type": "NodeTrace"})
-            })
-            .collect();
-        serde_json::to_string_pretty(&json!({
-            "format": "weave-document-1",
-            "meta": {"version": "4.3"},
-            "panels": {"dynamic": [], "static": self.panels},
-            "groups": [],
-            "nodes": nodes,
-            "connections": connections,
-        }))
-        .expect("a graph serializes")
-    }
-}
 
 /// A pure-compute app's graph: an input, the sum, the display that shows it,
 /// and an `Action` saver -- Class 1, 3 and 4 in one window (§3).
@@ -244,53 +135,6 @@ fn prompt_agent_chat() -> Graph {
         .wire("n_agent", "events", "n_hooks", "event")
 }
 
-/// A temporary folder, removed when the test ends.
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> TempDir {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("weave-dev-m7-2-{}-{tag}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("a temp dir");
-        TempDir { path }
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.path.join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.path.join(name);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("a temp subdir");
-        }
-        fs::write(&path, text).expect("a temp file");
-        path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-/// One target directory for every build this file makes.
-fn build_cache() -> PathBuf {
-    static CACHE: OnceLock<PathBuf> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join("weave-m7-2-test-target");
-            fs::create_dir_all(&dir).expect("the shared build cache");
-            dir
-        })
-        .clone()
-}
-
 /// The options an M7.2 compile runs with: `--target app`, a debug build (so
 /// the gate's full run is quick) and the shared cache.
 fn app_options(graph: &Path) -> CompileOptions {
@@ -298,53 +142,9 @@ fn app_options(graph: &Path) -> CompileOptions {
         graph_path: graph.to_path_buf(),
         target: CompileTarget::App,
         debug: true,
-        target_dir: Some(build_cache()),
+        target_dir: Some(build_cache("weave-m7-2-test-target")),
         ..CompileOptions::default()
     }
-}
-
-/// Every crate name a `cargo tree --prefix none` lists, once each: the
-/// dependency check compares names, not substrings (`dtoa-short` is not `ort`).
-fn crates(tree: &str) -> Vec<String> {
-    let mut names: Vec<String> = tree
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| !name.is_empty())
-        .map(|name| name.to_string())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// An emitted project's dependency tree, one crate per line.
-///
-/// `--offline` keeps the check off the network when the machine already holds
-/// every crate Weave builds with; a host that has never resolved GPUI's tree
-/// is asked to fetch it instead of failing the gate on a cold cache.
-fn cargo_tree(project: &Path) -> String {
-    let manifest = project.join("Cargo.toml");
-    let run = |offline: bool| {
-        let mut cmd = Command::new(env!("CARGO"));
-        cmd.args(["tree", "--manifest-path"]).arg(&manifest).args(["--prefix", "none", "--no-dedupe"]);
-        if offline {
-            cmd.arg("--offline");
-        }
-        cmd.output().expect("cargo tree runs")
-    };
-    let first = run(true);
-    if first.status.success() {
-        return String::from_utf8_lossy(&first.stdout).into_owned();
-    }
-    let second = run(false);
-    assert!(
-        second.status.success(),
-        "cargo tree failed:\n{}\n{}{}",
-        String::from_utf8_lossy(&first.stderr),
-        String::from_utf8_lossy(&second.stderr),
-        String::from_utf8_lossy(&second.stdout)
-    );
-    String::from_utf8_lossy(&second.stdout).into_owned()
 }
 
 /// §9's dependency hygiene for every compiled target: no Python, no SQLite,

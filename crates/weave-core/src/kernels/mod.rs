@@ -15,10 +15,40 @@ pub mod math;
 
 use std::collections::HashMap;
 
-use crate::declaration::Declaration;
+use crate::declaration::{ControlDecl, Declaration, Meta, PortDecl, FORMAT};
 use crate::node::{Kernel, NodeSpec};
 
 pub type Make = fn() -> Box<dyn Kernel>;
+
+/// The declaration of a native kernel: *kind_name* is the class a `.weave`
+/// file saves and *catalog_kind* the [`Entry`] kind that builds it, which is
+/// also its `module` and its `native_kernel`. A suite's `entries()` writes
+/// nothing else about a node's provenance, so this is where `rust`/`native`
+/// is decided -- once, rather than in every suite module.
+pub(crate) fn native_decl(
+    kind_name: &str,
+    catalog_kind: &str,
+    meta: Meta,
+    inputs: Vec<PortDecl>,
+    outputs: Vec<PortDecl>,
+    controls: Vec<ControlDecl>,
+) -> Declaration {
+    Declaration {
+        format: FORMAT.into(),
+        kind: kind_name.into(),
+        module: catalog_kind.into(),
+        language: "rust".into(),
+        provider: "native".into(),
+        source: "native".into(),
+        meta,
+        execution: "native".into(),
+        inputs,
+        outputs,
+        controls,
+        native_kernel: Some(catalog_kind.into()),
+        ..Default::default()
+    }
+}
 
 #[derive(Clone)]
 pub struct Entry {

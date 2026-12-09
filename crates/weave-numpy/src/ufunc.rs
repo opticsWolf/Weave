@@ -27,84 +27,127 @@ const BOOL_INT: &[DType] = LOOPS.split_at(9).0;
 const FLOAT: &[DType] = &[DType::F32, DType::F64];
 const FLOAT_C: &[DType] = &[DType::F32, DType::F64, DType::C64, DType::C128];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bin {
-    Add,
-    Sub,
-    Mul,
-    TrueDiv,
-    FloorDiv,
-    Mod,
-    Pow,
-    Min,
-    Max,
-    Arctan2,
-    Hypot,
-    Copysign,
-    Fmod,
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    And,
-    Or,
-    Xor,
-    BitAnd,
-    BitOr,
-    BitXor,
-    Shl,
-    Shr,
+/// One table per ufunc enum, and the only place its variants are written.
+///
+/// A row is a variant, the NumPy name it answers to (`np.<name>`) and the
+/// loops it takes, out of [`LOOPS`]. A `unary` row also carries its float and
+/// complex scalar kernels, because those are otherwise two `match` tables
+/// that have to be kept in step with the variant list by hand; a row has no
+/// `f:`/`c:` column when the op has no loop of that family (`invert` is
+/// integer only, `cbrt` is float only).
+///
+/// The macro writes the enum, `name`, `loops` and -- for a `unary` table --
+/// `float_unary` and `complex_unary` from the rows, so a name or a loop set
+/// cannot drift from the variant it belongs to.
+macro_rules! ufunc {
+    // A binary table: the arithmetic itself stays in `bool_loop` …
+    // `complex_loop`, which need the loop's width and signedness (`int_loop`
+    // wraps to it, `shl`/`shr` refuse a shift past it), so a row is only its
+    // name and its loops.
+    (
+        binary $vis:vis enum $name:ident {
+            $( $variant:ident = $numpy:literal, $loops:expr; )*
+        }
+    ) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $name {
+            $( $variant, )*
+        }
+
+        impl $name {
+            /// The NumPy name: `np.<name>`, and what a refusal names.
+            fn name(self) -> &'static str {
+                match self {
+                    $( $name::$variant => $numpy, )*
+                }
+            }
+
+            /// The loops the op takes, out of [`LOOPS`].
+            fn loops(self) -> &'static [DType] {
+                match self {
+                    $( $name::$variant => $loops, )*
+                }
+            }
+        }
+    };
+
+    // A unary table: each row also carries the float and complex kernels.
+    (
+        unary $vis:vis enum $name:ident {
+            $( $variant:ident = $numpy:literal, $loops:expr
+                $(, f: $float:expr)? $(, c: $complex:expr)?; )*
+        }
+    ) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $name {
+            $( $variant, )*
+        }
+
+        impl $name {
+            /// The NumPy name: `np.<name>`, and what a refusal names.
+            fn name(self) -> &'static str {
+                match self {
+                    $( $name::$variant => $numpy, )*
+                }
+            }
+
+            /// The loops the op takes, out of [`LOOPS`].
+            fn loops(self) -> &'static [DType] {
+                match self {
+                    $( $name::$variant => $loops, )*
+                }
+            }
+        }
+
+        fn float_unary(op: $name, x: f64) -> f64 {
+            match op {
+                $( $( $name::$variant => ($float)(x), )? )*
+                _ => unreachable!("{op:?} has no float loop"),
+            }
+        }
+
+        fn complex_unary(op: $name, z: C) -> C {
+            match op {
+                $( $( $name::$variant => ($complex)(z), )? )*
+                _ => unreachable!("{op:?} has no complex loop"),
+            }
+        }
+    };
+}
+
+ufunc! {
+    binary pub enum Bin {
+        Add = "add", ALL;
+        Sub = "subtract", NUM;
+        Mul = "multiply", ALL;
+        TrueDiv = "divide", FLOAT_C;
+        FloorDiv = "floor_divide", INT_FLOAT;
+        Mod = "remainder", INT_FLOAT;
+        Pow = "power", NUM;
+        Min = "minimum", ALL;
+        Max = "maximum", ALL;
+        Arctan2 = "arctan2", FLOAT;
+        Hypot = "hypot", FLOAT;
+        Copysign = "copysign", FLOAT;
+        Fmod = "fmod", INT_FLOAT;
+        Eq = "equal", ALL;
+        Ne = "not_equal", ALL;
+        Lt = "less", ALL;
+        Le = "less_equal", ALL;
+        Gt = "greater", ALL;
+        Ge = "greater_equal", ALL;
+        And = "logical_and", ALL;
+        Or = "logical_or", ALL;
+        Xor = "logical_xor", ALL;
+        BitAnd = "bitwise_and", BOOL_INT;
+        BitOr = "bitwise_or", BOOL_INT;
+        BitXor = "bitwise_xor", BOOL_INT;
+        Shl = "left_shift", INTS;
+        Shr = "right_shift", INTS;
+    }
 }
 
 impl Bin {
-    fn name(self) -> &'static str {
-        use Bin::*;
-        match self {
-            Add => "add",
-            Sub => "subtract",
-            Mul => "multiply",
-            TrueDiv => "divide",
-            FloorDiv => "floor_divide",
-            Mod => "remainder",
-            Pow => "power",
-            Min => "minimum",
-            Max => "maximum",
-            Arctan2 => "arctan2",
-            Hypot => "hypot",
-            Copysign => "copysign",
-            Fmod => "fmod",
-            Eq => "equal",
-            Ne => "not_equal",
-            Lt => "less",
-            Le => "less_equal",
-            Gt => "greater",
-            Ge => "greater_equal",
-            And => "logical_and",
-            Or => "logical_or",
-            Xor => "logical_xor",
-            BitAnd => "bitwise_and",
-            BitOr => "bitwise_or",
-            BitXor => "bitwise_xor",
-            Shl => "left_shift",
-            Shr => "right_shift",
-        }
-    }
-
-    fn loops(self) -> &'static [DType] {
-        use Bin::*;
-        match self {
-            Add | Mul | Min | Max | Eq | Ne | Lt | Le | Gt | Ge | And | Or | Xor => ALL,
-            Sub | Pow => NUM,
-            TrueDiv => FLOAT_C,
-            FloorDiv | Mod | Fmod => INT_FLOAT,
-            Arctan2 | Hypot | Copysign => FLOAT,
-            BitAnd | BitOr | BitXor => BOOL_INT,
-            Shl | Shr => INTS,
-        }
-    }
-
     fn is_comparison(self) -> bool {
         use Bin::*;
         matches!(self, Eq | Ne | Lt | Le | Gt | Ge | And | Or | Xor)
@@ -498,95 +541,99 @@ pub fn gcd_lcm(a: &Nd, b: &Nd, lcm: bool) -> Result<Nd, String> {
 
 // --- unary ------------------------------------------------------------------
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Un {
-    Sin,
-    Cos,
-    Tan,
-    Arcsin,
-    Arccos,
-    Arctan,
-    Sinh,
-    Cosh,
-    Tanh,
-    Arcsinh,
-    Arccosh,
-    Arctanh,
-    Deg2Rad,
-    Rad2Deg,
-    Exp,
-    Exp2,
-    Expm1,
-    Log,
-    Log2,
-    Log10,
-    Log1p,
-    Floor,
-    Ceil,
-    Trunc,
-    Rint,
-    Abs,
-    Sign,
-    Negative,
-    Positive,
-    Reciprocal,
-    Cbrt,
-    Square,
-    Sqrt,
-    Invert,
-}
-
-impl Un {
-    fn name(self) -> &'static str {
-        use Un::*;
-        match self {
-            Sin => "sin",
-            Cos => "cos",
-            Tan => "tan",
-            Arcsin => "arcsin",
-            Arccos => "arccos",
-            Arctan => "arctan",
-            Sinh => "sinh",
-            Cosh => "cosh",
-            Tanh => "tanh",
-            Arcsinh => "arcsinh",
-            Arccosh => "arccosh",
-            Arctanh => "arctanh",
-            Deg2Rad => "deg2rad",
-            Rad2Deg => "rad2deg",
-            Exp => "exp",
-            Exp2 => "exp2",
-            Expm1 => "expm1",
-            Log => "log",
-            Log2 => "log2",
-            Log10 => "log10",
-            Log1p => "log1p",
-            Floor => "floor",
-            Ceil => "ceil",
-            Trunc => "trunc",
-            Rint => "rint",
-            Abs => "absolute",
-            Sign => "sign",
-            Negative => "negative",
-            Positive => "positive",
-            Reciprocal => "reciprocal",
-            Cbrt => "cbrt",
-            Square => "square",
-            Sqrt => "sqrt",
-            Invert => "invert",
-        }
-    }
-
-    fn loops(self) -> &'static [DType] {
-        use Un::*;
-        match self {
-            Deg2Rad | Rad2Deg | Cbrt => FLOAT,
-            Floor | Ceil | Trunc => INT_FLOAT,
-            Abs => ALL,
-            Sign | Negative | Positive | Reciprocal | Square => NUM,
-            Invert => BOOL_INT,
-            _ => FLOAT_C,
-        }
+ufunc! {
+    unary pub enum Un {
+        Sin = "sin", FLOAT_C, f: |x: f64| x.sin(), c: |z: C| z.sin();
+        Cos = "cos", FLOAT_C, f: |x: f64| x.cos(), c: |z: C| z.cos();
+        Tan = "tan", FLOAT_C, f: |x: f64| x.tan(), c: |z: C| z.tan();
+        // On a branch cut the side is the sign of the zero part (C99, as
+        // NumPy's npymath); num-complex's formulas lose it.
+        Arcsin = "arcsin", FLOAT_C, f: |x: f64| x.asin(), c: |z: C| if z.im == 0.0 && z.re.abs() > 1.0 {
+            C::new(std::f64::consts::FRAC_PI_2.copysign(z.re), z.re.abs().acosh().copysign(z.im))
+        } else {
+            z.asin()
+        };
+        Arccos = "arccos", FLOAT_C, f: |x: f64| x.acos(), c: |z: C| if z.im == 0.0 && z.re.abs() > 1.0 {
+            C::new(if z.re > 0.0 { 0.0 } else { std::f64::consts::PI }, -z.re.abs().acosh().copysign(z.im))
+        } else {
+            z.acos()
+        };
+        Arctan = "arctan", FLOAT_C, f: |x: f64| x.atan(), c: |z: C| if z.re == 0.0 && z.im.abs() > 1.0 {
+            C::new(std::f64::consts::FRAC_PI_2.copysign(z.re), (1.0 / z.im).atanh())
+        } else {
+            z.atan()
+        };
+        Sinh = "sinh", FLOAT_C, f: |x: f64| x.sinh(), c: |z: C| z.sinh();
+        Cosh = "cosh", FLOAT_C, f: |x: f64| x.cosh(), c: |z: C| z.cosh();
+        Tanh = "tanh", FLOAT_C, f: |x: f64| x.tanh(), c: |z: C| z.tanh();
+        Arcsinh = "arcsinh", FLOAT_C, f: |x: f64| x.asinh(), c: |z: C| if z.re == 0.0 && z.im.abs() > 1.0 {
+            C::new(z.im.abs().acosh().copysign(z.re), std::f64::consts::FRAC_PI_2.copysign(z.im))
+        } else {
+            z.asinh()
+        };
+        Arccosh = "arccosh", FLOAT_C, f: |x: f64| x.acosh(), c: |z: C| if z.im == 0.0 && z.re < 1.0 {
+            if z.re < -1.0 {
+                C::new(z.re.abs().acosh(), std::f64::consts::PI.copysign(z.im))
+            } else {
+                C::new(0.0, z.re.acos().copysign(z.im))
+            }
+        } else {
+            z.acosh()
+        };
+        Arctanh = "arctanh", FLOAT_C, f: |x: f64| x.atanh(), c: |z: C| if z.im == 0.0 && z.re.abs() > 1.0 {
+            C::new((1.0 / z.re).atanh(), std::f64::consts::FRAC_PI_2.copysign(z.im))
+        } else {
+            z.atanh()
+        };
+        Deg2Rad = "deg2rad", FLOAT, f: |x: f64| x * (std::f64::consts::PI / 180.0);
+        Rad2Deg = "rad2deg", FLOAT, f: |x: f64| x * (180.0 / std::f64::consts::PI);
+        Exp = "exp", FLOAT_C, f: |x: f64| x.exp(), c: |z: C| z.exp();
+        Exp2 = "exp2", FLOAT_C, f: |x: f64| x.exp2(), c: |z: C| (z * std::f64::consts::LN_2).exp();
+        Expm1 = "expm1", FLOAT_C, f: |x: f64| x.exp_m1(),
+            c: |z: C| C::new(z.re.exp_m1() * z.im.cos() + (z.im.cos() - 1.0), z.re.exp() * z.im.sin());
+        Log = "log", FLOAT_C, f: |x: f64| x.ln(), c: |z: C| z.ln();
+        Log2 = "log2", FLOAT_C, f: |x: f64| x.log2(), c: |z: C| {
+            let l = z.ln();
+            C::new(l.re / std::f64::consts::LN_2, l.im / std::f64::consts::LN_2)
+        };
+        Log10 = "log10", FLOAT_C, f: |x: f64| x.log10(), c: |z: C| {
+            let l = z.ln();
+            C::new(l.re / std::f64::consts::LN_10, l.im / std::f64::consts::LN_10)
+        };
+        Log1p = "log1p", FLOAT_C, f: |x: f64| x.ln_1p(), c: |z: C| {
+            let l = (z + 1.0).ln();
+            C::new((z.re.hypot(z.im) * 0.0) + (z + 1.0).norm().ln(), l.im)
+        };
+        Floor = "floor", INT_FLOAT, f: |x: f64| x.floor();
+        Ceil = "ceil", INT_FLOAT, f: |x: f64| x.ceil();
+        Trunc = "trunc", INT_FLOAT, f: |x: f64| x.trunc();
+        Rint = "rint", FLOAT_C, f: |x: f64| rint(x), c: |z: C| C::new(rint(z.re), rint(z.im));
+        Abs = "absolute", ALL, f: |x: f64| x.abs();
+        Sign = "sign", NUM, f: |x: f64| if x.is_nan() {
+            x
+        } else if x > 0.0 {
+            1.0
+        } else if x < 0.0 {
+            -1.0
+        } else {
+            0.0
+        }, c: |z: C| {
+            let n = z.norm();
+            if n == 0.0 {
+                C::new(0.0, 0.0)
+            } else if n.is_nan() {
+                C::new(f64::NAN, f64::NAN)
+            } else {
+                C::new(z.re / n, z.im / n)
+            }
+        };
+        Negative = "negative", NUM, f: |x: f64| -x, c: |z: C| -z;
+        Positive = "positive", NUM, f: |x: f64| x, c: |z: C| z;
+        Reciprocal = "reciprocal", NUM, f: |x: f64| 1.0 / x, c: |z: C| cdiv(C::new(1.0, 0.0), z);
+        Cbrt = "cbrt", FLOAT, f: |x: f64| x.cbrt();
+        Square = "square", NUM, f: |x: f64| x * x, c: |z: C| z * z;
+        Sqrt = "sqrt", FLOAT_C, f: |x: f64| x.sqrt(), c: |z: C| z.sqrt();
+        Invert = "invert", BOOL_INT;
     }
 }
 
@@ -644,130 +691,6 @@ pub fn unary(op: Un, a: &Nd) -> Result<Nd, String> {
 /// `np.rint`: round half to even.
 pub fn rint(x: f64) -> f64 {
     x.round_ties_even()
-}
-
-fn float_unary(op: Un, x: f64) -> f64 {
-    use Un::*;
-    match op {
-        Sin => x.sin(),
-        Cos => x.cos(),
-        Tan => x.tan(),
-        Arcsin => x.asin(),
-        Arccos => x.acos(),
-        Arctan => x.atan(),
-        Sinh => x.sinh(),
-        Cosh => x.cosh(),
-        Tanh => x.tanh(),
-        Arcsinh => x.asinh(),
-        Arccosh => x.acosh(),
-        Arctanh => x.atanh(),
-        Deg2Rad => x * (std::f64::consts::PI / 180.0),
-        Rad2Deg => x * (180.0 / std::f64::consts::PI),
-        Exp => x.exp(),
-        Exp2 => x.exp2(),
-        Expm1 => x.exp_m1(),
-        Log => x.ln(),
-        Log2 => x.log2(),
-        Log10 => x.log10(),
-        Log1p => x.ln_1p(),
-        Floor => x.floor(),
-        Ceil => x.ceil(),
-        Trunc => x.trunc(),
-        Rint => rint(x),
-        Abs => x.abs(),
-        Sign => {
-            if x.is_nan() {
-                x
-            } else if x > 0.0 {
-                1.0
-            } else if x < 0.0 {
-                -1.0
-            } else {
-                0.0
-            }
-        }
-        Negative => -x,
-        Positive => x,
-        Reciprocal => 1.0 / x,
-        Cbrt => x.cbrt(),
-        Square => x * x,
-        Sqrt => x.sqrt(),
-        Invert => unreachable!("invert has no float loop"),
-    }
-}
-
-fn complex_unary(op: Un, z: C) -> C {
-    use std::f64::consts::{FRAC_PI_2, PI};
-    use Un::*;
-    let ln10 = std::f64::consts::LN_10;
-    let ln2 = std::f64::consts::LN_2;
-    match op {
-        Sin => z.sin(),
-        Cos => z.cos(),
-        Tan => z.tan(),
-        // On a branch cut the side is the sign of the zero part (C99, as
-        // NumPy's npymath); num-complex's formulas lose it.
-        Arcsin if z.im == 0.0 && z.re.abs() > 1.0 => {
-            C::new(FRAC_PI_2.copysign(z.re), z.re.abs().acosh().copysign(z.im))
-        }
-        Arccos if z.im == 0.0 && z.re.abs() > 1.0 => {
-            C::new(if z.re > 0.0 { 0.0 } else { PI }, -z.re.abs().acosh().copysign(z.im))
-        }
-        Arctanh if z.im == 0.0 && z.re.abs() > 1.0 => C::new((1.0 / z.re).atanh(), FRAC_PI_2.copysign(z.im)),
-        Arcsinh if z.re == 0.0 && z.im.abs() > 1.0 => {
-            C::new(z.im.abs().acosh().copysign(z.re), FRAC_PI_2.copysign(z.im))
-        }
-        Arctan if z.re == 0.0 && z.im.abs() > 1.0 => C::new(FRAC_PI_2.copysign(z.re), (1.0 / z.im).atanh()),
-        Arccosh if z.im == 0.0 && z.re < 1.0 => {
-            if z.re < -1.0 {
-                C::new(z.re.abs().acosh(), PI.copysign(z.im))
-            } else {
-                C::new(0.0, z.re.acos().copysign(z.im))
-            }
-        }
-        Arcsin => z.asin(),
-        Arccos => z.acos(),
-        Arctan => z.atan(),
-        Sinh => z.sinh(),
-        Cosh => z.cosh(),
-        Tanh => z.tanh(),
-        Arcsinh => z.asinh(),
-        Arccosh => z.acosh(),
-        Arctanh => z.atanh(),
-        Exp => z.exp(),
-        Exp2 => (z * ln2).exp(),
-        Expm1 => C::new(z.re.exp_m1() * z.im.cos() + (z.im.cos() - 1.0), z.re.exp() * z.im.sin()),
-        Log => z.ln(),
-        Log2 => {
-            let l = z.ln();
-            C::new(l.re / ln2, l.im / ln2)
-        }
-        Log10 => {
-            let l = z.ln();
-            C::new(l.re / ln10, l.im / ln10)
-        }
-        Log1p => {
-            let l = (z + 1.0).ln();
-            C::new((z.re.hypot(z.im) * 0.0) + (z + 1.0).norm().ln(), l.im)
-        }
-        Rint => C::new(rint(z.re), rint(z.im)),
-        Sign => {
-            let n = z.norm();
-            if n == 0.0 {
-                C::new(0.0, 0.0)
-            } else if n.is_nan() {
-                C::new(f64::NAN, f64::NAN)
-            } else {
-                C::new(z.re / n, z.im / n)
-            }
-        }
-        Negative => -z,
-        Positive => z,
-        Reciprocal => cdiv(C::new(1.0, 0.0), z),
-        Square => z * z,
-        Sqrt => z.sqrt(),
-        _ => unreachable!("{op:?} has no complex loop"),
-    }
 }
 
 /// `np.round(a)`: round half to even, integers unchanged.

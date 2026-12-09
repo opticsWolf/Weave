@@ -42,8 +42,13 @@ pub const EX_UNSUPPORTED: u8 = 2;
 pub const AGPL_ONLY: &str = "AGPL-3.0-only";
 
 /// What a compiled graph becomes (§7).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+///
+/// `--target`'s spelling and its parser both come from the variant list:
+/// `IntoStaticStr` spells a target `exe`, and `EnumString` reads one back
+/// case-insensitively from the trimmed flag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, strum::EnumString, strum::IntoStaticStr)]
 #[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase", ascii_case_insensitive)]
 pub enum CompileTarget {
     /// A CLI reading JSON or Arrow on stdin and writing its outputs.
     #[default]
@@ -60,24 +65,11 @@ pub enum CompileTarget {
 
 impl CompileTarget {
     pub fn parse(text: &str) -> Option<CompileTarget> {
-        Some(match text.trim().to_ascii_lowercase().as_str() {
-            "exe" => CompileTarget::Exe,
-            "lib" => CompileTarget::Lib,
-            "node" => CompileTarget::Node,
-            "wasm" => CompileTarget::Wasm,
-            "app" => CompileTarget::App,
-            _ => return None,
-        })
+        <CompileTarget as std::str::FromStr>::from_str(text.trim()).ok()
     }
 
     pub fn as_str(self) -> &'static str {
-        match self {
-            CompileTarget::Exe => "exe",
-            CompileTarget::Lib => "lib",
-            CompileTarget::Node => "node",
-            CompileTarget::Wasm => "wasm",
-            CompileTarget::App => "app",
-        }
+        self.into()
     }
 
     /// `true` for the four targets a class 4 node is refused on (§3).
@@ -568,4 +560,20 @@ pub fn format_diagnostics_json(
         "errors": errors,
         "diagnostics": diags,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_spells_and_reads_back_as_the_flag_says() {
+        assert_eq!(CompileTarget::App.as_str(), "app");
+        assert_eq!(CompileTarget::Wasm.as_str(), "wasm");
+        // `--target` is trimmed and case-insensitive, as the flag always was.
+        assert_eq!(CompileTarget::parse(" app "), Some(CompileTarget::App));
+        assert_eq!(CompileTarget::parse("NODE"), Some(CompileTarget::Node));
+        assert_eq!(CompileTarget::parse(""), None);
+        assert_eq!(CompileTarget::parse("wasm32"), None);
+    }
 }

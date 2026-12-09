@@ -15,6 +15,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 sha2.workspace = true
+# `NodeState`'s two string tables (its wire name and its parser) are derived
+# from the variant list instead of written out twice.
+strum = { version = "0.28", features = ["derive"] }
 
 [[bin]]
 name = "weave-run"

@@ -14,8 +14,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use indexmap::IndexMap;
@@ -30,118 +29,11 @@ use weave_provider::conform::{conform_set, Options};
 use weave_provider::function::{FnLimits, FunctionComponent};
 use weave_provider::wasm::Sandbox;
 
+mod common;
+
+use common::{build_cache, Graph, Node, TempDir};
+
 // --- the graphs ------------------------------------------------------------
-
-/// One node as a `.weave` file saves it.
-struct Node {
-    uid: String,
-    class: String,
-    title: String,
-    inputs: Vec<(String, String)>,
-    outputs: Vec<(String, String)>,
-    params: Vec<(String, J)>,
-}
-
-impl Node {
-    fn new(uid: &str, class: &str) -> Node {
-        Node {
-            uid: uid.into(),
-            class: class.into(),
-            title: class.into(),
-            inputs: Vec::new(),
-            outputs: Vec::new(),
-            params: Vec::new(),
-        }
-    }
-
-    fn titled(mut self, title: &str) -> Node {
-        self.title = title.into();
-        self
-    }
-
-    fn ports(mut self, inputs: &[(&str, &str)], outputs: &[(&str, &str)]) -> Node {
-        self.inputs = inputs.iter().map(|(n, t)| ((*n).to_string(), (*t).to_string())).collect();
-        self.outputs = outputs.iter().map(|(n, t)| ((*n).to_string(), (*t).to_string())).collect();
-        self
-    }
-
-    fn param(mut self, name: &str, value: J) -> Node {
-        self.params.push((name.into(), value));
-        self
-    }
-
-    fn to_json(&self) -> J {
-        let document = json!({
-            "uid": self.uid,
-            "class": self.class,
-            "title": self.title,
-            "state": "NORMAL",
-            "recorded": false,
-            "inputs": self.inputs,
-            "outputs": self.outputs,
-            "params": J::Object(self.params.iter().cloned().collect()),
-        });
-        json!({"id": self.uid, "class": self.class, "document": document})
-    }
-}
-
-/// A graph saved as `weave-document-1`.
-struct Graph {
-    nodes: Vec<Node>,
-    wires: Vec<(String, String, String, String)>,
-    mirrored: Vec<String>,
-}
-
-impl Graph {
-    fn new() -> Graph {
-        Graph { nodes: Vec::new(), wires: Vec::new(), mirrored: Vec::new() }
-    }
-
-    fn node(mut self, node: Node) -> Graph {
-        self.nodes.push(node);
-        self
-    }
-
-    fn wire(mut self, src: &str, src_port: &str, dst: &str, dst_port: &str) -> Graph {
-        self.wires.push((src.into(), src_port.into(), dst.into(), dst_port.into()));
-        self
-    }
-
-    fn mirror(mut self, uid: &str) -> Graph {
-        self.mirrored.push(uid.into());
-        self
-    }
-
-    fn text(&self) -> String {
-        let nodes: Vec<J> = self.nodes.iter().map(Node::to_json).collect();
-        let connections: Vec<J> = self
-            .wires
-            .iter()
-            .map(|(src, src_port, dst, dst_port)| {
-                json!({"source_node_id": src, "target_node_id": dst,
-                       "source_port_name": src_port, "target_port_name": dst_port, "type": "NodeTrace"})
-            })
-            .collect();
-        let panels: Vec<J> =
-            self.mirrored.iter().map(|uid| json!({"node_uuid": uid, "title": uid})).collect();
-        let document = json!({
-            "format": "weave-document-1",
-            "meta": {"version": "4.3"},
-            "panels": {"dynamic": [], "static": panels},
-            "groups": [],
-            "nodes": nodes,
-            "connections": connections,
-        });
-        serde_json::to_string_pretty(&document).expect("a graph serializes")
-    }
-
-    /// Every boundary input's name and port, as the plan resolves them.
-    fn write(&self, dir: &Path, name: &str) -> PathBuf {
-        let path = dir.join(name);
-        fs::write(&path, self.text()).expect("a graph file");
-        path
-    }
-}
 
 /// A Veil structure the Solve kernel accepts: bare glass.
 fn veil_structure() -> J {
@@ -272,51 +164,6 @@ fn spectrum_graph() -> Graph {
         .mirror("n_gain")
 }
 
-// --- scratch space and the shared build cache ------------------------------
-
-/// A folder removed when the test ends.
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(tag: &str) -> TempDir {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("weave-m7-{}-{tag}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("a temp dir");
-        TempDir { path }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.path.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-/// One target directory for every build this file makes: `weave-core` and
-/// the suites compile once, then each graph is an incremental build.
-fn build_cache() -> PathBuf {
-    static CACHE: OnceLock<PathBuf> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join("weave-m7-test-target");
-            fs::create_dir_all(&dir).expect("the shared build cache");
-            dir
-        })
-        .clone()
-}
-
 /// A tiny workbook for the Polars reader: three rows, two columns.
 fn workbook(dir: &Path) -> PathBuf {
     use weave_polars::frame::{Column, Frame};
@@ -338,7 +185,7 @@ fn options(graph: &Path, target: CompileTarget) -> CompileOptions {
         graph_path: graph.to_path_buf(),
         target,
         debug: true,
-        target_dir: Some(build_cache()),
+        target_dir: Some(build_cache("weave-m7-test-target")),
         ..CompileOptions::default()
     }
 }

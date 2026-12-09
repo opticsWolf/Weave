@@ -20,8 +20,8 @@
 
 use serde_json::json;
 
-use crate::declaration::{ControlDecl, Declaration, Meta, OptionDecl, PortDecl, FORMAT};
-use crate::kernels::Entry;
+use crate::declaration::{ControlDecl, Meta, OptionDecl, PortDecl};
+use crate::kernels::{native_decl, Entry};
 use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 
@@ -514,31 +514,6 @@ fn choice_control(name: &str, label: &str, ops: &[&str]) -> ControlDecl {
         ),
         option_pairs: Some(vec![false; ops.len()]),
         debounce_ms: Some(0),
-        ..Default::default()
-    }
-}
-
-fn native_decl(
-    kind_name: &str,
-    catalog_kind: &str,
-    meta: Meta,
-    inputs: Vec<PortDecl>,
-    outputs: Vec<PortDecl>,
-    controls: Vec<ControlDecl>,
-) -> Declaration {
-    Declaration {
-        format: FORMAT.into(),
-        kind: kind_name.into(),
-        module: catalog_kind.into(),
-        language: "rust".into(),
-        provider: "native".into(),
-        source: "native".into(),
-        meta,
-        execution: "native".into(),
-        inputs,
-        outputs,
-        controls,
-        native_kernel: Some(catalog_kind.into()),
         ..Default::default()
     }
 }
