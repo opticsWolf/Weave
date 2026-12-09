@@ -419,6 +419,12 @@ impl wasmtime::ResourceLimiter for TrackedLimits {
 /// wins; an allocator's `unreachable` after `trap_on_grow_failure` is the
 /// memory cap) and on whatever is not a trap at all, where the refusal is the
 /// only cause there is.
+///
+/// The `unreachable` case stays ambiguous, and cannot be made exact here: a
+/// Rust guest's panic compiles to `unreachable` too, so a guest that recovered
+/// from a refused growth and later panicked is still reported as a memory stop.
+/// Wasmtime sees one instruction either way; telling the two apart needs the
+/// guest's own panic hook, and a guest may be written in any language (`P14`).
 pub(crate) fn classify_error(e: &wasmtime::Error, memory_exceeded: bool) -> String {
     for cause in e.chain() {
         match cause.downcast_ref::<HostAbort>() {
@@ -440,7 +446,10 @@ pub(crate) fn classify_error(e: &wasmtime::Error, memory_exceeded: bool) -> Stri
     match trap {
         // A budget of Weave's: the trap the call really ended on.
         wasmtime::Trap::OutOfFuel => FUEL_BUDGET_EXCEEDED.to_string(),
-        // What an allocator does when its growth was refused.
+        // What an allocator does when its growth was refused -- and what a
+        // Rust panic compiles to as well: Wasmtime sees one `unreachable`
+        // either way, so a guest that recovered from a refusal and later
+        // panicked is reported as a memory stop too (see the doc above).
         wasmtime::Trap::UnreachableCodeReached if memory_exceeded => MEMORY_BUDGET_EXCEEDED.to_string(),
         // Any other trap is the component's own doing, whatever the cap
         // refused earlier in the call.

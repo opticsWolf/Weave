@@ -15,7 +15,9 @@
 //! headless one (`weave-control --tcp 127.0.0.1:7341`, or `weave-dev serve
 //! --tcp 127.0.0.1:7341` with plugin sets loaded), authenticated with
 //! `--connect-token TOKEN` (or `--connect-token-file PATH`, or
-//! `$WEAVE_CONTROL_TOKEN`) when that server asks for a token.
+//! `$WEAVE_CONTROL_TOKEN_FILE`, or `$WEAVE_CONTROL_TOKEN`) when that server
+//! asks for a token. `$WEAVE_CONTROL_TOKEN_FILE` is the name Silk knows it by,
+//! so one path in it serves both.
 //! `--session` loads a saved session first.
 //! `--plugins` (built with the `plugins` feature) loads the plugin sets
 //! under ROOT into the window's own session; `--grant-new` says yes to
@@ -164,26 +166,46 @@ fn evaluate_to(client: &mut dyn Client, out: &str, sections: serde_json::Value) 
     i32::from(failed)
 }
 
-/// The token the server `--connect` names asks for: `--connect-token`, the
-/// file `--connect-token-file` names, or `$WEAVE_CONTROL_TOKEN`.
-fn remote_token(flag: Option<String>, file: Option<std::path::PathBuf>) -> Option<String> {
+/// The token the server `--connect` names asks for, from the first place that
+/// has one: `--connect-token`, the file `--connect-token-file` names,
+/// `$WEAVE_CONTROL_TOKEN_FILE`, then `$WEAVE_CONTROL_TOKEN`. A file is trimmed,
+/// and one that holds no token is an error: it was named, so an empty one is
+/// a mistake to report rather than a token to go without.
+///
+/// `$WEAVE_CONTROL_TOKEN_FILE` is Silk's name for a token file, so a Silk user
+/// who points `--connect` at a Weave server gives it the path once, in the
+/// variable Silk and Weave both read (`P11`).
+fn remote_token(
+    flag: Option<String>,
+    file: Option<std::path::PathBuf>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<String>, String> {
     if let Some(token) = flag {
-        return Some(token);
+        return Ok(Some(token));
     }
     if let Some(path) = file {
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            eprintln!("weave-gpui: {}: {e}", path.display());
-            std::process::exit(1)
-        });
-        let token = text.trim().to_string();
-        if token.is_empty() {
-            eprintln!("weave-gpui: {}: an empty token file", path.display());
-            std::process::exit(1);
-        }
-        return Some(token);
+        return read_token_file(&path, "--connect-token-file").map(Some);
     }
-    let token = std::env::var("WEAVE_CONTROL_TOKEN").ok()?.trim().to_string();
-    (!token.is_empty()).then_some(token)
+    // A blank variable names no file, as a blank `$WEAVE_CONTROL_TOKEN` names
+    // no token.
+    let named = env("WEAVE_CONTROL_TOKEN_FILE").filter(|p| !p.trim().is_empty());
+    if let Some(path) = named {
+        return read_token_file(std::path::Path::new(path.trim()), "$WEAVE_CONTROL_TOKEN_FILE").map(Some);
+    }
+    let token = env("WEAVE_CONTROL_TOKEN").unwrap_or_default();
+    let token = token.trim();
+    Ok((!token.is_empty()).then(|| token.to_string()))
+}
+
+/// The token in *path*, trimmed; *from* says how it was asked for, so an error
+/// names the flag or variable to fix.
+fn read_token_file(path: &std::path::Path, from: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{from} {}: {e}", path.display()))?;
+    let token = text.trim();
+    if token.is_empty() {
+        return Err(format!("{from} {}: an empty token file", path.display()));
+    }
+    Ok(token.to_string())
 }
 
 fn main() {
@@ -210,6 +232,9 @@ fn main() {
                 println!(
                     "weave-gpui [--connect HOST:PORT [--connect-token TOKEN | --connect-token-file PATH]] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]"
                 );
+                println!(
+                    "the token --connect asks for: --connect-token TOKEN, --connect-token-file PATH, $WEAVE_CONTROL_TOKEN_FILE, or $WEAVE_CONTROL_TOKEN"
+                );
                 println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
@@ -221,7 +246,11 @@ fn main() {
     }
     let mut client: Box<dyn Client> = match connect {
         Some(addr) => {
-            let token = remote_token(connect_token, connect_token_file);
+            let token = remote_token(connect_token, connect_token_file, |key| std::env::var(key).ok())
+                .unwrap_or_else(|e| {
+                    eprintln!("weave-gpui: {e}");
+                    std::process::exit(1)
+                });
             Box::new(LineClient::connect_with_token(&addr, token.as_deref()).unwrap_or_else(|e| {
                 eprintln!("weave-gpui: cannot connect to {addr}: {e}");
                 std::process::exit(1)
@@ -340,4 +369,91 @@ fn main() {
     // The window closed: §4.1's shutdown, in order and bounded, before the
     // process goes.
     shutdown_silk();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scratch folder for one test, removed with it.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("weave-gpui-token-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// [`remote_token`] as the window asks it, with an environment of the pairs
+    /// given rather than this process's own: no test sets a global variable.
+    fn token(
+        flag: Option<&str>,
+        file: Option<&std::path::Path>,
+        env: &[(&str, &str)],
+    ) -> Result<Option<String>, String> {
+        let env: Vec<(String, String)> =
+            env.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect();
+        remote_token(flag.map(str::to_string), file.map(std::path::Path::to_path_buf), |name| {
+            env.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+        })
+    }
+
+    #[test]
+    fn a_token_comes_from_the_flag_then_the_files_then_the_variables() {
+        let dir = scratch("order");
+        let flag_file = dir.join("flag.token");
+        std::fs::write(&flag_file, "  from-flag-file\n").unwrap();
+        let env_file = dir.join("env.token");
+        std::fs::write(&env_file, " from-env-file \r\n").unwrap();
+        let env_path = env_file.to_string_lossy().into_owned();
+        let both = [("WEAVE_CONTROL_TOKEN_FILE", env_path.as_str()), ("WEAVE_CONTROL_TOKEN", "from-token")];
+
+        // `--connect-token` first, untrimmed: the flag says what it means.
+        assert_eq!(token(Some("from-flag"), Some(&flag_file), &both), Ok(Some("from-flag".to_string())));
+        // Then `--connect-token-file`, trimmed as a token.
+        assert_eq!(token(None, Some(&flag_file), &both), Ok(Some("from-flag-file".to_string())));
+        // Then `$WEAVE_CONTROL_TOKEN_FILE`, the name Silk gives it too (`P11`).
+        assert_eq!(token(None, None, &both), Ok(Some("from-env-file".to_string())));
+        // Then `$WEAVE_CONTROL_TOKEN`; a blank one is no token, and neither
+        // variable set is none at all.
+        assert_eq!(
+            token(None, None, &[("WEAVE_CONTROL_TOKEN", " from-token ")]),
+            Ok(Some("from-token".to_string()))
+        );
+        assert_eq!(token(None, None, &[("WEAVE_CONTROL_TOKEN", "  ")]), Ok(None));
+        assert_eq!(
+            token(None, None, &[("WEAVE_CONTROL_TOKEN_FILE", " ")]),
+            Ok(None),
+            "a blank path names no file"
+        );
+        assert_eq!(token(None, None, &[]), Ok(None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_named_token_file_that_is_missing_or_empty_says_which_one() {
+        let dir = scratch("unreadable");
+        let empty = dir.join("empty.token");
+        std::fs::write(&empty, " \n\t\n").unwrap();
+        let missing = dir.join("missing.token");
+        let empty_path = empty.to_string_lossy().into_owned();
+        let missing_path = missing.to_string_lossy().into_owned();
+
+        // A file the variable names is reported, not skipped for the token
+        // beside it: it was named, so its being wrong is what to fix.
+        let err = token(
+            None,
+            None,
+            &[("WEAVE_CONTROL_TOKEN_FILE", missing_path.as_str()), ("WEAVE_CONTROL_TOKEN", "from-token")],
+        )
+        .unwrap_err();
+        assert!(err.contains("$WEAVE_CONTROL_TOKEN_FILE"), "it names the variable: {err}");
+        assert!(err.contains("missing.token"), "and the file: {err}");
+
+        let err = token(None, None, &[("WEAVE_CONTROL_TOKEN_FILE", &empty_path)]).unwrap_err();
+        assert!(err.contains("$WEAVE_CONTROL_TOKEN_FILE") && err.contains("an empty token file"), "{err}");
+        // The flag's file reads the same way.
+        let err = token(None, Some(&empty), &[]).unwrap_err();
+        assert!(err.contains("--connect-token-file") && err.contains("an empty token file"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
