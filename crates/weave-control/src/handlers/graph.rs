@@ -1,0 +1,461 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The graph itself: `graph.*`, `ops.*`, `wire.*`, `param.*`, `port.*`,
+//! `group.*`, `types.*` and `document.*` -- the document read, edited and
+//! evaluated as one graph, and the op schema it is edited through.
+
+use super::node::node_summary;
+use super::{history_state_json, mark_waiting, uid_list, uid_list_key, Pending};
+use crate::*;
+
+pub(crate) fn graph_start(c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let run = match p.get("run") {
+        None | Some(J::Null) => Vec::new(),
+        Some(_) => uid_list_key(&p, "run")?,
+    };
+    if !s.runs_jobs() {
+        // A canvas evaluates by itself; what was asked to run
+        // runs now, as node.trigger does.
+        s.graph(&mut |eng, doc| {
+            for uid in &run {
+                let id = doc.resolve(eng, uid)?;
+                eng.trigger(id)?;
+            }
+            Ok(())
+        })?;
+        return Ok(json!({"started": [], "finished": [], "running": [], "host": true}));
+    }
+    let mut step = flight::Step::default();
+    let flight = &mut c.flight;
+    s.graph(&mut |eng, doc| {
+        let ids = run.iter().map(|u| doc.resolve(eng, u)).collect::<Result<Vec<_>, _>>()?;
+        for id in ids {
+            flight.run(eng, id);
+        }
+        step = flight.step(eng);
+        Ok(())
+    })?;
+    c.log_live_updates(s, &step.live);
+    for uid in &step.started {
+        c.log_event(json!({"kind": "computing", "uid": uid}));
+    }
+    Ok(flight::report(&step, &c.flight))
+}
+
+pub(crate) fn document_reconcile(
+    _c: &mut Control,
+    s: &mut dyn Session,
+    _p: Fields<'_>,
+) -> Result<J, RpcError> {
+    s.reconcile()
+}
+
+pub(crate) fn types_connects(_c: &mut Control, s: &mut dyn Session, _p: Fields<'_>) -> Result<J, RpcError> {
+    let mut out = J::Null;
+    s.graph(&mut |eng, _doc| {
+        let ids = eng.types.ids();
+        let name = |id| eng.types.name(id).to_lowercase();
+        let names: Vec<String> = ids.iter().map(|&i| name(i)).collect();
+        let connects: Map<String, J> = ids
+            .iter()
+            .map(|&a| {
+                let to: Vec<String> =
+                    ids.iter().filter(|&&b| eng.types.can_connect(a, b)).map(|&b| name(b)).collect();
+                (name(a), json!(to))
+            })
+            .collect();
+        out = json!({"types": names, "connects": connects, "generic": name(0)});
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+pub(crate) fn graph_describe(c: &mut Control, s: &mut dyn Session, _p: Fields<'_>) -> Result<J, RpcError> {
+    let mut out = J::Null;
+    let (flight, drafts) = (&c.flight, c.drafts);
+    s.graph(&mut |eng, doc| {
+        let nodes = eng
+            .node_ids()
+            .into_iter()
+            .map(|id| {
+                let mut n = node_summary(eng, doc, id)?;
+                mark_waiting(&mut n, drafts && flight.waits(id));
+                Ok(n)
+            })
+            .collect::<Result<Vec<_>, RpcError>>()?;
+        let wires: Vec<J> = eng
+            .connections()
+            .into_iter()
+            .filter_map(|(s, o, d, i)| Some(json!([eng.uid(s).ok()?, o, eng.uid(d).ok()?, i])))
+            .collect();
+        let groups: Vec<J> = doc.groups().map(|g| g.spec.clone()).collect();
+        out = json!({"nodes": nodes, "wires": wires, "groups": groups, "history": history_state_json(doc)});
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+pub(crate) fn graph_kinds(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let mut kinds = s.kinds()?;
+    if let Some(J::Array(only)) = p.get("only") {
+        let only: Vec<&str> = only.iter().filter_map(J::as_str).collect();
+        kinds.retain(|d| d["kind"].as_str().is_some_and(|k| only.contains(&k)));
+    }
+    Ok(json!({"kinds": kinds}))
+}
+
+pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    // `origin` says which agent drove the step (`"silk:run-1"`),
+    // so the undo menu reads "Undo Agent: place node" and a
+    // person tells its edits from their own (D79, §17.3).
+    let given = p.opt_str("label")?;
+    let origin = p.opt_str("origin")?.filter(|o| !o.trim().is_empty());
+    let agent = origin.as_deref().is_some_and(|o| o.starts_with("silk:"));
+    let blank = given.as_deref().is_none_or(|l| l.trim().is_empty());
+    let label = if agent {
+        match &given {
+            Some(label) if label.starts_with("Agent:") => label.clone(),
+            Some(label) if !blank => format!("Agent: {label}"),
+            _ => "Agent: edit".to_string(),
+        }
+    } else {
+        given.unwrap_or_else(|| "Edit graph".into())
+    };
+    let ops = match p.get("ops") {
+        Some(J::Array(items)) => items.iter().map(op_from_json).collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(RpcError::params("graph.apply: \"ops\" must be a list of ops")),
+    };
+    if ops.is_empty() {
+        return Err(RpcError::params("graph.apply: no ops"));
+    }
+    let created: Vec<String> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::AddNode(snap) => Some(snap.uid.clone()),
+            _ => None,
+        })
+        .collect();
+    let kind = if ops.iter().all(|op| {
+        matches!(
+            op,
+            Op::SetMeta { .. }
+                | Op::SetColor { .. }
+                | Op::SetTitle { .. }
+                | Op::AddGroup(_)
+                | Op::RemoveGroup { .. }
+        )
+    }) {
+        Kind::Ui
+    } else {
+        Kind::Structure
+    };
+    let applied = ops.len();
+    s.edit(&label, kind, ops)?;
+    let mut out = json!({"applied": applied, "created": created});
+    if let Some(origin) = &origin {
+        out["origin"] = json!(origin);
+    }
+    Ok(out)
+}
+
+pub(crate) fn wire_connect(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let (src, output, dst, input) = (p.str("src")?, p.str("output")?, p.str("dst")?, p.str("input")?);
+    let check = p.bool_or("check_types", true)?;
+    let replace = p.bool_or("replace", true)?;
+    s.graph(&mut |eng, doc| {
+        let (sid, did) = (doc.resolve(eng, &src)?, doc.resolve(eng, &dst)?);
+        let out_ty = eng.outputs(sid)?.into_iter().find(|(n, _)| *n == output).map(|(_, t)| t);
+        let in_ty = eng.inputs(did)?.into_iter().find(|(n, _)| *n == input).map(|(_, t)| t);
+        let out_ty =
+            out_ty.ok_or_else(|| EngineError::NoPort { node: sid, port: output.clone(), kind: "output" })?;
+        let in_ty =
+            in_ty.ok_or_else(|| EngineError::NoPort { node: did, port: input.clone(), kind: "input" })?;
+        if check {
+            let (a, b) = (eng.types.resolve(&out_ty), eng.types.resolve(&in_ty));
+            if !eng.types.can_connect(a, b) {
+                return Err(RpcError::engine(EngineError::TypeMismatch {
+                    source_type: out_ty,
+                    target_type: in_ty,
+                }));
+            }
+        }
+        if !replace && eng.source_of(did, &input).is_some() {
+            return Err(RpcError::new(RpcError::REFUSED, format!("{dst}.{input} is already connected")));
+        }
+        Ok(())
+    })?;
+    s.edit(
+        "Connect",
+        Kind::Structure,
+        vec![Op::Connect {
+            src: src.clone(),
+            output: output.clone(),
+            dst: dst.clone(),
+            input: input.clone(),
+        }],
+    )?;
+    Ok(json!({"wire": [src, output, dst, input]}))
+}
+
+pub(crate) fn wire_disconnect(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let (dst, input) = (p.str("dst")?, p.str("input")?);
+    let mut source = J::Null;
+    s.graph(&mut |eng, doc| {
+        let did = doc.resolve(eng, &dst)?;
+        if !eng.inputs(did)?.iter().any(|(n, _)| *n == input) {
+            return Err(RpcError::engine(EngineError::NoPort {
+                node: did,
+                port: input.clone(),
+                kind: "input",
+            }));
+        }
+        if let Some((src, port)) = eng.source_of(did, &input) {
+            source = json!([eng.uid(src)?, port]);
+        }
+        Ok(())
+    })?;
+    if source.is_null() {
+        return Ok(json!({"removed": J::Null}));
+    }
+    s.edit("Disconnect", Kind::Structure, vec![Op::Disconnect { dst: dst.clone(), input: input.clone() }])?;
+    Ok(json!({"removed": [source[0], source[1], dst, input]}))
+}
+
+pub(crate) fn param_set(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let (uid, name) = (p.str("uid")?, p.str("name")?);
+    let value = p.value("value")?;
+    let coalesce = match p.opt_str("coalesce")?.as_deref() {
+        None | Some("window") => Coalesce::Window,
+        Some("run") => Coalesce::Run,
+        Some("run_break") => Coalesce::RunBreak,
+        Some(other) => return Err(RpcError::params(format!("param.set: unknown coalesce {other:?}"))),
+    };
+    let mut same = false;
+    s.graph(&mut |eng, doc| {
+        let id = doc.resolve(eng, &uid)?;
+        let param =
+            eng.params(id)?.get(&name).cloned().ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
+        if matches!(param.role, Role::Display | Role::Output | Role::Action) {
+            return Err(RpcError::new(
+                RpcError::REFUSED,
+                format!("{name:?} is a {} control, not a value", param.role.name().to_lowercase()),
+            ));
+        }
+        if !param.enabled {
+            return Err(RpcError::engine(EngineError::Disabled(id, name.clone())));
+        }
+        same = param.value == value;
+        Ok(())
+    })?;
+    if !same {
+        let kind = Kind::Value { node: uid.clone(), name: name.clone(), coalesce };
+        s.edit(
+            &format!("Change '{name}'"),
+            kind,
+            vec![Op::SetParam { uid: uid.clone(), name: name.clone(), value }],
+        )?;
+    }
+    // What the node holds now (a reshape or the node may have
+    // normalised it).
+    let mut now_value = Value::None;
+    s.graph(&mut |eng, doc| {
+        let id = doc.resolve(eng, &uid)?;
+        now_value = eng.param(id, &name)?;
+        Ok(())
+    })?;
+    Ok(json!({"value": s.value_json(&now_value), "changed": !same}))
+}
+
+pub(crate) fn param_remember(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let (uid, name) = (p.str("uid")?, p.str("name")?);
+    let path = p.opt_str("path")?;
+    let mut recent = Vec::new();
+    s.graph(&mut |eng, doc| {
+        let id = doc.resolve(eng, &uid)?;
+        let param = eng.params(id)?.get(&name).ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
+        if param.history == 0 {
+            return Err(RpcError::new(
+                RpcError::REFUSED,
+                format!("{name:?} keeps no history (Path(history=N))"),
+            ));
+        }
+        let picked = match (&path, &param.value) {
+            (Some(p), _) => p.clone(),
+            (None, Value::Str(v)) => v.to_string(),
+            (None, _) => String::new(),
+        };
+        eng.remember(id, &name, &picked)?;
+        recent = eng.params(id)?[name.as_str()].recent.clone();
+        Ok(())
+    })?;
+    Ok(json!({"recent": recent}))
+}
+
+pub(crate) fn port_add_or_remove(
+    _c: &mut Control,
+    s: &mut dyn Session,
+    p: Fields<'_>,
+) -> Result<J, RpcError> {
+    let (uid, name) = (p.str("uid")?, p.str("name")?);
+    let output = p.bool_or("output", false)?;
+    let description = p.opt_str("description")?.unwrap_or_default();
+    let op = if p.what == "port.add" {
+        let datatype = p.opt_str("datatype")?.unwrap_or_else(|| "any".into());
+        Op::AddPort { uid, name, datatype, output, description }
+    } else {
+        Op::RemovePort { uid, name, output, description }
+    };
+    let label = if p.what == "port.add" { "Add port" } else { "Remove port" };
+    s.edit(label, Kind::Structure, vec![op])?;
+    Ok(json!({}))
+}
+
+pub(crate) fn group_create(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let members = uid_list(&p)?;
+    if members.len() < 2 {
+        return Err(RpcError::params("group.create: a group needs at least two nodes"));
+    }
+    let title = p.opt_str("title")?;
+    let uid = new_uid();
+    let spec = s.group_spec(&uid, &members, title.as_deref())?;
+    let group = Group::from_spec(spec)?;
+    let label = format!("Group {} nodes", group.members.len());
+    s.edit(&label, Kind::Ui, vec![Op::AddGroup(Box::new(group))])?;
+    Ok(json!({"uid": uid}))
+}
+
+pub(crate) fn group_remove(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let uid = p.str("uid")?;
+    s.edit("Ungroup", Kind::Ui, vec![Op::RemoveGroup { uid }])?;
+    Ok(json!({}))
+}
+
+pub(crate) fn group_update(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let uid = p.str("uid")?;
+    let title = p.opt_str("title")?;
+    let members = if p.get("members").is_some() { Some(uid_list_key(&p, "members")?) } else { None };
+    let mut old = None;
+    s.graph(&mut |_eng, doc| {
+        old = doc.group(&uid).map(|g| g.spec.clone());
+        Ok(())
+    })?;
+    let old = old.ok_or_else(|| RpcError::params(format!("group.update: no group {uid:?}")))?;
+    let spec = updated_group_spec(&old, title.as_deref(), members.as_deref())?;
+    if spec == old {
+        return Ok(json!({"changed": false}));
+    }
+    let group = Group::from_spec(spec)?;
+    s.edit("Edit group", Kind::Ui, vec![Op::RemoveGroup { uid }, Op::AddGroup(Box::new(group))])?;
+    Ok(json!({"changed": true}))
+}
+
+pub(crate) fn graph_evaluate(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let roots = match p.get("roots") {
+        None => None,
+        Some(_) => Some(uid_list_key(&p, "roots")?),
+    };
+    let parallel = p.bool_or("parallel", false)?;
+    s.evaluate(roots.as_deref(), parallel)?;
+    let mut out = J::Null;
+    s.graph(&mut |eng, _doc| {
+        let mut errors = Vec::new();
+        let mut dirty = Vec::new();
+        for id in eng.node_ids() {
+            let uid = eng.uid(id)?.to_string();
+            if eng.state(id)? == NodeState::Error {
+                let message = eng.last_error(id)?.map(|e| e.message.clone()).unwrap_or_default();
+                errors.push(json!({"uid": uid, "message": message}));
+            } else if eng.is_dirty(id)? {
+                dirty.push(J::String(uid));
+            }
+        }
+        out = json!({"errors": errors, "dirty": dirty});
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+pub(crate) fn ops_normalize(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    // The op schema round trip: `ops` as the server reads them
+    // (defaults filled in, a new node's uid chosen), nothing
+    // applied. A check for clients that build ops.
+    let ops = match p.get("ops") {
+        Some(J::Array(items)) => items.iter().map(op_from_json).collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(RpcError::params("ops.normalize: \"ops\" must be a list")),
+    };
+    let mut pending = Pending::default();
+    let mut out = J::Array(ops.iter().map(|op| op_to_json(op, &mut |v| pending.put(v))).collect());
+    pending.resolve(&mut out, s);
+    Ok(json!({"ops": out}))
+}
+/// A group's spec with a new *title* and/or only *members* (a subset of
+/// its own, in their order; at least two). What the spec says of a member
+/// that leaves goes with it: its exposed ports, its offset and its pane
+/// (a split left with one pane is that pane), as the Qt canvas's
+/// `restrict_spec` does.
+fn updated_group_spec(old: &J, title: Option<&str>, members: Option<&[String]>) -> Result<J, RpcError> {
+    let mut spec = old.clone();
+    if let Some(title) = title {
+        spec["title"] = json!(title);
+    }
+    let Some(keep) = members else { return Ok(spec) };
+    let own: Vec<&str> = old["members"].as_array().into_iter().flatten().filter_map(J::as_str).collect();
+    if let Some(stranger) = keep.iter().find(|m| !own.contains(&m.as_str())) {
+        return Err(RpcError::params(format!("group.update: {stranger:?} is not a member")));
+    }
+    let kept: Vec<&str> = own.into_iter().filter(|m| keep.iter().any(|k| k == m)).collect();
+    if kept.len() < 2 {
+        return Err(RpcError::params(
+            "group.update: a group keeps at least two members (group.remove dissolves it)",
+        ));
+    }
+    spec["members"] = json!(kept);
+    if let Some(ports) = spec.get_mut("ports").and_then(J::as_array_mut) {
+        ports.retain(|e| e["member"].as_str().is_none_or(|m| kept.contains(&m)));
+    }
+    if let Some(offsets) = spec.get_mut("offsets").and_then(J::as_object_mut) {
+        offsets.retain(|m, _| kept.contains(&m.as_str()));
+    }
+    if let Some(layout) = spec.get("layout").cloned() {
+        match prune_split(&layout, &kept) {
+            Some(l) => spec["layout"] = l,
+            None => {
+                spec.as_object_mut().map(|o| o.remove("layout"));
+            }
+        }
+    }
+    Ok(spec)
+}
+
+/// A split tree (`SplitNode.to_dict()`) without the panes of members not
+/// in *kept*; `None` when none is left.
+fn prune_split(node: &J, kept: &[&str]) -> Option<J> {
+    if let Some(member) = node.get("member").and_then(J::as_str) {
+        return kept.contains(&member).then(|| node.clone());
+    }
+    let children = node.get("children").and_then(J::as_array)?;
+    let sizes = node.get("sizes").and_then(J::as_array);
+    let mut left = Vec::new();
+    let mut left_sizes = Vec::new();
+    for (i, child) in children.iter().enumerate() {
+        if let Some(c) = prune_split(child, kept) {
+            left.push(c);
+            if let Some(s) = sizes.and_then(|s| s.get(i)) {
+                left_sizes.push(s.clone());
+            }
+        }
+    }
+    match left.len() {
+        0 => None,
+        1 => left.pop(),
+        _ => {
+            let mut out = node.clone();
+            out["children"] = J::Array(left);
+            if sizes.is_some() {
+                out["sizes"] = J::Array(left_sizes);
+            }
+            Some(out)
+        }
+    }
+}

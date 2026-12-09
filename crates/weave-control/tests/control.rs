@@ -2260,3 +2260,237 @@ fn tcp_blocks_plugins_load_and_namespaces_by_default() {
         json!({"via": "silk", "method": "run_action"})
     );
 }
+
+// ── the pre-dispatch table (W4.1) ─────────────────────────────────────────
+//
+// `Control::dispatch` did five things around every method, before the
+// method's own body ran, and `Control::call` two more after it:
+//
+//  * it refused a draft method when drafts are off;
+//  * it offered `<prefix>.*` to the session's custom namespaces;
+//  * it waited for the background flight to land (`land`: invisible in this
+//    trace while no job is out, as one is not in these calls), then for the
+//    runs computing elsewhere above the nodes the call names
+//    (`await_detached`, which opens with `Session::runs_jobs`);
+//  * it started the flight over after a load (`session.load`,
+//    `session.clear`) and let the nodes that failed in the background run
+//    again after an edit;
+//  * and after the body it took the new events (`take_events`) and, for a
+//    mutating method, forgot the detached runs an edit stopped (one more
+//    `graph`).
+//
+// `land`, `flight.reset` and `flight.edited` leave no trace in a session
+// (they move the flight, and no job is out here), so they are pinned twice
+// over: the rows below pin every observable step, in their order, and
+// `src/lib.rs`'s `the_pre_dispatch_policy_of_every_builtin_method_is_pinned`
+// pins the policy table those effects are guarded by.
+
+use serde_json::Map;
+
+/// What a call asked of its host, in the order it asked: the hooks the
+/// dispatcher reached before and after the method's own body.
+struct RecordingSession {
+    trace: Vec<&'static str>,
+}
+
+impl RecordingSession {
+    fn new() -> Self {
+        RecordingSession { trace: Vec::new() }
+    }
+
+    /// The hooks one call reached, oldest first.
+    fn since(&self, mark: usize) -> String {
+        self.trace[mark..].join(",")
+    }
+}
+
+impl weave_control::Session for RecordingSession {
+    fn now(&self) -> u64 {
+        0
+    }
+
+    fn begin(&mut self) {
+        self.trace.push("begin");
+    }
+
+    /// A fresh, empty graph per call: every uid in the table is unknown, so
+    /// each method stops at the same place on every run. Recording only.
+    fn graph(&mut self, f: &mut weave_control::GraphFn<'_>) -> Result<(), RpcError> {
+        self.trace.push("graph");
+        let mut eng = weave_core::engine::Engine::new();
+        let mut doc = weave_core::document::Document::new(Arc::new(weave_core::kernels::Catalog::builtin()));
+        f(&mut eng, &mut doc)
+    }
+
+    fn runs_jobs(&mut self) -> bool {
+        self.trace.push("runs_jobs");
+        true
+    }
+
+    fn pause(&mut self) {
+        self.trace.push("pause");
+    }
+
+    fn take_events(&mut self) -> Result<Vec<J>, RpcError> {
+        self.trace.push("take_events");
+        Ok(Vec::new())
+    }
+
+    fn kinds(&mut self) -> Result<Vec<J>, RpcError> {
+        self.trace.push("kinds");
+        Ok(Vec::new())
+    }
+
+    fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+        let _ = (kind, facts);
+        self.trace.push("controls");
+        Ok(None)
+    }
+}
+
+/// A plausible value for a parameter of *schema*'s type: a uid no graph
+/// holds, an empty list, 0, true.
+fn placeholder(schema: &J) -> J {
+    let one = |ty: &str| match ty {
+        "string" => json!("nope"),
+        "array" => json!([]),
+        "object" => json!({}),
+        "integer" | "number" => json!(0),
+        "boolean" => json!(true),
+        _ => J::Null,
+    };
+    match schema.get("type") {
+        Some(J::String(ty)) => one(ty.as_str()),
+        Some(J::Array(types)) => types.iter().filter_map(J::as_str).map(one).next().unwrap_or(J::Null),
+        _ => J::Null,
+    }
+}
+
+/// Every parameter the method's schema calls required, filled in.
+fn shaped(spec: &weave_control::MethodSpec) -> J {
+    let mut out = Map::new();
+    for name in spec.params["required"].as_array().into_iter().flatten().filter_map(J::as_str) {
+        let prop = spec.params["properties"].get(name).cloned().unwrap_or(J::Null);
+        out.insert(name.to_string(), placeholder(&prop));
+    }
+    J::Object(out)
+}
+
+/// Calls that name the nodes, roots or text a method reads before it can
+/// work: the pre-dispatch wait reads the same parameters.
+const SHAPED_CALLS: &[(&str, &str)] = &[
+    ("graph.evaluate", r#"{"roots":["nope"]}"#),
+    ("graph.evaluate", r#"{"roots":[]}"#),
+    ("graph.evaluate", r#"{"roots":"nope"}"#),
+    ("graph.start", r#"{"run":["nope"]}"#),
+    ("session.load", r#"{"text":"{}"}"#),
+    ("session.clear", r#"{}"#),
+    ("node.trigger", r#"{"uid":"nope"}"#),
+    ("node.press", r#"{"uid":"nope","action":"go"}"#),
+    ("node.request", r#"{"uid":"nope","port":"out"}"#),
+    ("node.cached", r#"{"uid":"nope","port":"out"}"#),
+    ("node.state", r#"{"uid":"nope"}"#),
+    ("events.take", r#"{"since":0}"#),
+    ("weave.handshake", r#"{"revision":"1.0","client":"test"}"#),
+    ("weave.handshake", r#"{"revision":"1.1-draft"}"#),
+    ("weave.handshake", r#"{"revision":"2.0"}"#),
+    ("plugins.list", r#"{}"#),
+    ("silk.custom", r#"{}"#),
+    ("no.such.method", r#"{}"#),
+    ("graph", r#"{}"#),
+];
+
+/// One row: the method, the parameters it was asked with, the hooks it
+/// reached in order, and how it ended.
+fn row(c: &mut Control, s: &mut RecordingSession, method: &str, params: &J) -> String {
+    let mark = s.trace.len();
+    let outcome = match c.call(s, method, params) {
+        Ok(_) => "ok".to_string(),
+        Err(e) => format!("err {} {}", e.code, e.message),
+    };
+    format!("{method} {params} => [{}] {outcome}", s.since(mark))
+}
+
+fn digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The whole table: every served method with no parameters, then with the
+/// ones its schema requires, then the shaped calls above; then the draft
+/// methods against a server that does not serve drafts; then the served
+/// tables byte for byte, as digests.
+fn pre_dispatch_table() -> String {
+    let mut out = String::new();
+    let mut s = RecordingSession::new();
+    let specs = method_specs().into_iter().chain(weave_control::draft_method_specs()).collect::<Vec<_>>();
+    assert_eq!(specs.len(), 58, "every built-in method is served, and every one has a row here");
+
+    out.push_str("# drafts on: every built-in method, then the calls that name nodes\n");
+    let mut c = Control::new().with_drafts(true);
+    for spec in &specs {
+        out.push_str(&row(&mut c, &mut s, spec.name, &json!({})));
+        out.push('\n');
+    }
+    for spec in &specs {
+        let params = shaped(spec);
+        if params.as_object().is_some_and(|p| p.is_empty()) {
+            continue;
+        }
+        out.push_str(&row(&mut c, &mut s, spec.name, &params));
+        out.push('\n');
+    }
+    for (method, params) in SHAPED_CALLS {
+        let params: J = serde_json::from_str(params).expect("a JSON object");
+        out.push_str(&row(&mut c, &mut s, method, &params));
+        out.push('\n');
+    }
+
+    out.push_str("# drafts off: a draft method is refused before anything is asked of the session\n");
+    let mut c = Control::new().with_drafts(false);
+    for spec in weave_control::draft_method_specs() {
+        out.push_str(&row(&mut c, &mut s, spec.name, &json!({})));
+        out.push('\n');
+    }
+
+    out.push_str("# the served tables, byte for byte\n");
+    let (mut off, mut on) = (Control::new().with_drafts(false), Control::new().with_drafts(true));
+    let mut native = NativeSession::with_catalog();
+    let handshake = |c: &mut Control, s: &mut NativeSession, revision: &str| {
+        c.call(s, "weave.handshake", &json!({"revision": revision, "client": "table"})).expect("a handshake")
+    };
+    let methods =
+        |c: &mut Control, s: &mut NativeSession| c.call(s, "weave.methods", &json!({})).expect("the table");
+    let tools = |c: &mut Control, s: &mut NativeSession| {
+        let reply = mcp::handle(c, s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            .expect("a tools/list reply");
+        reply["result"]["tools"].clone()
+    };
+    for (label, text) in [
+        ("weave.handshake 1.0", handshake(&mut off, &mut native, "1.0").to_string()),
+        ("weave.handshake 1.1-draft", handshake(&mut on, &mut native, "1.1-draft").to_string()),
+        ("weave.methods 1.0", methods(&mut off, &mut native).to_string()),
+        ("weave.methods 1.0 + 1.1-draft", methods(&mut on, &mut native).to_string()),
+        ("mcp tools/list 1.0", tools(&mut off, &mut native).to_string()),
+        ("mcp tools/list 1.0 + 1.1-draft", tools(&mut on, &mut native).to_string()),
+    ] {
+        out.push_str(&format!("{label}: {} bytes, sha256 {}\n", text.len(), digest(&text)));
+    }
+    out
+}
+
+#[test]
+fn every_builtin_method_is_asked_the_same_of_its_host() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/pre_dispatch.txt");
+    let produced = pre_dispatch_table();
+    if std::env::var("WEAVE_BLESS").as_deref() == Ok("1") {
+        std::fs::write(path, &produced).expect("the fixture");
+    }
+    let pinned = include_str!("fixtures/pre_dispatch.txt");
+    assert_eq!(
+        produced, pinned,
+        "the dispatcher's pre-dispatch behaviour changed: every row is a method's hooks, in order"
+    );
+}
