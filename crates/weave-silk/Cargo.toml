@@ -37,7 +37,9 @@ plugins = ["weave-control/plugins"]
 
 [dependencies]
 weave-core = { path = "../weave-core" }
-weave-control = { path = "../weave-control" }
+# Silk's runtime opens on the host catalog plus its 53 kinds (`runtime.rs`), so
+# this consumer names the whole set: `weave-control` defaults to no catalog.
+weave-control = { path = "../weave-control", features = ["full-catalog"] }
 # §17.1: what crosses the boundary is JSON, and these are the crates that
 # speak it. `silk-nodes` and `silk-runtime` reach none of `ort`, `lbug`, `pyo3`,
 # `rusqlite` or Qt, and `cargo xtask pins` holds that line for both.

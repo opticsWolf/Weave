@@ -8,7 +8,16 @@ authors.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["stdlib", "numpy", "polars", "wasm-fn"]
+# No catalog by default: this crate is the contract (JSON-RPC over the
+# document, its transports and the MCP bridge), and a client that only speaks
+# it -- `weave-view`'s in-process client, a downstream RPC consumer -- should
+# not link `ndarray`, `calamine`, `rust_xlsxwriter` or `wasmtime` for kinds it
+# cannot place. A *host* picks its kinds by naming the features below, or
+# `full-catalog` for all of them; `weave-host` is where the workspace does it.
+default = []
+# The whole set a native host serves, as one switch: the standard library, the
+# NumPy and Polars suites and the WASM Function node.
+full-catalog = ["stdlib", "numpy", "polars", "wasm-fn"]
 # The native sessions' catalog holds the standard library (weave-stdlib's
 # V6 weave.library nodes); without it, only the core's kernels.
 stdlib = ["dep:weave-stdlib"]
@@ -34,11 +43,13 @@ weave-provider = { path = "../weave-provider", optional = true, default-features
 indexmap.workspace = true
 serde_json.workspace = true
 
-[[bin]]
-name = "weave-control"
-path = "src/bin/weave-control.rs"
-
 [dev-dependencies]
+# A package cannot depend on a crate that depends on it, so the tests that need
+# a full catalog (`host_catalog()`, the V6 suites fixture) turn it on the only
+# way a test target can: by naming the crate itself, whose features then unify
+# with the ones the lib is built with. The binary that serves it lives in
+# `weave-host`.
+weave-control = { path = ".", features = ["full-catalog"] }
 sha2.workspace = true
 weave-numpy = { path = "../weave-numpy" }
 weave-polars = { path = "../../plugins/weave-polars" }

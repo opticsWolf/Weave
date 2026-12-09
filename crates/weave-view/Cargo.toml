@@ -22,4 +22,9 @@ serde_json.workspace = true
 # `weave-protocol` and not `weave-core`, so a guest build of a shell's form
 # code stays free of the engine.
 weave-protocol = { path = "../weave-protocol" }
-weave-control = { path = "../weave-control", optional = true }
+# The contract only: a view model draws the declarations a session reports, so
+# it needs no catalog of its own. `default-features = false` is what keeps
+# `ndarray`, `calamine`, `rust_xlsxwriter` and `wasmtime` out of this crate's
+# tree; the host that opens the session names the kinds it serves
+# (`weave-host`, `apps/weave-gpui`).
+weave-control = { path = "../weave-control", optional = true, default-features = false }

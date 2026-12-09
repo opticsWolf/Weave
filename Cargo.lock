@@ -11000,6 +11000,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "weave-contracts",
+ "weave-control",
  "weave-core",
  "weave-numpy",
  "weave-plugin",
@@ -11070,6 +11071,15 @@ dependencies = [
  "serde_json",
  "weave-control",
  "weave-view",
+]
+
+[[package]]
+name = "weave-host"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "weave-control",
+ "weave-core",
 ]
 
 [[package]]

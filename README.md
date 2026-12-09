@@ -179,6 +179,7 @@ apps/weave-gpui/            the window: canvas, node forms, themes, docks
 crates/
 ├── weave-core/             the dataflow engine: graph, dirty propagation, lazy pull, caches
 ├── weave-control/          the control API: JSON-RPC and MCP, in process, TCP or stdio
+├── weave-host/             the host composition root: the full catalog and the `weave-control` binary
 ├── weave-provider/         out-of-process and out-of-build providers: WASM, native, child process
 ├── weave-view/             what the canvas needs from a session, local or over TCP
 ├── weave-dev/              the node developer CLI and the graph compiler

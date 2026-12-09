@@ -17,11 +17,13 @@
 //! writes it to a per-process token file, whose path it prints (never the
 //! token).
 //!
-//! The graph holds the kernels compiled into the core; `--session` loads a
-//! saved session first. With the `plugins` feature, `--plugins` serves
-//! `weave-control 1.1-draft`'s `plugins.*` methods over the sets under ROOT
-//! (`--grant-new` says yes to capabilities the project has not granted; the
-//! API itself never grants one).
+//! The graph holds the kernels [`weave_host::host_catalog`] composes: the
+//! core's, the standard library's, the NumPy and Polars suites' and the WASM
+//! Function node's (this crate's `full-catalog`, on by default);
+//! `--session` loads a saved session first. With the `plugins` feature,
+//! `--plugins` serves `weave-control 1.1-draft`'s `plugins.*` methods over the
+//! sets under ROOT (`--grant-new` says yes to capabilities the project has not
+//! granted; the API itself never grants one).
 
 use weave_control::native::NativeSession;
 use weave_control::server::{Protocol, Server, TcpOptions};

@@ -40,12 +40,17 @@ lace-widgets.workspace = true
 lyon = "1"
 serde_json.workspace = true
 weave-gpui-ext = { path = "../../crates/weave-gpui-ext" }
+# The window's own session places the kinds this host serves. `weave-view`'s
+# `local` client takes `weave-control` with `default-features = false`, so the
+# choice is made here: `full-catalog` is the standard library, the NumPy and
+# Polars suites and the WASM Function node -- the set the binary serves, and
+# the kinds `tests/shell.rs` and `tests/silk_app_shell.rs` place.
+weave-control = { path = "../../crates/weave-control", features = ["full-catalog"] }
 weave-view = { path = "../../crates/weave-view" }
 weave-silk = { path = "../../crates/weave-silk", optional = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-weave-control = { path = "../../crates/weave-control" }
 weave-core = { path = "../../crates/weave-core" }
 
 [[bin]]

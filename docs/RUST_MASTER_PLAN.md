@@ -407,7 +407,7 @@ Port all general-purpose `weave.library` nodes to pure Rust in `crates/weave-std
 - **Scope:**
   1. **Phase 2a — `crates/weave-stdlib`:** Port all ~38 general-purpose `weave.library` nodes to native Rust, preserving exact V6 class names and saved-state schemas (`node_state_manifest.json`). Link `weave-stdlib` into `weave-core` / `weave-control` / `weave-gpui` by default.
      - **Status: done.**
-       - **The port.** All 39 nodes are ported. Hosts link the library through `weave-control`'s default `stdlib` feature: `NativeSession` opens on `weave_stdlib::catalog()` and registers the file port types. `weave-gpui`, `weave-view` (`local`) and `weave-dev` all build their sessions that way. `weave-core` can't link it itself, because the stdlib depends on the core.
+       - **The port.** All 39 nodes are ported. Hosts link the library through `weave-control`'s `stdlib` feature: `NativeSession` opens on `weave_stdlib::catalog()` and registers the file port types. `weave-control` names no catalog of its own by default (W5.3), so `weave-host` turns on `full-catalog` for the `weave-control` binary, and `weave-gpui` and `weave-dev` ask for it themselves; `weave-view`'s `local` client takes the contract alone (`default-features = false`) and serves whatever host it is running in enabled. `weave-core` can't link it itself, because the stdlib depends on the core.
        - **The proof.** `tests/v6_session.rs` loads a session V6 saved (`tests/fixtures/v6_library.weave`, one of every node, wired and edited). Every node is native and every wire holds, the edits evaluate, and it saves back byte-stable. V6 opens that save again with all 39 nodes and their values.
        - **Not saved by a native host:**
          - the Qt widgets' records (`recorded: false`; the `document` part carries the state);
@@ -420,7 +420,7 @@ Port all general-purpose `weave.library` nodes to pure Rust in `crates/weave-std
   2. **Phase 2b — `plugins/weave-numpy` (33 nodes) & `plugins/weave-polars` (3 nodes):** Port the NumPy and Polars suites natively to Rust (`weave-array` + `ndarray` + `realfft` + `statrs`, and `polars` + `calamine` + `rust_xlsxwriter` with native `$table` windowing in `weave-control`).
      - **Status: done.**
        - **The port.** All 33 NumPy nodes live in `crates/weave-numpy`, and all 3 Polars nodes in `plugins/weave-polars`. They keep V6's class names and saved state, checked against `node_state_manifest.json`. Parity tests compare them with V6 output.
-       - **Linked in.** `weave-control`'s default features `numpy` and `polars` add them to `host_catalog()`, so `weave-gpui`, `weave-view` (`local`) and `weave-dev` get them. `weave_rs` keeps only `stdlib`, because the Python session runs V6's own suites.
+       - **Linked in.** `weave-control`'s `numpy` and `polars` features add them to `host_catalog()`, and `full-catalog` names all four sets at once: `weave-host` turns it on for the `weave-control` binary, and `weave-gpui`, `weave-dev` and `weave-silk` ask for it too. `weave-view`'s `local` client links none of them, so a front end places a suite only when the host it runs in enabled it. `weave_rs` keeps only `stdlib`, because the Python session runs V6's own suites.
        - **The proof.** `weave-control/tests/v6_suites.rs` loads a session V6 saved (`tests/fixtures/v6_suites.weave`, one of every NumPy and Polars node, wired and edited, written by `make_v6_suites_session.py`). It checks:
          - there are no stand-ins, and every wire holds;
          - the edits evaluate;
