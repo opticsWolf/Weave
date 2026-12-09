@@ -8,11 +8,18 @@
 //! mistake would load the wrong thing: an unknown key is a warning
 //! (`WL301`), a missing or ill-typed required key, an id that is not an id
 //! or a version that is not semver is an error, and the set is refused.
+//!
+//! Reading runs in two passes. `RawManifest` is the document as written:
+//! `serde` fills a `Raw` for each key, so "absent" and "written as another
+//! type" stay apart instead of arriving as some other crate's error text.
+//! `validate` then reads those values in document order and decides, which is
+//! the only place a rule is applied.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use semver::{Version, VersionReq};
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Value as J};
 use weave_contracts::{ContractRef, Policy};
 use weave_lint::{Finding, Severity};
@@ -287,68 +294,6 @@ pub fn parse_requirement(text: &str) -> Result<Requirement, String> {
     Ok(Requirement { id: id.to_string(), versions: parse_range(range)? })
 }
 
-struct Reader<'a> {
-    plugin: String,
-    format: String,
-    out: &'a mut Vec<Finding>,
-    fatal: bool,
-}
-
-impl Reader<'_> {
-    fn error(&mut self, rule: &str, location: &str, message: impl Into<String>) {
-        self.fatal = true;
-        self.out.push(finding(rule, Severity::Error, &self.plugin, location, message));
-    }
-    fn warn(&mut self, rule: &str, location: &str, message: impl Into<String>) {
-        self.out.push(finding(rule, Severity::Warning, &self.plugin, location, message));
-    }
-    fn unknown_keys(&mut self, table: &toml::Table, known: &[&str], location: &str) {
-        for key in table.keys() {
-            if !known.contains(&key.as_str()) {
-                let at = if location.is_empty() { key.clone() } else { format!("{location}.{key}") };
-                self.warn("WL301", &at, format!("unknown key {key:?} (in {})", self.format));
-            }
-        }
-    }
-    fn str(&mut self, table: &toml::Table, key: &str, location: &str, required: bool) -> Option<String> {
-        match table.get(key) {
-            Some(toml::Value::String(s)) => Some(s.clone()),
-            Some(other) => {
-                self.error(
-                    "WL302",
-                    &format!("{location}.{key}"),
-                    format!("{key} is a string, not {}", other.type_str()),
-                );
-                None
-            }
-            None if required => {
-                self.error("WL302", location, format!("{location} needs {key:?}"));
-                None
-            }
-            None => None,
-        }
-    }
-    fn strings(&mut self, table: &toml::Table, key: &str, location: &str) -> Vec<String> {
-        match table.get(key) {
-            None => Vec::new(),
-            Some(toml::Value::Array(items)) => {
-                let mut out = Vec::new();
-                for (i, item) in items.iter().enumerate() {
-                    match item.as_str() {
-                        Some(s) => out.push(s.to_string()),
-                        None => self.error("WL302", &format!("{location}.{key}[{i}]"), "a list of strings"),
-                    }
-                }
-                out
-            }
-            Some(_) => {
-                self.error("WL302", &format!("{location}.{key}"), format!("{key} is a list of strings"));
-                Vec::new()
-            }
-        }
-    }
-}
-
 fn to_json(value: &toml::Value) -> J {
     match value {
         toml::Value::String(s) => J::String(s.clone()),
@@ -361,316 +306,405 @@ fn to_json(value: &toml::Value) -> J {
     }
 }
 
+/// A key of the document: absent, written as another type, or read.
+///
+/// `serde` would fold the last two into one failure. A manifest has to tell
+/// them apart: "there is no `version`" and "`version = 2`" are two different
+/// mistakes, and `WL302` names each of them its own way -- which type was
+/// written comes from `Written`, not from the value.
+enum Raw<T> {
+    Missing,
+    Wrong,
+    Value(T),
+}
+
+// A derive would ask every `T` to be `Default`; a key that is absent is the
+// same whatever the key's type is.
+#[allow(clippy::derivable_impls)]
+impl<T> Default for Raw<T> {
+    fn default() -> Self {
+        Raw::Missing
+    }
+}
+
+impl<T> Raw<T> {
+    /// The value, when the key was written as its type.
+    fn value(&self) -> Option<&T> {
+        match self {
+            Raw::Value(value) => Some(value),
+            Raw::Missing | Raw::Wrong => None,
+        }
+    }
+}
+
+/// Read a key as its type, and keep "it is there, as another type" apart.
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Raw<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let written = toml::Value::deserialize(deserializer)?;
+        Ok(match T::deserialize(written) {
+            Ok(value) => Raw::Value(value),
+            Err(_) => Raw::Wrong,
+        })
+    }
+}
+
+/// `weave-plugin.toml`, as written.
+#[derive(Default, Deserialize)]
+struct RawManifest {
+    #[serde(default)]
+    format: Raw<String>,
+    #[serde(default)]
+    plugin: Raw<RawPlugin>,
+    #[serde(default)]
+    capabilities: Raw<toml::Table>,
+    #[serde(default)]
+    component: Raw<Vec<Raw<RawComponent>>>,
+    #[serde(default)]
+    types: Raw<BTreeMap<String, Raw<RawType>>>,
+    #[serde(default)]
+    build: Raw<RawBuild>,
+    #[serde(default)]
+    lint: Raw<RawLint>,
+    /// Not a key the reader reads: a set may record anything here, and it is
+    /// copied to the load report as written.
+    #[serde(default)]
+    provenance: Option<toml::Value>,
+    /// The document's keys and value types: what `WL301` and `WL302` name.
+    #[serde(skip)]
+    written: Written,
+}
+
+impl RawManifest {
+    /// The document as written: `serde` for the values, one pass of its own
+    /// for the keys and their types.
+    fn read(table: &toml::Table) -> Result<RawManifest, toml::de::Error> {
+        let mut raw: RawManifest = toml::Value::Table(table.clone()).try_into()?;
+        raw.written = Written::read(table);
+        Ok(raw)
+    }
+}
+
+/// `[plugin]`.
+#[derive(Default, Deserialize)]
+struct RawPlugin {
+    #[serde(default)]
+    publisher: Raw<String>,
+    #[serde(default)]
+    id: Raw<String>,
+    #[serde(default)]
+    version: Raw<String>,
+    #[serde(default)]
+    weave: Raw<String>,
+    #[serde(default)]
+    name: Raw<String>,
+    #[serde(default)]
+    description: Raw<String>,
+    #[serde(default)]
+    license: Raw<String>,
+    #[serde(default)]
+    requires: Raw<Vec<Raw<String>>>,
+}
+
+/// One `[[component]]`.
+#[derive(Default, Deserialize)]
+struct RawComponent {
+    #[serde(default)]
+    id: Raw<String>,
+    #[serde(default)]
+    provider: Raw<String>,
+    #[serde(default, rename = "crate")]
+    crate_name: Raw<String>,
+    #[serde(default)]
+    path: Raw<String>,
+    #[serde(default)]
+    module: Raw<String>,
+    #[serde(default)]
+    contract: Raw<String>,
+    #[serde(default)]
+    nodes: Raw<Vec<Raw<String>>>,
+    #[serde(default)]
+    sha256: Raw<String>,
+}
+
+/// One `[types.<name>]`.
+#[derive(Default, Deserialize)]
+struct RawType {
+    #[serde(default)]
+    schema: Raw<String>,
+    #[serde(default)]
+    arrow: Raw<Vec<Raw<String>>>,
+    #[serde(default)]
+    base: Raw<String>,
+    #[serde(default)]
+    description: Raw<String>,
+}
+
+/// `[build]`.
+#[derive(Default, Deserialize)]
+struct RawBuild {
+    #[serde(default, rename = "static")]
+    static_build: Raw<RawStaticBuild>,
+}
+
+/// `[build.static]`.
+#[derive(Default, Deserialize)]
+struct RawStaticBuild {
+    #[serde(default, rename = "crate")]
+    crate_name: Raw<String>,
+    #[serde(default)]
+    path: Raw<String>,
+}
+
+/// `[lint]`.
+#[derive(Default, Deserialize)]
+struct RawLint {
+    #[serde(default)]
+    state_manifest: Raw<String>,
+}
+
+/// The document as written, structurally: which keys each table has, and
+/// which type each value is.
+///
+/// It is a pass of its own because `serde` cannot answer either question. It
+/// reports the first unknown key, not all of them (`WL301` names each); and it
+/// hands a datetime to a string as that datetime's text, so `WL302` would
+/// call a date a string unless the document said otherwise.
+#[derive(Default)]
+struct Written {
+    /// The keys of the table at a path: the root is `""`.
+    keys: BTreeMap<String, Vec<String>>,
+    /// The TOML type of the value at a path, list items indexed (`[0]`).
+    kinds: BTreeMap<String, &'static str>,
+}
+
+impl Written {
+    fn read(table: &toml::Table) -> Written {
+        let mut written = Written::default();
+        written.table("", table);
+        written
+    }
+
+    /// Record a table's keys, and every value under it.
+    fn table(&mut self, at: &str, table: &toml::Table) {
+        self.keys.insert(at.to_string(), table.keys().cloned().collect());
+        for (key, value) in table {
+            self.value(join(at, key), value);
+        }
+    }
+
+    fn value(&mut self, at: String, value: &toml::Value) {
+        self.kinds.insert(at.clone(), value.type_str());
+        match value {
+            toml::Value::Table(inner) => self.table(&at, inner),
+            toml::Value::Array(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    self.value(format!("{at}[{index}]"), item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The keys the table at *at* wrote.
+    fn keys(&self, at: &str) -> &[String] {
+        self.keys.get(at).map_or(&[], Vec::as_slice)
+    }
+
+    /// The type the value at *at* was written as, when it is there.
+    fn kind(&self, at: &str) -> Option<&'static str> {
+        self.kinds.get(at).copied()
+    }
+}
+
+/// `plugin.publisher`: a path, or the key on its own at the root.
+fn join(at: &str, key: &str) -> String {
+    if at.is_empty() {
+        key.to_string()
+    } else {
+        format!("{at}.{key}")
+    }
+}
+
+/// The keys each table of the format knows. Anything else is `WL301`.
+const ROOT_KEYS: &[&str] =
+    &["format", "plugin", "capabilities", "component", "types", "lint", "provenance", "build"];
+const PLUGIN_KEYS: &[&str] = &["id", "version", "weave", "name", "description", "license", "requires"];
+/// 1.1 adds `publisher`: in a 1.0 manifest the key is unknown, not ignored.
+const PLUGIN_KEYS_V11: &[&str] =
+    &["publisher", "id", "version", "weave", "name", "description", "license", "requires"];
+const COMPONENT_KEYS: &[&str] = &["id", "provider", "crate", "path", "module", "contract", "nodes", "sha256"];
+const TYPE_KEYS: &[&str] = &["schema", "arrow", "base", "description"];
+const BUILD_KEYS: &[&str] = &["static"];
+const BUILD_STATIC_KEYS: &[&str] = &["crate", "path"];
+const LINT_KEYS: &[&str] = &["state_manifest"];
+
+/// One reading of one manifest: the findings so far, whether an error has
+/// refused the set, and the two things a message names -- the set whose key
+/// is wrong, and the format the document claims.
+struct Read<'a> {
+    written: &'a Written,
+    plugin: String,
+    format: String,
+    findings: Vec<Finding>,
+    fatal: bool,
+}
+
+impl<'a> Read<'a> {
+    fn new(written: &'a Written, plugin: &Raw<RawPlugin>) -> Read<'a> {
+        // A finding names the set by the id the document wrote as a string: a
+        // datetime is the text `serde` read it as, not one.
+        let string_id = written.kind("plugin.id") == Some("string");
+        let id = plugin.value().and_then(|plugin| plugin.id.value()).filter(|_| string_id);
+        let format = "weave-plugin 1.0".to_string();
+        Read { plugin: id.cloned().unwrap_or_default(), written, format, findings: Vec::new(), fatal: false }
+    }
+
+    fn error(&mut self, rule: &str, location: &str, message: impl Into<String>) {
+        self.fatal = true;
+        self.findings.push(finding(rule, Severity::Error, &self.plugin, location, message));
+    }
+
+    fn warn(&mut self, rule: &str, location: &str, message: impl Into<String>) {
+        self.findings.push(finding(rule, Severity::Warning, &self.plugin, location, message));
+    }
+
+    /// `WL301` for every key of a table that is not one the format knows.
+    fn unknown(&mut self, table: &str, known: &[&str]) {
+        let written = self.written;
+        for key in written.keys(table) {
+            if known.contains(&key.as_str()) {
+                continue;
+            }
+            let at = join(table, key);
+            let message = format!("unknown key {key:?} (in {})", self.format);
+            self.warn("WL301", &at, message);
+        }
+    }
+
+    /// The type the key at *at* was written as, as a finding names it.
+    fn kind(&self, at: &str) -> Option<&'static str> {
+        self.written.kind(at.strip_prefix('.').unwrap_or(at))
+    }
+
+    /// Whether the key at *at* was written as a table.
+    ///
+    /// `serde` reads a struct out of a list as readily as out of a table
+    /// (`[1]` fills its first field), which is not a way a manifest writes
+    /// one: a table-shaped key is checked against the document first.
+    fn is_table(&self, at: &str) -> bool {
+        self.kind(at) == Some("table")
+    }
+
+    /// One string key: its value, or the finding that says what is wrong.
+    fn str(&mut self, raw: &Raw<String>, key: &str, location: &str, required: bool) -> Option<String> {
+        let at = format!("{location}.{key}");
+        // A datetime is read as its text, but it is not the string it looks
+        // like: the document says which one this key is.
+        if self.kind(&at) == Some("datetime") {
+            self.error("WL302", &at, format!("{key} is a string, not datetime"));
+            return None;
+        }
+        match raw {
+            Raw::Value(value) => Some(value.clone()),
+            Raw::Wrong => {
+                let written = self.kind(&at).unwrap_or("another type").to_string();
+                self.error("WL302", &at, format!("{key} is a string, not {written}"));
+                None
+            }
+            Raw::Missing if required => {
+                let message = format!("{location} needs {key:?}");
+                self.error("WL302", location, message);
+                None
+            }
+            Raw::Missing => None,
+        }
+    }
+
+    /// A list of strings, one finding per item that is not one.
+    fn strings(&mut self, raw: &Raw<Vec<Raw<String>>>, key: &str, location: &str) -> Vec<String> {
+        match raw {
+            Raw::Missing => Vec::new(),
+            Raw::Wrong => {
+                let message = format!("{key} is a list of strings");
+                self.error("WL302", &format!("{location}.{key}"), message);
+                Vec::new()
+            }
+            Raw::Value(items) => {
+                let mut out = Vec::new();
+                for (index, item) in items.iter().enumerate() {
+                    let at = format!("{location}.{key}[{index}]");
+                    match item {
+                        Raw::Value(value) if self.kind(&at) != Some("datetime") => out.push(value.clone()),
+                        _ => self.error("WL302", &at, "a list of strings"),
+                    }
+                }
+                out
+            }
+        }
+    }
+}
+
 /// Read a manifest's text. Returns the manifest if it has no error, and
 /// every finding either way.
 pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
-    let mut out = Vec::new();
     let table: toml::Table = match text.parse() {
-        Ok(t) => t,
-        Err(e) => {
-            out.push(finding("WL300", Severity::Error, "", FILE_NAME, format!("not TOML: {e}")));
-            return (None, out);
-        }
+        Ok(table) => table,
+        Err(e) => return (None, vec![unreadable(e)]),
     };
-    let plugin_id =
-        table.get("plugin").and_then(|p| p.get("id")).and_then(toml::Value::as_str).unwrap_or("").to_string();
-    let mut r =
-        Reader { plugin: plugin_id.clone(), format: "weave-plugin 1.0".into(), out: &mut out, fatal: false };
-    r.unknown_keys(
-        &table,
-        &["format", "plugin", "capabilities", "component", "types", "lint", "provenance", "build"],
-        "",
-    );
-
-    let format = match r.str(&table, "format", "", false) {
-        None => ContractRef::new("weave-plugin", 1, 0),
-        Some(text) => match text.parse::<ContractRef>() {
-            Ok(f) => f,
-            Err(e) => {
-                r.error("WL300", "format", e.message);
-                ContractRef::new("weave-plugin", 1, 0)
-            }
-        },
-    };
-    if format.contract != "weave-plugin" {
-        r.error("WL300", "format", format!("{format} is not a plugin manifest format"));
-    } else if let Err(e) = weave_contracts::bind(&format, policy) {
-        r.error("WL300", "format", e.message);
+    match RawManifest::read(&table) {
+        Ok(raw) => validate(&raw, policy),
+        Err(e) => (None, vec![unreadable(e)]),
     }
-    r.format = format.to_string();
-    // 1.1 adds [plugin] publisher.
-    let has_publisher = format.contract == "weave-plugin" && (format.major, format.minor) >= (1, 1);
+}
 
-    // [plugin]
-    let empty = toml::Table::new();
-    let plugin = match table.get("plugin") {
-        Some(toml::Value::Table(t)) => t,
-        _ => {
-            r.error("WL302", "plugin", "a manifest has a [plugin] table");
-            &empty
-        }
-    };
-    let keys: &[&str] = if has_publisher {
-        &["publisher", "id", "version", "weave", "name", "description", "license", "requires"]
-    } else {
-        &["id", "version", "weave", "name", "description", "license", "requires"]
-    };
-    r.unknown_keys(plugin, keys, "plugin");
-    let publisher = if has_publisher {
-        let p = r.str(plugin, "publisher", "plugin", true).unwrap_or_default();
-        if !p.is_empty() && !is_id(&p) {
-            r.error(
-                "WL303",
-                "plugin.publisher",
-                format!("{p:?} is not a publisher id (lower-case dotted segments, as \"acme\")"),
-            );
-        }
-        p
-    } else {
-        r.out.push(finding(
-            "WL324",
-            Severity::Info,
-            &plugin_id,
-            "plugin",
-            format!("{} names no publisher: the set loads as {LOCAL_PUBLISHER}/{plugin_id}", r.format),
-        ));
-        LOCAL_PUBLISHER.to_string()
-    };
-    let id = r.str(plugin, "id", "plugin", true).unwrap_or_default();
-    if !id.is_empty() && !is_id(&id) {
-        r.error(
-            "WL303",
-            "plugin.id",
-            format!("{id:?} is not a set id (lower-case dotted segments, as \"veil\" or \"weave.numpy\")"),
-        );
-    }
-    let version = r.str(plugin, "version", "plugin", true).and_then(|v| match Version::parse(&v) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            r.error("WL304", "plugin.version", format!("{v:?} is not a semver version: {e}"));
-            None
-        }
-    });
-    let weave = r.str(plugin, "weave", "plugin", true).and_then(|v| match parse_range(&v) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            r.error("WL304", "plugin.weave", e);
-            None
-        }
-    });
-    let mut requires = Vec::new();
-    for (i, text) in r.strings(plugin, "requires", "plugin").into_iter().enumerate() {
-        match parse_requirement(&text) {
-            Ok(req) if req.id == id || req.id == full_id(&publisher, &id) => {
-                r.error("WL307", &format!("plugin.requires[{i}]"), "a set cannot require itself")
-            }
-            Ok(req) => requires.push(req),
-            Err(e) => r.error("WL304", &format!("plugin.requires[{i}]"), e),
-        }
-    }
-    let name = r.str(plugin, "name", "plugin", false);
-    let description = r.str(plugin, "description", "plugin", false);
-    let license = r.str(plugin, "license", "plugin", false);
+/// `WL300`: the document is not a manifest this reader can even hold.
+fn unreadable(error: toml::de::Error) -> Finding {
+    finding("WL300", Severity::Error, "", FILE_NAME, format!("not TOML: {error}"))
+}
 
-    // [capabilities]
-    let capabilities = match table.get("capabilities") {
-        None => Capabilities::default(),
-        Some(toml::Value::Table(t)) => {
-            let (caps, problems) = Capabilities::from_json(&to_json(&toml::Value::Table(t.clone())));
-            for (location, rule, message) in problems {
-                if rule == "WL313" {
-                    r.warn(rule, &format!("capabilities.{location}"), message);
-                } else {
-                    r.error(rule, &format!("capabilities.{location}"), message);
-                }
-            }
-            caps
-        }
-        Some(_) => {
-            r.error("WL302", "capabilities", "[capabilities] is a table");
-            Capabilities::default()
-        }
-    };
+/// What `[plugin]` says.
+struct PluginIr {
+    publisher: String,
+    id: String,
+    version: Option<Version>,
+    weave: Option<VersionReq>,
+    requires: Vec<Requirement>,
+    name: Option<String>,
+    description: Option<String>,
+    license: Option<String>,
+}
 
-    // [[component]]
-    let mut components = Vec::new();
-    let raw_components = match table.get("component") {
-        Some(toml::Value::Array(items)) if !items.is_empty() => items.clone(),
-        Some(toml::Value::Array(_)) | None => {
-            r.error("WL302", "component", "a set has at least one [[component]]");
-            Vec::new()
-        }
-        Some(_) => {
-            r.error("WL302", "component", "[[component]] is an array of tables");
-            Vec::new()
-        }
-    };
-    let mut seen = BTreeSet::new();
-    for (i, raw) in raw_components.iter().enumerate() {
-        let at = format!("component[{i}]");
-        let Some(c) = raw.as_table() else {
-            r.error("WL302", &at, "a component is a table");
-            continue;
-        };
-        r.unknown_keys(c, &["id", "provider", "crate", "path", "module", "contract", "nodes", "sha256"], &at);
-        let cid = r.str(c, "id", &at, true).unwrap_or_default();
-        if !cid.is_empty() {
-            let inside = cid.strip_prefix(&id).and_then(|rest| rest.strip_prefix('.')).is_some_and(is_id);
-            if !inside {
-                r.error(
-                    "WL309",
-                    &format!("{at}.id"),
-                    format!("{cid:?} is not under the set's id ({id}.<name>)"),
-                );
-            } else if !seen.insert(cid.clone()) {
-                r.error("WL309", &format!("{at}.id"), format!("{cid:?} is used twice"));
-            }
-        }
-        let provider = r.str(c, "provider", &at, true).and_then(|p| match ProviderKind::parse(&p) {
-            Some(k) => Some(k),
-            None => {
-                r.error(
-                    "WL310",
-                    &format!("{at}.provider"),
-                    format!("{p:?} is not a provider (native, wasm, python, process)"),
-                );
-                None
-            }
-        });
-        let crate_name = r.str(c, "crate", &at, false);
-        let path = r.str(c, "path", &at, false);
-        let module = r.str(c, "module", &at, false);
-        let missing = match provider {
-            Some(ProviderKind::Native) if crate_name.is_none() && path.is_none() => Some("crate or path"),
-            Some(ProviderKind::Python) if module.is_none() => Some("module"),
-            Some(ProviderKind::Wasm | ProviderKind::Process) if path.is_none() => Some("path"),
-            _ => None,
-        };
-        if let (Some(key), Some(p)) = (missing, provider) {
-            r.error("WL310", &at, format!("a {} component needs {key}", p.as_str()));
-        }
-        let contract = r.str(c, "contract", &at, true).and_then(|text| match text.parse::<ContractRef>() {
-            Ok(cr) if cr.contract == "weave-node" => Some(cr),
-            Ok(cr) => {
-                r.error(
-                    "WL401",
-                    &format!("{at}.contract"),
-                    format!("{cr}: a component is built against weave-node"),
-                );
-                None
-            }
-            Err(e) => {
-                r.error(e.rule, &format!("{at}.contract"), e.message);
-                None
-            }
-        });
-        let nodes = r.strings(c, "nodes", &at);
-        let sha256 = r.str(c, "sha256", &at, false);
-        if let Some(digest) = &sha256 {
-            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            {
-                r.error("WL312", &format!("{at}.sha256"), "a lower-case hex SHA-256");
-            }
-        }
-        if let (Some(provider), Some(contract)) = (provider, contract) {
-            components.push(Component {
-                id: cid,
-                provider,
-                crate_name,
-                path,
-                module,
-                contract,
-                nodes,
-                sha256,
-            });
-        }
+/// Everything a manifest says, read from what it wrote: the manifest when no
+/// error refused it, and the findings either way.
+fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
+    let mut read = Read::new(&raw.written, &raw.plugin);
+    // The keys of the root table are named for the format 1.0 writes: the
+    // `format` key itself has not been read yet.
+    read.unknown("", ROOT_KEYS);
+    let format = read_format(&mut read, raw, policy);
+    let plugin = read_plugin(&mut read, raw, &format);
+    let capabilities = read_capabilities(&mut read, raw);
+    let components = read_components(&mut read, raw, &plugin.id);
+    let types = read_types(&mut read, raw);
+    let static_build = read_build(&mut read, raw);
+    let state_manifest = read_lint(&mut read, raw);
+    let provenance = raw.provenance.as_ref().map(to_json);
+    if read.fatal {
+        return (None, read.findings);
     }
-
-    // [types]
-    let mut types = Vec::new();
-    if let Some(raw) = table.get("types") {
-        match raw.as_table() {
-            None => r.error("WL302", "types", "[types] is a table"),
-            Some(t) => {
-                for (name, decl) in t {
-                    let at = format!("types.{name}");
-                    let Some(d) = decl.as_table() else {
-                        r.error("WL302", &at, "a type is a table ({ schema = \"...\" })");
-                        continue;
-                    };
-                    r.unknown_keys(d, &["schema", "arrow", "base", "description"], &at);
-                    types.push(TypeDecl {
-                        name: name.clone(),
-                        schema: r.str(d, "schema", &at, false),
-                        arrow: r.strings(d, "arrow", &at),
-                        base: r.str(d, "base", &at, false),
-                        description: r.str(d, "description", &at, false),
-                    });
-                }
-            }
-        }
-    }
-
-    // [build.static]: opt-in static Rust crate source for `weave-dev compile`.
-    let mut static_build = None;
-    if let Some(raw) = table.get("build") {
-        match raw.as_table() {
-            None => r.error("WL302", "build", "[build] is a table"),
-            Some(b) => {
-                r.unknown_keys(b, &["static"], "build");
-                if let Some(raw) = b.get("static") {
-                    match raw.as_table() {
-                        None => r.error("WL302", "build.static", "[build.static] is a table"),
-                        Some(s) => {
-                            r.unknown_keys(s, &["crate", "path"], "build.static");
-                            let path = r.str(s, "path", "build.static", true);
-                            if path.as_deref().is_some_and(|p| p.trim().is_empty()) {
-                                r.error("WL302", "build.static.path", "path is a crate directory, not empty");
-                            }
-                            let crate_name = r.str(s, "crate", "build.static", false);
-                            if crate_name.as_deref().is_some_and(|c| c.trim().is_empty()) {
-                                r.error("WL302", "build.static.crate", "crate is a package name, not empty");
-                            }
-                            if let Some(path) = path {
-                                static_build = Some(StaticBuild { crate_name, path });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // [lint], [provenance]
-    let mut state_manifest = None;
-    if let Some(raw) = table.get("lint") {
-        match raw.as_table() {
-            None => r.error("WL302", "lint", "[lint] is a table"),
-            Some(t) => {
-                r.unknown_keys(t, &["state_manifest"], "lint");
-                state_manifest = r.str(t, "state_manifest", "lint", false);
-            }
-        }
-    }
-    let provenance = table.get("provenance").map(to_json);
-
-    let fatal = r.fatal;
-    if fatal {
-        return (None, out);
-    }
-    let (Some(version), Some(weave)) = (version, weave) else {
-        return (None, out);
+    let (Some(version), Some(weave)) = (plugin.version, plugin.weave) else {
+        return (None, read.findings);
     };
     let manifest = Manifest {
         format,
-        publisher,
-        id: plugin_id,
+        publisher: plugin.publisher,
+        id: plugin.id,
         version,
         weave,
-        name,
-        description,
-        license,
-        requires,
+        name: plugin.name,
+        description: plugin.description,
+        license: plugin.license,
+        requires: plugin.requires,
         capabilities,
         components,
         types,
@@ -678,7 +712,315 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         provenance,
         static_build,
     };
-    (Some(manifest), out)
+    (Some(manifest), read.findings)
+}
+
+/// The format the document claims: reading it first is what tells the 1.1
+/// keys from the 1.0 ones.
+fn read_format(read: &mut Read<'_>, raw: &RawManifest, policy: Policy) -> ContractRef {
+    let format = match read.str(&raw.format, "format", "", false) {
+        None => ContractRef::new("weave-plugin", 1, 0),
+        Some(text) => match text.parse::<ContractRef>() {
+            Ok(format) => format,
+            Err(e) => {
+                read.error("WL300", "format", e.message);
+                ContractRef::new("weave-plugin", 1, 0)
+            }
+        },
+    };
+    if format.contract != "weave-plugin" {
+        read.error("WL300", "format", format!("{format} is not a plugin manifest format"));
+    } else if let Err(e) = weave_contracts::bind(&format, policy) {
+        read.error("WL300", "format", e.message);
+    }
+    read.format = format.to_string();
+    format
+}
+
+fn read_plugin(read: &mut Read<'_>, raw: &RawManifest, format: &ContractRef) -> PluginIr {
+    // 1.1 adds [plugin] publisher.
+    let names_publisher = format.contract == "weave-plugin" && (format.major, format.minor) >= (1, 1);
+    let empty = RawPlugin::default();
+    let plugin = match raw.plugin.value().filter(|_| read.is_table("plugin")) {
+        Some(plugin) => plugin,
+        None => {
+            read.error("WL302", "plugin", "a manifest has a [plugin] table");
+            &empty
+        }
+    };
+    read.unknown("plugin", if names_publisher { PLUGIN_KEYS_V11 } else { PLUGIN_KEYS });
+    let publisher = read_publisher(read, plugin, names_publisher);
+    let id = read.str(&plugin.id, "id", "plugin", true).unwrap_or_default();
+    if !id.is_empty() && !is_id(&id) {
+        read.error(
+            "WL303",
+            "plugin.id",
+            format!("{id:?} is not a set id (lower-case dotted segments, as \"veil\" or \"weave.numpy\")"),
+        );
+    }
+    let version =
+        read.str(&plugin.version, "version", "plugin", true).and_then(|v| match Version::parse(&v) {
+            Ok(version) => Some(version),
+            Err(e) => {
+                read.error("WL304", "plugin.version", format!("{v:?} is not a semver version: {e}"));
+                None
+            }
+        });
+    let weave = read.str(&plugin.weave, "weave", "plugin", true).and_then(|v| match parse_range(&v) {
+        Ok(range) => Some(range),
+        Err(e) => {
+            read.error("WL304", "plugin.weave", e);
+            None
+        }
+    });
+    let requires = read_requires(read, plugin, &publisher, &id);
+    PluginIr {
+        publisher,
+        id,
+        version,
+        weave,
+        requires,
+        name: read.str(&plugin.name, "name", "plugin", false),
+        description: read.str(&plugin.description, "description", "plugin", false),
+        license: read.str(&plugin.license, "license", "plugin", false),
+    }
+}
+
+/// `[plugin] publisher`: `weave-plugin 1.1` requires it, and a 1.0 set has
+/// none, so it loads as `local/<id>` (`WL324`).
+fn read_publisher(read: &mut Read<'_>, plugin: &RawPlugin, names_publisher: bool) -> String {
+    if !names_publisher {
+        let (format, id) = (read.format.clone(), read.plugin.clone());
+        let message = format!("{format} names no publisher: the set loads as {LOCAL_PUBLISHER}/{id}");
+        read.findings.push(finding("WL324", Severity::Info, &id, "plugin", message));
+        return LOCAL_PUBLISHER.to_string();
+    }
+    let publisher = read.str(&plugin.publisher, "publisher", "plugin", true).unwrap_or_default();
+    if !publisher.is_empty() && !is_id(&publisher) {
+        read.error(
+            "WL303",
+            "plugin.publisher",
+            format!("{publisher:?} is not a publisher id (lower-case dotted segments, as \"acme\")"),
+        );
+    }
+    publisher
+}
+
+/// `[plugin] requires`: the sets this one needs, none of them itself.
+fn read_requires(read: &mut Read<'_>, plugin: &RawPlugin, publisher: &str, id: &str) -> Vec<Requirement> {
+    let mut requires = Vec::new();
+    let written = read.strings(&plugin.requires, "requires", "plugin");
+    for (at, text) in written.into_iter().enumerate() {
+        match parse_requirement(&text) {
+            Ok(requirement) if requirement.id == id || requirement.id == full_id(publisher, id) => {
+                read.error("WL307", &format!("plugin.requires[{at}]"), "a set cannot require itself")
+            }
+            Ok(requirement) => requires.push(requirement),
+            Err(e) => read.error("WL304", &format!("plugin.requires[{at}]"), e),
+        }
+    }
+    requires
+}
+
+fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
+    let table = match &raw.capabilities {
+        Raw::Missing => return Capabilities::default(),
+        Raw::Value(table) if read.is_table("capabilities") => table,
+        _ => {
+            read.error("WL302", "capabilities", "[capabilities] is a table");
+            return Capabilities::default();
+        }
+    };
+    let (capabilities, problems) = Capabilities::from_json(&to_json(&toml::Value::Table(table.clone())));
+    for (location, rule, message) in problems {
+        if rule == "WL313" {
+            read.warn(rule, &format!("capabilities.{location}"), message);
+        } else {
+            read.error(rule, &format!("capabilities.{location}"), message);
+        }
+    }
+    capabilities
+}
+
+/// `[[component]]`: a set has at least one, each with a provider and the
+/// artefact that provider runs.
+fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str) -> Vec<Component> {
+    let none = Vec::new();
+    let items = match &raw.component {
+        Raw::Value(items) if !items.is_empty() => items,
+        Raw::Value(_) | Raw::Missing => {
+            read.error("WL302", "component", "a set has at least one [[component]]");
+            &none
+        }
+        Raw::Wrong => {
+            read.error("WL302", "component", "[[component]] is an array of tables");
+            &none
+        }
+    };
+    let mut components = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (at, item) in items.iter().enumerate() {
+        let location = format!("component[{at}]");
+        let Some(component) = item.value().filter(|_| read.is_table(&location)) else {
+            read.error("WL302", &location, "a component is a table");
+            continue;
+        };
+        if let Some(component) = read_component(read, component, set, &location, &mut seen) {
+            components.push(component);
+        }
+    }
+    components
+}
+
+/// One component: its id, its provider, and the key that provider needs.
+fn read_component(
+    read: &mut Read<'_>,
+    component: &RawComponent,
+    set: &str,
+    location: &str,
+    seen: &mut BTreeSet<String>,
+) -> Option<Component> {
+    read.unknown(location, COMPONENT_KEYS);
+    let id = read.str(&component.id, "id", location, true).unwrap_or_default();
+    if !id.is_empty() {
+        let inside = id.strip_prefix(set).and_then(|rest| rest.strip_prefix('.')).is_some_and(is_id);
+        if !inside {
+            let message = format!("{id:?} is not under the set's id ({set}.<name>)");
+            read.error("WL309", &format!("{location}.id"), message);
+        } else if !seen.insert(id.clone()) {
+            read.error("WL309", &format!("{location}.id"), format!("{id:?} is used twice"));
+        }
+    }
+    let provider =
+        read.str(&component.provider, "provider", location, true).and_then(|text| match ProviderKind::parse(
+            &text,
+        ) {
+            Some(kind) => Some(kind),
+            None => {
+                let message = format!("{text:?} is not a provider (native, wasm, python, process)");
+                read.error("WL310", &format!("{location}.provider"), message);
+                None
+            }
+        });
+    let crate_name = read.str(&component.crate_name, "crate", location, false);
+    let path = read.str(&component.path, "path", location, false);
+    let module = read.str(&component.module, "module", location, false);
+    if let (Some(key), Some(provider)) = (artefact_key(provider, &crate_name, &path, &module), provider) {
+        let message = format!("a {} component needs {key}", provider.as_str());
+        read.error("WL310", location, message);
+    }
+    let contract = read.str(&component.contract, "contract", location, true).and_then(|text| match text
+        .parse::<ContractRef>(
+    ) {
+        Ok(contract) if contract.contract == "weave-node" => Some(contract),
+        Ok(contract) => {
+            let message = format!("{contract}: a component is built against weave-node");
+            read.error("WL401", &format!("{location}.contract"), message);
+            None
+        }
+        Err(e) => {
+            read.error(e.rule, &format!("{location}.contract"), e.message);
+            None
+        }
+    });
+    let nodes = read.strings(&component.nodes, "nodes", location);
+    let sha256 = read.str(&component.sha256, "sha256", location, false);
+    if let Some(digest) = &sha256 {
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            read.error("WL312", &format!("{location}.sha256"), "a lower-case hex SHA-256");
+        }
+    }
+    // A component missing its provider or contract is not loaded, but every
+    // finding above is the caller's either way.
+    let provider = provider?;
+    let contract = contract?;
+    Some(Component { id, provider, crate_name, path, module, contract, nodes, sha256 })
+}
+
+/// The key a component's provider cannot do without: `crate or path` for a
+/// native kernel, `module` for Python, `path` for an artefact.
+fn artefact_key(
+    provider: Option<ProviderKind>,
+    crate_name: &Option<String>,
+    path: &Option<String>,
+    module: &Option<String>,
+) -> Option<&'static str> {
+    match provider? {
+        ProviderKind::Native if crate_name.is_none() && path.is_none() => Some("crate or path"),
+        ProviderKind::Python if module.is_none() => Some("module"),
+        ProviderKind::Wasm | ProviderKind::Process if path.is_none() => Some("path"),
+        _ => None,
+    }
+}
+
+fn read_types(read: &mut Read<'_>, raw: &RawManifest) -> Vec<TypeDecl> {
+    let mut types = Vec::new();
+    match &raw.types {
+        Raw::Missing => {}
+        Raw::Wrong => read.error("WL302", "types", "[types] is a table"),
+        Raw::Value(decls) => {
+            for (name, decl) in decls {
+                let location = format!("types.{name}");
+                let Some(decl) = decl.value().filter(|_| read.is_table(&location)) else {
+                    read.error("WL302", &location, "a type is a table ({ schema = \"...\" })");
+                    continue;
+                };
+                read.unknown(&location, TYPE_KEYS);
+                types.push(TypeDecl {
+                    name: name.clone(),
+                    schema: read.str(&decl.schema, "schema", &location, false),
+                    arrow: read.strings(&decl.arrow, "arrow", &location),
+                    base: read.str(&decl.base, "base", &location, false),
+                    description: read.str(&decl.description, "description", &location, false),
+                });
+            }
+        }
+    }
+    types
+}
+
+/// `[build.static]`: opt-in static Rust crate source for `weave-dev compile`.
+fn read_build(read: &mut Read<'_>, raw: &RawManifest) -> Option<StaticBuild> {
+    let build = match &raw.build {
+        Raw::Missing => return None,
+        Raw::Value(build) if read.is_table("build") => build,
+        _ => {
+            read.error("WL302", "build", "[build] is a table");
+            return None;
+        }
+    };
+    read.unknown("build", BUILD_KEYS);
+    let section = match &build.static_build {
+        Raw::Missing => return None,
+        Raw::Value(section) if read.is_table("build.static") => section,
+        _ => {
+            read.error("WL302", "build.static", "[build.static] is a table");
+            return None;
+        }
+    };
+    read.unknown("build.static", BUILD_STATIC_KEYS);
+    let path = read.str(&section.path, "path", "build.static", true);
+    if path.as_deref().is_some_and(|path| path.trim().is_empty()) {
+        read.error("WL302", "build.static.path", "path is a crate directory, not empty");
+    }
+    let crate_name = read.str(&section.crate_name, "crate", "build.static", false);
+    if crate_name.as_deref().is_some_and(|crate_name| crate_name.trim().is_empty()) {
+        read.error("WL302", "build.static.crate", "crate is a package name, not empty");
+    }
+    path.map(|path| StaticBuild { crate_name, path })
+}
+
+fn read_lint(read: &mut Read<'_>, raw: &RawManifest) -> Option<String> {
+    let lint = match &raw.lint {
+        Raw::Missing => return None,
+        Raw::Value(lint) if read.is_table("lint") => lint,
+        _ => {
+            read.error("WL302", "lint", "[lint] is a table");
+            return None;
+        }
+    };
+    read.unknown("lint", LINT_KEYS);
+    read.str(&lint.state_manifest, "state_manifest", "lint", false)
 }
 
 /// A set found on disk: its directory and what its manifest says.
