@@ -67,7 +67,7 @@ use std::time::{Duration, Instant};
 use silk_core::decision::Decision;
 use silk_core::toolbox::GrantStore;
 use silk_runtime::{DecisionRegistry, RuntimeConfig, ShutdownReport, SilkRuntime, ToolFactory};
-use weave_control::live_channel::{Batch, LiveChannel, NodeUpdate};
+use weave_control::live_channel::{Batch, LiveChannel};
 use weave_core::engine::{Engine, Event, NodeId};
 use weave_core::node::{LiveEffect, LiveFrame, NodeState};
 use weave_core::value::Value;
@@ -637,10 +637,11 @@ const MAX_PASSES: usize = 100_000;
 /// 4. **The tick.** Scheduled nodes are prepared with
 ///    [`Engine::prepare_live`](weave_core::engine::Engine::prepare_live) and run
 ///    inline; a job that detaches is recorded, and the live batch it reports
-///    (a [`LiveChannel`]: displays and progress latest-wins, each port's chunks
-///    in order under a byte cap) is applied with `apply_live` — so a Chat
-///    Display's log grows *while* the agent streams — and handed to *on_stream*
-///    so the CLI can print them. A frame that ends a run goes through
+///    (a [`LiveChannel`]: one queue in the order the runs sent it, adjacent
+///    display names and progress ticks latest-wins, each port's chunks in order
+///    under a soft byte cap) is applied with `apply_live` — so a Chat Display's
+///    log grows *while* the agent streams — and handed to *on_stream* so the
+///    CLI can print them. A frame that ends a run goes through
 ///    `finish_detached`, and every `Event::Execute` it produced (an agent's
 ///    `done` → the next agent's `run`) is scheduled too. On *timeout* the runs
 ///    are stopped and the call fails.
@@ -876,8 +877,14 @@ fn run_once(
 }
 
 /// Apply one drained batch: each run's displays, progress and stream chunks in
-/// the order the channel kept them, then the endings — a run's ending applies
-/// after what it reported, never before.
+/// the exact order the run sent them -- across kinds and across nodes, the
+/// order the channel kept -- then the endings, which apply after what their run
+/// reported, never before.
+///
+/// A port whose buffer hit its cap reports the loss **out of band**: the
+/// port's own values keep their type (a numeric stream is never handed a
+/// string marker), and the chunks it lost are named here, on stderr, so a
+/// compiled app's user sees that its stream is short.
 fn apply_batch<F>(
     engine: &mut Engine,
     batch: Batch,
@@ -887,17 +894,11 @@ fn apply_batch<F>(
 where
     F: FnMut(&str, &str, &Value),
 {
-    for update in batch.updates {
-        let NodeUpdate { node, run_gen, displays, progress, streams, .. } = update;
-        for (name, value) in displays {
-            apply_effect(engine, node, run_gen, LiveEffect::Display { name, value }, detached, on_stream)?;
-        }
-        if let Some(percent) = progress {
-            apply_effect(engine, node, run_gen, LiveEffect::Progress { percent }, detached, on_stream)?;
-        }
-        for (port, value) in streams {
-            apply_effect(engine, node, run_gen, LiveEffect::Stream { port, value }, detached, on_stream)?;
-        }
+    for truncation in &batch.truncations {
+        eprintln!("[weave] live stream truncated: {truncation}");
+    }
+    for frame in batch.updates {
+        apply_effect(engine, frame.node, frame.run_gen, frame.effect, detached, on_stream)?;
     }
     for frame in batch.endings {
         apply_effect(engine, frame.node, frame.run_gen, frame.effect, detached, on_stream)?;
