@@ -416,7 +416,7 @@ pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Optio
             continue;
         }
         let code = m["code"]["code"].as_str().unwrap_or("");
-        if code.is_empty() && level == "warning" && m["spans"].as_array().map_or(true, |s| s.is_empty()) {
+        if code.is_empty() && level == "warning" && m["spans"].as_array().is_none_or(|s| s.is_empty()) {
             continue; // "N warnings emitted"
         }
         let span =

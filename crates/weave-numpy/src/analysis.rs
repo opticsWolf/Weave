@@ -411,11 +411,14 @@ fn histogram(
     Ok((bin_counts(&s.x, first, last, n, &edges), edges))
 }
 
+/// The histogram's counts and bin edges.
+type Bins = (Vec<i64>, Vec<f64>);
+
 /// `NumpyHistogramNode`.
 #[derive(Default)]
 pub struct Histogram;
 impl Histogram {
-    fn build(inputs: &ValueMap) -> Result<Option<Option<(Vec<i64>, Vec<f64>)>>, String> {
+    fn build(inputs: &ValueMap) -> Result<Option<Option<Bins>>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(None) };
         let a = a.ravel();
         let keep: Vec<bool> = isnan(&a).into_iter().map(|n| !n).collect();

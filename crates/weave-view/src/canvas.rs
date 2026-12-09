@@ -1515,7 +1515,7 @@ impl<C: Client> CanvasView<C> {
                                     for edge in lines(&mine, vertical) {
                                         let shift = line - edge;
                                         if shift.abs() <= tol
-                                            && best.map_or(true, |(b, _)| shift.abs() < b.abs())
+                                            && best.is_none_or(|(b, _)| shift.abs() < b.abs())
                                         {
                                             best = Some((shift, line));
                                         }
@@ -1993,7 +1993,7 @@ impl<C: Client> CanvasView<C> {
             WireStyle::Angular => crate::geometry::angular(from, end),
             WireStyle::Orthogonal => {
                 let rects: Vec<Rect> = self.layout.boxes.iter().map(|b| b.rect).collect();
-                let own = self.layout.boxes.iter().position(|b| &b.uid == node);
+                let own = self.layout.boxes.iter().position(|b| b.uid == node);
                 let ends = if *output { (own, None) } else { (None, own) };
                 crate::geometry::route_orthogonal(&rects, &[(from, end, ends.0, ends.1)])
                     .pop()

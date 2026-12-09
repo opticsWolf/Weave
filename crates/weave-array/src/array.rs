@@ -368,7 +368,7 @@ impl Array {
         let need = Array::count(&shape)
             .checked_mul(dtype.size())
             .ok_or_else(|| ArrayError(format!("shape {shape:?} is too large")))?;
-        if start.checked_add(need).map_or(true, |end| end > buffer.len()) {
+        if start.checked_add(need).is_none_or(|end| end > buffer.len()) {
             return err(format!(
                 "a {} array of shape {shape:?} needs {need} bytes; the buffer has {} from {start}",
                 dtype.name(),
@@ -479,7 +479,7 @@ impl Array {
 
     /// Whether row *i* is valid (not null).
     pub fn is_valid(&self, i: usize) -> bool {
-        self.validity.as_ref().map_or(true, |v| v.is_valid(i))
+        self.validity.as_ref().is_none_or(|v| v.is_valid(i))
     }
 
     /// The elements as `T`, if `T` is the dtype.

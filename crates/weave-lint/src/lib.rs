@@ -523,7 +523,7 @@ fn structure(cx: &mut Ctx<'_>) {
 
 fn meta(cx: &mut Ctx<'_>) {
     let m = &cx.decl.meta;
-    let blank = |v: &Option<String>| v.as_deref().map_or(true, |s| s.trim().is_empty());
+    let blank = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
     let missing: Vec<&str> = [("name", &m.name), ("class", &m.class), ("description", &m.description)]
         .into_iter()
         .filter(|(_, v)| blank(v))

@@ -14,10 +14,13 @@ use crate::math::{empty, input, shape_status};
 use crate::nd::{strides, Nd};
 use crate::{entry, get, out, DynamicHooks};
 
+/// One row of [`AXIS`]: the class, the `axis` control's label, whether -1
+/// (flat) is allowed, and the control and value the label is shown for.
+type AxisFollows = (&'static str, &'static str, bool, Option<(&'static str, &'static str)>);
+
 /// The classes whose `axis` control follows input `A`'s `ndim`
-/// (`AxisFollowsInput`): label, whether -1 (flat) is allowed, and the
-/// control and value it shows for.
-const AXIS: &[(&str, &str, bool, Option<(&str, &str)>)] = &[
+/// (`AxisFollowsInput`).
+const AXIS: &[AxisFollows] = &[
     ("NumpyANOVANode", "Axis (-1 = flat)", true, None),
     ("NumpyAdvancedStatisticsNode", "Axis (-1 = flat)", true, None),
     ("NumpyIQRFilterNode", "Axis (-1 = flat)", true, None),

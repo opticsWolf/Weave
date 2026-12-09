@@ -441,7 +441,7 @@ impl Bindings {
                 let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
                 let Some(param) = eng.params(*id).ok().and_then(|p| p.get(name).cloned()) else { continue };
                 let key = (uid.clone(), name.clone());
-                let visible = self.flags.get(&key).map_or(true, |f| f.visible);
+                let visible = self.flags.get(&key).is_none_or(|f| f.visible);
                 if self.flags.get(&key).map(|f| f.enabled) != Some(param.enabled) {
                     self.set_ui(&uid, name, visible, param.enabled);
                 }

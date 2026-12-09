@@ -533,7 +533,7 @@ impl Engine {
 
     fn emit(&mut self, event: Event) {
         if let Some(events) = self.events.as_mut() {
-            if self.event_kinds.as_ref().map_or(true, |kinds| kinds.contains(&event.kind())) {
+            if self.event_kinds.as_ref().is_none_or(|kinds| kinds.contains(&event.kind())) {
                 events.push(event);
             }
         }
@@ -809,7 +809,7 @@ impl Engine {
     /// An unrelated long compute elsewhere in the graph is not counted.
     pub fn fence_count_for<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> usize {
         let scope = self.cascade_of(uids);
-        self.fence.count_where(|node| node.map_or(true, |u| scope.contains(u)))
+        self.fence.count_where(|node| node.is_none_or(|u| scope.contains(u)))
     }
 
     /// Distinct downstream nodes, in port and wiring order.
@@ -2431,7 +2431,7 @@ impl Engine {
                 // A control keeps its enabled flag (and its recent paths)
                 // across a re-sync.
                 let old = node.params.get(&name);
-                let enabled = old.map_or(true, |p| p.enabled);
+                let enabled = old.is_none_or(|p| p.enabled);
                 let (history, recent) = old.map_or((0, Vec::new()), |p| (p.history, p.recent.clone()));
                 (
                     name,

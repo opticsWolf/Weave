@@ -1029,15 +1029,10 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
                     (None, "tree") => quote!(::weave_node::json!(false)),
                     _ => quote!(::weave_node::Json::Null),
                 };
-                let persisted = if ckind == "display"
+                let persisted = !(ckind == "display"
                     || ckind == "progress"
                     || ckind == "action"
-                    || matches!(role_str.as_str(), "DISPLAY" | "ACTION")
-                {
-                    false
-                } else {
-                    true
-                };
+                    || matches!(role_str.as_str(), "DISPLAY" | "ACTION"));
                 let enabled = opt_bool_tokens(&fa.enabled);
                 let on_click_json = match &fa.on_click {
                     Some(HookTarget::Method(s)) => {

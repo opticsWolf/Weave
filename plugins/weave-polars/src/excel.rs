@@ -223,7 +223,7 @@ fn unnamed(name: &str) -> bool {
 fn no_data(c: &Column) -> bool {
     match c {
         Column::Int(v) => v.iter().all(|x| matches!(x, None | Some(0))),
-        Column::Float(v) => v.iter().all(|x| matches!(x, None) || *x == Some(0.0)),
+        Column::Float(v) => v.iter().all(|x| x.is_none() || *x == Some(0.0)),
         other => (0..other.len()).all(|r| other.is_null(r)),
     }
 }
@@ -478,7 +478,7 @@ impl ExcelWriter {
                 file_name(&path)
             )),
         );
-        out([("path", Value::str(path.to_string_lossy().into_owned()))]).map_err(|e| e.message)
+        out([("path", Value::str(path.to_string_lossy()))]).map_err(|e| e.message)
     }
 }
 

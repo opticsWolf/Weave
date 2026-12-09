@@ -345,7 +345,7 @@ impl Host {
     pub fn plan(&self, roots: &[PathBuf]) -> Resolution {
         let found: Vec<FoundSet> = discover(roots, self.info.policy)
             .into_iter()
-            .filter(|f| f.manifest.as_ref().map_or(true, |m| !self.loaded.contains_key(&m.full_id())))
+            .filter(|f| f.manifest.as_ref().is_none_or(|m| !self.loaded.contains_key(&m.full_id())))
             .collect();
         resolve(found, &self.info, &self.loaded_versions())
     }
@@ -912,7 +912,7 @@ impl Host {
         self.grants
             .sets
             .iter()
-            .filter(|(id, _)| only.as_ref().map_or(true, |o| o == *id))
+            .filter(|(id, _)| only.as_ref().is_none_or(|o| o == *id))
             .flat_map(|(id, g)| {
                 g.pins.iter().map(move |p| {
                     let mut j = p.to_json();

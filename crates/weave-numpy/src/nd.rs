@@ -424,10 +424,16 @@ fn int_to_f64(d: DType, i: i64) -> f64 {
     }
 }
 
+/// `2^63` and `2^64` as `f64`: the bounds of `i64`'s and `u64`'s ranges, and
+/// the point an x86 conversion saturates at. Written as a shift so they are
+/// exactly those powers rather than the shortest decimal that rounds to them.
+const I64_LIMIT: f64 = (1u64 << 63) as f64;
+const U64_LIMIT: f64 = I64_LIMIT * 2.0;
+
 /// A float cast to an integer as NumPy does on x86 (truncation; NaN and
 /// out-of-range values give the minimum).
 pub fn f64_to_i64(x: f64) -> i64 {
-    if x.is_nan() || !(-9.223_372_036_854_775_808e18..9.223_372_036_854_775_808e18).contains(&x) {
+    if x.is_nan() || !(-I64_LIMIT..I64_LIMIT).contains(&x) {
         i64::MIN
     } else {
         x as i64
@@ -447,9 +453,7 @@ fn f64_to_int(d: DType, x: f64) -> i64 {
             wrap(d, v as i64)
         }
         DType::U32 => wrap(d, f64_to_i64(x)),
-        DType::U64 if x >= 9.223_372_036_854_775_808e18 && x < 1.844_674_407_370_955_2e19 => {
-            (x as u64) as i64
-        }
+        DType::U64 if (I64_LIMIT..U64_LIMIT).contains(&x) => (x as u64) as i64,
         _ => f64_to_i64(x),
     }
 }

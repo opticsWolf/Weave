@@ -64,10 +64,13 @@ pub(crate) fn ndtri(p: f64) -> f64 {
 
 // --- lanes ------------------------------------------------------------------
 
+/// The result shape, and for each result element the lane of every array.
+pub(crate) type LaneSets = (Vec<usize>, Vec<Vec<Vec<f64>>>);
+
 /// The lanes of *arrays* along *axis*, their other axes broadcast together
 /// (SciPy's `_broadcast_array_shapes_remove_axis`): the result shape, and
 /// for each result element the lane of every array.
-pub(crate) fn lane_sets(arrays: &[&Nd], axis: usize) -> Result<(Vec<usize>, Vec<Vec<Vec<f64>>>), String> {
+pub(crate) fn lane_sets(arrays: &[&Nd], axis: usize) -> Result<LaneSets, String> {
     let mut moved = Vec::new();
     for a in arrays {
         let a = if a.ndim() == 0 { a.ravel() } else { (*a).clone() };
@@ -230,7 +233,10 @@ fn corrcoef(m: &Nd, y: Option<&Nd>, rowvar: bool) -> Result<Nd, String> {
     };
     let mut v = c.to_c();
     if c.ndim() == 0 {
-        // `np.diag` of a 0-d array fails: NumPy returns `c / c`.
+        // `np.diag` of a 0-d array fails: NumPy returns `c / c` — 1.0 away
+        // from zero and NaN on it — so dividing a value by itself is the
+        // behaviour being copied, not a mistake `clippy::eq_op` should fix.
+        #[allow(clippy::eq_op)]
         let z = if complex { v[0] / v[0] } else { C::new(v[0].re / v[0].re, 0.0) };
         return Ok(pack(Vec::new(), vec![z]));
     }

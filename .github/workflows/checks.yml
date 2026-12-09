@@ -1,4 +1,4 @@
-# Weave CI: the standalone `weave-node-py` SDK (RUST_MASTER_PLAN §7.1, M9).
+# Weave CI: the three node SDKs (RUST_MASTER_PLAN §7.1, M9; `10` §5 W2.2).
 #
 # The PySide6/Qt tree this workflow used to lint and test is retired; the Qt
 # test suite lives on the `legacy-qt-v0.1` archive tag. What is left of Weave's
@@ -14,7 +14,20 @@
 #   * the packaging — the wheel and the sdist build, and the wheel still holds
 #     the worker and the licence without shadowing another `weave`.
 #
-# It needs no Qt, no display server, no Rust toolchain and no submodules.
+# The Rust side of a node lives in `rust-ci.yml`, which is where the compiler
+# and the host run; this workflow is the SDK-facing surface of the same
+# contract, and holds one job per language a plugin author can write a node in:
+#
+#   * `weave-node-py` — Python, standard library only, above.
+#   * `ts-sdk` — `sdk/ts`, the TypeScript runtime `weave-dev` scaffolds from.
+#     `npm run check` is the type check and `npm test` is the worker protocol
+#     against a real child process, so the two together are what proves the
+#     file `weave-dev scaffold --lang ts` writes is the one that runs.
+#   * `c-sdk` — `sdk/c/examples/gain`, compiled the way a plugin author's
+#     build would compile it against `weave_node.h`, with `-Werror` so a
+#     warning in the header is a failure here rather than a surprise there.
+#
+# None of these needs Qt, a display server, a Rust toolchain or a submodule.
 
 name: checks
 
@@ -120,3 +133,52 @@ jobs:
             exit 1
           fi
           echo "wheel and sdist: worker and LICENSE present, no top-level weave/__init__.py"
+
+  ts-sdk:
+    name: ts-sdk
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # `npm` resolves `package.json` from the working directory, and the
+        # scaffolded runtime is the same file, so the SDK's own scripts are the
+        # whole gate.
+        working-directory: sdk/ts
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # `package.json`'s `engines` says >=23.6: below that Node cannot strip
+          # the types from the `.ts` the scaffold writes, which is the property
+          # this job exists to prove.
+          node-version: "24"
+
+      # No lockfile is committed, so this is a real resolve on every run: the
+      # SDK is meant to install from nothing but its two devDependencies.
+      - name: npm install
+        run: npm install --no-audit --no-fund
+
+      - name: npm run check (tsc --noEmit)
+        run: npm run check
+
+      - name: npm test (worker protocol against a child process)
+        run: npm test
+
+  c-sdk:
+    name: c-sdk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ubuntu only, and `-Werror` only here: the C SDK is a header plus a
+      # CMake example, and GCC/Clang agree on the warnings that matter. MSVC's
+      # `/W4` set is different enough that it belongs to the release build, not
+      # to this gate.
+      - name: cmake configure and build the gain example
+        run: |
+          set -euo pipefail
+          cmake -S sdk/c/examples/gain -B /tmp/c-gain \
+            -DCMAKE_C_FLAGS="-Wall -Wextra -Werror"
+          cmake --build /tmp/c-gain
+          test -f sdk/c/examples/gain/bin/weave-gain
+          ls -l sdk/c/examples/gain/bin
