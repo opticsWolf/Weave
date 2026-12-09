@@ -3591,3 +3591,270 @@ fn a_text_box_updates_live_while_typed_in(cx: &mut TestAppContext) {
     refresh(&mut s);
     assert_eq!(param(&mut s, &a, "internal_text"), json!(""), "one undo step");
 }
+
+// ── W4.2: pure frames, and every flush point (`09` §A5.2) ───────────────────
+//
+// A frame draws state the handlers already wrote: it never sends a
+// `param.set`, closes a Markdown source or writes the window's title. What a
+// person asked for -- leaving an editor, Escape, save, undo and redo,
+// evaluate, a press on the canvas, closing the window, a session another
+// client replaced -- commits first, so nothing typed is ever dropped.
+
+/// A client over the document in this process that records what the shell
+/// asked it, in order: a frame must send nothing at all.
+struct Recorded {
+    inner: Box<dyn Client>,
+    calls: Calls,
+}
+
+type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, J)>>>;
+
+impl Client for Recorded {
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        self.calls.borrow_mut().push((method.to_string(), params.clone()));
+        self.inner.call(method, params)
+    }
+
+    fn pushed(&mut self) -> Vec<J> {
+        self.inner.pushed()
+    }
+}
+
+/// A shell whose client records every call it makes.
+fn open_recorded(cx: &mut TestAppContext) -> (Shell, Calls) {
+    let calls: Calls = Default::default();
+    let client: Box<dyn Client> =
+        Box::new(Recorded { inner: Box::new(Local::native()), calls: calls.clone() });
+    (open(cx, client), calls)
+}
+
+/// Everything sent so far.
+fn sent(calls: &Calls) -> usize {
+    calls.borrow().len()
+}
+
+/// The calls sent since *from*.
+fn since(calls: &Calls, from: usize) -> Vec<(String, J)> {
+    calls.borrow()[from..].to_vec()
+}
+
+/// How many `param.set` calls went out for *name* since *from*.
+fn sets_since(calls: &Calls, from: usize, name: &str) -> usize {
+    since(calls, from).iter().filter(|(m, p)| m == "param.set" && p["name"] == json!(name)).count()
+}
+
+/// The value the last `param.set` for *name* carried.
+fn last_set(calls: &Calls, name: &str) -> Option<J> {
+    calls
+        .borrow()
+        .iter()
+        .rev()
+        .find(|(m, p)| m == "param.set" && p["name"] == json!(name))
+        .map(|(_, p)| p["value"].clone())
+}
+
+/// The text of the code editor of (*uid*, `op`) on the node, and whether it
+/// has the keyboard.
+fn code_text(s: &mut Shell, uid: &str) -> Option<(String, bool)> {
+    let (view, uid) = (s.view.clone(), uid.to_string());
+    s.vcx.update(|window, cx| view.read(cx).code_text(&uid, "op", "node", window, cx))
+}
+
+/// An arithmetic node whose `op` row is a code field, typed into: "kept text"
+/// in its editor, "server text" on the server, and the keyboard in the editor.
+/// The node's uid, and the index the calls are at (the typing included).
+fn typing_over_a_server_copy(s: &mut Shell, calls: &Calls) -> (String, usize) {
+    let uid = call(s, "node.add", json!({"kind": "weave.math.arithmetic", "pos": [40.0, 40.0]}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    refresh(s);
+    // No bundled kind declares a code field: arithmetic's `op` becomes one.
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let row = decl["controls"].as_array_mut().unwrap().iter_mut().find(|c| c["name"] == "op").unwrap();
+        row["kind"] = json!("code");
+        row["language"] = json!("rust");
+    });
+    // Another node lays the graph out again, with the new row.
+    call(s, "node.add", json!({"kind": "weave.math.arithmetic", "pos": [400.0, 40.0]}));
+    refresh(s);
+    // Type into the editor: the text goes live, and the edit stays open.
+    click(s, format!("node-field:{uid}:op:code"));
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("kept text");
+    s.vcx.run_until_parked();
+    assert_eq!(code_text(s, &uid), Some(("kept text".to_string(), true)), "typed, with the keyboard");
+    // The server's copy changes under the open editor (another client): what
+    // is typed is no longer what the server holds, so only a commit can put
+    // the editor's text back.
+    call(s, "param.set", json!({"uid": uid, "name": "op", "value": "server text"}));
+    // The poll reads the server's copy: the graph holds it, the editor (with
+    // the keyboard) keeps what was typed.
+    refresh(s);
+    assert_eq!(param(s, &uid, "op"), json!("server text"), "the graph follows the server");
+    assert_eq!(code_text(s, &uid), Some(("kept text".to_string(), true)), "the editor keeps its text");
+    (uid, sent(calls))
+}
+
+#[gpui_kit::test]
+fn a_frame_commits_nothing_and_one_blur_commits(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let (uid, from) = typing_over_a_server_copy(&mut s, &calls);
+    // Two full frames mid-gesture, then a poll (the live window's `sync`): no
+    // frame commits, and a poll leaves the keyboard's editor alone.
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    assert_eq!(sets_since(&calls, from, "op"), 0, "a render committed an edit: {:?}", since(&calls, from));
+    refresh(&mut s);
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    assert_eq!(sets_since(&calls, from, "op"), 0, "a poll committed an edit: {:?}", since(&calls, from));
+    assert_eq!(code_text(&mut s, &uid), Some(("kept text".to_string(), true)), "the edit is still open");
+    assert_eq!(param(&mut s, &uid, "op"), json!("server text"), "nothing was pushed mid-gesture");
+    // Leaving it is a flush point: one commit, and the edit is persisted.
+    let before = sent(&calls);
+    click(&mut s, format!("header:{uid}"));
+    assert_eq!(sets_since(&calls, before, "op"), 1, "one commit on leaving it: {:?}", since(&calls, before));
+    assert_eq!(param(&mut s, &uid, "op"), json!("kept text"), "the edit is persisted");
+    assert_eq!(last_set(&calls, "op"), Some(json!("kept text")));
+}
+
+#[gpui_kit::test]
+fn escape_closes_a_markdown_source_and_commits_it(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let uid = call(&mut s, "node.add", json!({"kind": "weave.math.arithmetic", "pos": [40.0, 40.0]}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    refresh(&mut s);
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let row = decl["controls"].as_array_mut().unwrap().iter_mut().find(|c| c["name"] == "op").unwrap();
+        row["kind"] = json!("markdown");
+    });
+    call(&mut s, "node.add", json!({"kind": "weave.math.arithmetic", "pos": [400.0, 40.0]}));
+    refresh(&mut s);
+    click(&mut s, format!("node-field:{uid}:op:markdown:view"));
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{uid}:op:markdown:source"))).is_some(),
+        "the source to edit"
+    );
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("Escape keeps this");
+    s.vcx.run_until_parked();
+    let source = {
+        let (view, uid) = (s.view.clone(), uid.clone());
+        s.vcx.update(|window, cx| view.read(cx).markdown_source(&uid, "op", "node", window, cx))
+    };
+    assert_eq!(source, Some(("Escape keeps this".to_string(), true)), "typed, with the keyboard");
+    // The server's copy changes under the open source: only a commit can put
+    // what was typed back.
+    call(&mut s, "param.set", json!({"uid": uid, "name": "op", "value": "server text"}));
+    refresh(&mut s);
+    // Escape closes the source and commits it: no blur, no frame.
+    let before = sent(&calls);
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    let source = {
+        let (view, uid) = (s.view.clone(), uid.clone());
+        s.vcx.update(|window, cx| view.read(cx).markdown_source(&uid, "op", "node", window, cx))
+    };
+    assert_eq!(source, None, "the source is closed");
+    assert_eq!(param(&mut s, &uid, "op"), json!("Escape keeps this"), "committed by Escape");
+    assert_eq!(sets_since(&calls, before, "op"), 1, "the one commit: {:?}", since(&calls, before));
+}
+
+#[gpui_kit::test]
+fn a_save_flushes_the_edit_before_it_writes_the_file(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let dir = std::env::temp_dir().join(format!("weave-gpui-flush-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let path = dir.join("session.json");
+    s.view.update(&mut s.vcx, |w, _| w.file.path = Some(path.clone()));
+    let (uid, _) = typing_over_a_server_copy(&mut s, &calls);
+    // Save: the editor's text goes to the server first, then to the file.
+    let before = sent(&calls);
+    s.vcx.dispatch_action(weave_gpui::file::SaveSession);
+    s.vcx.run_until_parked();
+    assert_eq!(
+        sets_since(&calls, before, "op"),
+        1,
+        "one commit before the save: {:?}",
+        since(&calls, before)
+    );
+    assert_eq!(param(&mut s, &uid, "op"), json!("kept text"), "the edit is persisted");
+    let saved = std::fs::read_to_string(&path).expect("the session file");
+    assert!(saved.contains("kept text"), "the file holds what was typed: {saved}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn evaluate_flushes_the_edit_before_it_starts_the_graph(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let _ = typing_over_a_server_copy(&mut s, &calls);
+    let before = sent(&calls);
+    s.view.update(&mut s.vcx, |w, cx| w.evaluate(cx));
+    let out = since(&calls, before);
+    let set = out.iter().position(|(m, _)| m == "param.set").expect("a commit");
+    let start = out.iter().position(|(m, _)| m == "graph.evaluate").expect("the evaluation");
+    assert!(set < start, "the edit goes before the evaluation: {out:?}");
+    assert_eq!(out[set].1["value"], json!("kept text"), "the commit carries the text");
+}
+
+#[gpui_kit::test]
+fn undo_flushes_the_edit_before_it_undoes(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let (uid, _) = typing_over_a_server_copy(&mut s, &calls);
+    let before = sent(&calls);
+    s.view.update(&mut s.vcx, |w, cx| w.undo(cx));
+    let out = since(&calls, before);
+    let set = out.iter().position(|(m, _)| m == "param.set").expect("the commit");
+    let history = out.iter().position(|(m, _)| m == "history.undo").expect("the undo");
+    assert!(set < history, "the edit goes before the undo: {out:?}");
+    assert_eq!(out[set].1["value"], json!("kept text"));
+    assert_ne!(param(&mut s, &uid, "op"), json!("kept text"), "the undo then took the graph back");
+}
+
+#[gpui_kit::test]
+fn closing_the_window_flushes_the_edit(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let _ = typing_over_a_server_copy(&mut s, &calls);
+    let before = sent(&calls);
+    s.vcx.update(|window, _| window.remove_window());
+    s.vcx.run_until_parked();
+    assert_eq!(
+        sets_since(&calls, before, "op"),
+        1,
+        "the close committed the edit: {:?}",
+        since(&calls, before)
+    );
+    assert_eq!(last_set(&calls, "op"), Some(json!("kept text")), "what was typed left with the window");
+}
+
+#[gpui_kit::test]
+fn a_poll_flushes_the_edit_before_it_reads_the_graph(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let (uid, _) = typing_over_a_server_copy(&mut s, &calls);
+    // The keyboard goes without a blur reaching the editor (the canvas takes
+    // it, as a click on the canvas in a headless window does): the edit is
+    // still pending, so only a flush can save it before the next read.
+    let view = s.view.clone();
+    s.vcx.update(|window, cx| {
+        view.update(cx, |w, cx| w.focus_canvas(window, cx));
+    });
+    s.vcx.run_until_parked();
+    assert_eq!(code_text(&mut s, &uid), Some(("kept text".to_string(), false)), "no keyboard, still pending");
+    let before = sent(&calls);
+    refresh(&mut s);
+    assert_eq!(sets_since(&calls, before, "op"), 1, "the poll flushed the edit: {:?}", since(&calls, before));
+    assert_eq!(param(&mut s, &uid, "op"), json!("kept text"), "the edit is persisted");
+    // And the order: the commit went out before the graph was read back.
+    let out = since(&calls, before);
+    let set = out.iter().position(|(m, _)| m == "param.set").expect("the commit");
+    let read = out.iter().position(|(m, _)| m == "graph.describe" || m == "events.take").expect("the read");
+    assert!(set < read, "the edit goes before the graph is read: {out:?}");
+}

@@ -133,17 +133,19 @@ impl WeaveWindow {
     /// The app's whole frame: the app bar, an agent's relaunch banner, and
     /// the dock of mirrored panels and extension docks. No canvas, no editor
     /// toolbar, no canvas or file key bindings.
+    ///
+    /// Like the editor's frame, this one decides nothing (W4.2): a panel's edit
+    /// is committed by the handler that takes the keyboard away from it, and
+    /// the title by [`WeaveWindow::refresh_title`]. Its one piece of frame work
+    /// is the dock's placement pass (`sync_app_dock`), which only places what
+    /// the panels already hold.
     pub(crate) fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.close_markdown_edits(window, cx);
-        self.commit_code_edits(window, cx);
-        self.commit_text_areas(window, cx);
         self.sync_app_dock(window, cx);
         let bar = self.app_bar(cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (a compiled app is no more restarted by itself, D79).
         let banner = self.relaunch_banner_element(cx);
         let dock = self.sidebars.clone();
-        self.show_app_title(window);
         div()
             .size_full()
             .relative()
@@ -155,8 +157,10 @@ impl WeaveWindow {
             .into_any_element()
     }
 
-    /// Show the app's title in the window's title bar, when it changed.
-    fn show_app_title(&mut self, window: &mut Window) {
+    /// Show the app's title in the window's title bar, when it changed: the
+    /// first frame names the window with it, and
+    /// [`WeaveWindow::refresh_title`] keeps it in step after that.
+    pub(crate) fn show_app_title(&mut self, window: &mut Window) {
         let Some(title) = self.app.as_ref().map(|app| app.title.clone()) else { return };
         if title != self.file.title {
             window.set_window_title(&title);

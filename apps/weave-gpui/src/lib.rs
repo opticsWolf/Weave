@@ -623,6 +623,10 @@ pub struct WeaveWindow {
     /// The window this view draws in, kept from its first frame: the extensions'
     /// per-window caches are keyed by it ([`WeaveWindow::observe_window_close`]).
     window_id: Option<gpui_kit::WindowId>,
+    /// That window's handle, kept from the same frame: a flush point or a
+    /// title change reached from a handler without a `&mut Window` of its own
+    /// (a poll, an edit) reads the keyboard and writes the title through it.
+    window: Option<gpui_kit::AnyWindowHandle>,
     /// The app's window-closed observer, while this view is waiting for one.
     window_closed: Option<Subscription>,
     /// Whether the window's cached extension views were released already: the
@@ -1051,6 +1055,7 @@ impl WeaveWindow {
             panel_views: HashMap::new(),
             extensions: weave_gpui_ext::ExtensionRegistry::new(),
             window_id: None,
+            window: None,
             window_closed: None,
             pruned: Rc::new(Cell::new(false)),
             ext_open: BTreeMap::new(),
@@ -1277,6 +1282,26 @@ impl WeaveWindow {
         self.install_measures();
     }
 
+    /// Everything that needs a window, done once: the close this view has to
+    /// hear about, the window it draws in (`observe_window_close`), and the
+    /// window's title.
+    ///
+    /// `render` runs this while `window_closed` is `None` and never again, so
+    /// it is one lazy one-shot rather than per-frame work (`09` §A9-3): no
+    /// frame after the first commits an edit or writes the title. A view that
+    /// has not drawn yet has no window at all, which is why these live here
+    /// and not in the constructor.
+    fn first_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.observe_window_close(window, cx);
+        // The window's title, once: every later change goes through
+        // `refresh_title`, from the handler that made it.
+        if self.app.is_some() {
+            self.show_app_title(window);
+        } else {
+            self.show_title(window);
+        }
+    }
+
     /// Keep the window this view draws in, and hear when it closes.
     ///
     /// An extension caches what it builds per window — Silk keeps an `Entity`
@@ -1290,14 +1315,25 @@ impl WeaveWindow {
     /// GPUI runs `App::on_window_closed` observers on this thread, once, after
     /// the window is gone from the app and never inside a frame — in a live
     /// window (`main.rs`) and in a `TestAppContext` alike.
+    ///
+    /// This is the view's **one** lazy one-shot, and it registers everything
+    /// that needs a window: `render` calls it while `window_closed` is `None`
+    /// and never again (`09` §A9-3). A close is also a flush point: what an
+    /// editor still holds leaves for the server before the window's views are
+    /// released (`09` §A5.2 — zero lost edits).
     fn observe_window_close(&mut self, window: &Window, cx: &mut Context<Self>) {
         let window_id = window.window_handle().window_id();
         self.window_id = Some(window_id);
+        self.window = Some(window.window_handle());
         let extensions = self.extensions.clone();
         let pruned = self.pruned.clone();
-        self.window_closed = Some(cx.on_window_closed(move |_cx, closed| {
+        let view = cx.weak_entity();
+        self.window_closed = Some(cx.on_window_closed(move |cx, closed| {
             // This view hears every window's close; only its own is its own.
             if closed == window_id {
+                // A close is a flush point: what an editor still holds goes
+                // before the window's views are released.
+                view.update(cx, |w, cx| w.flush_all_edits(cx)).ok();
                 prune_window_once(&extensions, &pruned, closed);
             }
         }));
@@ -1335,12 +1371,15 @@ impl WeaveWindow {
         &self.extensions
     }
 
+    /// Show every registered `silk.*` dock: the next frame's placement pass
+    /// (`sync_dock`) brings them into the dock.
     pub(crate) fn show_all_ext_panels(&mut self) {
         for v in self.ext_open.values_mut() {
             *v = true;
         }
     }
 
+    /// Close every registered `silk.*` dock (`show_all_ext_panels`, reversed).
     pub(crate) fn hide_all_ext_panels(&mut self) {
         for v in self.ext_open.values_mut() {
             *v = false;
@@ -1625,10 +1664,24 @@ impl WeaveWindow {
 
     /// Follow the server (another client's edits, evaluations).
     pub fn sync(&mut self, cx: &mut Context<Self>) {
+        // A session another client switched, a server that reconnected to
+        // another, or a graph reload that takes the node an editor is typing
+        // into away: what that editor holds goes first, before the view
+        // changes under it (`09` §A5.2). The live window polls, so this is
+        // where a lost blur would otherwise lose an edit.
+        self.flush_pending_edits(cx);
         let generation = self.canvas.generation;
         let synced = self.canvas.sync();
         let stale = self.report(synced);
         let asked = stale.as_ref().is_some_and(|stale| self.follow_view(stale));
+        // A reload that replaced the graph (another client's session, a
+        // reconnected server) may have taken the node an editor is typing into
+        // away: what it still holds goes now, rather than with a view that is
+        // already gone (`09` §A5.2).
+        if stale.as_ref().is_some_and(|stale| stale.graph) {
+            self.flush_all_edits(cx);
+        }
+        self.refresh_title(cx);
         if asked || self.canvas.generation != generation {
             // GPUI Fast reuses what did not change: say that this did.
             cx.notify();
@@ -1737,20 +1790,28 @@ impl WeaveWindow {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        // Undo undoes what was typed, so what was typed goes first.
+        self.flush_all_edits(cx);
         let r = self.canvas.undo();
         self.report(r);
+        self.refresh_title(cx);
         cx.notify();
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
+        self.flush_all_edits(cx);
         let r = self.canvas.redo();
         self.report(r);
+        self.refresh_title(cx);
         cx.notify();
     }
 
     pub fn evaluate(&mut self, cx: &mut Context<Self>) {
+        // `graph.start` reads the graph's values: the pending ones count.
+        self.flush_all_edits(cx);
         let r = self.canvas.evaluate();
         self.report(r);
+        self.refresh_title(cx);
         cx.notify();
     }
 
@@ -2365,7 +2426,8 @@ impl WeaveWindow {
     }
 
     /// Start editing Markdown field (*uid*, *f*) at *place*: its source in a
-    /// text area with the keyboard; leaving the area commits it.
+    /// text area with the keyboard; leaving the area commits it, and so does
+    /// Escape (`09` §A5.2: closing the source never drops what was typed).
     pub fn edit_markdown(
         &mut self,
         uid: &str,
@@ -2378,7 +2440,7 @@ impl WeaveWindow {
         let slot = (uid.to_string(), name.clone(), place.to_string());
         let text = input_text(f);
         // No kit menu: opening it would take the keyboard, which closes
-        // the source (see `close_markdown_edits`).
+        // the source (`close_markdown_edit`).
         let placeholder = markdown_placeholder(f);
         let state = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -2397,6 +2459,17 @@ impl WeaveWindow {
             _ => {}
         });
         self.subscriptions.push(sub);
+        // Escape closes the source too, committed like a blur: a text area
+        // handles no key of its own, so the window's keystrokes are where it
+        // is heard.
+        let escaped = slot.clone();
+        let sub = cx.observe_keystrokes(move |this, ev: &gpui_kit::KeystrokeEvent, _, cx| {
+            if ev.keystroke.key.as_str() != "escape" || !this.markdown_edits.contains_key(&escaped) {
+                return;
+            }
+            this.close_markdown_edit(&escaped, cx);
+        });
+        self.subscriptions.push(sub);
         let focus = state.read(cx).focus_handle(cx);
         self.markdown_edits.insert(slot, state);
         window.focus(&focus, cx);
@@ -2409,21 +2482,6 @@ impl WeaveWindow {
         let text = state.read(cx).value().to_string();
         self.commit_input(&slot.0, &slot.1, &text, cx);
         cx.notify();
-    }
-
-    /// Close every Markdown source that no longer has the keyboard. The
-    /// kit's blur event does the same, but not every focus change sends
-    /// one (a click on the canvas in a headless window does not).
-    fn close_markdown_edits(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let left: Vec<_> = self
-            .markdown_edits
-            .iter()
-            .filter(|(_, s)| !s.read(cx).focus_handle(cx).is_focused(window))
-            .map(|(slot, _)| slot.clone())
-            .collect();
-        for slot in left {
-            self.close_markdown_edit(&slot, cx);
-        }
     }
 
     /// The source of Markdown field (*uid*, *name*) at *place* while it is
@@ -2604,22 +2662,6 @@ impl WeaveWindow {
         self.commit_input(&slot.0, &slot.1, &text, cx);
     }
 
-    /// Commit every multi-line box that no longer has the keyboard (a
-    /// blur event does the same, but not every focus change sends one).
-    fn commit_text_areas(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let left: Vec<_> = self
-            .text_dirty
-            .iter()
-            .filter(|slot| {
-                self.text_areas.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window))
-            })
-            .cloned()
-            .collect();
-        for slot in left {
-            self.commit_text_area(&slot, cx);
-        }
-    }
-
     /// The text of multi-line field (*uid*, *name*)'s box at *place*, and
     /// whether the box has the keyboard.
     pub fn text_area_text(
@@ -2645,20 +2687,121 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// Commit every edited code editor that no longer has the keyboard (a
-    /// blur event does the same, but not every focus change sends one).
-    fn commit_code_edits(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let left: Vec<_> = self
+    /// Commit every edit the window still holds and no longer has the
+    /// keyboard: the Markdown sources (closed, and shown rendered again), the
+    /// code editors and the multi-line boxes, as their fields' values.
+    ///
+    /// Every explicit state change that reads or replaces the graph runs this
+    /// first (`09` §A5.2 — zero lost edits): save and save-as, undo and redo,
+    /// evaluate and `graph.start`, a selection change, a window close, a
+    /// session switch or reconnect, and a graph reload that takes the node an
+    /// editor is typing into away. What is *still* being typed in is left
+    /// alone — the keyboard holds it, and its own events commit it (Blur,
+    /// Enter, and Escape for a Markdown source) — so a flush never folds a
+    /// run of typing into two undo steps, and no render ever commits.
+    ///
+    /// The window is read through [`WeaveWindow::flush_pending_edits`]'s own
+    /// handle, for the handlers that have no window of their own (a poll, a
+    /// menu entry). One that runs inside the window's own update cannot open it
+    /// again, so it uses [`WeaveWindow::flush_pending_edits_in`] instead.
+    pub(crate) fn flush_pending_edits(&mut self, cx: &mut Context<Self>) {
+        let window = self.window;
+        let mut held = |cx: &mut Context<Self>, handle: gpui_kit::FocusHandle| -> bool {
+            window
+                .and_then(|window| window.update(cx, |_, window, _| handle.is_focused(window)).ok())
+                .unwrap_or(false)
+        };
+        self.commit_pending(cx, &mut held);
+    }
+
+    /// Commit every edit the window holds, the one being typed in included: a
+    /// command the person asked for (save, undo and redo, evaluate, opening or
+    /// closing a session) is a break in typing, so the editor's text is
+    /// finished and settled with it. A poll is not (`flush_pending_edits`):
+    /// committing a run of typing would fold it into two undo steps and move
+    /// the cursor under the typist.
+    pub(crate) fn flush_all_edits(&mut self, cx: &mut Context<Self>) {
+        let mut held = |_: &mut Context<Self>, _: gpui_kit::FocusHandle| false;
+        self.commit_pending(cx, &mut held);
+    }
+
+    /// [`WeaveWindow::flush_pending_edits`], in a window the caller already
+    /// has: the canvas's own press handlers flush in the window they are
+    /// dispatching in.
+    pub(crate) fn flush_pending_edits_in(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let mut held = |_: &mut Context<Self>, handle: gpui_kit::FocusHandle| handle.is_focused(window);
+        self.commit_pending(cx, &mut held);
+    }
+
+    /// The flush itself, with *held* saying whether an editor still has the
+    /// keyboard.
+    fn commit_pending(
+        &mut self,
+        cx: &mut Context<Self>,
+        held: &mut dyn FnMut(&mut Context<Self>, gpui_kit::FocusHandle) -> bool,
+    ) {
+        let left: Vec<(String, String, String)> = self
+            .markdown_edits
+            .iter()
+            .filter(|(_, state)| {
+                let handle = state.read(cx).focus_handle(cx);
+                !held(cx, handle)
+            })
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        for slot in left {
+            self.close_markdown_edit(&slot, cx);
+        }
+        let left: Vec<(String, String, String)> = self
             .code_dirty
             .iter()
-            .filter(|slot| {
-                self.code_editors.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window))
+            .filter(|slot| match self.code_editors.get(*slot) {
+                None => true,
+                Some(state) => {
+                    let handle = state.read(cx).focus_handle(cx);
+                    !held(cx, handle)
+                }
             })
             .cloned()
             .collect();
         for slot in left {
             self.commit_code(&slot, cx);
         }
+        let left: Vec<(String, String, String)> = self
+            .text_dirty
+            .iter()
+            .filter(|slot| match self.text_areas.get(*slot) {
+                None => true,
+                Some(state) => {
+                    let handle = state.read(cx).focus_handle(cx);
+                    !held(cx, handle)
+                }
+            })
+            .cloned()
+            .collect();
+        for slot in left {
+            self.commit_text_area(&slot, cx);
+        }
+    }
+
+    /// Show the window's title in its title bar, when it changed: the app's
+    /// own for a compiled app (`--target app`), or the file's name and `*`
+    /// ([`WeaveWindow::title_text`]).
+    ///
+    /// The handlers that change what the title says call this — a save, a
+    /// session switch, an edit that makes the file unsaved — and the first
+    /// frame names the window once; a render never does (`09` §A5.2).
+    pub(crate) fn refresh_title(&mut self, cx: &mut gpui_kit::App) {
+        let Some(window) = self.window else { return };
+        let title = match &self.app {
+            Some(app) => app.title.clone(),
+            None => self.title_text(),
+        };
+        if title == self.file.title {
+            return;
+        }
+        self.file.title = title.clone();
+        window.update(cx, |_, window, _| window.set_window_title(&title)).ok();
     }
 
     /// The text of code field (*uid*, *name*)'s editor at *place*, and
@@ -6022,6 +6165,10 @@ impl WeaveWindow {
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     this.focus_canvas(window, cx);
+                    // A press moves the selection, and the keyboard with it: an
+                    // edit left without it is committed first (a headless click
+                    // sends no blur, `09` §A5.2).
+                    this.flush_pending_edits_in(window, cx);
                     let p = this.local(ev.position);
                     if this.menu.is_some() {
                         // A click outside the menu closes it (its own
@@ -6090,6 +6237,7 @@ impl WeaveWindow {
                 MouseButton::Right,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     this.focus_canvas(window, cx);
+                    this.flush_pending_edits_in(window, cx);
                     let p = this.local(ev.position);
                     this.menu = None;
                     // Ctrl + right double-click frames the node there, or
@@ -6302,12 +6450,16 @@ impl WeaveWindow {
 
 impl Render for WeaveWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Telemetry only (the tests count frames); nothing the frame shows
+        // depends on it.
         self.renders += 1;
-        // The window this view draws in, and the close it has to hear about:
-        // registered on the first frame, before any extension has cached a view
-        // in its name (`observe_window_close`).
+
+        // The one lazy one-shot: the first frame is where this view learns the
+        // window it draws in and names it (`first_frame`). No frame at all
+        // commits an edit, writes the title or decides a dock change: the
+        // handlers that change them do (W4.2).
         if self.window_closed.is_none() {
-            self.observe_window_close(window, cx);
+            self.first_frame(window, cx);
         }
         // M7.2: a compiled app is no editor. Its own frame -- the app bar and
         // the mirrored panels' dock, with no canvas in it -- replaces the
@@ -6321,9 +6473,12 @@ impl Render for WeaveWindow {
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
-        self.close_markdown_edits(window, cx);
-        self.commit_code_edits(window, cx);
-        self.commit_text_areas(window, cx);
+        // The dock's placement pass: gpui-kit places a panel as the frame that
+        // draws it measures it, and settles an arrangement over several frames,
+        // so this is the one piece of frame work left. It decides nothing --
+        // every panel, layout and `silk.*` dock is put there by a handler
+        // (`Panels`, `pending_layout`, `ext_open`) -- it only places what those
+        // handlers already hold.
         self.sync_dock(window, cx);
         let toolbar = self.toolbar(cx);
         // §17.3: an agent's restart request, above the dock until a person
@@ -6357,16 +6512,27 @@ impl Render for WeaveWindow {
             )*};
         }
         canvas_actions!(on);
-        // The file commands act wherever the keyboard is in the window.
-        self.show_title(window);
-        root.on_action(
-            cx.listener(|this, _: &file::NewSession, window, cx| this.new_session_asking(window, cx)),
-        )
-        .on_action(cx.listener(|this, _: &file::OpenSession, window, cx| this.open_asking(window, cx)))
-        .on_action(cx.listener(|this, _: &file::SaveSession, window, cx| this.save_then(None, window, cx)))
-        .on_action(
-            cx.listener(|this, _: &file::SaveSessionAs, window, cx| this.save_as_then(None, window, cx)),
-        )
+        // The file commands act wherever the keyboard is in the window, and
+        // each is a flush point: what an editor still holds is saved, opened
+        // over or replaced as part of the command (`09` §A5.2).
+        root.on_action(cx.listener(|this, _: &file::NewSession, window, cx| {
+            this.flush_all_edits(cx);
+            this.new_session_asking(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &file::OpenSession, window, cx| {
+            this.flush_all_edits(cx);
+            this.open_asking(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &file::SaveSession, window, cx| {
+            this.flush_all_edits(cx);
+            this.save_then(None, window, cx);
+            this.refresh_title(cx);
+        }))
+        .on_action(cx.listener(|this, _: &file::SaveSessionAs, window, cx| {
+            this.flush_all_edits(cx);
+            this.save_as_then(None, window, cx);
+            this.refresh_title(cx);
+        }))
         .into_any_element()
     }
 }

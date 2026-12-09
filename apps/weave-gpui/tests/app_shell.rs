@@ -273,3 +273,94 @@ fn two_pane_auto_surface_layout_and_section_order(cx: &mut TestAppContext) {
     s.vcx.run_until_parked();
     assert!(cx.windows().is_empty(), "the two-pane app's window closed");
 }
+
+// ── W4.2: a compiled app's frame commits nothing either ─────────────────────
+
+/// A client over the document in this process that records what the shell
+/// asked it, in order: a frame must send nothing at all.
+struct Recorded {
+    inner: Box<dyn Client>,
+    calls: Calls,
+}
+
+type Calls = std::rc::Rc<std::cell::RefCell<Vec<(String, J)>>>;
+
+impl Client for Recorded {
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        self.calls.borrow_mut().push((method.to_string(), params.clone()));
+        self.inner.call(method, params)
+    }
+
+    fn pushed(&mut self) -> Vec<J> {
+        self.inner.pushed()
+    }
+}
+
+/// How many `param.set` calls went out for *name* since *from*.
+fn sets_since(calls: &Calls, from: usize, name: &str) -> usize {
+    calls.borrow()[from..].iter().filter(|(m, p)| m == "param.set" && p["name"] == json!(name)).count()
+}
+
+#[gpui_kit::test]
+fn a_frame_commits_nothing_in_a_compiled_app_either(cx: &mut TestAppContext) {
+    let mut client = Local::native();
+    let input = add(&mut client, "StringInputNode", [40.0, 40.0], json!({ "internal_text": "first" }));
+    let config = AppShellConfig {
+        title: "Typed".into(),
+        surfaces: vec![AppSurface { uid: input.clone(), title: "Text".into(), section: None, order: 0 }],
+        show_ext_docks: false,
+    };
+    let calls: Calls = Default::default();
+    let recorded: Box<dyn Client> = Box::new(Recorded { inner: Box::new(client), calls: calls.clone() });
+    let mut s = open_app(cx, recorded, config);
+    // No bundled kind declares a code field: the mirrored row becomes one, so
+    // the edit is one the shell tracks (`code_dirty`) until it is committed.
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&input].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let row = decl["controls"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c["name"] == "internal_text")
+            .unwrap();
+        row["kind"] = json!("code");
+        row["language"] = json!("rust");
+    });
+    refresh(&mut s);
+    let field = format!("mirror:{input}/field:internal_text:code");
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirrored editor");
+    // Type into it: the text goes live, and the edit stays open.
+    click(&mut s, field);
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("typed");
+    s.vcx.run_until_parked();
+    // The server's copy changes under the open field (another client), and the
+    // poll reads it: only a commit can put what was typed back.
+    call(&mut s, "param.set", json!({ "uid": input, "name": "internal_text", "value": "server" }));
+    refresh(&mut s);
+    assert_eq!(
+        field_of(&mut s, &input, "internal_text").value,
+        json!("server"),
+        "the graph follows the server"
+    );
+    // Two full frames mid-gesture: no frame commits an edit here either.
+    let before = calls.borrow().len();
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    assert_eq!(
+        sets_since(&calls, before, "internal_text"),
+        0,
+        "a frame committed an edit: {:?}",
+        &calls.borrow()[before..]
+    );
+    // `Run` is a flush point: the field's text goes first, then the graph runs.
+    click(&mut s, "app-run".into());
+    assert_eq!(sets_since(&calls, before, "internal_text"), 1, "the run flushed the edit");
+    assert_eq!(field_of(&mut s, &input, "internal_text").value, json!("typed"), "the edit is persisted");
+    s.vcx.update(|window, _| window.remove_window());
+    s.vcx.run_until_parked();
+    assert!(cx.windows().is_empty(), "the compiled app's window closed");
+}

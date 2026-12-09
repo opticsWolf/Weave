@@ -1256,6 +1256,10 @@ impl WeaveWindow {
     pub fn menu_run(&mut self, path: &[usize], window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.clone() else { return };
         let Some(Row::Item(entry)) = row_at(&self.menu_rows(&menu), path).cloned() else { return };
+        // A menu entry is a state change that reads or replaces the graph (a
+        // save, Open Recent, a layout, a panel): what an editor still holds
+        // goes first (`09` §A5.2 — zero lost edits).
+        self.flush_all_edits(cx);
         match entry.item {
             // Greyed out (or a submenu's): nothing happens, and the menu
             // stays open.
