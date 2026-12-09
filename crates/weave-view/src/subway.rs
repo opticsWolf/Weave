@@ -408,25 +408,21 @@ fn compute_subway_routes_with_stats_internal(
         let mut path = None;
         // (A let chain upstream; written out for edition 2021.)
         if let (true, Some(sxi), Some(syi), Some(exi), Some(eyi)) = (budget > 0, sxi, syi, exi, eyi) {
-            path = astar(
+            let ctx = RouteCtx::new(
                 &xs,
                 &ys,
                 &h_blocked,
                 &v_blocked,
-                (sxi, syi),
-                (exi, eyi),
                 options,
-                2.0 * options.clearance + EPS,
-                budget,
-                &mut scratch,
                 if options.crossing_penalty > 0.0 || options.overlap_factor != 0.0 {
                     Some(&occ)
                 } else {
                     None
                 },
-                s_key,
-                e_key,
             );
+            let req =
+                RouteRequest { start: (sxi, syi), goal: (exi, eyi), max_expansions: budget, s_key, e_key };
+            path = ctx.astar(&req, &mut scratch);
         }
 
         match path {
@@ -734,146 +730,179 @@ fn add_occ(map: &mut HashMap<usize, HashSet<AnchorKey>>, idx: usize, k1: AnchorK
     set.insert(k2);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn astar(
-    xs: &[f32],
-    ys: &[f32],
-    h_blocked: &[bool],
-    v_blocked: &[bool],
+/// The routing grid one batch of routes shares, with the search's tuning and
+/// penalty data: what every A* run reads and none of them changes.
+struct RouteCtx<'a> {
+    xs: &'a [f32],
+    ys: &'a [f32],
+    /// Horizontal grid edges that pass through a node interior.
+    h_blocked: &'a [bool],
+    /// Vertical grid edges that pass through a node interior.
+    v_blocked: &'a [bool],
+    options: &'a SubwayOptions,
+    /// Longest blocked edge the first and the last hop may cross.
+    escape_cap: f32,
+    /// What the routes laid down so far occupy, when crossings and corridor
+    /// sharing are priced.
+    occ: Option<&'a Occupancy>,
+}
+
+/// One route's search: the grid cells it starts and ends on, its expansion
+/// budget, and the anchors whose occupancy it is exempt from.
+#[derive(Clone, Copy)]
+struct RouteRequest {
     start: (usize, usize),
     goal: (usize, usize),
-    options: &SubwayOptions,
-    escape_cap: f32,
     max_expansions: usize,
-    scratch: &mut AStarScratch,
-    occ: Option<&Occupancy>,
     s_key: AnchorKey,
     e_key: AnchorKey,
-) -> Option<Vec<Point>> {
-    let (nx, ny) = (xs.len(), ys.len());
-    let (sxi, syi) = start;
-    let (exi, eyi) = goal;
-    let state_of = |xi: usize, yi: usize, dir: usize| (yi * nx + xi) * 3 + dir;
+}
 
-    // Clamp the search to a window around the endpoints. Detours rarely need
-    // to wander further; if a route genuinely can't fit it falls back to an
-    // elbow, which the lane pass still keeps non-overlapping.
-    const WINDOW_PAD: f32 = 800.0;
-    let xi_min = lower_bound(xs, xs[sxi].min(xs[exi]) - WINDOW_PAD);
-    let xi_max = upper_bound(xs, xs[sxi].max(xs[exi]) + WINDOW_PAD) - 1;
-    let yi_min = lower_bound(ys, ys[syi].min(ys[eyi]) - WINDOW_PAD);
-    let yi_max = upper_bound(ys, ys[syi].max(ys[eyi]) + WINDOW_PAD) - 1;
-
-    scratch.current_gen += 1;
-    let generation = scratch.current_gen;
-    scratch.heap.clear();
-
-    let (ex, ey) = (xs[exi], ys[eyi]);
-
-    let start_state = state_of(sxi, syi, DIR_NONE);
-    scratch.g_score[start_state] = 0.0;
-    scratch.came_from[start_state] = -1;
-    scratch.generation[start_state] = generation;
-    scratch.heap.push(start_state, ((ex - xs[sxi]).abs() + (ey - ys[syi]).abs()) * HEURISTIC_WEIGHT);
-
-    let mut expansions = 0usize;
-    while let Some(current) = scratch.heap.pop() {
-        if expansions >= max_expansions {
-            return None;
-        }
-        scratch.expansions_used += 1;
-        expansions += 1;
-
-        let dir = current % 3;
-        let cell = current / 3;
-        let xi = cell % nx;
-        let yi = cell / nx;
-
-        if xi == exi && yi == eyi {
-            return Some(reconstruct(xs, ys, nx, scratch, generation, current));
-        }
-
-        let g = scratch.g_score[current];
+impl<'a> RouteCtx<'a> {
+    /// The grid of *options*, with *occ*'s imprint of the routes already laid
+    /// down (`None` when crossings and corridor sharing are not priced).
+    fn new(
+        xs: &'a [f32],
+        ys: &'a [f32],
+        h_blocked: &'a [bool],
+        v_blocked: &'a [bool],
+        options: &'a SubwayOptions,
+        occ: Option<&'a Occupancy>,
+    ) -> Self {
         // The first hop out of the start (and the final hop into the goal) may
-        // cross a SHORT blocked edge — anchors of tightly packed nodes can sit
-        // inside a NEIGHBOUR's inflated bounds, and without an escape hatch the
-        // search would strand there and fall back to a through-everything
-        // elbow. The length cap stops the exception from tunnelling whole nodes.
-        let is_start = current == start_state;
-
-        // Horizontal neighbours
-        for step in [-1isize, 1] {
-            let nxi = xi as isize + step;
-            if nxi < xi_min as isize || nxi > xi_max as isize {
-                continue;
-            }
-            let nxi = nxi as usize;
-            let edge = yi * (nx - 1) + if step == 1 { xi } else { nxi };
-            let len = (xs[nxi] - xs[xi]).abs();
-            if h_blocked[edge] {
-                let may_escape = is_start || (nxi == exi && yi == eyi);
-                if !may_escape || len > escape_cap {
-                    continue;
-                }
-            }
-            let mut cost = len * if yi == eyi { 1.0 } else { 1.0 + OFF_GOAL_ROW_BIAS }
-                + if dir == DIR_V { options.bend_penalty } else { 0.0 };
-            if let Some(occ) = occ {
-                if occ.h_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                    cost += len * options.overlap_factor;
-                }
-                if occ.v_vertex.get(&(yi * nx + nxi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                    cost += options.crossing_penalty;
-                }
-            }
-            let next = state_of(nxi, yi, DIR_H);
-            let ng = g + cost;
-            if scratch.generation[next] != generation || ng < scratch.g_score[next] {
-                scratch.g_score[next] = ng;
-                scratch.came_from[next] = current as i32;
-                scratch.generation[next] = generation;
-                let h = ((ex - xs[nxi]).abs() + (ey - ys[yi]).abs()) * HEURISTIC_WEIGHT;
-                scratch.heap.push(next, ng + h);
-            }
-        }
-
-        // Vertical neighbours
-        for step in [-1isize, 1] {
-            let nyi = yi as isize + step;
-            if nyi < yi_min as isize || nyi > yi_max as isize {
-                continue;
-            }
-            let nyi = nyi as usize;
-            let edge = xi * (ny - 1) + if step == 1 { yi } else { nyi };
-            let len = (ys[nyi] - ys[yi]).abs();
-            if v_blocked[edge] {
-                let may_escape = is_start || (xi == exi && nyi == eyi);
-                if !may_escape || len > escape_cap {
-                    continue;
-                }
-            }
-            let mut cost = len + if dir == DIR_H { options.bend_penalty } else { 0.0 };
-            if let Some(occ) = occ {
-                if occ.v_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                    cost += len * options.overlap_factor;
-                }
-                if occ.h_vertex.get(&(nyi * nx + xi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                    cost += options.crossing_penalty;
-                }
-            }
-            let next = state_of(xi, nyi, DIR_V);
-            let ng = g + cost;
-            if scratch.generation[next] != generation || ng < scratch.g_score[next] {
-                scratch.g_score[next] = ng;
-                scratch.came_from[next] = current as i32;
-                scratch.generation[next] = generation;
-                let h = ((ex - xs[xi]).abs() + (ey - ys[nyi]).abs()) * HEURISTIC_WEIGHT;
-                scratch.heap.push(next, ng + h);
-            }
-        }
+        // cross a SHORT blocked edge - see `astar`.
+        let escape_cap = 2.0 * options.clearance + EPS;
+        Self { xs, ys, h_blocked, v_blocked, options, escape_cap, occ }
     }
 
-    None
+    fn astar(&self, req: &RouteRequest, scratch: &mut AStarScratch) -> Option<Vec<Point>> {
+        let RouteCtx { xs, ys, h_blocked, v_blocked, options, escape_cap, occ } = *self;
+        let (max_expansions, s_key, e_key) = (req.max_expansions, req.s_key, req.e_key);
+        let (nx, ny) = (xs.len(), ys.len());
+        let (sxi, syi) = req.start;
+        let (exi, eyi) = req.goal;
+        let state_of = |xi: usize, yi: usize, dir: usize| (yi * nx + xi) * 3 + dir;
+
+        // Clamp the search to a window around the endpoints. Detours rarely need
+        // to wander further; if a route genuinely can't fit it falls back to an
+        // elbow, which the lane pass still keeps non-overlapping.
+        const WINDOW_PAD: f32 = 800.0;
+        let xi_min = lower_bound(xs, xs[sxi].min(xs[exi]) - WINDOW_PAD);
+        let xi_max = upper_bound(xs, xs[sxi].max(xs[exi]) + WINDOW_PAD) - 1;
+        let yi_min = lower_bound(ys, ys[syi].min(ys[eyi]) - WINDOW_PAD);
+        let yi_max = upper_bound(ys, ys[syi].max(ys[eyi]) + WINDOW_PAD) - 1;
+
+        scratch.current_gen += 1;
+        let generation = scratch.current_gen;
+        scratch.heap.clear();
+
+        let (ex, ey) = (xs[exi], ys[eyi]);
+
+        let start_state = state_of(sxi, syi, DIR_NONE);
+        scratch.g_score[start_state] = 0.0;
+        scratch.came_from[start_state] = -1;
+        scratch.generation[start_state] = generation;
+        scratch.heap.push(start_state, ((ex - xs[sxi]).abs() + (ey - ys[syi]).abs()) * HEURISTIC_WEIGHT);
+
+        let mut expansions = 0usize;
+        while let Some(current) = scratch.heap.pop() {
+            if expansions >= max_expansions {
+                return None;
+            }
+            scratch.expansions_used += 1;
+            expansions += 1;
+
+            let dir = current % 3;
+            let cell = current / 3;
+            let xi = cell % nx;
+            let yi = cell / nx;
+
+            if xi == exi && yi == eyi {
+                return Some(reconstruct(xs, ys, nx, scratch, generation, current));
+            }
+
+            let g = scratch.g_score[current];
+            // The first hop out of the start (and the final hop into the goal) may
+            // cross a SHORT blocked edge — anchors of tightly packed nodes can sit
+            // inside a NEIGHBOUR's inflated bounds, and without an escape hatch the
+            // search would strand there and fall back to a through-everything
+            // elbow. The length cap stops the exception from tunnelling whole nodes.
+            let is_start = current == start_state;
+
+            // Horizontal neighbours
+            for step in [-1isize, 1] {
+                let nxi = xi as isize + step;
+                if nxi < xi_min as isize || nxi > xi_max as isize {
+                    continue;
+                }
+                let nxi = nxi as usize;
+                let edge = yi * (nx - 1) + if step == 1 { xi } else { nxi };
+                let len = (xs[nxi] - xs[xi]).abs();
+                if h_blocked[edge] {
+                    let may_escape = is_start || (nxi == exi && yi == eyi);
+                    if !may_escape || len > escape_cap {
+                        continue;
+                    }
+                }
+                let mut cost = len * if yi == eyi { 1.0 } else { 1.0 + OFF_GOAL_ROW_BIAS }
+                    + if dir == DIR_V { options.bend_penalty } else { 0.0 };
+                if let Some(occ) = occ {
+                    if occ.h_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
+                        cost += len * options.overlap_factor;
+                    }
+                    if occ.v_vertex.get(&(yi * nx + nxi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
+                        cost += options.crossing_penalty;
+                    }
+                }
+                let next = state_of(nxi, yi, DIR_H);
+                let ng = g + cost;
+                if scratch.generation[next] != generation || ng < scratch.g_score[next] {
+                    scratch.g_score[next] = ng;
+                    scratch.came_from[next] = current as i32;
+                    scratch.generation[next] = generation;
+                    let h = ((ex - xs[nxi]).abs() + (ey - ys[yi]).abs()) * HEURISTIC_WEIGHT;
+                    scratch.heap.push(next, ng + h);
+                }
+            }
+
+            // Vertical neighbours
+            for step in [-1isize, 1] {
+                let nyi = yi as isize + step;
+                if nyi < yi_min as isize || nyi > yi_max as isize {
+                    continue;
+                }
+                let nyi = nyi as usize;
+                let edge = xi * (ny - 1) + if step == 1 { yi } else { nyi };
+                let len = (ys[nyi] - ys[yi]).abs();
+                if v_blocked[edge] {
+                    let may_escape = is_start || (xi == exi && nyi == eyi);
+                    if !may_escape || len > escape_cap {
+                        continue;
+                    }
+                }
+                let mut cost = len + if dir == DIR_H { options.bend_penalty } else { 0.0 };
+                if let Some(occ) = occ {
+                    if occ.v_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
+                        cost += len * options.overlap_factor;
+                    }
+                    if occ.h_vertex.get(&(nyi * nx + xi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
+                        cost += options.crossing_penalty;
+                    }
+                }
+                let next = state_of(xi, nyi, DIR_V);
+                let ng = g + cost;
+                if scratch.generation[next] != generation || ng < scratch.g_score[next] {
+                    scratch.g_score[next] = ng;
+                    scratch.came_from[next] = current as i32;
+                    scratch.generation[next] = generation;
+                    let h = ((ex - xs[xi]).abs() + (ey - ys[nyi]).abs()) * HEURISTIC_WEIGHT;
+                    scratch.heap.push(next, ng + h);
+                }
+            }
+        }
+
+        None
+    }
 }
 
 /// Record a routed path's grid edges and interior vertices so later routes can
