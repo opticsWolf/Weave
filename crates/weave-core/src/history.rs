@@ -1,7 +1,7 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Undo history with fence-aware macros: `weave/canvas/undo_manager.py`
+//! Undo history with fence-aware macros: the V6 `canvas/undo_manager.py`,
 //! without Qt.
 //!
 //! The Python `UndoManager` is a command stack plus a set of timers: it

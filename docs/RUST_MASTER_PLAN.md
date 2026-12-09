@@ -12,7 +12,7 @@
 [`RUST_APP_PLAN.md`](RUST_APP_PLAN.md) assumed a **permanent Python-hybrid product**: `weave-gpui.exe` would ship a bundled `python-build-standalone` runtime (`runtime/python` + `runtime/site-packages`) just to run Weave's own standard node library (`weave.library`), every new UI control kind would be implemented twice (in PySide6 `spec_render.py` and in GPUI), `weave.sdk.rust` in Python would remain part of the developer loop, and Silk would run indefinitely as a long-lived Python service.
 
 Deep-dive audits of both `Weave` and `Silk` at `2f3407a` showed that:
-1. **The Rust host stack inside `rust/` (`58,637` lines across 15 crates) already owns the hard computer-science core:** graph engine, topological pull planner, scoped evaluation fence, undo/redo history state machine, document op log, bindings/surfaces, Arrow C Data zero-copy arrays, frozen WIT/JSON contracts, capability/grant plugin host, JSON-RPC + MCP control server, toolkit-free canvas/form view model (`weave-view`), and GPUI desktop shell (`weave-gpui` on `gpui-kit 0.8` + `lace-gpui` / `lace-widgets v0.0.8`).
+1. **The Rust host stack in this workspace (`58,637` lines across 15 crates) already owns the hard computer-science core:** graph engine, topological pull planner, scoped evaluation fence, undo/redo history state machine, document op log, bindings/surfaces, Arrow C Data zero-copy arrays, frozen WIT/JSON contracts, capability/grant plugin host, JSON-RPC + MCP control server, toolkit-free canvas/form view model (`weave-view`), and GPUI desktop shell (`weave-gpui` on `gpui-kit 0.8` + `lace-gpui` / `lace-widgets v0.0.8`).
 2. **Almost every heavy engine Silk calls from Python is *already* an `opticsWolf` Rust crate wrapped in PyO3 just so Python could call it:** `macrame` (`libSQL` bitemporal ledgers), `embroider` (ONNX embeddings/rerankers/vision/deciders), `bobine` (PDF/Office/formula OCR → Markdown), `gossamer` (web fetch/search/JATS), `mordant` (GFM Markdown), `okfgraph` (now ported to a native Rust crate and CLI at [`opticsWolf/OKFgraph`](https://github.com/opticsWolf/OKFgraph)), `navette` (optical TMM), and `lace-gpui` (OKLCH theme engine + docking + widgets).
 3. **Keeping Python in the middle of core Weave and Silk is now pure friction:** it forces dual-renderer UI maintenance, requires bundling CPython for trivial primitives (`Int`, `String`, `Path`, `Markdown`, `CodeDiff`), hits GIL/PyO3 boundaries, and leaves Silk coupled to 24 private Python Weave hooks (`weave_contract.py`).
 
@@ -23,7 +23,7 @@ Deep-dive audits of both `Weave` and `Silk` at `2f3407a` showed that:
 | **Core Weave Deployment (§1, M2, M8)** | Bundle `python-build-standalone` + `site-packages/weave` inside every Weave install. | **100% pure-Rust core Weave.** `weave-gpui`, `weave-control`, `weave-stdlib`, and `weave-dev` ship with **zero Python and zero Qt**. Python (`weave.sdk.worker`) is strictly an optional external plugin provider (`uv`-managed on demand only when a user loads a `.py` plugin set). |
 | **Built-in Standard Library (M4)** | Convert `weave.library` to Python `NodeDef` and run it in Python child workers. | **Port the ~38 `weave.library` nodes to native Rust (`crates/weave-stdlib`)** linked directly into `weave-core` / `weave-gpui`, so standalone `weave-gpui` has a complete palette out of the box. |
 | **UI Renderer Policy (M3, M4.4)** | Implement every new control kind and feature in **both** PySide6 (`spec_render.py`) and GPUI; consider `Engine.pull` for Qt (`M4.4`). | **Freeze Python/Qt UI feature parity immediately.** Drop `M4.4` permanently. Qt remains frozen strictly as a legacy reference (`--legacy`) until cutover (`Phase 6`). All new UI work lands in `weave-view` + `weave-gpui` + `weave-gpui-ext`. |
-| **Cargo Workspace Layout** | `rust/` workspace excludes `apps/weave-gpui`, which maintains a separate 9,467-line `Cargo.lock` and duplicate `target/`. | **Single unified `rust/Cargo.toml` workspace** (`rust/Cargo.lock`, `rust/target/`), using `default-members` so headless CI builds skip GUI system libraries unless `-p weave-gpui` or `--workspace` is requested. |
+| **Cargo Workspace Layout** | A `rust/` subdirectory workspace excluded `apps/weave-gpui`, which maintains a separate 9,467-line `Cargo.lock` and duplicate `target/`. | **Single unified `Cargo.toml` workspace** (`Cargo.lock`, `target/`), using `default-members` so headless CI builds skip GUI system libraries unless `-p weave-gpui` or `--workspace` is requested. |
 | **Silk Architecture (M6)** | Keep Silk in Python (`functions/`) as a long-lived Python background process on the bundled runtime. | **Port Silk 100% to Rust in its own `opticsWolf/Silk` repository**, consumed by `Weave` via **tagged git dependencies** (identical to `Lace-gpui`), with strictly unidirectional dependencies (`Weave -> Silk`, never `Silk -> Weave`). |
 | **Local GGUF & ONNX Inference** | Python `llama-cpp-python[server]` + `FastAPI` (`llama_server.py`, `rerank_server.py`) and Python `embroider.serve` / `bobine_server.py`. | **Isolated native sidecars, zero Python:** upstream C++ **`llama-server` (`b11361+`)** for GGUF (`/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/tokenize`, `/v1/systemone`), and a tiny Rust **`silk-onnx-serve`** binary linking `embroider` + `bobine` crates directly (keeping `onnxruntime` out of `weave-gpui.exe`). |
 | **Silk Tools, `tool_loader` & MCP** | Python `@tool` classes, unsandboxed `exec_module` in `tool_loader.py`, and Python `asyncio` thread-per-MCP-server loops. | **Three-tier Rust tool architecture:** (1) ~45 compiled-in native Rust tools (`silk-tools`) sandboxed via `cap-std` + `FileGrants` + `ApprovalFloor`; (2) dynamic tools in `ToolLoader` executed as **sandboxed WASI Preview 2 WASM components** (`silk:tool@1.0`, unified with Weave's `weave:fn@1.0`) on `wasmtime`; (3) Rust **MCP Client** (`silk-mcp` via `rmcp` over `stdio` & Streamable HTTP/SSE). Internal Silk tools are **not** wrapped as MCP servers. |
@@ -36,7 +36,7 @@ Deep-dive audits of both `Weave` and `Silk` at `2f3407a` showed that:
 
 ### 2.1 Measured Codebase Footprint
 
-#### Rust Workspace (`rust/` — 130 `.rs` files, 58,637 lines)
+#### Rust Workspace (130 `.rs` files, 58,637 lines)
 
 | Crate / App | Files | Lines | Current Role & Status |
 |---|---:|---:|---|
@@ -67,10 +67,10 @@ Deep-dive audits of both `Weave` and `Silk` at `2f3407a` showed that:
 
 ### 2.2 Critical Seam Blockers Uncovered by the Audit (Must Close in Phases 0–1)
 
-Before porting standard library or Silk nodes, three architectural choke points in `rust/` must be fixed:
+Before porting standard library or Silk nodes, three architectural choke points in the Rust tree must be fixed:
 
 #### Blocker 1 — The `PluginKernel` / `weave-node 1.1` Choke Point
-While `weave-core` (`Engine` + `Hooks`) and `weave-gpui` (`weave-view::Form`) support rich controls, dynamic ports/controls, actions, pulses, and formatted displays, **the out-of-process and plugin boundary (`weave:node@1.1`, `rust/crates/weave-provider/src/kernel.rs`, and `weave/sdk/worker.py`) was never upgraded past P4/P5**:
+While `weave-core` (`Engine` + `Hooks`) and `weave-gpui` (`weave-view::Form`) support rich controls, dynamic ports/controls, actions, pulses, and formatted displays, **the out-of-process and plugin boundary (`weave:node@1.1`, `crates/weave-provider/src/kernel.rs`, and `weave/sdk/worker.py`) was never upgraded past P4/P5**:
 1. **Named displays (`plot`, `table`, `markdown`, `code`, `diff`, `permission_tree` scope) are flattened into `"status"`:**
    - `weave/sdk/worker.py:53` serializes `ctx.display(name, value)` as `{"op": "status", "text": f"{name}: {value}"}`.
    - `weave-provider/src/kernel.rs:123` (`EngineHost::status`) hardcodes `self.ctx.display("status", Value::str(text))`.
@@ -80,7 +80,7 @@ While `weave-core` (`Engine` + `Hooks`) and `weave-gpui` (`weave-view::Form`) su
 3. **`Action` buttons (`on_click`), `on_finished`, and `ui.pulse` are dropped:**
    - Saver/writer and manual action nodes (`TextSaverNode`, `AdvancedTextSaverNode`, `CountdownTimerNode`, `FileKeywordSearchNode`, `PolarsExcelWriterNode`) cannot receive button presses or emit `on_saved` pulses across `PluginKernel`.
 4. **Mid-compute `displays`, `streams`, and `progress` are buffered until `Job` completion:**
-   - `weave_core::node::Context` (`rust/crates/weave-core/src/node.rs:308`) accumulates `displays`, `streams`, and `progress` in a `Vec` and applies them only inside `Engine::finish(job)`. Long-running nodes (`SlowTask`, `SilkAgentNode`) show nothing until `compute()` exits.
+   - `weave_core::node::Context` (`crates/weave-core/src/node.rs:308`) accumulates `displays`, `streams`, and `progress` in a `Vec` and applies them only inside `Engine::finish(job)`. Long-running nodes (`SlowTask`, `SilkAgentNode`) show nothing until `compute()` exits.
 
 #### Blocker 2 — Lossy Rust Node Authoring (`Catalog` & `#[derive(Node)]`)
 1. **Compiled-in `Catalog` kernels strip control schemas:** `Catalog::Entry` stores only `NodeSpec` (`ParamSpec { name, role, default, persist, enabled, history }`), and `Declaration::from_spec` (`declaration.rs:354`) guesses widget kinds from `default`'s runtime `Value`. As a result, `weave.math.arithmetic`'s `"op"` choice renders as a plain `"text"` field, and compiled-in Rust nodes lose `Choice` options, numeric `min`/`max`/`step`/`decimals`, `show_when`, `Separator`, `Heading`, `Path`, `Code`, `Markdown`, `Table`, `Plot`, and `PermissionTree`.
@@ -106,7 +106,7 @@ While `weave-core` (`Engine` + `Hooks`) and `weave-gpui` (`weave-view::Form`) su
 
 ```text
 opticsWolf/Lace-gpui  (git tag v0.0.8+) ──┬──────────────────────────────────────┐
-opticsWolf/OKFgraph   (crates.io / tag) ──┼──► opticsWolf/Silk (git tag v0.2+) ──┼──► opticsWolf/Weave (rust/)
+opticsWolf/OKFgraph   (crates.io / tag) ──┼──► opticsWolf/Silk (git tag v0.2+) ──┼──► opticsWolf/Weave
 opticsWolf/macrame    (crates.io / tag) ──┤      ├─ silk-core                    │      ├─ crates/weave-contracts
 opticsWolf/embroider  (crates.io)       ──┤      ├─ silk-ledger                  │      ├─ crates/weave-array
 opticsWolf/bobine     (crates.io)       ──┤      ├─ silk-sandbox                 │      ├─ crates/weave-core
@@ -126,11 +126,11 @@ opticsWolf/navette    (crates.io / tag) ─────────┤  silk-mcp
                                                                                  │      └─ apps/weave-gpui
 ```
 
-**Version-Pin Invariant:** Whenever `Silk`'s `silk-gpui` crate bumps `gpui-kit` or `lace-gpui` / `lace-widgets`, `Weave`'s `rust/Cargo.toml` `[workspace.dependencies]` pins the exact same tag so Cargo unifies `gpui`, `gpui-kit`, `lace-gpui`, and `lace-widgets` into a single crate instance inside `weave-gpui.exe`.
+**Version-Pin Invariant:** Whenever `Silk`'s `silk-gpui` crate bumps `gpui-kit` or `lace-gpui` / `lace-widgets`, `Weave`'s `Cargo.toml` `[workspace.dependencies]` pins the exact same tag so Cargo unifies `gpui`, `gpui-kit`, `lace-gpui`, and `lace-widgets` into a single crate instance inside `weave-gpui.exe`.
 
-### 3.2 Unified `Weave` Cargo Workspace (`rust/Cargo.toml`)
+### 3.2 Unified `Weave` Cargo Workspace (`Cargo.toml`)
 
-`rust/Cargo.toml` owns every Rust crate and binary in `Weave`:
+`Cargo.toml` owns every Rust crate and binary in `Weave`:
 - `members` includes `apps/weave-gpui` alongside `crates/*`, `plugins/*`, and `sdk/*`.
 - `default-members` lists all headless crates (omitting `apps/weave-gpui` and `crates/weave-silk/gpui`) so `cargo check` and `cargo test` on headless Linux/CI runners never require Wayland/Vulkan/XKB libraries unless `-p weave-gpui` or `--workspace` is passed.
 - Common dependencies (`serde`, `serde_json`, `indexmap`, `rayon`, `sha2`, `thiserror`, `gpui-kit`, `lace-gpui`, `lace-widgets`, `wasmtime`, `arrow-array`) are pinned once in `[workspace.dependencies]`, eliminating duplicate `wasmtime`/`cranelift`/`arrow` builds.
@@ -140,13 +140,13 @@ opticsWolf/navette    (crates.io / tag) ─────────┤  silk-mcp
 `Silk` is structured so that `silk-nodes` and `silk-gpui` have **zero dependency on `weave-core` or `weave-gpui`**:
 - **`silk-core`:** Event-driven `AgentLoop`, `GraphEngine` topologies, `Compaction` (`I9`), `PrefixGuard` (`I11`), `RunControl`, `ToolRegistry` / `ToolSet` / `Role` / `Hooks`, `DecisionSeam` / `DecisionRegistry` (`D48`, `D77`, `D82`), `StreamEvent` wire types, `UsageLimits`.
 - **`silk-ledger`:** Direct Rust `macrame` (`TaskLedger`, `HistoryLedger`, and full-content `SessionStore` / `TranscriptLedger` for ACP/AHP replay), `rusqlite` `SqliteTaskStore`, `SpillStore`, and redacted `EventSink` telemetry.
-- **`silk-sandbox`:** `FileGrants` (nearest-ancestor `Blocked | Read | ReadWrite` rules), `cap-std::fs::Dir` capability handles, per-canonical-path write locks, scrubbed child-process environments, `ApprovalFloor`, and `SuitePins` (`D3` SHA-256 verification).
+- **`silk-sandbox`:** `FileGrants` (nearest-ancestor `Blocked | Read | ReadWrite` rules), handle-verified opens (`silk-sandbox::handle`: `GetFinalPathNameByHandleW` on Windows, `/proc/self/fd/<n>` on Linux; a file with more than one hard link is refused), per-canonical-path write locks, scrubbed child-process environments, `ApprovalFloor`, and `SuitePins` (`D3` SHA-256 verification).
 - **`silk-tools`:** All ~45 built-in native Rust tools (`serde` + `schemars::JsonSchema`) + the `wasmtime` WASI Preview 2 `ToolLoader` (`silk:tool@1.0`) + `WeaveControlClient` (JSON-RPC client speaking `weave-control` over TCP/stdio/in-memory channel, replacing all 24 private Python hooks in `weave_contract.py`).
 - **`silk-models`:** HTTP/SSE streaming clients (`reqwest` + `eventsource-stream`) for OpenAI, Anthropic, Gemini, Ollama, and custom endpoints; pure-Rust GGUF header parser (`gguf_meta`); HuggingFace Hub/cache resolver; `llama-server` (`b11361+`) process pool with `D47` `SessionAffinity` & `/v1/systemone` client; `Classifier` & `Ensemble` routing.
 - **`silk-mcp`:** Rust MCP **client** (`rmcp` over `stdio` and Streamable HTTP / SSE) on a shared `tokio` runtime (`D19–D22` node-owned persistent sessions, credential-by-name injection, `<server_id>_` prefixing, `mcp_reach` audit).
 - **`silk-okf`:** Hybrid compile-time `okfgraph` (`client` feature) model/space/pin integration + async HTTP `/ops/*`, `/jobs/*` & daemon lifecycle manager for Rust `okf serve`.
 - **`silk-acp`:** ACP (`agent-client-protocol` crate) server and subagent client adapter over `silk-core` + `SessionStore` (`silk-cli acp`).
-- **`silk-nodes`:** Declarative `weave-declaration-1` schemas, state migration hooks, and async/sync compute implementations for Silk's ~38 active node kinds (plus legacy `supersedes` aliases), backed by `Arc<SilkRuntime>`.
+- **`silk-nodes`:** Declarative `weave-declaration-1` schemas, state migration hooks, and async/sync compute implementations for Silk's 53 node kinds, backed by `Arc<SilkRuntime>`; the 40 V6 class names are refused by `LEGACY_V6_CLASSES`, not aliased (§18).
 - **`silk-gpui`:** Pure `gpui-kit` + `lace-gpui` / `lace-widgets` views for `DecisionInboxDock`, `GrantManagerDock`, and `SilkAgentNode`'s inline `DecisionStrip` + `RunQueueView` + `StopEscalation` bar (communicating strictly via a small `SilkUiBackend` trait).
 - **`bins/silk-onnx-serve`:** Standalone Rust sidecar binary linking `embroider` and `bobine` directly so `onnxruntime` never enters `weave-gpui.exe`.
 - **`bins/silk-cli`:** Standalone headless CLI (`silk run`, `silk acp`, `silk mcp-check`, `silk models`).
@@ -159,7 +159,7 @@ In `Weave`, **`crates/weave-silk`** (~300 lines, gated behind `--features silk` 
 
 ### 4.1 Contract `weave-node 1.3` & Full `PluginKernel` Parity
 
-Freeze a new contract revision **`weave-node 1.3`** across all three binders (`WIT` for WASM, `weave_node.h` for `cdylib`, and `process.md` for child processes / `weave.sdk.worker`), upgrading `PluginKernel` (`rust/crates/weave-provider/src/kernel.rs`) so out-of-process, WASM, and `cdylib` nodes have **100% feature parity** with compiled-in `weave-core` kernels:
+Freeze a new contract revision **`weave-node 1.3`** across all three binders (`WIT` for WASM, `weave_node.h` for `cdylib`, and `process.md` for child processes / `weave.sdk.worker`), upgrading `PluginKernel` (`crates/weave-provider/src/kernel.rs`) so out-of-process, WASM, and `cdylib` nodes have **100% feature parity** with compiled-in `weave-core` kernels:
 
 1. **Named & Typed Displays, Progress, Streams, and Pulses (`host` interface):**
    - `display(name: string, value: value)` replaces status-only reporting (`ctx.status(s)` becomes convenience sugar for `ctx.display("status", Value::Str(s))`). Array-backed table displays transfer via Arrow C Data (`library`), shared memory (`process`), or binary tensor buffer (`wasm`) without JSON stringification.
@@ -178,7 +178,7 @@ To support interactive long-running nodes (`SlowTask`, `FileKeywordSearchNode`, 
 
 1. **Outbound Live Effects Channel in `weave-core` & `weave-control`:**
    - Extend `weave_core::node::Context` with an optional bounded/unbounded sender `live: Option<Sender<LiveNodeEffect>>` (`Display { name, value }`, `Progress { value }`, `Stream { port, value }`).
-   - When `Flight` (`rust/crates/weave-control/src/flight.rs`) prepares a background `Job`, it attaches a `(NodeId, Sender<LiveNodeEffect>)` to the `Job`'s `Context`.
+   - When `Flight` (`crates/weave-control/src/flight.rs`) prepares a background `Job`, it attaches a `(NodeId, Sender<LiveNodeEffect>)` to the `Job`'s `Context`.
    - On every `Flight::step` poll (driven every 50 ms by `weave-gpui` or SSE/WebSocket clients), `Flight` drains pending `LiveNodeEffect`s **while the `Job` is still in flight**, immediately updating `Engine`'s live node display/progress map, forwarding `Stream` chunks to downstream `on_stream` nodes, and appending a coalesced `node.live` control event so `weave-gpui` repaints streaming Markdown, plots, tables, and progress bars at 20–60 Hz mid-run.
    - When `Job::run()` finishes, `Engine::finish(job)` reconciles final outputs and any trailing effects atomically without duplicating already-applied stream chunks.
 2. **Inbound Mid-Compute Control Methods:**
@@ -191,7 +191,7 @@ To support interactive long-running nodes (`SlowTask`, `FileKeywordSearchNode`, 
 ### 4.3 Full-Fidelity Rust Node Authoring (`Catalog` & `#[derive(Node)]`)
 
 1. **`Catalog::Entry` Carries Full `Declaration`:**
-   - Update `weave_core::kernels::Entry` (`rust/crates/weave-core/src/kernels/mod.rs`) to store `declaration: Declaration` alongside `spec: NodeSpec` (`spec` is derived via `declaration.to_spec()`, **never** the reverse lossy `Declaration::from_spec`).
+   - Update `weave_core::kernels::Entry` (`crates/weave-core/src/kernels/mod.rs`) to store `declaration: Declaration` alongside `spec: NodeSpec` (`spec` is derived via `declaration.to_spec()`, **never** the reverse lossy `Declaration::from_spec`).
    - Immediately upgrade existing built-in kernels (`weave.math.arithmetic`, `weave.math.unary`, `weave.core.constant`, `weave.demo.slow`) so `"op"` is a true `Choice` dropdown with labels and ranges.
 2. **Upgraded `#[derive(Node)]` (`sdk/weave-node-macros`):**
    - Support **all** `weave-declaration-1` control kinds and roles directly in Rust attributes:
@@ -203,7 +203,7 @@ To support interactive long-running nodes (`SlowTask`, `FileKeywordSearchNode`, 
 
 ### 4.4 `crates/weave-gpui-ext` (`M3b` Extension Registry)
 
-Create `rust/crates/weave-gpui-ext` (depending only on `gpui-kit`, `lace-gpui`, `lace-widgets`, `weave-view`, and `serde_json`):
+Create `crates/weave-gpui-ext` (depending only on `gpui-kit`, `lace-gpui`, `lace-widgets`, `weave-view`, and `serde_json`):
 - **`ControlRenderer`:** Registers custom `x-<vendor>.<kind>` form controls (`build(ctx: &FieldCtx, window, cx) -> AnyView`). Reads `value`, `displays`, and `scope`; commits edits strictly through `FieldCtx::set_param(name, value)` so undo/redo, Copy/Paste Value, Reset, and `.weave` session files remain 100% uniform.
 - **`BodyRenderer`:** Registers custom below-form or full-body views for specific node `kind`s (e.g., `SilkAgentNode`'s `DecisionStrip` + `RunQueueView` + `StopEscalation` bar), rendered both on the canvas node body (when expanded) and inside docked Inspector/Node panels.
 - **`DockExtension`:** Registers application-level Lace sidebar/dock panels (e.g., Silk's `DecisionInbox` and `GrantManager` docks) into `WeaveWindow`'s `Sidebars` + Layouts menu.
@@ -253,7 +253,7 @@ Every tool executed by Silk passes through `SilkSandbox` (`FileGrants` ceiling +
 
 1. **Tier 1 — Compiled-In Native Rust Core Tools (`silk-tools`, ~45 tools across 15 modules):**
    - Schemas generated at compile time via `#[derive(Deserialize, schemars::JsonSchema)]` (replacing `pydantic`).
-   - **Capability-Enforced Filesystem Access:** File read/write/edit/patch/glob/ripgrep tools resolve paths through `FileGrants` (nearest-ancestor match: `Blocked | Read | ReadWrite`, symlinks canonicalized on disk before grant check) and operate through `cap-std::fs::Dir` handles + per-file `AsyncMutex` locks + unified diff generation (`similar` crate).
+   - **Capability-Enforced Filesystem Access:** File read/write/edit/patch/glob/ripgrep tools resolve paths through `FileGrants` (nearest-ancestor match: `Blocked | Read | ReadWrite`, symlinks canonicalized on disk before grant check) and operate through handle-verified opens (no `cap-std` and no `dirfd`: the opened handle's final path and link count are what get checked) + per-file locks in `PathLocks` + unified diff generation (`similar` crate).
    - **Subprocess Toolchain Execution (`toolchains`):** Git/Cargo/compiler invocations run only against declared `ToolchainSpec` allowlists with scrubbed environments (stripping `API_KEY`/secret env vars), bounded output (`SpillStore` on overflow), timeout kill-trees, and mandatory `ApprovalFloor` checks.
    - **Sibling Rust Crate Tools:** Web fetch/search via `gossamer`; PDF/Office ingestion via `silk-onnx-serve` (`bobine`); knowledge-graph search/ingest via `silk-okf`; task & memory recall via `silk-ledger` (`macrame`); graph inspection/authoring & Rust/WASM node development via `WeaveControlClient` + `weave-dev`!
 
@@ -335,7 +335,7 @@ Following [`AGENT_PROTOCOLS_ACP_AHP_REVIEW.md`](AGENT_PROTOCOLS_ACP_AHP_REVIEW.m
 
 ### 6.1 `crates/weave-stdlib` (~38 Compiled-In Core Nodes, Phase 2a)
 
-Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weave-stdlib` (preserving exact `kind` / class names and `node_state_manifest.json` saved-state keys so existing V6 `.weave` files open seamlessly without Python!):
+Port all general-purpose `weave.library` nodes to pure Rust in `crates/weave-stdlib` (preserving exact `kind` / class names and `node_state_manifest.json` saved-state keys so existing V6 `.weave` files open seamlessly without Python!):
 
 **Status: done (39 nodes).** The class names, ports, controls and saved state are V6's. The declarations are exported from the Python definitions (`declarations/*.json`, by `export_declarations.py`) and held to `node_state_manifest.json`. `PythonArithmeticNode` and the other math kernels were already in `weave-core`.
 
@@ -381,11 +381,11 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
   2. Fix `Place::plugin_data()` (`HOME` → `USERPROFILE` fallback on Windows) in `weave-provider/src/lib.rs`.
   3. Switch `DemoSpin` (`demo-kernels/src/lib.rs`) to `ctx.pool().broadcast(...)` and tune its conformance example / `conform.rs` grace window so 32+ core machines pass `native.rs` and `conform.rs` deterministically.
   4. Fix headless Python worker seams (`suite_loader.py` `OSError` guard, `shiboken6` in `registration.py::_qt_missing`, dotted package resolution + `widgets/` skip in `weave/sdk/__init__.py::package_definitions`).
-  5. Unify `rust/Cargo.toml` and `rust/apps/weave-gpui/Cargo.toml` into one Cargo workspace (`rust/Cargo.lock`, `rust/target/`), update `smoke_bundled.py` & `test_gpui_gate.py` target paths, remove merged worktree `weave/.claude/worktrees/wonderful-jones-0a6049`, and update `.gitignore`.
+  5. Unify `Cargo.toml` and `apps/weave-gpui/Cargo.toml` into one Cargo workspace (`Cargo.lock`, `target/`), update `smoke_bundled.py` & `test_gpui_gate.py` target paths, remove merged worktree `weave/.claude/worktrees/wonderful-jones-0a6049`, and update `.gitignore`.
   6. **Freeze Python/Qt UI feature work** (`weave/canvas`, `weave/widgets`, `weave/widgetcore`).
 - **Done when:**
-  - `cargo test --manifest-path rust/Cargo.toml` (all default headless crates) passes with **0 failures**.
-  - `cargo check --manifest-path rust/Cargo.toml -p weave-gpui --features plugins-wasm --tests` succeeds with **0 warnings/errors** using the single `rust/Cargo.lock`.
+  - `cargo test --manifest-path Cargo.toml` (all default headless crates) passes with **0 failures**.
+  - `cargo check --manifest-path Cargo.toml -p weave-gpui --features plugins-wasm --tests` succeeds with **0 warnings/errors** using the single `Cargo.lock`.
   - `pytest tests/test_declarations.py tests/test_view_parity.py tests/test_rust_backend.py tests/test_rust_document.py` passes with no environment workarounds.
 
 ---
@@ -479,7 +479,7 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 
 ### Phase 5 — `silk-nodes`, `silk-gpui` & Tagged Integration into `Weave` (`Silk` + `Weave`, 2–3 weeks)
 - **Scope:**
-  1. In `Silk`: implement `silk-nodes` (~38 active declarative + dynamic Rust node kinds; temporary V6 porting harness through M-S9b, then v7 Silk cleanup + Silk-scoped V6 version guard) and `silk-gpui` (`DecisionInboxDock`, `GrantManagerDock`, `SilkAgentNode` inline `DecisionStrip` + `RunQueueView` + `StopEscalation`, `SilkPromptNode` queue/steer/interrupt composer), pinned to the same `gpui-kit` and `lace-gpui` tag as `Weave`. Tag **`Silk v0.2.0`**.
+  1. In `Silk`: implement `silk-nodes` (53 declarative + dynamic Rust node kinds; temporary V6 porting harness through M-S9b, then v7 Silk cleanup + Silk-scoped V6 version guard) and `silk-gpui` (`DecisionInboxDock`, `GrantManagerDock`, `SilkAgentNode` inline `DecisionStrip` + `RunQueueView` + `StopEscalation`, `SilkPromptNode` queue/steer/interrupt composer), pinned to the same `gpui-kit` and `lace-gpui` tag as `Weave`. Tag **`Silk v0.2.0`**.
   2. In `Weave`: add **`crates/weave-silk`** referencing `https://github.com/opticsWolf/Silk` (`tag = "v0.2.0"`), wire `silk.*` live control methods into `weave-control`, and mount `silk-nodes` + `silk-gpui` into `weave-gpui` (`--features silk`, enabled in default desktop release builds).
   3. Perform a **live interactive window UX & visual sign-off pass** across `weave-gpui` (closing every *"Not checked by eye in a running window"* item from M2–M4: Lace docks, submenus, plot zoom/pan, large streamed tables, inline diffs, and Silk agent streaming/approvals).
 - **Done when:**
@@ -489,7 +489,7 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 
 ### Phase 6 — Native Graph Compiler (`M7`), Single Installer (`M8`) & Python Retirement (`M9`) (2 weeks)
 - **Scope:**
-  1. **Silk `v0.2.1` & git-tag cutover (Done 2026-12-05):** Landed Wave 1 (dropped `silk.knowledge_graph`'s `executable` port, borrow-safe per-window `prune_window(WindowId)` + `silk-gpui` `WeakEntity` cycle fixes proving `ExtensionHost` drops, `TranscriptLedger` on `silk.agent`/`silk.orchestrator`) and Wave 2 (6 in-process Tier-1 web tools on `gossamer-web 0.14`, R7). Tagged Python Silk `c85f21e` as **`v0.1-python-archive`**, bumped & tagged Rust Silk **`v0.2.1`** (`6f2813c`, `cargo deny check licenses bans sources` clean), fast-forwarded `opticsWolf/Silk` `main` → `dev_rustify`, and switched `rust/crates/weave-silk/Cargo.toml` to `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`.
+  1. **Silk `v0.2.1` & git-tag cutover (Done 2026-12-05):** Landed Wave 1 (dropped `silk.knowledge_graph`'s `executable` port, borrow-safe per-window `prune_window(WindowId)` + `silk-gpui` `WeakEntity` cycle fixes proving `ExtensionHost` drops, `TranscriptLedger` on `silk.agent`/`silk.orchestrator`) and Wave 2 (6 in-process Tier-1 web tools on `gossamer-web 0.14`, R7). Tagged Python Silk `c85f21e` as **`v0.1-python-archive`**, bumped & tagged Rust Silk **`v0.2.1`** (`6f2813c`, `cargo deny check licenses bans sources` clean), fast-forwarded `opticsWolf/Silk` `main` → `dev_rustify`, and switched `crates/weave-silk/Cargo.toml` to `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`.
   2. **Native Graph Compiler (`M7`, detailed spec in [`docs/M7_COMPILER_PLAN.md`](M7_COMPILER_PLAN.md)):** Ship `weave-dev compile <graph.weave> --target exe|lib|node|wasm|app` in three clean milestones over the pure-Rust kernel crates with fail-fast `< 100 ms` capability checking (`WC001`–`WC006`):
      - **`M7 v1` (Pure-compute headless `exe | lib | node | wasm`):** Links only `weave-core` + used suites (`weave-stdlib`, `weave-numpy`, `weave-polars`, `veil-kernels`, static Rust plugins) with LTO + `rayon`, pruning dead display sinks, declaring WASI preopens on `wasm`, and refusing Silk / `WasmFunctionNode` / Python workers / unflagged interactive savers at compile time (`0` `silk-*`, `gpui*`, `ort`, `lbug`, or `pyo3` crates).
      - **`M7.1` (Headless Silk `--target exe --features silk`):** Links `silk-runtime` + `silk-nodes` + `tokio`, discovers external sidecars at runtime, requires an explicit `--policy <deny-all|grants-file:<path>|stdio>`, and excludes canvas-authoring/`node_dev_*` tools.
@@ -498,9 +498,9 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
      - **3-OS GitHub Actions CI matrix (Done):** `.github/workflows/rust-ci.yml` (`windows-latest`, `ubuntu-latest`, `macos-latest`) plus `compiler-gates` (`M7`, `M7.1`, `M7.2`, packaging script validation, Linux & Windows staging smoke runs) verified green across all 3 OSes (`#47766537587`, `#47783035607`).
      - **OS installers & release staging (Done):** `.github/workflows/release.yml`, `packaging/stage.{ps1,sh}`, Windows NSIS/WiX (`packaging/windows/weave.{nsi,wxs}`), Linux `.deb`/AppImage (`packaging/linux/`), and macOS `.dmg` (`packaging/macos/`) ship `weave`, `weave-dev`, and optional `silk-onnx-serve` (built from the pinned `opticsWolf/Silk` tag) with **no bundled Python runtime**.
      - **Pinned sidecar manifest (Done):** `packaging/sidecars.json` pins all 12 verified upstream release assets (`ggml-org/llama.cpp` `b11361` across `windows-x86_64` / `linux-x86_64` / `macos-aarch64` / `macos-x86_64` and `opticsWolf/OKFgraph` `v0.18.1` across `windows-x86_64` / `linux-x86_64` / `macos-aarch64`) with real SHA-256 checksums (`weave-dev sidecar verify --strict` passes with `12` pinned, `0` pending) and `weave-dev sidecar list|status|verify|install`.
-     - **Silk `v0.2.2` M8 carry-overs & `v0.3.0` M-S10 (Done 2026-12-07, Silk `d98a9e8` / `bac950c`):** Per-sidecar VRAM telemetry (`pid`, `device`, `gpu_layers`, `estimated_vram_mb`, `vram_policy`, `VramSummary`) in `silk.runtime.status` + `SilkRuntime` policy/eviction hooks + **`silk.vram_manager`**; `silk-onnx-serve` + `OnnxSidecarManager` vision-partner `max_length` alignment; `silk-cli run` / `acp` wired to live `SilkRuntime` model clients (`--model` / `acp.toml`); plus all 14 **`M-S10`** node kinds (`silk.sub_agent` continuable, `silk.graph_invoke`, `silk.map`, `silk.verify_gate`, `silk.human_gate`, `silk.debate`, `silk.contract_net`, `silk.model_router`, `silk.okf_ingest`, `silk.okf_query`, `silk.okf_tools`, `silk.memory`, `silk.tool_loader`, `silk.acp_agent` — 53 Silk kinds total), MCP resources/templates/prompts in `silk-mcp`, and `AcpClient` external worker in `silk-acp`. `rust/crates/weave-silk/Cargo.toml` pinned to `tag = "v0.3.0"`.
-     - **`GenericDisplayNode` `on_stream` preview hook (Done):** implemented in `rust/crates/weave-stdlib/src/display.rs` + `tests/display_stream.rs`.
-  4. **Legacy Python / PySide6 Retirement (`M9` — Done 2026-12-07):** Cut annotated archive tag **`legacy-qt-v0.1`** (`d890914`), moved the 4 v7 Silk `.weave` fixtures and `silk-fn-guest` into `rust/`, extracted the standalone zero-dependency Qt-free **`sdk/weave-node-py/`** package (`weave-node 1.3`), dropped `rust/apps/weave-gpui/src/legacy.rs`, `--legacy`, and `rust/crates/weave-py` (0 `pyo3` crates in workspace), retired the legacy Qt/Python tree & `weave/plugins/silk` submodule (keeping `weave/resources/` and `weave_lint/node_state_manifest.json`), and replaced `.github/workflows/checks.yml` with standalone `weave-node-py` SDK CI.
+     - **Silk `v0.2.2` M8 carry-overs & `v0.3.0` M-S10 (Done 2026-12-07, Silk `d98a9e8` / `bac950c`):** Per-sidecar VRAM telemetry (`pid`, `device`, `gpu_layers`, `estimated_vram_mb`, `vram_policy`, `VramSummary`) in `silk.runtime.status` + `SilkRuntime` policy/eviction hooks + **`silk.vram_manager`**; `silk-onnx-serve` + `OnnxSidecarManager` vision-partner `max_length` alignment; `silk-cli run` / `acp` wired to live `SilkRuntime` model clients (`--model` / `acp.toml`); plus all 14 **`M-S10`** node kinds (`silk.sub_agent` continuable, `silk.graph_invoke`, `silk.map`, `silk.verify_gate`, `silk.human_gate`, `silk.debate`, `silk.contract_net`, `silk.model_router`, `silk.okf_ingest`, `silk.okf_query`, `silk.okf_tools`, `silk.memory`, `silk.tool_loader`, `silk.acp_agent` — 53 Silk kinds total), MCP resources/templates/prompts in `silk-mcp`, and `AcpClient` external worker in `silk-acp`. `crates/weave-silk/Cargo.toml` pinned to `tag = "v0.3.0"`.
+     - **`GenericDisplayNode` `on_stream` preview hook (Done):** implemented in `crates/weave-stdlib/src/display.rs` + `tests/display_stream.rs`.
+  4. **Legacy Python / PySide6 Retirement (`M9` — Done 2026-12-07):** Cut annotated archive tag **`legacy-qt-v0.1`** (`d890914`), moved the 4 v7 Silk `.weave` fixtures and `silk-fn-guest` into `rust/`, extracted the standalone zero-dependency Qt-free **`sdk/weave-node-py/`** package (`weave-node 1.3`), dropped `apps/weave-gpui/src/legacy.rs`, `--legacy`, and `crates/weave-py` (0 `pyo3` crates in workspace), retired the legacy Qt/Python tree & `weave/plugins/silk` submodule (keeping `weave/resources/` and `weave_lint/node_state_manifest.json`), and replaced `.github/workflows/checks.yml` with standalone `weave-node-py` SDK CI.
 
 ### 7.1 Python Codebase Retirement Schedule
 
@@ -508,8 +508,8 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 |---|---|---|
 | `weave/canvas/`, `weave/widgets/`, `weave/widgetcore/`, `weave/panel/`, `weave/group/`, `weave/themes/` | **Frozen at Phase 0** (no new features; `--legacy` reference only) | **Deleted from `main`** (preserved on a `legacy-qt-v0.1` archive tag) |
 | `weave/node/` (V6 Qt classes & `spec_host.py`) | Frozen at Phase 0 | **Deleted from `main`** (port cast rules already live in `weave-core`) |
-| `rust/apps/weave-gpui/src/legacy.rs` & `--legacy` CLI/guard hints | Transitional Qt launch flag through Phase 5 | **Deleted in M9** (drop `--legacy` path completely; update `weave-silk/src/kinds.rs` so no error points to a removed flag) |
-| `rust/crates/weave-py` (`weave_rs` PyO3 bridge) | Maintained only for existing Python parity tests during Phases 1–2 | **Deleted from `rust/Cargo.toml`** once `weave-qt` retires |
+| `apps/weave-gpui/src/legacy.rs` & `--legacy` CLI/guard hints | Transitional Qt launch flag through Phase 5 | **Deleted in M9** (drop `--legacy` path completely; update `weave-silk/src/kinds.rs` so no error points to a removed flag) |
+| `crates/weave-py` (`weave_rs` PyO3 bridge) | Maintained only for existing Python parity tests during Phases 1–2 | **Deleted from `Cargo.toml`** once `weave-qt` retires |
 | `weave/library/`, `weave/plugins/numpy/`, `weave/plugins/polars/` | Superseded in Phase 2 by `weave-stdlib`, `weave-numpy`, `weave-polars` | **Deleted from core repo** |
 | `weave/plugins/silk` (Python submodule) | Superseded in Phases 3–5 by tagged Rust `opticsWolf/Silk` Cargo dependency (`v0.2.1`, AGPL-3.0-only) | **Submodule removed in M9** after copying the 4 v7 Silk test fixtures & `fn-guest` out of the submodule (Python Silk `c85f21e` already tagged `v0.1-python-archive`; `opticsWolf/Silk` `main` fast-forwarded to `dev_rustify` @ `v0.2.1`) |
 | `weave/sdk/worker.py` + minimal Qt-free `NodeDef` / `@node` (~600 LOC) | Upgraded to `weave-node 1.3` in Phase 1 | **Extracted as standalone lightweight `weave-node-py` package** for optional third-party Python worker plugins |

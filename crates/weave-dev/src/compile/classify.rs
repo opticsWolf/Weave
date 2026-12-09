@@ -474,7 +474,7 @@ fn port_of(value: &Json) -> Option<(String, String)> {
 /// The nodes a mirror panel shows, in file order and deduplicated.
 ///
 /// A session layout replaces the save-time panels when it loads
-/// (`weave/canvas/commands/layouts.py`), so the active layout's `static`
+/// (V6 `canvas/commands/layouts.py`), so the active layout's `static`
 /// list is read first and the top-level `panels.static` is the fallback
 /// for a file that has none. The layout entry is found by name, whether the
 /// file saves `layouts` as a list of `{name, panels}` (what Weave writes)

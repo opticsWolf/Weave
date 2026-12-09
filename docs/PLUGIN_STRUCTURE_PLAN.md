@@ -265,7 +265,7 @@ correctness).
   Deleted the last vestigial folder (`custom_nodes` went in P2). Added
   `WRITING_A_PLUGIN.md` (the suite layout, discovery wiring, WV902 guardrail,
   and "user extension = author a package and import it"). Refreshed the
-  `REFACTOR_HANDOVER.md` module map + discovery notes to the new layout.
+  `docs/archive/REFACTOR_HANDOVER.md` module map + discovery notes to the new layout.
 
 **All phases complete.** The five diffracted buckets (`default_nodes`,
 `custom_nodes`, `default_widgets`, `custom_widgets`, `plugins/numpy_nodes`) are

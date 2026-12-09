@@ -1,6 +1,6 @@
 # Weave as a Rust app: the plan
 
-> **Status Note (2026-11-25):** Superseded as the active execution roadmap by [`RUST_MASTER_PLAN.md`](RUST_MASTER_PLAN.md), which locks in the **100% Clean-Slate Rust Weave + Rust Silk** architecture (retiring PySide6/Python from core Weave and Silk, unifying the `rust/` Cargo workspace, porting `weave-stdlib`/`weave-numpy`/`weave-polars` natively to Rust, and consuming Rust Silk from `opticsWolf/Silk` via tagged git dependencies). This document remains the design reference for milestones `M0`–`M9` (`weave-gpui`, `weave-gpui-ext`, WASM function sandboxing, and graph compilation).
+> **Status Note (2026-11-25):** Superseded as the active execution roadmap by [`RUST_MASTER_PLAN.md`](RUST_MASTER_PLAN.md), which locks in the **100% Clean-Slate Rust Weave + Rust Silk** architecture (retiring PySide6/Python from core Weave and Silk, unifying the Cargo workspace, porting `weave-stdlib`/`weave-numpy`/`weave-polars` natively to Rust, and consuming Rust Silk from `opticsWolf/Silk` via tagged git dependencies). This document remains the design reference for milestones `M0`–`M9` (`weave-gpui`, `weave-gpui-ext`, WASM function sandboxing, and graph compilation).
 
 **Date:** 2026-11-19
 **Builds on:** [`RUST_CORE_AND_GPUI_REVIEW.md`](RUST_CORE_AND_GPUI_REVIEW.md) (reviewed `c48a93d`) and [`RUST_UNTANGLE_PLAN.md`](RUST_UNTANGLE_PLAN.md) (P4–P6).
@@ -47,7 +47,7 @@ weave-gpui.exe — the host: window, document, history, engine, scheduler
 | C ABI `weave_node.h` (six functions, Arrow C Data) | `weave-contracts`, `weave-provider/src/library.rs` | Done; only the Rust SDK targets it today |
 | WASM provider (wasmtime 49, component model, WASI p2, compile cache) | `weave-provider/src/wasm.rs`, feature `wasm` | Done |
 | Process provider and Python workers (`set_python`, shared memory, crash isolation, reload) | `weave-provider/src/process.rs`, `weave/sdk/worker.py` | Done |
-| Rust guest SDK: one `#[derive(Node)]` builds as library, process or `wasm32-wasip2` | `rust/sdk/weave-node` | Done |
+| Rust guest SDK: one `#[derive(Node)]` builds as library, process or `wasm32-wasip2` | `sdk/weave-node` | Done |
 | Python to WASM (componentize-py: pure Python, about 20 MB a component) | `weave.sdk.component` (P5d) | Done; no NumPy |
 | Rust-only plugin host (`process`, `native`, `wasm`) | `weave-control/src/native_plugins.rs` | Done |
 | Silk's node-dev loop: spec → reference → scaffold → lint tiers 1–3 → proof → scratch set (unreviewed) → benchmark → promote | `weave.sdk.rust`, Silk `functions/node_dev.py` (P6) | Done for **Rust** nodes |
@@ -122,7 +122,7 @@ This is the review's Phase 2. It keeps current users on the new engine while the
 
 **Status (2026-11-19, in progress):**
 - Both flags are now three-way. Unset (or `auto`), the engine is used whenever `weave_rs` is built, and Python is used quietly when it isn't. `=1` asks for the engine and warns before falling back. `=0` keeps Python.
-- The wheel is deferred, by decision. `weave-rs` is not on PyPI, and CI builds it from `rust/crates/weave-py`. Until it ships, an install without a Rust toolchain stays on Python.
+- The wheel is deferred, by decision. `weave-rs` is not on PyPI, and CI builds it from `crates/weave-py`. Until it ships, an install without a Rust toolchain stays on Python.
 - Re-profile, N=200, median µs per node:
 
   | Engine | pull | edit cascade |
@@ -171,7 +171,7 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - Only `NodeDef` and `@node` nodes run this way. A set of Qt node classes (Silk today) defines none, so the worker says so and the set is refused. Those sets wait for M4's conversion.
   - Test: `weave-control/tests/native_plugins.rs::a_rust_only_weave_runs_a_python_sets_nodes_in_workers` (load, compute in a worker, edit a submodule, reload).
 - Unrelated, found while testing: `weave-provider`'s `a_native_kernel_that_ignores_cancellation_is_reported` fails (no WL211 for `DemoCounter`). It fails on the committed code too, so it is not from this work.
-- **File lifecycle:** done (`rust/apps/weave-gpui/src/file.rs`).
+- **File lifecycle:** done (`apps/weave-gpui/src/file.rs`).
   - The Qt canvas's File menu, in its order: New, Save, Save As…, Recent Files, Open…. It is reachable from a toolbar File button and as the last entry of the canvas menu. Keys: Ctrl+N, Ctrl+S, Ctrl+Shift+S, Ctrl+O, active anywhere in the window. Qt's Alt+1…9 for recent files are not bound, because GPUI uses them for layouts.
   - New and Open empty the graph with a new control call, `session.clear` (weave-control 1.1-draft: groups and nodes go, the history starts empty and clean). A host without it (1.0) falls back to `node.remove` of every node. Open reads the file first, so a file that is not a session leaves the graph as it was.
   - Save writes `session.save`'s text through a temporary file beside the target, then `history.mark_clean`. The top-level keys a file brings that Weave does not own (`session.load`'s `sections`) are written back, so a Qt file round-trips. Save As adds `.json` when no extension is given. `--session FILE` makes FILE the window's file.
@@ -189,7 +189,7 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - Tests: `tests/shell.rs::the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts`, plus `weave-view` `panels::tests::a_documents_panels_round_trip_and_keep_the_qt_apps_dock_layout`.
   - Not checked by eye: the tests cover behaviour only, not how the dock looks in a running window.
 - Done: legacy graphs.
-  - `python -m weave.control serve --canvas` (`weave/control/canvas_host.py`) serves an offscreen Qt canvas over TCP (default `127.0.0.1:0`). This is the host for graphs whose nodes are Qt node classes.
+  - *Retired in `M9`* (both halves are on tag `legacy-qt-v0.1`): the offscreen Qt canvas host (`weave.control`'s `serve --canvas`, `weave/control/canvas_host.py`) served graphs whose nodes were Qt node classes, over TCP (default `127.0.0.1:0`). The headless host now is `weave-dev serve --tcp`, over native kernels and plugin sets.
     - It always loads Weave's own suites. `--load MODULE` imports more, `--plugins ROOT` serves `plugins.*`, and `--session FILE` loads a file first.
     - Loads go through the canvas's file commands, as File → Open does. It always serves the 1.1 draft.
     - It prints `weave-control: listening on HOST:PORT` and stops once its last client has gone.
@@ -245,7 +245,7 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - **Deferred: a retry button on a failed node.** A small ↻ in the header of a node that waits, which runs it as Run Node does. A new header control, so it needs a design pass first.
   - **Deferred: a count of waiting nodes in a status bar.** "N nodes failed — waiting for edits", selecting them on click. GPUI has no status bar yet.
 - With that, M2's smaller parity items are all done. What remains for M2 is its *done when*: a mixed Rust/Python graph evaluated in a built `weave-gpui.exe` with a bundled runtime, then round-tripped through the Qt app. That needs a hand-made `runtime/` folder, or M8's packaging.
-- **Done: M2's *done when*, checked end to end** (`rust/apps/weave-gpui/tools/smoke_bundled.py`, PASSED on Windows).
+- **Done: M2's *done when*, checked end to end** (`apps/weave-gpui/tools/smoke_bundled.py`, PASSED on Windows).
   - The script lays out an app folder by hand, as M8's installer will:
     - the built `weave-gpui.exe` (`--features plugins`);
     - `runtime/python`, a copy of the standalone CPython the dev interpreter was made from, with no third-party packages;

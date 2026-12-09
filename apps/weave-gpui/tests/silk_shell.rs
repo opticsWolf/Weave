@@ -51,7 +51,7 @@ impl Silk {
     }
 
     /// The window's client: `weave-view`'s `Local` over a session that carries
-    /// Silk's 38 kinds, its 23 port types and the `silk.*` namespace.
+    /// Silk's 53 kinds, its 23 port types and the `silk.*` namespace.
     fn client(&self) -> Local {
         weave_gpui::silk_client(self.runtime()).expect("a Silk session")
     }
@@ -150,7 +150,7 @@ fn the_catalog_and_the_extensions_are_the_silk_ones(cx: &mut TestAppContext) {
     let silk = Silk::new("catalog");
     let mut s = open_silk(cx, &silk);
 
-    // All 38 kinds are placeable: the session carries Silk, not just its views.
+    // All 53 kinds are placeable: the session carries Silk, not just its views.
     let kinds = silk_kinds(&mut s);
     let expected = weave_silk::declarations().len();
     assert!(expected >= 39, "expected >= 39 Silk kinds, got {expected}");
@@ -924,7 +924,7 @@ fn every_silk_form_r_and_form_c_node_encloses_its_controls_and_body_without_over
     let silk = Silk::new("enclosure");
     let mut s = open_silk(cx, &silk);
 
-    // All 38 kinds place: each far from its neighbours, so the canvas draws
+    // All 53 kinds place: each far from its neighbours, so the canvas draws
     // only the one a test looks at (it culls what is off screen).
     let kinds = silk_kinds(&mut s);
     assert_eq!(kinds.len(), weave_silk::declarations().len(), "{kinds:?}");

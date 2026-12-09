@@ -1,3 +1,5 @@
+> **Archive — Qt/Python era.** Retired with the PySide6 tree at tag `legacy-qt-v0.1`; kept as the design record of that tree, not as a guide to today's Rust tree (see [`README.md`](README.md)).
+
 # Weave Performance Refactor Plan
 
 **Written:** 2026-07-11 (audit of `main` @ `f625263`)

@@ -437,7 +437,7 @@ fn serve(mut socket: TcpStream) {
     let _ = socket.flush();
 }
 
-/// A graph over Silk's 38 kinds, host-driven as a compiled `main` builds it.
+/// A graph over Silk's 53 kinds, host-driven as a compiled `main` builds it.
 fn engine_over(host: &CompiledSilkHost) -> (Engine, Catalog) {
     let mut catalog = Catalog::builtin();
     register_catalog(&mut catalog, host.runtime().clone());

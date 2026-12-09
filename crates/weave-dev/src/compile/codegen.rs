@@ -766,7 +766,7 @@ pub struct SilkRunOutput {
     pub shutdown_ok: bool,
 }
 
-/// The catalogue a Silk graph runs on: the linked suites, plus Silk's 38
+/// The catalogue a Silk graph runs on: the linked suites, plus Silk's 53
 /// kinds, with the runtime their constructors reach.
 pub fn silk_catalog(runtime: &std::sync::Arc<weave_silk::SilkRuntime>) -> Catalog {
     let mut catalog = catalog();

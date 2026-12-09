@@ -12,9 +12,10 @@
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
-//! headless one (`python -m weave.control serve --tcp 127.0.0.1:7341`),
-//! authenticated with `--connect-token TOKEN` (or `--connect-token-file
-//! PATH`, or `$WEAVE_CONTROL_TOKEN`) when that server asks for a token.
+//! headless one (`weave-control --tcp 127.0.0.1:7341`, or `weave-dev serve
+//! --tcp 127.0.0.1:7341` with plugin sets loaded), authenticated with
+//! `--connect-token TOKEN` (or `--connect-token-file PATH`, or
+//! `$WEAVE_CONTROL_TOKEN`) when that server asks for a token.
 //! `--session` loads a saved session first.
 //! `--plugins` (built with the `plugins` feature) loads the plugin sets
 //! under ROOT into the window's own session; `--grant-new` says yes to

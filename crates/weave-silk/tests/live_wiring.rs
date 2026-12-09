@@ -27,7 +27,7 @@ fn host(name: &str) -> SilkHost {
     SilkHost::new(RuntimeConfig::at(root)).expect("a runtime in a temporary directory")
 }
 
-/// An engine over Silk's 38 kinds, host-driven as a shell's is.
+/// An engine over Silk's 53 kinds, host-driven as a shell's is.
 fn engine(host: &SilkHost) -> (Engine, Catalog) {
     let mut catalog = Catalog::builtin();
     register_catalog(&mut catalog, host.runtime().clone());

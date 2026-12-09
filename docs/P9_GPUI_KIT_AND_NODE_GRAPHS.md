@@ -15,7 +15,7 @@ All four projects were read from source: their crates.io releases, and GitHub fo
 
 `gpui_kit::application()` and `gpui_kit::init(cx)` start everything, and `#[gpui_kit::test]` replaces GPUI's test macro. The application never names GPUI, so a GPUI upgrade is a kit upgrade.
 
-**What it means for Weave.** The P3 shell (`rust/apps/weave-gpui`, about 650 lines over `weave-view`) is on `gpui` 0.2.2, which gpui-component has not supported since 0.5. P9 moves the shell to `gpui-kit = "0.8"`. The port is small: `weave-view`, where the logic and its tests live, knows no toolkit. The kit is edition 2024, as the shell must be.
+**What it means for Weave.** The P3 shell (`apps/weave-gpui`, about 650 lines over `weave-view`) is on `gpui` 0.2.2, which gpui-component has not supported since 0.5. P9 moves the shell to `gpui-kit = "0.8"`. The port is small: `weave-view`, where the logic and its tests live, knows no toolkit. The kit is edition 2024, as the shell must be.
 
 What the shell takes from the kit:
 
@@ -157,7 +157,7 @@ A native and WebAssembly editor, about 12,000 lines in one `lib.rs`, on `gpui-un
 
 **Rules for P9.**
 - A file that carries ported code keeps an SPDX line for each licence (for example `AGPL-3.0-only AND Apache-2.0`) and a comment naming the source file and version.
-- `rust/THIRD_PARTY_NOTICES.md` lists each source, its licence text and what was taken.
+- `THIRD_PARTY_NOTICES.md` lists each source, its licence text and what was taken.
 - Ported code goes into `weave-view`, toolkit-free and tested, never into the shell. Nothing from these projects becomes a dependency.
 
 ## 5. What P9 takes, in order

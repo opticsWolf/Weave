@@ -2,7 +2,7 @@
 
 Step 2 of the Rust roadmap. Step 1 split node logic from UI (`weave.spec`, `docs/DECLARATIVE_NODES.md`). This draft moves the **engine** into Rust and keeps everything else where it is:
 
-- **Rust:** wiring, dirty propagation, lazy pull, node states, caches, errors and scheduling (`rust/crates/weave-core`).
+- **Rust:** wiring, dirty propagation, lazy pull, node states, caches, errors and scheduling (`crates/weave-core`).
 - **Python, unchanged:** node declarations (`NodeDef`), the canvas and the panels.
 - **Either language:** a node's `compute`. It is a native Rust kernel or the definition's own Python method, under the same engine rules.
 
@@ -37,7 +37,7 @@ cargo test --workspace --release        # Rust tests
 cd crates/weave-py
 maturin build --release                 # wheel (abi3: any CPython >= 3.10)
 pip install ../../target/wheels/weave_rs-*.whl
-cd ../../.. && pytest tests/test_rust_backend.py && python rust/bench/bench.py
+cd ../../.. && pytest tests/test_rust_backend.py && python bench/bench.py
 ```
 
 Pinned to pyo3 0.29; it also builds unchanged against 0.30.1. Weave works without the extension: `weave.engine.rust_backend` imports without it, `available()` reports whether it is installed, and the parity tests skip.
@@ -137,7 +137,7 @@ The two documented differences:
 
 ## Benchmarks
 
-Measured with `python rust/bench/bench.py` on this sandbox: 2 CPUs, release build.
+Measured with `python bench/bench.py` on this sandbox: 2 CPUs, release build.
 
 | | Python engine | Rust engine, Python `compute` | Rust engine, native kernels |
 |---|---|---|---|

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The minimap: the whole graph small in a corner of the canvas, after Qt's
-//! `CanvasMinimap` (`weave/canvas/minimap.py`).
+//! `CanvasMinimap` (V6 `canvas/minimap.py`).
 //!
 //! It sits in one of the four corners and is moved by a Ctrl-drag that
 //! snaps to the nearest one. With auto-hide on (the pin button off) it

@@ -74,10 +74,10 @@ impl<R: BufRead, W: Write> LineClient<R, W> {
 }
 
 impl LineClient<BufReader<std::net::TcpStream>, std::net::TcpStream> {
-    /// Connect to a Weave serving TCP (`python -m weave.control serve
-    /// --tcp`, a canvas's `TcpConfig`, `weave-control --tcp`), with no
-    /// token: a server that asks for one refuses this client's first call
-    /// with `-32005` ([`ViewError::UNAUTHORIZED`]).
+    /// Connect to a Weave serving TCP (`weave-control --tcp`, `weave-dev
+    /// serve --tcp`, a canvas's `TcpConfig`), with no token: a server that
+    /// asks for one refuses this client's first call with `-32005`
+    /// ([`ViewError::UNAUTHORIZED`]).
     pub fn connect(addr: &str) -> std::io::Result<Self> {
         Self::connect_with_token(addr, None)
     }
@@ -160,7 +160,7 @@ impl Local {
 
     /// A document over a session somebody else built: what a shell that owns
     /// kinds of its own hands the view — `weave-gpui --features silk` passes
-    /// Silk's 38 kinds, 23 port types and `silk.*` namespace this way, so
+    /// Silk's 53 kinds, 23 port types and `silk.*` namespace this way, so
     /// `weave-view` links none of Silk and its layering stays acyclic
     /// (SILK_RUST_PLAN §17.1).
     pub fn with_session(session: Box<dyn weave_control::Session>) -> Self {

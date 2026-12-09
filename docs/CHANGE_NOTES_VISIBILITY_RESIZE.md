@@ -30,7 +30,7 @@ No changes to size-hint computation, `get_content_min_size()`, or `ToolTreeWidge
 ## Verification
 
 - New regression `tests/test_visibility_resize.py` (subprocess-isolated, real `SilkRoleNode` in a scene) asserts, on all pathways, both height == required **and** `proxy.size() == intended rect` (the overflow check), plus a canvas-realistic case with a populated 17-tool catalog + inherited hooks. Pathways for `apply_port_value`, minimize-toggle, mid-animation, and the populated-overflow case all fail without this fix.
-- Full suite: 156 tests pass. The suite retains a **pre-existing, unrelated** intermittent Qt teardown segfault (~1 in 5 runs) at the documented `interaction_harness.pump` / `test_widget_interaction` site — see `QT_TEST_SEGFAULT_FINDINGS.md`; no frames from the files changed here appear in the fault dumps.
+- Full suite: 156 tests pass. The suite retains a **pre-existing, unrelated** intermittent Qt teardown segfault (~1 in 5 runs) at the documented `interaction_harness.pump` / `test_widget_interaction` site — see `docs/archive/QT_TEST_SEGFAULT_FINDINGS.md`; no frames from the files changed here appear in the fault dumps.
 
 ## Note on a rejected approach
 

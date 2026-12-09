@@ -3,7 +3,7 @@
 
 //! # weave-silk: Silk inside Weave
 //!
-//! SILK_RUST_PLAN §17.1. Silk's 38 node kinds run as Weave nodes, their live
+//! SILK_RUST_PLAN §17.1. Silk's 53 node kinds run as Weave nodes, their live
 //! effects reach Weave's canvases, and one `Arc<SilkRuntime>` serves the
 //! process while a `silk.*` JSON-RPC namespace lets any front end drive it.
 //!

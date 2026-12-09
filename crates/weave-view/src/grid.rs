@@ -1,7 +1,7 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The canvas grid, as Qt's `GridRenderer` (`weave/canvas/grid.py`) draws
+//! The canvas grid, as Qt's `GridRenderer` (V6 `canvas/grid.py`) draws
 //! it: none, lines or dots, each plain or with every fifth line (or dot
 //! where two such lines cross) as an accent; and snapping to it.
 

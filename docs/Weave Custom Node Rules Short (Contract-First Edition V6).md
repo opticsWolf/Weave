@@ -1,3 +1,5 @@
+> **V6 compatibility reference.** The V6 node-authoring contract of the retired PySide6 tree (tag `legacy-qt-v0.1`), kept in place because Rust comments and the change notes cite its rule numbers. A node for today's Rust Weave starts at [`PYTHON_SDK.md`](PYTHON_SDK.md) (`weave_node`) or `weave-dev scaffold`.
+
 # Weave Custom Node Rules Short (Contract-First Edition V6)
 
 This document is the definitive architectural contract for writing custom nodes in the Weave framework.

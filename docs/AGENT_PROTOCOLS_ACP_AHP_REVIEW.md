@@ -283,7 +283,7 @@ provider = "python"
 module = "silk"
 ```
 
-A Rust-only Weave refuses `provider = "python"` components; it needs `native`, `wasm`, or `process`. See [`rust/crates/weave-control/src/native_plugins.rs`](../rust/crates/weave-control/src/native_plugins.rs) and [`rust/crates/weave-provider/src/lib.rs`](../rust/crates/weave-provider/src/lib.rs).
+A Rust-only Weave refuses `provider = "python"` components; it needs `native`, `wasm`, or `process`. See [`crates/weave-control/src/native_plugins.rs`](../crates/weave-control/src/native_plugins.rs) and [`crates/weave-provider/src/lib.rs`](../crates/weave-provider/src/lib.rs).
 
 An ACP/AHP process boundary is therefore valuable for the Rust transition: Silk’s Qt-free `functions/` runtime can run as an external process while the Rust core/GPUI speaks a protocol to it. That avoids converting Silk’s 40 Qt node classes just to use the agent runtime.
 
@@ -465,7 +465,7 @@ Weave’s control API already has AHP-like mechanics for graph state:
 - snapshots via `graph.describe`;
 - multiple connections and a server-owned request queue.
 
-See [`rust/crates/weave-control/src/lib.rs`](../rust/crates/weave-control/src/lib.rs) and [`rust/crates/weave-control/src/server.rs`](../rust/crates/weave-control/src/server.rs).
+See [`crates/weave-control/src/lib.rs`](../crates/weave-control/src/lib.rs) and [`crates/weave-control/src/server.rs`](../crates/weave-control/src/server.rs).
 
 That is important: **you do not need AHP to get Qt and GPUI editing the same graph.** You need AHP only to get them sharing the same **agent** session. Keep the boundary explicit:
 
@@ -696,10 +696,10 @@ For Silk specifically: **build the ACP edge first**. Design the session store an
 - [`weave/plugins/silk/nodes/agent.py`](../weave/plugins/silk/nodes/agent.py)
 - [`weave/plugins/silk/nodes/chat_display.py`](../weave/plugins/silk/nodes/chat_display.py)
 - [`weave/plugins/silk/weave-plugin.toml`](../weave/plugins/silk/weave-plugin.toml)
-- [`rust/crates/weave-control/src/lib.rs`](../rust/crates/weave-control/src/lib.rs)
-- [`rust/crates/weave-control/src/server.rs`](../rust/crates/weave-control/src/server.rs)
-- [`rust/crates/weave-control/src/native_plugins.rs`](../rust/crates/weave-control/src/native_plugins.rs)
-- [`rust/crates/weave-provider/src/lib.rs`](../rust/crates/weave-provider/src/lib.rs)
+- [`crates/weave-control/src/lib.rs`](../crates/weave-control/src/lib.rs)
+- [`crates/weave-control/src/server.rs`](../crates/weave-control/src/server.rs)
+- [`crates/weave-control/src/native_plugins.rs`](../crates/weave-control/src/native_plugins.rs)
+- [`crates/weave-provider/src/lib.rs`](../crates/weave-provider/src/lib.rs)
 
 ### Silk documentation
 

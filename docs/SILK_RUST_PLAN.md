@@ -55,7 +55,7 @@ and gets a decision.
   **"Drop"** means the Python piece was a workaround for Python or Qt and has no Rust
   equivalent.
 - Python paths are relative to `weave/plugins/silk/`. Rust paths are relative to the
-  future `opticsWolf/Silk` workspace root unless they start with `rust/`, which means
+  future `opticsWolf/Silk` workspace root unless they start with `crates/` or `apps/`, which means
   Weave's workspace.
 - Sizes are measured line counts (`wc -l`). Estimates are the expected Rust size, not
   effort.
@@ -124,12 +124,12 @@ already follows: *input joins a run only at a step boundary* (§6.4).
 
 | Seam | Where | State |
 |---|---|---|
-| Namespace dispatch on the control session | `rust/crates/weave-control/src/native.rs:112` `register_namespace(prefix, handler)` | **done**; tested with `"silk"` |
-| Live mid-compute effects | `rust/crates/weave-core/src/node.rs` `Context::{display, stream, progress}`, `LiveFrame` over `mpsc` | **done** (§4.2 item 1) |
+| Namespace dispatch on the control session | `crates/weave-control/src/native.rs:112` `register_namespace(prefix, handler)` | **done**; tested with `"silk"` |
+| Live mid-compute effects | `crates/weave-core/src/node.rs` `Context::{display, stream, progress}`, `LiveFrame` over `mpsc` | **done** (§4.2 item 1) |
 | `pulse(port, payload)` | `node.rs:498` | **done** |
 | `weave-gpui-ext` | `ControlRenderer`, `BodyRenderer` (`BelowForm` / full body), `DockExtension`, `ExtensionHost::{set_param, press_action, call_control, set_status}`, opaque fallbacks | **done** (M3b); `weave-gpui` depends on it |
-| `weave:fn@1.0` | `rust/crates/weave-contracts/contracts/weave-fn/1.0/fn.wit`, `WasmFunctionNode` | **frozen**, Phase 2c done |
-| `Declaration.supersedes` | `rust/crates/weave-core/src/declaration.rs:196` | **done** |
+| `weave:fn@1.0` | `crates/weave-contracts/contracts/weave-fn/1.0/fn.wit`, `WasmFunctionNode` | **frozen**, Phase 2c done |
+| `Declaration.supersedes` | `crates/weave-core/src/declaration.rs:196` | **done** |
 | V6 graph loading | `weave-core/src/serial.rs`, fixture `weave-control/tests/fixtures/v6_suites.weave` | done for stdlib/NumPy/Polars/Veil; Silk not yet |
 | `--legacy` | `weave-gpui --legacy` runs Python Weave offscreen | the only way to run Python Silk today |
 
@@ -166,7 +166,7 @@ loop still has no inbox in the middle of a step. Update Silk's `18-design-rules.
 ### R3 — Silk must not depend on Weave, but must speak Weave's contracts
 
 `silk-nodes` has to produce `weave-declaration-1` declarations. `silk-tools` has to load
-`weave:fn@1.0` components. Both contracts live in `rust/crates/weave-contracts`.
+`weave:fn@1.0` components. Both contracts live in `crates/weave-contracts`.
 
 **Decision.**
 
@@ -414,7 +414,7 @@ macrame-db   = "0.22"            # lib name `macrame`; floor 0.22 as Python Silk
 okfgraph     = { version = "0.18", default-features = false, features = ["client"] }   # R4; 0.17 client sends no token, a 0.18 daemon answers 401
 rmcp         = { version = "=3.11.0", features = ["client", "transport-child-process", "transport-streamable-http-client"] }  # same pin as okfgraph
 agent-client-protocol = "*"      # pinned exactly at Phase 3 start
-wasmtime     = { version = "<same as Weave rust/Cargo.toml>" }   # one wasmtime in weave-gpui.exe
+wasmtime     = { version = "<same as Weave Cargo.toml>" }   # one wasmtime in weave-gpui.exe
 wasmtime-wasi = { version = "<same>" }
 cap-std      = "3"
 similar      = "2"
@@ -438,7 +438,7 @@ axum         = { version = "0.8", default-features = false, features = ["json", 
 
 1. `wasmtime`, `gpui-kit`, `lace-gpui`, `lace-widgets`, `serde_json` (with `preserve_order`)
    and `tokio` resolve to the same versions in `Silk/Cargo.lock` and Weave's
-   `rust/Cargo.lock`. Otherwise Cargo builds two copies into `weave-gpui.exe`.
+   `Cargo.lock`. Otherwise Cargo builds two copies into `weave-gpui.exe`.
 2. `cargo tree -p silk-runtime -e normal` shows no `ort`, `lbug`, `pyo3`, `qt*` or `llama*`.
 
 ### 3.4 Features
@@ -1218,9 +1218,11 @@ Target ~2.5–3k lines. Python sources: `file_grants.py`, `tools/file_sandbox.py
 - Windows rules (new, explicit): reject `\\?\` and device paths (`\\.\`, `CON`, `NUL`, …),
   alternate data streams (`file.txt:stream`), and 8.3 short names (by canonicalizing).
   Comparison is case-insensitive on Windows.
-- `FileGrants::open_dir(root, grant) -> cap_std::fs::Dir`. Every file tool works *through*
-  a `Dir` handle, so a TOCTOU swap of a symlink after the check still cannot escape
-  (cap-std resolves under the handle).
+- The check-then-open gap is closed **after** the open, in `silk-sandbox::handle`: a file
+  tool opens the path the grant check approved, then asks the *handle* where it really landed
+  (`GetFinalPathNameByHandleW` on Windows, `/proc/self/fd/<n>` on Linux) and refuses a file
+  with more than one hard link. There is no `cap-std` `Dir` here and no `dirfd` — Windows has
+  no `dirfd` — so the opened handle itself is the capability.
 
 ### 8.2 Locks
 
@@ -1734,6 +1736,11 @@ it is a real second front end (web or mobile) that must join a running agent ses
 Target ~8–10k lines (Python `nodes/`: 16k lines, much of it Qt layout).
 
 ### 15.1 The reconciled inventory (40 classes → 38 kinds + 2 aliases)
+
+**As built (Silk `v0.3.0`, the tag Weave pins): `silk-nodes` ships 53 kinds** — the 38 of M-S9,
+the 14 M-S10 kinds, and `silk.vram_manager` — with 23 port types in `silk-wire`. The 40 V6 class
+names below are *refused* on the catalog (`LEGACY_V6_CLASSES`), not aliased (§18, M-S9d), so the
+`supersedes` column is the plan-time design and this table stays the plan-time record.
 
 Kind ids are `silk.<name>`. Each kind's declaration has `supersedes: ["<V6 class>"]`, so V6
 graphs load through Weave's existing mechanism. **Form** means how it renders:
@@ -2601,7 +2608,7 @@ Not in the suite, unlike §19.3's list:
   3. **Done:** Fast-forwarded `opticsWolf/Silk` `main` → `dev_rustify` (`6f2813c`, linear
      history, zero force-push) and pushed `main`, `dev_rustify`, `v0.1-python-archive`, and
      `v0.2.1`.
-  4. **Done (git-tag switch):** Switched `rust/crates/weave-silk/Cargo.toml` from local
+  4. **Done (git-tag switch):** Switched `crates/weave-silk/Cargo.toml` from local
      submodule path deps to `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`.
      In M9: drop the `--legacy` loading path completely (no legacy Qt Silk graphs require
      runtime support post-M9), migrate the 4 v7 fixture files & `fn-guest` out of the

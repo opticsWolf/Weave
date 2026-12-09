@@ -1,3 +1,5 @@
+> **V6 compatibility reference.** The V6 node-authoring guide of the retired PySide6 tree (tag `legacy-qt-v0.1`), kept in place because Rust comments, the linter rulebook and the change notes cite its section numbers. A node for today's Rust Weave starts at [`PYTHON_SDK.md`](PYTHON_SDK.md) (`weave_node`) or `weave-dev scaffold`.
+
 # Weave Custom Node Implementation Guidelines -v6
 
 *Synthesized from framework source (`node/base`, `node/threaded`, `widgetcore`, `panel/mirror_contracts`, `widgetcore/binding_policy`, `node/port_registry`) and V5/V6 specifications. This document supersedes all prior versions.*

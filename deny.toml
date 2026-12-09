@@ -4,7 +4,7 @@
 #
 # Weave is AGPL-3.0-only (`LICENSES/AGPL-3.0-only.txt`, `[workspace.package]`),
 # so every third-party crate in the graph has to be compatible with that, and
-# the bans below are the boundary `docs/HEADLESS_CLI_PLAN.md` and the Silk plan
+# the bans below are the boundary `docs/archive/HEADLESS_CLI_PLAN.md` and the Silk plan
 # draw: the Rust tree has no Python, no ML runtime, and exactly one SQLite.
 #
 # The distinction that matters when reading a failure: `cargo deny check` audits

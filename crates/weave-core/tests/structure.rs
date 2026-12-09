@@ -3,8 +3,8 @@
 
 //! Dynamic shape hosted by the engine (R6, manifest P1): a node whose
 //! ports and parameters are a function of its structure keys, with the
-//! rules of `weave/spec/structure.py` (`StructureTracker`) and of the
-//! canvas host (`weave/node/spec_host.py`: keep by name, park what goes,
+//! rules of the V6 `spec/structure.py` (`StructureTracker`) and of the
+//! canvas host (`node/spec_host.py`: keep by name, park what goes,
 //! bring it back).
 
 use std::sync::Arc;

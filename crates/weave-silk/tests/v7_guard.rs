@@ -54,7 +54,7 @@ impl Silk {
         self.host.runtime().clone()
     }
 
-    /// A real `weave-control` session carrying Silk's 38 kinds, its 23 port
+    /// A real `weave-control` session carrying Silk's 53 kinds, its 23 port
     /// types, the `silk.*` namespace and the V6 guard.
     fn session(&self) -> (Control, NativeSession) {
         let session = native_session(self.runtime()).expect("a Silk session");
@@ -150,7 +150,7 @@ fn the_catalog_registers_the_38_v7_kinds_and_refuses_the_40_v6_classes() {
     let core_kinds = catalog.kinds().len();
     register_catalog(&mut catalog, silk.runtime());
 
-    // 38/38 v7 kinds, every one of them placeable by kind and by class, and
+    // 53/53 v7 kinds, every one of them placeable by kind and by class, and
     // none of them refused.
     let mut registered = 0;
     for entry in silk_nodes::catalog() {
@@ -450,7 +450,7 @@ fn the_four_v7_fixtures_load_without_a_placeholder_or_a_dropped_wire() {
             assert_eq!(node["placeholder"], json!(false), "{name}: {} is a placeholder", node["uid"]);
             let kind = node["kind"].as_str().expect("a kind");
             assert!(kind.starts_with("silk."), "{name}: {kind} is a v7 Silk kind");
-            assert!(silk_nodes::kind(kind).is_some(), "{name}: {kind} is one of the 38");
+            assert!(silk_nodes::kind(kind).is_some(), "{name}: {kind} is one of the 53");
             assert!(!is_legacy_v6_class(kind), "{name}: {kind} is not a V6 class");
         }
         assert_eq!(loaded["dropped_wires"], json!([]), "{name}: no dropped wire");

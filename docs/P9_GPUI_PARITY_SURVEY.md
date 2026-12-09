@@ -1,6 +1,6 @@
 # P9: what the GPUI canvas still needs, and where to take it from
 
-This note follows `P9_GPUI_KIT_AND_NODE_GRAPHS.md`. It answers two questions for the GPUI shell (`rust/apps/weave-gpui` over `weave-view`):
+This note follows `P9_GPUI_KIT_AND_NODE_GRAPHS.md`. It answers two questions for the GPUI shell (`apps/weave-gpui` over `weave-view`):
 
 1. What is still worth taking from the three GPUI node editors (gpui-flow, ferrum-flow, gpui-node-graph with node-graph-core)?
 2. Which theming and control features of the Qt canvas (`weave/canvas`, `weave/node`, `weave/group`, `weave/themes`) the GPUI canvas lacks, and where each one should live.
@@ -9,7 +9,7 @@ The rule from P9 still holds. Logic and gestures go into `weave-view`, toolkit-f
 
 ## 1. The three node editors: taken, and still open
 
-**Taken already** (see `rust/THIRD_PARTY_NOTICES.md`):
+**Taken already** (see `THIRD_PARTY_NOTICES.md`):
 
 | From | Into `weave-view` | Status |
 |---|---|---|
@@ -131,4 +131,4 @@ A GPUI theme file is the JSON Qt's `StyleManager.save_to_file` writes: style cat
 Code taken from the three editors keeps the rules in `P9_GPUI_KIT_AND_NODE_GRAPHS.md` §4:
 - an SPDX line for each licence;
 - a header naming the source file and version;
-- an entry in `rust/THIRD_PARTY_NOTICES.md`.
+- an entry in `THIRD_PARTY_NOTICES.md`.

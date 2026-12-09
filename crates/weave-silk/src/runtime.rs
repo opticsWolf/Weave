@@ -53,7 +53,7 @@ pub fn detach() {
 
 // ── sessions: Silk inside `weave-control` ────────────────────────────────
 
-/// Register Silk's 38 kinds on *catalog*, with the runtime their kernels reach,
+/// Register Silk's 53 kinds on *catalog*, with the runtime their kernels reach,
 /// and refuse Silk's 40 V6 class names on it (§18, M-S9d: v7 does not migrate
 /// them, so a session that holds one names it and its replacement instead of
 /// loading it).
@@ -66,7 +66,7 @@ pub fn attach_to_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
 }
 
 /// A `weave-control` session with Silk in it: the native host catalog
-/// ([`host_catalog`](weave_control::native::host_catalog)) plus Silk's 38 kinds,
+/// ([`host_catalog`](weave_control::native::host_catalog)) plus Silk's 53 kinds,
 /// Silk's 23 port types on its engine, and the `silk.*` namespace on its control
 /// API.
 ///
@@ -129,7 +129,7 @@ pub fn finish_compiled_session(
 }
 
 /// A session with a plugin host *and* Silk in it: the sets under *roots* load
-/// through `plugins.*` into the same document as Silk's 38 kinds, so a plugin
+/// through `plugins.*` into the same document as Silk's 53 kinds, so a plugin
 /// set's node and a Silk node are two nodes of one graph and wire to each other.
 ///
 /// *grants* is the project's grants file (`None`: answers kept in memory) and

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Elements as text, the way a table display shows them: what
-//! `weave/widgets/table_source.py` (`format_cell`) gives in Python, so a
+//! the V6 `table_source.py` (`format_cell`) gave in Python, so a
 //! table reads the same in Qt and in a front end of the control API. A
 //! real float is `f"{x:.6g}"`, every other element is Python's `str`
 //! (`True`, `3`, `(1+2j)`).

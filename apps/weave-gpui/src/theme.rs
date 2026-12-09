@@ -3,7 +3,7 @@
 
 //! Node themes: Weave's *Basic* and *Neo* looks, on Lace's palettes.
 //!
-//! A port of `weave/themes/basic_themes.py` onto `lace-gpui`: each of
+//! A port of the V6 `themes/basic_themes.py` onto `lace-gpui`: each of
 //! Lace's eight Basics palettes (midnight to light) crossed with one of two
 //! node geometries,
 //!

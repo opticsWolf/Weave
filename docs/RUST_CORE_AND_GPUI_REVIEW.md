@@ -35,7 +35,7 @@ In one sentence:
 | Rust core (`weave-core`) | ~11.3k lines, ~132 tests |
 | Toolkit-free view (`weave-view`) | ~7.4k lines, ~50 tests |
 | GPUI shell (`weave-gpui`, including tests) | ~6.9k lines, ~11 shell tests |
-| Rust test functions in the `rust/` tree | ~298 |
+| Rust test functions in the Rust tree | ~298 |
 | Python test functions in `tests/` | ~1,472 |
 | Registered node classes in the state manifest | 128 |
 | Declarative `NodeDef` nodes | 13 (six static, seven dynamic) |
@@ -51,9 +51,9 @@ This is a static review of the current tree plus targeted checks, not a full tes
 
 - Rust test counts are counts of test functions in source, not a recorded pass/fail run.
 - Python test counts are counts of `def test_` functions in `tests/`.
-- `weave_rs` is not installed in this checkout's `.venv`, and there are no built wheels under `rust/target/wheels/`, so the Rust canvas paths cannot be exercised here without building the extension first.
+- `weave_rs` is not installed in this checkout's `.venv`, and there are no built wheels under `target/wheels/`, so the Rust canvas paths cannot be exercised here without building the extension first.
 - `pytest` is not installed in this checkout's `.venv`, so the Python suite was not run for this review.
-- A prebuilt `rust/apps/weave-gpui/target/release/weave-gpui.exe` exists and was checked with `--help`; no windowed session was run.
+- A prebuilt `apps/weave-gpui/target/release/weave-gpui.exe` exists and was checked with `--help`; no windowed session was run.
 
 The architectural conclusions come from the code in the referenced modules and from the project's own recorded results in `RUST_CORE_DRAFT.md` and `RUST_UNTANGLE_PLAN.md`.
 
@@ -65,11 +65,11 @@ The architectural conclusions come from the code in the referenced modules and f
 
 `weave-core` is a genuine standalone engine with no Python or GUI dependency:
 
-- [`rust/crates/weave-core/src/engine.rs`](../rust/crates/weave-core/src/engine.rs) — nodes, wires, parameters, dirty propagation, lazy pull, jobs, events, parallel evaluation.
-- [`rust/crates/weave-core/src/node.rs`](../rust/crates/weave-core/src/node.rs) — `NodeSpec` (ports/parameters), `Kernel` (`compute`), `Hooks` (`Action`, `on_finished`, dynamic shape), `NodeState`, `Role`.
-- [`rust/crates/weave-core/src/topo.rs`](../rust/crates/weave-core/src/topo.rs) — closure, topological order, pull planning.
-- [`rust/crates/weave-core/src/serial.rs`](../rust/crates/weave-core/src/serial.rs) — `weave-headless-1.0` graph files.
-- [`rust/crates/weave-core/src/kernels/`](../rust/crates/weave-core/src/kernels/) — native kernels and catalog.
+- [`crates/weave-core/src/engine.rs`](../crates/weave-core/src/engine.rs) — nodes, wires, parameters, dirty propagation, lazy pull, jobs, events, parallel evaluation.
+- [`crates/weave-core/src/node.rs`](../crates/weave-core/src/node.rs) — `NodeSpec` (ports/parameters), `Kernel` (`compute`), `Hooks` (`Action`, `on_finished`, dynamic shape), `NodeState`, `Role`.
+- [`crates/weave-core/src/topo.rs`](../crates/weave-core/src/topo.rs) — closure, topological order, pull planning.
+- [`crates/weave-core/src/serial.rs`](../crates/weave-core/src/serial.rs) — `weave-headless-1.0` graph files.
+- [`crates/weave-core/src/kernels/`](../crates/weave-core/src/kernels/) — native kernels and catalog.
 
 The engine fixes real problems in the Python engine, including the deep-lazy-pull recursion bug documented in [`RUST_CORE_DRAFT.md`](RUST_CORE_DRAFT.md).
 
@@ -77,9 +77,9 @@ The engine fixes real problems in the Python engine, including the deep-lazy-pul
 
 The things that make an editor shareable by multiple front ends are in the core:
 
-- [`rust/crates/weave-core/src/document.rs`](../rust/crates/weave-core/src/document.rs) — edits as operations with inverses, by stable uid.
-- [`rust/crates/weave-core/src/history.rs`](../rust/crates/weave-core/src/history.rs) — macro closing, merge windows, restore settling, revision and clean mark.
-- [`rust/crates/weave-core/src/fence.rs`](../rust/crates/weave-core/src/fence.rs) — evaluation tokens that release on drop.
+- [`crates/weave-core/src/document.rs`](../crates/weave-core/src/document.rs) — edits as operations with inverses, by stable uid.
+- [`crates/weave-core/src/history.rs`](../crates/weave-core/src/history.rs) — macro closing, merge windows, restore settling, revision and clean mark.
+- [`crates/weave-core/src/fence.rs`](../crates/weave-core/src/fence.rs) — evaluation tokens that release on drop.
 - `bindings` — surfaces, host-recorded writes, display/stream fan-out.
 
 The canvas already has a Rust-backed undo manager and document path:
@@ -92,9 +92,9 @@ This is covered in detail in [`RUST_UNTANGLE_PLAN.md`](RUST_UNTANGLE_PLAN.md), e
 
 ### 2.3 Python bridge
 
-[`rust/crates/weave-py`](../rust/crates/weave-py) builds `weave_rs`.
+[`crates/weave-py`](../crates/weave-py) builds `weave_rs`.
 
-- [`rust/crates/weave-py/src/lib.rs`](../rust/crates/weave-py/src/lib.rs) exposes `Engine`, `Job`, `History`, `Document`, `Bindings`, `ComputeContext`, `NodeUI`, `run_kernel`, and the Python-kernel bridge.
+- [`crates/weave-py/src/lib.rs`](../crates/weave-py/src/lib.rs) exposes `Engine`, `Job`, `History`, `Document`, `Bindings`, `ComputeContext`, `NodeUI`, `run_kernel`, and the Python-kernel bridge.
 - `PyKernel` implements the Rust `Kernel` trait by calling a Python object’s `compute(inputs, ctx)`.
 - [`weave/engine/rust_backend.py`](../weave/engine/rust_backend.py) provides `RustGraph`, `RustNode`, and the definition-to-engine recipe.
 - [`weave/engine/rust_document.py`](../weave/engine/rust_document.py) provides `RustDocument`, `RustBindings`, and `Surface`.
@@ -116,25 +116,25 @@ The docs claim the canvas and undo suites are at parity with the flags on. The R
 
 ### 2.5 Control API and plugin host
 
-- [`rust/crates/weave-control`](../rust/crates/weave-control) — JSON-RPC-style control API, TCP/stdio, MCP adapter, document ops, `graph.kinds`, `node.form`, `node.timing`, `session.save/load`.
-- [`rust/crates/weave-plugin`](../rust/crates/weave-plugin) and [`rust/crates/weave-provider`](../rust/crates/weave-provider) — plugin manifests, capabilities, grants, namespaces, WASM/library/process providers, hot reload.
-- [`rust/crates/weave-contracts`](../rust/crates/weave-contracts) — frozen contract revisions.
+- [`crates/weave-control`](../crates/weave-control) — JSON-RPC-style control API, TCP/stdio, MCP adapter, document ops, `graph.kinds`, `node.form`, `node.timing`, `session.save/load`.
+- [`crates/weave-plugin`](../crates/weave-plugin) and [`crates/weave-provider`](../crates/weave-provider) — plugin manifests, capabilities, grants, namespaces, WASM/library/process providers, hot reload.
+- [`crates/weave-contracts`](../crates/weave-contracts) — frozen contract revisions.
 - [`weave/control`](../weave/control) — Python hosts and clients.
 
 This is what lets a GPUI window, a Qt canvas, an agent harness and a headless server all edit the same graph through the same undoable operations.
 
 ### 2.6 GPUI front end
 
-[`rust/apps/weave-gpui`](../rust/apps/weave-gpui) is a real shell over [`weave-view`](../rust/crates/weave-view), not a mock:
+[`apps/weave-gpui`](../apps/weave-gpui) is a real shell over [`weave-view`](../crates/weave-view), not a mock:
 
-- [`rust/apps/weave-gpui/src/main.rs`](../rust/apps/weave-gpui/src/main.rs) — `--connect`, `--session`, `--theme`, `--plugins`.
-- [`rust/apps/weave-gpui/src/lib.rs`](../rust/apps/weave-gpui/src/lib.rs) — window, canvas painting, node chrome, forms, inspector, forms for standard controls.
-- [`rust/apps/weave-gpui/src/menu.rs`](../rust/apps/weave-gpui/src/menu.rs) — background/node/port/wire menus, searchable catalog, themes, panels, layouts.
-- [`rust/apps/weave-gpui/src/dock.rs`](../rust/apps/weave-gpui/src/dock.rs) — inspectors and mirrors on the kit dock.
-- [`rust/apps/weave-gpui/src/map.rs`](../rust/apps/weave-gpui/src/map.rs) — minimap.
-- [`rust/crates/weave-view/src/actions.rs`](../rust/crates/weave-view/src/actions.rs) — stable command ids and key bindings.
-- [`rust/crates/weave-view/src/canvas.rs`](../rust/crates/weave-view/src/canvas.rs) — gestures, wire pick-up, snapping, selection, copy/paste.
-- [`rust/crates/weave-view/src/form.rs`](../rust/crates/weave-view/src/form.rs) — toolkit-free forms from declaration rows.
+- [`apps/weave-gpui/src/main.rs`](../apps/weave-gpui/src/main.rs) — `--connect`, `--session`, `--theme`, `--plugins`.
+- [`apps/weave-gpui/src/lib.rs`](../apps/weave-gpui/src/lib.rs) — window, canvas painting, node chrome, forms, inspector, forms for standard controls.
+- [`apps/weave-gpui/src/menu.rs`](../apps/weave-gpui/src/menu.rs) — background/node/port/wire menus, searchable catalog, themes, panels, layouts.
+- [`apps/weave-gpui/src/dock.rs`](../apps/weave-gpui/src/dock.rs) — inspectors and mirrors on the kit dock.
+- [`apps/weave-gpui/src/map.rs`](../apps/weave-gpui/src/map.rs) — minimap.
+- [`crates/weave-view/src/actions.rs`](../crates/weave-view/src/actions.rs) — stable command ids and key bindings.
+- [`crates/weave-view/src/canvas.rs`](../crates/weave-view/src/canvas.rs) — gestures, wire pick-up, snapping, selection, copy/paste.
+- [`crates/weave-view/src/form.rs`](../crates/weave-view/src/form.rs) — toolkit-free forms from declaration rows.
 
 Recent commits after the P9 survey added keybindings, context menus, a searchable catalog, minimap, themes, panels, layouts, resize/rename, pulse and state tints. Some rows in [`P9_GPUI_PARITY_SURVEY.md`](P9_GPUI_PARITY_SURVEY.md) are therefore historical rather than current.
 
@@ -144,9 +144,9 @@ Recent commits after the P9 survey added keybindings, context menus, a searchabl
 - [`weave/spec/fields.py`](../weave/spec/fields.py) — `Input`, `Output`, `Float`, `Int`, `Bool`, `Choice`, `Text`, `Display`, `Progress`, `Action`, separators and headings.
 - [`weave/spec/declaration.py`](../weave/spec/declaration.py) — `weave-declaration-1`, `declare`, `control_schema`, `probe`, `form_schema`, `lint`.
 - [`weave/widgetcore/spec_render.py`](../weave/widgetcore/spec_render.py) — the Qt renderer. Its docstring says it is the only module that knows which Qt widget stands for which control kind.
-- [`rust/crates/weave-view/src/form.rs`](../rust/crates/weave-view/src/form.rs) — the non-Qt renderer built from the same rows.
+- [`crates/weave-view/src/form.rs`](../crates/weave-view/src/form.rs) — the non-Qt renderer built from the same rows.
 - [`weave/sdk`](../weave/sdk) — Python `@node`/`NodeDef` authoring, worker protocol, component build, Rust scaffold.
-- [`rust/sdk/weave-node`](../rust/sdk/weave-node) — Rust guest SDK: one `#[derive(Node)]` struct, exported to native library, WASM, child process, or compiled-in.
+- [`sdk/weave-node`](../sdk/weave-node) — Rust guest SDK: one `#[derive(Node)]` struct, exported to native library, WASM, child process, or compiled-in.
 - [`weave_lint/node_state_manifest.json`](../weave_lint/node_state_manifest.json) — the recorded declarations/signatures for the node set.
 
 This is the most important achievement for a GUI-neutral node model. A node’s ports, controls, defaults, ranges, visibility rules and metadata can be read as data by the core, the palette, the linter, an agent and any renderer.
@@ -164,12 +164,12 @@ WEAVE_RUST_CANVAS=1
 WEAVE_RUST_UNDO=1
 ```
 
-Both default to off. A fresh checkout without `weave_rs` runs pure Python; if a flag is set but the extension is missing, the canvas warns and falls back. In this checkout, `.venv` does not contain `weave_rs`, and there is no wheel in `rust/target/wheels/`, so the Rust paths are not the default experience yet.
+Both default to off. A fresh checkout without `weave_rs` runs pure Python; if a flag is set but the extension is missing, the canvas warns and falls back. In this checkout, `.venv` does not contain `weave_rs`, and there is no wheel in `target/wheels/`, so the Rust paths are not the default experience yet.
 
 The extension is built with:
 
 ```bash
-cd rust/crates/weave-py
+cd crates/weave-py
 maturin build --release
 pip install ../../target/wheels/weave_rs-*.whl
 ```
@@ -183,7 +183,7 @@ GPUI can run in two ways:
 - **Remote:** `weave-gpui --connect HOST:PORT` talks to a Python Weave serving the control API. The Python side can be a headless document or a Qt canvas.
 - **Local:** without `--connect`, it starts `Local::native()` and opens a native document in the Rust process.
 
-The local default is important: [`rust/crates/weave-view/src/client.rs`](../rust/crates/weave-view/src/client.rs) builds `NativeSession::with_catalog()`, whose catalog is the four core kernels. Without `--plugins`, a local GPUI window has a very small node palette. To see the real node library, either connect to a Python host or build with `--features plugins` and load plugin sets.
+The local default is important: [`crates/weave-view/src/client.rs`](../crates/weave-view/src/client.rs) builds `NativeSession::with_catalog()`, whose catalog is the four core kernels. Without `--plugins`, a local GPUI window has a very small node palette. To see the real node library, either connect to a Python host or build with `--features plugins` and load plugin sets.
 
 In the existing code, the full legacy library is available over the control API only from a **live Qt canvas**. A headless Python document registers only `NodeDef` definitions:
 
@@ -208,7 +208,7 @@ A Rust-only Weave has no in-process Python. It can still load:
 - WASM components,
 - child-process components, including Python `.py` workers.
 
-The Rust-only plugin host is [`rust/crates/weave-control/src/native_plugins.rs`](../rust/crates/weave-control/src/native_plugins.rs). It explicitly refuses `provider = "python"` components because those are the Python host’s. It accepts `process`, `native` and, with the feature, `wasm`.
+The Rust-only plugin host is [`crates/weave-control/src/native_plugins.rs`](../crates/weave-control/src/native_plugins.rs). It explicitly refuses `provider = "python"` components because those are the Python host’s. It accepts `process`, `native` and, with the feature, `wasm`.
 
 **Assessment:** the engine is ready; the node ecosystem is not. A Rust-only app today is viable for a graph built from native kernels and packaged plugin sets, not for the existing 100+ Qt node classes.
 
@@ -227,7 +227,7 @@ Python process
             └─ Python NodeDef or V6 compute
 ```
 
-`PyKernel` in [`rust/crates/weave-py/src/lib.rs`](../rust/crates/weave-py/src/lib.rs) implements the Rust `Kernel` trait by calling Python. The bridge in [`weave/engine/rust_backend.py`](../weave/engine/rust_backend.py) builds the node’s declaration, kernel, ports, parameters and dynamic structure.
+`PyKernel` in [`crates/weave-py/src/lib.rs`](../crates/weave-py/src/lib.rs) implements the Rust `Kernel` trait by calling Python. The bridge in [`weave/engine/rust_backend.py`](../weave/engine/rust_backend.py) builds the node’s declaration, kernel, ports, parameters and dynamic structure.
 
 Consequences:
 
@@ -242,7 +242,7 @@ This is why “do I need to rewrite all nodes?” is **no** if you keep Python a
 
 A Rust-only host can start Python node files as child processes. An artefact whose path ends in `.py` is treated as a Python node file:
 
-- [`rust/crates/weave-provider/src/process.rs`](../rust/crates/weave-provider/src/process.rs) starts `python -m weave.sdk.worker FILE`.
+- [`crates/weave-provider/src/process.rs`](../crates/weave-provider/src/process.rs) starts `python -m weave.sdk.worker FILE`.
 - [`weave/sdk/worker.py`](../weave/sdk/worker.py) speaks the `weave-node 1.1` process binding.
 - Arrays cross through shared memory; each compute gets a fresh node instance with saved state restored.
 - A crash takes down the worker, not Weave.
@@ -377,9 +377,9 @@ The node model is deliberately split:
 | Edits/undo | `RustDocument` | `Document`, `History` |
 | Remote access | control API | `weave-control` |
 
-The Rust `NodeSpec` and `Kernel` are in [`rust/crates/weave-core/src/node.rs`](../rust/crates/weave-core/src/node.rs). The declaration format is described at the top of [`weave/spec/declaration.py`](../weave/spec/declaration.py).
+The Rust `NodeSpec` and `Kernel` are in [`crates/weave-core/src/node.rs`](../crates/weave-core/src/node.rs). The declaration format is described at the top of [`weave/spec/declaration.py`](../weave/spec/declaration.py).
 
-Both form renderers consume the same control schema. The Qt renderer is [`weave/widgetcore/spec_render.py`](../weave/widgetcore/spec_render.py); the toolkit-free renderer is [`rust/crates/weave-view/src/form.rs`](../rust/crates/weave-view/src/form.rs). The latter explicitly handles the standard control kinds and maps anything unknown to `Widget::Opaque`.
+Both form renderers consume the same control schema. The Qt renderer is [`weave/widgetcore/spec_render.py`](../weave/widgetcore/spec_render.py); the toolkit-free renderer is [`crates/weave-view/src/form.rs`](../crates/weave-view/src/form.rs). The latter explicitly handles the standard control kinds and maps anything unknown to `Widget::Opaque`.
 
 ### 6.2 What “GUI-neutral” covers today
 
@@ -462,10 +462,10 @@ The limitation is coverage, not architecture.
 
 This is easy to miss:
 
-- `python -m weave.control serve --bundled` loads Weave’s suites, but [`headless_document`](../weave/control/__init__.py) registers only `NodeDef` definitions.
+- The headless host (`weave-dev serve` now; `weave.control`'s `serve --bundled` in the Qt tree) loads Weave’s suites, but a headless document registers only `NodeDef` definitions.
 - It does not run V6 Qt nodes.
 - Therefore a headless Python server + GPUI gives you the declarative/native/plugin node set, not the legacy Qt library.
-- To use the legacy library with GPUI today, connect GPUI to a **live Qt canvas** serving the control API, as in [`weave_gui_rust_example_app.py`](../weave_gui_rust_example_app.py).
+- To use the legacy library with GPUI before `M9` retired the Qt tree, connect GPUI to a **live Qt canvas** serving the control API, as in [`weave_gui_rust_example_app.py`](../weave_gui_rust_example_app.py) (tag `legacy-qt-v0.1`).
 
 This is the difference between “GPUI can show my graph” and “GPUI can show my whole node library”.
 
@@ -498,12 +498,12 @@ So switching the Python canvas to the Rust engine is currently an **architectura
 In this checkout:
 
 - `weave_rs` is not installed in `.venv`;
-- there is no `rust/target/wheels` directory;
-- `weave-gpui` is excluded from the root Cargo workspace and is its own workspace under `rust/apps/weave-gpui`.
+- there is no `target/wheels` directory;
+- `weave-gpui` is excluded from the root Cargo workspace and is its own workspace under `apps/weave-gpui`.
 
 ### 8.3 Documentation drift
 
-[`P9_GPUI_PARITY_SURVEY.md`](P9_GPUI_PARITY_SURVEY.md) is a planning document from before several GPUI commits. For example, it lists “no key bindings yet”, but [`rust/crates/weave-view/src/actions.rs`](../rust/crates/weave-view/src/actions.rs) and `bind_keys` now exist. Treat its “no/part” table as historical; verify against the current shell before using it as a task list.
+[`P9_GPUI_PARITY_SURVEY.md`](P9_GPUI_PARITY_SURVEY.md) is a planning document from before several GPUI commits. For example, it lists “no key bindings yet”, but [`crates/weave-view/src/actions.rs`](../crates/weave-view/src/actions.rs) and `bind_keys` now exist. Treat its “no/part” table as historical; verify against the current shell before using it as a task list.
 
 The most current implementation references are the code and the later sections of [`RUST_UNTANGLE_PLAN.md`](RUST_UNTANGLE_PLAN.md).
 
@@ -579,24 +579,24 @@ The shortest path to a Rust core is to finish the rollout, not to rewrite nodes.
 
 ### Rust
 
-- [`rust/crates/weave-core/src/engine.rs`](../rust/crates/weave-core/src/engine.rs)
-- [`rust/crates/weave-core/src/node.rs`](../rust/crates/weave-core/src/node.rs)
-- [`rust/crates/weave-core/src/document.rs`](../rust/crates/weave-core/src/document.rs)
-- [`rust/crates/weave-core/src/history.rs`](../rust/crates/weave-core/src/history.rs)
-- [`rust/crates/weave-core/src/fence.rs`](../rust/crates/weave-core/src/fence.rs)
-- [`rust/crates/weave-core/src/serial.rs`](../rust/crates/weave-core/src/serial.rs)
-- [`rust/crates/weave-core/src/kernels/`](../rust/crates/weave-core/src/kernels/)
-- [`rust/crates/weave-py/src/lib.rs`](../rust/crates/weave-py/src/lib.rs)
-- [`rust/crates/weave-control/src/native.rs`](../rust/crates/weave-control/src/native.rs)
-- [`rust/crates/weave-control/src/native_plugins.rs`](../rust/crates/weave-control/src/native_plugins.rs)
-- [`rust/crates/weave-control/src/methods.rs`](../rust/crates/weave-control/src/methods.rs)
-- [`rust/crates/weave-provider/src/process.rs`](../rust/crates/weave-provider/src/process.rs)
-- [`rust/crates/weave-view/src/form.rs`](../rust/crates/weave-view/src/form.rs)
-- [`rust/crates/weave-view/src/actions.rs`](../rust/crates/weave-view/src/actions.rs)
-- [`rust/crates/weave-view/src/canvas.rs`](../rust/crates/weave-view/src/canvas.rs)
-- [`rust/apps/weave-gpui/src/main.rs`](../rust/apps/weave-gpui/src/main.rs)
-- [`rust/apps/weave-gpui/src/lib.rs`](../rust/apps/weave-gpui/src/lib.rs)
-- [`rust/apps/weave-gpui/src/menu.rs`](../rust/apps/weave-gpui/src/menu.rs)
+- [`crates/weave-core/src/engine.rs`](../crates/weave-core/src/engine.rs)
+- [`crates/weave-core/src/node.rs`](../crates/weave-core/src/node.rs)
+- [`crates/weave-core/src/document.rs`](../crates/weave-core/src/document.rs)
+- [`crates/weave-core/src/history.rs`](../crates/weave-core/src/history.rs)
+- [`crates/weave-core/src/fence.rs`](../crates/weave-core/src/fence.rs)
+- [`crates/weave-core/src/serial.rs`](../crates/weave-core/src/serial.rs)
+- [`crates/weave-core/src/kernels/`](../crates/weave-core/src/kernels/)
+- [`crates/weave-py/src/lib.rs`](../crates/weave-py/src/lib.rs)
+- [`crates/weave-control/src/native.rs`](../crates/weave-control/src/native.rs)
+- [`crates/weave-control/src/native_plugins.rs`](../crates/weave-control/src/native_plugins.rs)
+- [`crates/weave-control/src/methods.rs`](../crates/weave-control/src/methods.rs)
+- [`crates/weave-provider/src/process.rs`](../crates/weave-provider/src/process.rs)
+- [`crates/weave-view/src/form.rs`](../crates/weave-view/src/form.rs)
+- [`crates/weave-view/src/actions.rs`](../crates/weave-view/src/actions.rs)
+- [`crates/weave-view/src/canvas.rs`](../crates/weave-view/src/canvas.rs)
+- [`apps/weave-gpui/src/main.rs`](../apps/weave-gpui/src/main.rs)
+- [`apps/weave-gpui/src/lib.rs`](../apps/weave-gpui/src/lib.rs)
+- [`apps/weave-gpui/src/menu.rs`](../apps/weave-gpui/src/menu.rs)
 
 ### Python
 

@@ -1,3 +1,5 @@
+> **Archive — Qt/Python era.** Retired with the PySide6 tree at tag `legacy-qt-v0.1`; kept as the design record of that tree, not as a guide to today's Rust tree (see [`README.md`](README.md)).
+
 # Broad Scan: Rules vs. Implementation vs. Linter vs. Rule Book
 
 **Date:** 2026-07-18  

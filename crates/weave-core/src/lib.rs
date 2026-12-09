@@ -3,9 +3,8 @@
 
 //! # weave-core
 //!
-//! The Weave dataflow engine in Rust: the semantics of
-//! `weave/engine/dataflow.py` (`DataFlowCore`) and `headless.py`, with no
-//! Python and no GUI.
+//! The Weave dataflow engine in Rust: the semantics of the V6 Python engine
+//! (`DataFlowCore`, `headless.py`), with no Python and no GUI.
 //!
 //! * [`value`] -- what flows: native values plus opaque host objects.
 //! * [`types`] -- port types, wire compatibility and casts

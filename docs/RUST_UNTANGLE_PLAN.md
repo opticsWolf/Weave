@@ -785,7 +785,7 @@ Tests (`tests/test_declarations.py`):
 
 ### P1c (done): weave-lint tier 1
 
-`rust/crates/weave-lint` is the declaration lint, the first of the manifest's three tiers. It checks declarations only and never reads source, so it treats a node in any language the same way.
+`crates/weave-lint` is the declaration lint, the first of the manifest's three tiers. It checks declarations only and never reads source, so it treats a node in any language the same way.
 
 - **Findings.** Every tier writes the same record: rule, severity, plugin, node kind, location in the declaration, message and fix hint. `to_sarif` maps it to SARIF 2.1.0 for editors and CI.
 - **Rules.**
@@ -849,14 +849,14 @@ Manifest step P2, done after P3 (P3 needed only C2). A plugin set is a directory
 
 ### P2a (done): the contract table, manifests, capabilities, namespaces
 
-- **`rust/crates/weave-contracts`: the revision table.** Each contract's revisions are folders under `contracts/<contract>/<revision>/`, embedded in the crate:
+- **`crates/weave-contracts`: the revision table.** Each contract's revisions are folders under `contracts/<contract>/<revision>/`, embedded in the crate:
   - `weave-node 1.0`: the WIT world (`types.wit`, `host.wit`, `node.wit`); its binders are the `Kernel` trait (native kernels and Python's `PyKernel`, where 1.0 *is* the trait) and the component world (P4);
   - `weave-control 1.0`: the method table, `methods.json`;
   - `weave-ops 1.0`: the op kinds, `kinds.json`;
   - `weave-plugin 1.0`: the manifest's JSON Schema.
 
   Each row has a status (draft, stable, retiring, retired), its binders and the SHA-256 of its files, recorded when it became stable. Tests hold the digests, parse the WIT with `wit-parser`, and (in `weave-control`) check that the live method table and op kinds still equal the frozen files, so a change is a new revision, not an edit. `bind(reference, policy)` decides whether `"weave-node 1.0"` binds: an unknown contract is `WL400`, a revision this Weave does not have `WL401` (naming the ones it does), a draft without `WEAVE_CONTRACT_DRAFTS=1` `WL402`, a retired one `WL403`, a retiring one binds with `WL404`. `weave.handshake` now reads the revision from the table.
-- **`rust/crates/weave-plugin`: the host.**
+- **`crates/weave-plugin`: the host.**
   - `manifest`: reads `weave-plugin.toml`. Unknown keys are warnings (`WL301`); a missing or ill-typed key, a bad id (lower-case dotted segments), a version that is not semver, a component outside the set's id, or a provider without its artefact key refuses the set (`WL300`–`WL310`).
   - `resolve`: steps 1 and the static half of 2. The Weave range (`WL305`), requirements with Cargo-style ranges, ordered requirements first, transitively refused when one is missing or refused (`WL306`), cycles (`WL307`), duplicate ids (`WL308`, every copy refused). Each component's contract binds; a provider or native crate this Weave lacks skips that component with a warning (`WL311`); artefact digests (`WL312`); type schemas read (`WL318`).
   - `capability`: what a set asks for (`fs`, `net`, `secrets` as lists, `threads`, `gpu`, `subprocess`, `control-api`, `ipc` as flags; `*` means any). `Grants` keeps a project's answers in `.weave/grants.json` (`weave-grants 1`); only what is new since the last answer is asked, and a refusal holds until it is revoked (`WL314`).
@@ -889,7 +889,7 @@ Manifest step P2, done after P3 (P3 needed only C2). A plugin set is a directory
 
 ### P2c (done): Veil's Solve as a native kernel on the navette crate
 
-- **`rust/plugins/veil-kernels`** (AGPL-3.0-only, `navette = "=0.7.27"` from crates.io, the pure engine crate without pyo3). `VeilSolve`, catalog kind `veil.solve`, makes the calls Veil's Python path makes through `navette-py`, on Weave values:
+- **`plugins/veil-kernels`** (AGPL-3.0-only, `navette = "=0.7.27"` from crates.io, the pure engine crate without pyo3). `VeilSolve`, catalog kind `veil.solve`, makes the calls Veil's Python path makes through `navette-py`, on Weave values:
   1. the material shelf (ambient, substrate, each layer's material, later duplicates winning) is evaluated once on the grid, as `navette-py`'s provider snapshot does;
   2. the rows (half-spaces of zero thickness, the films with Veil's layer properties) become a `Structure`, refused on any validation issue (Veil's rule);
   3. it is expanded once and solved with `solve_arrays` for the family's request mask;
@@ -937,7 +937,7 @@ Manifest step P3. A Weave is now driven from outside through one API, `weave-con
 
 ### P3a (done): the API in Rust
 
-`rust/crates/weave-control`.
+`crates/weave-control`.
 
 - **Contract.** `weave.handshake` names the contract and revision (`weave-control`, `1.0`); a client asking for another major revision is refused (`REVISION`). `weave.methods` lists every method with its JSON Schema (`methods.rs`), and the op schema is `weave-ops 1` (13 op kinds, `ops.rs`).
 - **Methods** (36, plus `events.subscribe` and `events.unsubscribe`, which a connection handles):
@@ -951,7 +951,7 @@ Manifest step P3. A Weave is now driven from outside through one API, `weave-con
 - **Events.** Engine and history events go into a log with sequence numbers. `events.take(since)` reads it and says when the log no longer reaches back that far (`dropped`); `events.subscribe` makes the server push `weave.events` notifications after each request.
 - **Sessions.** The `Session` trait is what a host lends: `now` and `graph` (the document and engine, locked) are required; `begin`, `edit`, `undo`, `redo`, `press`, `evaluate`, `request`, `value_json`, `kinds`, `group_spec`, `settle`, `take_events`, `save` and `load` have defaults that work on the document alone. `NativeSession` serves the native kernels with no Python.
 - **Transports.** `Server` reads and writes on threads of its own and queues requests: a GUI calls `poll()` from its timer, so the graph is only touched on its thread; a headless host blocks in `serve()`. `bin/weave-control` serves a native document over stdio or TCP, as JSON-RPC or MCP (`MCP_PROTOCOL` 2025-06-18; tool names are the method names with `_`).
-- **Python** (`weave_rs.ControlServer`, `weave/control`): a server over a `RustDocument` or a history, whose host object supplies the hooks (`DocumentHost` for a headless document: its declarations, Python values as JSON, group layout); `LocalControl` in process; `ControlClient` over a child's stdio (`spawn`) or TCP (`connect`), importing neither Qt nor `weave_rs`. `python -m weave.control serve [--mcp] [--tcp ADDR] [--load MODULE]... [--bundled] [--session FILE]` is a headless Weave. It sets `WEAVE_HEADLESS=1`: definitions register as themselves and no Qt is imported for them (`weave.spec.registration.headless`).
+- **Python** (`weave_rs.ControlServer`, `weave/control`): a server over a `RustDocument` or a history, whose host object supplies the hooks (`DocumentHost` for a headless document: its declarations, Python values as JSON, group layout); `LocalControl` in process; `ControlClient` over a child's stdio (`spawn`) or TCP (`connect`), importing neither Qt nor `weave_rs`. `weave-dev serve [--headless|--mcp] [--tcp ADDR] [--session FILE] [<set_dir>...]` is a headless Weave; in the Qt tree the same role was `weave.control`'s `serve` (`[--mcp] [--tcp ADDR] [--load MODULE]... [--bundled] [--session FILE]`), which set `WEAVE_HEADLESS=1` so definitions registered as themselves and no Qt was imported for them (`weave.spec.registration.headless`), and is on tag `legacy-qt-v0.1`.
 
 ### P3b (done): a canvas serves it
 
@@ -968,14 +968,14 @@ On Silk branch `p3-control-seam`. `ControlSeam` (`functions/control_seam.py`) is
 
 ### The GPUI groundwork (done)
 
-- **`rust/crates/weave-view`**: everything a Weave window shows that is not pixels, over the control API alone.
+- **`crates/weave-view`**: everything a Weave window shows that is not pixels, over the control API alone.
   - `client`: `Local` (a native document in process) and `LineClient` (TCP or a child's stdio, with pushed events).
   - `graph`: `GraphModel`, read with `graph.describe` and kept current from the event log; each event names what it made stale, and only that is read back (one node, or the graph when the structure or the layout changed).
   - `geometry`: node boxes, port spots, wire curves, hit testing, and the viewport (pan, zoom about a point, fit).
   - `canvas`: `CanvasView`, selection and gestures (drag, wire port to port, rubber band, pan, zoom). A finished gesture is one call: a drag is one `node.move`, a wire one `wire.connect`.
   - `form`: a node's form from its declaration's control rows, field for field what `spec_render` builds in Qt (range, step, decimals, items, caption, tooltip, initial value with Qt's clamping and rounding, `show_when` visibility). This is R7's non-Qt renderer, minus the pixels. A probed widget with no declared kind is shown by name and not edited.
   - `group`: a new group's spec, as `weave.group.model.build_spec` makes it (the guillotine layout, pane sizes with Python's rounding, title, offsets, exposed ports).
-- **`rust/apps/weave-gpui`**: a GPUI 0.2.2 shell, a workspace of its own (GPUI needs system libraries the core does not; `vendor-xattr` patches one dependency for current libc). `WeaveWindow` paints `weave-view`: toolbar (undo, redo, evaluate, fit), the canvas (groups, wires as paths, nodes, ports) and an inspector rendering the selected node's form; input goes to `CanvasView`. `weave-gpui [--connect HOST:PORT] [--session FILE]` runs on a native document or on any Weave serving TCP: a headless Python one, or a Qt canvas.
+- **`apps/weave-gpui`**: a GPUI 0.2.2 shell, a workspace of its own (GPUI needs system libraries the core does not; `vendor-xattr` patches one dependency for current libc). `WeaveWindow` paints `weave-view`: toolbar (undo, redo, evaluate, fit), the canvas (groups, wires as paths, nodes, ports) and an inspector rendering the selected node's form; input goes to `CanvasView`. `weave-gpui [--connect HOST:PORT] [--session FILE]` runs on a native document or on any Weave serving TCP: a headless Python one, or a Qt canvas.
 
 ### Tests
 
@@ -1005,9 +1005,9 @@ Kernels no longer have to be compiled into Weave. A plugin set's component can b
 
 ### P4b (done): the Rust guest SDK
 
-- `rust/sdk/weave-node` and `weave-node-macros`: a kind is a struct with `#[derive(Node)]` (ports, params with ranges and labels, class, `state_api`, `migrate`, declared `example`s) and an `impl Compute`; `export!` lists a crate's kinds. The same crate builds to a WASM component (`--target wasm32-wasip2`), a native library (`--features library`, `cdylib`), a child process (`--features process`, a bin calling `serve()`), or compiled in. The author writes no unsafe code, ABI or protocol.
+- `sdk/weave-node` and `weave-node-macros`: a kind is a struct with `#[derive(Node)]` (ports, params with ranges and labels, class, `state_api`, `migrate`, declared `example`s) and an `impl Compute`; `export!` lists a crate's kinds. The same crate builds to a WASM component (`--target wasm32-wasip2`), a native library (`--features library`, `cdylib`), a child process (`--features process`, a bin calling `serve()`), or compiled in. The author writes no unsafe code, ABI or protocol.
 - `weave-array` is the array layer and the Arrow C Data Interface, split out of `weave-core` so the SDK shares it.
-- `rust/plugins/demo-kernels` is the SDK's demonstration and test crate: `DemoGain`, `DemoCounter` (state api 2, migrating api 1), `DemoSpin` (parallel work on the allowance, cancellable), `DemoFail` (fails, panics, aborts on request).
+- `plugins/demo-kernels` is the SDK's demonstration and test crate: `DemoGain`, `DemoCounter` (state api 2, migrating api 1), `DemoSpin` (parallel work on the allowance, cancellable), `DemoFail` (fails, panics, aborts on request).
 - `weave-component ARTEFACT --provider native|process|wasm [--pin] [--write SET_DIR]` (in `weave-provider`) is the build tool's half: it opens a build as the host would, under the newest stable revision it binds, and prints or writes its `[[component]]` entry (revision, every kind, the digest with `--pin`), replacing a stale entry of the same id.
 - Not built here: the SDK's WASM target. This environment cannot download Rust's `wasm32-wasip2` standard library, so the glue is type-checked (`--features check-wasm`) but not compiled to a component. The WASM tests use C guests made with `wit-bindgen c` and zig instead, which bind the same WIT.
 
@@ -1082,7 +1082,7 @@ The control API can load and reload plugin sets, bind ghosts and give a node's f
   - `document.reconcile`: `{bound, missing, failed}`. The default binds the document's placeholders (`Document::reconcile`); a canvas rebuilds its ghosts (`weave.canvas.rehydrate`), and names their classes.
   - `node.form {uid}` or `{kind}`: the declaration's control rows with each parameter's value and `enabled` (at defaults for a kind) -- what `weave-view`'s `Form` and the Qt renderer build widgets from.
 - **The API never grants a capability.** A set asking for one the project has not granted loads only if the plugin host's own *ask* says yes: the person's answer on a canvas, or `--grant-new` given when the headless server was started. Otherwise it is refused (`WL314`) and `plugins.list` shows it under `refused`.
-- **Hosts.** `Session` has four new hooks (`plugins_list`, `plugins_load`, `plugins_reload`, `reconcile`) with defaults (unsupported; the document's reconcile). From Python, `weave.control.PluginHooks` implements them over a `weave.plugin.PluginHost`: `DocumentHost(document, plugins, plugin_roots)`, `serve(..., plugins=, plugin_roots=, drafts=)`, `CanvasHost(..., plugins=)` and `serve_canvas(canvas, drafts=True, plugins=...)`. `python -m weave.control serve --drafts --plugins ROOT --project DIR --grant-new`; `ControlClient.spawn(plugins=, project=, grant_new=, drafts=)`. A headless host's `graph.kinds` now includes the kinds plugin components serve. `weave_rs.ControlServer(target, host, drafts)`; `ControlServer.methods(drafts)`.
+- **Hosts.** `Session` has four new hooks (`plugins_list`, `plugins_load`, `plugins_reload`, `reconcile`) with defaults (unsupported; the document's reconcile). From Python, `weave.control.PluginHooks` implements them over a `weave.plugin.PluginHost`: `DocumentHost(document, plugins, plugin_roots)`, `serve(..., plugins=, plugin_roots=, drafts=)`, `CanvasHost(..., plugins=)` and `serve_canvas(canvas, drafts=True, plugins=...)`. The same launch now is `weave-dev serve ROOT --project DIR --grant-new` (its `ControlClient` counterpart was `spawn(plugins=, project=, grant_new=, drafts=)`). A headless host's `graph.kinds` now includes the kinds plugin components serve. `weave_rs.ControlServer(target, host, drafts)`; `ControlServer.methods(drafts)`.
 - The Rust-only `NativeSession` gained a plugin host after P9 (`--features plugins`; see "After P6 and P9").
 
 **Tests.**
@@ -1252,7 +1252,7 @@ Who is asked:
 
 ## P9: the GPUI front end
 
-P9 builds the GPUI front end on **GPUI Kit 0.8** (GPUI as `gpui-pre` 0.3.9, with gpui-component and its assets), with **GPUI Fast** as a feature (`weave-gpui --features gpui-fast`). The P3 shell moves off `gpui` 0.2.2. gpui-flow (MIT), ferrum-flow and gpui-node-graph (Apache-2.0) were read for ideas and portable code, not as dependencies; the analysis, the licence rules and the order are in `docs/P9_GPUI_KIT_AND_NODE_GRAPHS.md`, and the notices of what was ported are in `rust/THIRD_PARTY_NOTICES.md`.
+P9 builds the GPUI front end on **GPUI Kit 0.8** (GPUI as `gpui-pre` 0.3.9, with gpui-component and its assets), with **GPUI Fast** as a feature (`weave-gpui --features gpui-fast`). The P3 shell moves off `gpui` 0.2.2. gpui-flow (MIT), ferrum-flow and gpui-node-graph (Apache-2.0) were read for ideas and portable code, not as dependencies; the analysis, the licence rules and the order are in `docs/P9_GPUI_KIT_AND_NODE_GRAPHS.md`, and the notices of what was ported are in `THIRD_PARTY_NOTICES.md`.
 
 ### P9a (done): the toolkit
 

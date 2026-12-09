@@ -1,3 +1,5 @@
+> **Archive — Qt/Python era.** Retired with the PySide6 tree at tag `legacy-qt-v0.1`; kept as the design record of that tree, not as a guide to today's Rust tree (see [`README.md`](README.md)).
+
 # Weave Hot Load / Hot Reload & Node Versioning Plan
 
 **Written:** 2026-08-31 (audit of `dev` @ `7f96289`)

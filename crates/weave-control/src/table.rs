@@ -12,7 +12,7 @@
 //! ([`rows_window`]), so a front end can read every table display one way.
 //!
 //! The layout and the text of a cell are the Qt view's
-//! (`weave/widgets/table_source.py`): an array keeps its first axis as rows
+//! (V6 `table_source.py`): an array keeps its first axis as rows
 //! and flattens the others into columns, an element reads as
 //! `weave_array::text` writes it, and a hand-built cell as Python's
 //! `str` (`true` / `false`, nothing empty).

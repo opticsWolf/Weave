@@ -65,7 +65,7 @@ When Ruff is installed, its findings (`E9`, `F`, `B`) join as `ruff:<code>`.
 
 ## In a worker
 
-Weave starts `python -m weave_node.worker nodes.py` for a `process` component whose path is a `.py` file. The worker speaks `weave-node 1.1`'s child-process binding (`rust/crates/weave-contracts/contracts/weave-node/1.1/process.md`), the same as a Rust process component:
+Weave starts `python -m weave_node.worker nodes.py` for a `process` component whose path is a `.py` file. The worker speaks `weave-node 1.1`'s child-process binding (`crates/weave-contracts/contracts/weave-node/1.1/process.md`), the same as a Rust process component:
 
 - Large arrays travel through shared memory.
 - Each compute gets a fresh instance of the node.

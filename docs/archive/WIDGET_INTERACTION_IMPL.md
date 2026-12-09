@@ -1,3 +1,5 @@
+> **Archive — Qt/Python era.** Retired with the PySide6 tree at tag `legacy-qt-v0.1`; kept as the design record of that tree, not as a guide to today's Rust tree (see [`README.md`](README.md)).
+
 # Widget Interaction Fix — Implementation Log
 
 **Companion to:** `WIDGET_INTERACTION_PLAN.md` (the plan; read it first).

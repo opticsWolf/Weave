@@ -20,7 +20,7 @@ gpui-fast = ["gpui-kit/gpui-fast", "weave-gpui-ext/gpui-fast"]
 plugins = ["weave-view/plugins", "weave-silk?/plugins"]
 # ... and WASM components among them (wasmtime).
 plugins-wasm = ["plugins", "weave-view/plugins-wasm"]
-# Silk in the window: Silk's 38 kinds in the in-process session
+# Silk in the window: Silk's 53 kinds in the in-process session
 # (`silk_client`, over `weave-view`'s `Local::with_session`) and silk-gpui's
 # bodies, `x-silk.*` controls and docks in the registry
 # (`default_extensions`). Off by default, so a headless or non-Silk build links

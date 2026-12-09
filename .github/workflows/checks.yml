@@ -29,6 +29,14 @@
 #     warning in the header is a failure here rather than a surprise there.
 #
 # None of these needs Qt, a display server, a Rust toolchain or a submodule.
+#
+# `doc-drift` is the fourth job and the only one that is not a language gate: it
+# greps the living docs and the Rust comments for the layout and the CLI
+# spellings the tree no longer has (`10` §6 W3.4), so a stale `rust/Cargo.toml`
+# or a `python -m weave.control` cannot come back one doc at a time. Two folders
+# are exempt and both are the record rather than a guide: `docs/archive/**` is
+# the retired Qt/Python tree, and `docs/analysis/**` is the audit that named this
+# drift and quotes the old paths on purpose.
 
 name: checks
 
@@ -191,3 +199,69 @@ jobs:
           cmake --build /tmp/c-gain
           test -f sdk/c/examples/gain/bin/weave-gain
           ls -l sdk/c/examples/gain/bin
+
+  doc-drift:
+    name: doc-drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The living docs describe the tree as it is: no `rust/` prefix on a path
+      # that is now at the repository root, and no `python -m weave.control` for
+      # a host that is a Rust binary. `docs/archive/**` (the retired Qt/Python
+      # tree) and `docs/analysis/**` (the audit that found this drift) quote
+      # both on purpose, so they are excluded, not rewritten.
+      - name: docs — no retired paths, no retired control CLI
+        run: |
+          set -euo pipefail
+          # A scan of a folder that moved would pass while scanning nothing.
+          [ -d docs ] || { echo "::error::docs/ is gone; update this guard"; exit 1; }
+          # Read the whole hit list, never `grep -q`: -q closes the pipe on the
+          # first match, and under `pipefail` the reader's exit then reports the
+          # writer's SIGPIPE as the failure instead of the hit.
+          pattern='rust/Cargo\.toml|rust/crates/|python -m weave\.control'
+          hits="$(grep -rEn "$pattern" docs --include='*.md' | grep -Ev '^docs/(archive|analysis)/' || true)"
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" >&2
+            printf '::error::docs/*.md still names the retired layout (%s hit(s))\n' \
+              "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
+            exit 1
+          fi
+          echo "docs/*.md: 0 hits for rust/Cargo.toml, rust/crates/ or python -m weave.control"
+
+      # The same rule for the Rust comments, plus the two names W3.3 retired.
+      # Two allow-list entries, both deliberate and both named here:
+      #
+      #   * `crates/weave-provider/src/process.rs` — `weave.sdk.worker` is *live*
+      #     there: the one-minor-release 0.2 fallback a `weave-node-py` 0.2 user
+      #     still launches through. It goes when that fallback goes, at 0.4.0.
+      #   * `crates/weave-core/src/engine.rs` — one provenance line in a module
+      #     header that W5.1 rewrites while it splits `engine.rs` into `engine/`.
+      #     W3.4 does not own that file, so the line stays until W5.1 lands.
+      - name: Rust comments — no retired module paths, no retired Python SDK name
+        run: |
+          set -euo pipefail
+          status=0
+          report() {  # report <rule> <hits>
+            if [ -n "$2" ]; then
+              printf '%s\n' "$2" >&2
+              printf '::error::%s: %s hit(s)\n' "$1" \
+                "$(printf '%s\n' "$2" | wc -l | tr -d ' ')"
+              status=1
+            else
+              printf '%s: 0 hits\n' "$1"
+            fi
+          }
+          dirs="crates apps plugins sdk/rust"
+          for d in $dirs; do
+            [ -d "$d" ] || { echo "::error::$d is gone; update this guard"; exit 1; }
+          done
+          report "python -m weave.control" \
+            "$(grep -rEn --include='*.rs' 'python -m weave\.control' $dirs || true)"
+          report "weave/engine/dataflow.py (allow: crates/weave-core/src/engine.rs)" \
+            "$(grep -rEn --include='*.rs' 'weave/engine/dataflow\.py' $dirs \
+               | grep -Ev '^crates/weave-core/src/engine\.rs:' || true)"
+          report "weave.sdk (allow: crates/weave-provider/src/process.rs)" \
+            "$(grep -rEn --include='*.rs' 'weave\.sdk' $dirs \
+               | grep -Ev '^crates/weave-provider/src/process\.rs:' || true)"
+          [ "$status" -eq 0 ]

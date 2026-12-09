@@ -3,7 +3,7 @@
 
 //! Parameter bindings: the mirror system's semantics without widgets.
 //!
-//! Weave's panel mirrors (`weave/panel/mirror_*`) clone a node's Qt
+//! Weave's panel mirrors (V6 `panel/mirror_*`) clone a node's Qt
 //! widgets into a dock and keep the pair in sync through
 //! [`MirrorContract`]s: read/write callables, a value signal, display
 //! properties, action forwarding, signal suppression on programmatic

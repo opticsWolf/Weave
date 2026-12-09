@@ -111,7 +111,7 @@ compatible: a turn without `turns` renders the old user/AI pair. Tests:
 
 - Full suite: **177 passed** (was 164; +13 new tests). The suite retains the
   documented pre-existing intermittent Qt teardown segfault at the
-  `test_widget_interaction` pyqtgraph site (`QT_TEST_SEGFAULT_FINDINGS.md`) —
+  `test_widget_interaction` pyqtgraph site (`docs/archive/QT_TEST_SEGFAULT_FINDINGS.md`) —
   none of these changes touch that path.
 - Touched node/widget files lint clean (only pre-existing `silk_role`
   lazy-registration info remains).

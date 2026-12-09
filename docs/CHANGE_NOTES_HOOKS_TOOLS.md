@@ -106,5 +106,5 @@ the handle's `supports_tools` flag.
   `test_silk_agent_loop.py` and `test_silk_hooks.py`.
 - Full suite: **164 passed**. The suite retains the documented pre-existing,
   unrelated intermittent Qt teardown segfault at the `test_widget_interaction`
-  pyqtgraph site (`QT_TEST_SEGFAULT_FINDINGS.md`); all changes here are Qt-free
+  pyqtgraph site (`docs/archive/QT_TEST_SEGFAULT_FINDINGS.md`); all changes here are Qt-free
   silk-function code with no frames in the fault dumps.

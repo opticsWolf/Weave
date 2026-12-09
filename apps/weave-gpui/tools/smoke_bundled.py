@@ -28,8 +28,8 @@ RUST_APP_PLAN M2's *done when*, checked end to end:
 
 Run it from the repository root after building both binaries:
 
-    cargo build -p weave-gpui --features plugins        (rust)
-    cargo build -p weave-control --features plugins     (rust)
+    cargo build -p weave-gpui --features plugins
+    cargo build -p weave-control --features plugins
 
 Exits 0 when every step passed.
 """
@@ -46,12 +46,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 EXE = ".exe" if os.name == "nt" else ""
-GPUI = ROOT / "rust" / "target" / "debug" / f"weave-gpui{EXE}"
-CONTROL = ROOT / "rust" / "target" / "debug" / f"weave-control{EXE}"
+GPUI = ROOT / "target" / "debug" / f"weave-gpui{EXE}"
+CONTROL = ROOT / "target" / "debug" / f"weave-control{EXE}"
 
 NODES = '''"""Smoke-test nodes: plain @node functions, run in workers."""
 import os
-from weave.sdk import node, Float
+from weave_node import node, Float
 
 
 @node(outputs={"y": "float"}, category="Smoke", description="x times k")

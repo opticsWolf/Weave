@@ -1,7 +1,7 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Ordering queries over a successor function -- `weave/engine/graph.py`.
+//! Ordering queries over a successor function -- the V6 `engine/graph.py`.
 //!
 //! Deterministic like the Python module: ties are broken by input order,
 //! and nodes left on cycles are appended in input order after the

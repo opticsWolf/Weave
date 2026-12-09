@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-18
 **Scope:** `weave/widgetcore/core.py`, `weave/widgetcore/binding_policy.py`, `weave/panel/mirror_contracts.py`, button widgets, `weave_lint` WVW402, guidelines, rulebook
-**Supersedes:** the resolution-order portions of `CHANGE_NOTES_POLICY_RESOLUTION.md` and findings F1–F3 of `RULES_FINDINGS_POLICY_RESOLUTION.md`
+**Supersedes:** the resolution-order portions of `CHANGE_NOTES_POLICY_RESOLUTION.md` and findings F1–F3 of `docs/archive/RULES_FINDINGS_POLICY_RESOLUTION.md`
 
 ---
 
