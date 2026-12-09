@@ -12,7 +12,7 @@ A definition says *what* a node is (ports, controls, metadata) and *what
 it does* (``compute``, plus optional main-thread hooks).  It never builds
 a widget and never touches a scene.  A **host** brings it to life:
 
-* the worker host (``weave.sdk.worker``) runs it as a child process for a
+* the worker host (``weave_node.worker``) runs it as a child process for a
   host that has no Python of its own, controls held as plain values;
 * any other front end -- a canvas, a headless document -- reads the same
   declaration and builds the controls it describes.
@@ -34,8 +34,8 @@ from enum import Enum, IntEnum
 from typing import (Any, ClassVar, Dict, Iterator, List, Optional, Protocol,
                     Tuple, Union, runtime_checkable)
 
-from weave.spec.fields import (Control, Dynamic, Input, LayoutItem, Output)
-from weave.spec.structure import Layout, Structure, check_shape
+from weave_node.spec.fields import (Control, Dynamic, Input, LayoutItem, Output)
+from weave_node.spec.structure import Layout, Structure, check_shape
 
 __all__ = [
     "Execution", "NodeDef", "SpecError", "VerticalSizePolicy",
@@ -111,8 +111,8 @@ class ComputeContext(Protocol):
     """
 
     def display(self, name: str, value: Any) -> None:
-        """Show *value* in the :class:`~weave.spec.fields.Display` /
-        :class:`~weave.spec.fields.Progress` control *name*."""
+        """Show *value* in the :class:`~weave_node.spec.fields.Display` /
+        :class:`~weave_node.spec.fields.Progress` control *name*."""
 
     def is_cancelled(self) -> bool:
         """``True`` once the host wants this run abandoned — poll in loops."""
@@ -148,7 +148,7 @@ class NodeUI(Protocol):
         """Enable or grey out control *name*."""
 
     def set_label(self, name: str, text: str) -> None:
-        """Change the text of :class:`~weave.spec.fields.Action` *name*."""
+        """Change the text of :class:`~weave_node.spec.fields.Action` *name*."""
 
     def set_busy(self, busy: bool) -> None:
         """Show or stop the node's activity indicator."""
@@ -166,7 +166,7 @@ class NodeUI(Protocol):
 class NodeDef:
     """Base class of a declarative node.
 
-    Subclass it, decorate with ``@node`` (``weave.sdk``), and declare:
+    Subclass it, decorate with ``@node`` (``weave_node``), and declare:
 
     * the usual metadata ClassVars (``node_class``, ``node_subclass``,
       ``node_name``, ``node_description``, ``node_tags``, ``node_icon``,
@@ -182,7 +182,7 @@ class NodeDef:
     **Dynamic shape.**  A node whose ports or controls depend on state
     names that state in ``structure_keys`` and implements
     :meth:`structure` (and optionally :meth:`facts`); see
-    :mod:`weave.spec.structure`.
+    :mod:`weave_node.spec.structure`.
     """
 
     execution: ClassVar[Execution] = Execution.ACTIVE
@@ -206,7 +206,7 @@ class NodeDef:
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     #: Keep the instance alive between computes where the node runs in a
-    #: Python worker (``weave.sdk.worker``, weave-node 1.2-draft): for a
+    #: Python worker (``weave_node.worker``, weave-node 1.2-draft): for a
     #: node that loads a model or opens a file once and reuses it.  Each
     #: such node then has a worker process of its own; :meth:`cleanup`
     #: runs when the node is deleted.  A worker otherwise builds a fresh
@@ -370,7 +370,7 @@ def validate(defn: "type[NodeDef]") -> List[str]:
     """Contradictions in *defn*'s static declaration (empty = valid).
 
     The dynamic part is checked by the host each time it is built, with
-    the same :func:`~weave.spec.structure.check_shape`.
+    the same :func:`~weave_node.spec.structure.check_shape`.
     """
     problems = check_shape(defn, defn.inputs, defn.outputs, defn.controls)
 

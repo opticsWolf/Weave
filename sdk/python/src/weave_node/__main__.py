@@ -6,19 +6,19 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-``python -m weave.sdk``: the Python node SDK from a shell.
+``python -m weave_node``: the Python node SDK from a shell.
 
-    python -m weave.sdk declare NODES.py        the declarations, as JSON
-    python -m weave.sdk check NODES.py [--json] tiers 1 and 3 (exit 0/1/2); an alias
+    python -m weave_node declare NODES.py        the declarations, as JSON
+    python -m weave_node check NODES.py [--json] tiers 1 and 3 (exit 0/1/2); an alias
                                                 of `weave lint` for one release
-    python -m weave.sdk serve NODES.py          the worker (weave.sdk.worker)
-    python -m weave.sdk component NODES.py -o NODES.wasm
+    python -m weave_node serve NODES.py          the worker (weave_node.worker)
+    python -m weave_node component NODES.py -o NODES.wasm
                                                 a WASM component (componentize-py;
                                                 pure Python only)
-    python -m weave.sdk scaffold-rust DECL -o DIR [--kind KIND]
-                                                a Rust kernel crate for a declared
-                                                kind (DECL: a node file or the JSON
-                                                of its declarations; weave.sdk.rust)
+    python -m weave_node scaffold-rust DECL -o DIR [--kind KIND]
+                                                gone: `weave-dev scaffold rust DIR
+                                                --kind KIND` writes the Rust kernel
+                                                crate now
 
 No Qt is imported.
 """
@@ -36,7 +36,7 @@ def main(argv=None) -> int:
     # imports every module) must not turn registration off for its process.
     os.environ.setdefault("WEAVE_HEADLESS", "1")
     os.environ.setdefault("WEAVE_SDK_WORKER", "1")
-    parser = argparse.ArgumentParser(prog="python -m weave.sdk")
+    parser = argparse.ArgumentParser(prog="python -m weave_node")
     sub = parser.add_subparsers(dest="command", required=True)
     d = sub.add_parser("declare", help="print the declarations of a node file")
     d.add_argument("file")
@@ -50,42 +50,32 @@ def main(argv=None) -> int:
     w.add_argument("file")
     w.add_argument("-o", "--out", required=True)
     w.add_argument("-p", "--path", action="append", default=[], help="another folder to bundle from")
-    r = sub.add_parser("scaffold-rust", help="write a Rust kernel crate for a declared kind")
-    r.add_argument("source", help="a node file, or JSON: a declaration, a list, or {\"declarations\": [...]}")
-    r.add_argument("-o", "--out", required=True)
-    r.add_argument("--kind", help="which kind, when the source declares several")
-    r.add_argument("--overwrite", action="store_true", help="write src/lib.rs even when it exists")
+    r = sub.add_parser("scaffold-rust", help="retired: write Rust kernel crates with `weave-dev scaffold rust`")
+    r.add_argument("source", nargs="?", help=argparse.SUPPRESS)
+    r.add_argument("-o", "--out", help=argparse.SUPPRESS)
+    r.add_argument("--kind", help=argparse.SUPPRESS)
+    r.add_argument("--overwrite", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.command == "scaffold-rust":
-        from weave.sdk.rust import scaffold
-        if args.source.endswith(".py"):
-            from weave.sdk import declarations, load
-            decls = declarations(load(args.source), provider="rust")
-        else:
-            with open(args.source, encoding="utf-8") as fh:
-                doc = json.load(fh)
-            decls = doc.get("declarations", [doc]) if isinstance(doc, dict) else list(doc)
-        chosen = [d for d in decls if args.kind in (None, d.get("kind"))]
-        if len(chosen) != 1:
-            names = ", ".join(d.get("kind", "?") for d in decls) or "none"
-            print(f"scaffold-rust: name one kind with --kind (declared: {names})", file=sys.stderr)
-            return 2
-        out = scaffold(chosen[0], args.out, overwrite=args.overwrite)
-        print(f"{out}: {chosen[0]['kind']}")
-        return 0
+        # Scaffolding moved to the Rust tools in 0.3.0: a crate's skeletons
+        # are theirs to keep in step with the guest SDK, and the Python
+        # package no longer carries a second copy to drift from it.
+        print("scaffold-rust: gone in weave-node-py 0.3.0; write the crate with "
+              "`weave-dev scaffold rust DIR --kind KIND`", file=sys.stderr)
+        return 2
     if args.command == "component":
-        from weave.sdk.component import build
+        from weave_node.component import build
         done = build(args.file, args.out, args.path)
         print(f"{done['out']}: {done['bytes'] / 1e6:.1f} MB in {done['seconds']:.1f} s")
         return 0
     if args.command == "serve":
-        from weave.sdk.worker import main as serve
+        from weave_node.worker import main as serve
         return serve([args.file])
-    from weave.sdk import check, declarations, load
+    from weave_node import check, declarations, load
     if args.command == "declare":
         print(json.dumps(declarations(load(args.file)), indent=2))
         return 0
-    print("python -m weave.sdk check: an alias of `weave lint` for one release; use `weave lint`", file=sys.stderr)
+    print("python -m weave_node check: an alias of `weave lint` for one release; use `weave lint`", file=sys.stderr)
     found = check(args.file, plugin=args.plugin)
     if args.json:
         print(json.dumps({"findings": found}, indent=2))

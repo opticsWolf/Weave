@@ -10,7 +10,7 @@
 //! | `wasm` ([`wasm`]) | a `weave:node` component | sandboxed | no (one core per instance) | yes |
 //! | `native` with `path` ([`library`]) | a library exporting `weave_node.h` | none | yes, within its allowance | yes |
 //! | `process` ([`process`]) | an executable speaking `process.md` | crash-safe | yes, within its allowance | yes (a restart) |
-//! | `python` in a worker ([`Components::python_workers`]) | the set's `module`, served by `weave.sdk.worker` | crash-safe | no (the GIL) | yes (a restart) |
+//! | `python` in a worker ([`Components::python_workers`]) | the set's `module`, served by `weave_node.worker` | crash-safe | no (the GIL) | yes (a restart) |
 //!
 //! A `python` component is the Python host's where there is one; a host
 //! without Python in its process (the Rust-only Weave) runs it in

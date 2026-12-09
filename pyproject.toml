@@ -9,7 +9,7 @@
 #
 #   pip install ./sdk/python           # the SDK, from a checkout
 #
-# Python plugin authors write against `weave.sdk`; see
+# Python plugin authors write against `weave_node`; see
 # `sdk/python/README.md` for the node, worker and linter contract.
 
 [tool.ruff]

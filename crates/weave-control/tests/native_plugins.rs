@@ -193,7 +193,7 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
 
 /// The interpreter Python workers run with, importing this checkout's
 /// standalone `weave-node-py` SDK (`$WEAVE_PYTHON`, else the one on
-/// `PATH`), or `None` when it cannot import `weave.sdk`. The SDK's `src`
+/// `PATH`), or `None` when it cannot import `weave_node`. The SDK's `src`
 /// is what goes on `PYTHONPATH`, so a worker imports it alone — the legacy
 /// `weave` package at the repository root is only the fallback, for a
 /// checkout from before the SDK was extracted.
@@ -204,7 +204,7 @@ fn worker_python() -> Option<()> {
         let sdk = repo.join("sdk").join("python").join("src");
         let path = if sdk.is_dir() { sdk } else { repo };
         let (exe, _) = weave_control::python::python();
-        let probe = Command::new(&exe).args(["-c", "import weave.sdk"]).env("PYTHONPATH", &path).output();
+        let probe = Command::new(&exe).args(["-c", "import weave_node"]).env("PYTHONPATH", &path).output();
         match probe {
             Ok(o) if o.status.success() => {
                 weave_control::python::set_python(exe, Some(path.into_os_string()));
@@ -221,7 +221,7 @@ fn worker_python() -> Option<()> {
 
 const PY_NODES: &str = r#""""Python set test nodes."""
 import os
-from weave.sdk import node, Float
+from weave_node import node, Float
 
 
 @node(outputs={"y": "float"}, category="Test", description="x times k")

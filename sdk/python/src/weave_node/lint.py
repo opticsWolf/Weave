@@ -24,7 +24,7 @@ names with ``on_click``:
 * WL521 -- Qt in compute code: it runs on a worker thread, in a worker
   process or headless, where there is no Qt;
 * WL522 -- the module imports Qt at its top: it cannot be served by a
-  worker (``weave.sdk.worker``) or loaded headless;
+  worker (``weave_node.worker``) or loaded headless;
 * WL523 -- hidden global state: compute code that writes a module-level
   name (``global``, or mutating a module-level list, dict or set), which
   two nodes, two workers or a reload see differently;
@@ -351,10 +351,10 @@ def lint_file(path: Union[str, os.PathLike], plugin: str = "", ruff: bool = True
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """``python -m weave.sdk.lint FILE...``: findings as lines (``--json``:
+    """``python -m weave_node.lint FILE...``: findings as lines (``--json``:
     as JSON). Exit 0 clean or info only, 1 warnings, 2 errors."""
     import argparse
-    parser = argparse.ArgumentParser(prog="python -m weave.sdk.lint")
+    parser = argparse.ArgumentParser(prog="python -m weave_node.lint")
     parser.add_argument("files", nargs="+")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--no-ruff", action="store_true")
@@ -373,5 +373,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    print("python -m weave.sdk.lint: an alias of `weave lint` for one release; use `weave lint` (python -m weave.lint)", file=sys.stderr)
+    print("python -m weave_node.lint: an alias of `weave lint` for one release; use `weave lint` (python -m weave.lint)", file=sys.stderr)
     raise SystemExit(main())

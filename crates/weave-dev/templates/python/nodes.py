@@ -2,7 +2,7 @@
 """__KIND__: a node kind to start from.
 
 Scaffolded by ``weave-dev scaffold python``. Weave serves this file in a
-worker process (``python -m weave.sdk.worker nodes.py``), so it imports no
+worker process (``python -m weave_node.worker nodes.py``), so it imports no
 Qt. Change ``compute``, then ``weave-dev check .`` and
 ``weave-dev conform .``.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from weave.spec import Float, Input, NodeDef, Output
+from weave_node import Float, Input, NodeDef, Output
 
 
 class __KIND__(NodeDef):

@@ -8,10 +8,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 SDK nodes as a WASM component (manifest P5, the componentize-py trial).
 
-``python -m weave.sdk component NODES.py -o NODES.wasm`` builds a
+``python -m weave_node component NODES.py -o NODES.wasm`` builds a
 ``weave:node 1.1`` component of the nodes *NODES.py* defines, with
 componentize-py: CPython compiled to WASI with the file, this SDK and the
-pure-Python part of ``weave.spec`` inside. The component is sandboxed like
+pure-Python part of ``weave_node.spec`` inside. The component is sandboxed like
 any other (``provider = "wasm"``) and hot-reloads like one.
 
 What it can hold is what componentize-py can: pure Python. A module with
@@ -19,7 +19,7 @@ C extensions (NumPy among them) does not build unless a WASI build of the
 extension is supplied, so arrays reach a component node as Python lists
 (``array.array`` of the right type code, reshaped to nested lists for
 more than one axis) and leave it as lists. Use a worker
-(``weave.sdk.worker``) for nodes that need NumPy. See the trial's
+(``weave_node.worker``) for nodes that need NumPy. See the trial's
 numbers in ``docs/RUST_UNTANGLE_PLAN.md`` (P5).
 
 This module is the component's side: :func:`world` makes the
@@ -56,8 +56,8 @@ def world(module: Any) -> type:
     from componentize_py_types import Err
     from wit_world.imports import host, types
 
-    from weave.sdk import definitions
-    from weave.spec.declaration import declare
+    from weave_node import definitions
+    from weave_node.spec.declaration import declare
 
     defs = {d.__name__: d for d in definitions(module)}
 
@@ -176,15 +176,25 @@ import os
 os.environ["WEAVE_HEADLESS"] = "1"
 os.environ["WEAVE_SDK_WORKER"] = "1"
 import {module} as _nodes
-from weave.sdk.component import world as _world
+from weave_node.component import world as _world
 WitWorld = _world(_nodes)
 '''
 
 
+def _checkout_root() -> Path:
+    """The Weave checkout this SDK lies in: the nearest parent holding the
+    Cargo workspace and its ``crates`` folder (this package sits at
+    ``sdk/python/src``), or the folder two levels up when it is installed
+    elsewhere."""
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "Cargo.toml").is_file() and (parent / "crates").is_dir():
+            return parent
+    return Path(__file__).resolve().parents[1]
+
+
 def wit_dir() -> Path:
     """weave-node 1.1's WIT, from the checkout this SDK lies in."""
-    from weave.sdk.rust import checkout_root
-    here = checkout_root() / "crates/weave-contracts/contracts/weave-node/1.1"
+    here = _checkout_root() / "crates/weave-contracts/contracts/weave-node/1.1"
     if here.is_dir():
         return here
     raise FileNotFoundError("weave-node 1.1's WIT (crates/weave-contracts/contracts/weave-node/1.1)")
@@ -198,7 +208,8 @@ def build(nodes: os.PathLike, out: os.PathLike, extra_paths: Sequence[os.PathLik
     if exe is None:
         raise FileNotFoundError("componentize-py (pip install componentize-py)")
     nodes = Path(nodes).resolve()
-    weave_root = Path(__file__).resolve().parents[2]
+    # The ``src`` folder, which holds this package: one level up from it.
+    weave_root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="weave-component-") as tmp:
         (Path(tmp) / "weave_component_app.py").write_text(_APP.format(module=nodes.stem))
         cmd = [exe, "-d", str(wit_dir()), "-w", "node", "componentize",

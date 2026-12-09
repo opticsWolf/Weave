@@ -401,26 +401,32 @@ jobs:
 
       - name: verify the wheel's contents
         # Cheap insurance before the artefacts become public: the worker is
-        # there, the licence file travels with it, and `weave` is still a
-        # PEP 420 namespace portion with no top-level `__init__.py`.
+        # there, the licence file travels with it, and `weave_node` is the one
+        # top-level package the wheel installs -- no `weave/`, which is what
+        # put this worker behind PyPI's Weights & Biases `weave`.
         run: |
           set -euo pipefail
           wheel="$(ls dist/*.whl)"
           entries="$(python -m zipfile --list "${wheel}")"
           printf '%s\n' "${entries}"
+          # The version the licence is filed under, read from the one place it
+          # is written, so this gate follows a bump instead of pinning it.
+          version="$(python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("sdk/python/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+          echo "version: ${version}"
           # grep -c, never -q: -q closes the pipe on the first match, and under
           # `pipefail` the writer's SIGPIPE then reads as a failed check.
-          for required in 'weave/sdk/worker.py' 'licenses/LICENSE'; do
+          for required in 'weave_node/worker.py' 'weave_node/spec/__init__.py' \
+                          "weave_node_py-${version}.dist-info/licenses/LICENSE"; do
             if [ "$(printf '%s\n' "${entries}" | grep -cF -- "${required}")" -eq 0 ]; then
               printf '::error::the wheel is missing %s\n' "${required}"
               exit 1
             fi
           done
-          if [ "$(printf '%s\n' "${entries}" | grep -cF -- 'weave/__init__.py')" -ne 0 ]; then
-            echo "::error::the wheel ships a top-level weave/__init__.py; the weave namespace must stay a PEP 420 portion"
+          if [ "$(printf '%s\n' "${entries}" | grep -cF -- 'weave/')" -ne 0 ]; then
+            echo "::error::the wheel ships a top-level weave/ package; the SDK installs one top-level name, weave_node"
             exit 1
           fi
-          echo "wheel: worker and LICENSE present, no top-level weave/__init__.py"
+          echo "wheel: worker and LICENSE present under weave_node, no top-level weave/"
 
       - name: smoke-test the built wheel in a fresh venv
         run: |
@@ -431,7 +437,7 @@ jobs:
           echo "installing ${wheel}"
           "${venv}/bin/python" -m pip install --upgrade pip
           "${venv}/bin/python" -m pip install --no-deps "${wheel}"
-          "${venv}/bin/python" -c "import weave.sdk, weave.spec; print('weave.sdk', weave.sdk.SDK_VERSION)"
+          "${venv}/bin/python" -c "import weave_node, weave_node.spec; print('weave_node', weave_node.SDK_VERSION)"
           "${venv}/bin/weave-node-py" --help
 
       - name: checksums

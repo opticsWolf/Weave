@@ -17,7 +17,7 @@ version. The format, ``weave-declaration-1``, is the one
 ``weave_core::declaration`` reads, whatever language a node is written
 in, and ``weave-lint`` (tier 1) checks it.
 
-* :func:`declare` -- a :class:`~weave.spec.NodeDef`'s declaration. No Qt.
+* :func:`declare` -- a :class:`~weave_node.spec.NodeDef`'s declaration. No Qt.
 * :func:`control_schema` / :func:`item_from_schema` -- one control or
   layout row and back; :func:`form_schema` -- the rows of one shape, the
   form a renderer builds.
@@ -40,7 +40,7 @@ import subprocess
 import tempfile
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
-from weave.spec.fields import (Action, Bool, Choice, Code, Control, Display, Dynamic,
+from weave_node.spec.fields import (Action, Bool, Choice, Code, Control, Display, Dynamic,
                                Float, Heading, Int, LayoutItem, Markdown, Path, PermissionTree,
                                Progress, Separator, Table, Text, TextList, Tree, ValueControl)
 
@@ -228,7 +228,7 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
 
 
 def form_schema(layout: Any) -> List[Dict[str, Any]]:
-    """The rows of one shape (a ``weave.spec.structure.Layout``), in form
+    """The rows of one shape (a ``weave_node.spec.structure.Layout``), in form
     order, each with its role: what a renderer builds the form from."""
     rows = []
     for _key, item in layout.rows():
@@ -304,8 +304,8 @@ def current_controls(cls: type, facts: Dict[str, Any]) -> Optional[List[Dict[str
     with roles from that shape (what ``node.describe`` sends as
     ``"controls"``). *cls* is a definition or a canvas class made from
     one; ``None`` for any other class or a static definition."""
-    from weave.spec.definition import NodeDef
-    from weave.spec.structure import Layout
+    from weave_node.spec.definition import NodeDef
+    from weave_node.spec.structure import Layout
     defn = getattr(cls, "node_definition", None) or cls
     if not (isinstance(defn, type) and issubclass(defn, NodeDef)) or not defn.is_dynamic():
         return None

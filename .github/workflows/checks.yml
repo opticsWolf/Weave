@@ -12,7 +12,8 @@
 #     and a smoke test of both entry points, exactly as a plugin author gets
 #     them from pip;
 #   * the packaging — the wheel and the sdist build, and the wheel still holds
-#     the worker and the licence without shadowing another `weave`.
+#     the worker and the licence under the one top-level name it installs,
+#     `weave_node` (W3.3: a regular package now, not a `weave` portion).
 #
 # The Rust side of a node lives in `rust-ci.yml`, which is where the compiler
 # and the host run; this workflow is the SDK-facing surface of the same
@@ -84,7 +85,7 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           pip install --no-deps ./sdk/python
-          python -c "import weave.sdk; print(weave.sdk.SDK_VERSION)"
+          python -c "import weave_node; print(weave_node.SDK_VERSION)"
           weave-node-py --help
 
       - name: wheel and sdist build
@@ -93,8 +94,9 @@ jobs:
         # and the tree. It is the only gate that reads the metadata a reader of
         # the index sees (the PEP 639 licence expression and its file, the
         # project URLs) and the only one that proves the wheel still ships the
-        # worker and keeps `weave` a PEP 420 namespace portion rather than
-        # growing a top-level `__init__.py` that would shadow another `weave`.
+        # worker, and ships it under `weave_node` alone: a top-level `weave/`
+        # in the wheel is what put this package's worker behind PyPI's
+        # Weights & Biases `weave/__init__.py`, or out of reach entirely.
         env:
           PYTHONPATH: ""
         run: |
@@ -112,17 +114,24 @@ jobs:
           entries="$(python -m zipfile --list "${wheel}")"
           sdist_entries="$(tar -tzf "${sdist}")"
           printf '%s\n' "${entries}"
+          # The version the licence is filed under, read from the one place it
+          # is written, so this gate follows a bump instead of pinning it.
+          version="$(python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("sdk/python/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])')"
+          echo "version: ${version}"
           # grep -c, never -q: -q closes the pipe on the first match, and under
           # `pipefail` the writer's SIGPIPE then reads as a failed check.
           missing=0
-          for required in 'weave/sdk/worker.py' 'weave/spec/__init__.py' 'licenses/LICENSE'; do
+          for required in 'weave_node/worker.py' 'weave_node/spec/__init__.py' \
+                          "weave_node_py-${version}.dist-info/licenses/LICENSE"; do
             if [ "$(printf '%s\n' "${entries}" | grep -cF -- "${required}")" -eq 0 ]; then
               printf '::error::the wheel is missing %s\n' "${required}"
               missing=1
             fi
           done
-          if [ "$(printf '%s\n' "${entries}" | grep -cF -- 'weave/__init__.py')" -ne 0 ]; then
-            echo "::error::the wheel ships a top-level weave/__init__.py; the weave namespace must stay a PEP 420 portion"
+          # `weave/` and not `weave_node`: the first is the top-level package
+          # this SDK must never ship again, and no `weave_node…` path holds it.
+          if [ "$(printf '%s\n' "${entries}" | grep -cF -- 'weave/')" -ne 0 ]; then
+            echo "::error::the wheel ships a top-level weave/ package; the SDK installs one top-level name, weave_node"
             missing=1
           fi
           if [ "$(printf '%s\n' "${sdist_entries}" | grep -cF -- '/LICENSE')" -eq 0 ]; then
@@ -132,7 +141,7 @@ jobs:
           if [ "${missing}" -ne 0 ]; then
             exit 1
           fi
-          echo "wheel and sdist: worker and LICENSE present, no top-level weave/__init__.py"
+          echo "wheel and sdist: worker and LICENSE present under weave_node, no top-level weave/"
 
   ts-sdk:
     name: ts-sdk

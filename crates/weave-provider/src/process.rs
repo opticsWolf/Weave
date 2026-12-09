@@ -13,12 +13,18 @@
 //! their last evaluation ends.
 //!
 //! **Python workers** (P5). An artefact that is a `.py` file is a Python
-//! node file: each process is `python -m weave.sdk.worker FILE`, run by the
+//! node file: each process is `python -m weave_node.worker FILE`, run by the
 //! interpreter [`set_python`] names (Weave's own, when Python starts the
 //! host; else `$WEAVE_PYTHON`, else `python3`). It runs the file where it
 //! is, so it can import its neighbours, and a reload starts new processes
 //! on the file as it is then -- Python's only safe reload. A worker holds
 //! one thread of the budget (the GIL).
+//!
+//! The module is [`WORKER_MODULE`], unless the interpreter only holds the
+//! 0.2 `weave-node-py`, whose worker lives in `weave.sdk.worker`: that is
+//! probed once per interpreter and warned about, so an upgrade of Weave
+//! does not break the Python plugins already installed (0.3.0 keeps the
+//! old name for one minor release).
 //!
 //! **JavaScript workers.** An artefact that is a `.js`, `.mjs`, `.cjs`,
 //! `.ts` or `.mts` file runs as `node FILE` (the Node.js [`nodejs`] names;
@@ -37,6 +43,7 @@
 //! one from the saved state. A 1.1 process computes every kind fresh.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -90,6 +97,11 @@ const DEFAULT_PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
 ///
 /// `site-packages` goes on `PYTHONPATH` when it is there, so the workers
 /// import the Weave the app ships, not one a system Python has.
+///
+/// The standard Weave installers ship **no** bundled Python runtime: a
+/// system Python (or `$WEAVE_PYTHON`) runs the workers, and this returns
+/// `None`. `<app_dir>/runtime/python` is an optional custom/enterprise
+/// override for a host that must not depend on one.
 pub fn bundled_python(app_dir: &Path) -> Option<(PathBuf, Option<std::ffi::OsString>)> {
     let runtime = app_dir.join("runtime");
     let exe = if cfg!(windows) {
@@ -105,16 +117,96 @@ pub fn bundled_python(app_dir: &Path) -> Option<(PathBuf, Option<std::ffi::OsStr
 }
 
 /// The revision a Python set's worker component is bound under.
-/// `weave.sdk.worker` says hello with 1.2 (its `REVISION`): a newer minor
+/// `weave_node.worker` says hello with 1.2 (its `REVISION`): a newer minor
 /// serves an older one, as a minor revision only adds.
 pub const WORKER_REVISION: &str = "weave-node 1.1";
+
+/// The module a worker process is started with (`-m`), from `weave-node-py`
+/// 0.3.0 on: a regular package of its own, so it shares no name with PyPI's
+/// Weights & Biases `weave`.
+pub const WORKER_MODULE: &str = "weave_node.worker";
+
+/// The worker module of a `weave-node-py` 0.2 install, kept working for one
+/// minor release (W3.3): a host upgraded ahead of its Python plugins still
+/// serves them, with [`LEGACY_WORKER_WARNING`] on stderr.
+pub const LEGACY_WORKER_MODULE: &str = "weave.sdk.worker";
+
+/// What a host prints, once, when it falls back to [`LEGACY_WORKER_MODULE`].
+pub const LEGACY_WORKER_WARNING: &str = "weave.sdk.worker is deprecated; upgrade weave-node-py >= 0.3.0";
+
+/// What a worker is started by: an interpreter, and the `PYTHONPATH` it gets.
+type Interpreter = (PathBuf, Option<OsString>);
+
+/// The module each [`Interpreter`] was probed to hold.
+///
+/// `PYTHONPATH` is part of the key because it decides what the interpreter
+/// can import: the same `python` under another `PYTHONPATH` (a bundled app's
+/// `site-packages`) is a different answer.
+static WORKER_MODULES: std::sync::OnceLock<Mutex<HashMap<Interpreter, &'static str>>> =
+    std::sync::OnceLock::new();
+
+/// Whether the legacy warning has been printed, so it is printed once.
+static WARNED_LEGACY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether *python* imports *module*, run with *path* as its `PYTHONPATH`.
+fn imports_module(python: &Path, path: Option<&OsStr>, module: &str) -> bool {
+    Command::new(python)
+        .arg("-c")
+        .arg(format!("import {module}"))
+        .envs(path.map(|p| ("PYTHONPATH", p)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// The worker module to run under *python*: [`WORKER_MODULE`] when the
+/// interpreter imports it, else [`LEGACY_WORKER_MODULE`] when it only has the
+/// 0.2 name (with one [`LEGACY_WORKER_WARNING`] on stderr), else
+/// [`WORKER_MODULE`] again -- so a host with neither installed fails saying
+/// `No module named weave_node`, which names what to install.
+pub fn worker_module(python: &Path, path: Option<&OsString>) -> &'static str {
+    let key = (python.to_path_buf(), path.cloned());
+    let modules = WORKER_MODULES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = modules.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(module) = cache.get(&key) {
+        return module;
+    }
+    let module = if imports_module(python, path.map(OsString::as_os_str), WORKER_MODULE) {
+        WORKER_MODULE
+    } else if imports_module(python, path.map(OsString::as_os_str), LEGACY_WORKER_MODULE) {
+        if !WARNED_LEGACY.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("{LEGACY_WORKER_WARNING}");
+        }
+        LEGACY_WORKER_MODULE
+    } else {
+        WORKER_MODULE
+    };
+    cache.insert(key, module);
+    module
+}
+
+/// The command line that runs *file* in a worker under *python*.
+fn worker_command(python: &Path, path: Option<&OsString>, file: &Path) -> Command {
+    let mut cmd = Command::new(python);
+    cmd.args(["-m", worker_module(python, path)]).arg(file);
+    if let Some(path) = path {
+        cmd.env("PYTHONPATH", path);
+    }
+    cmd.env("PYTHONUNBUFFERED", "1");
+    // No .pyc files: a worker restarted on a rewritten neighbour module
+    // must read its source, not a cache written a moment before.
+    cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+    cmd
+}
 
 /// The minor revision from which a process keeps resident instances.
 const RESIDENT_MINOR: u32 = 2;
 /// The minor revision from which a process supports 1.3 hooks and extended host ops.
 const HOOKS_MINOR: u32 = 3;
 
-/// Whether *path* is a Python node file (served by `weave.sdk.worker`).
+/// Whether *path* is a Python node file (served by [`WORKER_MODULE`]).
 pub fn is_python(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "py")
 }
@@ -283,16 +375,7 @@ impl ProcessBackend {
             return Command::new(&self.exe);
         }
         let (python, path) = python();
-        let mut cmd = Command::new(python);
-        cmd.args(["-m", "weave.sdk.worker"]).arg(&self.exe);
-        if let Some(path) = path {
-            cmd.env("PYTHONPATH", path);
-        }
-        cmd.env("PYTHONUNBUFFERED", "1");
-        // No .pyc files: a worker restarted on a rewritten neighbour module
-        // must read its source, not a cache written a moment before.
-        cmd.env("PYTHONDONTWRITEBYTECODE", "1");
-        cmd
+        worker_command(&python, path.as_ref(), &self.exe)
     }
 
     fn spawn(&self) -> Result<Worker, String> {
@@ -707,6 +790,91 @@ impl Backend for ProcessBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scratch folder for one test, removed with it.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("weave-worker-module-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A folder holding *package*, as an install of it puts it on
+    /// `PYTHONPATH`: `weave_node/worker.py`, or `weave/sdk/worker.py`.
+    fn install(dir: &Path, package: &[&str]) -> PathBuf {
+        let root = dir.join("site-packages");
+        let module = root.join(package.iter().collect::<PathBuf>()).with_extension("py");
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        // Every folder on the way is a package too (`weave/sdk/__init__.py`),
+        // but the install root itself is not one.
+        for folder in module.ancestors().skip(1).take_while(|p| *p != root && p.starts_with(&root)) {
+            std::fs::write(folder.join("__init__.py"), b"").unwrap();
+        }
+        std::fs::write(&module, b"REVISION = 'weave-node 1.2'\n").unwrap();
+        root
+    }
+
+    /// The interpreter the default worker runs under, or `None` (and a
+    /// note) when this host has none: the probe tests need a real one.
+    fn interpreter_or_skip() -> Option<PathBuf> {
+        let python = PathBuf::from(DEFAULT_PYTHON);
+        if imports_module(&python, None, "sys") {
+            return Some(python);
+        }
+        eprintln!("skipped: no `{DEFAULT_PYTHON}` on this host to probe a worker module with");
+        None
+    }
+
+    #[test]
+    fn a_worker_runs_the_current_module_when_the_interpreter_has_it() {
+        let Some(python) = interpreter_or_skip() else { return };
+        let dir = scratch("current");
+        let path = install(&dir, &["weave_node", "worker"]).into_os_string();
+        assert_eq!(worker_module(&python, Some(&path)), WORKER_MODULE);
+        // And the command line a `.py` artefact runs is the module it probed.
+        let cmd = worker_command(&python, Some(&path), Path::new("nodes.py"));
+        assert_eq!(
+            cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+            ["-m", WORKER_MODULE, "nodes.py"]
+        );
+        assert_eq!(
+            cmd.get_envs().find(|(k, _)| *k == "PYTHONPATH").and_then(|(_, v)| v),
+            Some(path.as_os_str()),
+            "the worker imports what the host ships"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_0_2_install_runs_the_legacy_module_after_one_deprecation_warning() {
+        let Some(python) = interpreter_or_skip() else { return };
+        let dir = scratch("legacy");
+        // A `weave-node-py` 0.2 install: `weave/sdk/worker.py`, no
+        // `weave_node` -- and, as with W&B's `weave` beside it, a top level
+        // `weave` package this host must not confuse with its own.
+        let path = install(&dir, &["weave", "sdk", "worker"]).into_os_string();
+        WARNED_LEGACY.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(worker_module(&python, Some(&path)), LEGACY_WORKER_MODULE);
+        assert!(WARNED_LEGACY.load(std::sync::atomic::Ordering::Relaxed), "the host says so once");
+        assert_eq!(LEGACY_WORKER_WARNING, "weave.sdk.worker is deprecated; upgrade weave-node-py >= 0.3.0");
+        let cmd = worker_command(&python, Some(&path), Path::new("nodes.py"));
+        assert_eq!(
+            cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+            ["-m", LEGACY_WORKER_MODULE, "nodes.py"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_interpreter_with_neither_names_the_current_module() {
+        let Some(python) = interpreter_or_skip() else { return };
+        let dir = scratch("neither");
+        let path = install(&dir, &["other", "worker"]).into_os_string();
+        // Neither name imports: the default names the module to install, so
+        // the failure a worker start reports is `No module named weave_node`.
+        assert_eq!(worker_module(&python, Some(&path)), WORKER_MODULE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_py_artefact_is_a_python_worker_run_by_the_named_interpreter() {
