@@ -44,8 +44,8 @@
 //! The pieces both sides of a boundary share are re-exported here from
 //! [`weave_protocol`], so a guest names one crate and the host links the same
 //! definitions rather than a copy: [`abi`] (the C structs), [`wire`] (the
-//! child-process frames and shared memory), [`Value`], [`Host`] and
-//! [`UiEffect`].
+//! child-process frames and shared memory), [`Value`], [`Host`],
+//! [`UiEffect`] and [`HookKind`].
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -71,12 +71,12 @@ pub mod wasm;
 // The pieces both ends of a boundary share are `weave-protocol`'s, and are
 // re-exported here so a guest crate names one crate and works unchanged: the
 // C structs ([`abi`]), the child-process frames ([`wire`]), the values and
-// their conversions, the host callbacks and the hook effects.
+// their conversions, the host callbacks, the hook effects and the hooks.
 #[cfg(not(target_arch = "wasm32"))]
 pub use weave_protocol::abi;
 #[cfg(not(target_arch = "wasm32"))]
 pub use weave_protocol::wire;
-pub use weave_protocol::{to_json, FromValue, Host, IntoValue, UiEffect, Value};
+pub use weave_protocol::{to_json, FromValue, HookKind, Host, IntoValue, UiEffect, Value};
 
 /// The contract revision this SDK builds against. The build tool writes it
 /// into the component's `contract` entry; each binding carries it (the
@@ -810,12 +810,12 @@ pub struct Kind {
     pub migrate: fn(u32, &str) -> Result<String, String>,
     pub facts: fn(&Inputs, Option<&str>) -> Result<Json, String>,
     pub structure: fn(&Json, Option<&str>) -> Result<Structure, String>,
-    pub on_action: fn(&str, &Inputs, Option<&str>) -> Result<NodeUi, String>,
-    pub on_finished: fn(&Inputs, Option<&str>) -> Result<NodeUi, String>,
+    /// An `Action` press or `on_finished`, on a fresh instance.
+    pub hook: fn(HookKind<'_>, &Inputs, Option<&str>) -> Result<NodeUi, String>,
     pub make_instance: fn() -> Box<dyn Any>,
     pub compute_instance: fn(&mut dyn Any, &Inputs, &mut Ctx) -> Result<Outputs, String>,
-    pub action_instance: fn(&mut dyn Any, &str, &Inputs, &mut NodeUi) -> Result<(), String>,
-    pub finished_instance: fn(&mut dyn Any, &Inputs, &mut NodeUi) -> Result<(), String>,
+    /// An `Action` press or `on_finished`, on the resident instance.
+    pub hook_instance: fn(&mut dyn Any, HookKind<'_>, &Inputs, &mut NodeUi) -> Result<(), String>,
     pub cleanup_instance: fn(&mut dyn Any),
 }
 
@@ -827,19 +827,14 @@ fn run<N: Node>(inputs: &Inputs, ctx: &mut Ctx) -> Result<Outputs, String> {
     Ok(out)
 }
 
-fn run_action<N: Node>(action: &str, inputs: &Inputs, state: Option<&str>) -> Result<NodeUi, String> {
+fn run_hook<N: Node>(hook: HookKind<'_>, inputs: &Inputs, state: Option<&str>) -> Result<NodeUi, String> {
     let mut node = N::default();
     node.apply_hook_inputs(inputs)?;
     let mut ui = NodeUi::new(state.map(str::to_string));
-    node.on_action(action, &mut ui)?;
-    Ok(ui)
-}
-
-fn run_finished<N: Node>(inputs: &Inputs, state: Option<&str>) -> Result<NodeUi, String> {
-    let mut node = N::default();
-    node.apply_hook_inputs(inputs)?;
-    let mut ui = NodeUi::new(state.map(str::to_string));
-    node.on_finished(&mut ui)?;
+    match hook {
+        HookKind::Action(action) => node.on_action(action, &mut ui)?,
+        HookKind::Finished => node.on_finished(&mut ui)?,
+    }
     Ok(ui)
 }
 
@@ -856,21 +851,18 @@ fn compute_instance<N: Node>(inst: &mut dyn Any, inputs: &Inputs, ctx: &mut Ctx)
     Ok(out)
 }
 
-fn action_instance<N: Node>(
+fn hook_instance<N: Node>(
     inst: &mut dyn Any,
-    action: &str,
+    hook: HookKind<'_>,
     inputs: &Inputs,
     ui: &mut NodeUi,
 ) -> Result<(), String> {
     let node = inst.downcast_mut::<N>().ok_or("resident instance type mismatch")?;
     node.apply_hook_inputs(inputs)?;
-    node.on_action(action, ui)
-}
-
-fn finished_instance<N: Node>(inst: &mut dyn Any, inputs: &Inputs, ui: &mut NodeUi) -> Result<(), String> {
-    let node = inst.downcast_mut::<N>().ok_or("resident instance type mismatch")?;
-    node.apply_hook_inputs(inputs)?;
-    node.on_finished(ui)
+    match hook {
+        HookKind::Action(action) => node.on_action(action, ui),
+        HookKind::Finished => node.on_finished(ui),
+    }
 }
 
 fn cleanup_instance<N: Node>(inst: &mut dyn Any) {
@@ -892,12 +884,10 @@ pub const fn kind<N: Node>() -> Kind {
         migrate: N::migrate,
         facts: N::facts,
         structure: N::structure,
-        on_action: run_action::<N>,
-        on_finished: run_finished::<N>,
+        hook: run_hook::<N>,
         make_instance: make_instance::<N>,
         compute_instance: compute_instance::<N>,
-        action_instance: action_instance::<N>,
-        finished_instance: finished_instance::<N>,
+        hook_instance: hook_instance::<N>,
         cleanup_instance: cleanup_instance::<N>,
     }
 }
@@ -1074,12 +1064,12 @@ impl Plugin {
         catch_unwind(AssertUnwindSafe(|| (k.structure)(facts, state))).unwrap_or_else(|e| Err(panic_text(e)))
     }
 
-    /// Handle an `Action` button click (1.3).
-    pub fn on_action(
+    /// Run *hook* -- an `Action` press or `on_finished` -- on *kind* (1.3).
+    pub fn hook(
         &self,
+        hook: HookKind<'_>,
         kind: &str,
         instance: Option<u64>,
-        action: &str,
         inputs: &Inputs,
         state: Option<&str>,
     ) -> Result<NodeUi, String> {
@@ -1090,18 +1080,28 @@ impl Plugin {
                 let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
                 let st = state.map(str::to_string).or_else(|| guard.last_state.clone());
                 let mut ui = NodeUi::new(st);
-                catch_unwind(AssertUnwindSafe(|| {
-                    (k.action_instance)(&mut *guard.node, action, inputs, &mut ui)
-                }))
-                .unwrap_or_else(|e| Err(panic_text(e)))?;
+                catch_unwind(AssertUnwindSafe(|| (k.hook_instance)(&mut *guard.node, hook, inputs, &mut ui)))
+                    .unwrap_or_else(|e| Err(panic_text(e)))?;
                 if let Some(new_st) = ui.changed_state() {
                     guard.last_state = Some(new_st.to_string());
                 }
                 return Ok(ui);
             }
         }
-        catch_unwind(AssertUnwindSafe(|| (k.on_action)(action, inputs, state)))
+        catch_unwind(AssertUnwindSafe(|| (k.hook)(hook, inputs, state)))
             .unwrap_or_else(|e| Err(panic_text(e)))
+    }
+
+    /// Handle an `Action` button click (1.3).
+    pub fn on_action(
+        &self,
+        kind: &str,
+        instance: Option<u64>,
+        action: &str,
+        inputs: &Inputs,
+        state: Option<&str>,
+    ) -> Result<NodeUi, String> {
+        self.hook(HookKind::Action(action), kind, instance, inputs, state)
     }
 
     /// Handle `on_finished` lifecycle hook (1.3).
@@ -1112,23 +1112,7 @@ impl Plugin {
         inputs: &Inputs,
         state: Option<&str>,
     ) -> Result<NodeUi, String> {
-        let k = self.find(kind).ok_or_else(|| format!("{} has no kind {kind:?}", self.name))?;
-        if let Some(id) = instance.filter(|&id| id != 0) {
-            if Self::is_kind_resident(k) {
-                let slot = self.get_or_insert_resident(id, k, state.map(str::to_string));
-                let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
-                let st = state.map(str::to_string).or_else(|| guard.last_state.clone());
-                let mut ui = NodeUi::new(st);
-                catch_unwind(AssertUnwindSafe(|| (k.finished_instance)(&mut *guard.node, inputs, &mut ui)))
-                    .unwrap_or_else(|e| Err(panic_text(e)))?;
-                if let Some(new_st) = ui.changed_state() {
-                    guard.last_state = Some(new_st.to_string());
-                }
-                return Ok(ui);
-            }
-        }
-        catch_unwind(AssertUnwindSafe(|| (k.on_finished)(inputs, state)))
-            .unwrap_or_else(|e| Err(panic_text(e)))
+        self.hook(HookKind::Finished, kind, instance, inputs, state)
     }
 }
 

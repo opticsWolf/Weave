@@ -500,26 +500,19 @@ fn conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213() 
                 "controls": [{"kind": "float", "name": "out", "role": "INTERNAL"}]
             }))
         }
-        fn on_action(
+        fn on_hook(
             &self,
             _: &str,
             _: Option<u64>,
-            _: &str,
+            hook: weave_node::HookKind<'_>,
             _: serde_json::Map<String, serde_json::Value>,
             _: Vec<(String, Value)>,
             _: Option<String>,
         ) -> Result<HookOutcome, String> {
-            Err("boom action".into())
-        }
-        fn on_finished(
-            &self,
-            _: &str,
-            _: Option<u64>,
-            _: serde_json::Map<String, serde_json::Value>,
-            _: Vec<(String, Value)>,
-            _: Option<String>,
-        ) -> Result<HookOutcome, String> {
-            Err("boom finished".into())
+            Err(match hook {
+                weave_node::HookKind::Action(_) => "boom action".into(),
+                weave_node::HookKind::Finished => "boom finished".into(),
+            })
         }
     }
 

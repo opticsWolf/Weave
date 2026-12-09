@@ -38,7 +38,7 @@ use weave_lint::{Finding, Severity};
 use weave_plugin::Component;
 #[cfg(feature = "wasm")]
 use weave_plugin::ProviderKind;
-use weave_protocol::{FromValue, Host, Value};
+use weave_protocol::{FromValue, HookKind, Host, Value};
 
 use crate::backend::Backend;
 
@@ -332,6 +332,60 @@ pub(crate) fn shaped_for(
         .and_then(|s| crate::kernel::splice_structure(decl, &s).ok())
 }
 
+/// One tier-2 check of a backend's kind.
+struct ConformCheck {
+    /// The rule its findings are reported under.
+    rule: &'static str,
+    /// Whether it needs a backend with the 1.3 hooks: a 1.0--1.2 provider
+    /// skips it, so a check never reports what its contract cannot have.
+    hooks: bool,
+    /// What it checks: it reports this rule for what it is the check of.
+    run: fn(&mut KindRun<'_>, &'static str),
+}
+
+/// The checks of tier 2, in the order one kind goes through them: the
+/// dynamic structure of a 1.3 kind, then its examples and the hooks they
+/// name, then cancellation. A check reports under the rules of [`RULES`].
+const CHECKS: &[ConformCheck] = &[
+    ConformCheck { rule: "WL212", hooks: true, run: check_structure },
+    ConformCheck { rule: "WL211", hooks: false, run: check_examples_declared },
+    ConformCheck { rule: "WL200", hooks: false, run: check_examples },
+    ConformCheck { rule: "WL208", hooks: false, run: check_cancellation },
+];
+
+/// Tier 2's run over one kind: the backend, the budgets, and the findings
+/// every check of [`CHECKS`] adds to.
+struct KindRun<'a> {
+    backend: &'a Arc<dyn Backend>,
+    plugin: &'a str,
+    opts: &'a Options,
+    /// The declaration the checks work from.
+    decl: Declaration,
+    /// Wall time one evaluation may take, cancellation grace included.
+    limit: Duration,
+    /// The declaration with a dynamic kind's structure spliced in, once its
+    /// hooks have been checked.
+    shaped: Option<Declaration>,
+    /// The longest example of the kind: the cancellation check re-runs it.
+    longest: Option<Longest>,
+    findings: Vec<Finding>,
+}
+
+/// The example that took longest: what it ran with, and how long it took.
+#[derive(Clone)]
+struct Longest {
+    inputs: Vec<(String, Value)>,
+    params: serde_json::Map<String, Json>,
+    took: Duration,
+}
+
+impl KindRun<'_> {
+    /// Report a finding about this kind at *location*.
+    fn report(&mut self, rule: &str, location: &str, message: String) {
+        self.findings.push(finding(rule, self.plugin, &self.decl.kind, location, message));
+    }
+}
+
 /// Run the conformance checks on every kind *backend* provides.
 pub fn conform_backend(
     backend: Arc<dyn Backend>,
@@ -340,268 +394,24 @@ pub fn conform_backend(
     opts: &Options,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
-    let limit = opts.time + opts.cancel_grace;
     for decl in backend.declarations().to_vec() {
-        let kind = decl.kind.as_str();
-        let mut default_shaped: Option<Declaration> = None;
-        if backend.supports_hooks() && decl.structure.dynamic {
-            let key_vals = structure_key_values(&decl, decl.examples.first());
-            match (backend.facts(kind, key_vals.clone(), None), backend.facts(kind, key_vals, None)) {
-                (Ok(f1), Ok(f2)) if f1 == f2 && f1.is_object() => match backend.structure(kind, &f1, None) {
-                    Ok(s) => match crate::kernel::splice_structure(&decl, &s) {
-                        Ok(merged) => default_shaped = Some(merged),
-                        Err(e) => out.push(finding(
-                            "WL212",
-                            plugin,
-                            kind,
-                            "structure",
-                            format!("{kind} structure() returned an invalid shape: {e}"),
-                        )),
-                    },
-                    Err(e) => out.push(finding(
-                        "WL212",
-                        plugin,
-                        kind,
-                        "structure",
-                        format!("{kind} structure() failed: {e}"),
-                    )),
-                },
-                (Ok(f1), Ok(f2)) if !f1.is_object() => {
-                    let _ = f2;
-                    out.push(finding(
-                        "WL212",
-                        plugin,
-                        kind,
-                        "facts",
-                        format!("{kind} facts() must return a JSON object, got {f1}"),
-                    ));
-                }
-                (Ok(f1), Ok(f2)) => out.push(finding(
-                    "WL212",
-                    plugin,
-                    kind,
-                    "facts",
-                    format!("{kind} facts() is not deterministic: {f1} != {f2}"),
-                )),
-                (Err(e), _) | (_, Err(e)) => {
-                    out.push(finding("WL212", plugin, kind, "facts", format!("{kind} facts() failed: {e}")))
-                }
+        let mut run = KindRun {
+            backend: &backend,
+            plugin,
+            opts,
+            decl,
+            limit: opts.time + opts.cancel_grace,
+            shaped: None,
+            longest: None,
+            findings: Vec::new(),
+        };
+        for check in CHECKS {
+            if check.hooks && !backend.supports_hooks() {
+                continue;
             }
+            (check.run)(&mut run, check.rule);
         }
-        if decl.examples.is_empty() {
-            out.push(finding("WL211", plugin, kind, "examples", format!("{kind} declares no examples")));
-        }
-        let mut long = None;
-        for (n, example) in decl.examples.iter().enumerate() {
-            let at = format!("examples[{n}]");
-            let tolerance = example["tolerance"].as_f64().unwrap_or(opts.tolerance);
-            let ex_shaped = shaped_for(&backend, &decl, example);
-            let active_decl = ex_shaped.as_ref().or(default_shaped.as_ref()).unwrap_or(&decl);
-            let inputs = example_inputs(active_decl, example);
-            let params = example["params"].as_object().cloned().unwrap_or_default();
-            let mut first: Option<Vec<(String, Value)>> = None;
-            for run in 0..opts.runs.max(1) {
-                let (ran, _) = run_once(&backend, kind, &inputs, &params, limit, None);
-                let (result, took, displays) = match ran {
-                    Ran::Overran => {
-                        out.push(finding(
-                            "WL205",
-                            plugin,
-                            kind,
-                            &at,
-                            format!(
-                                "still running after {:.1} s (the budget is {:.1} s)",
-                                limit.as_secs_f64(),
-                                opts.time.as_secs_f64()
-                            ),
-                        ));
-                        break;
-                    }
-                    Ran::Done(r, took, d) => (r, took, d),
-                };
-                if took > opts.time {
-                    out.push(finding(
-                        "WL205",
-                        plugin,
-                        kind,
-                        &at,
-                        format!(
-                            "took {:.2} s (the budget is {:.2} s)",
-                            took.as_secs_f64(),
-                            opts.time.as_secs_f64()
-                        ),
-                    ));
-                }
-                let outputs = match result {
-                    Ok(o) => o,
-                    Err(e) => {
-                        let rule = trap_rule(&e).unwrap_or("WL200");
-                        out.push(finding(
-                            rule,
-                            plugin,
-                            kind,
-                            &at,
-                            format!("{kind} failed on its example: {e}"),
-                        ));
-                        break;
-                    }
-                };
-                if run == 0 {
-                    long = long.or(Some((inputs.clone(), params.clone(), took)));
-                    out.push(finding(
-                        "WL210",
-                        plugin,
-                        kind,
-                        &at,
-                        format!("{:.3} ms", took.as_secs_f64() * 1e3),
-                    ));
-                    for p in &active_decl.outputs {
-                        match outputs.iter().find(|(name, _)| *name == p.name) {
-                            None => out.push(finding(
-                                "WL203",
-                                plugin,
-                                kind,
-                                &format!("{at}.outputs.{}", p.name),
-                                format!("{kind} gave no output {:?}", p.name),
-                            )),
-                            Some((_, v)) if !type_ok(&p.datatype, v) => out.push(finding(
-                                "WL202",
-                                plugin,
-                                kind,
-                                &format!("{at}.outputs.{}", p.name),
-                                format!(
-                                    "{:?} is declared {}, and the kernel gave {}",
-                                    p.name,
-                                    p.datatype,
-                                    short(v)
-                                ),
-                            )),
-                            _ => {}
-                        }
-                    }
-                    for (name, _) in &outputs {
-                        if !active_decl.outputs.iter().any(|p| &p.name == name) {
-                            out.push(finding(
-                                "WL203",
-                                plugin,
-                                kind,
-                                &format!("{at}.outputs.{name}"),
-                                format!("{kind} gave {name:?}, which it does not declare"),
-                            ));
-                        }
-                    }
-                    if let Some(want) = example["outputs"].as_object() {
-                        for (name, expected) in want {
-                            let got = outputs
-                                .iter()
-                                .find(|(n, _)| n == name)
-                                .map(|(_, v)| v.clone())
-                                .unwrap_or_default();
-                            let expected = Value::from_json(expected.clone());
-                            match distance(&got, &expected) {
-                                Some(d) if d <= tolerance => {}
-                                Some(d) => out.push(finding("WL201", plugin, kind, &format!("{at}.outputs.{name}"),
-                                    format!("{name:?} is {} and the example says {} (off by {d:e}, tolerance {tolerance:e})",
-                                            short(&got), short(&expected)))),
-                                None => out.push(finding("WL201", plugin, kind, &format!("{at}.outputs.{name}"),
-                                    format!("{name:?} is {} and the example says {}", short(&got), short(&expected)))),
-                            }
-                        }
-                    }
-                    if backend.supports_hooks() {
-                        if let Some(want_displays) = example["displays"].as_object() {
-                            for (name, expected) in want_displays {
-                                let got = displays
-                                    .iter()
-                                    .rev()
-                                    .find(|(n, _)| n == name)
-                                    .map(|(_, v)| v.clone())
-                                    .unwrap_or_default();
-                                let expected = Value::from_json(expected.clone());
-                                match distance(&got, &expected) {
-                                    Some(d) if d <= tolerance => {}
-                                    Some(d) => out.push(finding("WL201", plugin, kind, &format!("{at}.displays.{name}"),
-                                        format!("display {name:?} is {} and the example says {} (off by {d:e}, tolerance {tolerance:e})",
-                                                short(&got), short(&expected)))),
-                                    None => out.push(finding("WL201", plugin, kind, &format!("{at}.displays.{name}"),
-                                        format!("display {name:?} is {} and the example says {}", short(&got), short(&expected)))),
-                                }
-                            }
-                        }
-                        if let Some(action) = example["action"].as_str() {
-                            if let Err(e) =
-                                backend.on_action(kind, None, action, params.clone(), outputs.clone(), None)
-                            {
-                                out.push(finding(
-                                    "WL213",
-                                    plugin,
-                                    kind,
-                                    &format!("{at}.action"),
-                                    format!("{kind} action {action:?} failed: {e}"),
-                                ));
-                            }
-                        }
-                        if example["on_finished"].as_bool() == Some(true) {
-                            if let Err(e) =
-                                backend.on_finished(kind, None, params.clone(), outputs.clone(), None)
-                            {
-                                out.push(finding(
-                                    "WL213",
-                                    plugin,
-                                    kind,
-                                    &format!("{at}.on_finished"),
-                                    format!("{kind} on_finished() failed: {e}"),
-                                ));
-                            }
-                        }
-                    }
-                    first = Some(outputs);
-                } else if let Some(first) = &first {
-                    for (name, v) in &outputs {
-                        let Some((_, w)) = first.iter().find(|(n, _)| n == name) else { continue };
-                        match distance(v, w) {
-                            Some(d) if d <= tolerance => {}
-                            other => {
-                                out.push(finding(
-                                    "WL204",
-                                    plugin,
-                                    kind,
-                                    &format!("{at}.outputs.{name}"),
-                                    format!(
-                                        "run {} gave {} and run 1 gave {}{}",
-                                        run + 1,
-                                        short(v),
-                                        short(w),
-                                        other
-                                            .map(|d| format!(" (off by {d:e}, tolerance {tolerance:e})"))
-                                            .unwrap_or_default()
-                                    ),
-                                ));
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Cancellation: the longest example, cancelled part way through.
-        if let Some((inputs, params, took)) = long {
-            if took > opts.cancel_after * 2 {
-                let (ran, cancelled_at) =
-                    run_once(&backend, kind, &inputs, &params, limit, Some(opts.cancel_after));
-                if let Some(at) = cancelled_at {
-                    let stopped = match ran {
-                        Ran::Done(..) => at.elapsed(),
-                        Ran::Overran => limit,
-                    };
-                    if stopped > opts.cancel_grace {
-                        out.push(finding("WL208", plugin, kind, "compute", format!(
-                            "{kind} ran {:.2} s after it was cancelled (it has {:.2} s to stop; a kernel checks \
-                             cancelled() between iterations)", stopped.as_secs_f64(), opts.cancel_grace.as_secs_f64())));
-                    }
-                }
-            }
-        }
+        out.append(&mut run.findings);
     }
     if !sandboxed {
         out.push(
@@ -619,6 +429,306 @@ pub fn conform_backend(
         );
     }
     out
+}
+
+/// `WL212`: a dynamic kind's `facts` and `structure` hooks must agree across
+/// calls, and splice into the declaration the kind ships.
+fn check_structure(run: &mut KindRun<'_>, rule: &'static str) {
+    if !run.decl.structure.dynamic {
+        return;
+    }
+    let decl = run.decl.clone();
+    let kind = decl.kind.clone();
+    let key_vals = structure_key_values(&decl, decl.examples.first());
+    let first = run.backend.facts(&kind, key_vals.clone(), None);
+    let second = run.backend.facts(&kind, key_vals, None);
+    let problem = match (first, second) {
+        (Ok(f1), Ok(f2)) if f1 == f2 && f1.is_object() => match run.backend.structure(&kind, &f1, None) {
+            Ok(s) => match crate::kernel::splice_structure(&decl, &s) {
+                Ok(merged) => {
+                    run.shaped = Some(merged);
+                    return;
+                }
+                Err(e) => Some(("structure", format!("{kind} structure() returned an invalid shape: {e}"))),
+            },
+            Err(e) => Some(("structure", format!("{kind} structure() failed: {e}"))),
+        },
+        (Ok(f1), Ok(_)) if !f1.is_object() => {
+            Some(("facts", format!("{kind} facts() must return a JSON object, got {f1}")))
+        }
+        (Ok(f1), Ok(f2)) => Some(("facts", format!("{kind} facts() is not deterministic: {f1} != {f2}"))),
+        (Err(e), _) | (_, Err(e)) => Some(("facts", format!("{kind} facts() failed: {e}"))),
+    };
+    if let Some((location, message)) = problem {
+        run.report(rule, location, message);
+    }
+}
+
+/// `WL211`: a kind that declares no example has nothing of it run.
+fn check_examples_declared(run: &mut KindRun<'_>, rule: &'static str) {
+    if run.decl.examples.is_empty() {
+        let kind = run.decl.kind.clone();
+        run.report(rule, "examples", format!("{kind} declares no examples"));
+    }
+}
+
+/// `WL200`--`WL207` and `WL210`: every example computes, within the
+/// budgets, giving the outputs its declaration and the example name.
+fn check_examples(run: &mut KindRun<'_>, rule: &'static str) {
+    let decl = run.decl.clone();
+    let examples = decl.examples.clone();
+    for (n, example) in examples.iter().enumerate() {
+        let at = format!("examples[{n}]");
+        let tolerance = example["tolerance"].as_f64().unwrap_or(run.opts.tolerance);
+        let ex_shaped = shaped_for(run.backend, &decl, example);
+        let active = ex_shaped.as_ref().or(run.shaped.as_ref()).unwrap_or(&decl).clone();
+        let inputs = example_inputs(&active, example);
+        let params = example["params"].as_object().cloned().unwrap_or_default();
+        let mut first: Option<Vec<(String, Value)>> = None;
+        for index in 0..run.opts.runs.max(1) {
+            let checked =
+                Run { at: &at, example, decl: &active, inputs: &inputs, params: &params, tolerance, index };
+            let Some(outputs) = run_example(run, &checked, first.as_deref(), rule) else {
+                break;
+            };
+            if index == 0 {
+                first = Some(outputs);
+            }
+        }
+    }
+}
+
+/// One run of one example: what the checks read while it is checked.
+struct Run<'a> {
+    /// Where the run sits in the kind's contract (`examples[1]`).
+    at: &'a str,
+    example: &'a Json,
+    /// The declaration the run is held to (a dynamic kind's shaped one).
+    decl: &'a Declaration,
+    inputs: &'a [(String, Value)],
+    params: &'a serde_json::Map<String, Json>,
+    tolerance: f64,
+    /// Which run of the example this is.
+    index: usize,
+}
+
+/// Run one example once and check what it gave: `None` when it failed or
+/// disagreed with the first run, so the example's remaining runs do not
+/// happen.
+fn run_example(
+    run: &mut KindRun<'_>,
+    checked: &Run<'_>,
+    first: Option<&[(String, Value)]>,
+    rule: &'static str,
+) -> Option<Vec<(String, Value)>> {
+    let (ran, _) = run_once(run.backend, &run.decl.kind, checked.inputs, checked.params, run.limit, None);
+    let (result, took, displays) = match ran {
+        Ran::Overran => {
+            run.report(
+                "WL205",
+                checked.at,
+                format!(
+                    "still running after {:.1} s (the budget is {:.1} s)",
+                    run.limit.as_secs_f64(),
+                    run.opts.time.as_secs_f64()
+                ),
+            );
+            return None;
+        }
+        Ran::Done(r, took, d) => (r, took, d),
+    };
+    let kind = run.decl.kind.clone();
+    if took > run.opts.time {
+        run.report(
+            "WL205",
+            checked.at,
+            format!("took {:.2} s (the budget is {:.2} s)", took.as_secs_f64(), run.opts.time.as_secs_f64()),
+        );
+    }
+    let outputs = match result {
+        Ok(o) => o,
+        Err(e) => {
+            let rule = trap_rule(&e).unwrap_or(rule);
+            run.report(rule, checked.at, format!("{kind} failed on its example: {e}"));
+            return None;
+        }
+    };
+    if checked.index == 0 {
+        run.longest.get_or_insert(Longest {
+            inputs: checked.inputs.to_vec(),
+            params: checked.params.clone(),
+            took,
+        });
+        run.report("WL210", checked.at, format!("{:.3} ms", took.as_secs_f64() * 1e3));
+        report_output_ports(run, checked, &outputs);
+        report_output_values(run, checked, &outputs);
+        if run.backend.supports_hooks() {
+            report_displays(run, checked, &displays);
+            report_hooks(run, checked, &outputs);
+        }
+    } else if let Some(first) = first {
+        if !report_determinism(run, checked, first, &outputs) {
+            return None;
+        }
+    }
+    Some(outputs)
+}
+
+/// `WL202`/`WL203`: the outputs are the declared ones, each its port's type.
+fn report_output_ports(run: &mut KindRun<'_>, checked: &Run<'_>, outputs: &[(String, Value)]) {
+    let kind = run.decl.kind.clone();
+    for p in &checked.decl.outputs {
+        let at = format!("{}.outputs.{}", checked.at, p.name);
+        match outputs.iter().find(|(name, _)| *name == p.name) {
+            None => run.report("WL203", &at, format!("{kind} gave no output {:?}", p.name)),
+            Some((_, v)) if !type_ok(&p.datatype, v) => run.report(
+                "WL202",
+                &at,
+                format!("{:?} is declared {}, and the kernel gave {}", p.name, p.datatype, short(v)),
+            ),
+            _ => {}
+        }
+    }
+    for (name, _) in outputs {
+        if !checked.decl.outputs.iter().any(|p| &p.name == name) {
+            run.report(
+                "WL203",
+                &format!("{}.outputs.{name}", checked.at),
+                format!("{kind} gave {name:?}, which it does not declare"),
+            );
+        }
+    }
+}
+
+/// `WL201`: the outputs are the ones the example declares, within its
+/// tolerance.
+fn report_output_values(run: &mut KindRun<'_>, checked: &Run<'_>, outputs: &[(String, Value)]) {
+    let Some(want) = checked.example["outputs"].as_object() else {
+        return;
+    };
+    for (name, expected) in want {
+        let got = outputs.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
+        let expected = Value::from_json(expected.clone());
+        let at = format!("{}.outputs.{name}", checked.at);
+        let message = match distance(&got, &expected) {
+            Some(d) if d <= checked.tolerance => continue,
+            Some(d) => format!(
+                "{name:?} is {} and the example says {} (off by {d:e}, tolerance {:e})",
+                short(&got),
+                short(&expected),
+                checked.tolerance
+            ),
+            None => format!("{name:?} is {} and the example says {}", short(&got), short(&expected)),
+        };
+        run.report("WL201", &at, message);
+    }
+}
+
+/// `WL201`: the readouts an example declares, from the run's displays.
+fn report_displays(run: &mut KindRun<'_>, checked: &Run<'_>, displays: &[(String, Value)]) {
+    let Some(want) = checked.example["displays"].as_object() else {
+        return;
+    };
+    for (name, expected) in want {
+        let got = displays.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
+        let expected = Value::from_json(expected.clone());
+        let at = format!("{}.displays.{name}", checked.at);
+        let message = match distance(&got, &expected) {
+            Some(d) if d <= checked.tolerance => continue,
+            Some(d) => format!(
+                "display {name:?} is {} and the example says {} (off by {d:e}, tolerance {:e})",
+                short(&got),
+                short(&expected),
+                checked.tolerance
+            ),
+            None => format!("display {name:?} is {} and the example says {}", short(&got), short(&expected)),
+        };
+        run.report("WL201", &at, message);
+    }
+}
+
+/// `WL213`: the hooks an example names run, with what it just computed.
+fn report_hooks(run: &mut KindRun<'_>, checked: &Run<'_>, outputs: &[(String, Value)]) {
+    let kind = run.decl.kind.clone();
+    let wanted = [
+        checked.example["action"].as_str().map(|action| {
+            (HookKind::Action(action), format!("{}.action", checked.at), format!("action {action:?}"))
+        }),
+        (checked.example["on_finished"].as_bool() == Some(true)).then(|| {
+            (HookKind::Finished, format!("{}.on_finished", checked.at), "on_finished()".to_string())
+        }),
+    ];
+    for (hook, location, what) in wanted.into_iter().flatten() {
+        let outcome = run.backend.on_hook(&kind, None, hook, checked.params.clone(), outputs.to_vec(), None);
+        if let Err(e) = outcome {
+            run.report("WL213", &location, format!("{kind} {what} failed: {e}"));
+        }
+    }
+}
+
+/// `WL204`: repeated runs of an example agree, within its tolerance
+/// (`false`: they did not, and the example's runs end here).
+fn report_determinism(
+    run: &mut KindRun<'_>,
+    checked: &Run<'_>,
+    first: &[(String, Value)],
+    outputs: &[(String, Value)],
+) -> bool {
+    for (name, v) in outputs {
+        let Some((_, w)) = first.iter().find(|(n, _)| n == name) else { continue };
+        let other = match distance(v, w) {
+            Some(d) if d <= checked.tolerance => continue,
+            other => other,
+        };
+        let off_by =
+            other.map(|d| format!(" (off by {d:e}, tolerance {:e})", checked.tolerance)).unwrap_or_default();
+        run.report(
+            "WL204",
+            &format!("{}.outputs.{name}", checked.at),
+            format!("run {} gave {} and run 1 gave {}{off_by}", checked.index + 1, short(v), short(w)),
+        );
+        return false;
+    }
+    true
+}
+
+/// `WL208`: the longest example, cancelled part way through, stops within
+/// the grace period.
+fn check_cancellation(run: &mut KindRun<'_>, rule: &'static str) {
+    let Some(longest) = run.longest.clone() else {
+        return;
+    };
+    if longest.took <= run.opts.cancel_after * 2 {
+        return;
+    }
+    let (ran, cancelled_at) = run_once(
+        run.backend,
+        &run.decl.kind,
+        &longest.inputs,
+        &longest.params,
+        run.limit,
+        Some(run.opts.cancel_after),
+    );
+    let Some(at) = cancelled_at else {
+        return;
+    };
+    let stopped = match ran {
+        Ran::Done(..) => at.elapsed(),
+        Ran::Overran => run.limit,
+    };
+    if stopped > run.opts.cancel_grace {
+        let kind = run.decl.kind.clone();
+        run.report(
+            rule,
+            "compute",
+            format!(
+                "{kind} ran {:.2} s after it was cancelled (it has {:.2} s to stop; a kernel checks \
+                 cancelled() between iterations)",
+                stopped.as_secs_f64(),
+                run.opts.cancel_grace.as_secs_f64()
+            ),
+        );
+    }
 }
 
 trait WithSeverity {

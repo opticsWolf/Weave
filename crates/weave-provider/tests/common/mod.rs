@@ -16,7 +16,8 @@ use weave_core::document::Document;
 use weave_core::kernels::Catalog;
 use weave_core::{Engine, Factories, NodeFactory, Value};
 use weave_node::{
-    Host as SdkHost, Inputs as SdkInputs, NodeUi as SdkNodeUi, Plugin as SdkPlugin, Value as SdkValue,
+    HookKind as SdkHookKind, Host as SdkHost, Inputs as SdkInputs, NodeUi as SdkNodeUi, Plugin as SdkPlugin,
+    Value as SdkValue,
 };
 use weave_plugin::{Always, Grants, Host, ProviderKind};
 use weave_provider::backend::{read_declarations, Backend, HookOutcome};
@@ -406,30 +407,17 @@ impl Backend for InProcessBackend {
         self.plugin.structure(kind, facts, state.as_deref()).map(|s| s.to_json())
     }
 
-    fn on_action(
+    fn on_hook(
         &self,
         kind: &str,
         instance: Option<u64>,
-        action: &str,
+        hook: SdkHookKind<'_>,
         params: serde_json::Map<String, serde_json::Value>,
         cached: Vec<(String, SdkValue)>,
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
         self.plugin
-            .on_action(kind, instance, action, &SdkInputs::new(cached, params), state.as_deref())
-            .map(sdk_ui_to_outcome)
-    }
-
-    fn on_finished(
-        &self,
-        kind: &str,
-        instance: Option<u64>,
-        params: serde_json::Map<String, serde_json::Value>,
-        cached: Vec<(String, SdkValue)>,
-        state: Option<String>,
-    ) -> Result<HookOutcome, String> {
-        self.plugin
-            .on_finished(kind, instance, &SdkInputs::new(cached, params), state.as_deref())
+            .hook(hook, kind, instance, &SdkInputs::new(cached, params), state.as_deref())
             .map(sdk_ui_to_outcome)
     }
 

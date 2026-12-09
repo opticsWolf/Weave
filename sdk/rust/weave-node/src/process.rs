@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value as Json};
 
 use crate::wire::{self, Outgoing};
-use crate::{Host, Inputs, NodeUi, Plugin, UiEffect, Value};
+use crate::{HookKind, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
@@ -243,36 +243,24 @@ pub fn serve(plugin: &'static Plugin) -> ! {
                     Err(message) => error(&out, &message),
                 }
             }
-            "on_action" => {
+            "on_action" | "on_finished" => {
+                let op = header["op"].as_str().unwrap_or("on_action");
                 let run = || -> Result<(Json, Outgoing), String> {
-                    let kind = header["kind"].as_str().ok_or("on_action without a kind")?;
+                    let kind = header["kind"].as_str().ok_or_else(|| format!("{op} without a kind"))?;
                     let instance = header.get("instance").and_then(Json::as_u64);
-                    let action = header["action"].as_str().ok_or("on_action without an action")?;
+                    let action = header.get("action").and_then(Json::as_str);
+                    let hook = match (op, action) {
+                        ("on_finished", _) => HookKind::Finished,
+                        (_, Some(action)) => HookKind::Action(action),
+                        _ => return Err(format!("{op} without an action")),
+                    };
                     let params = header["params"].as_object().cloned().unwrap_or_default();
                     let cached = match header.get("cached") {
                         Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
                         _ => Vec::new(),
                     };
                     let state = header["state"].as_str();
-                    let ui = plugin.on_action(kind, instance, action, &Inputs::new(cached, params), state)?;
-                    encode_hook_frame(ui)
-                };
-                match run() {
-                    Ok((resp, outgoing)) => send(&out, &resp, &outgoing.payload),
-                    Err(message) => error(&out, &message),
-                }
-            }
-            "on_finished" => {
-                let run = || -> Result<(Json, Outgoing), String> {
-                    let kind = header["kind"].as_str().ok_or("on_finished without a kind")?;
-                    let instance = header.get("instance").and_then(Json::as_u64);
-                    let params = header["params"].as_object().cloned().unwrap_or_default();
-                    let cached = match header.get("cached") {
-                        Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
-                        _ => Vec::new(),
-                    };
-                    let state = header["state"].as_str();
-                    let ui = plugin.on_finished(kind, instance, &Inputs::new(cached, params), state)?;
+                    let ui = plugin.hook(hook, kind, instance, &Inputs::new(cached, params), state)?;
                     encode_hook_frame(ui)
                 };
                 match run() {

@@ -29,7 +29,7 @@ use bindings::weave::node::types::{
 use serde_json::Value as Json;
 use weave_array::{Array, Buffer, DType};
 
-use crate::{Ctx, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
+use crate::{Ctx, HookKind, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 struct WitHost;
 
@@ -214,6 +214,22 @@ pub fn structure(
     Ok(s.to_json().to_string())
 }
 
+/// `on-action` and `on-finished` (1.3): the hook is the only difference.
+fn hook(
+    plugin: &Plugin,
+    hook: HookKind<'_>,
+    kind: String,
+    instance: Option<u64>,
+    params: String,
+    cached: Vec<(String, WitValue)>,
+    state: Option<String>,
+) -> Result<HookOutcome, String> {
+    let params = parse_params(&params)?;
+    let ports = cached.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let ui = plugin.hook(hook, &kind, instance, &Inputs::new(ports, params), state.as_deref())?;
+    Ok(to_wit_outcome(ui))
+}
+
 /// `on-action` (1.3).
 pub fn on_action(
     plugin: &Plugin,
@@ -224,10 +240,7 @@ pub fn on_action(
     cached: Vec<(String, WitValue)>,
     state: Option<String>,
 ) -> Result<HookOutcome, String> {
-    let params = parse_params(&params)?;
-    let ports = cached.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
-    let ui = plugin.on_action(&kind, instance, &action, &Inputs::new(ports, params), state.as_deref())?;
-    Ok(to_wit_outcome(ui))
+    hook(plugin, HookKind::Action(&action), kind, instance, params, cached, state)
 }
 
 /// `on-finished` (1.3).
@@ -239,8 +252,5 @@ pub fn on_finished(
     cached: Vec<(String, WitValue)>,
     state: Option<String>,
 ) -> Result<HookOutcome, String> {
-    let params = parse_params(&params)?;
-    let ports = cached.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
-    let ui = plugin.on_finished(&kind, instance, &Inputs::new(ports, params), state.as_deref())?;
-    Ok(to_wit_outcome(ui))
+    hook(plugin, HookKind::Finished, kind, instance, params, cached, state)
 }

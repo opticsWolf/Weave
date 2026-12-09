@@ -54,7 +54,7 @@ use std::time::Duration;
 use serde_json::{json, Value as Json};
 use weave_core::declaration::Declaration;
 use weave_protocol::wire::{self, Outgoing};
-use weave_protocol::{Host, UiEffect, Value};
+use weave_protocol::{HookKind, Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 
@@ -718,55 +718,31 @@ impl Backend for ProcessBackend {
         }
     }
 
-    fn on_action(
+    fn on_hook(
         &self,
         kind: &str,
         instance: Option<u64>,
-        action: &str,
+        hook: HookKind<'_>,
         params: serde_json::Map<String, Json>,
         cached: Vec<(String, Value)>,
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
         if self.minor < HOOKS_MINOR {
-            return Err(format!("{kind} ({}) does not support on_action", self.revision));
+            return Err(format!("{kind} ({}) does not support {}", self.revision, hook.op()));
         }
         let mut out = Outgoing::new();
         let encoded = out.values(&cached).inspect_err(|_| out.discard())?;
-        let header = json!({
-            "op": "on_action",
-            "kind": kind,
-            "instance": instance,
-            "action": action,
-            "params": params,
-            "cached": encoded,
-            "state": state,
-        });
-        let reply = self.request_for(instance, kind, &header, &out.payload, None);
-        out.discard();
-        Self::decode_hook_frame(reply?)
-    }
-
-    fn on_finished(
-        &self,
-        kind: &str,
-        instance: Option<u64>,
-        params: serde_json::Map<String, Json>,
-        cached: Vec<(String, Value)>,
-        state: Option<String>,
-    ) -> Result<HookOutcome, String> {
-        if self.minor < HOOKS_MINOR {
-            return Err(format!("{kind} ({}) does not support on_finished", self.revision));
-        }
-        let mut out = Outgoing::new();
-        let encoded = out.values(&cached).inspect_err(|_| out.discard())?;
-        let header = json!({
-            "op": "on_finished",
+        let mut header = json!({
+            "op": hook.op(),
             "kind": kind,
             "instance": instance,
             "params": params,
             "cached": encoded,
             "state": state,
         });
+        if let Some(action) = hook.action() {
+            header["action"] = json!(action);
+        }
         let reply = self.request_for(instance, kind, &header, &out.payload, None);
         out.discard();
         Self::decode_hook_frame(reply?)

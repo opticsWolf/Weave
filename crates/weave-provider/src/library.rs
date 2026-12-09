@@ -21,7 +21,7 @@ use weave_core::declaration::Declaration;
 use weave_protocol::abi::{
     self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult, WeaveValue,
 };
-use weave_protocol::{Host, UiEffect, Value};
+use weave_protocol::{HookKind, Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 
@@ -302,14 +302,21 @@ unsafe extern "C" fn cb_set_state(ctx: *mut c_void, state: WeaveBytes) {
     }
 }
 
+/// The name and value a 1.3 UI callback carries, when the name is text and
+/// the value is there (the array, when it is one, is moved out of the
+/// library's slot).
+unsafe fn named_value(name: WeaveBytes, value: *mut WeaveValue) -> Option<(String, Value)> {
+    let name = name.text().ok()?;
+    if value.is_null() {
+        return None;
+    }
+    Some((name, abi::take(&mut *value).ok()?))
+}
+
 unsafe extern "C" fn cb_display(ctx: *mut c_void, name: WeaveBytes, value: *mut WeaveValue) {
     let c = &mut *(ctx as *mut Callbacks);
-    if let Ok(n) = name.text() {
-        if !value.is_null() {
-            if let Ok(v) = abi::take(&mut *value) {
-                c.host.display(&n, &v);
-            }
-        }
+    if let Some((name, v)) = named_value(name, value) {
+        c.host.display(&name, &v);
     }
 }
 
@@ -321,12 +328,8 @@ unsafe extern "C" fn cb_progress_labeled(ctx: *mut c_void, done: f32, message: W
 
 unsafe extern "C" fn cb_stream(ctx: *mut c_void, port: WeaveBytes, value: *mut WeaveValue) {
     let c = &mut *(ctx as *mut Callbacks);
-    if let Ok(p) = port.text() {
-        if !value.is_null() {
-            if let Ok(v) = abi::take(&mut *value) {
-                c.host.stream(&p, &v);
-            }
-        }
+    if let Some((port, v)) = named_value(port, value) {
+        c.host.stream(&port, &v);
     }
 }
 
@@ -486,17 +489,17 @@ impl Backend for LibraryBackend {
         serde_json::from_str(&text).map_err(|e| format!("structure JSON: {e}"))
     }
 
-    fn on_action(
+    fn on_hook(
         &self,
         kind: &str,
         instance: Option<u64>,
-        action: &str,
+        hook: HookKind<'_>,
         params: serde_json::Map<String, Json>,
         cached: Vec<(String, Value)>,
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
         let Some(c13) = self.calls13 else {
-            return Err(format!("{kind} ({}) does not support on_action", self.revision));
+            return Err(format!("{kind} ({}) does not support {}", self.revision, hook.op()));
         };
         let mut packed = Packed::default();
         for (name, value) in &cached {
@@ -506,49 +509,27 @@ impl Backend for LibraryBackend {
         let state_bytes = state.as_ref().map(|s| WeaveBytes::of(s.as_bytes()));
         let mut filled = Filled { result: WeaveResult::empty(), release: self.calls.release };
         unsafe {
-            (c13.on_action)(
-                WeaveBytes::of(kind.as_bytes()),
-                instance.unwrap_or(0),
-                WeaveBytes::of(action.as_bytes()),
-                WeaveBytes::of(params_str.as_bytes()),
-                if packed.items.is_empty() { std::ptr::null_mut() } else { packed.items.as_mut_ptr() },
-                packed.items.len(),
-                state_bytes.as_ref().map_or(std::ptr::null(), |s| s as *const WeaveBytes),
-                &mut filled.result,
-            );
-        }
-        drop(packed);
-        decode_hook_outcome(filled)
-    }
-
-    fn on_finished(
-        &self,
-        kind: &str,
-        instance: Option<u64>,
-        params: serde_json::Map<String, Json>,
-        cached: Vec<(String, Value)>,
-        state: Option<String>,
-    ) -> Result<HookOutcome, String> {
-        let Some(c13) = self.calls13 else {
-            return Err(format!("{kind} ({}) does not support on_finished", self.revision));
-        };
-        let mut packed = Packed::default();
-        for (name, value) in &cached {
-            packed.push(name, value)?;
-        }
-        let params_str = Json::Object(params).to_string();
-        let state_bytes = state.as_ref().map(|s| WeaveBytes::of(s.as_bytes()));
-        let mut filled = Filled { result: WeaveResult::empty(), release: self.calls.release };
-        unsafe {
-            (c13.on_finished)(
-                WeaveBytes::of(kind.as_bytes()),
-                instance.unwrap_or(0),
-                WeaveBytes::of(params_str.as_bytes()),
-                if packed.items.is_empty() { std::ptr::null_mut() } else { packed.items.as_mut_ptr() },
-                packed.items.len(),
-                state_bytes.as_ref().map_or(std::ptr::null(), |s| s as *const WeaveBytes),
-                &mut filled.result,
-            );
+            match hook {
+                HookKind::Action(action) => (c13.on_action)(
+                    WeaveBytes::of(kind.as_bytes()),
+                    instance.unwrap_or(0),
+                    WeaveBytes::of(action.as_bytes()),
+                    WeaveBytes::of(params_str.as_bytes()),
+                    if packed.items.is_empty() { std::ptr::null_mut() } else { packed.items.as_mut_ptr() },
+                    packed.items.len(),
+                    state_bytes.as_ref().map_or(std::ptr::null(), |s| s as *const WeaveBytes),
+                    &mut filled.result,
+                ),
+                HookKind::Finished => (c13.on_finished)(
+                    WeaveBytes::of(kind.as_bytes()),
+                    instance.unwrap_or(0),
+                    WeaveBytes::of(params_str.as_bytes()),
+                    if packed.items.is_empty() { std::ptr::null_mut() } else { packed.items.as_mut_ptr() },
+                    packed.items.len(),
+                    state_bytes.as_ref().map_or(std::ptr::null(), |s| s as *const WeaveBytes),
+                    &mut filled.result,
+                ),
+            }
         }
         drop(packed);
         decode_hook_outcome(filled)

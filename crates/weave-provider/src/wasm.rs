@@ -38,7 +38,7 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDea
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use weave_array::Array;
 use weave_core::declaration::{ControlDecl, Declaration, Meta, PortDecl, StateDecl, FORMAT};
-use weave_protocol::{Host, UiEffect, Value};
+use weave_protocol::{HookKind, Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 use crate::net::{LookupError, Policy, Use};
@@ -986,44 +986,35 @@ impl WasmBackend {
     }
 }
 
-fn wit_value_10(store: &mut Store<GuestState>, v: Value) -> Result<v10::weave::node::types::Value, String> {
-    use v10::weave::node::types::Value as W;
-    Ok(match v {
-        Value::None => W::None,
-        Value::Bool(b) => W::Boolean(b),
-        Value::Int(i) => W::Int(i),
-        Value::Float(f) => W::Float(f),
-        Value::Text(s) => W::Text(s),
-        Value::Json(j) => W::Json(j.to_string()),
-        Value::Array(a) => W::Array(store.data_mut().table.push(Blob::new(a)).map_err(|e| e.to_string())?),
-    })
+/// A contract revision's `Value` for one host value. Every revision of
+/// `weave:node/types` spells the variant the same way; only the module it
+/// is generated in differs, so the conversion is written once per revision
+/// by this macro.
+macro_rules! wit_value {
+    ($name:ident, $module:ident) => {
+        fn $name(
+            store: &mut Store<GuestState>,
+            v: Value,
+        ) -> Result<$module::weave::node::types::Value, String> {
+            use $module::weave::node::types::Value as W;
+            Ok(match v {
+                Value::None => W::None,
+                Value::Bool(b) => W::Boolean(b),
+                Value::Int(i) => W::Int(i),
+                Value::Float(f) => W::Float(f),
+                Value::Text(s) => W::Text(s),
+                Value::Json(j) => W::Json(j.to_string()),
+                Value::Array(a) => {
+                    W::Array(store.data_mut().table.push(Blob::new(a)).map_err(|e| e.to_string())?)
+                }
+            })
+        }
+    };
 }
 
-fn wit_value_11(store: &mut Store<GuestState>, v: Value) -> Result<v11::weave::node::types::Value, String> {
-    use v11::weave::node::types::Value as W;
-    Ok(match v {
-        Value::None => W::None,
-        Value::Bool(b) => W::Boolean(b),
-        Value::Int(i) => W::Int(i),
-        Value::Float(f) => W::Float(f),
-        Value::Text(s) => W::Text(s),
-        Value::Json(j) => W::Json(j.to_string()),
-        Value::Array(a) => W::Array(store.data_mut().table.push(Blob::new(a)).map_err(|e| e.to_string())?),
-    })
-}
-
-fn wit_value_13(store: &mut Store<GuestState>, v: Value) -> Result<v13::weave::node::types::Value, String> {
-    use v13::weave::node::types::Value as W;
-    Ok(match v {
-        Value::None => W::None,
-        Value::Bool(b) => W::Boolean(b),
-        Value::Int(i) => W::Int(i),
-        Value::Float(f) => W::Float(f),
-        Value::Text(s) => W::Text(s),
-        Value::Json(j) => W::Json(j.to_string()),
-        Value::Array(a) => W::Array(store.data_mut().table.push(Blob::new(a)).map_err(|e| e.to_string())?),
-    })
-}
+wit_value!(wit_value_10, v10);
+wit_value!(wit_value_11, v11);
+wit_value!(wit_value_13, v13);
 
 fn from_wit_10(store: &mut Store<GuestState>, v: v10::weave::node::types::Value) -> Result<Value, String> {
     use v10::weave::node::types::Value as W;
@@ -1353,17 +1344,17 @@ impl Backend for WasmBackend {
         serde_json::from_str(&text).map_err(|e| format!("structure JSON: {e}"))
     }
 
-    fn on_action(
+    fn on_hook(
         &self,
         kind: &str,
         instance: Option<u64>,
-        action: &str,
+        hook: HookKind<'_>,
         params: serde_json::Map<String, Json>,
         cached: Vec<(String, Value)>,
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
         if self.minor < 3 {
-            return Err(format!("{kind} ({}) does not support on_action", self.revision));
+            return Err(format!("{kind} ({}) does not support {}", self.revision(), hook.op()));
         }
         let params = Json::Object(params).to_string();
         self.with_instance(instance, kind, None, |inst| {
@@ -1375,45 +1366,15 @@ impl Backend for WasmBackend {
             for (name, v) in cached {
                 c_vals.push((name, wit_value_13(store, v).map_err(wasmtime::Error::msg)?));
             }
-            Ok(
-                match n.call_on_action(
-                    &mut *store,
-                    kind,
-                    instance,
-                    action,
-                    &params,
-                    &c_vals,
-                    state.as_deref(),
-                )? {
-                    Ok(outcome) => from_wit_outcome(store, outcome),
-                    Err(message) => Err(message),
-                },
-            )
-        })
-    }
-
-    fn on_finished(
-        &self,
-        kind: &str,
-        instance: Option<u64>,
-        params: serde_json::Map<String, Json>,
-        cached: Vec<(String, Value)>,
-        state: Option<String>,
-    ) -> Result<HookOutcome, String> {
-        if self.minor < 3 {
-            return Err(format!("{kind} ({}) does not support on_finished", self.revision));
-        }
-        let params = Json::Object(params).to_string();
-        self.with_instance(instance, kind, None, |inst| {
-            let store = &mut inst.store;
-            let Bound::V13(n) = &inst.bound else {
-                return Ok(Err("not a 1.3 component".into()));
+            let call = match hook {
+                HookKind::Action(action) => {
+                    n.call_on_action(&mut *store, kind, instance, action, &params, &c_vals, state.as_deref())
+                }
+                HookKind::Finished => {
+                    n.call_on_finished(&mut *store, kind, instance, &params, &c_vals, state.as_deref())
+                }
             };
-            let mut c_vals = Vec::with_capacity(cached.len());
-            for (name, v) in cached {
-                c_vals.push((name, wit_value_13(store, v).map_err(wasmtime::Error::msg)?));
-            }
-            Ok(match n.call_on_finished(&mut *store, kind, instance, &params, &c_vals, state.as_deref())? {
+            Ok(match call? {
                 Ok(outcome) => from_wit_outcome(store, outcome),
                 Err(message) => Err(message),
             })

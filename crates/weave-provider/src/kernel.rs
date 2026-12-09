@@ -26,7 +26,7 @@ use serde_json::Value as Json;
 use weave_core::declaration::{ControlDecl, Declaration, PortDecl};
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::{Value, ValueMap};
-use weave_protocol::{UiEffect as SdkUiEffect, Value as Sdk};
+use weave_protocol::{HookKind, UiEffect as SdkUiEffect, Value as Sdk};
 
 use crate::backend::Backend;
 use weave_core::budget;
@@ -291,17 +291,15 @@ impl PluginHooks {
         }
         Ok((params, cached))
     }
-}
 
-impl Hooks for PluginHooks {
-    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+    /// Run *hook* on the plugin with the UI's controls as its parameters and
+    /// its live outputs as the cached values, then apply what it returns.
+    fn run_hook(&self, hook: HookKind<'_>, ui: &mut Ui) -> Result<(), KernelError> {
         let (params, cached) = self.gather_ui(ui)?;
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let inst = self.resident.then_some(self.instance);
-        let outcome = self
-            .backend
-            .on_action(&self.kind, inst, name, params, cached, state)
-            .map_err(KernelError::new)?;
+        let outcome =
+            self.backend.on_hook(&self.kind, inst, hook, params, cached, state).map_err(KernelError::new)?;
         if let Some(new_state) = outcome.state {
             *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_state);
         }
@@ -309,6 +307,12 @@ impl Hooks for PluginHooks {
             apply_sdk_effect(ui, eff);
         }
         Ok(())
+    }
+}
+
+impl Hooks for PluginHooks {
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        self.run_hook(HookKind::Action(name), ui)
     }
 
     fn on_finished(&self, ui: &mut Ui) -> Result<(), KernelError> {
@@ -319,18 +323,7 @@ impl Hooks for PluginHooks {
         if !self.backend.supports_hooks() {
             return Ok(());
         }
-        let (params, cached) = self.gather_ui(ui)?;
-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let inst = self.resident.then_some(self.instance);
-        let outcome =
-            self.backend.on_finished(&self.kind, inst, params, cached, state).map_err(KernelError::new)?;
-        if let Some(new_state) = outcome.state {
-            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_state);
-        }
-        for eff in outcome.effects {
-            apply_sdk_effect(ui, eff);
-        }
-        Ok(())
+        self.run_hook(HookKind::Finished, ui)
     }
 
     fn wants_finished(&self) -> bool {

@@ -14,7 +14,7 @@
 //! |---|---|
 //! | [`Value`], [`FromValue`], [`IntoValue`], [`to_json`] | a value on a port or in a parameter (`weave:node/types.value`), and its conversions |
 //! | [`Host`] | the callbacks a kernel makes mid-compute |
-//! | [`UiEffect`] | what the 1.3 `on_action` / `on_finished` hooks return |
+//! | [`UiEffect`], [`HookKind`] | what the 1.3 `on_action` / `on_finished` hooks return, and which one is asked |
 //! | [`abi`] | the `#[repr(C)]` structs of `weave_node.h` (native libraries) |
 //! | [`wire`] | the frames and shared memory of `process.md` (child processes) |
 //! | [`is_extension_control_kind`], [`canonical_json`] | the declaration rules the host and the guest must answer the same way |
@@ -36,7 +36,7 @@ mod value;
 pub mod wire;
 
 pub use declaration::{canonical_json, is_extension_control_kind};
-pub use host::{Host, UiEffect};
+pub use host::{HookKind, Host, UiEffect};
 pub use value::{to_json, FromValue, IntoValue, Value};
 
 /// The contract revision these types implement. The build tool writes it

@@ -13,7 +13,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use serde_json::{json, Value as Json};
 
 use crate::abi::{self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult};
-use crate::{Ctx, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
+use crate::{Ctx, HookKind, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 /// `weave_node_revision`: NUL-terminated, static.
 pub fn revision() -> *const c_char {
@@ -335,6 +335,36 @@ pub unsafe fn structure(
     });
 }
 
+/// The body of `weave_node_on_action` and `weave_node_on_finished` (1.3):
+/// the hook is the only difference, so *action* is `None` for the latter.
+///
+/// # Safety
+/// Valid spans and `out`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn hook(
+    plugin: &Plugin,
+    action: Option<WeaveBytes>,
+    kind: WeaveBytes,
+    instance: u64,
+    params: WeaveBytes,
+    cached: *mut WeaveNamed,
+    cached_count: usize,
+    state: *const WeaveBytes,
+    out: *mut WeaveResult,
+) {
+    guard(out, || {
+        let kind = kind.text()?;
+        let params = parse_params(params)?;
+        let ports = abi::take_all(cached, cached_count)?;
+        let state = if state.is_null() { None } else { Some((*state).text()?) };
+        let inst = (instance != 0).then_some(instance);
+        let action = action.map(|a| a.text()).transpose()?;
+        let hook = action.as_deref().map_or(HookKind::Finished, HookKind::Action);
+        let ui = plugin.hook(hook, &kind, inst, &Inputs::new(ports, params), state.as_deref())?;
+        encode_hook_outcome(ui)
+    });
+}
+
 /// `weave_node_on_action` (1.3).
 ///
 /// # Safety
@@ -351,16 +381,7 @@ pub unsafe fn on_action(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let action = action.text()?;
-        let params = parse_params(params)?;
-        let ports = abi::take_all(cached, cached_count)?;
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let inst = (instance != 0).then_some(instance);
-        let ui = plugin.on_action(&kind, inst, &action, &Inputs::new(ports, params), state.as_deref())?;
-        encode_hook_outcome(ui)
-    });
+    hook(plugin, Some(action), kind, instance, params, cached, cached_count, state, out);
 }
 
 /// `weave_node_on_finished` (1.3).
@@ -378,13 +399,5 @@ pub unsafe fn on_finished(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let params = parse_params(params)?;
-        let ports = abi::take_all(cached, cached_count)?;
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let inst = (instance != 0).then_some(instance);
-        let ui = plugin.on_finished(&kind, inst, &Inputs::new(ports, params), state.as_deref())?;
-        encode_hook_outcome(ui)
-    });
+    hook(plugin, None, kind, instance, params, cached, cached_count, state, out);
 }

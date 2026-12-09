@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use weave_core::declaration::Declaration;
-use weave_protocol::{Host, UiEffect, Value};
+use weave_protocol::{HookKind, Host, UiEffect, Value};
 
 /// Effects and optional state delta returned by a 1.3 `on_action` or `on_finished` hook.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,28 +74,17 @@ pub trait Backend: Send + Sync {
     fn structure(&self, kind: &str, _facts: &Json, _state: Option<String>) -> Result<Json, String> {
         Err(format!("{kind} ({}) does not support structure", self.revision()))
     }
-    /// Invoke an `Action` button handler on *kind* (1.3).
-    fn on_action(
+    /// Invoke *hook* -- an `Action` press or `on_finished` -- on *kind* (1.3).
+    fn on_hook(
         &self,
         kind: &str,
         _instance: Option<u64>,
-        _action: &str,
+        hook: HookKind<'_>,
         _params: serde_json::Map<String, Json>,
         _cached: Vec<(String, Value)>,
         _state: Option<String>,
     ) -> Result<HookOutcome, String> {
-        Err(format!("{kind} ({}) does not support on_action", self.revision()))
-    }
-    /// Invoke the `on_finished` lifecycle hook on *kind* (1.3).
-    fn on_finished(
-        &self,
-        kind: &str,
-        _instance: Option<u64>,
-        _params: serde_json::Map<String, Json>,
-        _cached: Vec<(String, Value)>,
-        _state: Option<String>,
-    ) -> Result<HookOutcome, String> {
-        Err(format!("{kind} ({}) does not support on_finished", self.revision()))
+        Err(format!("{kind} ({}) does not support {}", self.revision(), hook.op()))
     }
     /// Bring *state* of *kind* from state api *from*.
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String>;

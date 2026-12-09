@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a kernel says back to its host: the callbacks of one compute
-//! ([`Host`]) and the effects returned by the 1.3 hooks ([`UiEffect`]).
+//! ([`Host`]), the effects returned by the 1.3 hooks ([`UiEffect`]) and the
+//! hooks themselves ([`HookKind`]).
 //!
 //! Both sides name these types: a guest SDK implements [`Host`] over the
 //! host it was given, and the host adapts its own session onto the same
@@ -45,4 +46,39 @@ pub enum UiEffect {
     Label(String, String),
     Busy(bool),
     Pulse(String, Value),
+}
+
+/// Which 1.3 hook a host asks of a kind.
+///
+/// The two hooks take the same parameters, the same cached output values
+/// and the same state, and answer with the same [`UiEffect`]s: only an
+/// [`Action`](HookKind::Action) names the control that was pressed. Both
+/// ends of a boundary carry this instead of a second dispatch path, so the
+/// C ABI, the component interface and the process frames spell the
+/// difference once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HookKind<'a> {
+    /// An `Action` control, by the name it was declared with.
+    Action(&'a str),
+    /// The node finished computing: the lifecycle hook `on_finished`.
+    Finished,
+}
+
+impl<'a> HookKind<'a> {
+    /// The hook's operation name, as `process.md` and the C ABI spell it
+    /// (`"on_action"`, `"on_finished"`).
+    pub fn op(&self) -> &'static str {
+        match self {
+            HookKind::Action(_) => "on_action",
+            HookKind::Finished => "on_finished",
+        }
+    }
+
+    /// The action that was pressed (`None` for [`HookKind::Finished`]).
+    pub fn action(&self) -> Option<&'a str> {
+        match self {
+            HookKind::Action(name) => Some(name),
+            HookKind::Finished => None,
+        }
+    }
 }

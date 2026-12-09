@@ -41,6 +41,10 @@ from typing import Any, BinaryIO, Dict, List, Optional
 #: Revision spoken by this worker (backwards-compatible with 1.0–1.2 hosts).
 REVISION = "weave-node 1.3"
 
+#: The 1.3 hooks a worker serves, each with whether it names the control
+#: that was pressed (``on_action`` does, ``on_finished`` does not).
+HOOKS = {"on_action": True, "on_finished": False}
+
 
 def _wire_compatible(value: Any) -> Any:
     """Normalize objects unsupported by ``wire.Outgoing`` (such as Polars DataFrames)."""
@@ -232,10 +236,8 @@ class Worker:
                 self.facts(header, payload)
             elif op == "structure":
                 self.structure(header)
-            elif op == "on_action":
-                self.on_action(header, payload)
-            elif op == "on_finished":
-                self.on_finished(header, payload)
+            elif op in HOOKS:
+                self.on_hook(op, header, payload)
             else:
                 self.send({"op": "error", "message": f"unknown op {op!r}"})
 
@@ -372,7 +374,13 @@ class Worker:
             return
         raise KeyError(f"no action named {action!r}")
 
-    def on_action(self, header: Dict[str, Any], payload: bytes) -> None:
+    def on_hook(self, hook: str, header: Dict[str, Any], payload: bytes) -> None:
+        """Serve one ``on_action`` or ``on_finished`` frame.
+
+        Both hooks carry the same parameters, cached values and saved state,
+        and answer with the same ``hook_result`` frame; only ``on_action``
+        names the control that was pressed.
+        """
         kind = header.get("kind")
         defn = self.defs.get(kind)
         if defn is None:
@@ -380,38 +388,18 @@ class Worker:
             return
         out = self.wire.Outgoing()
         try:
-            action = header.get("action")
-            if not action:
+            is_action = HOOKS[hook]
+            action = header.get("action") if is_action else None
+            if is_action and not action:
                 raise ValueError("on_action without an action")
             params: Dict[str, Any] = dict(header.get("params") or {})
             cached = dict(self.wire.read_values(header.get("cached") or [], payload))
             instance, before, kept = self._acquire_instance(defn, header.get("instance"), header.get("state"))
             ui = _WorkerUI(params, cached, out)
-            self._dispatch_action(defn, instance, action, params, ui)
-            after = instance.get_state()
-            state_text: Optional[str] = None
-            if after and after != before:
-                state_text = json.dumps(after)
-                if kept is not None:
-                    kept[1] = after
-            self.send({"op": "hook_result", "effects": ui.effects, "state": state_text}, bytes(out.payload))
-        except Exception as exc:  # noqa: BLE001
-            out.discard()
-            self.send({"op": "error", "message": f"{type(exc).__name__}: {exc}"})
-
-    def on_finished(self, header: Dict[str, Any], payload: bytes) -> None:
-        kind = header.get("kind")
-        defn = self.defs.get(kind)
-        if defn is None:
-            self.send({"op": "error", "message": f"no node {kind!r} here"})
-            return
-        out = self.wire.Outgoing()
-        try:
-            params: Dict[str, Any] = dict(header.get("params") or {})
-            cached = dict(self.wire.read_values(header.get("cached") or [], payload))
-            instance, before, kept = self._acquire_instance(defn, header.get("instance"), header.get("state"))
-            ui = _WorkerUI(params, cached, out)
-            instance.on_finished(ui)
+            if is_action:
+                self._dispatch_action(defn, instance, action, params, ui)
+            else:
+                instance.on_finished(ui)
             after = instance.get_state()
             state_text: Optional[str] = None
             if after and after != before:
