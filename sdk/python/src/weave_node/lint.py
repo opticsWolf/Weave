@@ -37,6 +37,14 @@ names with ``on_click``:
 
 Ruff's findings are ``ruff:<code>``: syntax errors and undefined names
 (``E9``, ``F82``) are errors, the rest of ``F`` and ``B`` warnings.
+
+:func:`lint_source` finds the code, then asks one helper per rule group
+about each node of it: :func:`_compute_qt_findings` (:data:`_QT_ROOTS`
+imports and names), :func:`_state_findings` (module-level state) and
+:func:`_call_findings` (randomness, the clock, ``print``) for compute
+code, :func:`_blocking_findings` for a main-thread hook. Each answers
+with findings in source order, so the record is what one pass over the
+tree would have written.
 """
 from __future__ import annotations
 
@@ -50,6 +58,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 __all__ = ["RULES", "is_qt_import", "lint_source", "lint_file", "ruff_findings", "main"]
+
+#: One findings record, as the other tiers write it.
+Finding = Dict[str, Any]
+
+#: A rule group's findings, in source order.
+Findings = List[Finding]
+
+#: *kind* and the function its rule group reads: a compute, or a hook.
+Target = Tuple[str, ast.AST]
 
 #: ``(rule, severity, summary)``.
 RULES: Tuple[Tuple[str, str, str], ...] = (
@@ -192,116 +209,234 @@ def _action_handlers(cls: ast.ClassDef) -> Set[str]:
     return out
 
 
+def _syntax_finding(exc: SyntaxError, path: str, plugin: str) -> Finding:
+    """WL520: the file does not parse, at the place it stopped."""
+    return {"rule": "WL520", "severity": "error", "plugin": plugin, "kind": None,
+            "location": f"{path}:{exc.lineno or 0}:{exc.offset or 0}", "message": f"syntax error: {exc.msg}",
+            "fix": None}
+
+
+def _import_targets(node: ast.AST) -> List[str]:
+    """The dotted modules one ``import`` statement in compute code names."""
+    if isinstance(node, ast.Import):
+        return [a.name for a in node.names]
+    if isinstance(node, ast.ImportFrom):
+        return [node.module or ""]
+    return []
+
+
+def _top_level_import_targets(stmt: ast.AST) -> List[str]:
+    """The dotted modules a module-level ``import`` statement names: a
+    relative import names none of them."""
+    if isinstance(stmt, ast.ImportFrom):
+        return [stmt.module] if stmt.module and stmt.level == 0 else []
+    return _import_targets(stmt)
+
+
+def _write_root(target: ast.AST) -> Optional[ast.Name]:
+    """The name a subscript or attribute assignment *target* roots at."""
+    if not isinstance(target, (ast.Subscript, ast.Attribute)):
+        return None
+    base: ast.AST = target
+    while isinstance(base, (ast.Subscript, ast.Attribute)):
+        base = base.value
+    return base if isinstance(base, ast.Name) else None
+
+
+def _module_write_name(target: ast.AST, module_level: Set[str], local: Set[str]) -> Optional[str]:
+    """The module-level name *target* writes, if it writes one the function
+    does not shadow."""
+    root = _write_root(target)
+    if root is None or root.id in local or root.id not in module_level:
+        return None
+    return root.id
+
+
+def _is_module_mutation(node: ast.AST, module_level: Set[str], local: Set[str]) -> bool:
+    """Whether *node* calls a mutator (``append``, ``update`` ...) on a
+    module-level list, dict or set the function does not shadow."""
+    if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+        return False
+    func = node.func
+    if func.attr not in _MUTATORS or not isinstance(func.value, ast.Name):
+        return False
+    return func.value.id in module_level and func.value.id not in local
+
+
+def _class_targets(cls: ast.ClassDef) -> Tuple[List[Target], List[Target]]:
+    """The compute methods and main-thread hooks of one node class."""
+    handlers = _action_handlers(cls) | {"on_finished", "cleanup"}
+    computes: List[Target] = []
+    hooks: List[Target] = []
+    for item in cls.body:
+        if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if item.name == "compute":
+            computes.append((cls.name, item))
+        elif item.name in handlers:
+            hooks.append((cls.name, item))
+    return computes, hooks
+
+
+def _targets(tree: ast.Module) -> Tuple[List[Target], List[Target]]:
+    """Where the compute code and the main-thread hooks are."""
+    computes: List[Target] = []
+    hooks: List[Target] = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if any(map(_is_node_decorator, stmt.decorator_list)):
+                computes.append((stmt.name, stmt))
+        elif isinstance(stmt, ast.ClassDef):
+            class_computes, class_hooks = _class_targets(stmt)
+            computes.extend(class_computes)
+            hooks.extend(class_hooks)
+    return computes, hooks
+
+
+def _module_qt_findings(tree: ast.Module, path: str, plugin: str) -> Findings:
+    """WL522: Qt at the top of a node module."""
+    found: Findings = []
+    for stmt in tree.body:
+        for m in _top_level_import_targets(stmt):
+            if is_qt_import(m):
+                found.append(_finding("WL522", "warning", plugin, None, path, stmt,
+                                      f"the module imports {m}: it cannot run in a worker or headless",
+                                      "import Qt inside the widget code that needs it, not in the node module"))
+    return found
+
+
+def _compute_qt_findings(node: ast.AST, kind: str, path: str, plugin: str,
+                         local: Set[str], aliases: Dict[str, str]) -> Findings:
+    """WL521: one node of compute code that reaches Qt."""
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        found: Findings = []
+        for m in _import_targets(node):
+            if is_qt_import(m):
+                found.append(_finding("WL521", "error", plugin, kind, path, node,
+                                      f"compute imports {m}; compute runs where there is no Qt",
+                                      "return data; let the widget draw it"))
+        return found
+    if not isinstance(node, ast.Name) or not isinstance(node.ctx, ast.Load) or node.id in local:
+        return []
+    full = _resolve(node.id, aliases)
+    if (node.id in _QT_NAMES and node.id in aliases) or (node.id in aliases and is_qt_import(full)):
+        return [_finding("WL521", "error", plugin, kind, path, node,
+                         f"compute uses {full}; compute runs where there is no Qt",
+                         "return data; let the widget draw it")]
+    return []
+
+
+def _assign_findings(node: Union[ast.Assign, ast.AugAssign], kind: str, path: str, plugin: str,
+                     local: Set[str], module_level: Set[str]) -> Findings:
+    """WL523: each module-level name one assignment writes."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    found: Findings = []
+    for target in targets:
+        written = _module_write_name(target, module_level, local)
+        if written is not None:
+            found.append(_finding("WL523", "warning", plugin, kind, path, node,
+                                  f"compute writes module-level {written}",
+                                  "keep state on the node (get_state/set_state)"))
+    return found
+
+
+def _state_findings(node: ast.AST, kind: str, path: str, plugin: str,
+                    local: Set[str], module_level: Set[str]) -> Findings:
+    """WL523: one node of compute code that writes module-level state."""
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return [_finding("WL523", "warning", plugin, kind, path, node,
+                         f"compute declares {', '.join(node.names)} {type(node).__name__.lower()}: "
+                         f"state every node and every worker sees differently",
+                         "keep state on the node (get_state/set_state) or pass it as an input")]
+    if isinstance(node, (ast.Assign, ast.AugAssign)):
+        return _assign_findings(node, kind, path, plugin, local, module_level)
+    if _is_module_mutation(node, module_level, local):
+        func = node.func
+        return [_finding("WL523", "warning", plugin, kind, path, node,
+                         f"compute changes module-level {func.value.id} ({func.attr})",
+                         "keep state on the node (get_state/set_state)")]
+    return []
+
+
+def _call_findings(node: ast.AST, kind: str, path: str, plugin: str,
+                   aliases: Dict[str, str]) -> Findings:
+    """WL525 and WL526: one call in compute code that is randomness, the
+    clock or ``print``."""
+    if not isinstance(node, ast.Call):
+        return []
+    name = _dotted(node.func)
+    if not name:
+        return []
+    full = _resolve(name, aliases)
+    mod, _, fn_name = full.rpartition(".")
+    if (mod, fn_name) in _RANDOM:
+        return [_finding("WL525", "warning", plugin, kind, path, node,
+                         f"compute calls {full}(): two runs give different outputs",
+                         "take a seed as a control (numpy.random.default_rng(seed))")]
+    if full == "print":
+        return [_finding("WL526", "info", plugin, kind, path, node,
+                         "print in compute goes to the log",
+                         "ctx.display(name, value) shows it on the node")]
+    return []
+
+
+def _blocking_findings(node: ast.AST, kind: str, path: str, plugin: str, hook: str,
+                       aliases: Dict[str, str]) -> Findings:
+    """WL524: one call in a main-thread hook that blocks the canvas."""
+    if not isinstance(node, ast.Call):
+        return []
+    name = _dotted(node.func)
+    if not name:
+        return []
+    full = _resolve(name, aliases)
+    mod, _, fn_name = full.rpartition(".")
+    if (mod, fn_name) not in _BLOCKING and full != "input":
+        return []
+    return [_finding("WL524", "warning", plugin, kind, path, node,
+                     f"{hook} runs on the GUI thread and calls {full}()",
+                     "do it in compute (a worker thread), or start it and return")]
+
+
+def _compute_findings(kind: str, fn: ast.AST, path: str, plugin: str,
+                      aliases: Dict[str, str], module_level: Set[str]) -> Findings:
+    """Every Weave rule for the compute *fn*, in source order."""
+    local = _local_names(fn)
+    found: Findings = []
+    for node in ast.walk(fn):
+        found.extend(_compute_qt_findings(node, kind, path, plugin, local, aliases))
+        found.extend(_state_findings(node, kind, path, plugin, local, module_level))
+        found.extend(_call_findings(node, kind, path, plugin, aliases))
+    return found
+
+
+def _hook_findings(kind: str, fn: ast.AST, path: str, plugin: str, aliases: Dict[str, str]) -> Findings:
+    """Every Weave rule for the main-thread hook *fn*, in source order."""
+    hook = getattr(fn, "name", "hook")
+    found: Findings = []
+    for node in ast.walk(fn):
+        found.extend(_blocking_findings(node, kind, path, plugin, hook, aliases))
+    return found
+
+
 def lint_source(source: str, path: str = "<source>", plugin: str = "") -> List[Dict[str, Any]]:
     """Tier-3 findings for the Python *source* of a node module."""
     try:
         tree = ast.parse(source, filename=path)
     except SyntaxError as exc:
-        return [{"rule": "WL520", "severity": "error", "plugin": plugin, "kind": None,
-                 "location": f"{path}:{exc.lineno or 0}:{exc.offset or 0}", "message": f"syntax error: {exc.msg}",
-                 "fix": None}]
+        return [_syntax_finding(exc, path, plugin)]
     imports = _Imports()
     imports.visit(tree)
     aliases = imports.aliases
     module_level = _module_names(tree)
-    found: List[Dict[str, Any]] = []
-
-    # Where the compute code and the main-thread hooks are.
-    computes: List[Tuple[str, ast.AST]] = []
-    hooks: List[Tuple[str, ast.AST]] = []
-    for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(map(_is_node_decorator, stmt.decorator_list)):
-            computes.append((stmt.name, stmt))
-        elif isinstance(stmt, ast.ClassDef):
-            handlers = _action_handlers(stmt) | {"on_finished", "cleanup"}
-            for item in stmt.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if item.name == "compute":
-                        computes.append((stmt.name, item))
-                    elif item.name in handlers:
-                        hooks.append((stmt.name, item))
-    has_nodes = bool(computes or hooks)
-
-    # WL522: Qt at the top of a node module.
-    if has_nodes:
-        for stmt in tree.body:
-            mods: List[str] = []
-            if isinstance(stmt, ast.Import):
-                mods = [a.name for a in stmt.names]
-            elif isinstance(stmt, ast.ImportFrom) and stmt.module and stmt.level == 0:
-                mods = [stmt.module]
-            for m in mods:
-                if is_qt_import(m):
-                    found.append(_finding("WL522", "warning", plugin, None, path, stmt,
-                                          f"the module imports {m}: it cannot run in a worker or headless",
-                                          "import Qt inside the widget code that needs it, not in the node module"))
-
+    computes, hooks = _targets(tree)
+    found: Findings = []
+    # WL522: a node module that imports Qt cannot run in a worker or headless.
+    if computes or hooks:
+        found.extend(_module_qt_findings(tree, path, plugin))
     for kind, fn in computes:
-        local = _local_names(fn)
-        for n in ast.walk(fn):
-            # WL521: Qt in compute.
-            if isinstance(n, (ast.Import, ast.ImportFrom)):
-                mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
-                for m in mods:
-                    if is_qt_import(m):
-                        found.append(_finding("WL521", "error", plugin, kind, path, n,
-                                              f"compute imports {m}; compute runs where there is no Qt",
-                                              "return data; let the widget draw it"))
-            elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in local:
-                full = _resolve(n.id, aliases)
-                if (n.id in _QT_NAMES and n.id in aliases) or (n.id in aliases and is_qt_import(full)):
-                    found.append(_finding("WL521", "error", plugin, kind, path, n,
-                                          f"compute uses {full}; compute runs where there is no Qt",
-                                          "return data; let the widget draw it"))
-            # WL523: hidden global state.
-            if isinstance(n, (ast.Global, ast.Nonlocal)):
-                found.append(_finding("WL523", "warning", plugin, kind, path, n,
-                                      f"compute declares {', '.join(n.names)} {type(n).__name__.lower()}: "
-                                      f"state every node and every worker sees differently",
-                                      "keep state on the node (get_state/set_state) or pass it as an input"))
-            elif isinstance(n, (ast.Assign, ast.AugAssign)):
-                for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
-                    if isinstance(t, (ast.Subscript, ast.Attribute)):
-                        base = t.value
-                        while isinstance(base, (ast.Subscript, ast.Attribute)):
-                            base = base.value
-                        if isinstance(base, ast.Name) and base.id in module_level and base.id not in local:
-                            found.append(_finding("WL523", "warning", plugin, kind, path, n,
-                                                  f"compute writes module-level {base.id}",
-                                                  "keep state on the node (get_state/set_state)"))
-            elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _MUTATORS
-                  and isinstance(n.func.value, ast.Name) and n.func.value.id in module_level
-                  and n.func.value.id not in local):
-                found.append(_finding("WL523", "warning", plugin, kind, path, n,
-                                      f"compute changes module-level {n.func.value.id} ({n.func.attr})",
-                                      "keep state on the node (get_state/set_state)"))
-            # WL525 and WL526.
-            if isinstance(n, ast.Call):
-                name = _dotted(n.func)
-                if name:
-                    full = _resolve(name, aliases)
-                    mod, _, fn_name = full.rpartition(".")
-                    if (mod, fn_name) in _RANDOM:
-                        found.append(_finding("WL525", "warning", plugin, kind, path, n,
-                                              f"compute calls {full}(): two runs give different outputs",
-                                              "take a seed as a control (numpy.random.default_rng(seed))"))
-                    elif full == "print":
-                        found.append(_finding("WL526", "info", plugin, kind, path, n,
-                                              "print in compute goes to the log",
-                                              "ctx.display(name, value) shows it on the node"))
-
+        found.extend(_compute_findings(kind, fn, path, plugin, aliases, module_level))
     for kind, fn in hooks:
-        for n in ast.walk(fn):
-            if isinstance(n, ast.Call):
-                name = _dotted(n.func)
-                if not name:
-                    continue
-                full = _resolve(name, aliases)
-                mod, _, fn_name = full.rpartition(".")
-                if (mod, fn_name) in _BLOCKING or full == "input":
-                    found.append(_finding("WL524", "warning", plugin, kind, path, n,
-                                          f"{getattr(fn, 'name', 'hook')} runs on the GUI thread and calls {full}()",
-                                          "do it in compute (a worker thread), or start it and return"))
+        found.extend(_hook_findings(kind, fn, path, plugin, aliases))
     return found
 
 

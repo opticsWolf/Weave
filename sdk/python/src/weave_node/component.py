@@ -24,6 +24,11 @@ numbers in ``docs/RUST_UNTANGLE_PLAN.md`` (P5).
 
 This module is the component's side: :func:`world` makes the
 ``WitWorld`` class componentize-py binds, from the generated bindings.
+The class itself is the binding's shape and nothing more: each of its
+four exports is one line onto the helper that answers it --
+:func:`_describe` and :func:`_declarations` for what the nodes are,
+:func:`_compute` and :func:`_migrate` for what they do -- and the value
+conversions those need are :func:`_to_py` and :func:`_from_py`.
 """
 from __future__ import annotations
 
@@ -49,6 +54,135 @@ def _nest(flat: List[Any], shape: Sequence[int]) -> Any:
     return [_nest(flat[i * step:(i + 1) * step], shape[1:]) for i in range(shape[0])]
 
 
+class _HostCtx:
+    """The :class:`weave_node.spec.ComputeContext` of one component compute.
+
+    A component has no stdout and no ports of its own: what a node shows
+    and reports goes to the host, and its streams are dropped.
+    """
+
+    def __init__(self, host: Any) -> None:
+        self._host = host
+
+    def display(self, name: str, value: Any) -> None:
+        self._host.status(f"{name}: {value}")
+
+    def is_cancelled(self) -> bool:
+        return self._host.cancelled()
+
+    def stream(self, port: str, value: Any, throttle_ms: Optional[int] = None) -> None:
+        pass
+
+    def progress(self, percent: int) -> None:
+        self._host.progress(max(0.0, min(1.0, float(percent) / 100.0)))
+
+
+def _to_py(types: Any, v: Any) -> Any:
+    """The Python a component node computes on, for the WIT value *v*."""
+    if isinstance(v, types.Value_None_):
+        return None
+    if isinstance(v, (types.Value_Boolean, types.Value_Int, types.Value_Float, types.Value_Text)):
+        return v.value
+    if isinstance(v, types.Value_Json):
+        return json.loads(v.value)
+    if isinstance(v, types.Value_Array):
+        blob = v.value
+        dtype, shape = blob.dtype(), list(blob.shape())
+        code = _CODES.get(dtype)
+        if code is None:
+            raise TypeError(f"an array of {dtype} cannot reach a component node")
+        a = array.array(code)
+        n = 1
+        for s in shape:
+            n *= s
+        a.frombytes(blob.read_values(0, n * a.itemsize))
+        if sys.byteorder != "little":
+            a.byteswap()
+        flat = [bool(x) for x in a] if dtype == "bool" else a.tolist()
+        return _nest(flat, shape)
+    raise TypeError(f"not a value: {v!r}")
+
+
+def _from_py(types: Any, v: Any) -> Any:
+    """The WIT value the host receives, for a Python value a node returned."""
+    if v is None:
+        return types.Value_None_()
+    if isinstance(v, bool):
+        return types.Value_Boolean(v)
+    if isinstance(v, int):
+        return types.Value_Int(v)
+    if isinstance(v, float):
+        return types.Value_Float(v)
+    if isinstance(v, str):
+        return types.Value_Text(v)
+    if isinstance(v, array.array) and v.typecode == "d":
+        return types.Value_Array(types.Blob("float64", [len(v)], v.tobytes()))
+    return types.Value_Json(json.dumps(v))
+
+
+def _describe(types: Any, declare: Any, defs: Dict[str, type]) -> List[Any]:
+    """``describe``: one declaration structure per node definition."""
+    return [_declaration(types, declare(d)) for d in defs.values()]
+
+
+def _declaration(types: Any, decl: Dict[str, Any]) -> Any:
+    """The ``types.Declaration`` of one ``declare()`` record."""
+    return types.Declaration(
+        kind=decl["kind"], version=str(decl["meta"].get("version") or "1"),
+        inputs=[types.Port(p["name"], p["datatype"], False) for p in decl["inputs"]],
+        outputs=[types.Port(p["name"], p["datatype"], False) for p in decl["outputs"]],
+        params_schema=json.dumps(decl["controls"]), state_api=int(decl["state"]["api"]),
+        capabilities=list(decl["capabilities"]))
+
+
+def _declarations(declare: Any, defs: Dict[str, type]) -> str:
+    """``declarations``: the JSON the process worker's ``describe`` also sends."""
+    out = []
+    for d in defs.values():
+        decl = declare(d)
+        decl["provider"] = "wasm"
+        out.append(decl)
+    return json.dumps(out)
+
+
+def _compute(types: Any, host: Any, defs: Dict[str, type], Err: Any, kind: str, inputs: List[Any],
+             params: str, state: Optional[str]) -> List[Any]:
+    """``compute``: one compute of *kind*, its result as WIT values."""
+    defn = defs.get(kind)
+    if defn is None:
+        raise Err(f"no node {kind!r} here")
+    try:
+        values: Dict[str, Any] = dict(json.loads(params) if params else {})
+        for name, v in inputs:
+            py = _to_py(types, v)
+            if py is not None or name not in values:
+                values[name] = py
+        node = defn()
+        before = json.loads(state) if state else None
+        if before:
+            node.set_state(before)
+        result = node.compute(values, _HostCtx(host))
+        after = node.get_state()
+        if after and after != before:
+            host.set_state(json.dumps(after))
+        return [(o.name, _from_py(types, result.get(o.name))) for o in defn.outputs if o.name in result]
+    except Err:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a node's failure is the compute's result
+        raise Err(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _migrate(defs: Dict[str, type], Err: Any, kind: str, from_api: int, state: str) -> str:
+    """``migrate``: *state* through the definition's ``migrate_state``, if it has one."""
+    hook = getattr(defs.get(kind), "migrate_state", None)
+    if callable(hook):
+        try:
+            return json.dumps(hook(json.loads(state) if state else {}, from_api))
+        except Exception as exc:  # noqa: BLE001
+            raise Err(f"{type(exc).__name__}: {exc}") from exc
+    return state
+
+
 def world(module: Any) -> type:
     """The ``WitWorld`` export class for the SDK nodes of *module*
     (call inside a componentize-py build, where ``wit_world`` exists)."""
@@ -61,111 +195,18 @@ def world(module: Any) -> type:
 
     defs = {d.__name__: d for d in definitions(module)}
 
-    class Ctx:
-        def display(self, name: str, value: Any) -> None:
-            host.status(f"{name}: {value}")
-
-        def is_cancelled(self) -> bool:
-            return host.cancelled()
-
-        def stream(self, port: str, value: Any, throttle_ms: Optional[int] = None) -> None:
-            pass
-
-        def progress(self, percent: int) -> None:
-            host.progress(max(0.0, min(1.0, float(percent) / 100.0)))
-
-    def to_py(v: Any) -> Any:
-        if isinstance(v, types.Value_None_):
-            return None
-        if isinstance(v, (types.Value_Boolean, types.Value_Int, types.Value_Float, types.Value_Text)):
-            return v.value
-        if isinstance(v, types.Value_Json):
-            return json.loads(v.value)
-        if isinstance(v, types.Value_Array):
-            blob = v.value
-            dtype, shape = blob.dtype(), list(blob.shape())
-            code = _CODES.get(dtype)
-            if code is None:
-                raise TypeError(f"an array of {dtype} cannot reach a component node")
-            a = array.array(code)
-            n = 1
-            for s in shape:
-                n *= s
-            a.frombytes(blob.read_values(0, n * a.itemsize))
-            if sys.byteorder != "little":
-                a.byteswap()
-            flat = [bool(x) for x in a] if dtype == "bool" else a.tolist()
-            return _nest(flat, shape)
-        raise TypeError(f"not a value: {v!r}")
-
-    def from_py(v: Any) -> Any:
-        if v is None:
-            return types.Value_None_()
-        if isinstance(v, bool):
-            return types.Value_Boolean(v)
-        if isinstance(v, int):
-            return types.Value_Int(v)
-        if isinstance(v, float):
-            return types.Value_Float(v)
-        if isinstance(v, str):
-            return types.Value_Text(v)
-        if isinstance(v, array.array) and v.typecode == "d":
-            return types.Value_Array(types.Blob("float64", [len(v)], v.tobytes()))
-        return types.Value_Json(json.dumps(v))
-
     class WitWorld(wit_world.WitWorld):
         def describe(self) -> List[Any]:
-            out = []
-            for d in defs.values():
-                decl = declare(d)
-                out.append(types.Declaration(
-                    kind=decl["kind"], version=str(decl["meta"].get("version") or "1"),
-                    inputs=[types.Port(p["name"], p["datatype"], False) for p in decl["inputs"]],
-                    outputs=[types.Port(p["name"], p["datatype"], False) for p in decl["outputs"]],
-                    params_schema=json.dumps(decl["controls"]), state_api=int(decl["state"]["api"]),
-                    capabilities=list(decl["capabilities"])))
-            return out
+            return _describe(types, declare, defs)
 
         def declarations(self) -> str:
-            out = []
-            for d in defs.values():
-                decl = declare(d)
-                decl["provider"] = "wasm"
-                out.append(decl)
-            return json.dumps(out)
+            return _declarations(declare, defs)
 
         def compute(self, kind: str, inputs: List[Any], params: str, state: Optional[str]) -> List[Any]:
-            defn = defs.get(kind)
-            if defn is None:
-                raise Err(f"no node {kind!r} here")
-            try:
-                values: Dict[str, Any] = dict(json.loads(params) if params else {})
-                for name, v in inputs:
-                    py = to_py(v)
-                    if py is not None or name not in values:
-                        values[name] = py
-                node = defn()
-                before = json.loads(state) if state else None
-                if before:
-                    node.set_state(before)
-                result = node.compute(values, Ctx())
-                after = node.get_state()
-                if after and after != before:
-                    host.set_state(json.dumps(after))
-                return [(o.name, from_py(result.get(o.name))) for o in defn.outputs if o.name in result]
-            except Err:
-                raise
-            except Exception as exc:  # noqa: BLE001 - a node's failure is the compute's result
-                raise Err(f"{type(exc).__name__}: {exc}") from exc
+            return _compute(types, host, defs, Err, kind, inputs, params, state)
 
         def migrate(self, kind: str, from_api: int, state: str) -> str:
-            hook = getattr(defs.get(kind), "migrate_state", None)
-            if callable(hook):
-                try:
-                    return json.dumps(hook(json.loads(state) if state else {}, from_api))
-                except Exception as exc:  # noqa: BLE001
-                    raise Err(f"{type(exc).__name__}: {exc}") from exc
-            return state
+            return _migrate(defs, Err, kind, from_api, state)
 
     return WitWorld
 
