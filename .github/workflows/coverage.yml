@@ -1,0 +1,339 @@
+# Coverage visibility (`10` §9 W6.7 / `P2-15`; see `RUST_MASTER_PLAN` §6 for the CI tiers).
+#
+# Weekly and on demand, never on a pull request. The job instruments and runs
+# the whole headless workspace, which costs an order of magnitude more than
+# `rust-ci`'s Tier 1 step, and nothing that lands should wait on a number that
+# only moves over weeks. It is a visibility gate, not a gate: there is no
+# `--fail-under-lines`, because a threshold picked before the first honest
+# measurement would be a number invented to pass.
+#
+# Scope is the headless `default-members` set, spelled exactly as `rust-ci.yml`
+# spells it, so the runner needs no Wayland/Vulkan/XKB/OpenSSL and the boundary
+# between the headless compiler and Silk/GPUI stays where the root `Cargo.toml`
+# puts it. Measuring `--workspace` would need that window stack and would pull
+# Silk's git tree in; measuring the default members by name keeps the job on
+# the same side of the boundary as the tier it mirrors.
+#
+# `weave-dev` is measured through its four fast targets. Its M7 end-to-end
+# suites build real executables and belong to `compiler-gates`; running them
+# here would make this job a second, slower copy of that gate.
+#
+# The summary is per crate rather than per file: the question the plan asks is
+# which crates are untested (`weave-array`, `weave-lint`, `weave-node-macros`
+# were the suspects), and a few-hundred-row per-file table answers a question
+# nobody asked. `lcov.info` is uploaded for anything the table flattens.
+
+name: coverage
+
+on:
+  schedule:
+    # Sundays, 03:30 UTC: off-peak, and late enough in the weekend that a
+    # failure is still monday-morning's problem rather than nobody's.
+    - cron: "30 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      branch_coverage:
+        # `--branch` passes `-Z coverage-options=branch`, which stable rustc
+        # rejects outright, so the scheduled run measures lines and this opt-in
+        # exists for the one thing stable cannot do.
+        description: "Also measure branch coverage (switches the job to nightly)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Nothing here writes anything back, so nothing here may.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Instrumented builds are larger than an ordinary debug build; skipping
+  # DWARF/PDB keeps the runner's 14 GB disk and the link time sane.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+  # Integration tests are always executed, so counting them reports "the tests
+  # ran" at ~100% and flattens the per-crate numbers that are the point of this
+  # job. `llvm-cov` matches this against the whole path, hence the `(^|/)`.
+  COVERAGE_IGNORE: '(^|/)(tests?|benches|examples)/'
+  # "true" when the dispatch asked for branch coverage, empty on a schedule.
+  COVERAGE_BRANCH: ${{ inputs.branch_coverage }}
+
+jobs:
+  coverage:
+    name: coverage (headless default members)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space (Ubuntu)
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install Rust (stable)
+        if: ${{ inputs.branch_coverage != true }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # `llvm-tools-preview` is where `llvm-profdata` and `llvm-cov` come
+          # from; cargo-llvm-cov shells out to both.
+          targets: wasm32-wasip2
+          components: llvm-tools-preview
+
+      - name: Install Rust (nightly, branch coverage)
+        if: ${{ inputs.branch_coverage == true }}
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-wasip2
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          # A separate key from `rust-ci`'s: instrumented artifacts must never
+          # be restored by a job that expects an ordinary build (or the other
+          # way round). cargo-llvm-cov already keeps its own target directory.
+          key: coverage
+          workspaces: . -> target
+
+      - name: Prefetch host and wasm32-wasip2 crates
+        # The provider's guest builds run `cargo build --offline`, so their
+        # dependency trees have to be in the registry cache before the tests
+        # start — same prefetch as `rust-ci.yml`, for the same reason.
+        shell: bash
+        run: |
+          cargo fetch
+          cargo fetch --target wasm32-wasip2
+          for m in \
+            crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
+            crates/weave-provider/tests/fixtures/silk-fn-guest/Cargo.toml; do
+            if [ -f "$m" ]; then
+              cargo fetch --manifest-path "$m" --target wasm32-wasip2
+            fi
+          done
+
+      # ====================================================================
+      # Measurement — two `--no-report` runs merged into one report
+      # ====================================================================
+      # `report` merges every profile the runs above left behind, which is how
+      # one lcov file covers both the workspace and `weave-dev` without a
+      # second instrumented build. `clean` first: a cached target directory
+      # carries old `.profraw` files, and a stale profile is indistinguishable
+      # from a fresh one in the output.
+      - name: cargo llvm-cov clean --workspace
+        run: cargo llvm-cov clean --workspace
+
+      - name: coverage — headless default members, minus weave-dev
+        # `--exclude` needs `--workspace`, and the four names are the tiers'
+        # crates: GPUI and Silk stay out of the instrumented build entirely.
+        # The result is exactly `rust-ci.yml`'s tier 1 test command.
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ -n "${COVERAGE_BRANCH:-}" ]; then
+            flags+=(--branch)
+          fi
+          cargo llvm-cov --no-report "${flags[@]}" \
+            --workspace \
+            --exclude weave-dev \
+            --exclude weave-gpui \
+            --exclude weave-gpui-ext \
+            --exclude weave-silk \
+            --ignore-filename-regex "$COVERAGE_IGNORE"
+
+      - name: coverage — weave-dev's fast targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ -n "${COVERAGE_BRANCH:-}" ]; then
+            flags+=(--branch)
+          fi
+          cargo llvm-cov --no-report "${flags[@]}" \
+            -p weave-dev \
+            --lib --test compile --test sidecar --test ts_scaffold \
+            --ignore-filename-regex "$COVERAGE_IGNORE"
+
+      - name: cargo llvm-cov report --lcov
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo llvm-cov report \
+            --lcov --output-path lcov.info \
+            --ignore-filename-regex "$COVERAGE_IGNORE"
+          wc -l lcov.info
+
+      # --------------------------------------------------------------- summary
+      - name: per-crate coverage summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          # Crash rather than guess: every path below is derived from these.
+          ROOT = os.environ.get("GITHUB_WORKSPACE") or os.getcwd()
+          SECTION = re.compile(r"^\[([^\]]+)\]$")
+          NAME = re.compile(r'^\s*name\s*=\s*"([^"]+)"')
+
+
+          def package_name(manifest):
+              """`[package] name` of a manifest, or None for a virtual workspace one."""
+              section = None
+              with open(manifest, encoding="utf-8", errors="replace") as f:
+                  for line in f:
+                      header = SECTION.match(line.strip())
+                      if header:
+                          section = header.group(1)
+                          continue
+                      if section == "package":
+                          found = NAME.match(line)
+                          if found:
+                              return found.group(1)
+              return None
+
+
+          def crate_of(path):
+              """The crate a covered file belongs to: the nearest `[package]` above it.
+
+              Walking up from the file keeps the grouping true for members,
+              plugin crates, SDK crates and `apps/` alike, with no manifest list
+              to keep in sync here.
+              """
+              directory = os.path.dirname(path)
+              while True:
+                  manifest = os.path.join(directory, "Cargo.toml")
+                  if os.path.isfile(manifest):
+                      name = package_name(manifest)
+                      if name:
+                          return name
+                  parent = os.path.dirname(directory)
+                  if parent == directory:
+                      return "(workspace)"
+                  directory = parent
+
+
+          def source_path(raw):
+              """`llvm-cov` writes absolute paths, but a relative record is legal."""
+              if not os.path.isabs(raw):
+                  raw = os.path.join(ROOT, raw)
+              return os.path.normcase(os.path.normpath(raw))
+
+
+          def parse(lcov):
+              """{file: ((lines_found, lines_hit), (branches_found, branches_hit))}.
+
+              Reads the full `--lcov` export, whose per-file `DA:` and `BRDA:`
+              records are the counts; a `--summary-only` export carries neither
+              and is not what the step above writes.
+              """
+              files = {}
+              sf = None
+              lines = branches = None
+              for line in open(lcov, encoding="utf-8"):
+                  line = line.rstrip("\r\n")
+                  if line.startswith("SF:"):
+                      sf, lines, branches = source_path(line[3:]), [0, 0], [0, 0]
+                  elif sf is None:
+                      continue
+                  elif line.startswith("DA:"):
+                      lines[0] += 1
+                      if int(line.split(",", 2)[1]) > 0:
+                          lines[1] += 1
+                  elif line.startswith("BRDA:"):
+                      branches[0] += 1
+                      # `-` means the branch was never reached at all; either
+                      # spelling is a miss.
+                      if line.rsplit(",", 1)[1] not in ("-", "0"):
+                          branches[1] += 1
+                  elif line == "end_of_record":
+                      files[sf] = (tuple(lines), tuple(branches))
+                      sf = None
+              return files
+
+
+          def pct(hit, found):
+              if found == 0:
+                  return "—"
+              return f"{100.0 * hit / found:.1f}%"
+
+
+          def render(files):
+              crates = {}
+              for path in files:
+                  (lines, branches) = files[path]
+                  row = crates.setdefault(crate_of(path), [0, 0, 0, 0, 0])
+                  row[0] += 1
+                  for i in range(2):
+                      row[1 + i] += lines[i]
+                      row[3 + i] += branches[i]
+              total = [sum(row[i] for row in crates.values()) for i in range(5)]
+
+              out = [
+                  "## Coverage — headless default members",
+                  "",
+                  "`cargo llvm-cov` over the workspace's headless default members plus "
+                  "`weave-dev`'s fast targets. Integration tests, benches and examples are "
+                  "outside the counts, as they are always executed.",
+                  "",
+                  "| Crate | Files | Lines hit / found | Line % | Branches hit / found | Branch % |",
+                  "|---|---:|---:|---:|---:|---:|",
+              ]
+              for name in sorted(crates, key=lambda n: (-crates[n][1], n)):
+                  row = crates[name]
+                  out.append(
+                      f"| `{name}` | {row[0]} | {row[2]} / {row[1]} | {pct(row[2], row[1])} "
+                      f"| {row[4]} / {row[3]} | {pct(row[4], row[3])} |"
+                  )
+              out.append(
+                  f"| **total** | {total[0]} | {total[2]} / {total[1]} | {pct(total[2], total[1])} "
+                  f"| {total[4]} / {total[3]} | {pct(total[4], total[3])} |"
+              )
+              out.append("")
+              if total[3] == 0:
+                  out.append(
+                      "Branch counts are empty because `-Z coverage-options=branch` is "
+                      "nightly-only and this run used stable: dispatch the workflow with "
+                      "`branch_coverage` to fill those columns."
+                  )
+              out.append("Full data: the `coverage-lcov` artifact of this run.")
+              return "\n".join(out) + "\n"
+
+
+          def main():
+              lcov = sys.argv[1] if len(sys.argv) > 1 else "lcov.info"
+              if not os.path.isfile(lcov):
+                  sys.exit(f"::error::no lcov report at {lcov}")
+              files = parse(lcov)
+              if not files:
+                  sys.exit(f"::error::{lcov} has no coverage records")
+              summary = render(files)
+              print(summary)
+              path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if path:
+                  with open(path, "a", encoding="utf-8") as f:
+                      f.write(summary)
+
+
+          main()
+          PY
+
+      - name: upload lcov.info
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-lcov
+          path: lcov.info
+          if-no-files-found: error
+          retention-days: 30
