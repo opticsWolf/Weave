@@ -196,17 +196,27 @@ struct SchemaPrivate {
     children: Vec<*mut FfiSchema>,
 }
 
-unsafe extern "C" fn release_schema(s: *mut FfiSchema) {
-    if s.is_null() || (*s).release.is_none() {
-        return;
-    }
-    let private = Box::from_raw((*s).private_data as *mut SchemaPrivate);
-    for child in &private.children {
-        drop(Box::from_raw(*child)); // its Drop releases it
-    }
-    drop(private);
-    (*s).release = None;
+/// The release trampoline both Arrow structs share: free the private data (which
+/// owns the format strings, buffers and children), then clear the release hook
+/// so a second release is a no-op. The children are released through their own
+/// `Drop`, which runs the trampoline of their kind.
+macro_rules! release_private {
+    ($name:ident, $ffi:ty, $private:ty) => {
+        unsafe extern "C" fn $name(ptr: *mut $ffi) {
+            if ptr.is_null() || (*ptr).release.is_none() {
+                return;
+            }
+            let private = Box::from_raw((*ptr).private_data as *mut $private);
+            for child in &private.children {
+                drop(Box::from_raw(*child)); // its Drop releases it
+            }
+            drop(private);
+            (*ptr).release = None;
+        }
+    };
 }
+
+release_private!(release_schema, FfiSchema, SchemaPrivate);
 
 fn schema(
     format: &str,
@@ -240,17 +250,7 @@ struct ArrayPrivate {
     children: Vec<*mut FfiArray>,
 }
 
-unsafe extern "C" fn release_array(a: *mut FfiArray) {
-    if a.is_null() || (*a).release.is_none() {
-        return;
-    }
-    let private = Box::from_raw((*a).private_data as *mut ArrayPrivate);
-    for child in &private.children {
-        drop(Box::from_raw(*child));
-    }
-    drop(private);
-    (*a).release = None;
-}
+release_private!(release_array, FfiArray, ArrayPrivate);
 
 fn ffi_array(
     keep: &Array,

@@ -1034,50 +1034,56 @@ wit_value!(wit_value_10, v10);
 wit_value!(wit_value_11, v11);
 wit_value!(wit_value_13, v13);
 
-fn from_wit_10(store: &mut Store<GuestState>, v: v10::weave::node::types::Value) -> Result<Value, String> {
-    use v10::weave::node::types::Value as W;
-    Ok(match v {
-        W::None => Value::None,
-        W::Boolean(b) => Value::Bool(b),
-        W::Int(i) => Value::Int(i),
-        W::Float(f) => Value::Float(f),
-        W::Text(s) => Value::Text(s),
-        W::Json(s) => Value::Json(
-            serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?,
-        ),
-        W::Array(r) => Value::Array(store.data_mut().table.delete(r).map_err(|e| e.to_string())?.array),
-    })
+/// The reverse of [`wit_value!`]: one contract revision's `Value` as the
+/// host's. The array case is the only thing a revision spells differently —
+/// `v10` and `v11` hand back a resource the store's table owns, `v13` gives
+/// the caller the table itself — so the macro takes either the store or the
+/// table to read it from.
+macro_rules! from_wit {
+    ($name:ident, $module:ident) => {
+        fn $name(
+            store: &mut Store<GuestState>,
+            v: $module::weave::node::types::Value,
+        ) -> Result<Value, String> {
+            use $module::weave::node::types::Value as W;
+            Ok(match v {
+                W::None => Value::None,
+                W::Boolean(b) => Value::Bool(b),
+                W::Int(i) => Value::Int(i),
+                W::Float(f) => Value::Float(f),
+                W::Text(s) => Value::Text(s),
+                W::Json(s) => Value::Json(
+                    serde_json::from_str(&s)
+                        .map_err(|e| format!("a JSON output that does not parse: {e}"))?,
+                ),
+                W::Array(r) => {
+                    Value::Array(store.data_mut().table.delete(r).map_err(|e| e.to_string())?.array)
+                }
+            })
+        }
+    };
+    ($name:ident, $module:ident, table) => {
+        fn $name(table: &mut ResourceTable, v: $module::weave::node::types::Value) -> Result<Value, String> {
+            use $module::weave::node::types::Value as W;
+            Ok(match v {
+                W::None => Value::None,
+                W::Boolean(b) => Value::Bool(b),
+                W::Int(i) => Value::Int(i),
+                W::Float(f) => Value::Float(f),
+                W::Text(s) => Value::Text(s),
+                W::Json(s) => Value::Json(
+                    serde_json::from_str(&s)
+                        .map_err(|e| format!("a JSON output that does not parse: {e}"))?,
+                ),
+                W::Array(r) => Value::Array(table.delete(r).map_err(|e| e.to_string())?.array),
+            })
+        }
+    };
 }
 
-fn from_wit_11(store: &mut Store<GuestState>, v: v11::weave::node::types::Value) -> Result<Value, String> {
-    use v11::weave::node::types::Value as W;
-    Ok(match v {
-        W::None => Value::None,
-        W::Boolean(b) => Value::Bool(b),
-        W::Int(i) => Value::Int(i),
-        W::Float(f) => Value::Float(f),
-        W::Text(s) => Value::Text(s),
-        W::Json(s) => Value::Json(
-            serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?,
-        ),
-        W::Array(r) => Value::Array(store.data_mut().table.delete(r).map_err(|e| e.to_string())?.array),
-    })
-}
-
-fn from_wit_13_table(table: &mut ResourceTable, v: v13::weave::node::types::Value) -> Result<Value, String> {
-    use v13::weave::node::types::Value as W;
-    Ok(match v {
-        W::None => Value::None,
-        W::Boolean(b) => Value::Bool(b),
-        W::Int(i) => Value::Int(i),
-        W::Float(f) => Value::Float(f),
-        W::Text(s) => Value::Text(s),
-        W::Json(s) => Value::Json(
-            serde_json::from_str(&s).map_err(|e| format!("a JSON output that does not parse: {e}"))?,
-        ),
-        W::Array(r) => Value::Array(table.delete(r).map_err(|e| e.to_string())?.array),
-    })
-}
+from_wit!(from_wit_10, v10);
+from_wit!(from_wit_11, v11);
+from_wit!(from_wit_13_table, v13, table);
 
 fn from_wit_13(store: &mut Store<GuestState>, v: v13::weave::node::types::Value) -> Result<Value, String> {
     from_wit_13_table(&mut store.data_mut().table, v)

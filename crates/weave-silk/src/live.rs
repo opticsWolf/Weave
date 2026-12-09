@@ -186,6 +186,43 @@ impl Pending {
     }
 }
 
+/// Which seam a chunk arrived on. The two read a value the same way, so only
+/// what counts as text and which handle call takes the rest differ.
+#[derive(Clone, Copy)]
+enum Channel {
+    /// `display(name, value)`.
+    Display,
+    /// `stream(port, value)`.
+    Stream,
+}
+
+impl Channel {
+    /// Whether the value is text the coalescer holds: a display coalesces under
+    /// [`CHAT`] alone (any other display is a status), a stream per port.
+    fn is_text(self, name: &str, value: &serde_json::Value) -> bool {
+        match self {
+            Channel::Display => name == CHAT && value.is_string(),
+            Channel::Stream => value.is_string(),
+        }
+    }
+
+    /// *text* as what waits for the window.
+    fn pending(self, name: &str, text: String) -> Pending {
+        match self {
+            Channel::Display => Pending::Display { name: name.to_string(), text },
+            Channel::Stream => Pending::Stream { port: name.to_string(), text },
+        }
+    }
+
+    /// Hand a value that is not text to *handle*, now.
+    fn send(self, handle: &LiveHandle, name: &str, value: Value) -> bool {
+        match self {
+            Channel::Display => handle.display(name, value),
+            Channel::Stream => handle.stream(name, value),
+        }
+    }
+}
+
 /// The coalescer's state, behind one lock: a run forwards from whatever task it
 /// is on, and the host may finish the run from another.
 struct Coalesce {
@@ -338,6 +375,29 @@ impl CoalescingDetachedLive {
     fn lock(&self) -> MutexGuard<'_, Coalesce> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// A display or a stream chunk: the two seams differ only in what is text
+    /// (a display coalesces under [`CHAT`] alone; a stream per port) and in
+    /// which handle call takes what is not — so both are sent from here. Text
+    /// waits for the window; anything else goes now, after it.
+    fn send_coalesced(&self, channel: Channel, name: &str, value: serde_json::Value) -> bool {
+        let mut state = self.lock();
+        if state.finished {
+            return false;
+        }
+        if channel.is_text(name, &value) {
+            let text = value.as_str().unwrap_or_default().to_string();
+            state.push(channel.pending(name, text));
+            if state.due() {
+                state.flush();
+            }
+            return true;
+        }
+        state.flush();
+        let sent = channel.send(&state.handle, name, json_to_value(&value));
+        state.frames += 1;
+        sent
+    }
 }
 
 impl DetachedLive for CoalescingDetachedLive {
@@ -348,43 +408,13 @@ impl DetachedLive for CoalescingDetachedLive {
     /// A buffered chunk answers `true` because nothing was sent yet; a host
     /// that has gone away is discovered at the next real send.
     fn display(&self, name: &str, value: serde_json::Value) -> bool {
-        let mut state = self.lock();
-        if state.finished {
-            return false;
-        }
-        if name == CHAT && value.is_string() {
-            let text = value.as_str().unwrap_or_default().to_string();
-            state.push(Pending::Display { name: name.to_string(), text });
-            if state.due() {
-                state.flush();
-            }
-            return true;
-        }
-        state.flush();
-        let sent = state.handle.display(name, json_to_value(&value));
-        state.frames += 1;
-        sent
+        self.send_coalesced(Channel::Display, name, value)
     }
 
     /// A stream chunk: text is coalesced per port; anything else (a structured
     /// event on `events`) goes now, after the text that came before it.
     fn stream(&self, port: &str, value: serde_json::Value) -> bool {
-        let mut state = self.lock();
-        if state.finished {
-            return false;
-        }
-        if value.is_string() {
-            let text = value.as_str().unwrap_or_default().to_string();
-            state.push(Pending::Stream { port: port.to_string(), text });
-            if state.due() {
-                state.flush();
-            }
-            return true;
-        }
-        state.flush();
-        let sent = state.handle.stream(port, json_to_value(&value));
-        state.frames += 1;
-        sent
+        self.send_coalesced(Channel::Stream, port, value)
     }
 
     /// Progress is one integer a percentage, not a stream: it goes as it comes,

@@ -600,51 +600,55 @@ fn report_output_ports(run: &mut KindRun<'_>, checked: &Run<'_>, outputs: &[(Str
     }
 }
 
-/// `WL201`: the outputs are the ones the example declares, within its
-/// tolerance.
-fn report_output_values(run: &mut KindRun<'_>, checked: &Run<'_>, outputs: &[(String, Value)]) {
-    let Some(want) = checked.example["outputs"].as_object() else {
+/// `WL201` for one of an example's declared maps of readouts: `map` names the
+/// example's key (`outputs`, `displays`), `label` prefixes a value's name in the
+/// message (`""`, `"display "`), and `last` reads the *last* value the run
+/// showed under a name rather than the first — a display is a log, so its
+/// newest entry is the readout.
+fn report_expected_values(
+    run: &mut KindRun<'_>,
+    checked: &Run<'_>,
+    readouts: &[(String, Value)],
+    map: &str,
+    label: &str,
+    last: bool,
+) {
+    let Some(want) = checked.example[map].as_object() else {
         return;
     };
     for (name, expected) in want {
-        let got = outputs.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
+        let found = match last {
+            true => readouts.iter().rev().find(|(n, _)| n == name),
+            false => readouts.iter().find(|(n, _)| n == name),
+        };
+        let got = found.map(|(_, v)| v.clone()).unwrap_or_default();
         let expected = Value::from_json(expected.clone());
-        let at = format!("{}.outputs.{name}", checked.at);
+        let at = format!("{}.{map}.{name}", checked.at);
         let message = match distance(&got, &expected) {
             Some(d) if d <= checked.tolerance => continue,
             Some(d) => format!(
-                "{name:?} is {} and the example says {} (off by {d:e}, tolerance {:e})",
+                "{label}{name:?} is {} and the example says {} (off by {d:e}, tolerance {:e})",
                 short(&got),
                 short(&expected),
                 checked.tolerance
             ),
-            None => format!("{name:?} is {} and the example says {}", short(&got), short(&expected)),
+            None => {
+                format!("{label}{name:?} is {} and the example says {}", short(&got), short(&expected))
+            }
         };
         run.report("WL201", &at, message);
     }
 }
 
+/// `WL201`: the outputs are the ones the example declares, within its
+/// tolerance.
+fn report_output_values(run: &mut KindRun<'_>, checked: &Run<'_>, outputs: &[(String, Value)]) {
+    report_expected_values(run, checked, outputs, "outputs", "", false);
+}
+
 /// `WL201`: the readouts an example declares, from the run's displays.
 fn report_displays(run: &mut KindRun<'_>, checked: &Run<'_>, displays: &[(String, Value)]) {
-    let Some(want) = checked.example["displays"].as_object() else {
-        return;
-    };
-    for (name, expected) in want {
-        let got = displays.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
-        let expected = Value::from_json(expected.clone());
-        let at = format!("{}.displays.{name}", checked.at);
-        let message = match distance(&got, &expected) {
-            Some(d) if d <= checked.tolerance => continue,
-            Some(d) => format!(
-                "display {name:?} is {} and the example says {} (off by {d:e}, tolerance {:e})",
-                short(&got),
-                short(&expected),
-                checked.tolerance
-            ),
-            None => format!("display {name:?} is {} and the example says {}", short(&got), short(&expected)),
-        };
-        run.report("WL201", &at, message);
-    }
+    report_expected_values(run, checked, displays, "displays", "display ", true);
 }
 
 /// `WL213`: the hooks an example names run, with what it just computed.

@@ -165,22 +165,34 @@ fn load(path_value_in: &Value, encoding: &Value, ctx: &Context) -> Option<(Strin
     }
 }
 
+/// What both loaders compute: read the text from *path_in*, show the status,
+/// and write the text and the path out under *path_out* — the one port they
+/// name differently.
+fn compute_loaded(
+    path_in: &Value,
+    encoding: &Value,
+    path_out: &str,
+    ctx: &mut Context,
+) -> Result<KernelOutput, KernelError> {
+    let empty = || out([("text", Value::str("")), (path_out, Value::None)]);
+    if ctx.is_cancelled() {
+        return empty();
+    }
+    match load(path_in, encoding, ctx) {
+        Some((status, text, path)) => {
+            ctx.display("status", status);
+            out([("text", text), (path_out, path)])
+        }
+        None => empty(),
+    }
+}
+
 /// `TextFileLoaderNode`.
 #[derive(Default)]
 pub struct TextFileLoader;
 impl Kernel for TextFileLoader {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let empty = || out([("text", Value::str("")), ("filepath", Value::None)]);
-        if ctx.is_cancelled() {
-            return empty();
-        }
-        match load(get(inputs, "internal_path"), get(inputs, "internal_encoding"), ctx) {
-            Some((status, text, path)) => {
-                ctx.display("status", status);
-                out([("text", text), ("filepath", path)])
-            }
-            None => empty(),
-        }
+        compute_loaded(get(inputs, "internal_path"), get(inputs, "internal_encoding"), "filepath", ctx)
     }
 }
 
@@ -189,17 +201,7 @@ impl Kernel for TextFileLoader {
 pub struct AdvancedTextLoader;
 impl Kernel for AdvancedTextLoader {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let empty = || out([("text", Value::str("")), ("filepath_out", Value::None)]);
-        if ctx.is_cancelled() {
-            return empty();
-        }
-        match load(get(inputs, "filepath"), get(inputs, "internal_encoding"), ctx) {
-            Some((status, text, path)) => {
-                ctx.display("status", status);
-                out([("text", text), ("filepath_out", path)])
-            }
-            None => empty(),
-        }
+        compute_loaded(get(inputs, "filepath"), get(inputs, "internal_encoding"), "filepath_out", ctx)
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
         Some(Arc::new(ReloadHooks))

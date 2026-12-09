@@ -96,16 +96,8 @@ pub fn native_session(runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcErr
 ///
 /// Split out because a session built by `weave-control` itself — a plugin host's
 /// (`NativeSession::with_plugins_and`) — is finished here rather than rebuilt.
-pub fn finish_session(
-    mut session: NativeSession,
-    runtime: Arc<SilkRuntime>,
-) -> Result<NativeSession, RpcError> {
-    {
-        let mut engine = session.engine.lock().unwrap_or_else(|e| e.into_inner());
-        crate::kinds::register_types(&mut engine.types);
-    }
-    crate::control::register_namespace(&mut session, runtime)?;
-    Ok(session)
+pub fn finish_session(session: NativeSession, runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcError> {
+    finish_with(session, runtime, crate::control::register_namespace)
 }
 
 /// [`finish_session`] for a *compiled* app (`--target exe|app --features
@@ -117,14 +109,24 @@ pub fn finish_session(
 /// [`attach_to_catalog`], or a host's own — so a compiled `main` builds its
 /// session exactly as a shell test does.
 pub fn finish_compiled_session(
+    session: NativeSession,
+    runtime: Arc<SilkRuntime>,
+) -> Result<NativeSession, RpcError> {
+    finish_with(session, runtime, crate::control::register_compiled_namespace)
+}
+
+/// Put Silk on a session whose catalog is built: the port types a saved wire's
+/// datatype resolves to, then the `silk.*` namespace *register* installs.
+fn finish_with(
     mut session: NativeSession,
     runtime: Arc<SilkRuntime>,
+    register: fn(&mut NativeSession, Arc<SilkRuntime>) -> Result<(), RpcError>,
 ) -> Result<NativeSession, RpcError> {
     {
         let mut engine = session.engine.lock().unwrap_or_else(|e| e.into_inner());
         crate::kinds::register_types(&mut engine.types);
     }
-    crate::control::register_compiled_namespace(&mut session, runtime)?;
+    register(&mut session, runtime)?;
     Ok(session)
 }
 

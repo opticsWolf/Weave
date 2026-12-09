@@ -242,6 +242,21 @@ impl NamespaceRegistry {
 /// The graph a closure reads or changes: run with the engine held.
 pub type GraphFn<'a> = dyn FnMut(&mut Engine, &mut Document) -> Result<(), RpcError> + 'a;
 
+/// Undo (`back`) or redo one step of *session*'s history: the open macro is
+/// closed first, so the step is the one change the user made, and the document
+/// settles afterwards as it does after an edit.
+fn history_step<S: Session + ?Sized>(session: &mut S, back: bool) -> Result<bool, RpcError> {
+    let now = session.now();
+    let mut done = false;
+    session.graph(&mut |eng, doc| {
+        doc.history_mut().force_close_macro();
+        done = if back { doc.undo(eng, now)? } else { doc.redo(eng, now)? };
+        Ok(())
+    })?;
+    session.settle()?;
+    Ok(done)
+}
+
 /// What the dispatcher needs from its host.
 ///
 /// Only [`Session::now`] and [`Session::graph`] are required: every other
@@ -277,27 +292,11 @@ pub trait Session {
     }
 
     fn undo(&mut self) -> Result<bool, RpcError> {
-        let now = self.now();
-        let mut done = false;
-        self.graph(&mut |eng, doc| {
-            doc.history_mut().force_close_macro();
-            done = doc.undo(eng, now)?;
-            Ok(())
-        })?;
-        self.settle()?;
-        Ok(done)
+        history_step(self, true)
     }
 
     fn redo(&mut self) -> Result<bool, RpcError> {
-        let now = self.now();
-        let mut done = false;
-        self.graph(&mut |eng, doc| {
-            doc.history_mut().force_close_macro();
-            done = doc.redo(eng, now)?;
-            Ok(())
-        })?;
-        self.settle()?;
-        Ok(done)
+        history_step(self, false)
     }
 
     /// Press the action `name` of `uid`; whether it recorded an edit.

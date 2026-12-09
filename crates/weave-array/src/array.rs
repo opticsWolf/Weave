@@ -79,23 +79,30 @@ impl DType {
         }
     }
 
+    /// NumPy's name (`"float64"`), which is also how Weave writes it, and the
+    /// array-interface type string (`"<f8"`, little-endian): one row per dtype,
+    /// so the two spellings are read together.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            DType::Bool => ("bool", "|b1"),
+            DType::I8 => ("int8", "|i1"),
+            DType::I16 => ("int16", "<i2"),
+            DType::I32 => ("int32", "<i4"),
+            DType::I64 => ("int64", "<i8"),
+            DType::U8 => ("uint8", "|u1"),
+            DType::U16 => ("uint16", "<u2"),
+            DType::U32 => ("uint32", "<u4"),
+            DType::U64 => ("uint64", "<u8"),
+            DType::F32 => ("float32", "<f4"),
+            DType::F64 => ("float64", "<f8"),
+            DType::C64 => ("complex64", "<c8"),
+            DType::C128 => ("complex128", "<c16"),
+        }
+    }
+
     /// NumPy's name (`"float64"`), which is also how Weave writes it.
     pub fn name(self) -> &'static str {
-        match self {
-            DType::Bool => "bool",
-            DType::I8 => "int8",
-            DType::I16 => "int16",
-            DType::I32 => "int32",
-            DType::I64 => "int64",
-            DType::U8 => "uint8",
-            DType::U16 => "uint16",
-            DType::U32 => "uint32",
-            DType::U64 => "uint64",
-            DType::F32 => "float32",
-            DType::F64 => "float64",
-            DType::C64 => "complex64",
-            DType::C128 => "complex128",
-        }
+        self.names().0
     }
 
     pub fn from_name(name: &str) -> Option<DType> {
@@ -104,21 +111,7 @@ impl DType {
 
     /// The array-interface type string, little-endian (`"<f8"`, `"|b1"`).
     pub fn typestr(self) -> &'static str {
-        match self {
-            DType::Bool => "|b1",
-            DType::I8 => "|i1",
-            DType::I16 => "<i2",
-            DType::I32 => "<i4",
-            DType::I64 => "<i8",
-            DType::U8 => "|u1",
-            DType::U16 => "<u2",
-            DType::U32 => "<u4",
-            DType::U64 => "<u8",
-            DType::F32 => "<f4",
-            DType::F64 => "<f8",
-            DType::C64 => "<c8",
-            DType::C128 => "<c16",
-        }
+        self.names().1
     }
 
     /// The dtype a type string names; `=` and `<` are little-endian on

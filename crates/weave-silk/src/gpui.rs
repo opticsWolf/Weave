@@ -542,13 +542,17 @@ pub fn cached_views_for(window_id: gpui_kit::WindowId) -> usize {
         + count(&APPLIED_CATALOGS, &prefix)
 }
 
-/// Whether *value* differs from the one the control cached under *key* was last
-/// handed, recording it either way.
+/// Whether *value* differs from the one the cache *slot* holds under *key* was
+/// last handed, recording it either way.
 ///
-/// `true` is "tell the view": `set_value` notifies, and a control notified every
-/// frame it is drawn is a repaint loop.
-fn value_changed(key: &str, value: &J) -> bool {
-    APPLIED.with(|cell| {
+/// `true` is "tell the view": `set_value` and `set_catalog` notify, and a
+/// control notified every frame it is drawn is a repaint loop.
+fn changed<T: Clone + PartialEq>(
+    slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>,
+    key: &str,
+    value: &T,
+) -> bool {
+    slot.with(|cell| {
         let mut map = cell.borrow_mut();
         if map.get(key) == Some(value) {
             return false;
@@ -558,16 +562,14 @@ fn value_changed(key: &str, value: &J) -> bool {
     })
 }
 
-/// [`value_changed`] for a tool tree's catalog: `set_catalog` notifies too.
+/// [`changed`] for a control's value: `set_value` notifies.
+fn value_changed(key: &str, value: &J) -> bool {
+    changed(&APPLIED, key, value)
+}
+
+/// [`changed`] for a tool tree's catalog: `set_catalog` notifies too.
 fn catalog_changed(key: &str, catalog: &ToolCatalogView) -> bool {
-    APPLIED_CATALOGS.with(|cell| {
-        let mut map = cell.borrow_mut();
-        if map.get(key) == Some(catalog) {
-            return false;
-        }
-        map.insert(key.to_string(), catalog.clone());
-        true
-    })
+    changed(&APPLIED_CATALOGS, key, catalog)
 }
 
 /// The backend cached under *key*, or the one *make* builds: one per body, per

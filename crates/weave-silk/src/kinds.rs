@@ -240,6 +240,32 @@ pub struct SilkKernelAdapter {
     hooks: Arc<SilkKernelHooks>,
 }
 
+/// Run *call* with a `SilkCx` over *sink* on *kernel*, with the runtime when
+/// there is one: what both halves of a node do before a kind's own call.
+///
+/// §5: a port value *names* the resource it wants, so a kind with no runtime
+/// needs none at all.
+fn with_kernel_cx<T>(
+    kernel: &Mutex<Box<dyn SilkKernel>>,
+    runtime: Option<&Arc<SilkRuntime>>,
+    uid: &str,
+    sink: &mut dyn LiveSink,
+    call: impl FnOnce(&mut dyn SilkKernel, &mut silk_nodes::SilkCx<'_>) -> T,
+) -> T {
+    let mut kernel = kernel.lock().unwrap_or_else(|e| e.into_inner());
+    let kernel: &mut dyn SilkKernel = kernel.as_mut();
+    match runtime {
+        Some(runtime) => {
+            let mut cx = silk_nodes::SilkCx::new(runtime, uid, sink);
+            call(kernel, &mut cx)
+        }
+        None => {
+            let mut cx = silk_nodes::SilkCx::detached(uid, sink);
+            call(kernel, &mut cx)
+        }
+    }
+}
+
 impl SilkKernelAdapter {
     /// A new node's kernel for *kind*, over *kernel*.
     pub fn new(kind: &str, kernel: Box<dyn SilkKernel>, runtime: Option<Arc<SilkRuntime>>) -> Self {
@@ -293,20 +319,7 @@ impl SilkKernelAdapter {
         call: impl FnOnce(&mut dyn SilkKernel, &mut silk_nodes::SilkCx<'_>) -> T,
     ) -> T {
         let uid = self.node_uid();
-        let mut kernel = self.lock_kernel();
-        let kernel: &mut dyn SilkKernel = kernel.as_mut();
-        match &self.runtime {
-            Some(runtime) => {
-                let mut cx = silk_nodes::SilkCx::new(runtime, &uid, sink);
-                call(kernel, &mut cx)
-            }
-            // §5: a port value *names* the resource it wants, so a kind with
-            // none needs no runtime at all.
-            None => {
-                let mut cx = silk_nodes::SilkCx::detached(&uid, sink);
-                call(kernel, &mut cx)
-            }
-        }
+        with_kernel_cx(&self.kernel, self.runtime.as_ref(), &uid, sink, call)
     }
 }
 
@@ -437,18 +450,7 @@ impl SilkKernelHooks {
         call: impl FnOnce(&mut dyn SilkKernel, &mut silk_nodes::SilkCx<'_>) -> T,
     ) -> T {
         let uid = self.node_uid();
-        let mut kernel = self.lock_kernel();
-        let kernel: &mut dyn SilkKernel = kernel.as_mut();
-        match &self.runtime {
-            Some(runtime) => {
-                let mut cx = silk_nodes::SilkCx::new(runtime, &uid, sink);
-                call(kernel, &mut cx)
-            }
-            None => {
-                let mut cx = silk_nodes::SilkCx::detached(&uid, sink);
-                call(kernel, &mut cx)
-            }
-        }
+        with_kernel_cx(&self.kernel, self.runtime.as_ref(), &uid, sink, call)
     }
 
     /// An exec pulse arrived on *port*: the seam [`Hooks::on_pulse`] needs
@@ -459,13 +461,27 @@ impl SilkKernelHooks {
     /// (`Continue`, and the node is not run).
     pub fn dispatch_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
         let payload = value_to_json(payload);
+        self.run_hook(port, ui, |kernel, cx| kernel.on_pulse(port, &payload, cx))
+    }
+
+    /// Run one of a kind's hook calls over a `UiSink`, then apply what it asked
+    /// for: its pulses onto *ui*, and `Reevaluate` as `ui.execute()`.
+    fn run_hook(
+        &self,
+        what: &str,
+        ui: &mut Ui,
+        call: impl FnOnce(
+            &mut dyn SilkKernel,
+            &mut silk_nodes::SilkCx<'_>,
+        ) -> Result<silk_nodes::ActionOutcome, silk_nodes::NodeError>,
+    ) -> Result<(), KernelError> {
         let (outcome, pulses) = {
             let mut sink = UiSink::new(&mut *ui);
-            let outcome = self.with_cx(&mut sink, |kernel, cx| kernel.on_pulse(port, &payload, cx));
+            let outcome = self.with_cx(&mut sink, call);
             (outcome, sink.into_pulses())
         };
-        for (fired, value) in pulses {
-            ui.pulse(&fired, value);
+        for (port, value) in pulses {
+            ui.pulse(&port, value);
         }
         match outcome {
             Ok(silk_nodes::ActionOutcome::Continue) => Ok(()),
@@ -473,7 +489,7 @@ impl SilkKernelHooks {
                 ui.execute();
                 Ok(())
             }
-            Err(error) => Err(self.failed(port, error)),
+            Err(error) => Err(self.failed(what, error)),
         }
     }
 
@@ -486,22 +502,7 @@ impl Hooks for SilkKernelHooks {
     /// A button: the kind's `on_action`, then `Reevaluate` as `ui.execute()`,
     /// and every display and pulse the kind asked for onto the `Ui`.
     fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
-        let (outcome, pulses) = {
-            let mut sink = UiSink::new(&mut *ui);
-            let outcome = self.with_cx(&mut sink, |kernel, cx| kernel.on_action(name, cx));
-            (outcome, sink.into_pulses())
-        };
-        for (port, value) in pulses {
-            ui.pulse(&port, value);
-        }
-        match outcome {
-            Ok(silk_nodes::ActionOutcome::Continue) => Ok(()),
-            Ok(silk_nodes::ActionOutcome::Reevaluate) => {
-                ui.execute();
-                Ok(())
-            }
-            Err(error) => Err(self.failed(name, error)),
-        }
+        self.run_hook(name, ui, |kernel, cx| kernel.on_action(name, cx))
     }
 
     /// A kind with an `exec` input reads the pulses that land there: a Prompt's

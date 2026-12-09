@@ -588,16 +588,29 @@ fn transcript_ledger(
     Ok(Arc::new(ledger))
 }
 
+/// One transcript call's shape: open the ledger `params` names, wait bounded for
+/// `op` on it, and map what failed the way every transcript call reports it — a
+/// wait that timed out is `INTERNAL`, a ledger that refused is `REFUSED`.
+fn run_ledger_op<T, F, Fut>(runtime: &Arc<SilkRuntime>, params: &J, what: &str, op: F) -> Result<T, RpcError>
+where
+    F: FnOnce(Arc<silk_ledger::TranscriptLedger>) -> Fut,
+    Fut: Future<Output = Result<T, silk_ledger::LedgerError>> + Send + 'static,
+    T: Send + 'static,
+{
+    let ledger = transcript_ledger(runtime, params)?;
+    let handle = runtime.handle().clone();
+    wait(&handle, what, op(ledger))
+        .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
+        .map_err(|error| RpcError::new(RpcError::REFUSED, error.to_string()))
+}
+
 fn transcript_rewind(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError> {
     let conv = str_arg(params, "conv_id")?;
     let at = text_arg(params, "at");
-    let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.handle().clone();
-    let (calling, following) = (conv.clone(), ledger.clone());
-    let leaf =
-        wait(&handle, "the rewind", async move { following.rewind(&calling, at.as_deref(), None).await })
-            .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
-            .map_err(|error| RpcError::new(RpcError::REFUSED, error.to_string()))?;
+    let calling = conv.clone();
+    let leaf = run_ledger_op(runtime, params, "the rewind", |ledger| async move {
+        ledger.rewind(&calling, at.as_deref(), None).await
+    })?;
     Ok(json!({"conv_id": conv, "leaf": leaf}))
 }
 
@@ -605,42 +618,27 @@ fn transcript_fork(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError
     let conv = str_arg(params, "conv_id")?;
     let title = text_arg(params, "title").unwrap_or_else(|| format!("{conv} (fork)"));
     let at = text_arg(params, "at");
-    let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.handle().clone();
-    let (source, naming, naming_title) = (ledger.clone(), conv.clone(), title.clone());
-    let forked = wait(&handle, "the fork", async move {
-        source.fork_in_place(&naming, at.as_deref(), &naming_title).await
-    })
-    .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
-    .map_err(|error| RpcError::new(RpcError::REFUSED, error.to_string()))?;
+    let (naming, naming_title) = (conv.clone(), title.clone());
+    let forked = run_ledger_op(runtime, params, "the fork", |ledger| async move {
+        ledger.fork_in_place(&naming, at.as_deref(), &naming_title).await
+    })?;
     Ok(json!({"conv_id": forked, "title": title}))
 }
 
 fn transcript_export(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError> {
     let conv = str_arg(params, "conv_id")?;
     let as_of = text_arg(params, "as_of");
-    let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.handle().clone();
-    let (source, reading) = (ledger.clone(), conv.clone());
-    let messages =
-        wait(
-            &handle,
-            "the transcript",
-            async move { source.build_context(&reading, as_of.as_deref()).await },
-        )
-        .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
-        .map_err(|error| RpcError::new(RpcError::REFUSED, error.to_string()))?;
+    let reading = conv.clone();
+    let messages = run_ledger_op(runtime, params, "the transcript", |ledger| async move {
+        ledger.build_context(&reading, as_of.as_deref()).await
+    })?;
     Ok(json!({"conv_id": conv, "messages": messages}))
 }
 
 fn transcript_purge(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError> {
     let entry = str_arg(params, "id")?;
-    let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.handle().clone();
-    let (source, redacting) = (ledger.clone(), entry.clone());
-    wait(&handle, "the redaction", async move { source.redact(&redacting).await })
-        .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
-        .map_err(|error| RpcError::new(RpcError::REFUSED, error.to_string()))?;
+    let redacting = entry.clone();
+    run_ledger_op(runtime, params, "the redaction", |ledger| async move { ledger.redact(&redacting).await })?;
     Ok(json!({"ok": true, "id": entry}))
 }
 
