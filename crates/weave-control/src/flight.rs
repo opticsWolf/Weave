@@ -33,6 +33,14 @@
 //! task sends the run's ending (`LiveEffect::Complete`), `Flight` applies it
 //! on its next tick (`Engine::finish_detached`), checked against `run_gen`,
 //! so an ending from a run the node no longer owns is dropped.
+//!
+//! **The live channel is stream-safe** (`09` §A6, W6.1). A run's `display`,
+//! `progress` and `stream` frames go to a [`LiveChannel`]: a non-blocking
+//! `mpsc` hand-off into a bounded mailbox that coalesces display names and
+//! progress latest-wins, appends each port's stream chunks in order under a
+//! byte cap, and never waits on a host to drain it. A tick takes one batch;
+//! nothing a job sent before it finished is left behind for a later tick
+//! (see [`LiveChannel::take`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -42,6 +50,8 @@ use serde_json::{json, Value as J};
 use weave_core::engine::{Engine, Job, NodeId};
 use weave_core::node::{LiveEffect, LiveFrame, NodeState};
 use weave_core::value::Value;
+
+use crate::live_channel::LiveChannel;
 
 #[derive(Clone, Debug)]
 struct RunningJob {
@@ -71,6 +81,9 @@ pub struct LiveUpdate {
     pub run_gen: u64,
     pub displays: IndexMap<String, Value>,
     pub progress: Option<i32>,
+    /// Each port's stream chunks, in the order the run sent them. A port whose
+    /// buffer hit [`crate::live_channel::DEFAULT_STREAM_CAP`] ends with the
+    /// truncation marker, so a reader sees that something was lost.
     pub streams: Vec<(String, Value)>,
 }
 
@@ -78,8 +91,8 @@ pub struct LiveUpdate {
 pub struct Flight {
     tx: Sender<Job>,
     rx: Receiver<Job>,
-    live_tx: Sender<LiveFrame>,
-    live_rx: Receiver<LiveFrame>,
+    /// The runs' live frames: coalesced, bounded, and drained once a tick.
+    live: LiveChannel,
     /// Jobs computing now, by node.
     running: HashMap<NodeId, RunningJob>,
     /// Runs computing elsewhere, by node: the pool is free while they last.
@@ -95,12 +108,10 @@ pub struct Flight {
 impl Default for Flight {
     fn default() -> Self {
         let (tx, rx) = channel();
-        let (live_tx, live_rx) = channel();
         Flight {
             tx,
             rx,
-            live_tx,
-            live_rx,
+            live: LiveChannel::new(),
             running: HashMap::new(),
             detached: HashMap::new(),
             failed: HashSet::new(),
@@ -228,7 +239,7 @@ impl Flight {
         self.forced.retain(|&id| eng.state(id).is_ok_and(|s| s != NodeState::Disabled));
         for id in self.ready(eng) {
             let Ok(uid) = eng.uid(id).map(str::to_string) else { continue };
-            let Ok(Some(mut job)) = eng.prepare_live(id, self.live_tx.clone()) else { continue };
+            let Ok(Some(mut job)) = eng.prepare_live(id, self.live.sender()) else { continue };
             self.forced.remove(&id);
             self.running.insert(id, RunningJob { uid: uid.clone(), run_gen: job.run_gen() });
             out.started.push(uid);
@@ -251,57 +262,58 @@ impl Flight {
     }
 
     /// Drain the live frames of the runs out -- pool jobs and detached runs
-    /// alike -- coalescing the displays, progress and streams per node. A
-    /// run's ending (`LiveEffect::Complete`) is handed back for
-    /// [`Flight::apply_completion`], applied after the finished jobs are in:
-    /// a run that ends before the job that detached it came back is still
-    /// applied in the same tick.
+    /// alike -- as the coalesced batch the channel holds (see
+    /// [`LiveChannel`]: latest-wins displays and progress, each port's chunks
+    /// in order under a byte cap). What a batch may still be dropped for is
+    /// decided here, once per run, exactly as one frame at a time used to be:
+    /// a run the node no longer owns, a node edited while it ran, or a node
+    /// that stopped computing. A run's ending (`LiveEffect::Complete`) is
+    /// handed back for [`Flight::apply_completion`], applied after the
+    /// finished jobs are in: a run that ends before the job that detached it
+    /// came back is still applied in the same tick.
     fn drain_live(&mut self, eng: &mut Engine) -> (Vec<LiveUpdate>, Vec<LiveFrame>) {
-        let mut by_node: HashMap<NodeId, usize> = HashMap::new();
+        let batch = self.live.take();
         let mut out: Vec<LiveUpdate> = Vec::new();
-        let mut endings: Vec<LiveFrame> = Vec::new();
-        while let Ok(frame) = self.live_rx.try_recv() {
-            let Some((uid, run_gen)) = self.active(frame.node) else { continue };
-            if run_gen != frame.run_gen || eng.wants_rerun(frame.node).unwrap_or(true) {
+        for update in batch.updates {
+            let node = update.node;
+            let run_gen = update.run_gen;
+            let Some((uid, active)) = self.active(node) else { continue };
+            if active != run_gen || eng.wants_rerun(node).unwrap_or(true) {
                 continue;
             }
-            if matches!(frame.effect, LiveEffect::Complete(_)) {
-                endings.push(frame);
-                continue;
+            let mut kept =
+                LiveUpdate { uid, run_gen, displays: IndexMap::new(), progress: None, streams: Vec::new() };
+            for (name, value) in update.displays {
+                let frame = LiveFrame {
+                    node,
+                    run_gen,
+                    effect: LiveEffect::Display { name: name.clone(), value: value.clone() },
+                };
+                if eng.apply_live(&frame).unwrap_or(false) {
+                    kept.displays.insert(name, value);
+                }
             }
-            if !eng.apply_live(&frame).unwrap_or(false) {
-                continue;
+            if let Some(percent) = update.progress {
+                let frame = LiveFrame { node, run_gen, effect: LiveEffect::Progress { percent } };
+                if eng.apply_live(&frame).unwrap_or(false) {
+                    kept.progress = Some(percent);
+                }
             }
-            let idx = match by_node.get(&frame.node).copied() {
-                Some(i) => i,
-                None => {
-                    let i = out.len();
-                    by_node.insert(frame.node, i);
-                    out.push(LiveUpdate {
-                        uid,
-                        run_gen,
-                        displays: IndexMap::new(),
-                        progress: None,
-                        streams: Vec::new(),
-                    });
-                    i
+            for (port, value) in update.streams {
+                let frame = LiveFrame {
+                    node,
+                    run_gen,
+                    effect: LiveEffect::Stream { port: port.clone(), value: value.clone() },
+                };
+                if eng.apply_live(&frame).unwrap_or(false) {
+                    kept.streams.push((port, value));
                 }
-            };
-            let entry = &mut out[idx];
-            match frame.effect {
-                LiveEffect::Display { name, value } => {
-                    entry.displays.insert(name, value);
-                }
-                LiveEffect::Progress { percent } => {
-                    entry.progress = Some(percent);
-                }
-                LiveEffect::Stream { port, value } => {
-                    entry.streams.push((port, value));
-                }
-                LiveEffect::Complete(_) => {}
+            }
+            if !kept.displays.is_empty() || kept.progress.is_some() || !kept.streams.is_empty() {
+                out.push(kept);
             }
         }
-        (out, endings)
+        (out, batch.endings)
     }
 
     /// Apply a detached run's ending: `Engine::finish_detached` drops it when

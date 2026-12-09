@@ -60,13 +60,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use silk_core::decision::Decision;
 use silk_core::toolbox::GrantStore;
 use silk_runtime::{DecisionRegistry, RuntimeConfig, ShutdownReport, SilkRuntime, ToolFactory};
+use weave_control::live_channel::{Batch, LiveChannel, NodeUpdate};
 use weave_core::engine::{Engine, Event, NodeId};
 use weave_core::node::{LiveEffect, LiveFrame, NodeState};
 use weave_core::value::Value;
@@ -633,18 +634,20 @@ const MAX_PASSES: usize = 100_000;
 ///    Prompt, the text becomes each Agent's `user_prompt`.
 /// 4. **The tick.** Scheduled nodes are prepared with
 ///    [`Engine::prepare_live`](weave_core::engine::Engine::prepare_live) and run
-///    inline; a job that detaches is recorded, and its `LiveFrame`s are applied
-///    with `apply_live` — so a Chat Display's log grows *while* the agent
-///    streams — and handed to *on_stream* so the CLI can print them. A frame
-///    that ends a run goes through `finish_detached`, and every `Event::Execute`
-///    it produced (an agent's `done` → the next agent's `run`) is scheduled too.
-///    On *timeout* the runs are stopped and the call fails.
+///    inline; a job that detaches is recorded, and the live batch it reports
+///    (a [`LiveChannel`]: displays and progress latest-wins, each port's chunks
+///    in order under a byte cap) is applied with `apply_live` — so a Chat
+///    Display's log grows *while* the agent streams — and handed to *on_stream*
+///    so the CLI can print them. A frame that ends a run goes through
+///    `finish_detached`, and every `Event::Execute` it produced (an agent's
+///    `done` → the next agent's `run`) is scheduled too. On *timeout* the runs
+///    are stopped and the call fails.
 /// 5. **The verdict.** Any executed node the engine kept a `last_error` for
 ///    fails the call, with every message: a compiled app exits non-zero rather
 ///    than printing a half-finished result as if it were the answer.
 ///
 /// *on_stream* is called as `(uid, port, value)` for each streamed chunk, on
-/// this thread, in arrival order.
+/// this thread, in the order the run sent it.
 pub fn drive_graph<F>(
     engine: &mut Engine,
     runtime: &Arc<SilkRuntime>,
@@ -658,7 +661,10 @@ where
     engine.set_host_driven(true);
     let timeout = opts.timeout.unwrap_or(DEFAULT_TIMEOUT);
     let deadline = Instant::now() + timeout;
-    let (tx, rx) = std::sync::mpsc::channel::<LiveFrame>();
+    // The runs' live channel, stream-safe: what a `silk.agent` streams while it
+    // answers cannot grow without bound, and cannot stall the run's thread.
+    let live = LiveChannel::new();
+    let tx = live.sender();
     let mut detached: HashMap<NodeId, u64> = HashMap::new();
     let mut executed: HashSet<NodeId> = HashSet::new();
     let mut queued: VecDeque<NodeId> = VecDeque::new();
@@ -705,17 +711,15 @@ where
         while let Some(id) = queued.pop_front() {
             if engine.contains(id) {
                 run_once(engine, id, &tx, &mut detached, &mut executed)?;
-                while let Ok(frame) = rx.try_recv() {
-                    apply_frame(engine, frame, &mut detached, &mut on_stream)?;
-                }
+                apply_batch(engine, live.take(), &mut detached, &mut on_stream)?;
             }
         }
         collect_executes(engine, &mut queued);
         forget_ended(engine, &mut detached);
         if !detached.is_empty() {
-            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now()).min(FRAME_WAIT)) {
-                Ok(frame) => apply_frame(engine, frame, &mut detached, &mut on_stream)?,
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+            let wait = deadline.saturating_duration_since(Instant::now()).min(FRAME_WAIT);
+            if let Some(batch) = live.take_wait(wait) {
+                apply_batch(engine, batch, &mut detached, &mut on_stream)?;
             }
             continue;
         }
@@ -869,21 +873,52 @@ fn run_once(
     Ok(true)
 }
 
-/// Apply one live frame: a stream or a display mid-run, or the run's ending.
-fn apply_frame<F>(
+/// Apply one drained batch: each run's displays, progress and stream chunks in
+/// the order the channel kept them, then the endings — a run's ending applies
+/// after what it reported, never before.
+fn apply_batch<F>(
     engine: &mut Engine,
-    frame: LiveFrame,
+    batch: Batch,
     detached: &mut HashMap<NodeId, u64>,
     on_stream: &mut F,
 ) -> Result<(), String>
 where
     F: FnMut(&str, &str, &Value),
 {
-    let node = frame.node;
-    if let LiveEffect::Complete(outcome) = &frame.effect {
+    for update in batch.updates {
+        let NodeUpdate { node, run_gen, displays, progress, streams, .. } = update;
+        for (name, value) in displays {
+            apply_effect(engine, node, run_gen, LiveEffect::Display { name, value }, detached, on_stream)?;
+        }
+        if let Some(percent) = progress {
+            apply_effect(engine, node, run_gen, LiveEffect::Progress { percent }, detached, on_stream)?;
+        }
+        for (port, value) in streams {
+            apply_effect(engine, node, run_gen, LiveEffect::Stream { port, value }, detached, on_stream)?;
+        }
+    }
+    for frame in batch.endings {
+        apply_effect(engine, frame.node, frame.run_gen, frame.effect, detached, on_stream)?;
+    }
+    Ok(())
+}
+
+/// Apply one live effect: a stream or a display mid-run, or the run's ending.
+fn apply_effect<F>(
+    engine: &mut Engine,
+    node: NodeId,
+    run_gen: u64,
+    effect: LiveEffect,
+    detached: &mut HashMap<NodeId, u64>,
+    on_stream: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str, &Value),
+{
+    if let LiveEffect::Complete(outcome) = &effect {
         let outcome = outcome.clone();
-        let known = detached.get(&node).copied() == Some(frame.run_gen);
-        let applied = engine.finish_detached(node, frame.run_gen, *outcome).map_err(|error| {
+        let known = detached.get(&node).copied() == Some(run_gen);
+        let applied = engine.finish_detached(node, run_gen, *outcome).map_err(|error| {
             format!("{}: the run's ending could not be applied: {error}", name_of(engine, node))
         })?;
         if applied || known {
@@ -891,6 +926,7 @@ where
         }
         return Ok(());
     }
+    let frame = LiveFrame { node, run_gen, effect };
     // A display, a progress bar or a chunk: the engine's own live path, which
     // checks the generation and forwards a stream to the sinks wired here.
     let applied = engine.apply_live(&frame).unwrap_or(false);
