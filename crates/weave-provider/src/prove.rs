@@ -27,7 +27,7 @@ use std::time::Duration;
 use serde_json::{Map, Value as Json};
 use weave_core::declaration::Declaration;
 use weave_lint::Finding;
-use weave_node::Value;
+use weave_protocol::Value;
 
 use crate::backend::Backend;
 use crate::conform::{

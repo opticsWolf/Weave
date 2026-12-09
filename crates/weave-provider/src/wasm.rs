@@ -38,7 +38,7 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDea
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use weave_array::Array;
 use weave_core::declaration::{ControlDecl, Declaration, Meta, PortDecl, StateDecl, FORMAT};
-use weave_node::{Host, UiEffect, Value};
+use weave_protocol::{Host, UiEffect, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 use crate::net::{LookupError, Policy, Use};

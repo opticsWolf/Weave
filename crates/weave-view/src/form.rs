@@ -243,20 +243,12 @@ impl DisplayFormat {
 
 /// True for vendor extension control kinds of the form `x-<vendor>.<kind>`,
 /// where `<vendor>` and `<kind>` start with `[a-z]` and contain only `[a-z0-9_-]`.
-pub fn is_extension_control_kind(kind: &str) -> bool {
-    let Some(rest) = kind.strip_prefix("x-") else {
-        return false;
-    };
-    let Some((vendor, name)) = rest.split_once('.') else {
-        return false;
-    };
-    let valid = |s: &str| {
-        !s.is_empty()
-            && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-    };
-    valid(vendor) && valid(name)
-}
+///
+/// One definition, in `weave-protocol`: the engine's declaration reader, the
+/// guest SDK and this form builder classify a control with the same function.
+/// It is `weave-protocol` and not `weave-core` on purpose — a form is drawn
+/// without an engine, and a `wasm32` guest build must not pull one in.
+pub use weave_protocol::is_extension_control_kind;
 
 /// One row of a form.
 #[derive(Clone, Debug, PartialEq)]

@@ -35,10 +35,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value as Json};
 use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
-use weave_node::{FromValue, Host, Value};
 use weave_plugin::Component;
 #[cfg(feature = "wasm")]
 use weave_plugin::ProviderKind;
+use weave_protocol::{FromValue, Host, Value};
 
 use crate::backend::Backend;
 

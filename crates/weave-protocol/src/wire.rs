@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The child-process binding's frames and values (`process.md`,
-//! weave-node 1.1), for both ends: the SDK's [`crate::process::serve`] and
+//! weave-node 1.1), for both ends: the SDK's `weave_node::process::serve` and
 //! Weave's process provider.
 //!
 //! A frame is a JSON header and a byte payload. Arrays under

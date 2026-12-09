@@ -16,6 +16,7 @@ check-wasm = ["dep:wit-bindgen"]
 [dependencies]
 weave-array = { path = "../../../crates/weave-array" }
 weave-node-macros = { path = "../weave-node-macros" }
+weave-protocol = { path = "../../../crates/weave-protocol" }
 serde_json.workspace = true
 sha2.workspace = true
 rayon = { workspace = true, optional = true }
@@ -23,9 +24,6 @@ wit-bindgen = { version = "0.46", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wit-bindgen = "0.46"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-memmap2 = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

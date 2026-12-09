@@ -18,4 +18,8 @@ plugins-wasm = ["plugins", "weave-control/plugins-wasm"]
 
 [dependencies]
 serde_json.workspace = true
+# The declaration helpers the forms share with the engine and the guest SDK.
+# `weave-protocol` and not `weave-core`, so a guest build of a shell's form
+# code stays free of the engine.
+weave-protocol = { path = "../weave-protocol" }
 weave-control = { path = "../weave-control", optional = true }

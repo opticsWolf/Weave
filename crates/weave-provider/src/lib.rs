@@ -67,7 +67,7 @@ impl KindEntry {
         let mut spec = declaration.to_spec();
         let mut initial = None;
         if declaration.structure.dynamic && backend.supports_hooks() {
-            let key_vals: Vec<(String, weave_node::Value)> = declaration
+            let key_vals: Vec<(String, weave_protocol::Value)> = declaration
                 .structure
                 .keys
                 .iter()
@@ -84,7 +84,7 @@ impl KindEntry {
                             })
                         })
                         .unwrap_or(serde_json::Value::Null);
-                    (key.clone(), weave_node::Value::from_json(json))
+                    (key.clone(), weave_protocol::Value::from_json(json))
                 })
                 .collect();
             if let Ok(facts_json) = backend.facts(&declaration.kind, key_vals, None) {

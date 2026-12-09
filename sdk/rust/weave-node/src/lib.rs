@@ -41,9 +41,11 @@
 //! weave_node::export!(Gain);
 //! ```
 //!
-//! The pieces both sides of a boundary share live here too, so the host
-//! links the same code it talks to: [`abi`] (the C structs), [`wire`] (the
-//! child-process frames and shared memory).
+//! The pieces both sides of a boundary share are re-exported here from
+//! [`weave_protocol`], so a guest names one crate and the host links the same
+//! definitions rather than a copy: [`abi`] (the C structs), [`wire`] (the
+//! child-process frames and shared memory), [`Value`], [`Host`] and
+//! [`UiEffect`].
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -51,28 +53,35 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+// The declaration rules the host recomputes, so both sides answer the same:
+// one definition in `weave-protocol` rather than a copy here.
+use weave_protocol::{canonical_json, is_extension_control_kind};
+
 pub use serde_json::{self, json, Value as Json};
 pub use weave_array::{self, Array, DType};
 pub use weave_node_macros::Node;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod abi;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod library;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
-mod value;
 #[cfg(any(target_arch = "wasm32", feature = "check-wasm"))]
 pub mod wasm;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod wire;
 
-pub use value::{to_json, FromValue, IntoValue, Value};
+// The pieces both ends of a boundary share are `weave-protocol`'s, and are
+// re-exported here so a guest crate names one crate and works unchanged: the
+// C structs ([`abi`]), the child-process frames ([`wire`]), the values and
+// their conversions, the host callbacks and the hook effects.
+#[cfg(not(target_arch = "wasm32"))]
+pub use weave_protocol::abi;
+#[cfg(not(target_arch = "wasm32"))]
+pub use weave_protocol::wire;
+pub use weave_protocol::{to_json, FromValue, Host, IntoValue, UiEffect, Value};
 
 /// The contract revision this SDK builds against. The build tool writes it
 /// into the component's `contract` entry; each binding carries it (the
 /// component's interface, `weave_node_revision`, the process's hello).
-pub const REVISION: &str = "weave-node 1.3";
+pub use weave_protocol::REVISION;
 
 /// What `use weave_node::prelude::*` brings in.
 pub mod prelude {
@@ -80,30 +89,6 @@ pub mod prelude {
         Array, Compute, Control, Ctx, DType, DynamicNode, Json, Node, NodeUi, Port, Structure, UiEffect,
         Value,
     };
-}
-
-/// The host, as a kernel sees it while it computes.
-pub trait Host {
-    /// The node's status line.
-    fn status(&mut self, _text: &str) {}
-    /// Progress, 0.0 to 1.0.
-    fn progress(&mut self, _done: f32) {}
-    /// Whether this evaluation was cancelled.
-    fn cancelled(&self) -> bool {
-        false
-    }
-    /// Replace the state the node saves.
-    fn set_state(&mut self, _state: &str) {}
-    /// Named, typed display readout (1.3).
-    fn display(&mut self, _name: &str, _value: &Value) {}
-    /// Progress with an optional status message (1.3).
-    fn progress_labeled(&mut self, done: f32, _message: Option<&str>) {
-        self.progress(done);
-    }
-    /// Emit a live stream chunk on *port* mid-compute (1.3).
-    fn stream(&mut self, _port: &str, _value: &Value) {}
-    /// Fire an executive pulse on *port* (1.3).
-    fn pulse(&mut self, _port: &str) {}
 }
 
 /// A host that ignores everything: tests, and examples run directly.
@@ -292,18 +277,6 @@ impl Outputs {
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, v)| v)
     }
-}
-
-/// A UI effect returned from `on_action` or `on_finished` hooks (1.3).
-#[derive(Clone, Debug, PartialEq)]
-pub enum UiEffect {
-    Execute,
-    Display(String, Value),
-    Set(String, Value),
-    Enabled(String, bool),
-    Label(String, String),
-    Busy(bool),
-    Pulse(String, Value),
 }
 
 /// Host UI mutation surface passed to `on_action` / `on_finished` hooks (1.3).
@@ -1156,37 +1129,6 @@ impl Plugin {
         }
         catch_unwind(AssertUnwindSafe(|| (k.on_finished)(inputs, state)))
             .unwrap_or_else(|e| Err(panic_text(e)))
-    }
-}
-
-fn is_extension_control_kind(kind: &str) -> bool {
-    let Some(rest) = kind.strip_prefix("x-") else {
-        return false;
-    };
-    let Some((vendor, name)) = rest.split_once('.') else {
-        return false;
-    };
-    let valid = |s: &str| {
-        !s.is_empty()
-            && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-            && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-    };
-    valid(vendor) && valid(name)
-}
-
-fn canonical_json(value: &Json) -> String {
-    match value {
-        Json::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let items: Vec<String> = keys
-                .into_iter()
-                .map(|k| format!("{}:{}", Json::String(k.clone()), canonical_json(&map[k])))
-                .collect();
-            format!("{{{}}}", items.join(","))
-        }
-        Json::Array(items) => format!("[{}]", items.iter().map(canonical_json).collect::<Vec<_>>().join(",")),
-        other => other.to_string(),
     }
 }
 

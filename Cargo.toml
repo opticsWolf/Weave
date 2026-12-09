@@ -12,6 +12,7 @@ members = [
   "crates/weave-lint-rust",
   "crates/weave-numpy",
   "crates/weave-plugin",
+  "crates/weave-protocol",
   "crates/weave-provider",
   # Silk's kinds, live effects, runtime and `silk.*` control namespace
   # (SILK_RUST_PLAN §17.1). Left out of `default-members` below, so a headless
@@ -40,6 +41,7 @@ default-members = [
   "crates/weave-lint-rust",
   "crates/weave-numpy",
   "crates/weave-plugin",
+  "crates/weave-protocol",
   "crates/weave-provider",
   "crates/weave-stdlib",
   "crates/weave-view",

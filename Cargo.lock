@@ -10988,6 +10988,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
+ "weave-protocol",
  "wit-parser 0.239.0",
 ]
 
@@ -11018,6 +11019,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "weave-array",
+ "weave-protocol",
 ]
 
 [[package]]
@@ -11091,7 +11093,6 @@ name = "weave-node"
 version = "0.1.0"
 dependencies = [
  "libc",
- "memmap2",
  "rayon",
  "serde_json",
  "sha2 0.10.9",
@@ -11099,6 +11100,7 @@ dependencies = [
  "weave-core",
  "weave-lint",
  "weave-node-macros",
+ "weave-protocol",
  "weave-view",
  "wit-bindgen 0.46.0",
 ]
@@ -11157,6 +11159,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-protocol"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "serde_json",
+ "weave-array",
+]
+
+[[package]]
 name = "weave-provider"
 version = "0.1.0"
 dependencies = [
@@ -11177,6 +11188,7 @@ dependencies = [
  "weave-lint",
  "weave-node",
  "weave-plugin",
+ "weave-protocol",
  "weave-view",
  "wit-bindgen-c",
  "wit-bindgen-core",
@@ -11229,6 +11241,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "weave-control",
+ "weave-protocol",
 ]
 
 [[package]]

@@ -3,17 +3,26 @@
 
 //! The C ABI of `weave_node.h` (weave-node 1.1), field for field.
 //!
-//! Both sides link this module: a library built with the SDK exports its
-//! functions through [`crate::library`], and Weave's library provider calls
-//! them with the same structs. Only C types cross: byte spans, numbers, and
-//! the Arrow C Data Interface structs of [`weave_array::ffi`], so an array
-//! crosses without a copy and two builds by different compilers agree.
+//! Both sides link this module: a library built with the SDK exports the
+//! header's functions through `weave_node::library`, and Weave's library
+//! provider calls them with these same structs. Only C types cross: byte
+//! spans, numbers, and the Arrow C Data Interface structs of
+//! [`weave_array::ffi`], so an array crosses without a copy and two builds by
+//! different compilers agree.
+//!
+//! Every `#[repr(C)]` type here is bound to the header by `weave-contracts`'
+//! `tests/sdk_headers.rs`: a renamed field, a moved field or a changed size
+//! fails that test, so this module cannot drift from the contract.
 
 use std::ffi::c_void;
 
 use weave_array::ffi::{self, FfiArray, FfiSchema};
 
 use crate::value::Value;
+
+/// `WEAVE_NODE_REVISION` in `weave_node.h`: the revision a library exports
+/// from `weave_node_revision` and the host checks before it binds one.
+pub use crate::REVISION;
 
 pub const WEAVE_NONE: u32 = 0;
 pub const WEAVE_BOOL: u32 = 1;

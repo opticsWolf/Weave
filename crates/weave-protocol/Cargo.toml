@@ -1,0 +1,15 @@
+[package]
+name = "weave-protocol"
+description = "The parts of a Weave node boundary both sides link: values and their conversions, the host callbacks, the C ABI structs of weave_node.h, the child-process frames, and the declaration helpers (canonical JSON, extension control kinds) whose results must agree byte for byte."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weave-array = { path = "../weave-array" }
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+memmap2 = "0.9"
