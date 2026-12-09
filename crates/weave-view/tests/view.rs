@@ -673,6 +673,45 @@ fn a_line_client_reaches_a_server_over_tcp_and_is_pushed_events() {
 }
 
 #[test]
+fn a_note_that_says_it_dropped_events_makes_the_view_read_the_graph_again() {
+    use weave_view::graph::GraphModel;
+    // A pushed note says the server's log no longer reaches back to this
+    // client (P4): what it left out cannot be fetched, so the model reads the
+    // whole graph rather than applying a catch-up with a hole in it. The
+    // events before the note's own are already lost; replaying them over a
+    // stale graph would be the silent failure this test rules out.
+    let note = json!({"jsonrpc": "2.0", "method": "weave.events",
+                      "params": {"events": [{"seq": 9, "kind": "node_added", "uid": "n2"}],
+                                 "last": 9, "dropped": true}});
+    let taken = json!({"jsonrpc": "2.0", "id": 1,
+                       "result": {"events": [], "last": 9, "dropped": false}});
+    let described = json!({"jsonrpc": "2.0", "id": 2,
+                           "result": {"nodes": [{"uid": "n1", "kind": "Constant", "title": "One",
+                                                 "pos": [0, 0]}],
+                                      "wires": []}});
+    let script = format!(
+        "{note}
+{taken}
+{described}
+"
+    );
+    let reader = std::io::BufReader::new(std::io::Cursor::new(script.into_bytes()));
+    let mut client = LineClient::new(reader, Vec::new());
+    let mut model = GraphModel::new();
+
+    let stale = model.sync(&mut client).expect("a resync");
+    assert!(stale.graph, "an incomplete note forces the whole graph: {stale:?}");
+    assert_eq!(model.reads.0, 1, "the graph was read, not the events replayed over a stale one");
+    assert_eq!(model.seq, 9, "the model is at the log head its reply named");
+    assert!(model.nodes.contains_key("n1"), "the graph it read is the one it shows: {:?}", model.order);
+    assert!(
+        !model.nodes.contains_key("n2"),
+        "the incomplete note's own event is not applied on top of the read: {:?}",
+        model.order
+    );
+}
+
+#[test]
 fn a_line_client_presents_the_token_a_server_asks_for() {
     use weave_control::server::{Protocol, Server, TcpConfig};
     use weave_control::{native::NativeSession, Control};
@@ -1571,18 +1610,39 @@ fn node_live_truncations_are_recorded_per_port_and_summed() {
         "the stream itself keeps only the values it was given"
     );
 
-    // A later run adds to the same port's count rather than clearing what a
-    // person was already told was missing.
+    // A newer run starts its count over, exactly as it starts its stream over:
+    // what an earlier run lost says nothing about this one (P7).
     let _ = g.stale(&[json!({"seq": 3, "kind": "node.live", "uid": "n1", "run_gen": 2,
                              "streams": [{"port": "frames", "value": 2}],
                              "truncated": [{"port": "frames", "dropped": 5}]})]);
-    assert_eq!(g.nodes["n1"].stream_dropped.get("frames"), Some(&15));
+    assert_eq!(
+        g.nodes["n1"].stream_dropped.get("frames"),
+        Some(&5),
+        "a newer run's count is its own: {:?}",
+        g.nodes["n1"].stream_dropped
+    );
+    assert_eq!(
+        g.nodes["n1"].stream_dropped.get("log"),
+        None,
+        "a port the earlier run lost is not carried into this one"
+    );
     assert_eq!(g.nodes["n1"].streams, vec![("frames".to_string(), json!(2))], "the new run's chunks");
 
     // An event with no `truncated` claims nothing was lost on top of it.
     let _ = g.stale(&[json!({"seq": 4, "kind": "node.live", "uid": "n1", "run_gen": 2,
                              "streams": [{"port": "frames", "value": 3}]})]);
-    assert_eq!(g.nodes["n1"].stream_dropped.get("frames"), Some(&15), "unchanged by a clean tick");
+    assert_eq!(g.nodes["n1"].stream_dropped.get("frames"), Some(&5), "unchanged by a clean tick");
+
+    // A complete run after a lossy one is not called short: the newer `run_gen`
+    // clears the count with the stream, so a panel showing it draws nothing
+    // missing from a run that lost nothing.
+    let _ = g.stale(&[json!({"seq": 5, "kind": "node.live", "uid": "n1", "run_gen": 3,
+                             "streams": [{"port": "frames", "value": 4}]})]);
+    assert!(
+        g.nodes["n1"].stream_dropped.is_empty(),
+        "a fresh run has lost nothing: {:?}",
+        g.nodes["n1"].stream_dropped
+    );
 }
 
 #[test]

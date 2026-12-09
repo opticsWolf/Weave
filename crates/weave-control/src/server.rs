@@ -18,16 +18,32 @@
 //! than dispatched), and may call `plugins.*` or a custom namespace
 //! only when its [`TcpConfig`] says so.
 //!
-//! Both queues are bounded ([`SERVER_QUEUE`], [`OUT_QUEUE`]), so neither a
-//! flood of requests nor a socket that stops reading can grow this
-//! process's memory: a socket whose writer will not drain is given up, socket
-//! and all. A pipe is not given up at all -- it has no socket to shut, so
-//! ending one would leave the peer waiting on a reply that never comes -- its
-//! reply waits for the writer instead. An `events.subscribe` note is never
-//! worth a connection: one that does not fit is skipped and resent by the next
-//! tick, because notes resume from a sequence number. A connection that was
-//! told to close takes nothing more either, so nothing pipelined behind that
-//! reply runs.
+//! A socket's writer queue is bounded ([`OUT_QUEUE`]), so a socket that stops
+//! reading cannot grow this process's memory: one whose writer will not drain
+//! is given up, socket and all. A pipe is trusted by design and is never given
+//! up -- it has no socket to shut, and ending one would leave the peer waiting
+//! on a reply that never comes -- so its writer queue is unbounded instead: a
+//! trusted peer's replies are queued rather than waited for, and the server
+//! loop never parks on one of its pipes (P8). The request queue itself is
+//! bounded ([`SERVER_QUEUE`]) for both.
+//!
+//! An `events.subscribe` note is never worth a connection: one that does not
+//! fit is skipped and resent by the next tick, because notes resume from a
+//! sequence number. Notes stop at [`NOTE_LIMIT`], not at the whole queue, so
+//! the [`REPLY_RESERVE`] slots behind them still answer a client that
+//! pipelines a burst of requests after a stall (P3). A note whose catch-up
+//! no longer reaches back to the subscriber's sequence number says so
+//! (`"dropped"`, as `events.take` does), so a view can read the graph again
+//! instead of drawing an incomplete one (P4). A connection that was told to
+//! close takes nothing more either, so nothing pipelined behind that reply
+//! runs.
+//!
+//! Ending a connection never freezes the loop (P13): its writer is given a
+//! bounded moment to flush what was queued, its socket is then shut to fail a
+//! write parked on a peer that stopped reading, and a writer that still does
+//! not finish is left to end on its own instead of being joined. Accepted
+//! sockets carry a write timeout for the same reason: a `write_all` that makes
+//! no progress fails rather than parking a thread for good.
 //!
 //! A JSON-RPC client may `events.subscribe` (from a sequence number): from
 //! then on the server sends it `weave.events` notifications with what
@@ -38,7 +54,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -56,9 +72,30 @@ pub const DEFAULT_MAX_CONNECTIONS: usize = 32;
 /// given up: a socket that stops reading costs this many lines, never the
 /// process's memory.
 pub const OUT_QUEUE: usize = 256;
+/// How many lines a socket's queue may hold before a `weave.events` note is
+/// skipped: notes stop here rather than at [`OUT_QUEUE`], so a burst of
+/// pipelined requests that arrives after a stall still finds room to be
+/// answered instead of finding the queue [`Full`](TrySendError::Full) and
+/// losing the connection (P3).
+pub const NOTE_LIMIT: usize = OUT_QUEUE - REPLY_RESERVE;
+/// How much of [`OUT_QUEUE`] notes leave free for replies: more than a client's
+/// batch of pipelined calls, and few enough that notes still use three quarters
+/// of the queue.
+pub const REPLY_RESERVE: usize = 64;
 /// How many messages may wait for [`Server::poll`] before the readers wait:
 /// a flood backs up on the sockets behind this, rather than in memory.
 pub const SERVER_QUEUE: usize = 1024;
+/// How long a write may make no progress at all on an accepted socket before
+/// it fails: a peer that half-closed and stopped reading must not park a
+/// writer thread for good (P13).
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long [`Server::end`] lets a writer flush what was queued for it -- the
+/// replies to the last requests -- before it shuts the socket to unblock it.
+const WRITER_GRACE: Duration = Duration::from_millis(500);
+/// How long a writer whose socket was shut is given to notice before its
+/// thread is left detached: a blocking write a `shutdown` cannot interrupt
+/// (Winsock) must not freeze the server loop.
+const WRITER_EXIT: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Protocol {
@@ -170,6 +207,36 @@ enum Outgoing {
     Close,
 }
 
+/// One connection's writer queue, and the one place a socket and a pipe are
+/// bounded differently.
+///
+/// A socket's is a [`sync_channel(OUT_QUEUE)`](sync_channel), because a peer
+/// that stops reading is a stranger's flood: it costs [`OUT_QUEUE`] lines and is
+/// then given up (A4). A pipe's is an unbounded [`channel`](std::sync::mpsc::channel),
+/// because it is this process's own trusted peer: a blocking send there parks
+/// the *server loop* -- and a stdio client that writes many requests before
+/// reading any reply would deadlock with it, since the server stops reading
+/// while it waits (P8). Nothing else drains a pipe's queue but its own writer,
+/// so bounding it buys no protection and costs the loop; the count a note reads
+/// ([`Server::notify`]) still bounds notes on it.
+enum Outbox {
+    /// A socket's, bounded at [`OUT_QUEUE`].
+    Socket(SyncSender<Outgoing>),
+    /// A pipe's, unbounded: never `Full`, so it never blocks the loop.
+    Pipe(Sender<Outgoing>),
+}
+
+impl Outbox {
+    /// Queue one line, reporting `Full` only for a socket (see [`Outbox`]).
+    fn try_send(&self, out: Outgoing) -> Result<(), TrySendError<Outgoing>> {
+        match self {
+            Outbox::Socket(tx) => tx.try_send(out),
+            // Unbounded: the only way it fails is a writer that has ended.
+            Outbox::Pipe(tx) => tx.send(out).map_err(|e| TrySendError::Disconnected(e.0)),
+        }
+    }
+}
+
 /// What queueing a line on a connection came to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SendOutcome {
@@ -186,7 +253,7 @@ enum SendOutcome {
 enum Incoming {
     Opened {
         conn: u64,
-        out: SyncSender<Outgoing>,
+        out: Outbox,
         protocol: Protocol,
         writer: thread::JoinHandle<()>,
         link: Link,
@@ -195,6 +262,11 @@ enum Incoming {
         socket: Option<TcpStream>,
         /// Lines queued for the writer that it has not written yet.
         queued: Arc<AtomicUsize>,
+        /// Signalled once the writer will write nothing more: what
+        /// [`Server::end`] waits for before joining, since a peer whose socket
+        /// or pipe buffer never drains parks that writer in a blocking write
+        /// (P13).
+        finished: Receiver<()>,
     },
     Message {
         conn: u64,
@@ -212,8 +284,11 @@ enum Incoming {
 }
 
 struct Conn {
-    out: SyncSender<Outgoing>,
+    out: Outbox,
     writer: Option<thread::JoinHandle<()>>,
+    /// Signalled when the writer has written its last line (see
+    /// [`Server::end`]).
+    finished: Option<Receiver<()>>,
     protocol: Protocol,
     transport: Transport,
     /// A handle on the socket this connection is (its own, so shutting it
@@ -237,20 +312,20 @@ struct Conn {
 }
 
 impl Conn {
-    /// Queue one line for this connection's writer, never blocking on a
-    /// socket: a socket whose writer is not draining is given up instead, so a
-    /// client that stops reading costs a bounded queue and nothing more.
+    /// Queue one reply for this connection's writer: a socket whose writer is
+    /// not draining is given up rather than grown, so a client that stops
+    /// reading costs a bounded queue and nothing more.
     ///
-    /// A pipe of this process's own is trusted by design, so its reply waits
-    /// for the writer rather than cutting the connection off: a `Local`
-    /// connection has no socket to shut, which would leave the peer holding a
-    /// live pipe and waiting forever for a reply that `closing` silently drops
-    /// (N3). Only a writer that has ended takes the connection with it.
+    /// A pipe of this process's own is trusted by design, and its queue is
+    /// unbounded ([`Outbox`]): its reply is queued rather than waited for, so
+    /// the server loop never parks on one, and never cuts the peer off from a
+    /// reply it is owed because some *other* peer stopped reading (N3, P8).
+    /// Only a writer that has ended takes the connection with it.
     fn send_line(&mut self, line: String) -> SendOutcome {
         if self.closing {
             return SendOutcome::Lost;
         }
-        self.send(line, true)
+        self.send(line, false)
     }
 
     /// Queue one `weave.events` note: what [`Server::notify`] sends.
@@ -258,41 +333,30 @@ impl Conn {
         if self.closing {
             return SendOutcome::Lost;
         }
-        // Notes are resumable by sequence number (`subscribed` is only moved
-        // forward once a note is queued), so a note that does not fit is
-        // dropped and the next tick resends it: a subscriber that stalled for
-        // a moment -- a window redrawing, a laptop that slept -- must not lose
-        // the server over it (N4).
-        self.send(line, false)
+        self.send(line, true)
     }
 
-    /// Put one line in the writer's queue: `blocking` says whether a pipe's
-    /// full queue is waited for or given up (a socket always is).
-    fn send(&mut self, line: String, blocking: bool) -> SendOutcome {
+    /// Put one line in the writer's queue. `resumable` says whether it is a
+    /// note, which [`Server::notify`] resends from its sequence number, so one
+    /// that does not fit is skipped; a reply is not resumable, so a socket whose
+    /// queue cannot take it is given up instead.
+    fn send(&mut self, line: String, resumable: bool) -> SendOutcome {
         let outcome = match self.out.try_send(Outgoing::Line(line)) {
             Ok(()) => SendOutcome::Queued,
-            Err(TrySendError::Full(pending)) => match (blocking, self.transport) {
-                // A trusted pipe's reply waits for its writer: a `Local`
-                // connection has no socket to shut, so there is no ending it
-                // that the peer would notice.
-                (true, Transport::Local) => match self.out.send(pending) {
-                    Ok(()) => SendOutcome::Queued,
-                    Err(_) => {
-                        self.closing = true;
-                        SendOutcome::Ended
-                    }
-                },
-                // A reply to a socket that stopped reading: given up, socket
-                // and all, so the client cannot mistake a stalled writer for a
-                // slow server.
-                (true, Transport::Tcp) => {
+            // Only a socket's queue reports this: a pipe's is unbounded.
+            Err(TrySendError::Full(_)) => {
+                if resumable {
+                    // A note that did not fit is resumable, so it is skipped
+                    // rather than paid for with a connection.
+                    SendOutcome::Lost
+                } else {
+                    // A reply to a socket that stopped reading: given up,
+                    // socket and all, so the client cannot mistake a stalled
+                    // writer for a slow server.
                     self.give_up();
                     SendOutcome::Lost
                 }
-                // A note is resumable, so it is skipped rather than paid for
-                // with a connection (see [`Server::notify`]).
-                (false, _) => SendOutcome::Lost,
-            },
+            }
             Err(TrySendError::Disconnected(_)) => {
                 self.give_up();
                 SendOutcome::Ended
@@ -407,6 +471,11 @@ impl Server {
         let counting = active.clone();
         thread::Builder::new().name("weave-control-accept".into()).spawn(move || {
             for stream in listener.incoming().flatten() {
+                // A peer that stops reading must not park a writer for good:
+                // a write that makes no progress for this long fails, so
+                // `Server::end` can join a writer whose socket it could not
+                // unblock itself (P13).
+                let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
                 if counting.load(Ordering::Acquire) >= max_connections {
                     // Over the cap: refuse the socket before a thread is
                     // made for it, so a flood costs no memory.
@@ -508,7 +577,7 @@ impl Server {
 
     fn dispatch(&mut self, incoming: Incoming, control: &mut Control, session: &mut dyn Session) -> usize {
         match incoming {
-            Incoming::Opened { conn, out, protocol, writer, link, socket, queued } => {
+            Incoming::Opened { conn, out, protocol, writer, link, socket, queued, finished } => {
                 self.opened = true;
                 let authenticated = link.transport == Transport::Local || link.token.is_none();
                 self.conns.insert(
@@ -516,6 +585,7 @@ impl Server {
                     Conn {
                         out,
                         writer: Some(writer),
+                        finished: Some(finished),
                         protocol,
                         transport: link.transport,
                         socket,
@@ -550,12 +620,33 @@ impl Server {
         }
     }
 
-    /// Forget one connection, letting its writer write what was queued first.
+    /// Forget one connection, letting its writer write what was queued first:
+    /// the replies to the last requests.
+    ///
+    /// The wait for that writer is bounded, because a peer that stopped reading
+    /// parks it in a blocking write that never returns (P13). Dropping the queue
+    /// is what tells the writer there is nothing more to come; once the grace
+    /// is up the socket is shut, which fails that write at once, and a writer
+    /// that still does not finish -- a blocking write a `shutdown` cannot
+    /// interrupt, or a pipe with no halves to shut -- is left detached rather
+    /// than joined. It ends when its own write times out; joining it would
+    /// freeze every other connection in the meantime.
     fn end(&mut self, conn: u64) {
-        if let Some(mut c) = self.conns.remove(&conn) {
-            let writer = c.writer.take();
-            drop(c);
-            if let Some(w) = writer {
+        let Some(mut c) = self.conns.remove(&conn) else { return };
+        let writer = c.writer.take();
+        let finished = c.finished.take();
+        let socket = c.socket.take();
+        drop(c);
+        let mut flushed = finished_writing(finished.as_ref(), WRITER_GRACE);
+        if !flushed {
+            if let Some(socket) = &socket {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+            flushed = finished_writing(finished.as_ref(), WRITER_EXIT);
+        }
+        drop(socket);
+        if let Some(w) = writer {
+            if flushed {
                 let _ = w.join();
             }
         }
@@ -714,15 +805,28 @@ impl Server {
             if since >= last {
                 continue;
             }
-            if c.queued.load(Ordering::Acquire) >= OUT_QUEUE {
-                // The writer is behind by a whole queue, so this note cannot
-                // fit: building the backlog behind it would only be thrown
-                // away, and `subscribed` has not moved, so the next tick sends
-                // everything since anyway.
+            if c.queued.load(Ordering::Acquire) >= NOTE_LIMIT {
+                // The writer is behind by every slot notes may use: this note
+                // cannot fit, and building the backlog behind it would only be
+                // thrown away. `subscribed` has not moved, so the next tick
+                // sends everything since anyway -- and the queue's remaining
+                // slots stay free for the replies of a client that pipelines
+                // its requests (P3).
                 continue;
             }
             let events = control.events_since(since);
-            let note = json!({"jsonrpc": "2.0", "method": "weave.events", "params": {"events": events, "last": last}});
+            // `dropped` is what `events.take` says: the log no longer holds
+            // every event after `since`, so the events here start after a gap.
+            // A subscriber that fell further behind than the log reaches back
+            // -- a laptop asleep during a long evaluation -- would otherwise
+            // apply a catch-up that silently skips an edit or a run's ending
+            // (P4).
+            let dropped = control.dropped_since(since);
+            let note = json!({
+                "jsonrpc": "2.0",
+                "method": "weave.events",
+                "params": {"events": events, "last": last, "dropped": dropped},
+            });
             match c.send_note(note.to_string()) {
                 // Only a note that went moves the sequence on: one that did not
                 // fit is sent again by the next tick, with everything since.
@@ -734,6 +838,17 @@ impl Server {
         for conn in ended {
             self.end(conn);
         }
+    }
+}
+
+/// Whether a connection's writer signalled that it will write nothing more
+/// within *wait*: `true` for a connection that has no writer to wait for, or
+/// one that ended (a `shutdown` a thread cannot interrupt never signals, so the
+/// wait is what bounds it).
+fn finished_writing(finished: Option<&Receiver<()>>, wait: Duration) -> bool {
+    match finished {
+        Some(done) => !matches!(done.recv_timeout(wait), Err(RecvTimeoutError::Timeout)),
+        None => true,
     }
 }
 
@@ -769,11 +884,24 @@ where
     R: std::io::Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    let (out_tx, out_rx) = sync_channel::<Outgoing>(OUT_QUEUE);
+    // A socket's queue is bounded (see `Outbox`): a peer that stops reading is
+    // given up rather than grown. A pipe's is unbounded, so no reply to this
+    // process's own peer is ever dropped and the server loop never waits for one.
+    let (out, out_rx) = match link.transport {
+        Transport::Tcp => {
+            let (tx, rx) = sync_channel::<Outgoing>(OUT_QUEUE);
+            (Outbox::Socket(tx), rx)
+        }
+        Transport::Local => {
+            let (tx, rx) = channel::<Outgoing>();
+            (Outbox::Pipe(tx), rx)
+        }
+    };
     // Lines the writer still has to write: `Conn::queued`, and `Conn::send` is
     // the only thing that adds to it.
     let queued = Arc::new(AtomicUsize::new(0));
     let written = queued.clone();
+    let (done, finished) = channel::<()>();
     let handle = thread::Builder::new()
         .name(format!("weave-control-write-{conn}"))
         .spawn(move || {
@@ -794,6 +922,10 @@ where
                     break;
                 }
             }
+            // Nothing more will be written: `Server::end` waits for this
+            // rather than joining a thread a peer's full buffer may have parked
+            // (P13).
+            let _ = done.send(());
         })
         .expect("spawn writer");
     let (max_line_bytes, transport) = (link.max_line_bytes, link.transport);
@@ -801,8 +933,16 @@ where
         Some(Socket { stream, active }) => (Some(stream), Some(active)),
         None => (None, None),
     };
-    let _ =
-        tx.send(Incoming::Opened { conn, out: out_tx, protocol, writer: handle, link, socket: shut, queued });
+    let _ = tx.send(Incoming::Opened {
+        conn,
+        out,
+        protocol,
+        writer: handle,
+        link,
+        socket: shut,
+        queued,
+        finished,
+    });
     thread::Builder::new()
         .name(format!("weave-control-read-{conn}"))
         .spawn(move || {
@@ -1058,8 +1198,15 @@ fn invalid_input(message: &str) -> std::io::Error {
 }
 
 /// The token a launch's socket connections authenticate with: `--token`,
-/// `--token-file`, `WEAVE_CONTROL_TOKEN`, `--no-auth` (none), or a fresh
-/// 32-byte secret written to this process's token file.
+/// `--token-file`, `WEAVE_CONTROL_TOKEN_FILE`, `WEAVE_CONTROL_TOKEN`,
+/// `--no-auth` (none), or a fresh 32-byte secret written to this process's
+/// token file.
+///
+/// A flag beats an environment variable, and the file variable beats the
+/// literal one, because a file is where a launcher that generated a token put
+/// it: `--token` / `--token-file`, then `WEAVE_CONTROL_TOKEN_FILE`, then
+/// `WEAVE_CONTROL_TOKEN`. `--no-auth` is a flag of its own and says what the
+/// launch is -- without a token -- so it is honoured before either variable.
 pub fn launch_token(
     literal: Option<String>,
     token_file: Option<PathBuf>,
@@ -1072,15 +1219,16 @@ pub fn launch_token(
         return Ok(Launch { token: Some(token), file: None });
     }
     if let Some(path) = token_file {
-        let token = std::fs::read_to_string(&path)?;
-        let token = token.trim().to_string();
-        if token.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("{}: an empty token file", path.display()),
-            ));
+        return Ok(Launch { token: Some(read_token(&path)?), file: None });
+    }
+    // `WEAVE_CONTROL_TOKEN_FILE`: where a launcher that generated the token
+    // wrote it -- Silk's, and now Weave's own (`weave-control --tcp` prints the
+    // path of the file it made, and a client hands the same path back) (P11).
+    if let Some(path) = std::env::var_os("WEAVE_CONTROL_TOKEN_FILE") {
+        let path = PathBuf::from(path);
+        if !path.as_os_str().is_empty() {
+            return Ok(Launch { token: Some(read_token(&path)?), file: None });
         }
-        return Ok(Launch { token: Some(token), file: None });
     }
     if let Some(token) = std::env::var_os("WEAVE_CONTROL_TOKEN") {
         let token = token.to_string_lossy().trim().to_string();
@@ -1091,6 +1239,19 @@ pub fn launch_token(
     let token = fresh_token()?;
     let file = write_token(&token)?;
     Ok(Launch { token: Some(token), file: Some(file) })
+}
+
+/// The token *path* holds, trimmed: a file with nothing but whitespace is a
+/// launch that would authenticate nobody, so it is refused rather than used.
+fn read_token(path: &std::path::Path) -> std::io::Result<String> {
+    let token = std::fs::read_to_string(path)?.trim().to_string();
+    if token.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{}: an empty token file", path.display()),
+        ));
+    }
+    Ok(token)
 }
 
 /// 32 bytes from the system's random source, hex-encoded: a token nobody
@@ -1115,7 +1276,7 @@ pub fn fresh_token() -> std::io::Result<String> {
 /// Unix, so neither a umask nor a filesystem that ignores the creation mask
 /// can leave a token group- or world-readable.
 ///
-/// Every other `control-<pid>.token` in the folder whose pid is gone is
+/// Every other `control-<host>-<pid>.token` of *this host* whose pid is gone is
 /// swept on the way (see [`sweep_tokens`]): a launch cannot remove what a
 /// crash left behind, and a tool that finds servers by globbing this folder
 /// must not find the dead ones forever (N15).
@@ -1123,7 +1284,7 @@ pub fn write_token(token: &str) -> std::io::Result<TokenFile> {
     let dir = token_dir()?;
     create_dir(&dir)?;
     sweep_tokens(&dir);
-    let path = dir.join(format!("control-{}.token", std::process::id()));
+    let path = dir.join(token_file_name(std::process::id()));
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1148,19 +1309,36 @@ pub fn write_token(token: &str) -> std::io::Result<TokenFile> {
     Ok(TokenFile { path })
 }
 
-/// Remove the token files of launches that are gone, best effort.
+/// The name this host gives the token file of the process *pid*:
+/// `control-<host>-<pid>.token`.
 ///
-/// A `control-<pid>.token` whose process no longer exists is a token nobody
-/// holds and a pid that will be handed out again: sweeping it is what keeps
-/// this folder a list of the servers that *are* running. A file this process
-/// may not remove, or whose pid it cannot ask about (a process of another
-/// account), is left alone: "not provably gone" is not "gone".
+/// The host is in the name because a token folder can be shared by more than
+/// one machine -- `$HOME/.local/state/weave` on an NFS home or an HPC login
+/// node, and any folder across pid namespaces -- where a pid says nothing about
+/// a process on another host (P9).
+pub fn token_file_name(pid: u32) -> String {
+    format!("control-{}-{pid}.token", host_label())
+}
+
+/// Remove the token files of launches of *this host* that are gone, best
+/// effort.
+///
+/// A `control-<host>-<pid>.token` whose process no longer exists is a token
+/// nobody holds and a pid that will be handed out again: sweeping it is what
+/// keeps this folder a list of the servers that *are* running. A file this
+/// process may not remove, or whose pid it cannot ask about (a process of
+/// another account), is left alone: "not provably gone" is not "gone".
+///
+/// Another host's files are never touched: a pid that no process on this
+/// machine has may be a live server on the machine that wrote the file, so
+/// asking `kill(pid, 0)` here answers the wrong question (P9).
 fn sweep_tokens(dir: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let me = std::process::id();
+    let host = host_label();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(token_pid) else { continue };
+        let Some(pid) = name.to_str().and_then(|name| token_pid(&host, name)) else { continue };
         if pid == me || process_alive(pid) {
             continue;
         }
@@ -1168,9 +1346,53 @@ fn sweep_tokens(dir: &std::path::Path) {
     }
 }
 
-/// The pid a token file's name carries: `control-<pid>.token`.
-fn token_pid(name: &str) -> Option<u32> {
-    name.strip_prefix("control-")?.strip_suffix(".token")?.parse().ok()
+/// The pid a token file of *host* carries: `control-<host>-<pid>.token`.
+/// `None` for any other file, another host's included.
+fn token_pid(host: &str, name: &str) -> Option<u32> {
+    name.strip_prefix("control-")?.strip_prefix(host)?.strip_prefix('-')?.strip_suffix(".token")?.parse().ok()
+}
+
+/// This machine's name, sanitized to what a file name may carry:
+/// `[A-Za-z0-9_-]`, at most 64 of them, `"local"` when the name cannot be read.
+/// Every other character becomes `_`, so `node-7.cluster` is `node-7_cluster`
+/// and two hosts still differ unless their names do.
+fn host_label() -> String {
+    let label: String = host_name()
+        .chars()
+        .take(64)
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if label.is_empty() {
+        "local".to_string()
+    } else {
+        label
+    }
+}
+
+/// This machine's name as the platform reports it, or empty when it cannot be
+/// read: the kernel's own name first, because an environment variable can be
+/// set to anything a shell was told and two launches on one machine must agree
+/// on the label for either to sweep the other's files; then `HOSTNAME` (how a
+/// shell reports it) and `%COMPUTERNAME%` on Windows, which has no such file.
+fn host_name() -> String {
+    let files: &[&str] = if cfg!(unix) { &["/proc/sys/kernel/hostname", "/etc/hostname"] } else { &[] };
+    for path in files {
+        if let Ok(name) = std::fs::read_to_string(path) {
+            let name = name.trim().to_string();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    for variable in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Some(name) = std::env::var_os(variable) {
+            let name = name.to_string_lossy().trim().to_string();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    String::new()
 }
 
 /// Whether *pid* names a process that exists now.
@@ -1298,17 +1520,30 @@ extern "system" {
 mod tests {
     use super::*;
 
-    /// A `Server` holding one connection over *transport*, whose writer queue
-    /// holds *capacity* lines, and the receiving end a test drains by hand:
-    /// what a peer that is not reading looks like from inside.
+    /// A `Server` holding one connection over *transport*, and the receiving
+    /// end a test drains by hand: what a peer that is not reading looks like
+    /// from inside.
+    ///
+    /// A socket's queue holds *capacity* lines; a pipe's is unbounded, as the
+    /// real one is (`Outbox`).
     fn stalled(transport: Transport, capacity: usize) -> (Server, Receiver<Outgoing>) {
-        let (out, lines) = sync_channel(capacity);
+        let (out, lines) = match transport {
+            Transport::Tcp => {
+                let (out, lines) = sync_channel(capacity);
+                (Outbox::Socket(out), lines)
+            }
+            Transport::Local => {
+                let (out, lines) = std::sync::mpsc::channel();
+                (Outbox::Pipe(out), lines)
+            }
+        };
         let mut server = Server::new();
         server.conns.insert(
             1,
             Conn {
                 out,
                 writer: None,
+                finished: None,
                 protocol: Protocol::Control,
                 transport,
                 socket: None,
@@ -1322,6 +1557,14 @@ mod tests {
             },
         );
         (server, lines)
+    }
+
+    /// Take one queued line the way a writer thread does: the line goes, and
+    /// the connection's count of what the writer still owes comes down with it.
+    fn written(server: &Server, lines: &Receiver<Outgoing>) -> Outgoing {
+        let out = lines.try_recv().expect("a queued line");
+        server.conns[&1].queued.fetch_sub(1, Ordering::AcqRel);
+        out
     }
 
     /// The `weave.events` note *lines* holds, as JSON.
@@ -1339,35 +1582,70 @@ mod tests {
 
     #[test]
     fn a_full_note_queue_costs_the_note_and_not_the_subscriber() {
-        // Two slots, so the third note cannot fit: exactly what a subscriber
-        // that stalled for a moment produces (N4).
-        let (mut server, lines) = stalled(Transport::Tcp, 2);
+        // Notes stop at NOTE_LIMIT, so a subscriber that stalled for a moment
+        // keeps a reply's worth of slots behind them (P3).
+        let (mut server, lines) = stalled(Transport::Tcp, OUT_QUEUE);
         let mut control = Control::new();
-        for uid in ["n1", "n2"] {
-            control.log_event(json!({"kind": "computing", "uid": uid}));
+        for index in 0..NOTE_LIMIT {
+            control.log_event(json!({"kind": "computing", "uid": format!("n{index}")}));
             server.notify(&control);
         }
-        assert_eq!(server.conns[&1].subscribed, Some(2), "the notes that went moved the sequence on");
+        assert_eq!(
+            server.conns[&1].subscribed,
+            Some(NOTE_LIMIT as u64),
+            "the notes that went moved the sequence on"
+        );
 
-        for uid in ["n3", "n4"] {
-            control.log_event(json!({"kind": "computing", "uid": uid}));
-            server.notify(&control);
-        }
+        control.log_event(json!({"kind": "computing", "uid": "beyond"}));
+        server.notify(&control);
         let c = &server.conns[&1];
         assert!(!c.closing, "a note that did not fit must not give the subscriber up");
-        assert_eq!(c.subscribed, Some(2), "and must not claim it was delivered");
+        assert_eq!(c.subscribed, Some(NOTE_LIMIT as u64), "and must not claim it was delivered");
+        assert_eq!(c.queued.load(Ordering::Acquire), NOTE_LIMIT, "nothing was queued past the note limit");
 
-        // The peer reads again: the next tick sends what it missed, plus what
-        // is new, as one note.
-        assert_eq!(seqs(&note(&lines)), vec![1]);
-        assert_eq!(seqs(&note(&lines)), vec![2]);
+        // The peer reads everything that was queued, so the writer is no longer
+        // behind by the limit: the next tick sends the note that did not fit,
+        // plus what is new, as one note.
+        for index in 1..=NOTE_LIMIT as u64 {
+            let Outgoing::Line(line) = written(&server, &lines) else { panic!("a note") };
+            let queued: J = serde_json::from_str(&line).expect("a note");
+            assert_eq!(seqs(&queued), vec![index], "note {index} is still the one it was");
+        }
+        assert_eq!(server.conns[&1].queued.load(Ordering::Acquire), 0, "the writer has caught up");
         control.log_event(json!({"kind": "computing", "uid": "n5"}));
         server.notify(&control);
         let catch_up = note(&lines);
-        assert_eq!(seqs(&catch_up), vec![3, 4, 5], "everything since the last note it got");
-        assert_eq!(catch_up["params"]["last"], json!(5));
-        assert_eq!(server.conns[&1].subscribed, Some(5));
+        assert_eq!(
+            seqs(&catch_up),
+            vec![NOTE_LIMIT as u64 + 1, NOTE_LIMIT as u64 + 2],
+            "the note that did not fit, and the event after it"
+        );
+        assert_eq!(catch_up["params"]["last"], json!(NOTE_LIMIT as u64 + 2));
+        assert_eq!(server.conns[&1].subscribed, Some(NOTE_LIMIT as u64 + 2));
         assert!(!server.conns[&1].closing);
+    }
+
+    #[test]
+    fn notes_leave_a_reserve_of_the_queue_for_pipelined_replies() {
+        // The reviewer's probe (P3): notes saturate the queue, then a burst of
+        // pipelined requests arrives. Every reply must fit, or the socket is
+        // reset on a client that only stalled for a moment.
+        let (mut server, _lines) = stalled(Transport::Tcp, OUT_QUEUE);
+        let mut control = Control::new();
+        for index in 0..NOTE_LIMIT {
+            control.log_event(json!({"kind": "computing", "uid": format!("n{index}")}));
+            server.notify(&control);
+        }
+        assert_eq!(server.conns[&1].queued.load(Ordering::Acquire), NOTE_LIMIT);
+        for id in 0..REPLY_RESERVE {
+            server.reply(1, json!({"jsonrpc": "2.0", "id": id, "result": {}}), false);
+        }
+        let c = &server.conns[&1];
+        assert!(!c.closing, "every reply in the burst found a slot");
+        assert_eq!(c.queued.load(Ordering::Acquire), OUT_QUEUE, "the reserve is exactly the headroom");
+        // Only a peer that is not reading at all reaches the queue's end.
+        server.reply(1, json!({"jsonrpc": "2.0", "id": 99, "result": {}}), false);
+        assert!(server.conns[&1].closing, "past that, a socket that never reads is given up (A4)");
     }
 
     #[test]
@@ -1384,26 +1662,46 @@ mod tests {
     }
 
     #[test]
-    fn a_pipe_waits_for_its_writer_instead_of_becoming_a_zombie() {
-        // A local connection has no socket to shut: a full queue must not end
-        // it, or the peer waits forever for a reply `closing` swallows (N3).
-        let (mut server, lines) = stalled(Transport::Local, 1);
-        std::thread::spawn(move || {
-            // Reading resumes, as a pipe's reader does.
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            for _ in 0..4 {
-                if lines.recv().is_err() {
-                    return;
+    fn a_pipe_takes_more_than_a_socket_queue_and_its_reader_gets_every_reply() {
+        // P8: a pipe's queue is unbounded, so a peer that writes its requests
+        // before reading any reply (a stdio client piped into a consumer that
+        // reads at EOF) never parks the server loop, and no reply is lost. The
+        // reader here does not read at all until the burst is over -- and long
+        // enough after it that a server loop that waited would be seen doing
+        // it, rather than hanging the test.
+        let (mut server, lines) = stalled(Transport::Local, 0);
+        let replies = OUT_QUEUE * 2;
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            let mut ids = Vec::new();
+            for _ in 0..replies {
+                match lines.recv() {
+                    Ok(Outgoing::Line(line)) => {
+                        let reply: J = serde_json::from_str(&line).expect("a reply");
+                        ids.push(reply["id"].as_u64().expect("an id"));
+                    }
+                    _ => break,
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            ids
         });
-        for id in 1..=3 {
+
+        let started = std::time::Instant::now();
+        for id in 0..replies {
             server.reply(1, json!({"jsonrpc": "2.0", "id": id, "result": {}}), false);
         }
+        let queued = started.elapsed();
+        assert!(
+            queued < Duration::from_millis(500),
+            "queueing {replies} replies for a pipe never waits for its reader: {queued:?}"
+        );
         let c = &server.conns[&1];
-        assert!(!c.closing, "a pipe's reply waits for its writer");
-        assert_eq!(server.connections(), 1);
+        assert!(!c.closing, "a pipe's reply is never dropped");
+        assert_eq!(c.queued.load(Ordering::Acquire), replies, "all of them are the writer's");
+
+        // The reader drains: every reply is there, in the order it was made.
+        let ids = reader.join().expect("the reader ends");
+        assert_eq!(ids, (0..replies as u64).collect::<Vec<u64>>());
     }
 
     #[test]
@@ -1458,5 +1756,169 @@ mod tests {
         // A pipe carries anything its reader takes as one message, batches
         // included (`Control` serves them).
         assert!(matches!(frame(r#"[{"method":"plugins.list"}]"#, Transport::Local), Framed::Line(_)));
+    }
+
+    #[test]
+    fn a_catch_up_note_says_the_log_no_longer_reaches_back() {
+        // P4: a subscriber that fell further behind than the log reaches back --
+        // a laptop asleep during a long evaluation -- gets a note that says its
+        // catch-up has a hole in it, exactly as `events.take` does, so a view
+        // can read the graph again instead of drawing a stale one.
+        let (mut server, lines) = stalled(Transport::Tcp, OUT_QUEUE);
+        let mut control = Control::new();
+        control.log_limit = 4;
+        for index in 0..10 {
+            control.log_event(json!({"kind": "computing", "uid": format!("n{index}")}));
+        }
+        server.notify(&control);
+        let gap = note(&lines);
+        assert_eq!(seqs(&gap), vec![7, 8, 9, 10], "the log keeps the newest four");
+        assert_eq!(gap["params"]["dropped"], json!(true), "and the note says the rest is gone");
+
+        // A subscriber the log still covers is told nothing is missing.
+        server.conns.get_mut(&1).expect("the connection").subscribed = Some(6);
+        server.notify(&control);
+        let covered = note(&lines);
+        assert_eq!(seqs(&covered), vec![7, 8, 9, 10]);
+        assert_eq!(covered["params"]["dropped"], json!(false), "the log still reaches back to it");
+    }
+
+    #[test]
+    fn ending_a_connection_never_waits_for_a_writer_that_cannot_finish() {
+        // P13: a writer parked in a blocking write to a peer that stopped
+        // reading never finishes on its own. `end` must return anyway -- a
+        // bounded wait, then the socket shut, then the thread left to end by
+        // itself -- or one peer freezes the loop that serves every other.
+        let (out, _unread) = sync_channel::<Outgoing>(OUT_QUEUE);
+        // `release` frees the parked writer, which is the test's to end.
+        let (release, park) = channel::<()>();
+        let (done, finished) = channel::<()>();
+        let writer = std::thread::spawn(move || {
+            let _ = park.recv();
+            drop(done);
+        });
+        let mut server = Server::new();
+        server.conns.insert(
+            1,
+            Conn {
+                out: Outbox::Socket(out),
+                writer: Some(writer),
+                finished: Some(finished),
+                protocol: Protocol::Control,
+                transport: Transport::Tcp,
+                socket: None,
+                authenticated: true,
+                token: None,
+                allow_plugins: false,
+                allow_namespaces: Arc::from(Vec::new()),
+                closing: false,
+                subscribed: None,
+                queued: Arc::new(AtomicUsize::new(0)),
+            },
+        );
+
+        let started = std::time::Instant::now();
+        server.end(1);
+        let waited = started.elapsed();
+        assert_eq!(server.connections(), 0, "the connection is gone");
+        assert!(
+            waited < Duration::from_secs(2),
+            "ending a connection waits for a writer only up to a bound: {waited:?}"
+        );
+
+        // The parked writer is released: a detached thread, not a leak the test
+        // leaves behind.
+        drop(release);
+    }
+
+    /// A pid nothing runs under any more: a child of this test, waited for.
+    fn dead_pid() -> u32 {
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("cmd").args(["/c", "exit"]).spawn().expect("a child")
+        } else {
+            std::process::Command::new("true").spawn().expect("a child")
+        };
+        let pid = child.id();
+        child.wait().expect("the child exits");
+        pid
+    }
+
+    #[test]
+    fn a_sweep_removes_this_hosts_dead_token_and_leaves_another_hosts_alone() {
+        // P9: the token folder can be shared by more than one machine (an NFS
+        // home, a pid namespace), so a pid that no process here has may be a
+        // live server elsewhere. Only this host's files are swept.
+        let dir = std::env::temp_dir().join(format!("weave-control-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder to sweep");
+        let dead = dead_pid();
+        let mine = dir.join(token_file_name(dead));
+        let elsewhere = dir.join(format!("control-elsewhere-{dead}.token"));
+        let running = dir.join(token_file_name(std::process::id()));
+        for (path, token) in [(&mine, "mine"), (&elsewhere, "elsewhere"), (&running, "running")] {
+            std::fs::write(path, format!("{token}\n")).expect("a token file");
+        }
+
+        sweep_tokens(&dir);
+
+        assert!(!mine.exists(), "this host's dead launch is swept: {}", mine.display());
+        assert!(
+            elsewhere.exists(),
+            "another host's file is none of this sweep's business: {}",
+            elsewhere.display()
+        );
+        assert!(running.exists(), "a running launch of this host keeps its token file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Serializes the test that owns this process's two token variables: they
+    /// are the process's, not a thread's.
+    static TOKEN_ENV_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_token_file_in_the_environment_is_read_before_the_token_itself() {
+        // P11: `WEAVE_CONTROL_TOKEN_FILE` is the other of Weave's own two
+        // names, and it wins over `WEAVE_CONTROL_TOKEN` exactly as
+        // `--token-file` wins over `--token`.
+        let _gate = TOKEN_ENV_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = std::env::temp_dir().join(format!("weave-control-token-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder for the tokens");
+        let path = dir.join("handed-over.token");
+        std::fs::write(&path, "from-a-file\n").expect("a token file");
+        let flag = dir.join("flag.token");
+        std::fs::write(&flag, "from-the-flag\n").expect("a token file");
+
+        let previous_file = std::env::var_os("WEAVE_CONTROL_TOKEN_FILE");
+        let previous_token = std::env::var_os("WEAVE_CONTROL_TOKEN");
+        std::env::set_var("WEAVE_CONTROL_TOKEN_FILE", &path);
+        std::env::set_var("WEAVE_CONTROL_TOKEN", "from-the-variable");
+
+        let launch = launch_token(None, None, false).expect("the environment's token file");
+        assert_eq!(launch.token.as_deref(), Some("from-a-file"), "the file wins over the variable");
+        assert!(launch.file.is_none(), "a token somebody else wrote is not this launch's to remove");
+
+        // A flag wins over both, and `--no-auth` says the launch has no token.
+        let launch = launch_token(None, Some(flag), false).expect("the flag's token file");
+        assert_eq!(launch.token.as_deref(), Some("from-the-flag"));
+        let launch = launch_token(None, None, true).expect("no auth");
+        assert!(launch.token.is_none() && launch.file.is_none());
+
+        // Without the file variable the literal one is read, as before.
+        std::env::remove_var("WEAVE_CONTROL_TOKEN_FILE");
+        let launch = launch_token(None, None, false).expect("the literal variable");
+        assert_eq!(launch.token.as_deref(), Some("from-the-variable"));
+
+        restore("WEAVE_CONTROL_TOKEN_FILE", previous_file);
+        restore("WEAVE_CONTROL_TOKEN", previous_token);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Put one of the process's token variables back the way the test found it.
+    fn restore(name: &str, previous: Option<std::ffi::OsString>) {
+        match previous {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
     }
 }

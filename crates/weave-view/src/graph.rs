@@ -82,9 +82,10 @@ pub struct NodeView {
     /// Live streamed chunks `(port, value)` for the current `run_gen`.
     pub streams: Vec<(String, J)>,
     /// Chunks its stream ports lost to the live mailbox's byte cap, per port,
-    /// summed over its runs: `node.live` reports them out of band
+    /// for the current run: `node.live` reports them out of band
     /// (`"truncated": [{"port", "dropped"}]`), so a shell can show that a
-    /// stream it drew is short instead of silently drawing less.
+    /// stream it drew is short instead of silently drawing less. A newer
+    /// `run_gen` clears them with `streams`.
     pub stream_dropped: BTreeMap<String, u64>,
     /// Monotonic run generation for filtering stale `node.live` frames.
     pub run_gen: u64,
@@ -417,6 +418,11 @@ impl GraphModel {
                             if run_gen > node.run_gen {
                                 node.run_gen = run_gen;
                                 node.streams.clear();
+                                // A newer run's stream starts whole: what an
+                                // earlier run lost says nothing about it, and a
+                                // panel that kept the count would call a
+                                // complete run short (P7).
+                                node.stream_dropped.clear();
                                 node.progress = None;
                                 node.explicit_displays.clear();
                             }
@@ -453,9 +459,8 @@ impl GraphModel {
                             }
                             // A port whose chunks the mailbox's cap refused: the
                             // event says which and how many, so the count a panel
-                            // shows follows the stream it belongs to. It is summed
-                            // over the node's runs: a stream lost in an earlier run
-                            // is still stream missing from what a person saw.
+                            // shows follows the stream it belongs to -- this run's
+                            // stream, which starts over with a newer `run_gen`.
                             if let Some(truncated) = event["truncated"].as_array() {
                                 for entry in truncated {
                                     if let Some(port) = entry["port"].as_str() {
@@ -530,8 +535,13 @@ impl GraphModel {
         let mut events = client.pushed();
         let taken = client.call("events.take", json!({"since": self.seq}))?;
         events.extend(taken["events"].as_array().cloned().unwrap_or_default());
-        if taken["dropped"].as_bool() == Some(true) {
-            // The log no longer reaches back to us: read everything.
+        // `dropped` from the reply, or from a pushed note that said the same
+        // (P4): the log no longer holds every event after our sequence number,
+        // so what is missing cannot be fetched -- read everything instead of
+        // keeping a graph that silently lost an edit or a run's ending. The
+        // flag is read whatever the reply says, so a note cannot leave it set.
+        let note_said_dropped = client.needs_resync();
+        if taken["dropped"].as_bool() == Some(true) || note_said_dropped {
             self.seq = taken["last"].as_u64().unwrap_or(self.seq);
             self.read_graph(client)?;
             return Ok(Stale { graph: true, ..Stale::default() });

@@ -2577,6 +2577,168 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     );
 }
 
+// ── P3: notes leave the queue's last slots for pipelined replies ─────────
+
+#[test]
+fn a_burst_of_pipelined_requests_after_a_stall_still_gets_its_replies() {
+    // Serialized with the live-rate tests, which measure a wall clock: this one
+    // moves tens of megabytes through two server threads.
+    let _gate = LIVE_HZ_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    // Notes stop short of the whole queue, so the slots behind them answer a
+    // client that pipelines its requests after a stall instead of finding the
+    // queue full and losing the socket (A4). The reviewer's probe: a stalled
+    // subscriber, then a burst of requests written at once.
+    const STALLED: usize = 400;
+    const REASON: usize = 64 * 1024;
+    const BURST: u64 = 42;
+
+    let server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let _serving =
+        Serving::new(server, Control::new().with_drafts(true), || Box::new(NativeSession::with_catalog()));
+
+    let (mut reader, mut writer) = tcp_client(addr);
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#)
+        .unwrap();
+    writer.flush().unwrap();
+    assert_eq!(maybe_line(&mut reader).expect("the subscribe reply")["id"], 1);
+
+    // Stalled: the socket fills, then the server's note queue, and the
+    // subscriber reads none of it. Enough of them that the bytes overflow the
+    // socket buffers between the two ends either way -- what fills the queue is
+    // the writer having nowhere to put them -- and the unsubscribe at the end
+    // stops the notes, so what is read below is the queue that was built.
+    let reason = "x".repeat(REASON);
+    let mut stall = String::new();
+    for round in 0..STALLED {
+        stall.push_str(&relaunch_note(&format!("{round}:{reason}")));
+    }
+    stall.push_str(r#"{"jsonrpc":"2.0","id":2,"method":"events.unsubscribe"}"#);
+    stall.push('\n');
+    writer.write_all(stall.as_bytes()).unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+
+    // A burst of requests written at once, still without reading a byte: every
+    // one of them must be answered on this connection.
+    let mut burst = String::new();
+    for id in 0..BURST {
+        burst.push_str(&format!(r#"{{"jsonrpc":"2.0","id":{},"method":"graph.describe"}}"#, 100 + id));
+        burst.push('\n');
+    }
+    writer.write_all(burst.as_bytes()).unwrap();
+    writer.flush().unwrap();
+
+    // Reading resumes: the notes that were queued come first -- a whole cap's
+    // worth of them, which is what the stall was for -- and the replies behind
+    // them arrive on the same connection.
+    let mut notes = 0usize;
+    let mut answered = std::collections::BTreeSet::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while answered.len() < BURST as usize {
+        let Some(msg) = maybe_line(&mut reader) else {
+            panic!("the connection was given up after {notes} note(s) and {answered:?} of {BURST} replies");
+        };
+        if msg.get("method") == Some(&json!("weave.events")) {
+            notes += 1;
+        }
+        if let Some(id) = msg["id"].as_u64() {
+            if (100..100 + BURST).contains(&id) {
+                assert!(msg.get("error").is_none(), "a reply, not a refusal: {msg}");
+                answered.insert(id);
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "the burst was answered: {answered:?}");
+    }
+    assert_eq!(answered.len(), BURST as usize, "every pipelined request was answered");
+    assert!(
+        notes >= weave_control::server::NOTE_LIMIT,
+        "the stall left the note queue short of its cap, so it tested nothing: {notes} note(s)"
+    );
+
+    // And the connection still serves: it was never given up.
+    writeln!(writer, r#"{{"jsonrpc":"2.0","id":999,"method":"graph.describe"}}"#).unwrap();
+    writer.flush().unwrap();
+    let mut after = None;
+    while let Some(msg) = maybe_line(&mut reader) {
+        if msg["id"] == json!(999) {
+            after = Some(msg);
+            break;
+        }
+    }
+    assert!(after.is_some(), "the subscriber's connection is still the one it was");
+}
+
+// ── P13: a peer that stopped reading cannot freeze the server loop ───────
+
+#[test]
+fn server_end_returns_promptly_when_a_tcp_peer_stopped_reading() {
+    // Serialized with the live-rate tests, which measure a wall clock: this one
+    // holds the loop for a moment and moves megabytes through a socket.
+    let _gate = LIVE_HZ_GATE.lock().unwrap_or_else(|e| e.into_inner());
+    // A peer that half-closes and never reads leaves the writer parked in a
+    // blocking write. Ending that connection must not join that writer on the
+    // loop thread, or the whole server stops with it: every connection, and
+    // every tick of the graph. The loop runs on a thread of its own so a
+    // regression makes this test fail in seconds rather than hang the suite.
+    let mut server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+
+    // A reply big enough that a few of them overflow the socket buffers between
+    // the two ends by an order of magnitude, and few enough that the
+    // connection's queue never fills: nothing gives the socket up on its own.
+    let kinds = call(&mut Control::new(), &mut NativeSession::with_catalog(), "graph.kinds", json!({}))
+        .expect("the kinds")
+        .to_string()
+        .len();
+    let requests = (4 * 1024 * 1024 / kinds.max(1)).clamp(1, 32);
+    assert!(requests < weave_control::server::OUT_QUEUE, "the burst stays under the queue");
+
+    let (done, ended) = std::sync::mpsc::channel::<()>();
+    let looping = std::thread::spawn(move || {
+        let mut control = Control::new();
+        let mut session = NativeSession::with_catalog();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !(server.served() && server.connections() == 0) {
+            server.poll(&mut control, &mut session);
+            assert!(std::time::Instant::now() < deadline, "the connection never opened or ended");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let _ = done.send(());
+    });
+
+    let stream = TcpStream::connect(addr).unwrap();
+    stream.set_nodelay(true).unwrap();
+    let mut writer = stream.try_clone().unwrap();
+    let mut burst = String::new();
+    for id in 0..requests {
+        burst.push_str(&format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"graph.kinds"}}"#));
+        burst.push('\n');
+    }
+    writer.write_all(burst.as_bytes()).unwrap();
+    writer.flush().unwrap();
+    // The loop dispatches the burst, so its writer is parked with nowhere to
+    // put the replies; only then does this side close its write half, which is
+    // what makes the server's reader report EOF while the replies are unread.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+
+    let started = std::time::Instant::now();
+    match ended.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(()) => {}
+        Err(e) => panic!(
+            "the server loop never ended the stalled peer ({e}): `end` joined a writer parked in a \
+             write its peer will never read"
+        ),
+    }
+    let waited = started.elapsed();
+    // The grace, and nothing like the write timeout that would otherwise bound
+    // this: a server whose loop waits seconds for one peer's buffer is frozen
+    // for every other connection in the meantime.
+    assert!(waited < std::time::Duration::from_secs(2), "ending a peer that stopped reading took {waited:?}");
+    looping.join().expect("the loop thread ends");
+}
+
 /// Serializes the tests that write this process's token file: its name is the
 /// pid's, and `write_token` creates it `create_new`, so two of them at once is
 /// a collision rather than a test.
@@ -2620,7 +2782,7 @@ fn a_dead_runs_token_file_is_swept_and_a_live_one_kept() {
         child.wait().unwrap();
         pid
     };
-    let stale = dir.join(format!("control-{dead}.token"));
+    let stale = dir.join(weave_control::server::token_file_name(dead));
     std::fs::write(&stale, "old\n").unwrap();
 
     // A process that is running keeps its file: the sweep asks first.
@@ -2633,7 +2795,7 @@ fn a_dead_runs_token_file_is_swept_and_a_live_one_kept() {
     } else {
         std::process::Command::new("sleep").arg("5").spawn().unwrap()
     };
-    let running = dir.join(format!("control-{}.token", live.id()));
+    let running = dir.join(weave_control::server::token_file_name(live.id()));
     std::fs::write(&running, "live\n").unwrap();
 
     let fresh = weave_control::server::write_token("fresh").unwrap();

@@ -107,7 +107,7 @@ const USAGE: &str = "usage: weave-dev <command> ...
       (JSON-RPC, or MCP) on stdio or TCP
         --allow-remote          serve a non-loopback address
         --token TOKEN           the token a connection must present (or WEAVE_CONTROL_TOKEN)
-        --token-file PATH       read that token from PATH
+        --token-file PATH       read that token from PATH (or WEAVE_CONTROL_TOKEN_FILE)
         --no-auth               serve TCP without a token (refused with --allow-remote)
         --allow-tcp-plugins     let TCP connections call plugins.load/reload/unload
         --allow-tcp-silk        let TCP connections call the silk.* namespace
@@ -418,7 +418,8 @@ fn serve(
             token_file = file;
             match &token_file {
                 Some(file) => eprintln!(
-                    "weave-dev serve: token in {} (pass --token-file, or WEAVE_CONTROL_TOKEN)",
+                    "weave-dev serve: token in {} (pass --token-file, WEAVE_CONTROL_TOKEN_FILE or \
+                     WEAVE_CONTROL_TOKEN)",
                     file.path().display()
                 ),
                 None => {

@@ -73,6 +73,13 @@
 //! something admits a chunk only while it fits, so an undrained backlog still
 //! stops at the cap.
 //!
+//! Every chunk costs at least [`MIN_CHUNK_BYTES`], whatever its value holds
+//! (see [`value_bytes`]): what a port retains is a queue entry, a `Value` and
+//! the item around it, not just its payload. Without that floor a stream of
+//! keep-alive chunks -- `""`, `None`, `[]`, `{}` -- or of host objects
+//! (`Opaque`, which is a pointer) would never fill a port, and the bound the
+//! cap promises would not be one (P6).
+//!
 //! Past the cap a chunk is dropped and counted **out of band**:
 //! [`Batch::truncations`] names the `(node, run_gen, port)` and exactly how
 //! many chunks it lost. A port's own values are never touched to say so. A
@@ -129,6 +136,16 @@ use weave_core::value::Value;
 /// is always admitted, whatever its size (see the module docs).
 pub const DEFAULT_STREAM_CAP: usize = 1024 * 1024;
 
+/// The least one stream chunk costs its port's cap, whatever the value holds.
+///
+/// A chunk is a queue entry holding a `Value` and a `String` port, so it costs
+/// far more than the zero bytes `Value::None`, `""`, `[]` or `{}` report and
+/// more than the pointer an `Opaque` host object is: charging it at least this
+/// keeps a keep-alive or host-object stream inside the cap instead of growing
+/// without bound (P6). Sixteen bytes also caps a port at `cap / 16` chunks, so
+/// a million empty chunks cannot become a million queue slots.
+pub const MIN_CHUNK_BYTES: usize = 16;
+
 /// How long [`LiveChannel::flush`] waits for the coalescer to make *any*
 /// progress: a thread that has stopped costs a tick, never a hung window, and
 /// one that is merely behind a burst is always waited for.
@@ -142,8 +159,10 @@ const BARRIER_NODE: u32 = u32::MAX;
 /// How many bytes *value* is worth in a bounded buffer.
 ///
 /// An estimate, not an allocation count: it is what decides whether a stream
-/// port is over its cap. A [`Value::Opaque`] is a host object the core only
-/// points at, so it counts as the pointer it is.
+/// port is over its cap, and it is only the payload. A [`Value::Opaque`] is a
+/// host object the core only points at, so it counts as the pointer it is.
+/// Every chunk costs at least [`MIN_CHUNK_BYTES`] on top of this, whatever it
+/// reports here (P6).
 pub fn value_bytes(value: &Value) -> usize {
     match value {
         Value::None => 0,
@@ -416,7 +435,9 @@ impl Inner {
     /// Admit one stream chunk under the port's soft cap, then append it to the
     /// queue's last item when that item is the same port's chunks.
     fn push_chunk(&self, state: &mut State, node: NodeId, run_gen: u64, port: String, value: Value) {
-        let bytes = value_bytes(&value);
+        // The floor is what keeps a zero-byte or host-object stream inside the
+        // cap (P6): a chunk costs the queue entry it takes, not its payload.
+        let bytes = value_bytes(&value).max(MIN_CHUNK_BYTES);
         // A port holding nothing takes what it is given, so a single chunk
         // larger than the cap -- an image tile, a frame, a spectrum -- is never
         // lost to the bound meant for an undrained backlog.

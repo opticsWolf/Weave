@@ -23,7 +23,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as J};
 use weave_control::flight::{report, Flight};
-use weave_control::live_channel::{Batch, LiveChannel, Stats, StreamTruncation, DEFAULT_STREAM_CAP};
+use weave_control::live_channel::{
+    Batch, LiveChannel, Stats, StreamTruncation, DEFAULT_STREAM_CAP, MIN_CHUNK_BYTES,
+};
 use weave_core::engine::{Engine, NodeId};
 use weave_core::node::{Context, DetachedOutcome, FnKernel, KernelOutput, LiveEffect, LiveFrame, NodeSpec};
 use weave_core::value::{Value, ValueMap};
@@ -322,6 +324,67 @@ fn a_truncated_numeric_stream_is_never_given_a_string() {
         "the exact count comes back out of band, next to the stream and not in it"
     );
     assert_eq!(live.stats().dropped, 0, "a take clears what the drain reported");
+}
+
+// ── a zero-byte or host-object stream still fills its port (P6) ─────────
+
+/// A host object the core carries but cannot inspect: what a port streaming
+/// `Value::Opaque` sends, worth a pointer and nothing else.
+#[derive(Debug)]
+struct HostObject(usize);
+
+impl weave_core::value::Opaque for HostObject {
+    fn type_name(&self) -> String {
+        format!("host-object({})", self.0)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn empty_stream_chunks_fill_the_cap_instead_of_growing_forever() {
+    const NODE: u32 = 4;
+    const RUN_GEN: u64 = 2;
+    const CAP: usize = 1024;
+    // What a token streamer sends as a keep-alive between real chunks, and what
+    // a port streaming host objects sends: values that report zero (or a
+    // pointer's worth of) bytes yet still take a queue slot each.
+    const EMPTY: usize = 100_000;
+    const OPAQUE: usize = 1_000;
+
+    let live = LiveChannel::with_cap(CAP);
+    let sender = live.sender();
+    for _ in 0..EMPTY {
+        sender.send(chunk(NODE, RUN_GEN, "keep-alive", Value::str(""))).expect("an empty chunk");
+    }
+    for index in 0..OPAQUE {
+        let object = Value::Opaque(std::sync::Arc::new(HostObject(index)));
+        sender.send(chunk(NODE, RUN_GEN, "objects", object)).expect("an opaque chunk");
+    }
+
+    live.flush();
+    let stats = live.stats();
+    let batch = live.take();
+    let kept = streams(&batch).len();
+    let dropped = batch.dropped();
+    assert!(dropped > 0, "100,000 zero-byte chunks cannot all fit a {CAP}-byte cap");
+    assert_eq!(stats.dropped, dropped, "the stats counted what the drain reports");
+    assert_eq!(
+        kept as u64 + dropped,
+        (EMPTY + OPAQUE) as u64,
+        "every chunk is either kept or counted, none invented"
+    );
+    // The floor is what bounds it: a port holds `cap / MIN_CHUNK_BYTES` chunks,
+    // plus the one a soft cap always admits, whatever their values weigh.
+    let per_port = CAP / MIN_CHUNK_BYTES + 1;
+    assert!(
+        kept <= per_port * 2,
+        "retention stays inside the cap, measured in chunks: {kept} of {} kept",
+        EMPTY + OPAQUE
+    );
+    let ports: Vec<&str> = batch.truncations.iter().map(|t| t.port.as_str()).collect();
+    assert_eq!(ports, vec!["keep-alive", "objects"], "both ports hit the cap, named out of band");
 }
 
 // ── the drain keeps send order across kinds and across nodes (C3) ───────

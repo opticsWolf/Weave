@@ -48,6 +48,14 @@ pub trait Client {
     fn pushed(&mut self) -> Vec<J> {
         Vec::new()
     }
+
+    /// Whether a pushed `weave.events` note said it is **incomplete**: the
+    /// server's event log no longer reaches back to this client, so the events
+    /// the note left out are gone for good. A view answers that by reading the
+    /// whole graph again (P4); reading this clears it.
+    fn needs_resync(&mut self) -> bool {
+        false
+    }
 }
 
 impl<C: Client + ?Sized> Client for Box<C> {
@@ -57,6 +65,9 @@ impl<C: Client + ?Sized> Client for Box<C> {
     fn pushed(&mut self) -> Vec<J> {
         (**self).pushed()
     }
+    fn needs_resync(&mut self) -> bool {
+        (**self).needs_resync()
+    }
 }
 
 /// A client over a newline-delimited JSON stream (a child's stdio, TCP).
@@ -65,11 +76,14 @@ pub struct LineClient<R: BufRead, W: Write> {
     writer: W,
     next: u64,
     pushed: Vec<J>,
+    /// A note said the log no longer reaches back to this client (see
+    /// [`Client::needs_resync`]).
+    needs_resync: bool,
 }
 
 impl<R: BufRead, W: Write> LineClient<R, W> {
     pub fn new(reader: R, writer: W) -> Self {
-        LineClient { reader, writer, next: 0, pushed: Vec::new() }
+        LineClient { reader, writer, next: 0, pushed: Vec::new(), needs_resync: false }
     }
 }
 
@@ -118,6 +132,12 @@ impl<R: BufRead, W: Write> Client for LineClient<R, W> {
                 if let Some(events) = reply["params"]["events"].as_array() {
                     self.pushed.extend(events.iter().cloned());
                 }
+                // A note that says it is incomplete cannot be made whole: the
+                // events it left out left the server's log (P4). The caller
+                // reads the graph again, which is the only complete answer.
+                if reply["params"]["dropped"].as_bool() == Some(true) {
+                    self.needs_resync = true;
+                }
                 continue;
             }
             if reply.get("id").and_then(J::as_u64) != Some(id) {
@@ -135,6 +155,10 @@ impl<R: BufRead, W: Write> Client for LineClient<R, W> {
 
     fn pushed(&mut self) -> Vec<J> {
         std::mem::take(&mut self.pushed)
+    }
+
+    fn needs_resync(&mut self) -> bool {
+        std::mem::take(&mut self.needs_resync)
     }
 }
 
