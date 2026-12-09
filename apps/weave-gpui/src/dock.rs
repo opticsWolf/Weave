@@ -510,6 +510,25 @@ impl WeaveWindow {
     ///
     /// This is the one piece of dock work `render` does, and it is idempotent:
     /// over settled state a frame arranges nothing (`W4.2`).
+    ///
+    /// It stays in the frame rather than moving to the handlers that change
+    /// [`weave_view::panels::Panels`], and that is the `G1`/`W4.2` decision,
+    /// not an oversight (`N7`). Two reasons, both `gpui-kit`'s:
+    ///
+    /// - Placing a panel is `DockArea` work that needs `&mut Window`
+    ///   (`add_panel_view`, `remove_panel`, `remove_dock`) and settles over
+    ///   the frames that measure the panels it places. A handler reached from
+    ///   `poll`, an edit or a client's call has no window to give it; the
+    ///   frame that draws the dock is the one place every change has one.
+    /// - Doing it here decides nothing: the state it reads -- `panels`, a
+    ///   layout, `ext_open` -- is written by the handlers, and over settled
+    ///   state this pass changes nothing at all
+    ///   (`a_frame_with_no_event_changes_no_panel_or_dock_state`).
+    ///
+    /// What it must not do is *guess*: while an arrangement waits for the
+    /// window (`pending_layout`, `N6`), a newly shown panel is left where it
+    /// is instead of being dropped into the right dock and moved again -- see
+    /// [`WeaveWindow::place_panels`].
     pub(crate) fn place_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity();
         let area = self.ensure_dock(&this, window, cx);
@@ -524,6 +543,11 @@ impl WeaveWindow {
         window: &mut Window,
         app: &mut App,
     ) {
+        // An arrangement is waiting for the window (`N6`): the panels it
+        // places are its call, so a panel it has not placed yet waits with it
+        // rather than flashing into the right dock for a frame (`N7`). Hiding
+        // and closing still happen now -- a panel that is gone is gone.
+        let arranging = self.pending_layout.is_some();
         let views: Vec<(String, Entity<NodePanel>)> =
             self.docks.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, view) in views {
@@ -572,9 +596,11 @@ impl WeaveWindow {
             }
             if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let handle = panel_handle(view);
-                area.update(app, |a, cx| {
-                    a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx)
-                });
+                if !arranging {
+                    area.update(app, |a, cx| {
+                        a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx)
+                    });
+                }
             }
         }
         self.sync_ext_docks(this, area, window, app);
@@ -983,26 +1009,55 @@ impl WeaveWindow {
     /// Arrange the dock as a saved layout's `DockArea::dump` says, now: a
     /// layout is a state change, so the handler that applies it arranges it
     /// rather than leaving it for a frame (`W4.2`).
+    ///
+    /// A layout that arrives before the first frame waits for it; one that
+    /// arrives while the window is busy with its own update waits for one
+    /// task. Neither waits for a *frame*, and neither can wait for ever
+    /// (`N6`).
     pub(crate) fn apply_dock_layout(&mut self, dock: J, cx: &mut Context<Self>) {
+        self.apply_dock_layout_with(dock, true, cx);
+    }
+
+    /// The arrangement, and how much waiting it may do for a window.
+    ///
+    /// No window at all means this handler ran before the first frame: the
+    /// frame that learns the window applies what waits here
+    /// (`WeaveWindow::first_frame`), and **nothing** is spawned for it --
+    /// no task can make a window, so a task that waited for one would only
+    /// spawn its successor (`N6`).
+    ///
+    /// A window that cannot be updated means this handler runs inside that
+    /// window's own update (a click on a layout) or the window has gone. The
+    /// first case gets one deferred attempt, which `allow_retry` withdraws
+    /// from the attempt itself: a window that has gone must not queue
+    /// arrangements for ever, and a layout it can never be given is dropped.
+    fn apply_dock_layout_with(&mut self, dock: J, allow_retry: bool, cx: &mut Context<Self>) {
+        if self.window.is_none() {
+            self.pending_layout = Some(dock);
+            return;
+        }
         let arranged = dock.clone();
         if self
             .with_window(cx, move |w, this, window, app| w.apply_dock_layout_in(this, arranged, window, app))
         {
             return;
         }
-        // A handler that runs *inside* its own window's update (a click on a
-        // layout) cannot be handed the window a second time, and one before
-        // the first frame has none yet. The arrangement waits for the next
-        // task instead -- never for a frame: `render` decides nothing (`W4.2`).
-        // One retry task per waiting layout, so a window that has gone cannot
-        // queue them forever.
-        let retry = self.pending_layout.is_none();
+        if !allow_retry {
+            return;
+        }
         self.pending_layout = Some(dock);
-        if retry {
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |w, cx| w.apply_pending_layout(cx));
-            })
-            .detach();
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |w, cx| w.apply_dock_layout_deferred(cx));
+        })
+        .detach();
+    }
+
+    /// The one deferred attempt a busy window gets (`N6`): the arrangement
+    /// waited for the task this runs in, so it is applied with no second
+    /// chance. A second failure drops it, leaving nothing waiting.
+    fn apply_dock_layout_deferred(&mut self, cx: &mut Context<Self>) {
+        if let Some(dock) = self.pending_layout.take() {
+            self.apply_dock_layout_with(dock, false, cx);
         }
     }
 

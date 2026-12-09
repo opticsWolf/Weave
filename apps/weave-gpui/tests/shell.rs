@@ -4,7 +4,7 @@
 //! The GPUI shell, headless (GPUI's test platform: real layout, real hit
 //! testing, simulated input), on a native document and over TCP.
 
-use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
+use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
 use serde_json::{Value as J, json};
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local, Outcome};
@@ -2324,6 +2324,65 @@ fn frames(s: &mut Shell) {
         s.vcx.update(|window, _| window.refresh());
         s.vcx.run_until_parked();
     }
+}
+
+/// `N6`: a layout that arrives before the window exists waits for the first
+/// frame and starts no task. The old retry chain took the waiting layout and
+/// spawned its own successor on every pass, so a view with no window never
+/// parked: the foreground executor ran a hot loop of tasks that could not
+/// make a window.
+#[gpui_kit::test]
+fn a_layout_applied_before_the_first_frame_waits_for_it_and_parks(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    // A view that has not drawn yet -- no window at all, which is the state
+    // every handler that runs before `first_frame` is in.
+    let view = cx.update(|cx| cx.new(|_cx| WeaveWindow::open(Box::new(Local::native())).expect("opens")));
+    let name = view.update(cx, |w, cx| w.add_layout(cx)).expect("the layout is kept");
+    assert!(view.update(cx, |w, cx| w.apply_layout(&name, cx)), "the layout is applied");
+
+    // Nothing waits in a task: the frame that learns the window arranges the
+    // layout itself, so there is no retry to spin on.
+    assert!(
+        !cx.dispatcher.scheduler().has_pending_tasks(),
+        "a layout waiting for the first frame starts no retry task"
+    );
+    cx.run_until_parked();
+}
+
+/// `N6`: a layout applied from *inside* its own window's update -- what a
+/// click on a layout is -- cannot be handed that window again, so one task
+/// arranges it, and that attempt is final: a frame between the two places
+/// nothing (the panel it names waits for the arrangement), and no successor
+/// task is left behind.
+#[gpui_kit::test]
+fn a_layout_applied_inside_the_windows_own_update_is_arranged_by_one_task(cx: &mut TestAppContext) {
+    use weave_view::panels::mirror_key;
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let mirror = s.view.update(&mut s.vcx, |w, cx| w.mirror_node(&m, cx));
+    assert_eq!(mirror, mirror_key(&m));
+    frames(&mut s);
+    let field = leak(format!("{mirror}/field:B"));
+    let name = s.view.update(&mut s.vcx, |w, cx| w.add_layout(cx)).expect("the layout is kept");
+
+    // The mirror hides; the layout puts it back.
+    s.view.update(&mut s.vcx, |w, _| w.panels.set_hidden(&mirror, true));
+    frames(&mut s);
+    assert!(s.vcx.debug_bounds(field).is_none(), "the hidden panel is out of the dock");
+
+    assert!(s.vcx.update(|_window, cx| s.view.update(cx, |w, cx| w.apply_layout(&name, cx))));
+    // The arrangement waits in a task, since the window cannot be given again
+    // while it is on its own update stack.
+    assert!(
+        s.vcx.dispatcher.scheduler().has_pending_tasks(),
+        "the busy window's arrangement waits in one task"
+    );
+    s.vcx.run_until_parked();
+    frames(&mut s);
+    assert!(
+        s.vcx.debug_bounds(field).is_some(),
+        "the deferred arrangement placed the panel the layout names"
+    );
 }
 
 fn scratch_dir(name: &str) -> std::path::PathBuf {

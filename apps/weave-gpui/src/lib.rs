@@ -481,11 +481,17 @@ pub struct WeaveWindow {
     /// close event and a later release are one cleanup, never two.
     pruned: Rc<Cell<bool>>,
     pub(crate) ext_open: BTreeMap<String, bool>,
-    /// A session file's dock arrangement, waiting for the window that
-    /// arranges it: a window opened on a file (`main.rs`) reads its panels
-    /// before there is one, so `first_frame` applies it. Every other way in
-    /// (New, Open, a layout) arranges the dock itself, in its handler
-    /// (`WeaveWindow::apply_dock_layout`): `render` arranges nothing (`W4.2`).
+    /// A dock arrangement waiting for the window that arranges it: a session
+    /// file's panels, read before there is a window (`main.rs`), so
+    /// `first_frame` applies it; or one a handler applied while the window was
+    /// busy with its own update, which gets one deferred attempt and no more
+    /// (`WeaveWindow::apply_dock_layout`, `N6`). Every other way in (New, Open,
+    /// a layout) arranges the dock itself, in its handler: `render` arranges
+    /// nothing (`W4.2`).
+    ///
+    /// While it waits, the frame's placement pass adds no panel (`place_dock`):
+    /// the arrangement it waits for decides where the panels go, so nothing is
+    /// put in the right dock only to be moved again (`N7`).
     pub(crate) pending_layout: Option<J>,
     /// The Configure Group dialog, while it is open.
     group_dialog: Option<group_dialog::GroupDialog>,
@@ -912,7 +918,10 @@ impl Render for WeaveWindow {
         // nothing and changes no state -- every panel, layout and `silk.*` dock
         // is put there by a handler (`Panels`, `apply_dock_layout`, `ext_open`),
         // and `place_dock` only places what those handlers already hold, which
-        // over settled state is nothing at all (W4.2).
+        // over settled state is nothing at all (W4.2). Moving it into the
+        // handlers is not possible while a placement needs the `&mut Window`
+        // that handlers without one (`poll`, an edit, a client's call) do not
+        // have; see `WeaveWindow::place_dock` (N7).
         self.place_dock(window, cx);
         let toolbar = self.toolbar(cx);
         // §17.3: an agent's restart request, above the dock until a person

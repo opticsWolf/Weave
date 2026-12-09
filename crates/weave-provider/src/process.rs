@@ -25,9 +25,13 @@
 //! probed once per interpreter -- outside any lock, and under a
 //! [`PROBE_TIMEOUT`] -- and warned about, so an upgrade of Weave does not
 //! break the Python plugins already installed (0.3.0 keeps the old name for
-//! one minor release). A worker that fails to start on
-//! `ModuleNotFoundError` forgets what was probed and asks once more, so
-//! `pip install -U weave-node-py` takes effect under a running Weave.
+//! one minor release). Every spawn that arrives for the same interpreter
+//! while that probe runs waits for it rather than starting one of its own. A
+//! worker that fails to start because a **worker** module is missing drops
+//! the answer and asks once more -- once per interpreter until a start
+//! succeeds -- so `pip install -U weave-node-py` takes effect under a running
+//! Weave, while an artefact's own missing import (`No module named 'numpy'`)
+//! costs nothing.
 //!
 //! **JavaScript workers.** An artefact that is a `.js`, `.mjs`, `.cjs`,
 //! `.ts` or `.mts` file runs as `node FILE` (the Node.js [`nodejs`] names;
@@ -139,27 +143,45 @@ pub const LEGACY_WORKER_MODULE: &str = "weave.sdk.worker";
 pub const LEGACY_WORKER_WARNING: &str = "weave.sdk.worker is deprecated; upgrade weave-node-py >= 0.3.0";
 
 /// What a worker is started by, and what a probe of it depends on: an
-/// interpreter, the `PYTHONPATH` it gets, and the directory it runs in.
+/// interpreter and the `PYTHONPATH` it gets.
 ///
 /// `PYTHONPATH` is part of the key because it decides what the interpreter
 /// can import: the same `python` under another `PYTHONPATH` (a bundled app's
-/// `site-packages`) is a different answer. So is the working directory: a
-/// `.py` beside the worker is importable from there and from nowhere else.
+/// `site-packages`) is a different answer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ProbeKey {
     python: PathBuf,
     path: Option<OsString>,
-    cwd: Option<PathBuf>,
 }
 
 impl ProbeKey {
-    fn of(python: &Path, path: Option<&OsString>, cwd: Option<&Path>) -> ProbeKey {
-        ProbeKey { python: python.to_path_buf(), path: path.cloned(), cwd: cwd.map(Path::to_path_buf) }
+    fn of(python: &Path, path: Option<&OsString>) -> ProbeKey {
+        ProbeKey { python: python.to_path_buf(), path: path.cloned() }
     }
 }
 
-/// The module each [`ProbeKey`] was probed to hold.
-static WORKER_MODULES: OnceLock<Mutex<HashMap<ProbeKey, &'static str>>> = OnceLock::new();
+/// One [`ProbeKey`]'s probe: the answer once a probe has found it, and that
+/// probe itself -- so every caller that arrives while it runs waits for the
+/// one answer instead of starting an interpreter of its own (`N9`).
+///
+/// The whole `Arc<Probe>` is replaced, never the answer inside it, when a
+/// start failure asks again (`D2`): the callers already waiting on the old
+/// one keep the answer it finds.
+#[derive(Default)]
+struct Probe {
+    /// The module the interpreter imports, once it has been asked. The
+    /// caller that fills it ran the probe; the others block in
+    /// [`OnceLock::get_or_init`] and take its answer.
+    module: OnceLock<&'static str>,
+    /// Whether a missing worker module has already bought this key its one
+    /// re-probe since its last successful start (`N8`): a worker module that
+    /// is really gone is asked once, not on every start.
+    reprobed: AtomicBool,
+}
+
+/// The probe each [`ProbeKey`] has: its answer while it holds, and the one
+/// probe in flight for it while it does not.
+static WORKER_MODULES: OnceLock<Mutex<HashMap<ProbeKey, Arc<Probe>>>> = OnceLock::new();
 
 /// Whether the legacy warning has been printed, so it is printed once.
 static WARNED_LEGACY: AtomicBool = AtomicBool::new(false);
@@ -178,8 +200,8 @@ const PROBE_POLL: Duration = Duration::from_millis(5);
 const STDERR_TAIL: usize = 8 * 1024;
 
 /// Whether *python* imports *module*, run as a worker runs it: *path* as its
-/// `PYTHONPATH`, *cwd* as its working directory.
-fn imports_module(python: &Path, path: Option<&OsStr>, cwd: Option<&Path>, module: &str) -> bool {
+/// `PYTHONPATH`.
+fn imports_module(python: &Path, path: Option<&OsStr>, module: &str) -> bool {
     let mut cmd = Command::new(python);
     cmd.arg("-c")
         .arg(format!("import {module}"))
@@ -187,9 +209,6 @@ fn imports_module(python: &Path, path: Option<&OsStr>, cwd: Option<&Path>, modul
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Some(cwd) = cwd {
-        cmd.current_dir(cwd);
-    }
     probe(cmd, python, module, PROBE_TIMEOUT)
 }
 
@@ -226,11 +245,10 @@ fn probe(mut cmd: Command, python: &Path, module: &str, timeout: Duration) -> bo
 /// nothing else up (`D1`).
 fn probe_worker_module(key: &ProbeKey) -> &'static str {
     let path = key.path.as_deref();
-    let cwd = key.cwd.as_deref();
-    if imports_module(&key.python, path, cwd, WORKER_MODULE) {
+    if imports_module(&key.python, path, WORKER_MODULE) {
         return WORKER_MODULE;
     }
-    if imports_module(&key.python, path, cwd, LEGACY_WORKER_MODULE) {
+    if imports_module(&key.python, path, LEGACY_WORKER_MODULE) {
         if !WARNED_LEGACY.swap(true, Ordering::Relaxed) {
             eprintln!("{LEGACY_WORKER_WARNING}");
         }
@@ -239,71 +257,127 @@ fn probe_worker_module(key: &ProbeKey) -> &'static str {
     WORKER_MODULE
 }
 
-fn worker_modules() -> &'static Mutex<HashMap<ProbeKey, &'static str>> {
+fn worker_modules() -> &'static Mutex<HashMap<ProbeKey, Arc<Probe>>> {
     WORKER_MODULES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// What *key* was probed to hold, while it is cached.
+/// The probe *key* has, made for it when this is the first ask about it: the
+/// map's lock is held long enough to find or insert the entry, never across
+/// the interpreter's own answer (`D1`, `N9`).
+fn probe_state(key: &ProbeKey) -> Arc<Probe> {
+    let mut modules = worker_modules().lock().unwrap_or_else(|e| e.into_inner());
+    modules.entry(key.clone()).or_default().clone()
+}
+
+/// What *key* was probed to hold, while its probe has an answer: never
+/// starts one.
 fn cached_worker_module(key: &ProbeKey) -> Option<&'static str> {
-    worker_modules().lock().unwrap_or_else(|e| e.into_inner()).get(key).copied()
+    worker_modules().lock().unwrap_or_else(|e| e.into_inner()).get(key).and_then(|p| p.module.get().copied())
 }
 
-fn remember_worker_module(key: ProbeKey, module: &'static str) {
-    worker_modules().lock().unwrap_or_else(|e| e.into_inner()).insert(key, module);
-}
-
-/// Forget what *key* was probed to hold, so the next [`worker_module`] asks
-/// the interpreter again.
-fn forget_worker_module(key: &ProbeKey) {
-    worker_modules().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
-}
-
-/// The worker module to run under *python*, in *cwd*: [`WORKER_MODULE`] when
-/// the interpreter imports it, else [`LEGACY_WORKER_MODULE`] when it only has
-/// the 0.2 name (with one [`LEGACY_WORKER_WARNING`] on stderr), else
-/// [`WORKER_MODULE`] again -- so a host with neither installed fails saying
-/// `No module named weave_node`, which names what to install.
+/// The worker module to run under *python*, with *path* as its `PYTHONPATH`:
+/// [`WORKER_MODULE`] when the interpreter imports it, else
+/// [`LEGACY_WORKER_MODULE`] when it only has the 0.2 name (with one
+/// [`LEGACY_WORKER_WARNING`] on stderr), else [`WORKER_MODULE`] again -- so a
+/// host with neither installed fails saying `No module named weave_node`,
+/// which names what to install.
 ///
 /// The probe runs with **no lock held** (`D1`): the cache is read, the
 /// interpreter is asked outside it, and the answer is stored back -- so a
 /// bundled interpreter's slow `site-packages` import cannot hold every later
-/// worker spawn behind it.
-pub fn worker_module(python: &Path, path: Option<&OsString>, cwd: Option<&Path>) -> &'static str {
-    let key = ProbeKey::of(python, path, cwd);
+/// worker spawn behind it. Callers that arrive for the *same* key while that
+/// probe runs wait for its answer instead of starting one each (`N9`), and a
+/// different interpreter probes beside it.
+pub fn worker_module(python: &Path, path: Option<&OsString>) -> &'static str {
+    let key = ProbeKey::of(python, path);
     if let Some(module) = cached_worker_module(&key) {
         return module;
     }
-    let module = probe_worker_module(&key);
-    remember_worker_module(key, module);
-    module
+    let probe = probe_state(&key);
+    probe.module.get_or_init(|| probe_worker_module(&key))
 }
 
-/// Ask *python* again, forgetting what it said before: what a worker that
-/// failed to start on `ModuleNotFoundError` does, so a `weave-node-py`
-/// upgraded under a running Weave is picked up without a restart (`D2`). The
-/// caller re-probes once; a second failure is the interpreter's answer.
-fn reprobe_worker_module(python: &Path, path: Option<&OsString>, cwd: Option<&Path>) -> &'static str {
-    forget_worker_module(&ProbeKey::of(python, path, cwd));
-    worker_module(python, path, cwd)
+/// Whether a Python worker that failed with *stderr* says a **worker**
+/// module is missing, and *key* has its one re-probe left: then the
+/// interpreter is asked again, and the caller's next start has something new
+/// to run (`D2`). Any other failure -- an artefact's own missing import among
+/// them -- buys nothing (`N8`).
+fn reprobe_after_failure(python: &Path, path: Option<&OsString>, stderr: &str) -> bool {
+    if !says_missing_module(stderr) || !claim_reprobe(&ProbeKey::of(python, path)) {
+        return false;
+    }
+    // The claim dropped the answer, so this asks the interpreter again --
+    // and every caller that arrives meanwhile waits for this one probe.
+    worker_module(python, path);
+    true
 }
 
-/// Whether a worker's *stderr* says the module it was started with is not
-/// there: a `weave-node-py` that changed under a running Weave says
-/// `No module named weave_node` (or `weave.sdk.worker`).
+/// Claim *key*'s one re-probe: `false` when it has already had it since its
+/// last successful start. The answer it holds is dropped -- a probe left in
+/// flight still answers the callers already waiting on it -- and the entry
+/// stays, marked, so the next start failure does not claim again (`N8`).
+fn claim_reprobe(key: &ProbeKey) -> bool {
+    let mut modules = worker_modules().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(probe) = modules.get_mut(key) else {
+        // Nothing was cached: the start that failed asked this interpreter
+        // already, so the one it gets now is its re-probe.
+        modules.insert(key.clone(), Arc::new(Probe { reprobed: AtomicBool::new(true), ..Probe::default() }));
+        return true;
+    };
+    if probe.reprobed.swap(true, Ordering::Relaxed) {
+        return false;
+    }
+    *probe = Arc::new(Probe { reprobed: AtomicBool::new(true), ..Probe::default() });
+    true
+}
+
+/// *key*'s worker started: what was probed for it holds, so a later missing
+/// worker module gets its one re-probe again (`N8`).
+fn clear_reprobe(key: &ProbeKey) {
+    if let Some(probe) = worker_modules().lock().unwrap_or_else(|e| e.into_inner()).get(key) {
+        probe.reprobed.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Whether a worker's *stderr* says a **worker** module is not there: a
+/// `weave-node-py` that changed under a running Weave says
+/// `No module named weave_node` (or `weave.sdk.worker`), both in the quoted
+/// form an `import` failure takes and the unquoted one `-m` takes.
+///
+/// Only the worker's own modules count (`N8`): an artefact that imports a
+/// package nobody installed says `No module named 'numpy'`, which says
+/// nothing about what was probed -- taking it as a missing worker would
+/// forget the cache and pay for two probes and a second spawn on *every*
+/// start, and repair nothing.
 fn says_missing_module(stderr: &str) -> bool {
-    stderr.contains("ModuleNotFoundError") || stderr.contains("No module named")
+    const NAMED: &str = "No module named";
+    let mut rest = stderr;
+    while let Some(at) = rest.find(NAMED) {
+        rest = &rest[at + NAMED.len()..];
+        let name = rest.trim_start().trim_start_matches(['\'', '"']);
+        let end = name.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(name.len());
+        if is_worker_module(&name[..end]) {
+            return true;
+        }
+    }
+    false
 }
 
-/// The command line that runs *file* in a worker under *python*, in *cwd*: the
-/// probe is asked about the very directory the process runs in (`D3`).
-fn worker_command(python: &Path, path: Option<&OsString>, cwd: Option<&Path>, file: &Path) -> Command {
+/// Whether *name* -- the module a `ModuleNotFoundError` names -- belongs to
+/// the worker: `weave_node`, `weave_node.worker`, `weave`, `weave.sdk`,
+/// `weave.sdk.worker`. A name that merely starts with those letters
+/// (`weave_stuck`) or a user's own import (`numpy`) does not.
+fn is_worker_module(name: &str) -> bool {
+    matches!(name.split('.').next().unwrap_or_default(), "weave_node" | "weave")
+}
+
+/// The command line that runs *file* in a worker under *python*, with *path*
+/// as its `PYTHONPATH`.
+fn worker_command(python: &Path, path: Option<&OsString>, file: &Path) -> Command {
     let mut cmd = Command::new(python);
-    cmd.args(["-m", worker_module(python, path, cwd)]).arg(file);
+    cmd.args(["-m", worker_module(python, path)]).arg(file);
     if let Some(path) = path {
         cmd.env("PYTHONPATH", path);
-    }
-    if let Some(cwd) = cwd {
-        cmd.current_dir(cwd);
     }
     cmd.env("PYTHONUNBUFFERED", "1");
     // No .pyc files: a worker restarted on a rewritten neighbour module
@@ -480,9 +554,6 @@ pub struct ProcessBackend {
     minor: u32,
     threads: usize,
     declarations: Vec<Declaration>,
-    /// The directory a Python worker runs in, probed with it (`D3`): `None`
-    /// is Weave's own working directory, as every child of it inherits.
-    cwd: Option<PathBuf>,
     idle: Mutex<Vec<Worker>>,
     /// The kinds whose instances live on (declared `resident`, and the
     /// processes speak 1.2 or later).
@@ -514,7 +585,6 @@ impl ProcessBackend {
             minor: 0,
             threads: if py { 1 } else { threads.max(1) },
             declarations: Vec::new(),
-            cwd: None,
             idle: Mutex::new(Vec::new()),
             resident: Vec::new(),
             pinned: Mutex::new(HashMap::new()),
@@ -534,12 +604,6 @@ impl ProcessBackend {
         Ok(b)
     }
 
-    /// Run the workers in *cwd*, as the probe asks about them (`D3`): the
-    /// directory a Python node file imports its neighbours from.
-    pub fn set_cwd(&mut self, cwd: impl Into<Option<PathBuf>>) {
-        self.cwd = cwd.into();
-    }
-
     fn command(&self) -> Command {
         if is_javascript(&self.exe) {
             let mut cmd = Command::new(nodejs());
@@ -550,34 +614,54 @@ impl ProcessBackend {
             return Command::new(&self.exe);
         }
         let (python, path) = python();
-        worker_command(&python, path.as_ref(), self.cwd.as_deref(), &self.exe)
+        worker_command(&python, path.as_ref(), &self.exe)
     }
 
-    /// Start a process. A Python worker whose start-up failed because its
-    /// module is not there -- `weave-node-py` upgraded under a running Weave
-    /// -- forgets the cached answer, is probed once more, and is started
-    /// again (`D2`).
+    /// Start a process. A Python worker whose start-up failed because a
+    /// worker module is not there -- `weave-node-py` upgraded under a running
+    /// Weave -- drops the cached answer, is probed once more, and is started
+    /// again (`D2`); the re-probe is one per key until a start succeeds
+    /// (`N8`), so a module that is really gone costs one, not one per start.
     fn spawn(&self) -> Result<Worker, String> {
         match self.spawn_once() {
-            Ok(w) => Ok(w),
+            Ok(w) => {
+                self.started();
+                Ok(w)
+            }
             Err(failure) => {
                 if !self.missing_worker_module(&failure) {
                     return Err(failure.message);
                 }
-                self.spawn_once().map_err(|failure| failure.message)
+                match self.spawn_once() {
+                    Ok(w) => {
+                        self.started();
+                        Ok(w)
+                    }
+                    Err(failure) => Err(failure.message),
+                }
             }
         }
     }
 
     /// Whether *failure* says the cached worker module is not there, and, if
-    /// so, forget it so the caller's one re-probe asks the interpreter again.
+    /// so and *key* has its re-probe left, ask the interpreter again: `true`
+    /// means the caller's one more start has something new to run.
     fn missing_worker_module(&self, failure: &StartFailure) -> bool {
-        if !is_python(&self.exe) || !says_missing_module(&failure.stderr) {
+        if !is_python(&self.exe) {
             return false;
         }
         let (python, path) = python();
-        reprobe_worker_module(&python, path.as_ref(), self.cwd.as_deref());
-        true
+        reprobe_after_failure(&python, path.as_ref(), &failure.stderr)
+    }
+
+    /// A worker started: what was probed for it holds, so a later missing
+    /// worker module gets its re-probe again (`N8`).
+    fn started(&self) {
+        if !is_python(&self.exe) {
+            return;
+        }
+        let (python, path) = python();
+        clear_reprobe(&ProbeKey::of(&python, path.as_ref()));
     }
 
     fn spawn_once(&self) -> Result<Worker, StartFailure> {
@@ -1018,7 +1102,7 @@ mod tests {
     /// note) when this host has none: the probe tests need a real one.
     fn interpreter_or_skip() -> Option<PathBuf> {
         let python = PathBuf::from(DEFAULT_PYTHON);
-        if imports_module(&python, None, None, "sys") {
+        if imports_module(&python, None, "sys") {
             return Some(python);
         }
         eprintln!("skipped: no `{DEFAULT_PYTHON}` on this host to probe a worker module with");
@@ -1030,9 +1114,9 @@ mod tests {
         let Some(python) = interpreter_or_skip() else { return };
         let dir = scratch("current");
         let path = install(&dir, &["weave_node", "worker"]).into_os_string();
-        assert_eq!(worker_module(&python, Some(&path), None), WORKER_MODULE);
+        assert_eq!(worker_module(&python, Some(&path)), WORKER_MODULE);
         // And the command line a `.py` artefact runs is the module it probed.
-        let cmd = worker_command(&python, Some(&path), None, Path::new("nodes.py"));
+        let cmd = worker_command(&python, Some(&path), Path::new("nodes.py"));
         assert_eq!(
             cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             ["-m", WORKER_MODULE, "nodes.py"]
@@ -1054,10 +1138,10 @@ mod tests {
         // `weave` package this host must not confuse with its own.
         let path = install(&dir, &["weave", "sdk", "worker"]).into_os_string();
         WARNED_LEGACY.store(false, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(worker_module(&python, Some(&path), None), LEGACY_WORKER_MODULE);
+        assert_eq!(worker_module(&python, Some(&path)), LEGACY_WORKER_MODULE);
         assert!(WARNED_LEGACY.load(std::sync::atomic::Ordering::Relaxed), "the host says so once");
         assert_eq!(LEGACY_WORKER_WARNING, "weave.sdk.worker is deprecated; upgrade weave-node-py >= 0.3.0");
-        let cmd = worker_command(&python, Some(&path), None, Path::new("nodes.py"));
+        let cmd = worker_command(&python, Some(&path), Path::new("nodes.py"));
         assert_eq!(
             cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             ["-m", LEGACY_WORKER_MODULE, "nodes.py"]
@@ -1072,7 +1156,7 @@ mod tests {
         let path = install(&dir, &["other", "worker"]).into_os_string();
         // Neither name imports: the default names the module to install, so
         // the failure a worker start reports is `No module named weave_node`.
-        assert_eq!(worker_module(&python, Some(&path), None), WORKER_MODULE);
+        assert_eq!(worker_module(&python, Some(&path)), WORKER_MODULE);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1083,8 +1167,8 @@ mod tests {
         // A `weave-node-py` 0.2 install, probed and kept.
         let path = install(&dir, &["weave", "sdk", "worker"]).into_os_string();
         WARNED_LEGACY.store(false, std::sync::atomic::Ordering::Relaxed);
-        let key = ProbeKey::of(&python, Some(&path), None);
-        assert_eq!(worker_module(&python, Some(&path), None), LEGACY_WORKER_MODULE);
+        let key = ProbeKey::of(&python, Some(&path));
+        assert_eq!(worker_module(&python, Some(&path)), LEGACY_WORKER_MODULE);
         assert_eq!(cached_worker_module(&key), Some(LEGACY_WORKER_MODULE));
 
         // The venv is upgraded under a running Weave: `weave_node` is there
@@ -1093,17 +1177,65 @@ mod tests {
         std::fs::remove_dir_all(root.join("weave")).unwrap();
         install(&dir, &["weave_node", "worker"]);
 
-        // The worker says what a missing module says, and what anything else
-        // says is not that.
+        // The worker says what a missing worker module says, and what
+        // anything else says is not that.
         assert!(says_missing_module("ModuleNotFoundError: No module named 'weave'\n"));
         assert!(says_missing_module("/usr/bin/python3: No module named weave_node\n"));
+        assert!(says_missing_module("ModuleNotFoundError: No module named 'weave.sdk.worker'\n"));
         assert!(!says_missing_module("Traceback (most recent call last):\n  exit status: 1\n"));
 
         // So the answer is forgotten and asked again: the upgrade is taken up
         // without a restart, and it stays.
-        assert_eq!(reprobe_worker_module(&python, Some(&path), None), WORKER_MODULE);
+        assert!(reprobe_after_failure(
+            &python,
+            Some(&path),
+            "ModuleNotFoundError: No module named 'weave'\n"
+        ));
         assert_eq!(cached_worker_module(&key), Some(WORKER_MODULE));
-        assert_eq!(worker_module(&python, Some(&path), None), WORKER_MODULE);
+        assert_eq!(worker_module(&python, Some(&path)), WORKER_MODULE);
+
+        // And a key gets one re-probe until a start succeeds (`N8`): a worker
+        // module that is really gone is not asked again on every failure.
+        assert!(
+            !reprobe_after_failure(&python, Some(&path), "No module named weave_node\n"),
+            "the key has had its one re-probe"
+        );
+        assert_eq!(cached_worker_module(&key), Some(WORKER_MODULE), "and the cache keeps its answer");
+        // A start that works gives it back.
+        clear_reprobe(&key);
+        assert!(
+            reprobe_after_failure(&python, Some(&path), "No module named weave_node\n"),
+            "a start that succeeded buys the next re-probe"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_artefacts_own_missing_import_evicts_nothing_and_reprobes_nothing() {
+        let Some(python) = interpreter_or_skip() else { return };
+        let dir = scratch("user-import");
+        // A worker module the probe finds, and the cache keeps.
+        let path = install(&dir, &["weave_node", "worker"]).into_os_string();
+        let key = ProbeKey::of(&python, Some(&path));
+        assert_eq!(worker_module(&python, Some(&path)), WORKER_MODULE);
+        assert_eq!(cached_worker_module(&key), Some(WORKER_MODULE));
+
+        // A node file that imports a package nobody installed fails with this
+        // (`N8`). It says nothing about the worker the probe asked about, so
+        // it neither evicts the answer nor buys a re-probe -- which, on every
+        // start, would cost two interpreters and a second spawn and repair
+        // nothing. A name that only starts with the worker's letters is not
+        // the worker either.
+        let artefact = concat!(
+            "Traceback (most recent call last):\n",
+            "  File \"nodes.py\", line 1, in <module>\n",
+            "    import numpy\n",
+            "ModuleNotFoundError: No module named 'numpy'\n"
+        );
+        assert!(!says_missing_module(artefact), "a user's own import is not a worker module");
+        assert!(!says_missing_module("ModuleNotFoundError: No module named 'weave_stuck'\n"));
+        assert!(!reprobe_after_failure(&python, Some(&path), artefact), "so it buys no re-probe");
+        assert_eq!(cached_worker_module(&key), Some(WORKER_MODULE), "and the answer stays cached");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1125,7 +1257,7 @@ mod tests {
             let (python, path) = (python.clone(), path.clone());
             std::thread::spawn(move || {
                 began.send(()).unwrap();
-                worker_module(&python, Some(&path), None)
+                worker_module(&python, Some(&path))
             })
         };
         started.recv().unwrap();
@@ -1162,24 +1294,42 @@ mod tests {
     }
 
     #[test]
-    fn a_probe_runs_in_the_workers_directory_and_the_cache_keeps_that_apart() {
+    fn spawns_of_one_interpreter_that_arrive_together_start_one_probe() {
         let Some(python) = interpreter_or_skip() else { return };
-        let dir = scratch("cwd");
-        // A module only the worker's own directory holds.
-        std::fs::write(dir.join("beside_the_worker.py"), b"REVISION = 'weave-node 1.3'\n").unwrap();
-        assert!(!imports_module(&python, None, None, "beside_the_worker"), "not on the default path");
-        assert!(imports_module(&python, None, Some(&dir), "beside_the_worker"), "beside the worker");
+        let dir = scratch("in-flight");
+        // A worker module slow enough that every spawn below is waiting while
+        // the first probe runs, and that says how often it was imported.
+        let package = dir.join("site-packages").join("weave_node");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("__init__.py"), b"").unwrap();
+        std::fs::write(
+            package.join("worker.py"),
+            concat!(
+                "import os, time\n",
+                "here = os.path.dirname(os.path.abspath(__file__))\n",
+                "with open(os.path.join(here, '..', '..', 'probes.txt'), 'a') as f:\n",
+                "    f.write('x')\n",
+                "time.sleep(0.4)\n",
+            ),
+        )
+        .unwrap();
+        let path = dir.join("site-packages").into_os_string();
+        let counted = dir.join("probes.txt");
 
-        // The worker runs there, and its probe asked about that directory.
-        let cmd = worker_command(&python, None, Some(&dir), Path::new("nodes.py"));
-        assert_eq!(cmd.get_current_dir(), Some(dir.as_path()), "the worker runs where it is probed");
-        let probed = worker_module(&python, None, Some(&dir));
-        assert_eq!(cached_worker_module(&ProbeKey::of(&python, None, Some(&dir))), Some(probed));
-        assert_eq!(
-            cached_worker_module(&ProbeKey::of(&python, None, None)),
-            None,
-            "another directory is another answer"
-        );
+        // Eight spawns of the same interpreter at once: the map holds the
+        // probe, not the answer, so the eight wait for one (`N9`) instead of
+        // starting an interpreter each.
+        let spawns: Vec<_> = (0..8)
+            .map(|_| {
+                let (python, path) = (python.clone(), path.clone());
+                std::thread::spawn(move || worker_module(&python, Some(&path)))
+            })
+            .collect();
+        for spawn in spawns {
+            assert_eq!(spawn.join().unwrap(), WORKER_MODULE, "the module the probe found");
+        }
+        let probes = std::fs::read_to_string(&counted).map(|t| t.matches('x').count()).unwrap_or(0);
+        assert_eq!(probes, 1, "eight spawns of one interpreter are one probe, not {probes}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
