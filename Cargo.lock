@@ -2108,7 +2108,7 @@ checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
 
 [[package]]
 name = "demo-kernels"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rayon",
  "weave-node",
@@ -8808,8 +8808,8 @@ dependencies = [
 
 [[package]]
 name = "silk-acp"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -8827,8 +8827,8 @@ dependencies = [
 
 [[package]]
 name = "silk-core"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "async-trait",
  "futures",
@@ -8842,8 +8842,8 @@ dependencies = [
 
 [[package]]
 name = "silk-gpui"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -8856,8 +8856,8 @@ dependencies = [
 
 [[package]]
 name = "silk-ledger"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "macrame-db",
  "regex",
@@ -8869,8 +8869,8 @@ dependencies = [
 
 [[package]]
 name = "silk-mcp"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "async-trait",
  "futures",
@@ -8887,8 +8887,8 @@ dependencies = [
 
 [[package]]
 name = "silk-models"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "async-trait",
  "bytes",
@@ -8910,8 +8910,8 @@ dependencies = [
 
 [[package]]
 name = "silk-nodes"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "serde",
  "serde_json",
@@ -8929,8 +8929,8 @@ dependencies = [
 
 [[package]]
 name = "silk-okf"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "okfgraph",
  "serde",
@@ -8941,8 +8941,8 @@ dependencies = [
 
 [[package]]
 name = "silk-runtime"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "async-trait",
  "reqwest 0.13.5",
@@ -8961,9 +8961,10 @@ dependencies = [
 
 [[package]]
 name = "silk-sandbox"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
+ "cap-primitives",
  "cap-std",
  "libc",
  "process-wrap",
@@ -8978,8 +8979,8 @@ dependencies = [
 
 [[package]]
 name = "silk-tools"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "async-trait",
  "chrono",
@@ -9003,8 +9004,8 @@ dependencies = [
 
 [[package]]
 name = "silk-wire"
-version = "0.5.0"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.0#e36d4239c39aa37c41034392c5fb7025c4a75a6a"
+version = "0.5.1"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.1#7d552ce6ffa77183cfe24d54d0dbe13b311c94d7"
 dependencies = [
  "serde",
  "serde_json",
@@ -10994,14 +10995,14 @@ dependencies = [
 
 [[package]]
 name = "weave-array"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "weave-contracts"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -11011,7 +11012,7 @@ dependencies = [
 
 [[package]]
 name = "weave-control"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "indexmap 2.14.2",
  "serde_json",
@@ -11028,7 +11029,7 @@ dependencies = [
 
 [[package]]
 name = "weave-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "indexmap 2.14.2",
  "rayon",
@@ -11043,7 +11044,7 @@ dependencies = [
 
 [[package]]
 name = "weave-dev"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "find-msvc-tools",
  "indexmap 2.14.2",
@@ -11066,7 +11067,7 @@ dependencies = [
 
 [[package]]
 name = "weave-gpui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -11082,7 +11083,7 @@ dependencies = [
 
 [[package]]
 name = "weave-gpui-ext"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gpui-kit",
  "serde_json",
@@ -11092,7 +11093,7 @@ dependencies = [
 
 [[package]]
 name = "weave-host"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "weave-control",
@@ -11101,7 +11102,7 @@ dependencies = [
 
 [[package]]
 name = "weave-lint"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -11110,7 +11111,7 @@ dependencies = [
 
 [[package]]
 name = "weave-lint-rust"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proc-macro2",
  "serde_json",
@@ -11119,7 +11120,7 @@ dependencies = [
 
 [[package]]
 name = "weave-node"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libc",
  "rayon",
@@ -11136,7 +11137,7 @@ dependencies = [
 
 [[package]]
 name = "weave-node-macros"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -11145,7 +11146,7 @@ dependencies = [
 
 [[package]]
 name = "weave-numpy"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "indexmap 2.14.2",
  "num-complex",
@@ -11162,7 +11163,7 @@ dependencies = [
 
 [[package]]
 name = "weave-plugin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "semver",
  "serde",
@@ -11176,7 +11177,7 @@ dependencies = [
 
 [[package]]
 name = "weave-polars"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "calamine",
  "indexmap 2.14.2",
@@ -11189,7 +11190,7 @@ dependencies = [
 
 [[package]]
 name = "weave-protocol"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "memmap2",
  "serde_json",
@@ -11198,7 +11199,7 @@ dependencies = [
 
 [[package]]
 name = "weave-provider"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -11227,7 +11228,7 @@ dependencies = [
 
 [[package]]
 name = "weave-silk"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gpui-kit",
  "lace-widgets",
@@ -11253,7 +11254,7 @@ dependencies = [
 
 [[package]]
 name = "weave-stdlib"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "indexmap 2.14.2",
  "markdown",
@@ -11266,7 +11267,7 @@ dependencies = [
 
 [[package]]
 name = "weave-view"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "weave-control",
