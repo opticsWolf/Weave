@@ -254,6 +254,106 @@ impl NodeView {
     }
 }
 
+/// What [`GraphModel::stale`] gathers over one batch of events.
+#[derive(Default)]
+struct StaleBatch {
+    out: Stale,
+    /// A `step` was seen.
+    steps: bool,
+    /// Nodes a `node.live` frame of this batch updated.
+    live_in_batch: BTreeSet<String>,
+    /// Display keys this batch set explicitly, per node.
+    display_keys_in_batch: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl StaleBatch {
+    /// §17.3: what a control client asked the front end to show. Not an
+    /// edit and nothing to read back -- a shell acts on it (its selection,
+    /// its viewport, its banner).
+    fn apply_view_event(&mut self, event: &J) {
+        match event["kind"].as_str().unwrap_or_default() {
+            "view.select" => {
+                self.out.view_select = Some(
+                    event["uids"]
+                        .as_array()
+                        .map(|uids| uids.iter().filter_map(J::as_str).map(str::to_string).collect())
+                        .unwrap_or_default(),
+                );
+            }
+            "view.focus" => self.out.view_focus = event["uid"].as_str().map(str::to_string),
+            _ => self.out.relaunch_requested = event["reason"].as_str().map(str::to_string),
+        }
+    }
+
+    fn finish(mut self) -> Stale {
+        let out = &mut self.out;
+        if (self.steps || out.history.is_some()) && !out.graph && out.nodes.is_empty() {
+            // A change no node reported: layout and colour are the
+            // document's alone (a move, a resize, their undo).
+            out.graph = true;
+        }
+        self.out
+    }
+}
+
+/// A newer run's first live frame: what the last run left is cleared.
+fn start_live_run(node: &mut NodeView, run_gen: u64) {
+    node.run_gen = run_gen;
+    node.streams.clear();
+    // A newer run's stream starts whole: what an earlier run lost says
+    // nothing about it, and a panel that kept the count would call a
+    // complete run short (P7).
+    node.stream_dropped.clear();
+    node.progress = None;
+    node.explicit_displays.clear();
+}
+
+/// A live frame's displays; whether one of them is a number.
+fn apply_live_displays(node: &mut NodeView, batch: &mut StaleBatch, uid: &str, event: &J) -> bool {
+    let Some(displays) = event["displays"].as_object() else { return false };
+    if displays.is_empty() {
+        return false;
+    }
+    let entry = batch.display_keys_in_batch.entry(uid.to_string()).or_default();
+    let mut touched_numeric_display = false;
+    for (k, v) in displays {
+        node.displays.insert(k.clone(), v.clone());
+        node.explicit_displays.insert(k.clone());
+        entry.insert(k.clone());
+        touched_numeric_display |= v.is_number();
+    }
+    node.described += 1;
+    touched_numeric_display
+}
+
+/// A live frame's progress: it shadows numeric displays this frame did not set.
+fn apply_live_progress(node: &mut NodeView, event: &J, touched_numeric_display: bool) {
+    let Some(p) = event["progress"].as_i64() else { return };
+    node.progress = Some(p.clamp(0, 100) as i32);
+    if !touched_numeric_display {
+        node.explicit_displays.retain(|k| !node.displays.get(k).is_some_and(J::is_number));
+    }
+}
+
+/// A live frame's stream chunks, and the chunks the mailbox's cap refused.
+fn apply_live_streams(node: &mut NodeView, event: &J) {
+    for chunk in event["streams"].as_array().into_iter().flatten() {
+        if let Some(port) = chunk.get("port").and_then(J::as_str) {
+            node.streams.push((port.to_string(), chunk["value"].clone()));
+        }
+    }
+    // A port whose chunks the mailbox's cap refused: the event says which
+    // and how many, so the count a panel shows follows the stream it
+    // belongs to -- this run's stream, which starts over with a newer
+    // `run_gen`.
+    for entry in event["truncated"].as_array().into_iter().flatten() {
+        if let Some(port) = entry["port"].as_str() {
+            let dropped = entry["dropped"].as_u64().unwrap_or(0);
+            *node.stream_dropped.entry(port.to_string()).or_insert(0) += dropped;
+        }
+    }
+}
+
 /// The graph: nodes in the order the document made them, wires, groups.
 #[derive(Clone, Debug, Default)]
 pub struct GraphModel {
@@ -361,172 +461,123 @@ impl GraphModel {
 
     /// What *events* make stale (they are seen: `seq` moves past them).
     pub fn stale(&mut self, events: &[J]) -> Stale {
-        let mut out = Stale::default();
-        let mut steps = false;
-        let mut live_in_batch = BTreeSet::new();
-        let mut display_keys_in_batch: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut batch = StaleBatch::default();
         for event in events {
-            if let Some(seq) = event["seq"].as_u64() {
-                if seq <= self.seq {
-                    continue;
-                }
-                self.seq = seq;
+            if self.seen(event) {
+                continue;
             }
-            let uid = event["uid"].as_str().map(str::to_string);
-            match event["kind"].as_str().unwrap_or_default() {
-                // The structure: wires and ports change other nodes'
-                // "connected", groups and loads change everything.
-                "node_added" | "wire" | "group" | "ports" | "shape" | "rebound" | "loaded" => {
-                    out.graph = true
+            self.apply_event(&mut batch, event);
+        }
+        batch.finish()
+    }
+
+    /// Whether *event* was seen already; moves `seq` past it if not.
+    fn seen(&mut self, event: &J) -> bool {
+        let Some(seq) = event["seq"].as_u64() else { return false };
+        if seq <= self.seq {
+            return true;
+        }
+        self.seq = seq;
+        false
+    }
+
+    /// Mark what one event touched in *batch*.
+    fn apply_event(&mut self, batch: &mut StaleBatch, event: &J) {
+        let uid = event["uid"].as_str().map(str::to_string);
+        match event["kind"].as_str().unwrap_or_default() {
+            // The structure: wires and ports change other nodes'
+            // "connected", groups and loads change everything.
+            "node_added" | "wire" | "group" | "ports" | "shape" | "rebound" | "loaded" => {
+                batch.out.graph = true
+            }
+            "node_removed" => {
+                batch.out.graph = true;
+                if let Some(uid) = uid.or_else(|| event["detail"].as_str().map(str::to_string)) {
+                    batch.out.removed.insert(uid);
                 }
-                "node_removed" => {
-                    out.graph = true;
-                    if let Some(uid) = uid.or_else(|| event["detail"].as_str().map(str::to_string)) {
-                        out.removed.insert(uid);
-                    }
-                }
-                "history" => {
-                    out.history = Some((
-                        event["revision"].as_i64().unwrap_or(self.revision),
-                        event["dirty"].as_bool().unwrap_or(self.dirty),
-                    ));
-                }
-                "step" => steps = true,
-                "settled" => {}
-                // §17.3: what a control client asked the front end to show. Not
-                // an edit and nothing to read back — a shell acts on it (its
-                // selection, its viewport, its banner).
-                "view.select" => {
-                    out.view_select = Some(
-                        event["uids"]
-                            .as_array()
-                            .map(|uids| uids.iter().filter_map(J::as_str).map(str::to_string).collect())
-                            .unwrap_or_default(),
-                    );
-                }
-                "view.focus" => out.view_focus = event["uid"].as_str().map(str::to_string),
-                "app.relaunch_requested" => {
-                    out.relaunch_requested = event["reason"].as_str().map(str::to_string)
-                }
-                "node.live" => {
-                    if let Some(uid) = uid {
-                        if let Some(node) = self.nodes.get_mut(&uid) {
-                            let run_gen = event["run_gen"].as_u64().unwrap_or(0);
-                            if run_gen < node.run_gen {
-                                continue;
-                            }
-                            if run_gen > node.run_gen {
-                                node.run_gen = run_gen;
-                                node.streams.clear();
-                                // A newer run's stream starts whole: what an
-                                // earlier run lost says nothing about it, and a
-                                // panel that kept the count would call a
-                                // complete run short (P7).
-                                node.stream_dropped.clear();
-                                node.progress = None;
-                                node.explicit_displays.clear();
-                            }
-                            node.live_run_gen = Some(node.run_gen);
-                            live_in_batch.insert(uid.clone());
-                            let mut touched_numeric_display = false;
-                            if let Some(displays) = event["displays"].as_object() {
-                                if !displays.is_empty() {
-                                    let entry = display_keys_in_batch.entry(uid.clone()).or_default();
-                                    for (k, v) in displays {
-                                        node.displays.insert(k.clone(), v.clone());
-                                        node.explicit_displays.insert(k.clone());
-                                        entry.insert(k.clone());
-                                        if v.is_number() {
-                                            touched_numeric_display = true;
-                                        }
-                                    }
-                                    node.described += 1;
-                                }
-                            }
-                            if let Some(p) = event["progress"].as_i64() {
-                                node.progress = Some(p.clamp(0, 100) as i32);
-                                if !touched_numeric_display {
-                                    node.explicit_displays
-                                        .retain(|k| !node.displays.get(k).is_some_and(J::is_number));
-                                }
-                            }
-                            if let Some(chunks) = event["streams"].as_array() {
-                                for chunk in chunks {
-                                    if let Some(port) = chunk.get("port").and_then(J::as_str) {
-                                        node.streams.push((port.to_string(), chunk["value"].clone()));
-                                    }
-                                }
-                            }
-                            // A port whose chunks the mailbox's cap refused: the
-                            // event says which and how many, so the count a panel
-                            // shows follows the stream it belongs to -- this run's
-                            // stream, which starts over with a newer `run_gen`.
-                            if let Some(truncated) = event["truncated"].as_array() {
-                                for entry in truncated {
-                                    if let Some(port) = entry["port"].as_str() {
-                                        let dropped = entry["dropped"].as_u64().unwrap_or(0);
-                                        *node.stream_dropped.entry(port.to_string()).or_insert(0) += dropped;
-                                    }
-                                }
-                            }
-                            out.live.insert(uid);
-                        }
-                    }
-                }
-                "computing" => {
-                    if let Some(uid) = uid {
-                        if !live_in_batch.contains(&uid) {
-                            if let Some(node) = self.nodes.get_mut(&uid) {
-                                node.live_run_gen = None;
-                                node.explicit_displays.clear();
-                                node.progress = None;
-                            }
-                        }
-                        out.nodes.insert(uid);
-                    }
-                }
-                "display" => {
-                    if let Some(uid) = uid {
-                        if let Some(key) = event["detail"].as_str() {
-                            if let Some(node) = self.nodes.get_mut(&uid) {
-                                node.explicit_displays.insert(key.to_string());
-                            }
-                            display_keys_in_batch.entry(uid.clone()).or_default().insert(key.to_string());
-                        }
-                        out.nodes.insert(uid);
-                    }
-                }
-                "evaluated" | "failed" => {
-                    if let Some(uid) = uid {
-                        if let Some(node) = self.nodes.get_mut(&uid) {
-                            if node.live_run_gen == Some(node.run_gen) {
-                                node.live_run_gen = None;
-                            } else {
-                                let kept = display_keys_in_batch.get(&uid);
-                                node.explicit_displays.retain(|k| {
-                                    !node.displays.get(k).is_some_and(J::is_number)
-                                        || kept.is_some_and(|s| s.contains(k))
-                                });
-                            }
-                        }
-                        out.nodes.insert(uid);
-                    }
-                }
-                _ => {
-                    // param, display, title, state, dirty, evaluated,
-                    // failed, ui, activity, execute, meta, color: one node.
-                    if let Some(uid) = uid {
-                        out.nodes.insert(uid);
-                    }
+            }
+            "history" => {
+                batch.out.history = Some((
+                    event["revision"].as_i64().unwrap_or(self.revision),
+                    event["dirty"].as_bool().unwrap_or(self.dirty),
+                ));
+            }
+            "step" => batch.steps = true,
+            "settled" => {}
+            "view.select" | "view.focus" | "app.relaunch_requested" => batch.apply_view_event(event),
+            "node.live" => self.apply_live_event(batch, uid, event),
+            "computing" => self.apply_computing_event(batch, uid),
+            "display" => self.apply_display_event(batch, uid, event),
+            "evaluated" | "failed" => self.apply_terminal_event(batch, uid),
+            _ => {
+                // param, display, title, state, dirty, evaluated,
+                // failed, ui, activity, execute, meta, color: one node.
+                if let Some(uid) = uid {
+                    batch.out.nodes.insert(uid);
                 }
             }
         }
-        if (steps || out.history.is_some()) && !out.graph && out.nodes.is_empty() {
-            // A change no node reported: layout and colour are the
-            // document's alone (a move, a resize, their undo).
-            out.graph = true;
+    }
+
+    /// `node.live`: the node's live frame, applied in place (no describe).
+    fn apply_live_event(&mut self, batch: &mut StaleBatch, uid: Option<String>, event: &J) {
+        let Some(uid) = uid else { return };
+        let Some(node) = self.nodes.get_mut(&uid) else { return };
+        let run_gen = event["run_gen"].as_u64().unwrap_or(0);
+        if run_gen < node.run_gen {
+            return;
         }
-        out
+        if run_gen > node.run_gen {
+            start_live_run(node, run_gen);
+        }
+        node.live_run_gen = Some(node.run_gen);
+        batch.live_in_batch.insert(uid.clone());
+        let touched_numeric_display = apply_live_displays(node, batch, &uid, event);
+        apply_live_progress(node, event, touched_numeric_display);
+        apply_live_streams(node, event);
+        batch.out.live.insert(uid);
+    }
+
+    /// `computing`: a run starts, unless a live frame of this batch already
+    /// spoke for it.
+    fn apply_computing_event(&mut self, batch: &mut StaleBatch, uid: Option<String>) {
+        let Some(uid) = uid else { return };
+        if !batch.live_in_batch.contains(&uid) {
+            if let Some(node) = self.nodes.get_mut(&uid) {
+                node.live_run_gen = None;
+                node.explicit_displays.clear();
+                node.progress = None;
+            }
+        }
+        batch.out.nodes.insert(uid);
+    }
+
+    /// `display`: an explicit `ctx.display` of the key in `detail`.
+    fn apply_display_event(&mut self, batch: &mut StaleBatch, uid: Option<String>, event: &J) {
+        let Some(uid) = uid else { return };
+        if let Some(key) = event["detail"].as_str() {
+            if let Some(node) = self.nodes.get_mut(&uid) {
+                node.explicit_displays.insert(key.to_string());
+            }
+            batch.display_keys_in_batch.entry(uid.clone()).or_default().insert(key.to_string());
+        }
+        batch.out.nodes.insert(uid);
+    }
+
+    /// `evaluated` / `failed`: a run ended.
+    fn apply_terminal_event(&mut self, batch: &mut StaleBatch, uid: Option<String>) {
+        let Some(uid) = uid else { return };
+        if let Some(node) = self.nodes.get_mut(&uid) {
+            if node.live_run_gen == Some(node.run_gen) {
+                node.live_run_gen = None;
+            } else {
+                let kept = batch.display_keys_in_batch.get(&uid);
+                node.explicit_displays.retain(|k| {
+                    !node.displays.get(k).is_some_and(J::is_number) || kept.is_some_and(|s| s.contains(k))
+                });
+            }
+        }
+        batch.out.nodes.insert(uid);
     }
 
     /// Follow the events since the last sync (pushed ones, then

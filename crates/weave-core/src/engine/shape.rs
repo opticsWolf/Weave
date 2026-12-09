@@ -11,7 +11,7 @@
 
 use super::*;
 
-use crate::node::Shape;
+use crate::node::{ParamSpec, PortSpec, Shape};
 
 impl Engine {
     // ── facts and parked wires (R6) ──────────────────────────────
@@ -123,54 +123,15 @@ impl Engine {
     /// brings the name back and the other end is still free. That is the
     /// canvas host's rule (`_apply_layout`); a restore parks nothing.
     fn apply_shape(&mut self, id: NodeId, shape: Shape, park: bool) {
-        let new_in: HashMap<String, TypeId> =
-            shape.inputs.iter().map(|p| (p.name.clone(), self.types.resolve(&p.datatype))).collect();
-        let new_out: HashMap<String, TypeId> =
-            shape.outputs.iter().map(|p| (p.name.clone(), self.types.resolve(&p.datatype))).collect();
+        let new_in = self.resolve_ports(&shape.inputs);
+        let new_out = self.resolve_ports(&shape.outputs);
 
         // 1. The wires that go: with a port that goes, or across a retype
         //    that cannot carry them.
         let mut parked: Vec<ParkedWire> = Vec::new();
         let mut retype_cut: Vec<(NodeId, String)> = Vec::new(); // (dst, input) to unlink
-        let node = self.n(id);
-        for p in &node.inputs {
-            let Some((src, out)) = &p.source else { continue };
-            let wire =
-                || ParkedWire { output: false, port: p.name.clone(), peer: *src, peer_port: out.clone() };
-            match new_in.get(&p.name) {
-                None => parked.push(wire()),
-                Some(&ty) if ty != p.ty => {
-                    let src_ty = self.port_type(*src, out, true);
-                    if src_ty.is_some_and(|s| !self.types.can_connect(s, ty)) {
-                        parked.push(wire());
-                        retype_cut.push((id, p.name.clone()));
-                    }
-                }
-                Some(_) => {}
-            }
-        }
-        for p in &node.outputs {
-            let new_ty = new_out.get(&p.name).copied();
-            for (dst, input) in &p.targets {
-                let wire = || ParkedWire {
-                    output: true,
-                    port: p.name.clone(),
-                    peer: *dst,
-                    peer_port: input.clone(),
-                };
-                match new_ty {
-                    None => parked.push(wire()),
-                    Some(ty) if ty != p.ty => {
-                        let dst_ty = self.port_type(*dst, input, false);
-                        if dst_ty.is_some_and(|d| !self.types.can_connect(ty, d)) {
-                            parked.push(wire());
-                            retype_cut.push((*dst, input.clone()));
-                        }
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
+        self.park_input_wires(id, &new_in, &mut parked, &mut retype_cut);
+        self.park_output_wires(id, &new_out, &mut parked, &mut retype_cut);
         // Inputs of other nodes that lose their source.
         let mut orphaned: Vec<(NodeId, String)> =
             parked.iter().filter(|w| w.output).map(|w| (w.peer, w.peer_port.clone())).collect();
@@ -180,93 +141,114 @@ impl Engine {
         }
 
         // 2. Ports: kept by name, retyped in place, removed with their wires.
-        let ports = |list: &[crate::node::PortSpec]| {
-            list.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect::<Vec<_>>()
-        };
+        let ports =
+            |list: &[PortSpec]| list.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect::<Vec<_>>();
         self.set_ports(id, ports(&shape.inputs), ports(&shape.outputs)).expect("live node");
 
-        // 3. Parameters, in the shape's order: a kept one keeps its value and
-        //    flag and takes the new declaration; a new one starts from its
-        //    parked value, if any, else its default.
-        let mut displays_gone: Vec<String> = Vec::new();
-        {
-            let node = self.n_mut(id);
-            let mut old = std::mem::take(&mut node.params);
-            let mut params = IndexMap::new();
-            for spec in shape.params {
-                let param = match old.shift_remove(&spec.name) {
-                    Some(p) => Param {
-                        role: spec.role,
-                        value: p.value,
-                        default: spec.default,
-                        persist: spec.persist,
-                        enabled: p.enabled,
-                        history: spec.history,
-                        recent: p.recent.into_iter().take(spec.history).collect(),
-                    },
-                    None => {
-                        let value =
-                            node.parked_values.remove(&spec.name).unwrap_or_else(|| spec.default.clone());
-                        if spec.role == Role::Display {
-                            node.displays.insert(spec.name.clone(), value.clone());
-                        }
-                        Param {
-                            role: spec.role,
-                            value,
-                            default: spec.default,
-                            persist: spec.persist,
-                            enabled: spec.enabled,
-                            history: spec.history,
-                            recent: Vec::new(),
-                        }
-                    }
-                };
-                params.insert(spec.name, param);
-            }
-            for (name, p) in old {
-                if park && p.persist {
-                    node.parked_values.insert(name.clone(), p.value);
-                }
-                if p.role == Role::Display {
-                    displays_gone.push(name);
-                }
-            }
-            for name in &displays_gone {
-                node.displays.shift_remove(name);
-            }
-            node.params = params;
-            // 4. Values of outputs that went.
-            node.cache.retain(|k, _| new_out.contains_key(k));
-            node.last_valid.retain(|k, _| new_out.contains_key(k));
-            node.port_defaults.retain(|k, _| new_out.contains_key(k));
-            node.gathered.retain(|k, _| new_in.contains_key(k) || node.params.contains_key(k));
-            if park {
-                node.parked_wires.extend(parked);
-            }
+        // 3. Parameters, in the shape's order.
+        let node = self.n_mut(id);
+        reshape_params(node, shape.params, park);
+        // 4. Values of outputs that went.
+        node.cache.retain(|k, _| new_out.contains_key(k));
+        node.last_valid.retain(|k, _| new_out.contains_key(k));
+        node.port_defaults.retain(|k, _| new_out.contains_key(k));
+        node.gathered.retain(|k, _| new_in.contains_key(k) || node.params.contains_key(k));
+        if park {
+            node.parked_wires.extend(parked);
         }
+
         let cut: Vec<(NodeId, String)> =
             orphaned.into_iter().chain(retype_cut.into_iter().filter(|(d, _)| *d != id)).collect();
-        for (dst, input) in &cut {
-            if self.contains(*dst) {
-                self.emit(Event::Wire(*dst, input.clone()));
-                if !self.host_driven {
-                    self.set_dirty(*dst);
+        self.announce_cut(&cut);
+        self.emit(Event::Ports(id));
+        self.emit(Event::Shape(id));
+        self.hand_back_structure_keys(cut);
+
+        // 5. Parked wires whose port is back.
+        self.unpark_wires(id);
+    }
+
+    /// Each declared port's name and resolved type.
+    fn resolve_ports(&self, ports: &[PortSpec]) -> HashMap<String, TypeId> {
+        ports.iter().map(|p| (p.name.clone(), self.types.resolve(&p.datatype))).collect()
+    }
+
+    /// The wires into the node's inputs that the new inputs *new_in* do not
+    /// keep: parked, and a retype's also listed to cut.
+    fn park_input_wires(
+        &self,
+        id: NodeId,
+        new_in: &HashMap<String, TypeId>,
+        parked: &mut Vec<ParkedWire>,
+        retype_cut: &mut Vec<(NodeId, String)>,
+    ) {
+        for p in &self.n(id).inputs {
+            let Some((src, out)) = &p.source else { continue };
+            let carries = |ty| self.port_type(*src, out, true).is_none_or(|s| self.types.can_connect(s, ty));
+            let Some(cut) = wire_fate(p.ty, new_in.get(&p.name).copied(), carries) else { continue };
+            parked.push(ParkedWire {
+                output: false,
+                port: p.name.clone(),
+                peer: *src,
+                peer_port: out.clone(),
+            });
+            if cut {
+                retype_cut.push((id, p.name.clone()));
+            }
+        }
+    }
+
+    /// The wires out of the node's outputs that the new outputs *new_out* do
+    /// not keep: parked, and a retype's also listed to cut.
+    fn park_output_wires(
+        &self,
+        id: NodeId,
+        new_out: &HashMap<String, TypeId>,
+        parked: &mut Vec<ParkedWire>,
+        retype_cut: &mut Vec<(NodeId, String)>,
+    ) {
+        for p in &self.n(id).outputs {
+            let new_ty = new_out.get(&p.name).copied();
+            for (dst, input) in &p.targets {
+                let carries =
+                    |ty| self.port_type(*dst, input, false).is_none_or(|d| self.types.can_connect(ty, d));
+                let Some(cut) = wire_fate(p.ty, new_ty, carries) else { continue };
+                parked.push(ParkedWire {
+                    output: true,
+                    port: p.name.clone(),
+                    peer: *dst,
+                    peer_port: input.clone(),
+                });
+                if cut {
+                    retype_cut.push((*dst, input.clone()));
                 }
             }
         }
-        self.emit(Event::Ports(id));
-        self.emit(Event::Shape(id));
-        // A cut wire that fed another dynamic node's structure key hands its
-        // shape back to its control, as unplugging it would.
+    }
+
+    /// Tell the inputs a reshape cut off (other nodes' and the node's own):
+    /// a wire event each, and dirty unless the host drives them.
+    fn announce_cut(&mut self, cut: &[(NodeId, String)]) {
+        for (dst, input) in cut {
+            if !self.contains(*dst) {
+                continue;
+            }
+            self.emit(Event::Wire(*dst, input.clone()));
+            if !self.host_driven {
+                self.set_dirty(*dst);
+            }
+        }
+    }
+
+    /// A cut wire that fed another dynamic node's structure key hands its
+    /// shape back to its control, as unplugging it would.
+    fn hand_back_structure_keys(&mut self, cut: Vec<(NodeId, String)>) {
         for (dst, input) in cut {
             if self.contains(dst) && self.n(dst).structure_keys.contains(&input) {
                 self.n_mut(dst).gathered.shift_remove(&input);
                 let _ = self.reshape(dst);
             }
         }
-
-        // 5. Parked wires whose port is back.
-        self.unpark_wires(id);
     }
 
     fn port_type(&self, id: NodeId, port: &str, output: bool) -> Option<TypeId> {
@@ -349,5 +331,78 @@ impl Engine {
         self.emit(Event::Rebound(id));
         self.set_dirty(id);
         Ok(())
+    }
+}
+
+/// What a reshape does to a wire on a port of type *old* that the new shape
+/// types *new* (`None`: the port goes): `None`, it stays; `Some(false)`, it
+/// is parked with its port; `Some(true)`, the retype cannot carry it
+/// (*carries* says so for the new type) -- parked and cut.
+fn wire_fate(old: TypeId, new: Option<TypeId>, carries: impl FnOnce(TypeId) -> bool) -> Option<bool> {
+    match new {
+        None => Some(false),
+        Some(ty) if ty != old => (!carries(ty)).then_some(true),
+        Some(_) => None,
+    }
+}
+
+/// The node's parameters, in the shape's order: a kept one keeps its value
+/// and flag and takes the new declaration; a new one starts from its parked
+/// value, if any, else its default. What goes is parked (with *park*) and
+/// its display dropped.
+fn reshape_params(node: &mut NodeData, specs: Vec<ParamSpec>, park: bool) {
+    let mut old = std::mem::take(&mut node.params);
+    let mut params = IndexMap::new();
+    for spec in specs {
+        let name = spec.name.clone();
+        let param = match old.shift_remove(&spec.name) {
+            Some(p) => kept_param(spec, p),
+            None => new_param(node, spec),
+        };
+        params.insert(name, param);
+    }
+    let mut displays_gone: Vec<String> = Vec::new();
+    for (name, p) in old {
+        if park && p.persist {
+            node.parked_values.insert(name.clone(), p.value);
+        }
+        if p.role == Role::Display {
+            displays_gone.push(name);
+        }
+    }
+    for name in &displays_gone {
+        node.displays.shift_remove(name);
+    }
+    node.params = params;
+}
+
+/// A parameter the new shape keeps: its value, flag and recent paths, under
+/// the new declaration.
+fn kept_param(spec: ParamSpec, p: Param) -> Param {
+    Param {
+        role: spec.role,
+        value: p.value,
+        default: spec.default,
+        persist: spec.persist,
+        enabled: p.enabled,
+        history: spec.history,
+        recent: p.recent.into_iter().take(spec.history).collect(),
+    }
+}
+
+/// A parameter the new shape brings: its parked value, else its default.
+fn new_param(node: &mut NodeData, spec: ParamSpec) -> Param {
+    let value = node.parked_values.remove(&spec.name).unwrap_or_else(|| spec.default.clone());
+    if spec.role == Role::Display {
+        node.displays.insert(spec.name.clone(), value.clone());
+    }
+    Param {
+        role: spec.role,
+        value,
+        default: spec.default,
+        persist: spec.persist,
+        enabled: spec.enabled,
+        history: spec.history,
+        recent: Vec::new(),
     }
 }

@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 use weave_contracts::Policy;
 use weave_lint::{Finding, Severity};
 
-use crate::manifest::{finding, split_id, Component, FoundSet, Manifest, ProviderKind, FIRST_PARTY};
+use crate::manifest::{
+    finding, split_id, Component, FoundSet, Manifest, ProviderKind, Requirement, FIRST_PARTY,
+};
 
 /// What the host is: its version, its contract policy, and the providers
 /// and native crates it has.
@@ -233,45 +235,12 @@ pub fn requirement_target<'a>(
 /// (full id → version).
 pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, Version>) -> Resolution {
     let mut res = Resolution::default();
-    // Duplicate full ids: none of the copies loads. Short ids may repeat
-    // across publishers.
-    let mut count: BTreeMap<String, usize> = BTreeMap::new();
-    for f in &found {
-        if let Some(m) = &f.manifest {
-            *count.entry(m.full_id()).or_default() += 1;
-        }
-    }
+    let count = full_id_counts(&found);
     let mut candidates: BTreeMap<String, Planned> = BTreeMap::new();
     for f in found {
-        let key = f.id();
-        let mut findings = f.findings;
-        let Some(m) = f.manifest else {
-            res.refused.insert(key, (f.dir, None, findings));
-            continue;
-        };
-        let full = m.full_id();
-        if count[&full] > 1 {
-            findings.push(finding(
-                "WL308",
-                Severity::Error,
-                &m.id,
-                "plugin.id",
-                format!(
-                    "{} sets have the id {full:?}; none of them loads ({})",
-                    count[&full],
-                    f.dir.display()
-                ),
-            ));
-            let key = format!("{full}@{}", f.dir.display());
-            res.refused.insert(key, (f.dir, Some(m), findings));
-            continue;
+        if let Some((full, planned)) = admit(f, host, &count, &mut res) {
+            candidates.insert(full, planned);
         }
-        let components = verify(&m, &f.dir, host, &mut findings);
-        if has_error(&findings) {
-            res.refused.insert(full, (f.dir, Some(m), findings));
-            continue;
-        }
-        candidates.insert(full, Planned { manifest: m, dir: f.dir, components, findings });
     }
     // Every full id a requirement may name: loaded, about to load, refused.
     let mut known: Vec<String> = loaded.keys().cloned().collect();
@@ -279,105 +248,180 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
     known.extend(res.refused.values().filter_map(|(_, m, _)| m.as_ref().map(Manifest::full_id)));
 
     // Order by requirements; refuse what cannot be satisfied, transitively.
-    let mut done: BTreeSet<String> = BTreeSet::new();
-    let mut visiting: Vec<String> = Vec::new();
-    #[allow(clippy::too_many_arguments)]
-    fn visit(
-        id: &str,
-        known: &[String],
-        candidates: &mut BTreeMap<String, Planned>,
-        loaded: &BTreeMap<String, Version>,
-        done: &mut BTreeSet<String>,
-        visiting: &mut Vec<String>,
-        res: &mut Resolution,
-    ) -> bool {
-        if done.contains(id) {
+    let ids: Vec<String> = candidates.keys().cloned().collect();
+    let mut resolver =
+        Resolver { known, candidates, loaded, done: BTreeSet::new(), visiting: Vec::new(), res };
+    for id in ids {
+        resolver.visit(&id);
+    }
+    resolver.res
+}
+
+/// How many found sets carry each full id. Duplicate full ids: none of the
+/// copies loads. Short ids may repeat across publishers.
+fn full_id_counts(found: &[FoundSet]) -> BTreeMap<String, usize> {
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for m in found.iter().filter_map(|f| f.manifest.as_ref()) {
+        *count.entry(m.full_id()).or_default() += 1;
+    }
+    count
+}
+
+/// One found set, as a candidate to load (by full id) -- or refused into
+/// *res*: unreadable, a duplicate id, or failing its static checks.
+fn admit(
+    f: FoundSet,
+    host: &HostInfo,
+    count: &BTreeMap<String, usize>,
+    res: &mut Resolution,
+) -> Option<(String, Planned)> {
+    let key = f.id();
+    let mut findings = f.findings;
+    let Some(m) = f.manifest else {
+        res.refused.insert(key, (f.dir, None, findings));
+        return None;
+    };
+    let full = m.full_id();
+    if count[&full] > 1 {
+        findings.push(finding(
+            "WL308",
+            Severity::Error,
+            &m.id,
+            "plugin.id",
+            format!("{} sets have the id {full:?}; none of them loads ({})", count[&full], f.dir.display()),
+        ));
+        let key = format!("{full}@{}", f.dir.display());
+        res.refused.insert(key, (f.dir, Some(m), findings));
+        return None;
+    }
+    let components = verify(&m, &f.dir, host, &mut findings);
+    if has_error(&findings) {
+        res.refused.insert(full, (f.dir, Some(m), findings));
+        return None;
+    }
+    Some((full, Planned { manifest: m, dir: f.dir, components, findings }))
+}
+
+/// The requirement walk: a depth-first visit that orders each set after
+/// what it requires and refuses what cannot be satisfied, transitively.
+struct Resolver<'a> {
+    /// Every full id a requirement may name.
+    known: Vec<String>,
+    candidates: BTreeMap<String, Planned>,
+    loaded: &'a BTreeMap<String, Version>,
+    done: BTreeSet<String>,
+    /// The sets being visited, outermost first (a cycle shows up here).
+    visiting: Vec<String>,
+    res: Resolution,
+}
+
+impl Resolver<'_> {
+    /// Order set *id* after its requirements: whether it loads.
+    fn visit(&mut self, id: &str) -> bool {
+        if self.done.contains(id) {
             return true;
         }
-        if res.refused.contains_key(id) {
+        if self.res.refused.contains_key(id) {
             return false;
         }
-        if let Some(at) = visiting.iter().position(|v| v == id) {
-            let cycle = visiting[at..].join(" -> ");
-            for member in &visiting[at..] {
-                if let Some(p) = candidates.remove(member) {
-                    let mut findings = p.findings;
-                    findings.push(finding(
-                        "WL307",
-                        Severity::Error,
-                        member,
-                        "plugin.requires",
-                        format!("the sets require each other: {cycle} -> {id}"),
-                    ));
-                    res.refused.insert(member.clone(), (p.dir, Some(p.manifest), findings));
-                }
-            }
+        if let Some(at) = self.visiting.iter().position(|v| v == id) {
+            self.refuse_cycle(at, id);
             return false;
         }
-        let Some(p) = candidates.get(id) else { return false };
+        let Some(p) = self.candidates.get(id) else { return false };
         let requires = p.manifest.requires.clone();
-        visiting.push(id.to_string());
+        self.visiting.push(id.to_string());
         let mut problems = Vec::new();
         for req in &requires {
-            let target = match requirement_target(&req.id, known.iter()) {
-                Ok(Some(t)) => t,
-                Ok(None) => req.id.clone(),
-                Err(several) => {
-                    problems.push(format!(
-                        "it requires {}, which names {} sets ({}); name the publisher",
-                        req.id,
-                        several.len(),
-                        several.join(", ")
-                    ));
-                    continue;
-                }
-            };
-            let planned = |res: &Resolution| {
-                res.order.iter().find(|q| q.manifest.full_id() == target).map(|q| q.manifest.version.clone())
-            };
-            let version = if let Some(v) = loaded.get(&target) {
-                Some(v.clone())
-            } else if done.contains(&target) {
-                planned(res)
-            } else if candidates.contains_key(&target) || visiting.contains(&target) {
-                if visit(&target, known, candidates, loaded, done, visiting, res) {
-                    planned(res)
-                } else {
-                    problems.push(format!("it requires {}, which does not load", req.id));
-                    None
-                }
-            } else if res.refused.contains_key(&target) {
-                problems.push(format!("it requires {}, which does not load", req.id));
-                None
-            } else {
-                problems.push(format!("it requires {} {}, which is not installed", req.id, req.versions));
-                None
-            };
-            if let Some(v) = version {
-                if !req.versions.matches(&v) {
-                    problems.push(format!(
-                        "it requires {} {}, and {} {v} is installed",
-                        req.id, req.versions, req.id
-                    ));
-                }
-            }
+            self.check_requirement(req, &mut problems);
         }
-        visiting.pop();
-        let Some(mut p) = candidates.remove(id) else { return false };
+        self.visiting.pop();
+        let Some(mut p) = self.candidates.remove(id) else { return false };
         if !problems.is_empty() {
             for msg in problems {
                 p.findings.push(finding("WL306", Severity::Error, id, "plugin.requires", msg));
             }
-            res.refused.insert(id.to_string(), (p.dir, Some(p.manifest), p.findings));
+            self.res.refused.insert(id.to_string(), (p.dir, Some(p.manifest), p.findings));
             return false;
         }
-        done.insert(id.to_string());
-        res.order.push(p);
+        self.done.insert(id.to_string());
+        self.res.order.push(p);
         true
     }
-    let ids: Vec<String> = candidates.keys().cloned().collect();
-    for id in ids {
-        visit(&id, &known, &mut candidates, loaded, &mut done, &mut visiting, &mut res);
+
+    /// The sets from `visiting[at]` on require each other, back to *id*:
+    /// none of them loads.
+    fn refuse_cycle(&mut self, at: usize, id: &str) {
+        let cycle = self.visiting[at..].join(" -> ");
+        for member in &self.visiting[at..] {
+            let Some(p) = self.candidates.remove(member) else { continue };
+            let mut findings = p.findings;
+            findings.push(finding(
+                "WL307",
+                Severity::Error,
+                member,
+                "plugin.requires",
+                format!("the sets require each other: {cycle} -> {id}"),
+            ));
+            self.res.refused.insert(member.clone(), (p.dir, Some(p.manifest), findings));
+        }
     }
-    res
+
+    /// Whether *req* is met, pushing what is wrong with it onto *problems*.
+    fn check_requirement(&mut self, req: &Requirement, problems: &mut Vec<String>) {
+        let target = match requirement_target(&req.id, self.known.iter()) {
+            Ok(Some(t)) => t,
+            Ok(None) => req.id.clone(),
+            Err(several) => {
+                problems.push(format!(
+                    "it requires {}, which names {} sets ({}); name the publisher",
+                    req.id,
+                    several.len(),
+                    several.join(", ")
+                ));
+                return;
+            }
+        };
+        let Some(v) = self.requirement_version(req, &target, problems) else { return };
+        if !req.versions.matches(&v) {
+            problems
+                .push(format!("it requires {} {}, and {} {v} is installed", req.id, req.versions, req.id));
+        }
+    }
+
+    /// The version of *target* that *req* would get: loaded, or ordered to
+    /// load (visiting it first if need be). `None`, with the problem pushed,
+    /// when it does not load or is not installed -- or `None` alone when an
+    /// ordered set is somehow missing from the order.
+    fn requirement_version(
+        &mut self,
+        req: &Requirement,
+        target: &str,
+        problems: &mut Vec<String>,
+    ) -> Option<Version> {
+        if let Some(v) = self.loaded.get(target) {
+            return Some(v.clone());
+        }
+        if self.done.contains(target) {
+            return self.planned_version(target);
+        }
+        if self.candidates.contains_key(target) || self.visiting.iter().any(|v| v == target) {
+            if self.visit(target) {
+                return self.planned_version(target);
+            }
+            problems.push(format!("it requires {}, which does not load", req.id));
+            return None;
+        }
+        if self.res.refused.contains_key(target) {
+            problems.push(format!("it requires {}, which does not load", req.id));
+            return None;
+        }
+        problems.push(format!("it requires {} {}, which is not installed", req.id, req.versions));
+        None
+    }
+
+    /// The version of *target* in the load order, if it is there.
+    fn planned_version(&self, target: &str) -> Option<Version> {
+        self.res.order.iter().find(|q| q.manifest.full_id() == target).map(|q| q.manifest.version.clone())
+    }
 }

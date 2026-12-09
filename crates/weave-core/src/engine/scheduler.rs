@@ -531,7 +531,51 @@ impl Engine {
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
 
         // Effects the compute made happen whatever its outcome.
-        let ctx = std::mem::take(&mut job.ctx);
+        self.apply_compute_effects(id, std::mem::take(&mut job.ctx));
+
+        // A kernel that handed its work to a run elsewhere: the node keeps
+        // computing (without a job) until the run's ending arrives
+        // ([`Engine::finish_detached`]), and serves the cache it has until
+        // then. An edit that came in mid-compute is *inputs changed*, not a
+        // reason to throw the run away.
+        if let Ok(KernelOutput::Detached { token }) = &result {
+            let node = self.n_mut(id);
+            node.detached = Some(DetachedRun { token: token.clone(), run_gen: job.run_gen });
+            node.inputs_changed |= std::mem::take(&mut node.rerun);
+            node.dirty = true;
+            node.last_error = None;
+            return;
+        }
+
+        let normalized = result.and_then(|out| normalize(out, &output_names));
+        let succeeded = normalized.is_ok();
+        self.commit_result(id, normalized);
+        let mut failed_hook = succeeded && self.reshape_finished(id, &job.inputs);
+        // `on_finished`, while the node still counts as computing (a nested
+        // `ui.execute()` is turned away, as in Python). A hook that raises
+        // fails the evaluation, as an exception in `on_evaluate_finished`
+        // does; downstream is woken all the same.
+        if succeeded && !failed_hook {
+            failed_hook = self.run_on_finished(id);
+        }
+        if !self.contains(id) {
+            return;
+        }
+        self.n_mut(id).computing = false;
+        if succeeded && !failed_hook {
+            self.emit(Event::Evaluated(id));
+            self.mark_downstream_dirty(id);
+        } else if failed_hook {
+            self.emit(Event::Failed(id));
+            self.mark_downstream_dirty(id);
+        } else {
+            self.emit(Event::Failed(id));
+        }
+    }
+
+    /// The displays, streams and progress a compute left, whatever its
+    /// outcome.
+    fn apply_compute_effects(&mut self, id: NodeId, ctx: Context) {
         let mut shown = Vec::new();
         let streams = ctx.streams;
         {
@@ -553,103 +597,59 @@ impl Engine {
         for (port, value) in streams {
             self.forward_stream(id, &port, &value);
         }
+    }
 
-        // A kernel that handed its work to a run elsewhere: the node keeps
-        // computing (without a job) until the run's ending arrives
-        // ([`Engine::finish_detached`]), and serves the cache it has until
-        // then. An edit that came in mid-compute is *inputs changed*, not a
-        // reason to throw the run away.
-        if let Ok(KernelOutput::Detached { token }) = &result {
-            let node = self.n_mut(id);
-            node.detached = Some(DetachedRun { token: token.clone(), run_gen: job.run_gen });
-            node.inputs_changed |= std::mem::take(&mut node.rerun);
-            node.dirty = true;
-            node.last_error = None;
-            return;
+    /// Commit a compute's normalized outcome: its outputs into the cache, or
+    /// its error onto the node.
+    fn commit_result(&mut self, id: NodeId, normalized: Result<ValueMap, KernelError>) {
+        let node = self.n_mut(id);
+        let results = match normalized {
+            Ok(results) => results,
+            Err(error) => return fail_node(node, error),
+        };
+        if node.state == NodeState::Error {
+            node.state = NodeState::Normal;
         }
+        node.cache =
+            results.iter().map(|(k, v)| (k.clone(), CacheEntry { value: v.clone(), valid: true })).collect();
+        node.dirty = std::mem::take(&mut node.rerun);
+        for (k, v) in results {
+            node.last_valid.insert(k, v);
+        }
+        node.last_error = None;
+    }
 
-        let normalized = result.and_then(|out| normalize(out, &output_names));
-        let succeeded = normalized.is_ok();
+    /// A dynamic node takes the shape its gathered inputs call for
+    /// (`on_evaluate_finished`), before `on_finished` runs. A shape that
+    /// cannot be built fails the evaluation, as a raising hook does: returns
+    /// whether it did.
+    fn reshape_finished(&mut self, id: NodeId, inputs: &ValueMap) -> bool {
         let node = self.n_mut(id);
-        match normalized {
-            Ok(results) => {
-                if node.state == NodeState::Error {
-                    node.state = NodeState::Normal;
-                }
-                node.cache = results
-                    .iter()
-                    .map(|(k, v)| (k.clone(), CacheEntry { value: v.clone(), valid: true }))
-                    .collect();
-                node.dirty = std::mem::take(&mut node.rerun);
-                for (k, v) in results {
-                    node.last_valid.insert(k, v);
-                }
-                node.last_error = None;
-            }
-            Err(error) => {
-                for entry in node.cache.values_mut() {
-                    entry.valid = false;
-                }
-                node.last_error = Some(error);
-                node.state = NodeState::Error;
+        if node.structure_keys.is_empty() {
+            return false;
+        }
+        for key in node.structure_keys.clone() {
+            if let Some(v) = inputs.get(&key) {
+                node.gathered.insert(key, v.clone());
             }
         }
-        // A dynamic node takes the shape its gathered inputs call for
-        // (`on_evaluate_finished`), before `on_finished` runs. A shape that
-        // cannot be built fails the evaluation, as a raising hook does.
-        let mut failed_hook = false;
-        if succeeded && !node.structure_keys.is_empty() {
-            for key in node.structure_keys.clone() {
-                if let Some(v) = job.inputs.get(&key) {
-                    node.gathered.insert(key, v.clone());
-                }
-            }
-            if let Err(EngineError::Hook { error, .. }) = self.reshape(id) {
-                let node = self.n_mut(id);
-                for entry in node.cache.values_mut() {
-                    entry.valid = false;
-                }
-                node.last_error = Some(error);
-                node.state = NodeState::Error;
-                failed_hook = true;
-            }
+        let Err(EngineError::Hook { error, .. }) = self.reshape(id) else { return false };
+        fail_node(self.n_mut(id), error);
+        true
+    }
+
+    /// Run the node's `on_finished` hook, if it wants one: returns whether it
+    /// raised (and so failed the node).
+    fn run_on_finished(&mut self, id: NodeId) -> bool {
+        let Some(hooks) = self.n(id).hooks.clone().filter(|h| h.wants_finished()) else { return false };
+        let mut ui = self.ui_for(id);
+        let error = hooks.on_finished(&mut ui).err();
+        let _ = self.apply_ui(id, ui.into_effects());
+        let Some(error) = error else { return false };
+        if self.contains(id) {
+            fail_node(self.n_mut(id), error);
         }
-        // `on_finished`, while the node still counts as computing (a nested
-        // `ui.execute()` is turned away, as in Python). A hook that raises
-        // fails the evaluation, as an exception in `on_evaluate_finished`
-        // does; downstream is woken all the same.
-        let node = self.n_mut(id);
-        let hooks =
-            if succeeded && !failed_hook { node.hooks.clone().filter(|h| h.wants_finished()) } else { None };
-        if let Some(hooks) = hooks {
-            let mut ui = self.ui_for(id);
-            let error = hooks.on_finished(&mut ui).err();
-            let _ = self.apply_ui(id, ui.into_effects());
-            if let Some(error) = error {
-                if self.contains(id) {
-                    let node = self.n_mut(id);
-                    for entry in node.cache.values_mut() {
-                        entry.valid = false;
-                    }
-                    node.last_error = Some(error);
-                    node.state = NodeState::Error;
-                }
-                failed_hook = true;
-            }
-        }
-        if !self.contains(id) {
-            return;
-        }
-        self.n_mut(id).computing = false;
-        if succeeded && !failed_hook {
-            self.emit(Event::Evaluated(id));
-            self.mark_downstream_dirty(id);
-        } else if failed_hook {
-            self.emit(Event::Failed(id));
-            self.mark_downstream_dirty(id);
-        } else {
-            self.emit(Event::Failed(id));
-        }
+        true
     }
 
     /// Apply a detached run's ending: the last step of a run the kernel
@@ -688,11 +688,7 @@ impl Engine {
             }
             DetachedOutcome::Failed { message, traceback } => {
                 let node = self.n_mut(id);
-                for entry in node.cache.values_mut() {
-                    entry.valid = false;
-                }
-                node.last_error = Some(KernelError { message, traceback, payload: None });
-                node.state = NodeState::Error;
+                fail_node(node, KernelError { message, traceback, payload: None });
                 node.computing = false;
                 node.dirty = true;
                 self.emit(Event::Failed(id));
@@ -729,25 +725,7 @@ impl Engine {
         // `on_finished`, while the node still counts as computing (a nested
         // `ui.execute()` is turned away, as in Python); a hook that raises
         // fails the run, as it fails a job.
-        let node = self.n(id);
-        let hooks = node.hooks.clone().filter(|h| h.wants_finished());
-        let mut failed_hook = false;
-        if let Some(hooks) = hooks {
-            let mut ui = self.ui_for(id);
-            let error = hooks.on_finished(&mut ui).err();
-            let _ = self.apply_ui(id, ui.into_effects());
-            if let Some(error) = error {
-                if self.contains(id) {
-                    let node = self.n_mut(id);
-                    for entry in node.cache.values_mut() {
-                        entry.valid = false;
-                    }
-                    node.last_error = Some(error);
-                    node.state = NodeState::Error;
-                }
-                failed_hook = true;
-            }
-        }
+        let failed_hook = self.run_on_finished(id);
         if !self.contains(id) {
             return Ok(true);
         }
@@ -775,30 +753,15 @@ impl Engine {
             self.n(id).inputs.iter().map(|p| (p.name.clone(), p.ty, p.source.clone())).collect();
         let mut gathered = ValueMap::new();
         for (name, ty, source) in ports {
-            let mut value = Value::None;
-            if let Some(v) = overrides.and_then(|o| o.get(&name)) {
+            let mut value = match overrides.and_then(|o| o.get(&name)) {
                 // The host pulled this one itself (a source it evaluates).
-                value = v.clone();
-            } else if let Some((src, out)) = source {
-                if self.contains(src) {
-                    let pulled = match visited.as_deref_mut() {
-                        Some(v) => self.request_in(src, &out, v, site),
-                        None => self.request_in(src, &out, &mut HashSet::new(), site),
-                    };
-                    if let Pulled::Value(v) = pulled {
-                        let src_ty = self.n(src).outputs.iter().find(|p| p.name == out).map(|p| p.ty);
-                        value = match src_ty {
-                            Some(src_ty) => self.convert(v, src_ty, ty, site)?,
-                            None => v,
-                        };
-                    }
-                }
-            }
+                Some(v) => v.clone(),
+                None => self.resolve_port_input(source, ty, visited.as_deref_mut(), site)?,
+            };
             if value.is_none() {
-                if let Some(param) = self.n(id).params.get(&name) {
-                    if param.role.backs_input() {
-                        value = param.value.clone();
-                    }
+                let backing = self.n(id).params.get(&name).filter(|p| p.role.backs_input());
+                if let Some(param) = backing {
+                    value = param.value.clone();
                 }
             }
             gathered.insert(name, value);
@@ -809,6 +772,31 @@ impl Engine {
             }
         }
         Ok(gathered)
+    }
+
+    /// What an input of type *ty* wired from *source* receives: its source
+    /// pulled and converted across the wire; `None` when it is unwired, its
+    /// source is gone, or the source hands on no value (disabled).
+    fn resolve_port_input(
+        &mut self,
+        source: Option<Wire>,
+        ty: TypeId,
+        visited: Option<&mut HashSet<NodeId>>,
+        site: &str,
+    ) -> Result<Value, KernelError> {
+        let Some((src, out)) = source else { return Ok(Value::None) };
+        if !self.contains(src) {
+            return Ok(Value::None);
+        }
+        let pulled = match visited {
+            Some(v) => self.request_in(src, &out, v, site),
+            None => self.request_in(src, &out, &mut HashSet::new(), site),
+        };
+        let Pulled::Value(v) = pulled else { return Ok(Value::None) };
+        match self.n(src).outputs.iter().find(|p| p.name == out).map(|p| p.ty) {
+            Some(src_ty) => self.convert(v, src_ty, ty, site),
+            None => Ok(v),
+        }
     }
 
     /// A value across a wire (`convert_for_port`): unchanged unless the
@@ -1108,4 +1096,13 @@ impl Engine {
         }
         Ok(done)
     }
+}
+
+/// Fail *node* with *error*: its cache goes invalid and it shows the error.
+fn fail_node(node: &mut NodeData, error: KernelError) {
+    for entry in node.cache.values_mut() {
+        entry.valid = false;
+    }
+    node.last_error = Some(error);
+    node.state = NodeState::Error;
 }

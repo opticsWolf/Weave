@@ -548,6 +548,11 @@ impl Verdict {
     }
 }
 
+/// *diag*, placed at node *raw*.
+fn at_node(raw: &LoadedNode, diag: Diagnostic) -> Diagnostic {
+    diag.at(&raw.uid, &raw.class_name, &raw.title)
+}
+
 /// Check one node against the §3 matrix, pushing every refusal it earns.
 fn classify_node(
     raw: &LoadedNode,
@@ -557,116 +562,149 @@ fn classify_node(
     diags: &mut Vec<Diagnostic>,
 ) -> Verdict {
     let class = raw.class_name.as_str();
-    let at = |diag: Diagnostic| diag.at(&raw.uid, class, &raw.title);
 
     // Row 5, the V6 side: refused by name, with what to build instead.
     if let Some((_, replacement)) = LEGACY_V6_SILK_CLASSES.iter().find(|(c, _)| *c == class) {
         diags.push(
-            at(Diagnostic::error(WC_V6_SILK, format!("V6 Silk class; in v7 this node is `{replacement}`")))
-                .fixing(
-                    "V6 Silk graphs are unsupported in v7; recreate the node using its `silk.*` replacement",
-                ),
+            at_node(
+                raw,
+                Diagnostic::error(WC_V6_SILK, format!("V6 Silk class; in v7 this node is `{replacement}`")),
+            )
+            .fixing("V6 Silk graphs are unsupported in v7; recreate the node using its `silk.*` replacement"),
         );
         return Verdict::of(KernelClass::LegacyV6Silk);
     }
-
-    // Row 5: v7 Silk needs SilkRuntime and its sidecars. An M7.1
-    // `--target exe --features silk` compile links them headlessly and an
-    // M7.2 `--target app --features silk` compile links them in the window;
-    // every other compile refuses the node.
     if class.starts_with("silk.") {
-        if opts.has_silk() && matches!(opts.target, CompileTarget::Exe | CompileTarget::App) {
-            return Verdict {
-                class: KernelClass::Silk,
-                suite: Some(Suite::Silk),
-                action_to_fire: None,
-                plugin: None,
-            };
-        }
-        diags.push(
-            at(Diagnostic::error(WC_UNSUPPORTED, "Silk nodes require SilkRuntime and native sidecars"))
-                .fixing(SILK_FIX),
-        );
-        return Verdict::of(KernelClass::Silk);
+        return classify_silk(raw, opts, diags);
     }
-
     // Row 6: no nested WASM on any target.
     if class == "WasmFunctionNode" {
         diags.push(
-            at(Diagnostic::error(WC_UNSUPPORTED, "nested WASM component loading is not supported"))
+            at_node(raw, Diagnostic::error(WC_UNSUPPORTED, "nested WASM component loading is not supported"))
                 .fixing("inline the component's Rust crate as a static plugin or run in `weave`"),
         );
         return Verdict::of(KernelClass::ExternalDynamic);
     }
-
-    if let Some(info) = info {
-        let canonical = info.class_name.as_str();
-        let row = if DISPLAY_SINKS.contains(&canonical) {
-            KernelClass::DisplaySink
-        } else if TIMERS.contains(&canonical) {
-            KernelClass::InteractiveTimer
-        } else if SAVERS.contains(&canonical) {
-            KernelClass::InteractiveAction
-        } else if FILESYSTEM_KINDS.contains(&canonical) {
-            KernelClass::FilesystemIo
-        } else {
-            KernelClass::PureCompute
-        };
-        let mut verdict = Verdict { suite: Some(info.suite), ..Verdict::of(row) };
-        match row {
-            // A timer is wall clock: `--headless-actions` cannot start it.
-            KernelClass::InteractiveTimer if opts.target.is_headless() => {
-                diags.push(
-                    at(Diagnostic::error(WC_INTERACTIVE, "wall-clock timer node in a headless target"))
-                        .fixing(
-                            "wire the dataflow that needs it to a graph output, or use `--target app`; \
-                         `--headless-actions` does not run a timer",
-                        ),
-                );
-            }
-            // A saver is allowed only where its button can be pressed for it.
-            KernelClass::InteractiveAction => match (opts.target, info.action_control()) {
-                (CompileTarget::Exe, Some(action)) if opts.headless_actions => {
-                    verdict.action_to_fire = Some(action);
-                }
-                // M7.2: the mirrored `Action` control is the button, and a
-                // person presses it -- nothing fires on their behalf.
-                (CompileTarget::App, _) => {}
-                (CompileTarget::Exe, None) => {
-                    diags.push(at(Diagnostic::error(
-                        WC_INTERACTIVE,
-                        "interactive saver node with no `Action` control to fire",
-                    )));
-                }
-                _ => {
-                    diags.push(
-                        at(Diagnostic::error(
-                            WC_INTERACTIVE,
-                            "interactive `Action`-gated saver node in headless target",
-                        ))
-                        .fixing(
-                            "wire data to a graph output, pass `--headless-actions` with `--target exe`, \
-                             or use `--target app`",
-                        ),
-                    );
-                }
-            },
-            _ => {}
-        }
-        return verdict;
+    match info {
+        Some(info) => classify_builtin(raw, info, opts, diags),
+        None => classify_plugin(raw, plugins, diags),
     }
+}
 
-    // Row 6: not a built-in class. A plugin set may claim it -- with a Rust
-    // crate to link (`[build.static]`) or with a Python worker, which a
-    // compiled target never runs.
-    match plugins.claim(class) {
+/// Row 5: v7 Silk needs SilkRuntime and its sidecars. An M7.1
+/// `--target exe --features silk` compile links them headlessly and an
+/// M7.2 `--target app --features silk` compile links them in the window;
+/// every other compile refuses the node.
+fn classify_silk(raw: &LoadedNode, opts: &CompileOptions, diags: &mut Vec<Diagnostic>) -> Verdict {
+    if opts.has_silk() && matches!(opts.target, CompileTarget::Exe | CompileTarget::App) {
+        return Verdict {
+            class: KernelClass::Silk,
+            suite: Some(Suite::Silk),
+            action_to_fire: None,
+            plugin: None,
+        };
+    }
+    diags.push(
+        at_node(raw, Diagnostic::error(WC_UNSUPPORTED, "Silk nodes require SilkRuntime and native sidecars"))
+            .fixing(SILK_FIX),
+    );
+    Verdict::of(KernelClass::Silk)
+}
+
+/// The §3 row a built-in class falls in.
+fn builtin_row(canonical: &str) -> KernelClass {
+    if DISPLAY_SINKS.contains(&canonical) {
+        KernelClass::DisplaySink
+    } else if TIMERS.contains(&canonical) {
+        KernelClass::InteractiveTimer
+    } else if SAVERS.contains(&canonical) {
+        KernelClass::InteractiveAction
+    } else if FILESYSTEM_KINDS.contains(&canonical) {
+        KernelClass::FilesystemIo
+    } else {
+        KernelClass::PureCompute
+    }
+}
+
+/// A class a suite carries: its row, and whether the target can run it.
+fn classify_builtin(
+    raw: &LoadedNode,
+    info: &ClassInfo,
+    opts: &CompileOptions,
+    diags: &mut Vec<Diagnostic>,
+) -> Verdict {
+    let row = builtin_row(info.class_name.as_str());
+    let mut verdict = Verdict { suite: Some(info.suite), ..Verdict::of(row) };
+    match row {
+        // A timer is wall clock: `--headless-actions` cannot start it.
+        KernelClass::InteractiveTimer if opts.target.is_headless() => {
+            diags.push(
+                at_node(raw, Diagnostic::error(WC_INTERACTIVE, "wall-clock timer node in a headless target"))
+                    .fixing(
+                        "wire the dataflow that needs it to a graph output, or use `--target app`; \
+                         `--headless-actions` does not run a timer",
+                    ),
+            );
+        }
+        KernelClass::InteractiveAction => verdict.action_to_fire = check_saver(raw, info, opts, diags),
+        _ => {}
+    }
+    verdict
+}
+
+/// A saver is allowed only where its button can be pressed for it: the
+/// action to fire on the caller's behalf, if any.
+fn check_saver(
+    raw: &LoadedNode,
+    info: &ClassInfo,
+    opts: &CompileOptions,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<String> {
+    match (opts.target, info.action_control()) {
+        (CompileTarget::Exe, Some(action)) if opts.headless_actions => return Some(action),
+        // M7.2: the mirrored `Action` control is the button, and a
+        // person presses it -- nothing fires on their behalf.
+        (CompileTarget::App, _) => {}
+        (CompileTarget::Exe, None) => {
+            diags.push(at_node(
+                raw,
+                Diagnostic::error(WC_INTERACTIVE, "interactive saver node with no `Action` control to fire"),
+            ));
+        }
+        _ => {
+            diags.push(
+                at_node(
+                    raw,
+                    Diagnostic::error(
+                        WC_INTERACTIVE,
+                        "interactive `Action`-gated saver node in headless target",
+                    ),
+                )
+                .fixing(
+                    "wire data to a graph output, pass `--headless-actions` with `--target exe`, \
+                     or use `--target app`",
+                ),
+            );
+        }
+    }
+    None
+}
+
+/// Row 6: not a built-in class. A plugin set may claim it -- with a Rust
+/// crate to link (`[build.static]`) or with a Python worker, which a
+/// compiled target never runs.
+fn classify_plugin(raw: &LoadedNode, plugins: &mut PluginRoots<'_>, diags: &mut Vec<Diagnostic>) -> Verdict {
+    match plugins.claim(&raw.class_name) {
         Some(Claim::Python { set_id }) => {
             diags.push(
-                at(Diagnostic::error(WC_UNSUPPORTED, format!("Python worker node of plugin set `{set_id}`")))
-                    .fixing(
-                        "Python nodes do not run in a compiled target; port the kernels to Rust and declare \
+                at_node(
+                    raw,
+                    Diagnostic::error(WC_UNSUPPORTED, format!("Python worker node of plugin set `{set_id}`")),
+                )
+                .fixing(
+                    "Python nodes do not run in a compiled target; port the kernels to Rust and declare \
                      `[build.static]`, or run the graph in `weave`",
-                    ),
+                ),
             );
             Verdict::of(KernelClass::ExternalDynamic)
         }
@@ -677,10 +715,13 @@ fn classify_node(
         }
         None => {
             diags.push(
-                at(Diagnostic::error(
-                    WC_EXTERNAL,
-                    "external plugin or unknown node class without `[build.static]` Rust crate source",
-                ))
+                at_node(
+                    raw,
+                    Diagnostic::error(
+                        WC_EXTERNAL,
+                        "external plugin or unknown node class without `[build.static]` Rust crate source",
+                    ),
+                )
                 .fixing("provide the crate path in `weave-plugin.toml` `[build.static]`, or run the graph in `weave`"),
             );
             Verdict::of(KernelClass::ExternalDynamic)
@@ -1506,102 +1547,14 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     // Stage 1: load and verify.
     let loaded = load(&opts.graph_path)?;
 
-    // Stage 2: capability check, every node in one pass.
+    // Stage 2: capability check, every node in one pass. Target and feature
+    // gates come before the nodes: without them every node below would be
+    // reported for the wrong reason.
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let mut plugins = PluginRoots::new(&opts.plugin_roots);
-    // Target and feature gates come before the nodes: without them every
-    // node below would be reported for the wrong reason.
-    let mut silk_policy: Option<DecisionPolicy> = None;
-    // §8.1's notice is for a graph that compiles: a refusal lists only what
-    // stands in its way.
-    let mut silk_licensed = false;
-    for feature in &opts.features {
-        let name = feature.trim();
-        if name.is_empty() {
-            continue;
-        }
-        if !name.eq_ignore_ascii_case("silk") {
-            diagnostics.push(
-                Diagnostic::error(WC_UNSUPPORTED, format!("unknown `--features` value `{name}`"))
-                    .fixing("omit `--features` for pure-compute M7 v1 compiles"),
-            );
-            continue;
-        }
-        match opts.target {
-            // M7.1: an `exe` links Silk, and cannot run a tool call without a
-            // decision policy.
-            CompileTarget::Exe => match opts.policy.as_deref() {
-                None => {
-                    diagnostics.push(
-                        Diagnostic::error(
-                            WC_UNSUPPORTED,
-                            "`--target exe --features silk` requires \
-                             `--policy <deny-all|grants-file:<path>|stdio>`",
-                        )
-                        .fixing(SILK_POLICY_FIX),
-                    );
-                }
-                Some(text) => match DecisionPolicy::parse(text) {
-                    Ok(policy) => {
-                        silk_policy = Some(policy);
-                        silk_licensed = true;
-                    }
-                    Err(why) => {
-                        diagnostics.push(
-                            Diagnostic::error(WC_UNSUPPORTED, format!("{why} for `--features silk`"))
-                                .fixing(SILK_POLICY_FIX),
-                        );
-                    }
-                },
-            },
-            // §3 row 5: only `exe` (M7.1) and `app` (M7.2) link Silk. A
-            // window answers its own tool calls, so no policy is asked for.
-            CompileTarget::App => silk_licensed = true,
-            other => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        WC_UNSUPPORTED,
-                        format!(
-                            "`--features silk` is only supported for `--target exe` (M7.1) and \
-                             `--target app` (M7.2), not `--target {}`",
-                            other.as_str()
-                        ),
-                    )
-                    .fixing("compile without `--features silk`, or use `--target exe`"),
-                );
-            }
-        }
-    }
-    if opts.policy.is_some() && !opts.has_silk() {
-        diagnostics.push(
-            Diagnostic::error(WC_UNSUPPORTED, "`--policy` is only meaningful with `--features silk`")
-                .fixing("omit `--policy`, or compile with `--target exe --features silk`"),
-        );
-    }
-    // An app's decisions are answered in the window (`DecisionStrip`,
-    // `DecisionInboxDock`), so a headless policy has nothing to do there.
-    if opts.policy.is_some() && opts.target == CompileTarget::App {
-        diagnostics.push(
-            Diagnostic::error(
-                WC_UNSUPPORTED,
-                "`--policy` is only for the headless `--target exe --features silk` build",
-            )
-            .fixing("omit `--policy`: a compiled app answers its decisions in the window"),
-        );
-    }
-    let mut nodes: Vec<GraphNode> = Vec::with_capacity(loaded.nodes.len());
-    let mut plugin_of: HashMap<String, StaticPluginSpec> = HashMap::new();
-    for raw in &loaded.nodes {
-        let info = classes().get(&raw.class_name);
-        let verdict = classify_node(raw, info, opts, &mut plugins, &mut diagnostics);
-        if let Some(spec) = &verdict.plugin {
-            plugin_of.insert(raw.uid.clone(), spec.clone());
-        }
-        nodes.push(graph_node(raw, info, verdict));
-    }
-    if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
-        return Err(AnalyzeError::Unsupported { diagnostics });
-    }
+    let (silk_policy, silk_licensed) = check_features(opts, &mut diagnostics);
+    check_policy_flag(opts, &mut diagnostics);
+    let (nodes, plugin_of) = classify_nodes(&loaded, opts, &mut diagnostics);
+    let mut diagnostics = refuse_on_error(diagnostics)?;
     if silk_licensed {
         diagnostics.push(Diagnostic::new(
             WC_LICENSE,
@@ -1619,13 +1572,9 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     // A graph with nothing to show, or a boundary it cannot answer, is the
     // end of the pass: without ports there is nothing to prune, schedule or
     // generate.
-    if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
-        return Err(AnalyzeError::Unsupported { diagnostics });
-    }
+    let mut diagnostics = refuse_on_error(diagnostics)?;
     let (inputs, outputs) = boundary(&nodes, &loaded.edges, &loaded.mirrors, opts, &mut diagnostics);
-    if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
-        return Err(AnalyzeError::Unsupported { diagnostics });
-    }
+    let mut diagnostics = refuse_on_error(diagnostics)?;
     let targeted: HashSet<String> = match &opts.io_manifest {
         Some(_) => outputs.iter().map(|p| p.node_uid.clone()).collect(),
         None => HashSet::new(),
@@ -1654,42 +1603,9 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         );
         return Err(AnalyzeError::Unsupported { diagnostics });
     }
-    let mut suites: BTreeSet<Suite> = BTreeSet::new();
-    suites.insert(Suite::Core);
-    for node in &surviving {
-        if let Some(suite) = node.suite {
-            suites.insert(suite);
-        }
-    }
-    // An `--features silk` compile links the runtime even when the surviving
-    // graph holds no `silk.*` node: the generated `main` drives Silk's
-    // decision policy either way (§4 M7.1).
-    if opts.has_silk() {
-        suites.insert(Suite::Silk);
-    }
-    // A saver is a filesystem write wherever its button is: the caller's
-    // `--headless-actions` on `exe`, the person at a compiled app's window.
-    let needs_fs = surviving.iter().any(|n| {
-        n.class == KernelClass::FilesystemIo
-            || n.class == KernelClass::InteractiveAction
-            || n.action_to_fire.is_some()
-    });
-    let mut static_plugins: Vec<StaticPluginSpec> = Vec::new();
-    for node in &surviving {
-        let Some(spec) = plugin_of.get(&node.uid) else {
-            continue;
-        };
-        match static_plugins.iter_mut().find(|p| p.crate_path == spec.crate_path) {
-            Some(existing) => {
-                for kind in &spec.kinds {
-                    if !existing.kinds.contains(kind) {
-                        existing.kinds.push(kind.clone());
-                    }
-                }
-            }
-            None => static_plugins.push(spec.clone()),
-        }
-    }
+    let suites = crate_suites(&surviving, opts);
+    let needs_fs = needs_fs(&surviving);
+    let static_plugins = static_plugins(&surviving, &plugin_of);
     let artifact_name = artifact_name(opts);
     let kind_name = crate::struct_name(&artifact_name);
     Ok(CompilePlan {
@@ -1712,6 +1628,177 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         silk_policy,
         diagnostics,
     })
+}
+
+/// *diagnostics* back, unless one is an error: then the pass ends with them.
+fn refuse_on_error(diagnostics: Vec<Diagnostic>) -> Result<Vec<Diagnostic>, AnalyzeError> {
+    if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
+        return Err(AnalyzeError::Unsupported { diagnostics });
+    }
+    Ok(diagnostics)
+}
+
+/// Check `--features`: the Silk decision policy an `exe` runs with, and
+/// whether Silk is linked (§8.1's notice is for a graph that compiles: a
+/// refusal lists only what stands in its way).
+fn check_features(opts: &CompileOptions, diags: &mut Vec<Diagnostic>) -> (Option<DecisionPolicy>, bool) {
+    let mut silk_policy: Option<DecisionPolicy> = None;
+    let mut silk_licensed = false;
+    for feature in &opts.features {
+        let name = feature.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if !name.eq_ignore_ascii_case("silk") {
+            diags.push(
+                Diagnostic::error(WC_UNSUPPORTED, format!("unknown `--features` value `{name}`"))
+                    .fixing("omit `--features` for pure-compute M7 v1 compiles"),
+            );
+            continue;
+        }
+        let (policy, licensed) = check_silk_feature(opts, diags);
+        if policy.is_some() {
+            silk_policy = policy;
+        }
+        silk_licensed |= licensed;
+    }
+    (silk_policy, silk_licensed)
+}
+
+/// `--features silk` against the target: the policy it parsed (an `exe`),
+/// and whether the target links Silk.
+fn check_silk_feature(opts: &CompileOptions, diags: &mut Vec<Diagnostic>) -> (Option<DecisionPolicy>, bool) {
+    match opts.target {
+        // M7.1: an `exe` links Silk, and cannot run a tool call without a
+        // decision policy.
+        CompileTarget::Exe => {
+            let Some(text) = opts.policy.as_deref() else {
+                diags.push(
+                    Diagnostic::error(
+                        WC_UNSUPPORTED,
+                        "`--target exe --features silk` requires \
+                         `--policy <deny-all|grants-file:<path>|stdio>`",
+                    )
+                    .fixing(SILK_POLICY_FIX),
+                );
+                return (None, false);
+            };
+            match DecisionPolicy::parse(text) {
+                Ok(policy) => (Some(policy), true),
+                Err(why) => {
+                    diags.push(
+                        Diagnostic::error(WC_UNSUPPORTED, format!("{why} for `--features silk`"))
+                            .fixing(SILK_POLICY_FIX),
+                    );
+                    (None, false)
+                }
+            }
+        }
+        // §3 row 5: only `exe` (M7.1) and `app` (M7.2) link Silk. A
+        // window answers its own tool calls, so no policy is asked for.
+        CompileTarget::App => (None, true),
+        other => {
+            diags.push(
+                Diagnostic::error(
+                    WC_UNSUPPORTED,
+                    format!(
+                        "`--features silk` is only supported for `--target exe` (M7.1) and \
+                         `--target app` (M7.2), not `--target {}`",
+                        other.as_str()
+                    ),
+                )
+                .fixing("compile without `--features silk`, or use `--target exe`"),
+            );
+            (None, false)
+        }
+    }
+}
+
+/// `--policy` is for the headless Silk `exe` alone.
+fn check_policy_flag(opts: &CompileOptions, diags: &mut Vec<Diagnostic>) {
+    if opts.policy.is_some() && !opts.has_silk() {
+        diags.push(
+            Diagnostic::error(WC_UNSUPPORTED, "`--policy` is only meaningful with `--features silk`")
+                .fixing("omit `--policy`, or compile with `--target exe --features silk`"),
+        );
+    }
+    // An app's decisions are answered in the window (`DecisionStrip`,
+    // `DecisionInboxDock`), so a headless policy has nothing to do there.
+    if opts.policy.is_some() && opts.target == CompileTarget::App {
+        diags.push(
+            Diagnostic::error(
+                WC_UNSUPPORTED,
+                "`--policy` is only for the headless `--target exe --features silk` build",
+            )
+            .fixing("omit `--policy`: a compiled app answers its decisions in the window"),
+        );
+    }
+}
+
+/// Every node through the capability check, with the static plugin each
+/// plugin-claimed node links, by uid.
+fn classify_nodes(
+    loaded: &Loaded,
+    opts: &CompileOptions,
+    diags: &mut Vec<Diagnostic>,
+) -> (Vec<GraphNode>, HashMap<String, StaticPluginSpec>) {
+    let mut plugins = PluginRoots::new(&opts.plugin_roots);
+    let mut nodes: Vec<GraphNode> = Vec::with_capacity(loaded.nodes.len());
+    let mut plugin_of: HashMap<String, StaticPluginSpec> = HashMap::new();
+    for raw in &loaded.nodes {
+        let info = classes().get(&raw.class_name);
+        let verdict = classify_node(raw, info, opts, &mut plugins, diags);
+        if let Some(spec) = &verdict.plugin {
+            plugin_of.insert(raw.uid.clone(), spec.clone());
+        }
+        nodes.push(graph_node(raw, info, verdict));
+    }
+    (nodes, plugin_of)
+}
+
+/// The suites the surviving nodes need, Core always.
+fn crate_suites(surviving: &[GraphNode], opts: &CompileOptions) -> BTreeSet<Suite> {
+    let mut suites: BTreeSet<Suite> = BTreeSet::new();
+    suites.insert(Suite::Core);
+    suites.extend(surviving.iter().filter_map(|node| node.suite));
+    // An `--features silk` compile links the runtime even when the surviving
+    // graph holds no `silk.*` node: the generated `main` drives Silk's
+    // decision policy either way (§4 M7.1).
+    if opts.has_silk() {
+        suites.insert(Suite::Silk);
+    }
+    suites
+}
+
+/// A saver is a filesystem write wherever its button is: the caller's
+/// `--headless-actions` on `exe`, the person at a compiled app's window.
+fn needs_fs(surviving: &[GraphNode]) -> bool {
+    surviving.iter().any(|n| {
+        n.class == KernelClass::FilesystemIo
+            || n.class == KernelClass::InteractiveAction
+            || n.action_to_fire.is_some()
+    })
+}
+
+/// The static plugins the surviving nodes link, one per crate, with every
+/// kind used from it.
+fn static_plugins(
+    surviving: &[GraphNode],
+    plugin_of: &HashMap<String, StaticPluginSpec>,
+) -> Vec<StaticPluginSpec> {
+    let mut static_plugins: Vec<StaticPluginSpec> = Vec::new();
+    for spec in surviving.iter().filter_map(|node| plugin_of.get(&node.uid)) {
+        let Some(existing) = static_plugins.iter_mut().find(|p| p.crate_path == spec.crate_path) else {
+            static_plugins.push(spec.clone());
+            continue;
+        };
+        for kind in &spec.kinds {
+            if !existing.kinds.contains(kind) {
+                existing.kinds.push(kind.clone());
+            }
+        }
+    }
+    static_plugins
 }
 
 /// The crate/artifact name: `--name`, else the graph file's stem, under the
