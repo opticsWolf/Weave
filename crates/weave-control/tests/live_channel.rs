@@ -463,6 +463,8 @@ fn a_runs_overflow_is_reported_out_of_band_and_its_stream_keeps_its_type() {
     const PAYLOAD: usize = 1024;
     let fits = DEFAULT_STREAM_CAP / PAYLOAD;
 
+    let sent_all = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sent_all_worker = sent_all.clone();
     let mut eng = Engine::new();
     let up = eng.add_node(
         &NodeSpec::new("Frames").output("out", "any"),
@@ -472,15 +474,30 @@ fn a_runs_overflow_is_reported_out_of_band_and_its_stream_keeps_its_type() {
             for index in 0..CHUNKS {
                 ctx.stream("out", Value::Bytes(vec![index as u8; PAYLOAD].into()));
             }
+            sent_all_worker.store(true, std::sync::atomic::Ordering::Release);
             Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::Int(0))])))
         })),
     );
     let mut flight = Flight::default();
     flight.run(&mut eng, up);
+    // One step launches the background job; hold off further drains until the
+    // whole burst has been posted so the test deterministically exercises an
+    // undrained overflow rather than racing a mid-burst tick.
+    let first = flight.step(&mut eng);
+    let wait_deadline = Instant::now() + Duration::from_secs(30);
+    while !sent_all.load(std::sync::atomic::Ordering::Acquire) {
+        assert!(Instant::now() < wait_deadline, "the burst must finish posting");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 
     let mut reported: Vec<(String, Value)> = Vec::new();
     let mut truncations: Vec<StreamTruncation> = Vec::new();
     let mut announced: Vec<J> = Vec::new();
+    for update in &first.live {
+        reported.extend(update.streams.iter().cloned());
+        truncations.extend(update.truncations.iter().cloned());
+    }
+    announced.extend(report(&first, &flight)["truncated"].as_array().cloned().unwrap_or_default());
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let step = flight.step(&mut eng);
