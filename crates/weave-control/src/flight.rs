@@ -36,11 +36,15 @@
 //!
 //! **The live channel is stream-safe** (`09` §A6, W6.1). A run's `display`,
 //! `progress` and `stream` frames go to a [`LiveChannel`]: a non-blocking
-//! `mpsc` hand-off into a bounded mailbox that coalesces display names and
-//! progress latest-wins, appends each port's stream chunks in order under a
-//! byte cap, and never waits on a host to drain it. A tick takes one batch;
-//! nothing a job sent before it finished is left behind for a later tick
-//! (see [`LiveChannel::take`]).
+//! `mpsc` hand-off into a bounded mailbox that keeps one ordered queue of
+//! them, merges only adjacent replace-semantics items (a display name, a
+//! progress tick), appends each port's stream chunks in order under a soft
+//! byte cap, and never waits on a host to drain it. A tick takes one batch and
+//! applies it in the order the runs sent it -- across kinds and across nodes --
+//! so a "done" display never overtakes the chunks it refers to. A chunk a cap
+//! refused is reported out of band ([`StreamTruncation`]), never as a marker
+//! inside a port's own values. Nothing a job sent before it finished is left
+//! behind for a later tick (see [`LiveChannel::take`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -51,7 +55,7 @@ use weave_core::engine::{Engine, Job, NodeId};
 use weave_core::node::{LiveEffect, LiveFrame, NodeState};
 use weave_core::value::Value;
 
-use crate::live_channel::LiveChannel;
+use crate::live_channel::{LiveChannel, StreamTruncation};
 
 #[derive(Clone, Debug)]
 struct RunningJob {
@@ -79,12 +83,45 @@ pub const DETACHED_WAIT: std::time::Duration = std::time::Duration::from_secs(2)
 pub struct LiveUpdate {
     pub uid: String,
     pub run_gen: u64,
+    /// Every display, progress tick and stream chunk the run reported, in the
+    /// exact order it sent them: what the tick applied, so a host replays the
+    /// interleaving the run produced.
+    pub items: Vec<LiveEffect>,
+    /// The latest value per display control, in the order the names first
+    /// appeared: a view of [`LiveUpdate::items`] for a host that only shows
+    /// the values.
     pub displays: IndexMap<String, Value>,
+    /// The last percentage the run reported, if it reported one (a view of
+    /// [`LiveUpdate::items`]).
     pub progress: Option<i32>,
-    /// Each port's stream chunks, in the order the run sent them. A port whose
-    /// buffer hit [`crate::live_channel::DEFAULT_STREAM_CAP`] ends with the
-    /// truncation marker, so a reader sees that something was lost.
+    /// Each port's stream chunks, in the order the run sent them (a view of
+    /// [`LiveUpdate::items`]). A port that lost chunks to its cap still holds
+    /// only its own values: the loss is named in
+    /// [`LiveUpdate::truncations`].
     pub streams: Vec<(String, Value)>,
+    /// Chunks the port caps refused, out of band: what the run's streams do
+    /// not say themselves, so a typed port (`f64` samples, arrays, frames)
+    /// never carries a string that reports a truncation.
+    pub truncations: Vec<StreamTruncation>,
+}
+
+impl LiveUpdate {
+    fn new(uid: String, run_gen: u64) -> Self {
+        LiveUpdate {
+            uid,
+            run_gen,
+            items: Vec::new(),
+            displays: IndexMap::new(),
+            progress: None,
+            streams: Vec::new(),
+            truncations: Vec::new(),
+        }
+    }
+
+    /// How many chunks the caps refused for this run.
+    pub fn dropped(&self) -> u64 {
+        self.truncations.iter().map(|truncation| truncation.dropped).sum()
+    }
 }
 
 /// The jobs out, and what the scheduler remembers between calls.
@@ -263,57 +300,97 @@ impl Flight {
 
     /// Drain the live frames of the runs out -- pool jobs and detached runs
     /// alike -- as the coalesced batch the channel holds (see
-    /// [`LiveChannel`]: latest-wins displays and progress, each port's chunks
-    /// in order under a byte cap). What a batch may still be dropped for is
-    /// decided here, once per run, exactly as one frame at a time used to be:
-    /// a run the node no longer owns, a node edited while it ran, or a node
-    /// that stopped computing. A run's ending (`LiveEffect::Complete`) is
-    /// handed back for [`Flight::apply_completion`], applied after the
-    /// finished jobs are in: a run that ends before the job that detached it
-    /// came back is still applied in the same tick.
+    /// [`LiveChannel`]: one queue in send order, adjacent display names and
+    /// progress ticks latest-wins, each port's chunks in order under a soft
+    /// byte cap).
+    ///
+    /// The frames are applied **in the order the runs sent them**, across
+    /// kinds and across nodes, so a run's "done" display cannot overtake the
+    /// chunks it refers to (`LiveEffect` frames are handed to
+    /// `Engine::apply_live` one at a time, in batch order). What a batch may
+    /// still be dropped for is decided here, once per run, exactly as one
+    /// frame at a time used to be: a run the node no longer owns, a node
+    /// edited while it ran, or a node that stopped computing. Truncations a
+    /// cap reported come back with the run they belong to instead of inside
+    /// its streams.
+    ///
+    /// A run's ending (`LiveEffect::Complete`) is handed back for
+    /// [`Flight::apply_completion`], applied after the finished jobs are in: a
+    /// run that ends before the job that detached it came back is still
+    /// applied in the same tick.
     fn drain_live(&mut self, eng: &mut Engine) -> (Vec<LiveUpdate>, Vec<LiveFrame>) {
         let batch = self.live.take();
         let mut out: Vec<LiveUpdate> = Vec::new();
-        for update in batch.updates {
-            let node = update.node;
-            let run_gen = update.run_gen;
-            let Some((uid, active)) = self.active(node) else { continue };
-            if active != run_gen || eng.wants_rerun(node).unwrap_or(true) {
+        // Where each run's update sits in `out`, and whether its frames may be
+        // applied at all: asked once per run, not once per frame.
+        let mut slot_of: HashMap<(NodeId, u64), usize> = HashMap::new();
+        let mut runs: HashMap<(NodeId, u64), Option<String>> = HashMap::new();
+        for frame in batch.updates {
+            let key = (frame.node, frame.run_gen);
+            let Some(uid) =
+                runs.entry(key).or_insert_with(|| self.live_run(eng, frame.node, frame.run_gen)).as_deref()
+            else {
+                continue;
+            };
+            if !eng.apply_live(&frame).unwrap_or(false) {
                 continue;
             }
-            let mut kept =
-                LiveUpdate { uid, run_gen, displays: IndexMap::new(), progress: None, streams: Vec::new() };
-            for (name, value) in update.displays {
-                let frame = LiveFrame {
-                    node,
-                    run_gen,
-                    effect: LiveEffect::Display { name: name.clone(), value: value.clone() },
-                };
-                if eng.apply_live(&frame).unwrap_or(false) {
-                    kept.displays.insert(name, value);
+            let index = match slot_of.get(&key).copied() {
+                Some(index) => index,
+                None => {
+                    let index = out.len();
+                    out.push(LiveUpdate::new(uid.to_string(), frame.run_gen));
+                    slot_of.insert(key, index);
+                    index
                 }
-            }
-            if let Some(percent) = update.progress {
-                let frame = LiveFrame { node, run_gen, effect: LiveEffect::Progress { percent } };
-                if eng.apply_live(&frame).unwrap_or(false) {
-                    kept.progress = Some(percent);
+            };
+            out[index].items.push(frame.effect);
+        }
+        // A port that lost chunks is reported even when its run has nothing
+        // left to apply this tick: an undrained overflow is not silent.
+        for truncation in batch.truncations {
+            let key = (truncation.node, truncation.run_gen);
+            let index = match slot_of.get(&key).copied() {
+                Some(index) => index,
+                None => {
+                    let Some(uid) = self.live_run(eng, truncation.node, truncation.run_gen) else {
+                        continue;
+                    };
+                    let index = out.len();
+                    out.push(LiveUpdate::new(uid, truncation.run_gen));
+                    slot_of.insert(key, index);
+                    index
                 }
-            }
-            for (port, value) in update.streams {
-                let frame = LiveFrame {
-                    node,
-                    run_gen,
-                    effect: LiveEffect::Stream { port: port.clone(), value: value.clone() },
-                };
-                if eng.apply_live(&frame).unwrap_or(false) {
-                    kept.streams.push((port, value));
+            };
+            out[index].truncations.push(truncation);
+        }
+        // The views a host shows, derived from what was applied.
+        for update in &mut out {
+            for effect in &update.items {
+                match effect {
+                    LiveEffect::Display { name, value } => {
+                        update.displays.insert(name.clone(), value.clone());
+                    }
+                    LiveEffect::Progress { percent } => update.progress = Some(*percent),
+                    LiveEffect::Stream { port, value } => {
+                        update.streams.push((port.clone(), value.clone()));
+                    }
+                    LiveEffect::Complete(_) => {}
                 }
-            }
-            if !kept.displays.is_empty() || kept.progress.is_some() || !kept.streams.is_empty() {
-                out.push(kept);
             }
         }
         (out, batch.endings)
+    }
+
+    /// The uid of *node*'s run *run_gen* if its frames may still be applied:
+    /// the node must still own that generation and not be waiting to run again
+    /// (it was edited while it ran, so its result is stale).
+    fn live_run(&self, eng: &Engine, node: NodeId, run_gen: u64) -> Option<String> {
+        let (uid, active) = self.active(node)?;
+        if active != run_gen || eng.wants_rerun(node).unwrap_or(true) {
+            return None;
+        }
+        Some(uid)
     }
 
     /// Apply a detached run's ending: `Engine::finish_detached` drops it when
@@ -436,11 +513,26 @@ impl Flight {
 
 /// `graph.start`'s answer.
 pub fn report(step: &Step, flight: &Flight) -> J {
+    // Streams the caps refused under this tick's runs, per port: out of band,
+    // so a port's own values never carry a string that says a chunk was lost.
+    let mut truncated: Vec<J> = Vec::new();
+    for update in &step.live {
+        for truncation in &update.truncations {
+            truncated.push(json!({
+                "uid": update.uid,
+                "port": truncation.port,
+                "dropped": truncation.dropped,
+            }));
+        }
+    }
     json!({
         "started": step.started,
         "finished": step.finished,
         "running": flight.running(),
         // Runs elsewhere: they hold no compute thread and no tick waits.
         "detached": flight.detached_running(),
+        // Chunks the port caps refused this tick: a reader that needs every
+        // one of them knows the stream it got is short.
+        "truncated": truncated,
     })
 }

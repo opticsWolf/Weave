@@ -24,26 +24,60 @@
 //! into a bounded mailbox, so what is *retained* is bounded by the rules below
 //! and not by how fast a host happens to tick.
 //!
-//! ## The merge rules
+//! ## The merge rules: one ordered queue, coalesced only where adjacent
 //!
-//! Per `(node, run_gen)` -- one run's frames, never mixed with another
-//! generation of the same node:
+//! What a drain hands back is **in the order the runs sent it**: a `progress`
+//! tick that came after a stream's last chunk is applied after it, and a
+//! display that says `done` cannot jump ahead of the data it refers to.
+//! Order holds across kinds *and* across nodes, so two upstream nodes
+//! streaming into one reader stay interleaved as they produced instead of
+//! being regrouped node by node.
 //!
-//! * `display` -- **latest wins** per control name. A display *replaces* what
-//!   it shows, so only the newest value is worth keeping, in the order the
-//!   names first appeared.
-//! * `progress` -- **latest wins**: a percentage is a position, not an event.
-//! * `stream` -- **appended**, in the order it was sent, per port. A stream
-//!   chunk is a piece of a sequence (`weave-stdlib/tests/display_stream.rs`
-//!   checks a chat display grows chunk by chunk), so dropping or reordering
-//!   one changes what a person reads. A port's buffer is capped
-//!   ([`DEFAULT_STREAM_CAP`], or [`LiveChannel::with_cap`]): past the cap the
-//!   chunks are dropped and counted, and the run's next drain ends the port
-//!   with an explicit truncation marker, so a reader sees that something was
-//!   lost instead of a silently shorter stream.
+//! Merging therefore only ever joins **adjacent** items that *replace*
+//! something -- two items of the same kind for the same run with nothing else
+//! between them:
+//!
+//! * `display` -- **latest wins** per control name, for consecutive displays
+//!   of the same `(node, run_gen, name)`. A display *replaces* what it shows,
+//!   so only the newest value is worth keeping.
+//! * `progress` -- **latest wins** for consecutive `(node, run_gen)` progress
+//!   ticks: a percentage is a position, not an event.
+//! * `stream` -- **appended**, in the order it was sent, for consecutive
+//!   chunks of one `(node, run_gen, port)`. A stream chunk is a piece of a
+//!   sequence (`weave-stdlib/tests/display_stream.rs` checks a chat display
+//!   grows chunk by chunk), so dropping or reordering one changes what a
+//!   person reads. Anything else arriving in between starts a new item: the
+//!   interleaving a run produced is what a host sees.
 //! * an ending (`LiveEffect::Complete`) -- **never coalesced away**: at most
 //!   one is kept per run, because a second ending for the same run has nothing
-//!   left to apply.
+//!   left to apply. An ending is not a position in the queue: it is applied
+//!   after the updates of every run in the batch ([`Batch::endings`]).
+//!
+//! ## The stream cap is soft, and truncation is reported out of band
+//!
+//! Each `(node, run_gen, port)` retains at most [`DEFAULT_STREAM_CAP`] bytes
+//! ([`LiveChannel::with_cap`] for a host that streams audio or a log). The cap
+//! is **soft**: a port that is holding nothing always admits the chunk it is
+//! given, however large. Array and frame streams routinely carry more than a
+//! megabyte in one value -- an image tile, a spectrum, a waveform -- and a
+//! host that drains promptly sees it whole. A port that is *already* holding
+//! something admits a chunk only while it fits, so an undrained backlog still
+//! stops at the cap.
+//!
+//! Past the cap a chunk is dropped and counted **out of band**:
+//! [`Batch::truncations`] names the `(node, run_gen, port)` and exactly how
+//! many chunks it lost. A port's own values are never touched to say so. A
+//! truncation marker appended to the stream would hand an `f64` sample, an
+//! array or a frame a string it cannot be, which fails type conversion in the
+//! panel or in a downstream reader that `forward_stream` feeds.
+//!
+//! ## Undrained output above the cap is lost for good
+//!
+//! The cap bounds what is *retained*, not what a host eventually reads: a run
+//! that streams more than the cap while nobody drains -- a minimised window, a
+//! paused UI, a panel that only reads at the end -- loses the excess
+//! permanently. The backlog a host may catch up on is the cap, not the run's
+//! whole output, and a host that records a stream must drain as it goes.
 //!
 //! ## Nothing sent before a drain is missed
 //!
@@ -68,6 +102,8 @@
 //! worth of updates, and every frame in it is merged -- bounded by the caps
 //! above -- as soon as it is reached.
 
+use std::collections::{HashSet, VecDeque};
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -78,14 +114,11 @@ use weave_core::engine::NodeId;
 use weave_core::node::{LiveEffect, LiveFrame};
 use weave_core::value::Value;
 
-/// How many bytes of stream chunks one `(node, run, port)` may hold before the
-/// rest of that port's chunks are dropped: 1 MiB, enough for a long agent
-/// answer and far below a leak.
+/// How many bytes of stream chunks one `(node, run_gen, port)` may hold before
+/// the rest of that port's chunks are dropped: 1 MiB, enough for a long agent
+/// answer and far below a leak. A *soft* cap: the first chunk a port is given
+/// is always admitted, whatever its size (see the module docs).
 pub const DEFAULT_STREAM_CAP: usize = 1024 * 1024;
-
-/// Bytes kept aside so a capped port plus its truncation marker still fit
-/// inside the cap (the marker is a fixed sentence, well under this).
-const MARKER_ROOM: usize = 192;
 
 /// How long [`LiveChannel::flush`] waits for the coalescer to make *any*
 /// progress: a thread that has stopped costs a tick, never a hung window, and
@@ -116,42 +149,61 @@ pub fn value_bytes(value: &Value) -> usize {
     }
 }
 
-/// One run's live updates, coalesced: what a host applies, then shows.
-#[derive(Clone, Debug)]
-pub struct NodeUpdate {
-    /// The node that reported them.
+/// Chunks one port's cap refused, out of band: which port lost data and how
+/// much, without a marker inside the port's own values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamTruncation {
+    /// The node that streamed.
     pub node: NodeId,
     /// Which run of it: frames of any other generation are stale.
     pub run_gen: u64,
-    /// The latest value per display control, in the order the names first
-    /// appeared.
-    pub displays: IndexMap<String, Value>,
-    /// The last percentage the run reported, if it reported one.
-    pub progress: Option<i32>,
-    /// Stream chunks per port, in the order they were sent; a port that hit
-    /// its cap ends with the truncation marker named below.
-    pub streams: Vec<(String, Value)>,
-    /// Chunks dropped because a port hit its cap (the marker repeats this).
+    /// The port on it.
+    pub port: String,
+    /// Chunks this port's cap refused since the last drain.
     pub dropped: u64,
 }
 
-/// What one [`LiveChannel::take`] drained: the runs' updates -- one entry per
-/// `(node, run_gen)` -- and their endings, which apply after the updates.
+impl fmt::Display for StreamTruncation {
+    /// The one-line warning a host logs: structured data, so a reader can
+    /// still tell which port lost how many chunks.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "node {} run {} port {:?}: {} stream chunk(s) dropped, the buffer hit its cap \
+             before a host drained it",
+            self.node.0, self.run_gen, self.port, self.dropped
+        )
+    }
+}
+
+/// What one [`LiveChannel::take`] drained: the runs' updates in the exact
+/// order they were sent, the chunks the caps refused, and the runs' endings,
+/// which apply after the updates.
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
-    pub updates: Vec<NodeUpdate>,
+    /// Every `display`, `progress` and `stream` frame a run reported, in the
+    /// order it was sent -- across kinds and across nodes.
+    pub updates: Vec<LiveFrame>,
+    /// Chunks a port's cap refused, per port: never injected into the data.
+    pub truncations: Vec<StreamTruncation>,
+    /// The runs' endings, which apply after the updates.
     pub endings: Vec<LiveFrame>,
 }
 
 impl Batch {
     /// Whether the batch holds nothing at all.
     pub fn is_empty(&self) -> bool {
-        self.updates.is_empty() && self.endings.is_empty()
+        self.updates.is_empty() && self.truncations.is_empty() && self.endings.is_empty()
     }
 
-    /// How many stream chunks the batch carries, the truncation markers aside.
+    /// How many stream chunks the batch carries.
     pub fn streams(&self) -> usize {
-        self.updates.iter().map(|update| update.streams.len()).sum()
+        self.updates.iter().filter(|frame| matches!(frame.effect, LiveEffect::Stream { .. })).count()
+    }
+
+    /// How many chunks the caps refused, over every port.
+    pub fn dropped(&self) -> u64 {
+        self.truncations.iter().map(|truncation| truncation.dropped).sum()
     }
 }
 
@@ -161,9 +213,10 @@ impl Batch {
 pub struct Stats {
     /// Frames the coalescer has merged (every non-control frame it received).
     pub received: u64,
-    /// Stream chunks the caps refused, since the channel was made.
+    /// Stream chunks the caps refused since the last drain.
     pub dropped: u64,
-    /// Stream bytes retained now: never more than [`Stats::cap`] per port.
+    /// Stream bytes retained now: never more than [`Stats::cap`] per port, plus
+    /// at most the one chunk a port's soft cap always admits.
     pub stream_bytes: usize,
     /// Runs with something waiting to be taken.
     pub pending: usize,
@@ -173,29 +226,44 @@ pub struct Stats {
     pub cap: usize,
 }
 
-/// One port's buffer, bounded by the channel's cap.
+/// What one port holds now, for its cap.
 #[derive(Default)]
-struct Port {
-    chunks: Vec<Value>,
+struct Held {
+    /// Bytes retained for the port, over every item still in the queue.
     bytes: usize,
+    /// Chunks retained for it: `0` is the port the soft cap always admits to.
+    chunks: usize,
+    /// Chunks the cap refused since the last drain.
     dropped: u64,
 }
 
-/// One run's coalesced state.
-#[derive(Default)]
-struct Slot {
-    displays: IndexMap<String, Value>,
-    progress: Option<i32>,
-    ports: IndexMap<String, Port>,
-    dropped: u64,
+/// One entry in the mailbox's ordered queue: a coalesced display, a coalesced
+/// progress, or the consecutive chunks of one port.
+enum Item {
+    Display { node: NodeId, run_gen: u64, name: String, value: Value },
+    Progress { node: NodeId, run_gen: u64, percent: i32 },
+    Stream { node: NodeId, run_gen: u64, port: String, chunks: Vec<Value> },
+}
+
+impl Item {
+    /// The run this item belongs to.
+    fn run(&self) -> (NodeId, u64) {
+        match self {
+            Item::Display { node, run_gen, .. }
+            | Item::Progress { node, run_gen, .. }
+            | Item::Stream { node, run_gen, .. } => (*node, *run_gen),
+        }
+    }
 }
 
 /// What the coalescer has merged and what a drain has not taken yet.
 #[derive(Default)]
 struct State {
-    /// Insertion-ordered, so a drain hands updates back in arrival order.
-    slots: IndexMap<(NodeId, u64), Slot>,
+    /// Everything waiting, in the order the runs sent it.
+    queue: VecDeque<Item>,
     endings: Vec<LiveFrame>,
+    /// What each port holds, for the caps: by run, then by port.
+    held: IndexMap<(NodeId, u64), IndexMap<String, Held>>,
     received: u64,
     /// Barriers a flush has asked for, and the ones the coalescer reached.
     asked: u64,
@@ -204,7 +272,12 @@ struct State {
 
 impl State {
     fn is_empty(&self) -> bool {
-        self.slots.is_empty() && self.endings.is_empty()
+        self.queue.is_empty() && self.endings.is_empty() && self.held.is_empty()
+    }
+
+    /// The port's budget, made on first use.
+    fn port(&mut self, node: NodeId, run_gen: u64, port: &str) -> &mut Held {
+        self.held.entry((node, run_gen)).or_default().entry(port.to_owned()).or_default()
     }
 }
 
@@ -246,38 +319,84 @@ impl Inner {
         }
     }
 
-    /// Merge one frame under the rules in the module docs.
+    /// Merge one frame: append it in send order, joining the queue's last item
+    /// only when that item is the same kind of update for the same thing (see
+    /// the module docs).
     fn merge(&self, state: &mut State, frame: LiveFrame) {
-        let key = (frame.node, frame.run_gen);
+        let (node, run_gen) = (frame.node, frame.run_gen);
         match frame.effect {
             LiveEffect::Complete(outcome) => {
                 // One ending per run: the second has nothing left to apply.
-                state.endings.retain(|held| held.node != key.0 || held.run_gen != key.1);
-                state.endings.push(LiveFrame {
-                    node: key.0,
-                    run_gen: key.1,
-                    effect: LiveEffect::Complete(outcome),
-                });
+                state.endings.retain(|held| held.node != node || held.run_gen != run_gen);
+                state.endings.push(LiveFrame { node, run_gen, effect: LiveEffect::Complete(outcome) });
             }
             LiveEffect::Display { name, value } => {
-                state.slots.entry(key).or_default().displays.insert(name, value);
+                // A display replaces what it shows, so an adjacent display of
+                // the same control keeps the queue's position and takes the
+                // newest value.
+                if let Some(Item::Display {
+                    node: held_node,
+                    run_gen: held_run,
+                    name: held_name,
+                    value: held_value,
+                }) = state.queue.back_mut()
+                {
+                    if *held_node == node && *held_run == run_gen && *held_name == name {
+                        *held_value = value;
+                        return;
+                    }
+                }
+                state.queue.push_back(Item::Display { node, run_gen, name, value });
             }
             LiveEffect::Progress { percent } => {
-                state.slots.entry(key).or_default().progress = Some(percent);
-            }
-            LiveEffect::Stream { port, value } => {
-                let bytes = value_bytes(&value);
-                let slot = state.slots.entry(key).or_default();
-                let held = slot.ports.entry(port).or_default();
-                if held.bytes + bytes + MARKER_ROOM <= self.cap {
-                    held.bytes += bytes;
-                    held.chunks.push(value);
-                } else {
-                    held.dropped += 1;
-                    slot.dropped += 1;
+                // A percentage is a position, not an event: adjacent ticks of
+                // one run keep the first one's place and the last one's value.
+                if let Some(Item::Progress { node: held_node, run_gen: held_run, percent: held_percent }) =
+                    state.queue.back_mut()
+                {
+                    if *held_node == node && *held_run == run_gen {
+                        *held_percent = percent;
+                        return;
+                    }
                 }
+                state.queue.push_back(Item::Progress { node, run_gen, percent });
+            }
+            LiveEffect::Stream { port, value } => self.push_chunk(state, node, run_gen, port, value),
+        }
+    }
+
+    /// Admit one stream chunk under the port's soft cap, then append it to the
+    /// queue's last item when that item is the same port's chunks.
+    fn push_chunk(&self, state: &mut State, node: NodeId, run_gen: u64, port: String, value: Value) {
+        let bytes = value_bytes(&value);
+        // A port holding nothing takes what it is given, so a single chunk
+        // larger than the cap -- an image tile, a frame, a spectrum -- is never
+        // lost to the bound meant for an undrained backlog.
+        let admitted = {
+            let held = state.port(node, run_gen, &port);
+            if held.chunks == 0 || held.bytes + bytes <= self.cap {
+                held.bytes += bytes;
+                held.chunks += 1;
+                true
+            } else {
+                held.dropped += 1;
+                false
+            }
+        };
+        if !admitted {
+            return;
+        }
+        // Consecutive chunks of one port gather into one item: a burst stays
+        // one entry per port per interruption, in the order it was sent.
+        if let Some(Item::Stream { node: held_node, run_gen: held_run, port: held_port, chunks }) =
+            state.queue.back_mut()
+        {
+            if *held_node == node && *held_run == run_gen && *held_port == port {
+                chunks.push(value);
+                return;
             }
         }
+        state.queue.push_back(Item::Stream { node, run_gen, port, chunks: vec![value] });
     }
 
     /// The coalescer's whole life: drain the hand-off until every sender is
@@ -307,14 +426,6 @@ impl Inner {
             self.accept(frame);
         }
     }
-}
-
-/// The truncation marker a capped port ends with: what a reader sees instead
-/// of a stream that quietly stopped.
-fn truncation_marker(dropped: u64) -> Value {
-    Value::str(format!(
-        "[weave] {dropped} stream chunk(s) dropped: this port's buffer hit its cap before a host drained it"
-    ))
 }
 
 /// A run's live channel, made stream-safe: the producer's sender and the
@@ -355,12 +466,12 @@ impl LiveChannel {
     }
 
     /// A channel whose stream ports hold `cap` bytes each (a host that streams
-    /// audio or a log wants its own bound).
+    /// audio or a log wants its own bound). The cap is soft: a port that is
+    /// holding nothing always admits the chunk it is given, however large.
     pub fn with_cap(cap: usize) -> Self {
         let (sender, receiver) = mpsc::channel();
         let inner = Arc::new(Inner {
-            // Room for the marker too, so even a tiny cap has a buffer.
-            cap: cap.max(MARKER_ROOM + 1),
+            cap,
             state: Mutex::new(State::default()),
             ready: Condvar::new(),
             raw: Mutex::new(Some(receiver)),
@@ -388,7 +499,8 @@ impl LiveChannel {
         self.sender.clone()
     }
 
-    /// Everything the runs have reported since the last call, coalesced.
+    /// Everything the runs have reported since the last call, coalesced and in
+    /// the order they sent it.
     ///
     /// Waits, bounded, for the coalescer to reach a barrier first, so a frame
     /// sent before this call is never left for the next one: a job's trailing
@@ -422,17 +534,18 @@ impl LiveChannel {
         let state = self.state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut stream_bytes = 0;
         let mut dropped = 0;
-        for slot in state.slots.values() {
-            dropped += slot.dropped;
-            for held in slot.ports.values() {
+        for ports in state.held.values() {
+            for held in ports.values() {
                 stream_bytes += held.bytes;
+                dropped += held.dropped;
             }
         }
+        let runs: HashSet<(NodeId, u64)> = state.queue.iter().map(Item::run).collect();
         Stats {
             received: state.received,
             dropped,
             stream_bytes,
-            pending: state.slots.len(),
+            pending: runs.len(),
             endings: state.endings.len(),
             cap: self.inner.cap,
         }
@@ -489,21 +602,40 @@ impl LiveChannel {
     /// Take the mailbox's contents; *state* is left empty.
     fn new_batch(&self, state: &mut State) -> Batch {
         let mut batch = Batch::default();
-        for ((node, run_gen), slot) in std::mem::take(&mut state.slots) {
-            let Slot { displays, progress, ports, dropped } = slot;
-            let mut streams: Vec<(String, Value)> = Vec::new();
-            for (port, held) in ports {
-                // A capped port ends with the marker, after its last chunk.
-                let capped = held.dropped > 0;
-                for chunk in held.chunks {
-                    streams.push((port.clone(), chunk));
+        for item in std::mem::take(&mut state.queue) {
+            match item {
+                Item::Display { node, run_gen, name, value } => batch.updates.push(LiveFrame {
+                    node,
+                    run_gen,
+                    effect: LiveEffect::Display { name, value },
+                }),
+                Item::Progress { node, run_gen, percent } => {
+                    batch.updates.push(LiveFrame { node, run_gen, effect: LiveEffect::Progress { percent } })
                 }
-                if capped {
-                    streams.push((port, truncation_marker(held.dropped)));
+                // A port's consecutive chunks go back out one frame each, in
+                // the order they were sent.
+                Item::Stream { node, run_gen, port, chunks } => {
+                    for value in chunks {
+                        batch.updates.push(LiveFrame {
+                            node,
+                            run_gen,
+                            effect: LiveEffect::Stream { port: port.clone(), value },
+                        });
+                    }
                 }
             }
-            batch.updates.push(NodeUpdate { node, run_gen, displays, progress, streams, dropped });
         }
+        for ((node, run_gen), ports) in std::mem::take(&mut state.held) {
+            for (port, held) in ports {
+                if held.dropped > 0 {
+                    batch.truncations.push(StreamTruncation { node, run_gen, port, dropped: held.dropped });
+                }
+            }
+        }
+        // Sorted, so two drains of the same floods report the same list.
+        batch.truncations.sort_by(|a, b| {
+            (a.node.0, a.run_gen, a.port.as_str()).cmp(&(b.node.0, b.run_gen, b.port.as_str()))
+        });
         batch.endings = std::mem::take(&mut state.endings);
         batch
     }
