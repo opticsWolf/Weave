@@ -408,200 +408,288 @@ impl Document {
     // ── applying ─────────────────────────────────────────────────
 
     /// Apply one operation; return the operations that undo it.
+    ///
+    /// One helper per op kind below; each returns the inverse the history
+    /// records.
     pub fn apply(&mut self, eng: &mut Engine, op: &Op) -> Result<Vec<Op>, DocError> {
         match op {
             Op::Host(_) => Err(DocError::HostOp),
+            Op::AddNode(snap) => self.apply_add_node(eng, snap),
+            Op::RemoveNode { uid } => self.apply_remove_node(eng, uid),
+            Op::Connect { src, output, dst, input } => self.apply_connect(eng, src, output, dst, input),
+            Op::Disconnect { dst, input } => self.apply_disconnect(eng, dst, input),
+            Op::SetParam { uid, name, value } => self.apply_set_param(eng, uid, name, value),
+            Op::SetTitle { uid, title } => self.apply_set_title(eng, uid, title),
+            Op::SetState { uid, state } => self.apply_set_state(eng, uid, *state),
+            Op::SetMeta { uid, meta } => self.apply_set_meta(eng, uid, meta),
+            Op::SetColor { uid, color } => self.apply_set_color(eng, uid, *color),
             Op::AddPort { uid, name, datatype, output, description } => {
-                let id = self.resolve(eng, uid)?;
-                eng.add_port(id, name, datatype, *output)?;
-                Ok(vec![Op::RemovePort {
-                    uid: uid.clone(),
-                    name: name.clone(),
-                    output: *output,
-                    description: description.clone(),
-                }])
+                self.apply_add_port(eng, uid, name, datatype, *output, description)
             }
             Op::RemovePort { uid, name, output, description } => {
-                let id = self.resolve(eng, uid)?;
-                let side = if *output { eng.outputs(id)? } else { eng.inputs(id)? };
-                let datatype =
-                    side.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).unwrap_or_default();
-                // The wires the port had, to bring back after the port.
-                let mut wires = Vec::new();
-                if *output {
-                    for (dst, input) in eng.targets_of(id, name)? {
-                        wires.push(Op::Connect {
-                            src: uid.clone(),
-                            output: name.clone(),
-                            dst: eng.uid(dst)?.to_string(),
-                            input,
-                        });
-                    }
-                } else if let Some((src, out)) = eng.source_of(id, name) {
-                    wires.push(Op::Connect {
-                        src: eng.uid(src)?.to_string(),
-                        output: out,
-                        dst: uid.clone(),
-                        input: name.clone(),
-                    });
-                }
-                eng.remove_port(id, name, *output)?;
-                let mut inverse = vec![Op::AddPort {
-                    uid: uid.clone(),
-                    name: name.clone(),
-                    datatype,
-                    output: *output,
-                    description: description.clone(),
-                }];
-                inverse.extend(wires);
-                Ok(inverse)
+                self.apply_remove_port(eng, uid, name, *output, description)
             }
-            Op::AddNode(snap) => {
-                if self.resolve(eng, &snap.uid).is_ok() {
-                    return Err(DocError::Duplicate(snap.uid.clone()));
-                }
-                // Before the factory is asked: a refused class is never
-                // built, whatever order the factories answer in.
-                self.refusal(&snap.class_name)?;
-                let (spec, kernel) = self
-                    .factory
-                    .make(&snap.class_name)
-                    .ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
-                let id = eng.add_node(&spec, kernel);
-                eng.set_uid(id, &snap.uid)?;
-                // First, so a host has its view of the node before the
-                // title and state events below reach it.
-                eng.announce(Event::NodeAdded(id));
-                eng.set_title(id, &snap.title)?;
-                if !snap.facts.is_none() {
-                    // Its shape first, so every saved value has its control.
-                    if let Err(e) = eng.restore_shape(id, snap.facts.clone()) {
-                        eng.remove_node(id).ok();
-                        eng.announce(Event::NodeRemoved(snap.uid.clone()));
-                        return Err(e.into());
-                    }
-                }
-                for (name, value) in &snap.params {
-                    eng.set_param_quiet(id, name, value.clone()).ok();
-                }
-                if !snap.kernel_state.is_none() {
-                    eng.set_kernel_state(id, &snap.kernel_state)?;
-                }
-                if snap.state != NodeState::Normal && snap.state != NodeState::Error {
-                    eng.set_state(id, snap.state)?;
-                }
-                self.ids.insert(snap.uid.clone(), id);
-                self.meta.insert(snap.uid.clone(), snap.meta.clone());
-                Ok(vec![Op::RemoveNode { uid: snap.uid.clone() }])
+            Op::AddGroup(group) => self.apply_add_group(eng, group),
+            Op::RemoveGroup { uid } => self.apply_remove_group(eng, uid),
+        }
+    }
+
+    /// [`Op::AddPort`]: add the port at the end of its side, undone by
+    /// removing it again.
+    fn apply_add_port(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        datatype: &str,
+        output: bool,
+        description: &str,
+    ) -> Result<Vec<Op>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        eng.add_port(id, name, datatype, output)?;
+        Ok(vec![Op::RemovePort {
+            uid: uid.to_string(),
+            name: name.to_string(),
+            output,
+            description: description.to_string(),
+        }])
+    }
+
+    /// [`Op::RemovePort`]: cut the port with its wires, undone by adding the
+    /// port back and reconnecting what it fed or was fed by.
+    fn apply_remove_port(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        output: bool,
+        description: &str,
+    ) -> Result<Vec<Op>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let side = if output { eng.outputs(id)? } else { eng.inputs(id)? };
+        let datatype = side.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).unwrap_or_default();
+        // The wires the port had, to bring back after the port.
+        let mut wires = Vec::new();
+        if output {
+            for (dst, input) in eng.targets_of(id, name)? {
+                wires.push(Op::Connect {
+                    src: uid.to_string(),
+                    output: name.to_string(),
+                    dst: eng.uid(dst)?.to_string(),
+                    input,
+                });
             }
-            Op::AddGroup(group) => {
-                if self.groups.contains_key(&group.uid) {
-                    return Err(DocError::Duplicate(group.uid.clone()));
-                }
-                for member in &group.members {
-                    self.resolve(eng, member)?;
-                    if let Some(other) = self.group_of(member) {
-                        return Err(DocError::Grouped { member: member.clone(), group: other.uid.clone() });
-                    }
-                }
-                self.groups.insert(group.uid.clone(), (**group).clone());
-                eng.announce(Event::Group(group.uid.clone()));
-                Ok(vec![Op::RemoveGroup { uid: group.uid.clone() }])
-            }
-            Op::RemoveGroup { uid } => {
-                let group = self.groups.shift_remove(uid).ok_or_else(|| DocError::NoGroup(uid.clone()))?;
-                eng.announce(Event::Group(uid.clone()));
-                Ok(vec![Op::AddGroup(Box::new(group))])
-            }
-            Op::RemoveNode { uid } => {
-                if let Some(group) = self.group_of(uid) {
-                    return Err(DocError::Grouped { member: uid.clone(), group: group.uid.clone() });
-                }
-                let snap = self.snapshot(eng, uid)?;
-                let id = self.resolve(eng, uid)?;
-                let wires: Vec<Op> = eng
-                    .connections()
-                    .into_iter()
-                    .filter(|(s, _, d, _)| *s == id || *d == id)
-                    .map(|(s, out, d, input)| Op::Connect {
-                        src: eng.uid(s).unwrap_or_default().to_string(),
-                        output: out,
-                        dst: eng.uid(d).unwrap_or_default().to_string(),
-                        input,
-                    })
-                    .collect();
-                eng.remove_node(id)?;
-                eng.announce(Event::NodeRemoved(uid.clone()));
-                self.ids.remove(uid);
-                self.meta.remove(uid);
-                let mut inverse = vec![Op::AddNode(Box::new(snap))];
-                inverse.extend(wires);
-                Ok(inverse)
-            }
-            Op::Connect { src, output, dst, input } => {
-                let s = self.resolve(eng, src)?;
-                let d = self.resolve(eng, dst)?;
-                let previous = eng.source_of(d, input);
-                eng.connect(s, output, d, input, false)?;
-                let mut inverse = vec![Op::Disconnect { dst: dst.clone(), input: input.clone() }];
-                if let Some((p, p_out)) = previous {
-                    inverse.push(Op::Connect {
-                        src: eng.uid(p)?.to_string(),
-                        output: p_out,
-                        dst: dst.clone(),
-                        input: input.clone(),
-                    });
-                }
-                Ok(inverse)
-            }
-            Op::Disconnect { dst, input } => {
-                let d = self.resolve(eng, dst)?;
-                let previous = eng.source_of(d, input);
-                eng.disconnect(d, input)?;
-                Ok(match previous {
-                    Some((p, p_out)) => vec![Op::Connect {
-                        src: eng.uid(p)?.to_string(),
-                        output: p_out,
-                        dst: dst.clone(),
-                        input: input.clone(),
-                    }],
-                    None => vec![],
-                })
-            }
-            Op::SetParam { uid, name, value } => {
-                let id = self.resolve(eng, uid)?;
-                let old = eng.param(id, name)?;
-                eng.set_param(id, name, value.clone())?;
-                Ok(vec![Op::SetParam { uid: uid.clone(), name: name.clone(), value: old }])
-            }
-            Op::SetTitle { uid, title } => {
-                let id = self.resolve(eng, uid)?;
-                let old = eng.title(id)?.to_string();
-                eng.set_title(id, title)?;
-                Ok(vec![Op::SetTitle { uid: uid.clone(), title: old }])
-            }
-            Op::SetState { uid, state } => {
-                let id = self.resolve(eng, uid)?;
-                let old = eng.state(id)?;
-                eng.set_state(id, *state)?;
-                Ok(vec![Op::SetState { uid: uid.clone(), state: old }])
-            }
-            Op::SetMeta { uid, meta } => {
-                self.resolve(eng, uid)?;
-                let old = self.meta(uid);
-                // Layout only: the colour stays the node's.
-                self.meta.insert(uid.clone(), NodeMeta { color: old.color, ..meta.clone() });
-                Ok(vec![Op::SetMeta { uid: uid.clone(), meta: old }])
-            }
-            Op::SetColor { uid, color } => {
-                self.resolve(eng, uid)?;
-                let mut meta = self.meta(uid);
-                let old = meta.color;
-                meta.color = *color;
-                self.meta.insert(uid.clone(), meta);
-                Ok(vec![Op::SetColor { uid: uid.clone(), color: old }])
+        } else if let Some((src, out)) = eng.source_of(id, name) {
+            wires.push(Op::Connect {
+                src: eng.uid(src)?.to_string(),
+                output: out,
+                dst: uid.to_string(),
+                input: name.to_string(),
+            });
+        }
+        eng.remove_port(id, name, output)?;
+        let mut inverse = vec![Op::AddPort {
+            uid: uid.to_string(),
+            name: name.to_string(),
+            datatype,
+            output,
+            description: description.to_string(),
+        }];
+        inverse.extend(wires);
+        Ok(inverse)
+    }
+
+    /// [`Op::AddNode`]: build the node and fill it in from the snapshot.
+    fn apply_add_node(&mut self, eng: &mut Engine, snap: &NodeSnapshot) -> Result<Vec<Op>, DocError> {
+        if self.resolve(eng, &snap.uid).is_ok() {
+            return Err(DocError::Duplicate(snap.uid.clone()));
+        }
+        // Before the factory is asked: a refused class is never
+        // built, whatever order the factories answer in.
+        self.refusal(&snap.class_name)?;
+        let (spec, kernel) = self
+            .factory
+            .make(&snap.class_name)
+            .ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
+        let id = eng.add_node(&spec, kernel);
+        eng.set_uid(id, &snap.uid)?;
+        // First, so a host has its view of the node before the
+        // title and state events below reach it.
+        eng.announce(Event::NodeAdded(id));
+        eng.set_title(id, &snap.title)?;
+        if !snap.facts.is_none() {
+            // Its shape first, so every saved value has its control.
+            if let Err(e) = eng.restore_shape(id, snap.facts.clone()) {
+                eng.remove_node(id).ok();
+                eng.announce(Event::NodeRemoved(snap.uid.clone()));
+                return Err(e.into());
             }
         }
+        for (name, value) in &snap.params {
+            eng.set_param_quiet(id, name, value.clone()).ok();
+        }
+        if !snap.kernel_state.is_none() {
+            eng.set_kernel_state(id, &snap.kernel_state)?;
+        }
+        if snap.state != NodeState::Normal && snap.state != NodeState::Error {
+            eng.set_state(id, snap.state)?;
+        }
+        self.ids.insert(snap.uid.clone(), id);
+        self.meta.insert(snap.uid.clone(), snap.meta.clone());
+        Ok(vec![Op::RemoveNode { uid: snap.uid.clone() }])
+    }
+
+    /// [`Op::AddGroup`]: make the group, refusing a member that is missing or
+    /// already in one, undone by dissolving it.
+    fn apply_add_group(&mut self, eng: &mut Engine, group: &Group) -> Result<Vec<Op>, DocError> {
+        if self.groups.contains_key(&group.uid) {
+            return Err(DocError::Duplicate(group.uid.clone()));
+        }
+        for member in &group.members {
+            self.resolve(eng, member)?;
+            if let Some(other) = self.group_of(member) {
+                return Err(DocError::Grouped { member: member.clone(), group: other.uid.clone() });
+            }
+        }
+        self.groups.insert(group.uid.clone(), group.clone());
+        eng.announce(Event::Group(group.uid.clone()));
+        Ok(vec![Op::RemoveGroup { uid: group.uid.clone() }])
+    }
+
+    /// [`Op::RemoveGroup`]: dissolve the group, its members staying.
+    fn apply_remove_group(&mut self, eng: &mut Engine, uid: &str) -> Result<Vec<Op>, DocError> {
+        let group = self.groups.shift_remove(uid).ok_or_else(|| DocError::NoGroup(uid.to_string()))?;
+        eng.announce(Event::Group(uid.to_string()));
+        Ok(vec![Op::AddGroup(Box::new(group))])
+    }
+
+    /// [`Op::RemoveNode`]: snapshot the node and its wires, then remove it.
+    fn apply_remove_node(&mut self, eng: &mut Engine, uid: &str) -> Result<Vec<Op>, DocError> {
+        if let Some(group) = self.group_of(uid) {
+            return Err(DocError::Grouped { member: uid.to_string(), group: group.uid.clone() });
+        }
+        let snap = self.snapshot(eng, uid)?;
+        let id = self.resolve(eng, uid)?;
+        let wires: Vec<Op> = eng
+            .connections()
+            .into_iter()
+            .filter(|(s, _, d, _)| *s == id || *d == id)
+            .map(|(s, out, d, input)| Op::Connect {
+                src: eng.uid(s).unwrap_or_default().to_string(),
+                output: out,
+                dst: eng.uid(d).unwrap_or_default().to_string(),
+                input,
+            })
+            .collect();
+        eng.remove_node(id)?;
+        eng.announce(Event::NodeRemoved(uid.to_string()));
+        self.ids.remove(uid);
+        self.meta.remove(uid);
+        let mut inverse = vec![Op::AddNode(Box::new(snap))];
+        inverse.extend(wires);
+        Ok(inverse)
+    }
+
+    /// [`Op::Connect`]: wire the pair, undone by cutting the input and putting
+    /// back what fed it before.
+    fn apply_connect(
+        &mut self,
+        eng: &mut Engine,
+        src: &str,
+        output: &str,
+        dst: &str,
+        input: &str,
+    ) -> Result<Vec<Op>, DocError> {
+        let s = self.resolve(eng, src)?;
+        let d = self.resolve(eng, dst)?;
+        let previous = eng.source_of(d, input);
+        eng.connect(s, output, d, input, false)?;
+        let mut inverse = vec![Op::Disconnect { dst: dst.to_string(), input: input.to_string() }];
+        if let Some((p, p_out)) = previous {
+            inverse.push(Op::Connect {
+                src: eng.uid(p)?.to_string(),
+                output: p_out,
+                dst: dst.to_string(),
+                input: input.to_string(),
+            });
+        }
+        Ok(inverse)
+    }
+
+    /// [`Op::Disconnect`]: cut the wire feeding the input, undone by putting
+    /// its source back.
+    fn apply_disconnect(&mut self, eng: &mut Engine, dst: &str, input: &str) -> Result<Vec<Op>, DocError> {
+        let d = self.resolve(eng, dst)?;
+        let previous = eng.source_of(d, input);
+        eng.disconnect(d, input)?;
+        Ok(match previous {
+            Some((p, p_out)) => vec![Op::Connect {
+                src: eng.uid(p)?.to_string(),
+                output: p_out,
+                dst: dst.to_string(),
+                input: input.to_string(),
+            }],
+            None => vec![],
+        })
+    }
+
+    /// [`Op::SetParam`]: set the control, undone with the value it held.
+    fn apply_set_param(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        value: &Value,
+    ) -> Result<Vec<Op>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let old = eng.param(id, name)?;
+        eng.set_param(id, name, value.clone())?;
+        Ok(vec![Op::SetParam { uid: uid.to_string(), name: name.to_string(), value: old }])
+    }
+
+    /// [`Op::SetTitle`]: rename the node, undone with the title it held.
+    fn apply_set_title(&mut self, eng: &mut Engine, uid: &str, title: &str) -> Result<Vec<Op>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let old = eng.title(id)?.to_string();
+        eng.set_title(id, title)?;
+        Ok(vec![Op::SetTitle { uid: uid.to_string(), title: old }])
+    }
+
+    /// [`Op::SetState`]: change the node's state, undone with the one it held.
+    fn apply_set_state(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        state: NodeState,
+    ) -> Result<Vec<Op>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let old = eng.state(id)?;
+        eng.set_state(id, state)?;
+        Ok(vec![Op::SetState { uid: uid.to_string(), state: old }])
+    }
+
+    /// [`Op::SetMeta`]: layout only, so the colour stays the node's.
+    fn apply_set_meta(&mut self, eng: &mut Engine, uid: &str, meta: &NodeMeta) -> Result<Vec<Op>, DocError> {
+        self.resolve(eng, uid)?;
+        let old = self.meta(uid);
+        // Layout only: the colour stays the node's.
+        self.meta.insert(uid.to_string(), NodeMeta { color: old.color, ..meta.clone() });
+        Ok(vec![Op::SetMeta { uid: uid.to_string(), meta: old }])
+    }
+
+    /// [`Op::SetColor`]: the header colour, undone with the one it held.
+    fn apply_set_color(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        color: Option<i64>,
+    ) -> Result<Vec<Op>, DocError> {
+        self.resolve(eng, uid)?;
+        let mut meta = self.meta(uid);
+        let old = meta.color;
+        meta.color = color;
+        self.meta.insert(uid.to_string(), meta);
+        Ok(vec![Op::SetColor { uid: uid.to_string(), color: old }])
     }
 
     /// Apply `ops` in order; on failure undo what was applied and fail.
@@ -637,6 +725,20 @@ impl Document {
     ) -> Result<Pushed, DocError> {
         let inverse = self.apply_all(eng, &ops)?;
         Ok(self.history.push(Change { label: label.to_string(), kind, forward: ops, inverse }, now))
+    }
+
+    /// Apply and record one op: the shape every single-op edit has
+    /// ([`Document::connect`], [`Document::disconnect`],
+    /// [`Document::set_title`], the layout setters, ...).
+    fn edit_op(
+        &mut self,
+        eng: &mut Engine,
+        label: &str,
+        kind: Kind,
+        op: Op,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        self.edit(eng, label, kind, vec![op], now)
     }
 
     /// What [`Op::AddNode`] needs to make a fresh node of `class_name` (a
@@ -700,7 +802,7 @@ impl Document {
         now: u64,
     ) -> Result<Pushed, DocError> {
         let op = Op::Connect { src: src.into(), output: output.into(), dst: dst.into(), input: input.into() };
-        self.edit(eng, "Connect", Kind::Structure, vec![op], now)
+        self.edit_op(eng, "Connect", Kind::Structure, op, now)
     }
 
     pub fn disconnect(
@@ -711,7 +813,7 @@ impl Document {
         now: u64,
     ) -> Result<Pushed, DocError> {
         let op = Op::Disconnect { dst: dst.into(), input: input.into() };
-        self.edit(eng, "Disconnect", Kind::Structure, vec![op], now)
+        self.edit_op(eng, "Disconnect", Kind::Structure, op, now)
     }
 
     /// A value edit (`WidgetValueCommand`). An unchanged value records
@@ -742,7 +844,7 @@ impl Document {
         now: u64,
     ) -> Result<Pushed, DocError> {
         let op = Op::SetTitle { uid: uid.into(), title: title.into() };
-        self.edit(eng, "Rename node", Kind::Ui, vec![op], now)
+        self.edit_op(eng, "Rename node", Kind::Ui, op, now)
     }
 
     pub fn set_state(
@@ -753,7 +855,7 @@ impl Document {
         now: u64,
     ) -> Result<Pushed, DocError> {
         let op = Op::SetState { uid: uid.into(), state };
-        self.edit(eng, "Change node state", Kind::Structure, vec![op], now)
+        self.edit_op(eng, "Change node state", Kind::Structure, op, now)
     }
 
     pub fn move_nodes(
@@ -780,7 +882,7 @@ impl Document {
         now: u64,
     ) -> Result<Pushed, DocError> {
         let meta = NodeMeta { size: Some(size), ..self.meta(uid) };
-        self.edit(eng, "Resize node", Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+        self.edit_op(eng, "Resize node", Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
     }
 
     pub fn set_minimized(
@@ -791,7 +893,7 @@ impl Document {
         now: u64,
     ) -> Result<Pushed, DocError> {
         let meta = NodeMeta { minimized, ..self.meta(uid) };
-        self.edit(eng, "Toggle minimize", Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+        self.edit_op(eng, "Toggle minimize", Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
     }
 
     /// Fold `uid`'s ports into its summary ports (or unfold them).
@@ -804,7 +906,7 @@ impl Document {
     ) -> Result<Pushed, DocError> {
         let meta = NodeMeta { ports_collapsed: collapsed, ..self.meta(uid) };
         let label = if collapsed { "Collapse ports" } else { "Expand ports" };
-        self.edit(eng, label, Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+        self.edit_op(eng, label, Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
     }
 
     /// Press the action `name` of `uid` (C2): its handler runs on the
