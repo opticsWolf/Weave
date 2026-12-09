@@ -131,8 +131,11 @@ impl WeaveWindow {
     }
 
     /// Take the panels and layouts of the file's `"panels"` section (none
-    /// for a file without one: the open panels stay, the layouts go); the
-    /// dock is arranged on the next frame.
+    /// for a file without one: the open panels stay, the layouts go), and
+    /// leave the dock's arrangement of it to the window that has one
+    /// ([`WeaveWindow::apply_pending_layout`]): a window opened on a file
+    /// (`--session`) reads them before its first frame, and a session opened
+    /// here arranges them in the handler that opened it.
     pub fn take_file_panels(&mut self) {
         let nodes = &self.canvas.graph.nodes;
         let section = self.file.sections.get("panels").cloned().unwrap_or(J::Null);
@@ -140,6 +143,13 @@ impl WeaveWindow {
             self.pending_layout = Some(dock);
         }
         self.file.layouts_changed = false;
+    }
+
+    /// Take the file's panels and arrange the dock by them: what a session
+    /// opened or started afresh does, in its own handler.
+    fn take_file_panels_in(&mut self, cx: &mut Context<Self>) {
+        self.take_file_panels();
+        self.apply_pending_layout(cx);
     }
 
     /// Show [`WeaveWindow::title_text`] in *window*'s title bar, when it
@@ -175,6 +185,9 @@ impl WeaveWindow {
         self.cards.forget();
         self.title_edit = None;
         self.menu = None;
+        // The old session's nodes are gone: their mirrors and pins close here,
+        // in the handler that replaced the graph, and not in a frame (`W4.2`).
+        self.retain_panel_nodes();
         if self.screen().w > 0.0 {
             let screen = self.screen();
             self.canvas.fit(screen);
@@ -183,20 +196,25 @@ impl WeaveWindow {
     }
 
     /// Start a new, empty session (no file yet). Unsaved changes are lost:
-    /// [`WeaveWindow::new_session_asking`] asks first.
+    /// [`WeaveWindow::new_session_asking`] asks first. A flush point: what an
+    /// editor still holds goes before the graph it is editing does (`09`
+    /// §A5.2).
     pub fn new_session(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        self.flush_all_edits(cx);
         self.clear_graph()?;
         self.file.path = None;
         self.file.sections = J::Null;
         self.status = None;
         self.switched(cx);
-        self.take_file_panels();
+        self.take_file_panels_in(cx);
         Ok(())
     }
 
     /// Open the session file at *path* in place of this one. A file that
     /// is not a session leaves this one as it is. Unsaved changes are lost:
-    /// [`WeaveWindow::open_asking`] asks first.
+    /// [`WeaveWindow::open_asking`] asks first. The reload is a flush point:
+    /// what an editor still holds goes before the graph it read is replaced
+    /// (`09` §A5.2).
     pub fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let session: J = serde_json::from_str(&text)
@@ -204,6 +222,7 @@ impl WeaveWindow {
         if !session["nodes"].is_array() {
             return Err(format!("{}: not a session file (no node list)", path.display()));
         }
+        self.flush_all_edits(cx);
         self.clear_graph()?;
         let loaded = self.canvas.client.call("session.load", json!({"text": text}));
         let loaded = match loaded {
@@ -213,7 +232,7 @@ impl WeaveWindow {
                 self.file.path = None;
                 self.file.sections = J::Null;
                 self.switched(cx);
-                self.take_file_panels();
+                self.take_file_panels_in(cx);
                 return Err(format!("{}: {e}", path.display()));
             }
         };
@@ -226,7 +245,7 @@ impl WeaveWindow {
         self.status =
             (dropped > 0).then(|| format!("{}: {dropped} wire(s) or group(s) did not load", path.display()));
         self.switched(cx);
-        self.take_file_panels();
+        self.take_file_panels_in(cx);
         Ok(())
     }
 
