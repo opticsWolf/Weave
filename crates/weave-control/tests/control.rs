@@ -6,7 +6,6 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use serde_json::{json, Value as J};
@@ -304,26 +303,6 @@ fn tcp_clients_are_served_from_the_queue_and_subscribers_get_events() {
     assert!(note["params"]["events"].as_array().unwrap().iter().any(|e| e["kind"] == "node_added"));
     drop((writer, reader));
     handle.join().unwrap();
-}
-
-#[test]
-fn the_binary_serves_stdio_and_mcp() {
-    for (args, request, check) in [
-        (vec![], r#"{"jsonrpc":"2.0","id":7,"method":"weave.handshake"}"#, "contract"),
-        (vec!["--mcp"], r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#, "tools"),
-    ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_weave-control"))
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(format!("{request}\n").as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
-        let reply: J = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(reply["id"], 7);
-        assert!(reply["result"].get(check).is_some(), "{reply}");
-    }
 }
 
 #[test]

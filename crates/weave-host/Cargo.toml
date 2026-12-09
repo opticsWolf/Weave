@@ -1,0 +1,37 @@
+[package]
+name = "weave-host"
+description = "Weave's host composition root: the catalog a native Weave serves (`host_catalog()`) and the `weave-control` binary that serves it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+# Not publishable: it is the workspace's own front door to `weave-control`,
+# linking the suites this repository compiles into a host, not a library with
+# an audience of its own.
+publish = false
+
+[features]
+# What a native host serves, on by default: the standard library, the NumPy and
+# Polars suites and the WASM Function node (`weave-control`'s `full-catalog`).
+# `weave-control` itself defaults to no catalog at all, so a consumer that only
+# needs the contract (`weave-view`'s `local` client) links none of it; the
+# choice of kinds belongs here, in the crate that opens a session.
+default = ["full-catalog"]
+full-catalog = ["weave-control/full-catalog"]
+# `--plugins ROOT`: plugin sets in the served session (native libraries and
+# child processes).
+plugins = ["weave-control/plugins"]
+# ... and WASM components among them (wasmtime).
+plugins-wasm = ["plugins", "weave-control/plugins-wasm"]
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+weave-control = { path = "../weave-control", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[bin]]
+name = "weave-control"
+path = "src/bin/weave-control.rs"

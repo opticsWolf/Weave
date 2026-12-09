@@ -34,8 +34,12 @@ pub struct NativeSession {
 
 /// The kernels compiled into this host: the core's, the standard
 /// library's with the `stdlib` feature, the NumPy and Polars suites with
-/// `numpy` and `polars`, and the WASM Function node with `wasm-fn` (all on
-/// by default).
+/// `numpy` and `polars`, and the WASM Function node with `wasm-fn`.
+///
+/// None of those is a default: a build that names no catalog feature serves
+/// the core's kernels only, which is what a client of the contract alone
+/// (`weave-view`'s `local`) wants. `full-catalog` is all four at once, and
+/// `weave-host` is the crate that turns it on for the workspace.
 pub fn host_catalog() -> Catalog {
     #[cfg(feature = "stdlib")]
     #[allow(unused_mut)]

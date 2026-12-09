@@ -29,7 +29,7 @@ RUST_APP_PLAN M2's *done when*, checked end to end:
 Run it from the repository root after building both binaries:
 
     cargo build -p weave-gpui --features plugins
-    cargo build -p weave-control --features plugins
+    cargo build -p weave-host --features plugins
 
 Exits 0 when every step passed.
 """

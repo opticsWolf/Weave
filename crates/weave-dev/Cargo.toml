@@ -14,7 +14,7 @@ publish = false
 
 [dependencies]
 weave-contracts = { path = "../weave-contracts" }
-weave-control = { path = "../weave-control", features = ["plugins-wasm"] }
+weave-control = { path = "../weave-control", features = ["plugins-wasm", "full-catalog"] }
 weave-core = { path = "../weave-core" }
 weave-lint = { path = "../weave-lint" }
 weave-lint-rust = { path = "../weave-lint-rust" }
