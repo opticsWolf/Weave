@@ -321,7 +321,7 @@ fn dropping_a_host_shuts_its_runtime_down_and_empties_the_cell() {
     assert!(runtime.is_shutting_down(), "the drop ran §4.1's teardown");
     assert!(runtime.runs.list().is_empty(), "no run is left registered");
     // The second teardown says what the first did and touches nothing.
-    let report = runtime.shutdown_blocking();
+    let report = runtime.shutdown_blocking().expect("shutdown_blocking outside tokio");
     assert!(report.repeated);
     assert_eq!(report.steps.len(), 5);
 }

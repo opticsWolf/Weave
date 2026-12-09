@@ -546,7 +546,7 @@ fn pins_promote(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError> {
 
 fn runtime_status(runtime: &Arc<SilkRuntime>) -> Result<J, RpcError> {
     let owned = runtime.clone();
-    let handle = owned.rt.clone();
+    let handle = owned.handle().clone();
     let status = wait(&handle, "the runtime's status", async move { owned.status().await })
         .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?;
     serde_json::to_value(&status)
@@ -557,7 +557,7 @@ fn runtime_status(runtime: &Arc<SilkRuntime>) -> Result<J, RpcError> {
 
 fn transcript_list(runtime: &Arc<SilkRuntime>) -> Result<J, RpcError> {
     let owned = runtime.clone();
-    let handle = owned.rt.clone();
+    let handle = owned.handle().clone();
     let mut ledgers = wait(&handle, "the open ledgers", async move { owned.ledgers.paths().await })
         .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?;
     // §4.2's registry holds every ledger kind; a transcript call lists the
@@ -578,7 +578,7 @@ fn transcript_ledger(
 ) -> Result<Arc<silk_ledger::TranscriptLedger>, RpcError> {
     let path = transcript_path(params)?;
     let owned = runtime.clone();
-    let handle = owned.rt.clone();
+    let handle = owned.handle().clone();
     let opening = path.clone();
     let ledger = wait(&handle, "the transcript ledger", async move {
         silk_ledger::TranscriptLedger::open_at(&owned.ledgers, opening).await
@@ -592,7 +592,7 @@ fn transcript_rewind(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcErr
     let conv = str_arg(params, "conv_id")?;
     let at = text_arg(params, "at");
     let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.rt.clone();
+    let handle = runtime.handle().clone();
     let (calling, following) = (conv.clone(), ledger.clone());
     let leaf =
         wait(&handle, "the rewind", async move { following.rewind(&calling, at.as_deref(), None).await })
@@ -606,7 +606,7 @@ fn transcript_fork(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError
     let title = text_arg(params, "title").unwrap_or_else(|| format!("{conv} (fork)"));
     let at = text_arg(params, "at");
     let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.rt.clone();
+    let handle = runtime.handle().clone();
     let (source, naming, naming_title) = (ledger.clone(), conv.clone(), title.clone());
     let forked = wait(&handle, "the fork", async move {
         source.fork_in_place(&naming, at.as_deref(), &naming_title).await
@@ -620,7 +620,7 @@ fn transcript_export(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcErr
     let conv = str_arg(params, "conv_id")?;
     let as_of = text_arg(params, "as_of");
     let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.rt.clone();
+    let handle = runtime.handle().clone();
     let (source, reading) = (ledger.clone(), conv.clone());
     let messages =
         wait(
@@ -636,7 +636,7 @@ fn transcript_export(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcErr
 fn transcript_purge(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcError> {
     let entry = str_arg(params, "id")?;
     let ledger = transcript_ledger(runtime, params)?;
-    let handle = runtime.rt.clone();
+    let handle = runtime.handle().clone();
     let (source, redacting) = (ledger.clone(), entry.clone());
     wait(&handle, "the redaction", async move { source.redact(&redacting).await })
         .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
@@ -690,7 +690,7 @@ fn catalog_tools(runtime: &Arc<SilkRuntime>, _params: &J, compiled: bool) -> Res
         groups.push(json!({"name": "components", "tools": loaded}));
     }
     let owned = runtime.clone();
-    let handle = owned.rt.clone();
+    let handle = owned.handle().clone();
     let servers: Vec<J> = wait(&handle, "the MCP sessions", async move { owned.mcp.status(None).await })
         .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?
         .into_iter()

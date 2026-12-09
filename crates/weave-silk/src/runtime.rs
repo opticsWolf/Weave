@@ -247,13 +247,15 @@ impl SilkHost {
     /// written. The second call returns the first call's report with
     /// `repeated` set, and touches nothing.
     pub fn shutdown(&self) -> ShutdownReport {
-        self.runtime.shutdown_blocking()
+        self.runtime
+            .shutdown_blocking()
+            .expect("SilkHost::shutdown must not run on a current_thread tokio runtime")
     }
 
     /// [`SilkRuntime::status`] (`silk.runtime.status`), waited for.
     pub fn status(&self) -> Result<RuntimeStatus, Timeout> {
         let runtime = self.runtime.clone();
-        let handle = runtime.rt.clone();
+        let handle = runtime.handle().clone();
         wait(&handle, "the runtime's status", async move { runtime.status().await })
     }
 }

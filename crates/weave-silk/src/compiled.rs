@@ -361,7 +361,9 @@ impl CompiledSilkHost {
     pub fn shutdown(mut self) -> ShutdownReport {
         self.stop_guard();
         let runtime = self.runtime.take().expect("a host shuts down once");
-        let report = runtime.shutdown_blocking();
+        let report = runtime
+            .shutdown_blocking()
+            .expect("CompiledSilkHost::shutdown must not run on a current_thread tokio runtime");
         detach_if_ours(&runtime);
         if let Some(dir) = self.temp_grants_dir.take() {
             let _ = std::fs::remove_dir_all(dir);
@@ -385,7 +387,7 @@ impl Drop for CompiledSilkHost {
     fn drop(&mut self) {
         self.stop_guard();
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_blocking();
+            let _ = runtime.shutdown_blocking();
             detach_if_ours(&runtime);
         }
         if let Some(dir) = self.temp_grants_dir.take() {
@@ -474,7 +476,7 @@ fn grants_project() -> String {
 /// opens, so nothing a run asked ever waits for a person who is not there.
 fn spawn_guard(runtime: &Arc<SilkRuntime>, policy: &CompiledPolicy) -> tokio::task::JoinHandle<()> {
     let decisions = runtime.decisions.clone();
-    let handle = runtime.rt.clone();
+    let handle = runtime.handle().clone();
     match policy {
         CompiledPolicy::DenyAll => handle.spawn(deny_all_loop(decisions)),
         CompiledPolicy::GrantsFile(_) => {
