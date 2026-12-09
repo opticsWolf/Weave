@@ -1441,6 +1441,29 @@ fn a_node_that_failed_in_the_background_says_it_waits_for_an_edit(cx: &mut TestA
     assert!(s.vcx.debug_bounds(leak(format!("waiting:{a}"))).is_none());
 }
 
+#[gpui_kit::test]
+fn a_nodes_dropped_stream_chunks_are_noted_in_its_inspector(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.demo.slow", [40.0, 40.0], json!({"duration_s": 0.02}));
+    poll_until_clean(&mut s, &[&a]);
+    click(&mut s, format!("header:{a}"));
+    assert!(
+        s.vcx.debug_bounds("inspector:stream-dropped").is_none(),
+        "a stream nothing refused is not noted"
+    );
+
+    // The live mailbox's cap refused chunks for two ports (`node.live`'s
+    // `"truncated"`): the stream drawn under the node is short, and the
+    // inspector says so rather than drawing less as if it were all (`P7`).
+    s.view.update(&mut s.vcx, |w, _| {
+        let node = w.canvas.graph.nodes.get_mut(&a).expect("the node");
+        node.stream_dropped.insert("frames".to_string(), 15);
+        node.stream_dropped.insert("log".to_string(), 2);
+    });
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("inspector:stream-dropped").is_some(), "the inspector notes the loss");
+}
+
 /// A point on the caption end of form row *name* of node *uid*.
 fn field_row(s: &mut Shell, uid: &str, name: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
     let r = s

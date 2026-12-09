@@ -74,6 +74,25 @@ pub(crate) fn caption_column(fields: &[Field], z: f32, window: &mut Window) -> P
         .ceil()
 }
 
+/// A node's lost stream chunks as one line, ports in the node's order:
+/// `Stream truncated: 17 chunks dropped (frames 15, log 2)`. `None` when
+/// nothing was dropped, so a panel shows nothing for a whole stream.
+///
+/// `stream_dropped` counts the chunks a node's stream ports lost to the live
+/// mailbox's byte cap (`node.live`'s `"truncated"`, summed over its runs): the
+/// stream a panel draws is shorter than the node sent, and this is the only
+/// sign a person gets of it (`P7`).
+fn stream_dropped_note(dropped: &BTreeMap<String, u64>) -> Option<String> {
+    let total: u64 = dropped.values().sum();
+    if total == 0 {
+        return None;
+    }
+    let ports: Vec<String> =
+        dropped.iter().filter(|(_, n)| **n > 0).map(|(port, n)| format!("{port} {n}")).collect();
+    let chunks = if total == 1 { "chunk" } else { "chunks" };
+    Some(format!("Stream truncated: {total} {chunks} dropped ({})", ports.join(", ")))
+}
+
 /// The icon Qt's `SyncButton` shows for a button labelled *label*
 /// (`SEMANTIC_MAP`), for a Lace button: drawn in the face's text colour
 /// unless the map tints it (Save green, Stop red).
@@ -1621,6 +1640,20 @@ impl WeaveWindow {
                     );
                 }
             }
+            // Chunks the live mailbox refused for this node: the stream under
+            // it is short, so the panel says so instead of drawing less as if
+            // it were all.
+            if let Some(note) =
+                self.canvas.graph.nodes.get(uid).and_then(|n| stream_dropped_note(&n.stream_dropped))
+            {
+                body = body.child(
+                    div()
+                        .debug_selector(sel("inspector:stream-dropped".to_string()))
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(SharedString::from(note)),
+                );
+            }
             // The form's rows a control high, closer than the panel's
             // other parts.
             let body_ext = self
@@ -2035,5 +2068,30 @@ impl WeaveWindow {
         let r = self.canvas.sync();
         self.report(r);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nodes_lost_chunks_read_as_one_line_and_as_nothing_when_whole() {
+        assert_eq!(stream_dropped_note(&BTreeMap::new()), None, "a whole stream says nothing");
+        // A port that lost nothing is not a truncation either.
+        let mut dropped = BTreeMap::from([("frames".to_string(), 0)]);
+        assert_eq!(stream_dropped_note(&dropped), None);
+        dropped.insert("frames".to_string(), 15);
+        dropped.insert("log".to_string(), 2);
+        assert_eq!(
+            stream_dropped_note(&dropped).as_deref(),
+            Some("Stream truncated: 17 chunks dropped (frames 15, log 2)")
+        );
+        // One chunk is one chunk.
+        let one = BTreeMap::from([("frames".to_string(), 1)]);
+        assert_eq!(
+            stream_dropped_note(&one).as_deref(),
+            Some("Stream truncated: 1 chunk dropped (frames 1)")
+        );
     }
 }

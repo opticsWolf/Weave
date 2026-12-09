@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -198,6 +198,12 @@ const PROBE_POLL: Duration = Duration::from_millis(5);
 /// How much of a Python worker's stderr is kept: enough for the traceback a
 /// `ModuleNotFoundError` arrives in.
 const STDERR_TAIL: usize = 8 * 1024;
+
+/// How long a start failure waits for its worker's stderr to reach its end (the
+/// process has gone and its pipe is closed): a cold interpreter or a scanner can
+/// be slow to flush the line that says why it failed, but a reader that will not
+/// end must not hold a start for good.
+const STDERR_EOF_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Whether *python* imports *module*, run as a worker runs it: *path* as its
 /// `PYTHONPATH`.
@@ -434,8 +440,9 @@ struct Worker {
     stdin: BufWriter<ChildStdin>,
     frames: Receiver<Frame>,
     /// The tail of what a Python worker said on stderr: where a
-    /// `ModuleNotFoundError` names a module the cache has wrong (`D2`).
-    stderr: Option<Arc<Mutex<Vec<u8>>>>,
+    /// `ModuleNotFoundError` names a module the cache has wrong (`D2`). A
+    /// kernel keeps Weave's own stderr and has none.
+    stderr: Option<StderrTail>,
     pid: u32,
     /// The minor revision of the contract the process said hello with.
     minor: u32,
@@ -498,20 +505,19 @@ impl Worker {
     /// What the process said on stderr so far (the tail of it): a Python
     /// worker that cannot import its module says why there.
     fn stderr_text(&self) -> String {
-        match &self.stderr {
-            Some(tail) => {
-                String::from_utf8_lossy(&tail.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
-            }
-            None => String::new(),
-        }
+        self.stderr.as_ref().map(StderrTail::text).unwrap_or_default()
     }
 
     /// Why a process that never greeted its host failed, with what it said.
-    /// A short pause first, for the reason [`Worker::exit_text`] waits on an
-    /// exit status: the process's end and the last line it wrote are a moment
-    /// apart.
+    /// It waits for the stderr reader to reach the end of what the process
+    /// wrote -- bounded by [`STDERR_EOF_TIMEOUT`] -- rather than sleeping a
+    /// fixed while: the process's end and its last line are a moment apart, and
+    /// a slow interpreter's `No module named 'weave_node'` arrives after the
+    /// process has gone, where a fixed 20 ms missed it (`P14`).
     fn start_failure(&self, message: String) -> StartFailure {
-        std::thread::sleep(Duration::from_millis(20));
+        if let Some(stderr) = &self.stderr {
+            stderr.wait_for_end();
+        }
         StartFailure { message, stderr: self.stderr_text() }
     }
 }
@@ -523,28 +529,63 @@ struct StartFailure {
     stderr: String,
 }
 
-/// Watch *stderr*: forward it to Weave's own as it comes, and keep its tail,
-/// so a start-up failure can name the module it could not import.
-fn forward_stderr(stderr: ChildStderr, tail: Arc<Mutex<Vec<u8>>>) {
-    std::thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut line = Vec::new();
-        while let Ok(n) = reader.read_until(b'\n', &mut line) {
-            if n == 0 {
-                break;
-            }
-            let mut out = std::io::stderr();
-            let _ = out.write_all(&line);
-            let _ = out.flush();
-            let mut kept = tail.lock().unwrap_or_else(|e| e.into_inner());
-            kept.extend_from_slice(&line);
-            if kept.len() > STDERR_TAIL {
-                let cut = kept.len() - STDERR_TAIL;
-                kept.drain(..cut);
-            }
-            line.clear();
+/// The tail of what a worker said on stderr, and whether its reader has reached
+/// the end: a start-up failure waits for the end before it reads the tail, so a
+/// slow flush does not lose the line that says why (`P14`).
+struct StderrTail {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    /// Ends when the reader reached the end of the stream: the sender leaves
+    /// with the reader thread, so the channel's end is the stream's, however
+    /// long the process took to close it. (Nothing is ever sent.)
+    ended: Receiver<()>,
+}
+
+impl StderrTail {
+    /// Read *stderr* on a thread of its own: forward it to Weave's own as it
+    /// comes, and keep the last [`STDERR_TAIL`] bytes.
+    fn watch<R: std::io::Read + Send + 'static>(stderr: R) -> StderrTail {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (ended, ended_at) = mpsc::channel();
+        let kept = bytes.clone();
+        std::thread::spawn(move || read_stderr(stderr, kept, ended));
+        StderrTail { bytes, ended: ended_at }
+    }
+
+    /// What was said so far, the last [`STDERR_TAIL`] bytes of it.
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.bytes.lock().unwrap_or_else(|e| e.into_inner())).into_owned()
+    }
+
+    /// Wait, bounded by [`STDERR_EOF_TIMEOUT`], for the reader to reach the end
+    /// of what the worker wrote. It returns at once when stderr has already
+    /// closed, and gives up rather than hold a start for good.
+    fn wait_for_end(&self) {
+        let _ = self.ended.recv_timeout(STDERR_EOF_TIMEOUT);
+    }
+}
+
+/// Read *stderr* to its end, forwarding it to Weave's own as it comes and
+/// keeping its tail in *kept*. *_ended* is held only for its leaving: the reader
+/// dropping the sender is how [`StderrTail::wait_for_end`] learns that there is
+/// nothing more to read.
+fn read_stderr<R: std::io::Read>(stderr: R, kept: Arc<Mutex<Vec<u8>>>, _ended: mpsc::Sender<()>) {
+    let mut reader = BufReader::new(stderr);
+    let mut line = Vec::new();
+    while let Ok(n) = reader.read_until(b'\n', &mut line) {
+        if n == 0 {
+            break;
         }
-    });
+        let mut out = std::io::stderr();
+        let _ = out.write_all(&line);
+        let _ = out.flush();
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.extend_from_slice(&line);
+        if kept.len() > STDERR_TAIL {
+            let cut = kept.len() - STDERR_TAIL;
+            kept.drain(..cut);
+        }
+        line.clear();
+    }
 }
 
 pub struct ProcessBackend {
@@ -680,10 +721,9 @@ impl ProcessBackend {
                 stderr: String::new(),
             })?;
         let pid = child.id();
-        let tail = Arc::new(Mutex::new(Vec::new()));
-        if let Some(stderr) = child.stderr.take() {
-            forward_stderr(stderr, tail.clone());
-        }
+        // A kernel shows its own stderr, so only a Python worker's is piped,
+        // and only a worker has a tail to read and an end to wait for.
+        let stderr = child.stderr.take().map(StderrTail::watch);
         let stdin = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let stdout = child.stdout.take().expect("piped stdout");
         let (tx, frames) = mpsc::channel();
@@ -698,7 +738,7 @@ impl ProcessBackend {
                 }
             })
             .map_err(|e| StartFailure { message: e.to_string(), stderr: String::new() })?;
-        let mut w = Worker { child, stdin, frames, stderr: python.then_some(tail), pid, minor: 0 };
+        let mut w = Worker { child, stdin, frames, stderr, pid, minor: 0 };
         let hello = match w.recv(Duration::from_secs(30)) {
             Ok(Some(h)) => h.0,
             Ok(None) => {
@@ -1375,5 +1415,90 @@ mod tests {
         std::fs::create_dir_all(&site).unwrap();
         assert_eq!(bundled_python(&dir), Some((exe, Some(site.into_os_string()))));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reader that hands out *text* a line at a time, pausing *pause* before
+    /// each line after the first: an interpreter whose traceback arrives in
+    /// pieces, or (with `stuck`) one that says its line and then hangs with its
+    /// stderr open.
+    struct SlowLines {
+        text: Vec<u8>,
+        at: usize,
+        served: usize,
+        pause: Duration,
+        stuck: bool,
+    }
+
+    impl SlowLines {
+        fn new(text: &str, pause: Duration) -> SlowLines {
+            SlowLines { text: text.as_bytes().to_vec(), at: 0, served: 0, pause, stuck: false }
+        }
+
+        /// One that writes *text* and never closes its stderr.
+        fn stuck(text: &str) -> SlowLines {
+            SlowLines { stuck: true, ..SlowLines::new(text, Duration::ZERO) }
+        }
+    }
+
+    impl std::io::Read for SlowLines {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.at >= self.text.len() {
+                if self.stuck {
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+                return Ok(0);
+            }
+            if self.served > 0 {
+                std::thread::sleep(self.pause);
+            }
+            self.served += 1;
+            let line = self.text[self.at..]
+                .iter()
+                .position(|b| *b == b'\n')
+                .map_or(self.text.len(), |i| self.at + i + 1);
+            let n = (line - self.at).min(buf.len());
+            buf[..n].copy_from_slice(&self.text[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_start_failure_reads_a_slow_traceback_to_its_end() {
+        // A traceback written a line at a time, 60 ms apart: later than the
+        // 20 ms a fixed pause gave it. The reader's end is what `start_failure`
+        // waits on, so the tail is whole however slow the flush (`P14`).
+        let traceback = concat!(
+            "Traceback (most recent call last):\n",
+            "  File \"nodes.py\", line 1, in <module>\n",
+            "ModuleNotFoundError: No module named 'weave_node'\n"
+        );
+        let tail = StderrTail::watch(SlowLines::new(traceback, Duration::from_millis(60)));
+        tail.wait_for_end();
+        assert_eq!(tail.text(), traceback, "the whole tail is read, not what a pause caught");
+        assert!(says_missing_module(&tail.text()), "so the one re-probe N8 kept still fires");
+
+        // An ended stream is not waited for again: a normal start pays nothing.
+        let at = Instant::now();
+        tail.wait_for_end();
+        assert!(
+            at.elapsed() < Duration::from_millis(50),
+            "an ended stderr returns at once: {:?}",
+            at.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_stderr_that_never_ends_is_waited_for_but_not_forever() {
+        // A worker that hangs with its stderr open: the wait gives up at
+        // STDERR_EOF_TIMEOUT rather than hold the start for good, and keeps
+        // what did arrive.
+        let tail = StderrTail::watch(SlowLines::stuck("a line\n"));
+        let at = Instant::now();
+        tail.wait_for_end();
+        let waited = at.elapsed();
+        assert!(waited >= STDERR_EOF_TIMEOUT, "it waits as long as it may: {waited:?}");
+        assert!(waited < STDERR_EOF_TIMEOUT * 6, "and gives up after it: {waited:?}");
+        assert_eq!(tail.text(), "a line\n");
     }
 }
