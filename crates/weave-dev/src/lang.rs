@@ -13,10 +13,10 @@
 //!   set and `@opticswolf/weave-node` are the same module; Weave runs it as
 //!   `node src/nodes.ts` (Node 23.6 or later strips the types), so there is
 //!   nothing to build.
-//! * **Python**: a `NodeDef` file served by `weave.sdk.worker`.
+//! * **Python**: a `NodeDef` file served by `weave_node.worker`.
 //!
 //! Tier 3 for them, beside the external tools when they are installed
-//! (`clang-tidy`, `tsc`, Ruff through `weave.sdk.lint`):
+//! (`clang-tidy`, `tsc`, Ruff through `weave_node.lint`):
 //!
 //! * `WL530` (error): `node --check` says the file does not parse;
 //! * `WL531` (error): TypeScript node code writes `process.stdout`, the
@@ -647,7 +647,7 @@ pub fn check(dir: &Path, lang: Lang, plugin: &str) -> Vec<Finding> {
             let scripts = component_scripts(dir);
             let (python, path) = weave_provider::process::python();
             let mut cmd = Command::new(&python);
-            cmd.args(["-m", "weave.sdk.lint", "--json", "--plugin", plugin]).args(&scripts);
+            cmd.args(["-m", "weave_node.lint", "--json", "--plugin", plugin]).args(&scripts);
             if let Some(path) = path {
                 cmd.env("PYTHONPATH", path);
             }
@@ -670,9 +670,9 @@ pub fn check(dir: &Path, lang: Lang, plugin: &str) -> Vec<Finding> {
                         "weave-dev",
                         Severity::Info,
                         plugin,
-                        "weave.sdk.lint",
+                        "weave_node.lint",
                         format!(
-                            "{} -m weave.sdk.lint did not run (is Weave's Python package installed?): {}",
+                            "{} -m weave_node.lint did not run (is Weave's Python package installed?): {}",
                             python.display(),
                             String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")
                         ),

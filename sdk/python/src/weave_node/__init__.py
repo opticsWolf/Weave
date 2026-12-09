@@ -13,7 +13,7 @@ internals, no dependencies at all. The same file runs
 
 * **in a host's process** -- anything with a Python imports it and reads
   its declaration (``weave-declaration-1``), as Weave's Python half does;
-* **in a worker** -- ``python -m weave.sdk.worker NODES.py`` speaks
+* **in a worker** -- ``python -m weave_node.worker NODES.py`` speaks
   ``weave-node 1.3``'s child-process binding over standard input and
   output, so a host with no Python of its own (the Rust-only Weave)
   serves a node file, or every module of a plugin set's package, this
@@ -29,7 +29,7 @@ Two ways to write a node:
   yourself), and both make an input whose control stands in while it is
   unconnected. ``outputs`` names what it returns::
 
-      from weave.sdk import node, Float
+      from weave_node import node, Float
 
       @node(outputs={"y": "float"}, category="Math", description="x times k",
             examples=[{"inputs": {"x": 2.0}, "params": {"k": 3.0}, "outputs": {"y": 6.0}}])
@@ -42,8 +42,8 @@ Two ways to write a node:
 runs; ``capabilities`` what the node uses beyond compute (checked against
 its set's). :func:`declarations` gives a module's declarations
 (``weave-declaration-1``), :func:`check` lints them (tier 1, where the
-Rust linter is installed) and the code (tier 3, :mod:`weave.sdk.lint`).
-``python -m weave.sdk`` does both from a shell; ``weave-node-py`` is the
+Rust linter is installed) and the code (tier 3, :mod:`weave_node.lint`).
+``python -m weave_node`` does both from a shell; ``weave-node-py`` is the
 installed command of the same thing.
 """
 from __future__ import annotations
@@ -55,8 +55,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from weave.spec.definition import ComputeContext, Execution, NodeDef, SpecError
-from weave.spec.fields import (Action, Bool, Choice, Display, Float, Heading, Input, Int, Output,
+from weave_node.spec.definition import ComputeContext, Execution, NodeDef, SpecError
+from weave_node.spec.fields import (Action, Bool, Choice, Display, Float, Heading, Input, Int, Output,
                                Progress, Separator, Text, ValueControl)
 
 __all__ = [
@@ -261,7 +261,7 @@ def package_definitions(folder: Union[str, os.PathLike]) -> List[type]:
     import importlib
     import pkgutil
 
-    from weave.sdk.lint import is_qt_import
+    from weave_node.lint import is_qt_import
 
     folder = Path(folder).resolve()
     parts = [folder.name]
@@ -309,7 +309,7 @@ def package_definitions(folder: Union[str, os.PathLike]) -> List[type]:
 
 def declarations(module: Any, provider: str = "python") -> List[Dict[str, Any]]:
     """The declarations (``weave-declaration-1``) of *module*'s nodes."""
-    from weave.spec.declaration import declare
+    from weave_node.spec.declaration import declare
     out = []
     for defn in definitions(module):
         d = declare(defn)
@@ -320,20 +320,20 @@ def declarations(module: Any, provider: str = "python") -> List[Dict[str, Any]]:
 
 def check(target: Union[str, os.PathLike], plugin: str = "") -> List[Dict[str, Any]]:
     """Lint a node file or module: its declarations (tier 1, ``weave-lint``)
-    and its code (tier 3, :func:`weave.sdk.lint.lint_file`). Findings are
+    and its code (tier 3, :func:`weave_node.lint.lint_file`). Findings are
     ``{rule, severity, plugin, kind, location, message, fix}``."""
-    from weave.sdk.lint import lint_file
+    from weave_node.lint import lint_file
     path = Path(target)
     module = load(path) if path.suffix == ".py" else importlib.import_module(str(target))
     found: List[Dict[str, Any]] = []
     decls = declarations(module)
     if decls:
-        from weave.spec.declaration import lint
+        from weave_node.spec.declaration import lint
         try:
             found.extend(lint(decls, plugin=plugin))
         except RuntimeError as exc:
             # Tier 1 needs the Rust linter; tier 3 does not.
-            print(f"weave.sdk: declaration lint skipped: {exc}", file=sys.stderr)
+            print(f"weave_node: declaration lint skipped: {exc}", file=sys.stderr)
     source = Path(getattr(module, "__file__", "") or "")
     if source.suffix == ".py":
         found.extend(lint_file(source, plugin=plugin))

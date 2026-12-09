@@ -5,7 +5,7 @@
 //! Weave's `plugins.*` methods (`weave-control 1.1-draft`), over the
 //! plugin host (`weave_plugin::Host`) and the out-of-build providers
 //! (`weave_provider::Components`). A `python` component runs in workers
-//! (`python -m weave.sdk.worker`, on the interpreter
+//! (`python -m weave_node.worker`, on the interpreter
 //! `weave_provider::process::set_python` names), which serve its
 //! `NodeDef` and `@node` nodes; a set of Qt node classes needs a Python
 //! Weave and is refused. A `native` component that names a compiled-in
@@ -39,7 +39,7 @@ pub(crate) struct Plugins {
 }
 
 fn providers() -> Vec<ProviderKind> {
-    // `python` components run in workers (`weave.sdk.worker`).
+    // `python` components run in workers (`weave_node.worker`).
     let mut p = vec![ProviderKind::Native, ProviderKind::Process, ProviderKind::Python];
     if cfg!(feature = "plugins-wasm") {
         p.push(ProviderKind::Wasm);

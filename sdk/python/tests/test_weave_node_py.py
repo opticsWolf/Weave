@@ -14,9 +14,11 @@ Run it from ``sdk/python``::
 
 Nothing here touches the repository's legacy ``weave`` package: the tests
 put ``src`` on the path themselves and every child process they start gets
-``src`` as its ``PYTHONPATH``.  The last test asserts that, after importing
+``src`` as its ``PYTHONPATH``.  The purity tests assert that, after importing
 the SDK, nothing of Qt, the canvas, the engine, a registry or the Rust
-extension is in ``sys.modules``.
+extension is in ``sys.modules``, and the coexistence tests put a mock PyPI
+Weights & Biases ``weave`` beside ``weave_node`` and before it, to assert the
+import never reaches it.
 """
 from __future__ import annotations
 
@@ -35,9 +37,9 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from weave.sdk import Float, Int, declarations, definitions, node  # noqa: E402
-from weave.sdk import wire  # noqa: E402
-from weave.spec import (Display, Execution, Input, Layout, NodeDef,  # noqa: E402
+from weave_node import Float, Int, declarations, definitions, node  # noqa: E402
+from weave_node import wire  # noqa: E402
+from weave_node.spec import (Display, Execution, Input, Layout, NodeDef,  # noqa: E402
                         Output, Separator, Structure, VerticalSizePolicy, declare)
 
 #: Modules that would mean this SDK dragged in a host of its own.
@@ -168,7 +170,7 @@ class DeclarationsTest(unittest.TestCase):
         self.assertNotEqual(declare(ScaleNode)["state"]["signature"], declare(Reshaped)["state"]["signature"])
 
     def test_a_definition_is_validated_as_its_class_is_created(self):
-        from weave.spec import SpecError
+        from weave_node.spec import SpecError
 
         with self.assertRaises(SpecError):
             class Broken(NodeDef):                                  # noqa: F841 - raises on creation
@@ -239,7 +241,7 @@ class WireTest(unittest.TestCase):
 #: The node file the worker tests serve.  Every node in it is Qt-free, as
 #: the SDK's documentation promises.
 NODES = '''\
-from weave.sdk import Display, Float, node
+from weave_node import Display, Float, node
 
 
 @node(outputs={"y": "float"}, category="Test", description="x times k")
@@ -264,10 +266,10 @@ def PyBoom(x: float) -> float:
 
 
 class Worker:
-    """``python -m weave.sdk.worker`` on *nodes*, spoken to over its pipes."""
+    """``python -m weave_node.worker`` on *nodes*, spoken to over its pipes."""
 
     def __init__(self, nodes: Path) -> None:
-        self.proc = subprocess.Popen([sys.executable, "-m", "weave.sdk.worker", str(nodes)],
+        self.proc = subprocess.Popen([sys.executable, "-m", "weave_node.worker", str(nodes)],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, env=child_env())
         self.written = ""
@@ -419,7 +421,7 @@ class WorkerTest(unittest.TestCase):
         self.addCleanup(_remove, folder)
         empty = folder / "empty.py"
         empty.write_text("X = 1\n", encoding="utf-8")
-        done = subprocess.run([sys.executable, "-m", "weave.sdk.worker", str(empty)],
+        done = subprocess.run([sys.executable, "-m", "weave_node.worker", str(empty)],
                               capture_output=True, text=True, timeout=120, env=child_env(),
                               stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 1)
@@ -430,7 +432,7 @@ class WorkerTest(unittest.TestCase):
 
 #: A node file the code lint has nothing to say about.
 CLEAN = '''\
-from weave.sdk import Float, node
+from weave_node import Float, node
 
 
 @node(outputs={"y": "float"}, category="Test", description="x times k")
@@ -443,8 +445,8 @@ def CleanGain(x: float, k: float = Float("k", "Factor", default=2.0)) -> float:
 NOISY = '''\
 import time
 
-from weave.sdk import node
-from weave.spec import NodeDef
+from weave_node import node
+from weave_node.spec import NodeDef
 
 
 @node(outputs={"y": "float"}, category="Test", description="prints while it works")
@@ -463,14 +465,14 @@ class SlowNode(NodeDef):
 
 
 class LintTest(unittest.TestCase):
-    """`python -m weave.sdk.lint --json`, tier 3."""
+    """`python -m weave_node.lint --json`, tier 3."""
 
     def lint(self, text: str) -> tuple:
         folder = Path(tempfile.mkdtemp(prefix="weave-node-py-"))
         self.addCleanup(_remove, folder)
         target = folder / "nodes.py"
         target.write_text(text, encoding="utf-8")
-        done = subprocess.run([sys.executable, "-m", "weave.sdk.lint", "--json", "--no-ruff",
+        done = subprocess.run([sys.executable, "-m", "weave_node.lint", "--json", "--no-ruff",
                                str(target)],
                               capture_output=True, text=True, timeout=120, env=child_env())
         report = json.loads(done.stdout)
@@ -495,7 +497,7 @@ class LintTest(unittest.TestCase):
 
     def test_the_declaration_linter_says_so_when_it_is_not_installed(self):
         from unittest import mock
-        from weave.spec import declaration
+        from weave_node.spec import declaration
 
         with mock.patch.dict(os.environ, {"PATH": "", "WEAVE_RUST_TOOLS": ""}):
             with self.assertRaises(RuntimeError) as raised:
@@ -509,25 +511,87 @@ class PurityTest(unittest.TestCase):
     """The SDK is the SDK: no Qt, no canvas, no engine, no registry."""
 
     def test_importing_the_sdk_pulls_in_nothing_of_a_host(self):
-        import weave.sdk
-        import weave.spec
+        import weave_node
+        import weave_node.spec
 
         for name in FORBIDDEN:
             self.assertNotIn(name, sys.modules, f"{name} came in with the SDK")
             pulled = [m for m in sys.modules if m == name or m.startswith(name + ".")]
             self.assertEqual(pulled, [], f"the SDK imported {name}")
 
-        for module in (weave.sdk, weave.spec):
+        for module in (weave_node, weave_node.spec):
             path = Path(module.__file__).resolve()
             self.assertTrue(path.is_relative_to(SRC), f"{module.__name__} came from {path}")
 
     def test_no_source_file_names_a_host(self):
         names = ("PySide6", "weave.canvas", "weave.engine", "weave.node", "weave.registry",
                  "weave.library", "weave_rs")
-        for source in sorted((SRC / "weave").rglob("*.py")):
+        for source in sorted((SRC / "weave_node").rglob("*.py")):
             text = source.read_text(encoding="utf-8")
             for name in names:
                 self.assertNotIn(name, text, f"{source} names {name}")
+
+
+# ── coexistence with PyPI's `weave` ──────────────────────────────────────
+
+#: A stand-in for PyPI's Weights & Biases `weave`: importing it raises. The
+#: `weave_node` rename (`09` §A4.3) exists because the SDK was a PEP 420
+#: `weave` namespace portion, which beside this package either broke with
+#: `ModuleNotFoundError` (two `sys.path` entries) or ran this file on every
+#: worker start (one merged `site-packages`). Neither may happen now.
+POISON = 'raise RuntimeError("poison")\n'
+
+#: Run in the child, after `import weave_node`: the W&B package must still be
+#: un-imported, and importing it on purpose must reach the poison.
+COEXIST = """\
+import sys
+import weave_node
+import weave_node.spec
+import weave_node.worker
+assert "weave" not in sys.modules, sorted(m for m in sys.modules if m.startswith("weave"))
+try:
+    import weave
+except RuntimeError as exc:
+    assert str(exc) == "poison", exc
+else:
+    raise AssertionError("the stand-in weave did not raise; the layout proves nothing")
+print(weave_node.__file__)
+"""
+
+
+class WeaveCoexistenceTest(unittest.TestCase):
+    """`import weave_node` beside a PyPI `weave` (W3.3, `09` §A4.3)."""
+
+    def import_in(self, pythonpath: list) -> str:
+        """`import weave_node` in a child whose `sys.path` is *pythonpath*
+        plus this SDK's ``src``; returns where the package came from."""
+        env = child_env()
+        env["PYTHONPATH"] = os.pathsep.join(str(p) for p in pythonpath)
+        done = subprocess.run([sys.executable, "-c", COEXIST], capture_output=True,
+                              text=True, timeout=120, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_one_directory_holding_both_packages(self):
+        """W&B's `weave/` merged into the same folder as `weave_node/`, as pip
+        leaves two distributions that install into one ``site-packages``."""
+        folder = Path(tempfile.mkdtemp(prefix="weave-node-py-same-"))
+        self.addCleanup(_remove, folder)
+        (folder / "weave").mkdir()
+        (folder / "weave" / "__init__.py").write_text(POISON, encoding="utf-8")
+        shutil.copytree(SRC / "weave_node", folder / "weave_node")
+        where = self.import_in([folder])
+        self.assertTrue(Path(where).is_relative_to(folder / "weave_node"), where)
+
+    def test_a_wb_weave_in_an_earlier_sys_path_entry(self):
+        """W&B's `weave/` in a directory *before* the SDK's ``src``: the
+        layout that gave `import weave.sdk` a `ModuleNotFoundError`."""
+        folder = Path(tempfile.mkdtemp(prefix="weave-node-py-earlier-"))
+        self.addCleanup(_remove, folder)
+        (folder / "weave").mkdir()
+        (folder / "weave" / "__init__.py").write_text(POISON, encoding="utf-8")
+        where = self.import_in([folder, SRC])
+        self.assertTrue(Path(where).is_relative_to(SRC / "weave_node"), where)
 
 
 if __name__ == "__main__":

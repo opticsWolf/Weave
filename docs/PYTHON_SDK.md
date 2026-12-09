@@ -1,6 +1,6 @@
-# Writing Weave nodes in Python (`weave.sdk`)
+# Writing Weave nodes in Python (`weave_node`)
 
-`weave.sdk` is the Python SDK for Weave nodes. A node file is plain Python: no Qt and no Weave internals. The same file runs three ways:
+`weave_node` is the Python SDK for Weave nodes. A node file is plain Python: no Qt and no Weave internals. The same file runs three ways:
 
 | Where | Manifest entry | When |
 |---|---|---|
@@ -11,7 +11,7 @@
 ## A node
 
 ```python
-from weave.sdk import node, Float, Int
+from weave_node import node, Float, Int
 
 @node(outputs={"y": "float"}, category=("Math", "Scale"), description="x times k",
       examples=[{"inputs": {"x": 2.0}, "params": {"k": 3.0}, "outputs": {"y": 6.0}}])
@@ -34,17 +34,17 @@ How a function's parameters become ports and controls:
 - `outputs` takes a name, a list of names, or `{name: datatype}`. With one output, return its value; with several, return a dict, or a tuple in their order.
 - `examples` are what the conformance lint (tier 2, `weave-conform`) runs. `capabilities` lists what the node uses beyond compute (`net`, `fs`, ...), checked against its set's. Bump `state_api` when the state a node saves changes shape.
 
-Nodes that need more (dynamic ports, buttons, saved state on the instance) are classes: subclass `weave.sdk.NodeDef` and decorate it with `@weave.sdk.register`, as `docs/DECLARATIVE_NODES.md` describes.
+Nodes that need more (dynamic ports, buttons, saved state on the instance) are classes: subclass `weave_node.NodeDef` and decorate it with `@weave_node.register`, as `docs/DECLARATIVE_NODES.md` describes.
 
 ## Checking a node file
 
 ```
 weave lint nodes.py                        # tier 1 (declarations) + tier 3 (code) + Ruff; exit 0/1/2
 weave lint plugin_folder/ --sarif -o lint.sarif
-python -m weave.sdk declare nodes.py       # the declarations, as JSON
+python -m weave_node declare nodes.py       # the declarations, as JSON
 ```
 
-`weave lint` (also `python -m weave.lint`) is the one lint command: it sends Qt node classes to the WV rules and declarations, `NodeDef` and `@node` files to tiers 1 and 3, and runs Ruff once per file. See "One command" in `docs/WEAVE_LINTER_RULEBOOK.md`. `python -m weave.sdk check` and `python -m weave.sdk.lint` still run, as aliases for one release.
+`weave lint` (also `python -m weave.lint`) is the one lint command: it sends Qt node classes to the WV rules and declarations, `NodeDef` and `@node` files to tiers 1 and 3, and runs Ruff once per file. See "One command" in `docs/WEAVE_LINTER_RULEBOOK.md`. `python -m weave_node check` and `python -m weave_node.lint` still run, as aliases for one release.
 
 Tier 3's rules for Python:
 
@@ -65,40 +65,41 @@ When Ruff is installed, its findings (`E9`, `F`, `B`) join as `ruff:<code>`.
 
 ## In a worker
 
-Weave starts `python -m weave.sdk.worker nodes.py` for a `process` component whose path is a `.py` file. The worker speaks `weave-node 1.1`'s child-process binding (`rust/crates/weave-contracts/contracts/weave-node/1.1/process.md`), the same as a Rust process component:
+Weave starts `python -m weave_node.worker nodes.py` for a `process` component whose path is a `.py` file. The worker speaks `weave-node 1.1`'s child-process binding (`rust/crates/weave-contracts/contracts/weave-node/1.1/process.md`), the same as a Rust process component:
 
 - Large arrays travel through shared memory.
 - Each compute gets a fresh instance of the node.
 - A crash fails only that compute; the next one starts a new worker.
 - Standard output carries the protocol, so a node's `print` goes to the log.
 
-To try a worker by hand: `python -m weave.sdk serve nodes.py`.
+To try a worker by hand: `python -m weave_node serve nodes.py`.
 
 ## As a WASM component
 
 ```
 pip install componentize-py
-python -m weave.sdk component nodes.py -o bin/nodes.wasm
+python -m weave_node component nodes.py -o bin/nodes.wasm
 ```
 
 The build takes about 13 s. The first load compiles the component, about 8 s; Weave caches the compiled code, so later loads take about 0.2 s. A node that imports NumPy or any other C extension cannot be built this way: run it in a worker instead. Arrays reach a component node as Python lists.
 
 ## Porting a node to Rust
 
-A declared kind scaffolds a Rust guest crate (`weave.sdk.rust`, P6):
+`weave-dev` writes a Rust crate to start from. It replaces `weave_node`'s own
+`scaffold-rust`, which was retired in `weave-node-py` 0.3.0 along with
+`rust.py`: the crate skeletons belong to the Rust tools that keep them in step
+with the guest SDK.
 
 ```
-python -m weave.sdk scaffold-rust nodes.py -o crates/sum_squares --kind SumSquares
+weave-dev scaffold rust crates/sum_squares --kind SumSquares
 ```
 
-The crate has one `#[derive(Node)]` struct whose fields are the kind's ports and controls (a control that also takes a wire becomes a parameter), its examples as conformance cases, and a `compute` that is left for you to write. It builds to every provider: `--features library` for a native library, `--features process` for a child process, `--target wasm32-wasip2` for a WASM component. From Python:
+The crate has one `#[derive(Node)]` struct whose fields are the kind's ports and controls (a control that also takes a wire becomes a parameter), its examples as conformance cases, and a `compute` that is left for you to write. It builds to every provider: `--target library` for a native library, `--target process` for a child process, `--target wasm` for a WASM component (`weave-dev build --help`). The rest of the loop is the same three tiers as Python's:
 
-```python
-from weave.sdk import rust
-built = rust.build("crates/sum_squares", "native")          # cargo; compile errors as findings
-rust.write_set("sets/dev", "dev", built.artefact)           # bin/ and the [[component]] entry
-report = rust.check("crates/sum_squares", built, "sets/dev", plugin="dev")
-report["ok"], report["tiers"][1], report["tiers"][2], report["tiers"][3]
+```
+weave-dev build crates/sum_squares --target library
+weave-dev check crates/sum_squares            # tiers 1 and 3 (clippy included)
+weave-dev conform sets/dev                    # tier 2
 ```
 
 `check` runs tier 1 on what the build declares (`weave-component --declarations`), tier 2 by running the examples on the build (`weave-conform`), and tier 3 over the source (`weave-lint-rust`, with Clippy). Silk's `node-dev` tools drive the same steps for an agent.

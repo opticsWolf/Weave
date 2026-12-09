@@ -146,7 +146,7 @@ weave_node::export!(Gain);
 ### Python: `sdk/python`
 
 ```python
-from weave.sdk import node, Float
+from weave_node import node, Float
 
 @node(outputs={"y": "float"}, category="Math", description="x times k",
       examples=[{"inputs": {"x": 2.0}, "params": {"k": 3.0}, "outputs": {"y": 6.0}}])
@@ -156,7 +156,7 @@ def Gain(x: float, k: float = Float("k", "Gain", default=2.0)) -> float:
 
 ```bash
 pip install ./sdk/python
-python -m weave.sdk.worker nodes.py      # weave-node 1.3 over stdin/stdout
+python -m weave_node.worker nodes.py      # weave-node 1.3 over stdin/stdout
 ```
 
 ### C and C++: `sdk/c`

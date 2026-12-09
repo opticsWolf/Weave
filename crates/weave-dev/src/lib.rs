@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `weave-dev`: the node developer's loop with no Python on the machine
-//! (RUST_MASTER_PLAN §6.3; it replaces `weave/sdk/rust.py`).
+//! (RUST_MASTER_PLAN §6.3; it took over from the SDK's retired `rust.py`).
 //!
 //! * [`scaffold`] writes a node set to start from: a Rust kernel crate, or
 //!   (in [`lang`]) a C or C++ library, a TypeScript or a Python process;

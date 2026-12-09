@@ -8,11 +8,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 A Python node file served as a child process (manifest P5).
 
-    python -m weave.sdk.worker NODES.py
+    python -m weave_node.worker NODES.py
 
 speaks ``weave-node 1.2-draft``'s child-process binding (``process.md``) over
 standard input and output for the nodes *NODES.py* defines (with
-:func:`weave.sdk.node` or as ``NodeDef`` subclasses). Weave starts it for
+:func:`weave_node.node` or as ``NodeDef`` subclasses). Weave starts it for
 a ``process`` component whose ``path`` is a ``.py`` file; a reload stops
 it and starts a new one on the file as it is now, which is how Python
 reloads safely. No Qt is imported: the worker sets ``WEAVE_HEADLESS``
@@ -63,7 +63,7 @@ def _wire_compatible(value: Any) -> Any:
 
 
 class _Context:
-    """The :class:`weave.spec.ComputeContext` of one compute in a worker."""
+    """The :class:`weave_node.spec.ComputeContext` of one compute in a worker."""
 
     def __init__(self, send: Any, cancelled: threading.Event, wire: Any) -> None:
         self._send = send
@@ -111,7 +111,7 @@ class _Context:
 
 
 class _WorkerUI:
-    """The :class:`weave.spec.NodeUI` collected across an ``on_action`` or ``on_finished`` hook."""
+    """The :class:`weave_node.spec.NodeUI` collected across an ``on_action`` or ``on_finished`` hook."""
 
     def __init__(self, params: Dict[str, Any], cached: Dict[str, Any], out: Any) -> None:
         self._params: Dict[str, Any] = dict(params)
@@ -157,7 +157,7 @@ class Worker:
     """The protocol over *inp* and *out* for the definitions *defs*."""
 
     def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO) -> None:
-        from weave.sdk import wire
+        from weave_node import wire
         self.wire = wire
         # Pre-warm NumPy before starting the stdin reader thread so Windows
         # DLL/CRT initialization never contends with the blocked reader.
@@ -188,11 +188,11 @@ class Worker:
                     continue
                 self.frames.put(frame)
         except Exception as exc:  # noqa: BLE001 - a broken pipe ends the worker
-            print(f"weave.sdk.worker: {exc}", file=sys.stderr)
+            print(f"weave_node.worker: {exc}", file=sys.stderr)
         self.frames.put(None)
 
     def declarations(self) -> List[Dict[str, Any]]:
-        from weave.spec.declaration import declare
+        from weave_node.spec.declaration import declare
         out = []
         for d in self.defs.values():
             decl = declare(d)
@@ -309,7 +309,7 @@ class Worker:
             self.send({"op": "error", "message": f"no node {kind!r} here"})
             return
         try:
-            from weave.spec.structure import normalize_facts
+            from weave_node.spec.structure import normalize_facts
             raw_vals = self.wire.read_values(header.get("values") or [], payload)
             values = {name: value for name, value in raw_vals}
             saved = header.get("state")
@@ -329,9 +329,9 @@ class Worker:
             self.send({"op": "error", "message": f"no node {kind!r} here"})
             return
         try:
-            from weave.spec.declaration import _port, control_schema
-            from weave.spec.fields import Control
-            from weave.spec.structure import Layout, Structure
+            from weave_node.spec.declaration import _port, control_schema
+            from weave_node.spec.fields import Control
+            from weave_node.spec.structure import Layout, Structure
             saved = header.get("state")
             state = json.loads(saved) if saved else None
             instance = defn()
@@ -355,8 +355,8 @@ class Worker:
             self.send({"op": "error", "message": f"{type(exc).__name__}: {exc}"})
 
     def _dispatch_action(self, defn: type, instance: Any, action: str, params: Dict[str, Any], ui: _WorkerUI) -> None:
-        from weave.spec.fields import Action
-        from weave.spec.structure import Layout, normalize_facts
+        from weave_node.spec.fields import Action
+        from weave_node.spec.structure import Layout, normalize_facts
         control = next((c for c in defn.controls if isinstance(c, Action) and c.name == action), None)
         if control is None and getattr(defn, "is_dynamic", lambda: False)():
             facts = normalize_facts(instance.facts(params))
@@ -449,7 +449,7 @@ class Worker:
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 1:
-        print("usage: python -m weave.sdk.worker NODES.py", file=sys.stderr)
+        print("usage: python -m weave_node.worker NODES.py", file=sys.stderr)
         return 2
     os.environ["WEAVE_HEADLESS"] = "1"
     os.environ["WEAVE_SDK_WORKER"] = "1"
@@ -459,7 +459,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     inp = sys.stdin.buffer
     try:
         from pathlib import Path
-        from weave.sdk import definitions, load, package_definitions
+        from weave_node import definitions, load, package_definitions
         target = Path(argv[0])
         # A package's __init__.py: a set's ``python`` component (its
         # ``module``) served in a worker, every module of it.

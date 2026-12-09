@@ -10,7 +10,7 @@ a Python process of your own.
 pip install ./sdk/python                  # from a checkout
 uv pip install ./sdk/python               # or with uv
 
-pip install ./weave_node_py-0.2.0-py3-none-any.whl   # a wheel from a release
+pip install ./weave_node_py-0.3.0-py3-none-any.whl   # a wheel from a release
 pip install weave-node-py                 # from an index, once published
 ```
 
@@ -38,7 +38,7 @@ an input whose control stands in while the input is unconnected.
 `ComputeContext`.
 
 ```python
-from weave.sdk import node, Float, Display
+from weave_node import node, Float, Display
 
 @node(outputs={"y": "float"}, category="Math", description="x times k",
       examples=[{"inputs": {"x": 2.0}, "params": {"k": 3.0}, "outputs": {"y": 6.0}}])
@@ -52,7 +52,7 @@ For a node that needs main-thread hooks, saved state or a dynamic shape,
 declare it as a class:
 
 ```python
-from weave.spec import (NodeDef, Execution, Input, Output, Float, Display, Separator)
+from weave_node.spec import (NodeDef, Execution, Input, Output, Float, Display, Separator)
 
 class ScaleNode(NodeDef):
     node_class = "Basic"
@@ -80,7 +80,7 @@ class ScaleNode(NodeDef):
 `compute` runs on a worker thread, in a worker process or headless for a
 `THREADED`/`PROCESS` node: use `ctx` (`display`, `progress`, `stream`,
 `is_cancelled`), never a UI. `structure_keys` + `structure()` declare ports
-and controls that depend on state; see `weave.spec.structure`.
+and controls that depend on state; see `weave_node.spec.structure`.
 
 A definition is validated as its class is created, so a typo in `show_when` or
 `on_click` fails at import.
@@ -88,7 +88,7 @@ A definition is validated as its class is created, so a typo in `show_when` or
 ## Running a node file in a worker
 
 ```sh
-python -m weave.sdk.worker nodes.py     # weave-node 1.3 over stdin/stdout
+python -m weave_node.worker nodes.py     # weave-node 1.3 over stdin/stdout
 ```
 
 The worker serves every `@node` and `NodeDef` the file defines: `hello`,
@@ -102,9 +102,9 @@ a crash takes the worker down, not the host.
 ## Linting a node file
 
 ```sh
-python -m weave.sdk.lint nodes.py            # findings as lines
-python -m weave.sdk.lint --json nodes.py     # {"tier": 3, "findings": [...]}
-python -m weave.sdk.lint --no-ruff nodes.py  # Weave's rules only
+python -m weave_node.lint nodes.py            # findings as lines
+python -m weave_node.lint --json nodes.py     # {"tier": 3, "findings": [...]}
+python -m weave_node.lint --no-ruff nodes.py  # Weave's rules only
 ```
 
 Tier 3 reads the source: Qt in compute code (`WL521`), Qt imported at the top
@@ -114,15 +114,15 @@ main-thread hook (`WL524`), unseeded randomness or the clock in compute code
 `ruff:<code>` when Ruff is installed. Exit `0` clean or info only, `1`
 warnings, `2` errors.
 
-`python -m weave.sdk check nodes.py` also lints the declarations (tier 1), which
+`python -m weave_node check nodes.py` also lints the declarations (tier 1), which
 needs the `weave-lint` binary of a Weave checkout on `PATH`; without it the
 declaration pass is skipped and tier 3 still runs.
 
 ## The same thing from Python
 
 ```python
-from weave.sdk import load, definitions, declarations, check
-from weave.spec import declare, lint
+from weave_node import load, definitions, declarations, check
+from weave_node.spec import declare, lint
 
 module = load("nodes.py")
 declarations(module)        # weave-declaration-1 for every node in it
@@ -134,14 +134,26 @@ lint(declarations(module))  # tier 1 (needs weave-lint)
 ## Layout
 
 ```text
-src/weave/spec/     definitions: NodeDef, ports, controls, structure, declarations
-src/weave/sdk/      @node, the worker, the linters, the Rust scaffolding tools
-tests/              unittest, runnable against src/ alone
+src/weave_node/           @node, the worker, the linters, the WASM component builder
+src/weave_node/spec/      definitions: NodeDef, ports, controls, structure, declarations
+src/weave_node/worker.py  the weave-node 1.3 child-process binding
+tests/                    unittest, runnable against src/ alone
 ```
 
-`src/weave/` is a PEP 420 namespace portion on purpose: another `weave`
-distribution on the same `sys.path` composes with it instead of being
-shadowed. Never add an `__init__.py` directly in `src/weave/`.
+`weave_node` is a regular package and the only top-level name this
+distribution installs. Up to 0.2.0 it was a PEP 420 `weave` namespace portion
+split over `weave/sdk` and `weave/spec`, which fails two ways beside PyPI's
+Weights & Biases `weave`: two `sys.path` entries break `import weave.sdk`, and
+one merged `site-packages` runs W&B's `weave/__init__.py` on every worker start.
+The rename ends both. A host running `weave-node-py` 0.2 in a worker instead of
+0.3.0 is still served — it falls back to `weave.sdk.worker` for one minor
+release, with a deprecation warning on stderr.
+
+Weave's standard installers ship **no** bundled Python runtime: a system
+Python (or `WEAVE_PYTHON`) runs the workers and imports this package from its
+own `site-packages`. `<app_dir>/runtime/python` beside the executable is an
+optional custom/enterprise override, with `<app_dir>/runtime/site-packages`
+put on `PYTHONPATH` for it.
 
 ## Tests
 
@@ -150,9 +162,12 @@ cd sdk/python
 PYTHONPATH=src PYTHONNOUSERSITE=1 python -m unittest discover -s tests -v
 ```
 
-The suite is isolated from the rest of the repository: it imports `weave.spec`
-and `weave.sdk` from `src/` only, and asserts that neither pulls in Qt, the
-canvas, the engine or the Rust extension.
+The suite is isolated from the rest of the repository: it imports `weave_node`
+and `weave_node.spec` from `src/` only, and asserts that neither pulls in Qt,
+the canvas, the engine or the Rust extension. Two of the tests put a mock W&B
+`weave/__init__.py` — one that raises if anything imports it — on the path
+beside `weave_node` and before it, and check that `import weave_node` never
+touches it.
 
 ## Licence
 

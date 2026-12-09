@@ -11,11 +11,11 @@ Declarative node definitions — node logic without Qt, without Weave.
 A node written against this package declares its ports and controls as
 data and implements ``compute(self, inputs, ctx)``; it imports nothing
 from Qt and nothing from a host.  A host reads the declaration
-(``weave-declaration-1``) and runs the definition: ``weave.sdk.worker``
+(``weave-declaration-1``) and runs the definition: ``weave_node.worker``
 serves it as a child process, a canvas renders its controls, and a
 headless document runs it — all of them from the same declaration::
 
-    from weave.sdk import node, Float, Display
+    from weave_node import node, Float, Display
 
     @node(outputs={"y": "float"}, category="Math", description="Multiply x by k")
     def Scale(x: float, k: float = Float("k", "Factor", default=2.0)) -> float:
@@ -23,7 +23,7 @@ headless document runs it — all of them from the same declaration::
 
 The class form declares the same thing explicitly::
 
-    from weave.spec import (NodeDef, Execution, Input, Output,
+    from weave_node.spec import (NodeDef, Execution, Input, Output,
                             Float, Display, Separator)
 
     class ScaleNode(NodeDef):
@@ -44,18 +44,18 @@ The class form declares the same thing explicitly::
 
 Ports and controls that depend on state (a count, a mode, the shape of
 incoming data) are declared with ``structure_keys`` + ``structure()``;
-see :mod:`weave.spec.structure`. :func:`weave.spec.declaration.declare`
+see :mod:`weave_node.spec.structure`. :func:`weave_node.spec.declaration.declare`
 gives a definition's declaration and
-:func:`weave.spec.declaration.lint` lints declarations.
+:func:`weave_node.spec.declaration.lint` lints declarations.
 """
-from weave.spec.definition import (ComputeContext, Execution, NodeDef,
+from weave_node.spec.definition import (ComputeContext, Execution, NodeDef,
                                    SpecError, VerticalSizePolicy)
-from weave.spec.fields import (Action, Bool, Choice, Control, Display,
+from weave_node.spec.fields import (Action, Bool, Choice, Control, Display,
                                Dynamic, Float, Heading, Input, Int, LayoutItem,
                                Code, Markdown, Output, Path, PermissionTree, Progress, Role,
                                Separator, Table, Text, TextList, Tree, ValueControl)
-from weave.spec.declaration import declare, lint
-from weave.spec.structure import Layout, Structure
+from weave_node.spec.declaration import declare, lint
+from weave_node.spec.structure import Layout, Structure
 
 __all__ = [
     "NodeDef", "Execution", "SpecError", "ComputeContext", "VerticalSizePolicy",
