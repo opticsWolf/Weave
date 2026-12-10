@@ -22,6 +22,7 @@ use weave_lint::{Finding, Severity};
 use weave_plugin::ProviderKind;
 
 pub mod compile;
+pub mod conform;
 pub mod lang;
 pub mod sidecar;
 pub use lang::Lang;
@@ -42,6 +43,43 @@ pub fn sdk_dir() -> PathBuf {
 /// Weave was tested with (and builds offline).
 fn workspace_lock() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock")
+}
+
+/// The `weave` range a set must name to load here, which is also the range
+/// every manifest this binary writes names: its own major.minor, open to the
+/// next minor (`0.2.5` writes `">=0.2, <0.3"`).
+///
+/// Derived, never written out: a release bump cannot leave generated sets
+/// naming the Weave before last, which refused every set with `WL305` (N13).
+pub fn weave_version_range() -> String {
+    let mut parts = env!("CARGO_PKG_VERSION").split('.');
+    let major = parts.next().unwrap_or("0");
+    let minor: u64 = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    format!(">={major}.{minor}, <{major}.{}", minor + 1)
+}
+
+/// `WL305` for a set whose `weave` range does not name this Weave -- the
+/// finding a host refuses the set with -- or nothing when it does.
+pub fn weave_version_findings(manifest: &weave_plugin::Manifest) -> Vec<Finding> {
+    let here = env!("CARGO_PKG_VERSION");
+    // `host_info` parses the version, so this crate needs no `semver` of its
+    // own; the providers and crates are empty because only the version is
+    // asked about.
+    let host = weave_plugin::host_info(here, &[], &[], weave_contracts::Policy::default())
+        .expect("CARGO_PKG_VERSION is a version");
+    if manifest.weave.matches(&host.weave) {
+        return Vec::new();
+    }
+    vec![note(
+        "WL305",
+        Severity::Error,
+        &manifest.full_id(),
+        "plugin.weave",
+        format!(
+            "{} {} runs on Weave {}, and this is Weave {here}",
+            manifest.id, manifest.version, manifest.weave
+        ),
+    )]
 }
 
 /// A crate name from a folder name: lower case, `-` between words.
@@ -175,6 +213,7 @@ fn process_rs(name: &str) -> String {
 fn manifest_toml(name: &str, kind: &str) -> String {
     let id = name.replace('-', "_");
     let lib = format!("{}{}{}", std::env::consts::DLL_PREFIX, id, std::env::consts::DLL_SUFFIX);
+    let range = weave_version_range();
     format!(
         r#"format = "weave-plugin 1.1"
 
@@ -182,7 +221,7 @@ fn manifest_toml(name: &str, kind: &str) -> String {
 publisher = "{publisher}"
 id = "{id}"
 version = "0.1.0"
-weave = ">=0.1, <0.2"
+weave = "{range}"
 name = "{name}"
 
 [capabilities]
@@ -557,6 +596,30 @@ mod tests {
     }
 
     #[test]
+    fn a_generated_set_names_the_weave_that_made_it() {
+        // `0.2.5` writes `">=0.2, <0.3"`: every 0.2.x Weave loads the set,
+        // and 0.3 refuses it. `">=0.1, <0.2"` refused every 0.2.x Weave with
+        // WL305, which is what N13 was.
+        let parts: Vec<&str> = env!("CARGO_PKG_VERSION").split('.').collect();
+        let (major, minor) = (parts[0], parts[1].parse::<u64>().unwrap());
+        let range = weave_version_range();
+        assert_eq!(range, format!(">={major}.{minor}, <{major}.{}", minor + 1));
+
+        // What the generators write is what this binary accepts ...
+        let carried = manifest_toml("demo-gain", "DemoGain");
+        assert!(carried.contains(&format!("weave = \"{range}\"")), "{carried}");
+        let (manifest, _) = weave_plugin::parse(&carried, policy(false));
+        assert!(weave_version_findings(&manifest.unwrap()).is_empty());
+
+        // ... and the range sets used to be written with is refused here, so
+        // the host's WL305 is visible without a host.
+        let stale = carried.replace(range.as_str(), ">=0.1, <0.2");
+        let (manifest, _) = weave_plugin::parse(&stale, policy(false));
+        let found = weave_version_findings(&manifest.unwrap());
+        assert!(found.iter().any(|f| f.rule == "WL305" && f.severity == Severity::Error), "{found:?}");
+    }
+
+    #[test]
     fn scaffold_writes_a_crate_and_keeps_the_authors_kernel() {
         let dest =
             std::env::temp_dir().join(format!("weave-dev-scaffold-{}", std::process::id())).join("demo_gain");
@@ -567,6 +630,10 @@ mod tests {
         assert!(lib.contains("kind = \"DemoGain\"") && lib.contains("pub struct DemoGain"), "{lib}");
         assert!(lib.contains(r#"example = r#"{"inputs": {"x": 3.0}"#), "{lib}");
         let manifest = std::fs::read_to_string(dest.join(weave_plugin::FILE_NAME)).unwrap();
+        // Every scaffold writes the range this binary accepts, not a literal
+        // that goes stale at the next release (N13).
+        let range = format!("weave = \"{}\"", weave_version_range());
+        assert!(manifest.contains(&range), "{manifest}");
         let (parsed, findings) = weave_plugin::parse(&manifest, policy(false));
         assert!(parsed.is_some() && !findings.iter().any(|f| f.severity == Severity::Error), "{findings:?}");
         std::fs::write(dest.join("src/lib.rs"), "// mine\n").unwrap();
@@ -577,6 +644,9 @@ mod tests {
         let made = scaffold("ts", &ts, None, &sdk_dir(), false).unwrap();
         assert_eq!(made.kind, "DemoTs");
         assert!(ts.join("src/weave_node.ts").is_file() && ts.join("package.json").is_file());
+        // `lang::scaffold`'s manifest names the same range.
+        let ts_manifest = std::fs::read_to_string(ts.join(weave_plugin::FILE_NAME)).unwrap();
+        assert!(ts_manifest.contains(&range), "{ts_manifest}");
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
     }
 
@@ -587,7 +657,10 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join(weave_plugin::FILE_NAME),
-            "[plugin]\nid = \"Bad-ID\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n",
+            format!(
+                "[plugin]\nid = \"Bad-ID\"\nversion = \"0.1.0\"\nweave = \"{}\"\n",
+                weave_version_range()
+            ),
         )
         .unwrap();
         let found = check(&dir, &CheckOptions::default()).unwrap();

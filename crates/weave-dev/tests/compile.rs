@@ -596,13 +596,17 @@ fn a_cycle_is_refused() {
 
 // --- 10. `[build.static]` plugin discovery -----------------------------------
 
-const PLUGIN_MANIFEST: &str = r#"format = "weave-plugin 1.1"
+/// A set manifest as this binary writes one: its `weave` range comes from
+/// `weave_version_range`, so the fixture cannot name another Weave (N13).
+fn plugin_manifest() -> String {
+    format!(
+        r#"format = "weave-plugin 1.1"
 
 [plugin]
 publisher = "acme"
 id = "acme"
 version = "0.1.0"
-weave = ">=0.1, <0.2"
+weave = "{}"
 
 [capabilities]
 threads = true
@@ -617,7 +621,10 @@ nodes = ["AcmeGainNode"]
 [build.static]
 path = "kernels"
 crate = "acme-kernels"
-"#;
+"#,
+        weave_dev::weave_version_range()
+    )
+}
 
 /// A graph holding one node of the plugin's class, wired to an output.
 fn plugin_graph() -> Graph {
@@ -630,7 +637,7 @@ fn plugin_graph() -> Graph {
 #[test]
 fn a_static_plugin_crate_is_linked() {
     let tmp = TempDir::new("plugin-static");
-    let manifest = tmp.write("sets/acme/weave-plugin.toml", PLUGIN_MANIFEST);
+    let manifest = tmp.write("sets/acme/weave-plugin.toml", &plugin_manifest());
     let crate_root = manifest.parent().unwrap().join("kernels");
     fs::create_dir_all(&crate_root).unwrap();
     fs::write(crate_root.join("Cargo.toml"), "[package]\nname = \"acme-kernels\"\n").unwrap();
@@ -651,7 +658,8 @@ fn a_static_plugin_crate_is_linked() {
 #[test]
 fn a_plugin_without_a_static_crate_is_refused() {
     let tmp = TempDir::new("plugin-no-static");
-    let text = PLUGIN_MANIFEST.replace("[build.static]\npath = \"kernels\"\ncrate = \"acme-kernels\"\n", "");
+    let text =
+        plugin_manifest().replace("[build.static]\npath = \"kernels\"\ncrate = \"acme-kernels\"\n", "");
     tmp.write("sets/acme/weave-plugin.toml", &text);
     let path = tmp.write("plugin.weave", &plugin_graph().text());
     let opts =
@@ -665,7 +673,7 @@ fn a_plugin_without_a_static_crate_is_refused() {
 #[test]
 fn a_plugin_whose_crate_path_has_no_cargo_toml_is_refused() {
     let tmp = TempDir::new("plugin-empty-crate");
-    tmp.write("sets/acme/weave-plugin.toml", PLUGIN_MANIFEST);
+    tmp.write("sets/acme/weave-plugin.toml", &plugin_manifest());
     // `kernels/` exists but holds no `Cargo.toml`.
     fs::create_dir_all(tmp.path().join("sets/acme/kernels")).unwrap();
     let path = tmp.write("plugin.weave", &plugin_graph().text());
@@ -677,7 +685,7 @@ fn a_plugin_whose_crate_path_has_no_cargo_toml_is_refused() {
 #[test]
 fn a_python_plugin_node_is_refused_as_python() {
     let tmp = TempDir::new("plugin-python");
-    let text = PLUGIN_MANIFEST
+    let text = plugin_manifest()
         .replace("provider = \"native\"", "provider = \"python\"")
         .replace("crate = \"acme-kernels\"\ncontract", "module = \"acme\"\ncontract");
     tmp.write("sets/acme/weave-plugin.toml", &text);
