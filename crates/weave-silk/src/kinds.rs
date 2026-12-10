@@ -61,7 +61,7 @@ use weave_core::value::{Value, ValueMap};
 use crate::live::{
     CoalescingDetachedLive, ContextLiveSink, json_to_value, port_values, value_map, value_to_json,
 };
-use crate::runtime::attached;
+use crate::runtime_cell::attached;
 
 /// The first type id Silk's port types get: Python's `PortRegistry` reserves ids
 /// from 200 for custom types (§5.1), and the core's own stop at 145.
@@ -147,7 +147,7 @@ pub fn register_types(types: &mut TypeRegistry) {
 /// *runtime* also becomes the process's runtime ([`crate::runtime::attach`]),
 /// which is what the constructors read.
 pub fn register_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
-    crate::runtime::attach(&runtime);
+    crate::runtime_cell::attach(&runtime);
     for (index, entry) in silk_nodes::catalog().iter().enumerate() {
         let declaration = parse_entry(entry);
         let spec = spec_of(&declaration, entry);

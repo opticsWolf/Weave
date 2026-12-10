@@ -34,19 +34,19 @@ from enum import Enum, IntEnum
 from typing import (Any, ClassVar, Dict, Iterator, List, Optional, Protocol,
                     Tuple, Union, runtime_checkable)
 
+from weave_node.spec.errors import SpecError
 from weave_node.spec.fields import (Control, Dynamic, Input, LayoutItem, Output)
 from weave_node.spec.structure import Layout, Structure, check_shape
 
+# `SpecError` is the spec's one failure type, defined in `errors` because both
+# this module and `structure` raise it; it is re-exported here (and named in
+# `__all__`) so every import of it that already existed still works.
 __all__ = [
     "Execution", "NodeDef", "SpecError", "VerticalSizePolicy",
     "ComputeContext", "NodeUI",
 ]
 
 Item = Union[Control, LayoutItem]
-
-
-class SpecError(TypeError):
-    """A node definition that contradicts itself."""
 
 
 class VerticalSizePolicy(IntEnum):
