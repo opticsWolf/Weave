@@ -275,7 +275,7 @@ impl WeaveWindow {
             InputEvent::Blur => this.close_markdown_edit(&s, cx),
             _ => {}
         });
-        self.subscriptions.push(sub);
+        self.host.subscriptions.push(sub);
         // Escape closes the source too, committed like a blur: a text area
         // handles no key of its own, so the window's keystrokes are where it
         // is heard.
@@ -286,7 +286,7 @@ impl WeaveWindow {
             }
             this.close_markdown_edit(&escaped, cx);
         });
-        self.subscriptions.push(sub);
+        self.host.subscriptions.push(sub);
         let focus = state.read(cx).focus_handle(cx);
         self.edits.markdown_edits.insert(slot, state);
         window.focus(&focus, cx);
@@ -366,7 +366,7 @@ impl WeaveWindow {
     /// menu entry). One that runs inside the window's own update cannot open it
     /// again, so it uses [`WeaveWindow::flush_pending_edits_in`] instead.
     pub(crate) fn flush_pending_edits(&mut self, cx: &mut Context<Self>) {
-        let window = self.window;
+        let window = self.host.window;
         let mut held = |cx: &mut Context<Self>, handle: gpui_kit::FocusHandle| -> bool {
             window
                 .and_then(|window| window.update(cx, |_, window, _| handle.is_focused(window)).ok())
@@ -456,7 +456,7 @@ impl WeaveWindow {
     /// session switch, an edit that makes the file unsaved — and the first
     /// frame names the window once; a render never does (`09` §A5.2).
     pub(crate) fn refresh_title(&mut self, cx: &mut gpui_kit::App) {
-        let Some(window) = self.window else { return };
+        let Some(window) = self.host.window else { return };
         let title = match &self.app {
             Some(app) => app.title.clone(),
             None => self.title_text(),

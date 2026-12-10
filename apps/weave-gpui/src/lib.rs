@@ -36,13 +36,15 @@
 //!   extension-dock toggles) where the editor's toolbar and canvas would be.
 //!
 //! Each part of that lives in its own module: [`edit_buffer`] (the inline
-//! editors and their flush points), [`canvas_pane`] (the node cards and the
-//! canvas's own hover and animation state), [`inspector_pane`] (the panels and
-//! field forms), [`menu`] (the menus and the toolbar, which send typed
-//! [`MenuCommand`]s the window runs through `dispatch_menu_command`, in
-//! `menu_run`) and [`dock`] (the dock, its panels and the layouts). [`WeaveWindow`] is what
-//! holds them together, and `render` is pure: no frame commits an edit or
-//! writes the title (`09` §A5.2).
+//! editors and their flush points), [`canvas_pane`] (the canvas's own hover
+//! and animation state; [`CanvasRenderer`] draws the node cards and the canvas
+//! surface, [`CanvasController`] runs its gestures and follows the server),
+//! [`inspector_pane`] (the panels and field forms), [`menu`] (the menus and the
+//! toolbar, which send typed [`MenuCommand`]s the window runs through
+//! `dispatch_menu_command`, in `menu_run`) and [`dock`] ([`DockHost`]: the
+//! dock, its panels and the layouts). [`WeaveWindow`] is what holds them
+//! together, and `render` is pure: no frame commits an edit, writes the title
+//! or moves the viewport (`09` §A5.2, `R13`).
 //!
 //! Every element a test needs carries a debug selector (`node:<uid>`,
 //! `port:<uid>:<in|out>:<name>`, `field:<name>`, `field:<name>:input`,
@@ -108,9 +110,9 @@ pub use app_shell::{AppShellConfig, AppSurface, run_app};
 pub use canvas_pane::summary_tip;
 // The helpers a module's neighbours draw with: one name at the crate root,
 // as they had before the split.
-use canvas_pane::CanvasPane;
 pub(crate) use canvas_pane::Stroke;
-use dock::DockHost;
+pub use canvas_pane::{CanvasController, CanvasPane, CanvasRenderer};
+pub use dock::DockHost;
 use edit_buffer::EditBuffer;
 pub(crate) use edit_buffer::FieldKey;
 use inspector_pane::InspectorPanel;
@@ -400,9 +402,10 @@ pub fn silk_client_with_plugins(
 /// A Weave window: toolbar, canvas, inspector.
 pub struct WeaveWindow {
     pub canvas: CanvasView<SharedClient>,
-    /// The canvas pane: where it was laid out, what the pointer is over, and
-    /// the animations its frames ease.
-    pub(crate) cards: CanvasPane,
+    /// The canvas pane: where it was laid out, what the pointer is over, the
+    /// animations its frames ease, the title being renamed in place, and
+    /// whether to centre the graph once laid out.
+    pub cards: CanvasPane,
     /// The last refusal or failure, shown in the toolbar.
     pub status: Option<String>,
     /// The last gesture's outcome (tests read it).
@@ -412,24 +415,46 @@ pub struct WeaveWindow {
     /// and the right-click state.
     pub menus: MenuController,
     pub renders: usize,
-    /// The node theme the canvas is drawn in.
-    pub theme: NodeTheme,
-    /// Centre the graph at zoom 1 once the canvas has a size (as the Qt
-    /// view opens); a live window sets it, the headless tests keep the
-    /// view's origin.
-    pub center_on_open: bool,
+    /// How the canvas and the chrome are drawn: the node theme, the font and
+    /// its scale, and the themes loaded from files.
+    pub style: Style,
     /// The inline editors: text inputs, code, multi-line text, Markdown.
     pub(crate) edits: EditBuffer,
     /// The node panels ([`InspectorPanel`]): their tree and table views, the
     /// layouts dialog.
     pub inspector: InspectorPanel,
-    subscriptions: Vec<Subscription>,
-    /// The canvas's focus: its key bindings act while it holds it.
-    focus: Option<gpui_kit::FocusHandle>,
+    /// What ties this view to the window it draws in: the focus, the window
+    /// and its close observer, the subscriptions.
+    pub(crate) host: WindowHost,
+    /// The minimap in its corner, and the settings file it is kept in.
+    pub minimap: map::Minimap,
+    /// The node panels and the session layouts.
+    pub panels: weave_view::panels::Panels,
+    /// The dock ([`DockHost`]): the canvas, the panels' views, Lace's skin and
+    /// sidebars on it, the extension docks that are open, and an arrangement
+    /// waiting for a window.
+    pub docks: DockHost,
+    /// Registered GPUI extensions (custom controls, node bodies, dock panels).
+    pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
+    /// The Configure Group dialog, while it is open (tests read it).
+    pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
+    /// §17.3: an agent's restart request and what a person answered.
+    pub(crate) relaunch: Relaunch,
+    /// The session file: where it is, Recent Files, the title shown.
+    pub file: file::SessionFile,
+    /// M7.2: the compiled app this window is, when `--target app` opened it:
+    /// its title and the surfaces its dock is built from. `None` is Weave's
+    /// own editor window, canvas and all.
+    pub(crate) app: Option<app_shell::AppShellConfig>,
+}
+
+/// How a window draws: the node theme, the font and its scale, panel accents,
+/// and the themes loaded from files (all kept in the settings).
+pub struct Style {
+    /// The node theme the canvas is drawn in.
+    pub theme: NodeTheme,
     /// The node font (`NODE_FONTS`), once a theme is applied.
-    font: Option<SharedString>,
-    /// The node title being renamed in place.
-    title_edit: Option<title::TitleEdit>,
+    pub font: Option<SharedString>,
     /// Themes loaded from files, and the files (kept in the settings).
     pub file_themes: Vec<NodeTheme>,
     pub theme_files: Vec<std::path::PathBuf>,
@@ -441,60 +466,52 @@ pub struct WeaveWindow {
     /// Panels draw a node's widgets in its header colour (V6's node
     /// palette), as the canvas does; off by default, kept in the settings.
     pub panel_accent: bool,
-    /// The minimap in its corner, and the settings file it is kept in.
-    pub minimap: map::Minimap,
-    /// The node panels and the session layouts.
-    pub panels: weave_view::panels::Panels,
-    /// The dock: the canvas, the panels' views, and Lace's skin on it.
-    pub(crate) docks: DockHost,
-    /// Lace's sidebars, drawn in the dock's place.
-    sidebars: Option<Entity<lace_gpui::sidebar::Sidebars>>,
-    /// Registered GPUI extensions (custom controls, node bodies, dock panels).
-    pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
+}
+
+impl Style {
+    fn new(theme: NodeTheme) -> Self {
+        Style {
+            theme,
+            font: None,
+            file_themes: Vec::new(),
+            theme_files: Vec::new(),
+            saved_theme: None,
+            font_scale: 1.0,
+            panel_accent: false,
+        }
+    }
+}
+
+/// What ties a window's view to the window it draws in.
+#[derive(Default)]
+pub(crate) struct WindowHost {
+    pub(crate) subscriptions: Vec<Subscription>,
+    /// The canvas's focus: its key bindings act while it holds it.
+    pub(crate) focus: Option<gpui_kit::FocusHandle>,
     /// The window this view draws in, kept from its first frame: the extensions'
     /// per-window caches are keyed by it ([`WeaveWindow::observe_window_close`]).
-    window_id: Option<gpui_kit::WindowId>,
+    pub(crate) window_id: Option<gpui_kit::WindowId>,
     /// That window's handle, kept from the same frame: a flush point or a
     /// title change reached from a handler without a `&mut Window` of its own
     /// (a poll, an edit) reads the keyboard and writes the title through it.
-    window: Option<gpui_kit::AnyWindowHandle>,
+    pub(crate) window: Option<gpui_kit::AnyWindowHandle>,
     /// The app's window-closed observer, while this view is waiting for one.
-    window_closed: Option<Subscription>,
+    pub(crate) window_closed: Option<Subscription>,
     /// Whether the window's cached extension views were released already: the
     /// close event and a later release are one cleanup, never two.
-    pruned: Rc<Cell<bool>>,
-    pub(crate) ext_open: BTreeMap<String, bool>,
-    /// A dock arrangement waiting for the window that arranges it: a session
-    /// file's panels, read before there is a window (`main.rs`), so
-    /// `first_frame` applies it; or one a handler applied while the window was
-    /// busy with its own update, which gets one deferred attempt and no more
-    /// (`WeaveWindow::apply_dock_layout`, `N6`). Every other way in (New, Open,
-    /// a layout) arranges the dock itself, in its handler: `render` arranges
-    /// nothing (`W4.2`).
-    ///
-    /// While it waits, the frame's placement pass adds no panel (`place_dock`):
-    /// the arrangement it waits for decides where the panels go, so nothing is
-    /// put in the right dock only to be moved again (`N7`).
-    pub(crate) pending_layout: Option<J>,
-    /// The Configure Group dialog, while it is open (tests read it).
-    pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
-    /// §17.3: why an agent asked for a restart (`app.request_relaunch`), shown
-    /// as a banner until a person answers it. Weave never restarts by itself
-    /// (D79).
-    pub(crate) relaunch_banner: Option<String>,
-    /// What the banner's Restart recorded, once a person pressed it: the reason
-    /// the agent gave. A launcher watches it; the window itself does not spawn
-    /// anything.
-    pub(crate) relaunch_intent: Option<String>,
+    pub(crate) pruned: Rc<Cell<bool>>,
     /// The last extension control call's refusal, for the toolbar: written by
-    /// the host from inside a render, read by [`WeaveWindow::poll`].
-    ext_notice: Rc<std::cell::RefCell<Option<String>>>,
-    /// The session file: where it is, Recent Files, the title shown.
-    pub file: file::SessionFile,
-    /// M7.2: the compiled app this window is, when `--target app` opened it:
-    /// its title and the surfaces its dock is built from. `None` is Weave's
-    /// own editor window, canvas and all.
-    pub(crate) app: Option<app_shell::AppShellConfig>,
+    /// the host from inside a render, read by [`CanvasController::poll`].
+    pub(crate) ext_notice: Rc<std::cell::RefCell<Option<String>>>,
+}
+
+/// §17.3: why an agent asked for a restart (`app.request_relaunch`), shown as a
+/// banner until a person answers it, and what the banner's Restart recorded.
+/// Weave never restarts by itself (D79): a launcher watches the intent.
+#[derive(Default)]
+pub(crate) struct Relaunch {
+    pub(crate) banner: Option<String>,
+    pub(crate) intent: Option<String>,
 }
 
 /// Tell every extension that the window *window_id* closed, once.
@@ -519,8 +536,8 @@ impl Drop for WeaveWindow {
         // The view is going without a close event — the app is being torn down,
         // or a host released it after the window had gone. Its cached extension
         // views go with it rather than outliving it in the thread-locals.
-        if let Some(window_id) = self.window_id.take() {
-            prune_window_once(&self.extensions, &self.pruned, window_id);
+        if let Some(window_id) = self.host.window_id.take() {
+            prune_window_once(&self.extensions, &self.host.pruned, window_id);
         }
     }
 }
@@ -538,7 +555,7 @@ fn mods(m: &gpui_kit::Modifiers) -> Modifiers {
 /// An extension draws **inside** the window's own render, while `WeaveWindow` is
 /// leased (`ExtPanel::render` calls back into it): a `call_control` from there
 /// cannot touch the window entity, so the host asks the document through this
-/// handle instead and leaves following it to the next [`WeaveWindow::poll`] (a
+/// handle instead and leaves following it to the next [`CanvasController::poll`] (a
 /// live window's 25 ms frame) or the caller's own sync.
 #[derive(Clone)]
 pub struct SharedClient {
@@ -644,39 +661,23 @@ impl WeaveWindow {
                 folds: HashMap::new(),
                 pulses: HashMap::new(),
                 pulse: pulse::Waveform::Orbital,
+                center_on_open: false,
+                title_edit: None,
             },
             status: None,
             last_outcome: None,
             menus: MenuController::default(),
             renders: 0,
-            theme,
-            center_on_open: false,
+            style: Style::new(theme),
             edits: EditBuffer::default(),
             inspector: InspectorPanel::default(),
-            subscriptions: Vec::new(),
-            focus: None,
-            font: None,
-            title_edit: None,
+            host: WindowHost::default(),
             minimap: map::Minimap::default(),
-            file_themes: Vec::new(),
-            theme_files: Vec::new(),
-            saved_theme: None,
-            font_scale: 1.0,
-            panel_accent: false,
             panels: weave_view::panels::Panels::with_inspector(),
             docks: DockHost::default(),
-            sidebars: None,
             extensions: weave_gpui_ext::ExtensionRegistry::new(),
-            window_id: None,
-            window: None,
-            window_closed: None,
-            pruned: Rc::new(Cell::new(false)),
-            ext_open: BTreeMap::new(),
-            pending_layout: None,
             group_dialog: None,
-            relaunch_banner: None,
-            relaunch_intent: None,
-            ext_notice: Rc::new(std::cell::RefCell::new(None)),
+            relaunch: Relaunch::default(),
             file: file::SessionFile::default(),
             app: None,
         }
@@ -698,16 +699,16 @@ impl WeaveWindow {
         let show_docks = self.app.as_ref().is_none_or(|app| app.show_ext_docks);
         for ext in extensions.dock_extensions() {
             let id = ext.id().to_string();
-            let was = self.ext_open.get(&id).copied().unwrap_or_else(|| ext.default_open());
+            let was = self.docks.ext_open.get(&id).copied().unwrap_or_else(|| ext.default_open());
             // A compiled app with no extension docks shows none of them,
             // whatever its registry opens by default.
             open.insert(id, was && show_docks);
         }
-        self.ext_open = open;
+        self.docks.ext_open = open;
         self.extensions = extensions;
         // The window-close hook is the registry's: a new registry means a new
         // hook, so the next frame registers again (`observe_window_close`).
-        self.window_closed = None;
+        self.host.window_closed = None;
         self.install_measures();
     }
 
@@ -726,15 +727,15 @@ impl WeaveWindow {
             // A compiled app has no saved dock arrangement to apply: its
             // mirrored panels are its whole centre, which `sync_app_dock`
             // builds from them.
-            self.pending_layout = None;
+            self.docks.pending_layout = None;
             self.show_app_title(window);
             return;
         }
         // A session file read before this window had one (`main.rs`) has a
         // dock arrangement waiting: this is the window it waits for.
-        if let Some(dock) = self.pending_layout.take() {
+        if let Some(dock) = self.docks.pending_layout.take() {
             let this = cx.entity();
-            self.apply_dock_layout_in(&this, dock, window, cx);
+            DockHost::apply_dock_layout_in(self, &this, dock, window, cx);
         }
         // The window's title, once: every later change goes through
         // `refresh_title`, from the handler that made it.
@@ -743,7 +744,7 @@ impl WeaveWindow {
         // the window that now exists. After this one-shot, every arrangement
         // is a handler's (`sync_dock`, `apply_dock_layout`), and a frame only
         // places what they left (`place_dock`, W4.2).
-        self.sync_dock(window, cx);
+        DockHost::sync_dock(self, window, cx);
     }
 
     /// Keep the window this view draws in, and hear when it closes.
@@ -767,12 +768,12 @@ impl WeaveWindow {
     /// released (`09` §A5.2 — zero lost edits).
     fn observe_window_close(&mut self, window: &Window, cx: &mut Context<Self>) {
         let window_id = window.window_handle().window_id();
-        self.window_id = Some(window_id);
-        self.window = Some(window.window_handle());
+        self.host.window_id = Some(window_id);
+        self.host.window = Some(window.window_handle());
         let extensions = self.extensions.clone();
-        let pruned = self.pruned.clone();
+        let pruned = self.host.pruned.clone();
         let view = cx.weak_entity();
-        self.window_closed = Some(cx.on_window_closed(move |cx, closed| {
+        self.host.window_closed = Some(cx.on_window_closed(move |cx, closed| {
             // This view hears every window's close; only its own is its own.
             if closed == window_id {
                 // A close is a flush point: what an editor still holds goes
@@ -788,7 +789,7 @@ impl WeaveWindow {
     /// pixels at font scale 1, as the node row constants are, so each is
     /// scaled by the window's font scale.
     fn install_measures(&mut self) {
-        let fs = f64::from(self.font_scale.max(0.1));
+        let fs = f64::from(self.style.font_scale.max(0.1));
         let reg = self.extensions.clone();
         self.canvas.set_body_measure(Some(std::sync::Arc::new(move |node| {
             let body = reg.body_renderer(&node.kind)?;
@@ -842,18 +843,18 @@ impl WeaveWindow {
 
     /// Why an agent asked Weave to restart, while the banner is up (§17.3).
     pub fn relaunch_banner(&self) -> Option<&str> {
-        self.relaunch_banner.as_deref()
+        self.relaunch.banner.as_deref()
     }
 
     /// What the banner's Restart recorded: the reason the agent gave, once a
     /// person said yes. `None` until then.
     pub fn relaunch_intent(&self) -> Option<&str> {
-        self.relaunch_intent.as_deref()
+        self.relaunch.intent.as_deref()
     }
 
     /// The banner's **Not now**: drop it, and keep working.
     pub fn dismiss_relaunch_banner(&mut self) {
-        self.relaunch_banner = None;
+        self.relaunch.banner = None;
     }
 
     /// The banner's **Restart**: a person said yes, so the intent is recorded
@@ -861,9 +862,9 @@ impl WeaveWindow {
     /// launcher restarts Weave (`--evaluate`, a packaged app's updater), which
     /// is what keeps a test that presses it honest.
     fn accept_relaunch(&mut self) {
-        if let Some(reason) = self.relaunch_banner.take() {
+        if let Some(reason) = self.relaunch.banner.take() {
             self.status = Some(format!("Restart asked for: {reason}. Save, then reopen Weave."));
-            self.relaunch_intent = Some(reason);
+            self.relaunch.intent = Some(reason);
         }
     }
 
@@ -886,7 +887,7 @@ impl WeaveWindow {
         let r = match action {
             A::Open(uid) => {
                 let Some(group) = GroupSnapshot::of(&self.canvas, &uid) else { return };
-                ensure_lace(&self.theme, cx);
+                ensure_lace(&self.style.theme, cx);
                 let dialog = cx.new(|cx| GroupDialog::new(group, window, cx));
                 cx.subscribe_in(&dialog, window, |w, _, a: &A, window, cx| {
                     w.group_dialog_action(a.clone(), window, cx);
@@ -946,7 +947,7 @@ impl WeaveWindow {
                     self.report(r);
                 }
                 C::RememberPath { .. } => {}
-                C::TogglePin(key) => self.toggle_pin(&key, cx),
+                C::TogglePin(key) => DockHost::toggle_pin(self, &key, cx),
                 other => {
                     let emit = inspector_pane::Emitter::of(cx);
                     queue.extend(self.inspector.handle(other, &self.canvas, &emit, cx));
@@ -976,7 +977,7 @@ impl WeaveWindow {
 
     /// Give the canvas the keyboard (a click on it, a toolbar button).
     pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let focus = self.host.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         window.focus(&focus, cx);
     }
 
@@ -988,9 +989,9 @@ impl WeaveWindow {
         let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
         let scale = scale.clamp(lo, hi);
         lace_widgets::set_font_scale(scale, cx);
-        if self.font_scale != scale {
-            self.font_scale = scale;
-            self.canvas.set_metrics(metrics_for(&self.theme, scale));
+        if self.style.font_scale != scale {
+            self.style.font_scale = scale;
+            self.canvas.set_metrics(metrics_for(&self.style.theme, scale));
             // Rows and bodies grow with it, so their measures do too.
             self.install_measures();
             self.minimap_command(map::MapCommand::SaveSettings);
@@ -1002,22 +1003,22 @@ impl WeaveWindow {
     /// chrome, which `lace-gpui` skins from the same Lace palette. `false`
     /// for a name that is none of them.
     pub fn set_theme(&mut self, name: &str, cx: &mut App) -> bool {
-        let file = self.file_themes.iter().find(|t| t.name == name).cloned();
+        let file = self.style.file_themes.iter().find(|t| t.name == name).cloned();
         let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
         lace_gpui::skin::apply_spec(&theme.chrome, cx);
         lace_widgets::install(
             lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)),
             cx,
         );
-        if self.font.is_none() {
+        if self.style.font.is_none() {
             let installed = cx.text_system().all_font_names();
-            self.font =
+            self.style.font =
                 NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
         }
-        self.canvas.set_metrics(metrics_for(&theme, self.font_scale));
-        self.theme = theme;
+        self.canvas.set_metrics(metrics_for(&theme, self.style.font_scale));
+        self.style.theme = theme;
         self.install_measures();
-        self.restyle_dock(cx);
+        self.docks.restyle_dock(cx);
         true
     }
 
@@ -1040,10 +1041,10 @@ impl WeaveWindow {
                 "grid_type": self.canvas.grid_type.name(),
                 "grid_snap": self.canvas.grid_snap,
                 "wire_style": self.canvas.wire_style.name(),
-                "theme": self.theme.name,
-                "font_scale": self.font_scale,
-                "panel_node_accent": self.panel_accent,
-                "theme_files": self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                "theme": self.style.theme.name,
+                "font_scale": self.style.font_scale,
+                "panel_node_accent": self.style.panel_accent,
+                "theme_files": self.style.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                 "recent_files": self.file.recent_json(),
             })),
             C::UseSettings(path) => {
@@ -1061,18 +1062,18 @@ impl WeaveWindow {
                 for file in map::settings_theme_files(&saved, &themes) {
                     match theme_file::load(&file) {
                         Ok(theme) => {
-                            self.file_themes.retain(|t| t.name != theme.name);
-                            self.file_themes.push(theme);
-                            self.theme_files.push(file);
+                            self.style.file_themes.retain(|t| t.name != theme.name);
+                            self.style.file_themes.push(theme);
+                            self.style.theme_files.push(file);
                         }
                         Err(e) => eprintln!("weave-gpui: theme file {e}"),
                     }
                 }
-                self.saved_theme = saved["theme"].as_str().map(String::from);
+                self.style.saved_theme = saved["theme"].as_str().map(String::from);
                 if let Some(s) = saved["font_scale"].as_f64() {
-                    self.font_scale = s as f32;
+                    self.style.font_scale = s as f32;
                 }
-                self.panel_accent = saved["panel_node_accent"].as_bool().unwrap_or(false);
+                self.style.panel_accent = saved["panel_node_accent"].as_bool().unwrap_or(false);
                 // Layouts live in the graph file (`file.rs`), as the Qt app
                 // keeps them; a settings file from before keeps its `layouts`
                 // unread.
@@ -1092,7 +1093,7 @@ impl Render for WeaveWindow {
         // window it draws in and names it (`first_frame`). No frame at all
         // commits an edit, writes the title or decides a dock change: the
         // handlers that change them do (W4.2).
-        if self.window_closed.is_none() {
+        if self.host.window_closed.is_none() {
             self.first_frame(window, cx);
         }
         // M7.2: a compiled app is no editor. Its own frame -- the app bar and
@@ -1103,7 +1104,7 @@ impl Render for WeaveWindow {
         }
         // The keymap: each canvas command's keys act while the canvas holds
         // the focus (not while a node's or a panel's input does).
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let focus = self.host.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
@@ -1116,16 +1117,16 @@ impl Render for WeaveWindow {
         // over settled state is nothing at all (W4.2). Moving it into the
         // handlers is not possible while a placement needs the `&mut Window`
         // that handlers without one (`poll`, an edit, a client's call) do not
-        // have; see `WeaveWindow::place_dock` (N7).
-        self.place_dock(window, cx);
+        // have; see `DockHost::place_dock` (N7).
+        DockHost::place_dock(self, window, cx);
         let file_tool = self.file_tool(cx);
         let bar = menu::MenuBar::of(self);
         let toolbar = bar.toolbar(file_tool, cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (never acted on by itself, D79).
         let banner = bar.banner(cx);
-        let dock = self.sidebars.clone();
-        let dialog = self.layouts_dialog(cx);
+        let dock = self.docks.sidebars.clone();
+        let dialog = DockHost::layouts_dialog(self, cx);
         let group_dialog = self.group_dialog.clone();
         let mut root = div()
             .size_full()

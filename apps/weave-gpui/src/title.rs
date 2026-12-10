@@ -48,13 +48,13 @@ impl WeaveWindow {
             s.focus(window, cx);
             s.select_all(window, cx);
         });
-        self.title_edit = Some(TitleEdit { uid: uid.to_string(), input, _subscription: sub });
+        self.cards.title_edit = Some(TitleEdit { uid: uid.to_string(), input, _subscription: sub });
         cx.notify();
     }
 
     /// Keep the edited title (an empty or unchanged one is dropped).
     pub fn commit_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(edit) = self.title_edit.take() else { return };
+        let Some(edit) = self.cards.title_edit.take() else { return };
         let text = edit.input.read(cx).value().trim().to_string();
         let group = self
             .canvas
@@ -87,7 +87,7 @@ impl WeaveWindow {
 
     /// Drop the edit.
     pub fn cancel_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.title_edit = None;
+        self.cards.title_edit = None;
         self.focus_canvas(window, cx);
         cx.notify();
     }
@@ -103,7 +103,7 @@ impl WeaveWindow {
         z: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let edit = self.title_edit.as_ref().filter(|e| e.uid == uid)?;
+        let edit = self.cards.title_edit.as_ref().filter(|e| e.uid == uid)?;
         let size = TITLE_PX * z;
         let line = (size * 1.4).round();
         Some(
@@ -139,11 +139,11 @@ impl WeaveWindow {
 
     /// What the title field holds (tests read it).
     pub fn title_value(&self, cx: &gpui_kit::App) -> Option<String> {
-        self.title_edit.as_ref().map(|e| e.input.read(cx).value().to_string())
+        self.cards.title_edit.as_ref().map(|e| e.input.read(cx).value().to_string())
     }
 
     /// The title being edited, if any (tests read it).
     pub fn editing_title(&self) -> Option<SharedString> {
-        self.title_edit.as_ref().map(|e| SharedString::from(e.uid.clone()))
+        self.cards.title_edit.as_ref().map(|e| SharedString::from(e.uid.clone()))
     }
 }

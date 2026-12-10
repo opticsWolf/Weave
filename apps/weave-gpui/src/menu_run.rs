@@ -23,7 +23,7 @@ use crate::menu::{
     GraphCommand, GroupCommand, LayoutCommand, MenuCommand, MenuSnapshot, MenuTarget, PanelCommand,
     SessionCommand, StyleCommand, TextBox,
 };
-use crate::{FieldKey, WeaveWindow, map::MapCommand, theme, theme_file};
+use crate::{DockHost, FieldKey, WeaveWindow, map::MapCommand, theme, theme_file};
 
 /// Run *command* on *w*, and whatever it asks for in turn, each before
 /// what comes after it (as a call would). `false` for an unknown canvas
@@ -103,7 +103,7 @@ pub(crate) fn run_action(w: &mut WeaveWindow, id: &str, cx: &mut Context<WeaveWi
         return true;
     }
     match actions::LAYOUTS.iter().position(|l| *l == id) {
-        Some(i) => w.apply_layout_at(i, cx),
+        Some(i) => DockHost::apply_layout_at(w, i, cx),
         None => false,
     }
 }
@@ -368,29 +368,31 @@ fn session(
 fn panel(w: &mut WeaveWindow, command: PanelCommand, cx: &mut Context<WeaveWindow>) -> bool {
     match command {
         PanelCommand::AddInspector => {
-            w.add_inspector(cx);
+            DockHost::add_inspector(w, cx);
         }
         PanelCommand::Toggle(key) => {
             let hidden = w.panels.get(&key).is_some_and(|p| p.hidden);
             w.panels.set_hidden(&key, !hidden);
         }
-        PanelCommand::ToggleExt(id) => w.toggle_ext_panel(&id, cx),
+        PanelCommand::ToggleExt(id) => DockHost::toggle_ext_panel(w, &id, cx),
         PanelCommand::ShowAll => {
             w.panels.show_all();
-            w.show_all_ext_panels();
+            DockHost::show_all_ext_panels(w);
         }
         PanelCommand::HideAll => {
             w.panels.hide_all();
-            w.hide_all_ext_panels();
+            DockHost::hide_all_ext_panels(w);
         }
         PanelCommand::CloseAll => {
             w.panels.close_all();
-            w.hide_all_ext_panels();
+            DockHost::hide_all_ext_panels(w);
         }
         PanelCommand::Mirror(target) => {
-            w.mirror_node(&target, cx);
+            DockHost::mirror_node(w, &target, cx);
         }
-        PanelCommand::CloseMirror(target) => w.close_panel(&weave_view::panels::mirror_key(&target), cx),
+        PanelCommand::CloseMirror(target) => {
+            DockHost::close_panel(w, &weave_view::panels::mirror_key(&target), cx)
+        }
     }
     true
 }
@@ -403,13 +405,13 @@ fn layout(
 ) -> bool {
     match command {
         LayoutCommand::Apply(i) => {
-            w.apply_layout_at(i, cx);
+            DockHost::apply_layout_at(w, i, cx);
         }
         LayoutCommand::Add => {
-            w.add_layout(cx);
+            DockHost::add_layout(w, cx);
         }
-        LayoutCommand::Replace => w.replace_layout(cx),
-        LayoutCommand::Manage => w.manage_layouts(window, cx),
+        LayoutCommand::Replace => DockHost::replace_layout(w, cx),
+        LayoutCommand::Manage => DockHost::manage_layouts(w, window, cx),
     }
     true
 }
@@ -469,7 +471,7 @@ fn style(
             w.minimap_command(MapCommand::SaveSettings);
         }
         StyleCommand::PanelAccent => {
-            w.panel_accent = !w.panel_accent;
+            w.style.panel_accent = !w.style.panel_accent;
             w.minimap_command(MapCommand::SaveSettings);
         }
         StyleCommand::Wires(style) => {
@@ -479,12 +481,16 @@ fn style(
         StyleCommand::FontScale(scale) => w.set_font_scale(scale, cx),
         StyleCommand::NextPalette => {
             let names = theme::BASIC_NAMES;
-            let i = names.iter().position(|n| *n == w.theme.lace).map_or(0, |i| (i + 1) % names.len());
-            let name = if w.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
+            let i = names.iter().position(|n| *n == w.style.theme.lace).map_or(0, |i| (i + 1) % names.len());
+            let name = if w.style.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
             w.set_theme(&name, cx);
         }
         StyleCommand::ToggleGeometry => {
-            let name = if w.theme.neo { w.theme.lace.clone() } else { format!("{}_neo", w.theme.lace) };
+            let name = if w.style.theme.neo {
+                w.style.theme.lace.clone()
+            } else {
+                format!("{}_neo", w.style.theme.lace)
+            };
             w.set_theme(&name, cx);
         }
     }
@@ -521,10 +527,10 @@ fn load_theme_file(w: &mut WeaveWindow, path: &std::path::Path, cx: &mut Context
         }
     };
     let name = theme.name.clone();
-    w.file_themes.retain(|t| t.name != name);
-    w.file_themes.push(theme);
-    if !w.theme_files.iter().any(|p| p == path) {
-        w.theme_files.push(path.to_path_buf());
+    w.style.file_themes.retain(|t| t.name != name);
+    w.style.file_themes.push(theme);
+    if !w.style.theme_files.iter().any(|p| p == path) {
+        w.style.theme_files.push(path.to_path_buf());
     }
     w.set_theme(&name, cx);
     w.minimap_command(MapCommand::SaveSettings);

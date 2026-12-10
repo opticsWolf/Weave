@@ -787,16 +787,16 @@ impl<'a> MenuSnapshot<'a> {
     pub fn of(w: &'a WeaveWindow) -> Self {
         MenuSnapshot {
             canvas: &w.canvas,
-            theme: &w.theme,
-            file_themes: &w.file_themes,
+            theme: &w.style.theme,
+            file_themes: &w.style.file_themes,
             recent: &w.file.recent,
             panels: &w.panels,
             extensions: &w.extensions,
-            ext_open: &w.ext_open,
-            panel_accent: w.panel_accent,
-            font_scale: w.font_scale,
-            selection_units: w.selection_units(),
-            selected_group: w.selected_group(),
+            ext_open: &w.docks.ext_open,
+            panel_accent: w.style.panel_accent,
+            font_scale: w.style.font_scale,
+            selection_units: DockHost::selection_units(w),
+            selected_group: DockHost::selected_group(w),
             screen: w.screen(),
         }
     }
@@ -1947,7 +1947,7 @@ pub(crate) struct MenuBar<'a> {
 impl<'a> MenuBar<'a> {
     pub(crate) fn of(w: &'a WeaveWindow) -> Self {
         MenuBar {
-            theme: &w.theme,
+            theme: &w.style.theme,
             wire_style: w.canvas.wire_style,
             revision: w.canvas.graph.revision,
             unsaved: w.unsaved(),

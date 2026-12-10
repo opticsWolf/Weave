@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{AnyElement, App, Context, Entity, PromptLevel, Window, div, prelude::*};
 use serde_json::{Value as J, json};
 
-use crate::{KEY_CONTEXT, WeaveWindow, sel};
+use crate::{CanvasController, DockHost, KEY_CONTEXT, WeaveWindow, sel};
 
 /// How many files Recent Files keeps.
 pub const RECENT_MAX: usize = 10;
@@ -133,14 +133,14 @@ impl WeaveWindow {
     /// Take the panels and layouts of the file's `"panels"` section (none
     /// for a file without one: the open panels stay, the layouts go), and
     /// leave the dock's arrangement of it to the window that has one
-    /// ([`WeaveWindow::apply_pending_layout`]): a window opened on a file
+    /// ([`DockHost::apply_pending_layout`]): a window opened on a file
     /// (`--session`) reads them before its first frame, and a session opened
     /// here arranges them in the handler that opened it.
     pub fn take_file_panels(&mut self) {
         let nodes = &self.canvas.graph.nodes;
         let section = self.file.sections.get("panels").cloned().unwrap_or(J::Null);
         if let Some(dock) = self.panels.read_document(&section, |u| nodes.contains_key(u)) {
-            self.pending_layout = Some(dock);
+            self.docks.pending_layout = Some(dock);
         }
         self.file.layouts_changed = false;
     }
@@ -149,7 +149,7 @@ impl WeaveWindow {
     /// opened or started afresh does, in its own handler.
     fn take_file_panels_in(&mut self, cx: &mut Context<Self>) {
         self.take_file_panels();
-        self.apply_pending_layout(cx);
+        DockHost::apply_pending_layout(self, cx);
     }
 
     /// Show [`WeaveWindow::title_text`] in *window*'s title bar, when it
@@ -183,11 +183,11 @@ impl WeaveWindow {
         self.edits.clear();
         self.inspector.forget();
         self.cards.forget();
-        self.title_edit = None;
+        self.cards.title_edit = None;
         self.menus.dismiss();
         // The old session's nodes are gone: their mirrors and pins close here,
         // in the handler that replaced the graph, and not in a frame (`W4.2`).
-        self.retain_panel_nodes();
+        DockHost::retain_panel_nodes(self);
         if self.screen().w > 0.0 {
             let screen = self.screen();
             self.canvas.fit(screen);
@@ -255,7 +255,7 @@ impl WeaveWindow {
             J::Object(_) => self.file.sections.clone(),
             _ => json!({}),
         };
-        sections["panels"] = self.panels.document_json(self.dock_state(cx));
+        sections["panels"] = self.panels.document_json(self.docks.dock_state(cx));
         let saved = self
             .canvas
             .client
@@ -269,7 +269,7 @@ impl WeaveWindow {
         self.file.path = Some(path.to_path_buf());
         self.file.remember(path);
         self.minimap_command(crate::map::MapCommand::SaveSettings);
-        self.sync(cx);
+        CanvasController::new(self).sync(cx);
         cx.notify();
         Ok(())
     }
@@ -443,7 +443,7 @@ impl WeaveWindow {
         let handle = cx.entity().downgrade();
         div()
             .debug_selector(sel("tool:file".into()))
-            .child(crate::push_button(&self.theme, "tool:file", "File", true, cx).on_click(
+            .child(crate::push_button(&self.style.theme, "tool:file", "File", true, cx).on_click(
                 move |window, cx| {
                     let _ = handle.update(cx, |w, cx| {
                         let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
