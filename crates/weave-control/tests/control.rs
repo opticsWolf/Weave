@@ -3173,18 +3173,55 @@ fn every_builtin_method_is_asked_the_same_of_its_host() {
     );
 }
 
-/// Q2: a live TCP subscriber that stops reading for longer than the socket
-/// write timeout (500 ms) while large events are logged must NOT be
-/// disconnected — once it resumes reading, its next request is still answered.
+/// Log `count` events of `pad` bytes each over a producer connection to *addr*,
+/// waiting for each reply: what backs a subscriber that stopped reading up past
+/// its socket buffers and its note queue, so its writer is parked in a write.
+fn flood_events(addr: std::net::SocketAddr, count: usize, pad: usize) -> (BufReader<TcpStream>, TcpStream) {
+    let mut prod = TcpStream::connect(addr).unwrap();
+    prod.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
+    let mut prod_reader = BufReader::new(prod.try_clone().unwrap());
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "app.request_relaunch",
+        "params": { "reason": "x".repeat(pad) }
+    })
+    .to_string();
+    let mut prod_line = String::new();
+    for _ in 0..count {
+        writeln!(prod, "{req}").unwrap();
+        prod.flush().unwrap();
+        prod_line.clear();
+        prod_reader.read_line(&mut prod_line).unwrap();
+    }
+    (prod_reader, prod)
+}
+
+/// Q2 + R5: a live TCP subscriber that stops reading while large events are
+/// logged, for well past any short send timeout (1.8 s: more than three times
+/// the 500 ms one an earlier build had) but well below the write-timeout
+/// backstop, must NOT be disconnected -- once it resumes reading, its next
+/// request is still answered.
+///
+/// The listener carries the shipped default backstop (checked below to be
+/// 60 s), so the stall is ~3% of it: the backstop cannot fire here, and a
+/// regression that shortens the default fails the first assertion rather than
+/// passing by luck. The stall is also checked to be real: once the subscriber
+/// reads again, at least one note carries several events, which only happens
+/// when notes were skipped because its writer was parked in a write.
 #[test]
 fn a_tcp_subscriber_that_stalls_past_the_write_timeout_stays_connected() {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpStream;
     use std::time::Duration;
-    use weave_control::server::{Protocol, Server, TcpConfig};
+    use weave_control::server::DEFAULT_WRITE_TIMEOUT;
+
+    let config = TcpConfig::loopback("127.0.0.1:0");
+    assert_eq!(DEFAULT_WRITE_TIMEOUT, Duration::from_secs(60), "the backstop is long");
+    assert_eq!(config.write_timeout, Some(DEFAULT_WRITE_TIMEOUT), "and on by default");
+    const STALL: Duration = Duration::from_millis(1800);
+    assert!(STALL * 10 < DEFAULT_WRITE_TIMEOUT, "the stall stays far below the backstop");
 
     let mut server = Server::new();
-    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
     let mut control = Control::new().with_drafts(true);
     let mut session = NativeSession::with_catalog();
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -3209,47 +3246,129 @@ fn a_tcp_subscriber_that_stalls_past_the_write_timeout_stays_connected() {
     let sub: J = serde_json::from_str(&line).unwrap();
     assert_eq!(sub["id"], 1);
 
-    // Producer connection: logs 400 x 64 KiB events while subscriber is stalled.
-    let mut prod = TcpStream::connect(addr).unwrap();
-    let mut prod_reader = BufReader::new(prod.try_clone().unwrap());
-    let pad = "x".repeat(64 * 1024);
-    let req = json!({
-        "jsonrpc": "2.0",
-        "id": 99,
-        "method": "app.request_relaunch",
-        "params": { "reason": pad }
-    })
-    .to_string();
-    let mut prod_line = String::new();
-    for _ in 0..400 {
-        writeln!(prod, "{req}").unwrap();
-        prod.flush().unwrap();
-        prod_line.clear();
-        prod_reader.read_line(&mut prod_line).unwrap();
-    }
+    // Producer connection: logs 400 x 64 KiB events while the subscriber is stalled.
+    let (prod_reader, prod) = flood_events(addr, 400, 64 * 1024);
 
-    // Stall subscriber reading for 1.8 s (> 3x the 500 ms write timeout).
-    std::thread::sleep(Duration::from_millis(1800));
+    // Stall the subscriber's reading, well past a short timeout.
+    std::thread::sleep(STALL);
 
     // Now send a fresh request on the stalled subscriber and drain until we see its reply.
     writeln!(sub_stream, r#"{{"jsonrpc":"2.0","id":2,"method":"graph.describe","params":{{}}}}"#).unwrap();
     sub_stream.flush().unwrap();
 
+    let mut received = 0usize;
     loop {
         line.clear();
         let n = sub_reader.read_line(&mut line).expect("stalled subscriber must stay connected");
         assert!(n > 0, "connection closed during stall");
         let msg: J = serde_json::from_str(&line).unwrap();
+        if msg.get("method") == Some(&json!("weave.events")) {
+            received += msg["params"]["events"].as_array().map_or(0, Vec::len);
+        }
         if msg.get("id") == Some(&json!(2)) {
             assert!(msg["result"]["nodes"].is_array(), "{msg}");
             break;
         }
     }
+    // Notes are only skipped when the writer is NOTE_LIMIT lines behind, i.e.
+    // parked in a write on the stalled peer: fewer than the 400 events arrived
+    // ahead of the reply, so the writer was genuinely blocked through the stall
+    // -- and the connection still survived it.
+    assert!(
+        received < 400,
+        "the stall must have parked the writer (notes skipped): all {received} events arrived as sent"
+    );
 
     drop(prod_reader);
     drop(prod);
     drop(sub_reader);
     drop(sub_stream);
     stop.store(true, std::sync::atomic::Ordering::Release);
+    srv.join().unwrap();
+}
+
+/// R5: the other side of the backstop. A peer that stops reading for good
+/// (subscribed, then never reads again, socket left open) parks its writer in
+/// a write that never progresses. With a short injected `write_timeout` that
+/// write fails, and the failure is terminal and not retried: the writer exits,
+/// the socket is shut, the reader ends, the server forgets the connection and
+/// its slot in `max_connections` is given back -- instead of a thread, a socket
+/// and a slot leaking forever.
+#[test]
+fn a_tcp_peer_that_stops_reading_past_the_write_timeout_backstop_is_reaped() {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let config = TcpConfig {
+        write_timeout: Some(Duration::from_millis(300)),
+        max_connections: 2,
+        ..TcpConfig::loopback("127.0.0.1:0")
+    };
+    let mut server = Server::new();
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let mut control = Control::new().with_drafts(true);
+    let mut session = NativeSession::with_catalog();
+    let stop = Arc::new(AtomicBool::new(false));
+    let open = Arc::new(AtomicUsize::new(0));
+    let (stop_srv, open_srv) = (stop.clone(), open.clone());
+    let srv = std::thread::spawn(move || {
+        while !stop_srv.load(Ordering::Acquire) {
+            server.poll(&mut control, &mut session);
+            open_srv.store(server.connections(), Ordering::Release);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+
+    // The subscriber: subscribes from 0, reads that reply, then never reads
+    // again -- but keeps its socket open, so only the backstop can reap it.
+    let (mut sub_reader, mut sub_writer) = tcp_client(addr);
+    writeln!(sub_writer, r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#)
+        .unwrap();
+    sub_writer.flush().unwrap();
+    assert_eq!(maybe_line(&mut sub_reader).expect("the subscribe reply")["id"], 1);
+
+    // Back it up past its socket buffers, so its writer is parked in a write.
+    let (prod_reader, prod) = flood_events(addr, 400, 64 * 1024);
+
+    // Within a bounded time the subscriber's connection is gone: only the
+    // producer is left.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while open.load(Ordering::Acquire) != 1 {
+        assert!(
+            Instant::now() < deadline,
+            "a peer that stopped reading was never reaped: {} connection(s) still open",
+            open.load(Ordering::Acquire)
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Its slot was given back: with the cap at 2 and the producer still
+    // connected, a new client is served.
+    let (mut fresh_reader, mut fresh_writer) = tcp_client(addr);
+    writeln!(fresh_writer, r#"{{"jsonrpc":"2.0","id":7,"method":"weave.handshake"}}"#).unwrap();
+    fresh_writer.flush().unwrap();
+    assert_eq!(
+        maybe_line(&mut fresh_reader).expect("the freed slot serves a new client")["id"],
+        7,
+        "the reaped connection's slot is free again"
+    );
+
+    // And the reaped peer's socket really was closed: draining what the kernel
+    // still holds for it ends in EOF (or a reset), never in a read timeout.
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match sub_reader.get_mut().read(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => continue,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                panic!("the reaped connection's socket is still open: {e}")
+            }
+            Err(_) => break,
+        }
+    }
+
+    drop((fresh_reader, fresh_writer, prod_reader, prod, sub_reader, sub_writer));
+    stop.store(true, Ordering::Release);
     srv.join().unwrap();
 }

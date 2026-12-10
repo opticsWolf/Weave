@@ -41,9 +41,21 @@
 //! Ending a connection never freezes the loop (P13): its writer is given a
 //! bounded moment to flush what was queued, its socket is then shut to fail a
 //! write parked on a peer that stopped reading, and a writer that still does
-//! not finish is left to end on its own instead of being joined. Accepted
-//! sockets carry a write timeout for the same reason: a `write_all` that makes
-//! no progress fails rather than parking a thread for good.
+//! not finish is left to end on its own instead of being joined.
+//!
+//! Accepted sockets carry a long write-timeout backstop (`SO_SNDTIMEO`,
+//! [`TcpConfig::write_timeout`], [`DEFAULT_WRITE_TIMEOUT`] = 60 s). It is not
+//! flow control -- a live subscriber that stalls for seconds keeps its
+//! connection (Q2), and its notes are skipped and resumed instead -- but the
+//! bound on a peer that stopped reading for good (a half-closed client that
+//! never reads again). A write that makes no progress for that long fails with
+//! `TimedOut` / `WouldBlock`, and that failure is **terminal**: the writer
+//! stops and sets the connection's abort flag, the socket is shut and closed,
+//! and the reader -- which waits for bytes in bounded polls rather than one
+//! `recv` that `shutdown` cannot wake on Windows -- ends and gives the
+//! connection's slot back. It is never retried: after a Winsock
+//! `WSAETIMEDOUT` the socket's state is undefined, and a retry can put the same
+//! bytes (or a lone newline) on the stream twice, corrupting its framing.
 //!
 //! A JSON-RPC client may `events.subscribe` (from a sequence number): from
 //! then on the server sends it `weave.events` notifications with what
@@ -53,7 +65,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread;
@@ -87,10 +99,16 @@ pub const REPLY_RESERVE: usize = 64;
 pub const SERVER_QUEUE: usize = 1024;
 /// How long [`Server::end`] lets a TCP writer flush what was queued for it --
 /// the replies to the last requests -- before it shuts the socket to unblock it
-/// (P13). No `SO_SNDTIMEO` is set on accepted sockets: a live stalled
-/// subscriber must never be disconnected (Q2), and retrying after a Winsock
-/// send timeout risks duplicate bytes on the stream.
+/// (P13). This is not a send timeout: accepted sockets carry only the long
+/// [`TcpConfig::write_timeout`] backstop, so a live stalled subscriber is never
+/// disconnected by a short one (Q2).
 const WRITER_GRACE: Duration = Duration::from_millis(500);
+/// The write-timeout backstop a [`TcpConfig`] carries unless told otherwise:
+/// 60 s. Long enough that no live client that merely stalls (a debugger, a
+/// laptop lid, a busy GUI thread) is ever cut off by it; short enough that a
+/// peer that stopped reading for good cannot hold a writer thread, a socket and
+/// a connection slot forever. See [`TcpConfig::write_timeout`].
+pub const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a TCP writer whose socket was shut is given to notice before its
 /// thread is left detached (e.g. Winsock where `shutdown` may not interrupt a
 /// blocked `send`).
@@ -141,6 +159,16 @@ pub struct TcpConfig {
     /// The custom namespaces (`silk`, ...) a TCP connection may call. None
     /// by default: a host's own extension is not a stranger's.
     pub allow_namespaces: Vec<String>,
+    /// The write-timeout backstop (`SO_SNDTIMEO`) set on every accepted
+    /// socket: [`DEFAULT_WRITE_TIMEOUT`] (60 s) by default. `None` sets none,
+    /// and a writer parked on a peer that never reads again then stays parked
+    /// for as long as that peer is silent. `Some(Duration::ZERO)` is refused by
+    /// [`Server::listen_tcp`] (the platform cannot express it).
+    ///
+    /// A write that makes no progress for this long is terminal for the
+    /// connection, never retried (see the module docs): the writer stops, the
+    /// socket is shut and closed, and the connection's slot is given back.
+    pub write_timeout: Option<Duration>,
 }
 
 impl TcpConfig {
@@ -162,6 +190,7 @@ impl Default for TcpConfig {
             max_connections: DEFAULT_MAX_CONNECTIONS,
             allow_plugins: false,
             allow_namespaces: Vec::new(),
+            write_timeout: Some(DEFAULT_WRITE_TIMEOUT),
         }
     }
 }
@@ -266,6 +295,8 @@ enum Incoming {
         /// or pipe buffer never drains parks that writer in a blocking write
         /// (P13).
         finished: Receiver<()>,
+        /// Shared with the writer thread: once set, it writes nothing more.
+        abort_write: Arc<AtomicBool>,
     },
     Message {
         conn: u64,
@@ -308,6 +339,12 @@ struct Conn {
     /// [`Server::notify`] reads to skip a note it knows cannot fit without
     /// building (and serializing) the backlog behind it first.
     queued: Arc<AtomicUsize>,
+    /// Shared with the writer thread, which checks it before every line it
+    /// writes: set by [`Server::end`] (and [`Conn::give_up`]) so a writer that
+    /// is between writes starts no new one (see [`Server::end`]). The writer
+    /// sets it too as it exits, and a socket's [`SocketReader`] reads it as
+    /// end-of-stream, so a reader never outlives its writer on a silent peer.
+    abort_write: Arc<AtomicBool>,
 }
 
 impl Conn {
@@ -374,6 +411,7 @@ impl Conn {
     fn give_up(&mut self) {
         self.closing = true;
         if let Some(socket) = &self.socket {
+            self.abort_write.store(true, Ordering::Release);
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
@@ -424,12 +462,22 @@ impl Server {
 
     /// Serve one connection over a reader and a writer (stdio, a pipe): a
     /// trusted one, which may call every method. Returns its id.
+    ///
+    /// Such a connection is [`Transport::Local`], and [`Server::end`] joins a
+    /// `Transport::Local` writer **unconditionally** -- no grace period, no
+    /// `abort_write`, no socket to shut, no write timeout -- so a local peer's
+    /// queued replies are never lost (Q1). The price is that ending one waits
+    /// for its reader to drain them, on the thread that runs the server loop.
+    /// Do not mix a slow pipe reader with TCP connections in the same `Server`
+    /// loop: while `end` waits on that pipe, every socket of this server waits
+    /// too. Give such a pipe a `Server` (and loop) of its own.
     pub fn attach<R, W>(&self, reader: R, writer: W, protocol: Protocol) -> u64
     where
         R: std::io::Read + Send + 'static,
         W: Write + Send + 'static,
     {
-        attach(self.tx.clone(), self.conn_id(), reader, writer, protocol, Link::local(), None)
+        let abort_write = Arc::new(AtomicBool::new(false));
+        attach(self.tx.clone(), self.conn_id(), reader, writer, protocol, Link::local(), None, abort_write)
     }
 
     /// Serve standard input and output.
@@ -440,8 +488,19 @@ impl Server {
     /// Accept connections as *config* says (`127.0.0.1:0` picks a free
     /// port); returns the address it listens on. A bind to an address that
     /// is not loopback is refused with `PermissionDenied` unless
-    /// `config.allow_remote`.
+    /// `config.allow_remote`, and a zero `config.write_timeout` with
+    /// `InvalidInput`.
+    ///
+    /// Every accepted socket is given `config.write_timeout` (the 60 s
+    /// backstop by default, see [`TcpConfig::write_timeout`]); a socket that
+    /// cannot be given it is refused rather than served without it.
     pub fn listen_tcp(&self, config: TcpConfig, protocol: Protocol) -> std::io::Result<SocketAddr> {
+        if config.write_timeout == Some(Duration::ZERO) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a zero write timeout: pass None for no backstop, or a positive duration",
+            ));
+        }
         let addrs: Vec<SocketAddr> = config.addr.to_socket_addrs()?.collect();
         if addrs.is_empty() {
             return Err(std::io::Error::new(
@@ -466,13 +525,19 @@ impl Server {
         let (tx, next) = (self.tx.clone(), self.next.clone());
         let link = Link::tcp(&config);
         let active = Arc::new(AtomicUsize::new(0));
-        let max_connections = config.max_connections;
+        let (max_connections, write_timeout) = (config.max_connections, config.write_timeout);
         let counting = active.clone();
         thread::Builder::new().name("weave-control-accept".into()).spawn(move || {
             for stream in listener.incoming().flatten() {
                 if counting.load(Ordering::Acquire) >= max_connections {
                     // Over the cap: refuse the socket before a thread is
                     // made for it, so a flood costs no memory.
+                    let _ = stream.shutdown(Shutdown::Both);
+                    continue;
+                }
+                // The backstop (R5): set on the accepted socket, so it is
+                // shared by every clone of it, the writer's included.
+                if stream.set_write_timeout(write_timeout).is_err() {
                     let _ = stream.shutdown(Shutdown::Both);
                     continue;
                 }
@@ -483,7 +548,10 @@ impl Server {
                     continue;
                 };
                 let socket = Some(Socket { stream: close, active: guard });
-                attach(tx.clone(), conn, reader, SocketWriter(stream), protocol, link.clone(), socket);
+                let abort_write = Arc::new(AtomicBool::new(false));
+                let reader = SocketReader { stream: reader, abort: abort_write.clone() };
+                let writer = SocketWriter(stream);
+                attach(tx.clone(), conn, reader, writer, protocol, link.clone(), socket, abort_write);
             }
         })?;
         Ok(local)
@@ -571,7 +639,7 @@ impl Server {
 
     fn dispatch(&mut self, incoming: Incoming, control: &mut Control, session: &mut dyn Session) -> usize {
         match incoming {
-            Incoming::Opened { conn, out, protocol, writer, link, socket, queued, finished } => {
+            Incoming::Opened { conn, out, protocol, writer, link, socket, queued, finished, abort_write } => {
                 self.opened = true;
                 let authenticated = link.transport == Transport::Local || link.token.is_none();
                 self.conns.insert(
@@ -590,6 +658,7 @@ impl Server {
                         closing: false,
                         subscribed: None,
                         queued,
+                        abort_write,
                     },
                 );
                 0
@@ -622,15 +691,29 @@ impl Server {
     /// we always join its writer so no queued replies are lost at process exit
     /// (Q1).
     ///
-    /// For a TCP socket, the wait is bounded (P13): once `WRITER_GRACE` is up,
-    /// `abort_write` is set and the socket is shut so a stalled writer wakes
-    /// promptly instead of freezing the server loop.
+    /// For a TCP socket, the wait is bounded (P13). The writer is first given
+    /// [`WRITER_GRACE`] to flush what was queued. If it has not finished by
+    /// then, two things happen, in this order:
+    ///
+    /// 1. `abort_write` (the connection's `Arc<AtomicBool>`, shared with its
+    ///    writer thread) is set. The writer checks it before every line, so it
+    ///    stops the **next** write: a writer between lines writes nothing more.
+    /// 2. The socket is `shutdown(Shutdown::Both)`. That is what bounds a write
+    ///    **already in progress**, parked on a peer that stopped reading: the
+    ///    shutdown fails it where the platform can interrupt a blocked `send`,
+    ///    and where it cannot (some Winsock cases) the socket's
+    ///    [`TcpConfig::write_timeout`] backstop (60 s by default) fails it.
+    ///
+    /// `end` then waits [`WRITER_EXIT`] more for the writer to say it finished;
+    /// a writer that still has not is left detached rather than joined, to end
+    /// by the shutdown or the backstop, so the server loop never freezes.
     fn end(&mut self, conn: u64) {
         let Some(mut c) = self.conns.remove(&conn) else { return };
         let transport = c.transport;
         let writer = c.writer.take();
         let finished = c.finished.take();
         let socket = c.socket.take();
+        let abort_write = c.abort_write.clone();
         drop(c);
         if transport == Transport::Local {
             if let Some(w) = writer {
@@ -640,6 +723,7 @@ impl Server {
         }
         let mut flushed = finished_writing(finished.as_ref(), WRITER_GRACE);
         if !flushed {
+            abort_write.store(true, Ordering::Release);
             if let Some(socket) = &socket {
                 let _ = socket.shutdown(Shutdown::Both);
             }
@@ -872,6 +956,101 @@ impl Drop for SocketWriter {
     }
 }
 
+/// How long a socket's reader waits for a byte before it looks at the
+/// connection's abort flag again (see [`SocketReader`]).
+const READ_POLL: Duration = Duration::from_millis(100);
+
+/// A socket's read half, which stops once its connection is aborted.
+///
+/// A reader parked in a blocking `recv` on a peer that never sends again is
+/// not woken by `shutdown` on Windows (only closing *that* handle would), so
+/// once the writer had stopped -- the write-timeout backstop, an end, a close
+/// -- the reader thread, its socket handle and the connection's slot in
+/// [`TcpConfig::max_connections`] would stay parked for as long as the peer
+/// stays silent. This reader instead waits for readability for at most
+/// [`READ_POLL`] at a time (`poll` / `WSAPoll`, which, unlike a read timeout
+/// -- `SO_RCVTIMEO` leaves a Winsock socket in an undefined state when it
+/// fires -- changes nothing on the socket), and reads as end-of-stream once
+/// the connection's `abort_write` flag is set. Every writer of a socket sets
+/// it as it exits.
+struct SocketReader {
+    stream: TcpStream,
+    abort: Arc<AtomicBool>,
+}
+
+impl Read for SocketReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.abort.load(Ordering::Acquire) {
+                return Ok(0);
+            }
+            match readable(&self.stream, READ_POLL) {
+                Ok(true) => return self.stream.read(buf),
+                Ok(false) => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+/// Whether *stream* has something to read -- a byte, an end, an error --
+/// within *wait*. Nothing about the socket changes either way.
+#[cfg(unix)]
+fn readable(stream: &TcpStream, wait: Duration) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    const POLLIN: i16 = 0x0001;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    type Nfds = core::ffi::c_ulong;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    type Nfds = core::ffi::c_uint;
+    extern "C" {
+        fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
+    }
+    let mut fd = PollFd { fd: stream.as_raw_fd(), events: POLLIN, revents: 0 };
+    let millis = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one `pollfd` of this call's own, and `nfds` says one.
+    let ready = unsafe { poll(&mut fd, 1, millis) };
+    if ready < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(ready > 0)
+}
+
+/// Whether *stream* has something to read -- a byte, an end, an error --
+/// within *wait*. Nothing about the socket changes either way.
+#[cfg(windows)]
+fn readable(stream: &TcpStream, wait: Duration) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    #[repr(C)]
+    struct WsaPollFd {
+        fd: usize,
+        events: i16,
+        revents: i16,
+    }
+    /// Normal data readable (`POLLIN` is not accepted by every Winsock).
+    const POLLRDNORM: i16 = 0x0100;
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn WSAPoll(fds: *mut WsaPollFd, nfds: u32, timeout: i32) -> i32;
+    }
+    let mut fd = WsaPollFd { fd: stream.as_raw_socket() as usize, events: POLLRDNORM, revents: 0 };
+    let millis = i32::try_from(wait.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one `WSAPOLLFD` of this call's own, and `nfds` says one.
+    let ready = unsafe { WSAPoll(&mut fd, 1, millis) };
+    if ready < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(ready > 0)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn attach<R, W>(
     tx: SyncSender<Incoming>,
     conn: u64,
@@ -880,6 +1059,7 @@ fn attach<R, W>(
     protocol: Protocol,
     link: Link,
     socket: Option<Socket>,
+    abort_write: Arc<AtomicBool>,
 ) -> u64
 where
     R: std::io::Read + Send + 'static,
@@ -903,26 +1083,53 @@ where
     let queued = Arc::new(AtomicUsize::new(0));
     let written = queued.clone();
     let (done, finished) = channel::<()>();
+    let aborted = abort_write.clone();
     let handle = thread::Builder::new()
         .name(format!("weave-control-write-{conn}"))
         .spawn(move || {
             let mut writer = writer;
             for out in out_rx {
+                // `Server::end` (or a give-up) set this: no new write starts.
+                if aborted.load(Ordering::Acquire) {
+                    break;
+                }
                 let wrote = match out {
                     Outgoing::Line(line) => {
-                        let wrote = writer
-                            .write_all(line.as_bytes())
-                            .and_then(|_| writer.write_all(b"\n"))
-                            .and_then(|_| writer.flush());
+                        // The line and its newline go as one buffer, so a
+                        // failure can never leave a line written without its
+                        // terminator and then the terminator written again.
+                        let mut framed = line.into_bytes();
+                        framed.push(b'\n');
+                        let wrote = writer.write_all(&framed).and_then(|_| writer.flush());
                         written.fetch_sub(1, Ordering::AcqRel);
                         wrote
                     }
                     Outgoing::Close => break,
                 };
-                if wrote.is_err() {
+                // Any error ends this writer, and none is retried. A socket's
+                // `TimedOut` / `WouldBlock` is the write-timeout backstop
+                // (`TcpConfig::write_timeout`): the peer made no progress for
+                // that long, and after a Winsock `WSAETIMEDOUT` the socket's
+                // state is undefined -- a retry can duplicate bytes or a
+                // newline on the stream. Dropping `writer` below shuts the
+                // socket, which ends the reader and frees the connection.
+                if let Err(e) = wrote {
+                    if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) {
+                        eprintln!(
+                            "weave-control: connection {conn}: a write made no progress within the write \
+                             timeout; closing the connection"
+                        );
+                    }
                     break;
                 }
             }
+            // This writer writes nothing more, so the connection is over: a
+            // socket's reader stops at its next poll (`SocketReader`) rather
+            // than waiting on a peer that may never send again, and the socket
+            // is shut now (a `SocketWriter` does so as it drops) rather than
+            // when the thread is joined. A pipe's reader does not look at it.
+            aborted.store(true, Ordering::Release);
+            drop(writer);
             // Nothing more will be written: `Server::end` waits for this
             // rather than joining a thread a peer's full buffer may have parked
             // (P13).
@@ -943,6 +1150,7 @@ where
         socket: shut,
         queued,
         finished,
+        abort_write,
     });
     thread::Builder::new()
         .name(format!("weave-control-read-{conn}"))
@@ -1372,13 +1580,57 @@ pub fn token_file_name(pid: u32) -> String {
 /// Another host's files are never touched: a pid that no process on this
 /// machine has may be a live server on the machine that wrote the file, so
 /// asking `kill(pid, 0)` here answers the wrong question (P9).
+///
+/// A legacy, hostless `control-<pid>.token` (what launches wrote before the
+/// host was put in the name) says nothing about which machine wrote it, so a
+/// dead local pid alone does not make it this host's. It is swept only when it
+/// is **both** older than [`LEGACY_TOKEN_MAX_AGE`] (24 h) by its mtime **and**
+/// its pid is dead here: a fresh one may be a live server of another host on a
+/// shared or roaming state folder, and is never touched.
+///
+/// macOS caveat: the host name `gethostname` reports there can change with the
+/// network -- DHCP or a captive network hands out a name, or the machine falls
+/// back to its `.local` name -- so a launch's file may carry a name this same
+/// Mac no longer reports. Such a file looks like another host's and is left in
+/// place (orphaned, not deleted). That fails safe -- a live server's token is
+/// never removed by a host that cannot tell it is its own -- at the cost of the
+/// odd stale file a person may delete by hand; a client must still treat a
+/// file it finds there as a hint, not as proof that a server is running. Set a
+/// stable `LocalHostName`/`HostName` (`scutil --set HostName ...`) to avoid it.
 fn sweep_tokens(dir: &std::path::Path) {
+    sweep_tokens_with(dir, &host_label(), LEGACY_TOKEN_MAX_AGE);
+}
+
+/// How old a legacy, hostless `control-<pid>.token` must be (by its mtime)
+/// before a sweep may remove it, its pid being dead here as well: 24 h.
+const LEGACY_TOKEN_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// [`sweep_tokens`] for *host*, with the legacy files' age threshold as a
+/// parameter (so a test can name it).
+fn sweep_tokens_with(dir: &std::path::Path, host: &str, legacy_max_age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let me = std::process::id();
-    let host = host_label();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|name| token_pid(&host, name)) else { continue };
+        let Some(name) = name.to_str() else { continue };
+        let pid = if let Some(pid) = token_pid(host, name) {
+            pid
+        } else if let Some(pid) = legacy_token_pid(name) {
+            // An mtime that cannot be read, or one in the future, is not
+            // provably old.
+            let old = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > legacy_max_age);
+            if !old {
+                continue;
+            }
+            pid
+        } else {
+            continue;
+        };
         if pid == me || process_alive(pid) {
             continue;
         }
@@ -1390,6 +1642,17 @@ fn sweep_tokens(dir: &std::path::Path) {
 /// `None` for any other file, another host's included.
 fn token_pid(host: &str, name: &str) -> Option<u32> {
     name.strip_prefix("control-")?.strip_prefix(host)?.strip_prefix('-')?.strip_suffix(".token")?.parse().ok()
+}
+
+/// The pid a legacy, hostless token file carries: `control-<pid>.token`, the
+/// pid being all digits. `None` for any other name -- a `control-<host>-<pid>`
+/// one included, since a `-` never parses as part of a number.
+fn legacy_token_pid(name: &str) -> Option<u32> {
+    let digits = name.strip_prefix("control-")?.strip_suffix(".token")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// This machine's name, sanitized to what a file name may carry:
@@ -1610,6 +1873,7 @@ mod tests {
                 closing: false,
                 subscribed: Some(0),
                 queued: Arc::new(AtomicUsize::new(0)),
+                abort_write: Arc::new(AtomicBool::new(false)),
             },
         );
         (server, lines)
@@ -1870,6 +2134,7 @@ mod tests {
                 closing: false,
                 subscribed: None,
                 queued: Arc::new(AtomicUsize::new(0)),
+                abort_write: Arc::new(AtomicBool::new(false)),
             },
         );
 
@@ -1925,6 +2190,69 @@ mod tests {
         );
         assert!(running.exists(), "a running launch of this host keeps its token file");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sweep_removes_a_legacy_token_only_when_it_is_old_and_its_pid_dead() {
+        // R8: a hostless `control-<pid>.token` may be another host's on a shared
+        // or roaming folder, so a dead local pid is not enough: it must also be
+        // older than the threshold. Another host's file is never touched.
+        let dir = std::env::temp_dir().join(format!("weave-control-legacy-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder to sweep");
+        let fresh_pid = dead_pid();
+        let stale_pid = loop {
+            let pid = dead_pid();
+            if pid != fresh_pid {
+                break pid;
+            }
+        };
+        let fresh = dir.join(format!("control-{fresh_pid}.token"));
+        let stale = dir.join(format!("control-{stale_pid}.token"));
+        let other_host = dir.join(format!("control-otherhost-{stale_pid}.token"));
+        for path in [&fresh, &stale, &other_host] {
+            std::fs::write(path, "legacy\n").expect("a token file");
+        }
+        // Two days old, by mtime: past the 24 h threshold.
+        let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+        for path in [&stale, &other_host] {
+            let file = std::fs::OpenOptions::new().write(true).open(path).expect("the token file");
+            file.set_modified(two_days_ago).expect("an mtime two days back");
+        }
+
+        sweep_tokens_with(&dir, "thishost", LEGACY_TOKEN_MAX_AGE);
+
+        assert!(fresh.exists(), "(1) a fresh legacy token of a dead pid survives: {}", fresh.display());
+        assert!(!stale.exists(), "(2) a stale legacy token of a dead pid is swept: {}", stale.display());
+        assert!(
+            other_host.exists(),
+            "(3) another host's token survives, however old: {}",
+            other_host.display()
+        );
+
+        // The threshold is what decides: the same fresh file goes once the
+        // threshold is shorter than its age.
+        std::thread::sleep(Duration::from_millis(20));
+        sweep_tokens_with(&dir, "thishost", Duration::from_millis(1));
+        assert!(!fresh.exists(), "past a (test-sized) threshold the legacy file of a dead pid goes");
+        assert!(other_host.exists(), "and another host's file still stays");
+
+        // A legacy name whose pid is alive is never swept, however old.
+        let alive = dir.join(format!("control-{}.token", std::process::id()));
+        std::fs::write(&alive, "legacy\n").expect("a token file");
+        sweep_tokens_with(&dir, "thishost", Duration::ZERO);
+        assert!(alive.exists(), "a live pid keeps its legacy file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_hostless_name_is_a_legacy_token() {
+        assert_eq!(legacy_token_pid("control-4242.token"), Some(4242));
+        assert_eq!(legacy_token_pid("control-host-4242.token"), None);
+        assert_eq!(legacy_token_pid("control-1234-4242.token"), None);
+        assert_eq!(legacy_token_pid("control-.token"), None);
+        assert_eq!(legacy_token_pid("control-+42.token"), None);
+        assert_eq!(legacy_token_pid("control-42.token.bak"), None);
     }
 
     #[test]
