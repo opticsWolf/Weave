@@ -239,7 +239,7 @@ impl WeaveWindow {
         self.file.path = Some(path.to_path_buf());
         self.file.sections = loaded["sections"].clone();
         self.file.remember(path);
-        self.save_settings();
+        self.minimap_command(crate::map::MapCommand::SaveSettings);
         let dropped = loaded["dropped_wires"].as_array().map_or(0, Vec::len)
             + loaded["dropped_groups"].as_array().map_or(0, Vec::len);
         self.status =
@@ -268,7 +268,7 @@ impl WeaveWindow {
         self.file.layouts_changed = false;
         self.file.path = Some(path.to_path_buf());
         self.file.remember(path);
-        self.save_settings();
+        self.minimap_command(crate::map::MapCommand::SaveSettings);
         self.sync(cx);
         cx.notify();
         Ok(())

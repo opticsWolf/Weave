@@ -1597,7 +1597,9 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     let g = group(&mut s).expect("grouped")["uuid"].as_str().unwrap().to_string();
 
     let tab = |s: &mut Shell, i: usize| {
-        s.view.update(&mut s.vcx, |w, cx| w.set_group_tab(i, cx));
+        s.view.update(&mut s.vcx, |w, cx| {
+            w.group_dialog.clone().map(|d| d.update(cx, |d, cx| d.set_tab(i, cx)))
+        });
         s.vcx.run_until_parked();
     };
 
@@ -1607,9 +1609,9 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_none(), "no captions drawn");
     click(&mut s, format!("group-configure:{g}"));
     assert!(s.vcx.debug_bounds("group-tab:ports").is_some(), "it opens on Ports");
-    let ports = s
-        .view
-        .read_with(&s.vcx, |w, _| w.configuring_group().and_then(|d| d.spec.as_ref()).map(|p| p.ports.len()));
+    let ports = s.view.read_with(&s.vcx, |w, cx| {
+        w.group_dialog.as_ref().and_then(|d| d.read(cx).spec.as_ref().map(|p| p.ports.len()))
+    });
     assert!(ports.unwrap_or(0) >= 2, "the members' open ports are exposed: {ports:?}");
     click(&mut s, "group-port:0:visible".into());
     type_into(&mut s, "group-port:1:label".into(), "Gain");
@@ -1635,7 +1637,10 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     );
     click(&mut s, "menu:configure-group".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_some());
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.configuring_group().map(|d| d.members.len())), Some(3));
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, cx| w.group_dialog.as_ref().map(|d| d.read(cx).members.len())),
+        Some(3)
+    );
     type_into(&mut s, "group:title".into(), "Pair");
     tab(&mut s, weave_gpui::group_dialog::MEMBERS_TAB);
     click(&mut s, "group-member:2:toggle".into());
@@ -1679,6 +1684,48 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert!(s.vcx.debug_bounds("group-dialog").is_none());
     assert!(group(&mut s).is_none(), "dissolved");
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.graph.order.len()), 3, "its members stay");
+}
+
+/// AM-26: the Configure Group dialog is its own entity with its own focus.
+/// While it is open it holds the keyboard (the canvas's keys do not act),
+/// Escape closes it, and the canvas has the keyboard again.
+#[gpui_kit::test]
+fn escape_closes_the_group_dialog_and_gives_the_canvas_its_keys_back(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.select_all();
+        w.run_action(weave_view::actions::GROUP, cx);
+        w.canvas.selection.clear();
+    });
+    refresh(&mut s);
+    let g = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups[0]["uuid"].as_str().unwrap().to_string());
+    let selected = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len());
+
+    click(&mut s, format!("group-configure:{g}"));
+    assert!(s.vcx.debug_bounds("group-dialog").is_some(), "the dialog is open");
+    let dialog = s.view.read_with(&s.vcx, |w, _| w.group_dialog.clone()).expect("the dialog's entity");
+    assert!(
+        s.vcx.update(|window, cx| dialog.focus_handle(cx).contains_focused(window, cx)),
+        "the dialog holds the keyboard"
+    );
+    s.vcx.simulate_keystrokes("ctrl-a");
+    assert_eq!(selected(&mut s), 0, "the canvas's keys do not act under the dialog");
+
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("group-dialog").is_none(), "Escape closes it");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.group_dialog.is_none()));
+    assert!(
+        !s.vcx.update(|window, cx| dialog.focus_handle(cx).contains_focused(window, cx)),
+        "the dialog let the keyboard go"
+    );
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.len()) == 1, "Escape sends nothing");
+    s.vcx.simulate_keystrokes("ctrl-a");
+    assert!(selected(&mut s) >= 2, "the canvas has its keys back");
 }
 
 #[gpui_kit::test]
@@ -1865,13 +1912,13 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     // Unpinned, it shrinks to an icon once the pointer has left, and a
     // click on the icon brings it back.
     click(&mut s, "minimap:pin".into());
-    assert!(s.view.read_with(&s.vcx, |w, _| !w.minimap.pinned()));
+    assert!(s.view.read_with(&s.vcx, |w, _| !w.minimap.state.pinned()));
     s.vcx.simulate_mouse_move(
         gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)),
         None,
         Modifiers::none(),
     );
-    assert!(s.view.read_with(&s.vcx, |w, _| w.minimap.due().is_some()), "a shrink is due");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.minimap.state.due().is_some()), "a shrink is due");
     std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
     refresh(&mut s);
     std::thread::sleep(Duration::from_millis(60));
@@ -1908,7 +1955,7 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     s.vcx.simulate_mouse_move(to, MouseButton::Left, ctrl);
     s.vcx.simulate_mouse_up(to, MouseButton::Left, ctrl);
     s.vcx.run_until_parked();
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.minimap.corner), Corner::BottomLeft);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.minimap.state.corner), Corner::BottomLeft);
 }
 
 #[gpui_kit::test]
@@ -2202,7 +2249,9 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     let dir = std::env::temp_dir().join(format!("weave-gpui-layouts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let settings = dir.join("gpui.json");
-    s.view.update(&mut s.vcx, |w, _| w.use_settings(settings.clone()));
+    s.view.update(&mut s.vcx, |w, _| {
+        w.minimap_command(weave_gpui::map::MapCommand::UseSettings(settings.clone()))
+    });
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
     assert!(s.view.read_with(&s.vcx, |w, _| w.dock().is_some()), "the canvas sits on the dock");
     assert!(s.vcx.debug_bounds("inspector").is_some(), "with an inspector beside it");
@@ -3670,7 +3719,10 @@ fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
 
     // The dialog's Members tab renames members, with the group, one step.
     click(&mut s, format!("group-configure:{g}"));
-    s.view.update(&mut s.vcx, |w, cx| w.set_group_tab(weave_gpui::group_dialog::MEMBERS_TAB, cx));
+    s.view.update(&mut s.vcx, |w, cx| {
+        let d = w.group_dialog.clone().expect("the dialog is open");
+        d.update(cx, |d, cx| d.set_tab(weave_gpui::group_dialog::MEMBERS_TAB, cx));
+    });
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds("group-member:1:title").is_some(), "a title field per member");
     type_into(&mut s, "group-member:1:title".into(), "Right");

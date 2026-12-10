@@ -1707,7 +1707,13 @@ impl WeaveWindow {
         };
         [
             self.diamond_button(uid, lay.button_x, header_h)
-                .on_click(cx.listener(move |w, _, window, cx| w.configure_group(&u1, window, cx)))
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.group_dialog_action(
+                        crate::group_dialog::GroupDialogAction::Open(u1.clone()),
+                        window,
+                        cx,
+                    )
+                }))
                 .into_any_element(),
             self.state_slider(uid, lay.slider_x, v, pal.outline, pal.body, header_h)
                 .on_click(cx.listener(move |w, _, _, cx| {
