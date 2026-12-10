@@ -1717,14 +1717,24 @@ impl CanvasController<'_> {
     ///
     /// Run after a frame, never in one: the canvas's prepaint schedules it
     /// while `center_on_open` is set, with the size it was just laid out at
-    /// (`R13`, `AM-12`).
+    /// (`R13`, `AM-12`). It asks for the next frame only while the size is
+    /// one it could centre on: a canvas laid out at no size at all (a
+    /// collapsed centre split, or a window not laid out yet) waits for the
+    /// frame that gives it one instead of drawing empty frames forever (N11).
     pub(crate) fn center_when_settled(&mut self, cx: &mut Context<WeaveWindow>) {
         if !self.w.cards.center_on_open {
             return;
         }
         let screen = self.w.screen();
+        if !(screen.w > 0.0 && screen.h > 0.0) {
+            // Nothing to centre on, and nothing this frame could settle: the
+            // graph is centred when the canvas next has a size, which is a
+            // frame the dock asks for itself.
+            self.w.cards.open_size = None;
+            return;
+        }
         let settled = self.w.cards.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
-        if !(screen.w > 0.0 && screen.h > 0.0 && settled) {
+        if !settled {
             // The canvas was laid out on this frame: centre after the next
             // that has the same size.
             cx.notify();
