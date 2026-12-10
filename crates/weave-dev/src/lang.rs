@@ -558,138 +558,165 @@ fn run(mut cmd: Command) -> Option<std::process::Output> {
 
 /// Tier 3 for a project in a language besides Rust.
 pub fn check(dir: &Path, lang: Lang, plugin: &str) -> Vec<Finding> {
-    let mut out = Vec::new();
     match lang {
-        Lang::C | Lang::Cpp => {
-            let sources = files_with(&dir.join("src"), &["c", "cpp", "cc", "cxx"]);
-            for src in &sources {
-                if let Ok(text) = std::fs::read_to_string(src) {
-                    out.extend(lint_c(&text, &rel(dir, src), plugin));
-                }
-            }
-            let tidy = std::env::var_os("CLANG_TIDY").unwrap_or_else(|| "clang-tidy".into());
-            let mut cmd = Command::new(tidy);
-            cmd.current_dir(dir).args(&sources).arg("--").arg("-I").arg(dir.join("include"));
-            if lang == Lang::Cpp {
-                cmd.arg("-std=c++17");
-            }
-            match run(cmd) {
-                Some(o) => out.extend(parse_clang_tidy(&String::from_utf8_lossy(&o.stdout), dir, plugin)),
-                None => out.push(note(
-                    "weave-dev",
-                    Severity::Info,
-                    plugin,
-                    "clang-tidy",
-                    "clang-tidy is not installed (or set CLANG_TIDY); Weave's rules only".into(),
-                )),
-            }
+        Lang::C => check_c(dir, false, plugin),
+        Lang::Cpp => check_c(dir, true, plugin),
+        Lang::Ts => check_ts(dir, plugin),
+        Lang::Python => check_python(dir, plugin),
+        Lang::Rust => check_rust(),
+    }
+}
+
+/// Rust has no tier 3 here (`cargo clippy` runs on the Rust path itself).
+fn check_rust() -> Vec<Finding> {
+    Vec::new()
+}
+
+/// C, or C++ when *cpp*: Weave's rules over each source, then `clang-tidy`.
+fn check_c(dir: &Path, cpp: bool, plugin: &str) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let sources = files_with(&dir.join("src"), &["c", "cpp", "cc", "cxx"]);
+    for src in &sources {
+        if let Ok(text) = std::fs::read_to_string(src) {
+            out.extend(lint_c(&text, &rel(dir, src), plugin));
         }
-        Lang::Ts => {
-            let node = weave_provider::process::nodejs();
-            for src in files_with(&dir.join("src"), &["ts", "mts", "js", "mjs"]) {
-                let name = rel(dir, &src);
-                if !name.ends_with("weave_node.ts") {
-                    if let Ok(text) = std::fs::read_to_string(&src) {
-                        out.extend(lint_ts(&text, &name, plugin));
-                    }
-                }
-                let mut cmd = Command::new(&node);
-                cmd.arg("--check").arg(&src);
-                match run(cmd) {
-                    Some(o) if !o.status.success() => {
-                        let why = String::from_utf8_lossy(&o.stderr);
-                        let first =
-                            why.lines().find(|l| l.contains("Error")).unwrap_or("").trim().to_string();
-                        out.push(finding(
-                            "WL530",
-                            Severity::Error,
-                            plugin,
-                            name,
-                            format!("does not parse: {first}"),
-                            "",
-                        ));
-                    }
-                    Some(_) => {}
-                    None => {
-                        out.push(note(
-                            "weave-dev",
-                            Severity::Warning,
-                            plugin,
-                            "node",
-                            "Node.js is not installed (or set WEAVE_NODEJS): Weave cannot run this set"
-                                .into(),
-                        ));
-                        break;
-                    }
-                }
-            }
-            let local =
-                dir.join("node_modules").join(".bin").join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
-            let tsc = if local.is_file() {
-                local.into_os_string()
-            } else {
-                std::env::var_os("TSC").unwrap_or_else(|| "tsc".into())
-            };
-            let mut cmd = shell_command(&tsc);
-            cmd.current_dir(dir).args(["-p", ".", "--noEmit", "--pretty", "false"]);
-            match run(cmd) {
-                Some(o) => out.extend(parse_tsc(&String::from_utf8_lossy(&o.stdout), dir, plugin)),
-                None => out.push(note(
-                    "weave-dev",
-                    Severity::Info,
-                    plugin,
-                    "tsc",
-                    "tsc is not installed (npm install in the folder fetches it); no type check".into(),
-                )),
-            }
-        }
-        Lang::Python => {
-            let scripts = component_scripts(dir);
-            let (python, path) = weave_provider::process::python();
-            let mut cmd = Command::new(&python);
-            cmd.args(["-m", "weave_node.lint", "--json", "--plugin", plugin]).args(&scripts);
-            if let Some(path) = path {
-                cmd.env("PYTHONPATH", path);
-            }
-            match run(cmd) {
-                Some(o) => match serde_json::from_slice::<Json>(&o.stdout) {
-                    Ok(report) => {
-                        for f in report["findings"].as_array().into_iter().flatten() {
-                            out.push(Finding {
-                                rule: f["rule"].as_str().unwrap_or("").into(),
-                                severity: crate::severity(f["severity"].as_str().unwrap_or("info")),
-                                plugin: plugin.into(),
-                                kind: f["kind"].as_str().unwrap_or("").into(),
-                                location: rel(dir, Path::new(f["location"].as_str().unwrap_or(""))),
-                                message: f["message"].as_str().unwrap_or("").into(),
-                                fix: f["fix"].as_str().map(str::to_string),
-                            });
-                        }
-                    }
-                    Err(_) => out.push(note(
-                        "weave-dev",
-                        Severity::Info,
-                        plugin,
-                        "weave_node.lint",
-                        format!(
-                            "{} -m weave_node.lint did not run (is Weave's Python package installed?): {}",
-                            python.display(),
-                            String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")
-                        ),
-                    )),
-                },
-                None => out.push(note(
-                    "weave-dev",
-                    Severity::Info,
-                    plugin,
-                    "python",
-                    format!("{} is not installed (or set WEAVE_PYTHON); no Python lint", python.display()),
-                )),
-            }
-        }
-        Lang::Rust => {}
+    }
+    let tidy = std::env::var_os("CLANG_TIDY").unwrap_or_else(|| "clang-tidy".into());
+    let mut cmd = Command::new(tidy);
+    cmd.current_dir(dir).args(&sources).arg("--").arg("-I").arg(dir.join("include"));
+    if cpp {
+        cmd.arg("-std=c++17");
+    }
+    match run(cmd) {
+        Some(o) => out.extend(parse_clang_tidy(&String::from_utf8_lossy(&o.stdout), dir, plugin)),
+        None => out.push(note(
+            "weave-dev",
+            Severity::Info,
+            plugin,
+            "clang-tidy",
+            "clang-tidy is not installed (or set CLANG_TIDY); Weave's rules only".into(),
+        )),
     }
     out
+}
+
+/// TypeScript: Weave's rules and `node --check` over each source, then `tsc`.
+fn check_ts(dir: &Path, plugin: &str) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let node = weave_provider::process::nodejs();
+    for src in files_with(&dir.join("src"), &["ts", "mts", "js", "mjs"]) {
+        let name = rel(dir, &src);
+        if !name.ends_with("weave_node.ts") {
+            if let Ok(text) = std::fs::read_to_string(&src) {
+                out.extend(lint_ts(&text, &name, plugin));
+            }
+        }
+        if !node_check(&node, &src, name, plugin, &mut out) {
+            break;
+        }
+    }
+    out.extend(tsc_check(dir, plugin));
+    out
+}
+
+/// `node --check` on *src*, a parse failure as `WL530`. `false` when Node.js
+/// is not installed (noted once), so the caller stops trying further files.
+fn node_check(node: &Path, src: &Path, name: String, plugin: &str, out: &mut Vec<Finding>) -> bool {
+    let mut cmd = Command::new(node);
+    cmd.arg("--check").arg(src);
+    match run(cmd) {
+        Some(o) if !o.status.success() => {
+            let why = String::from_utf8_lossy(&o.stderr);
+            let first = why.lines().find(|l| l.contains("Error")).unwrap_or("").trim().to_string();
+            out.push(finding("WL530", Severity::Error, plugin, name, format!("does not parse: {first}"), ""));
+            true
+        }
+        Some(_) => true,
+        None => {
+            out.push(note(
+                "weave-dev",
+                Severity::Warning,
+                plugin,
+                "node",
+                "Node.js is not installed (or set WEAVE_NODEJS): Weave cannot run this set".into(),
+            ));
+            false
+        }
+    }
+}
+
+/// `tsc --noEmit` over the project, the folder's own `tsc` first.
+fn tsc_check(dir: &Path, plugin: &str) -> Vec<Finding> {
+    let local = dir.join("node_modules").join(".bin").join(if cfg!(windows) { "tsc.cmd" } else { "tsc" });
+    let tsc = if local.is_file() {
+        local.into_os_string()
+    } else {
+        std::env::var_os("TSC").unwrap_or_else(|| "tsc".into())
+    };
+    let mut cmd = shell_command(&tsc);
+    cmd.current_dir(dir).args(["-p", ".", "--noEmit", "--pretty", "false"]);
+    match run(cmd) {
+        Some(o) => parse_tsc(&String::from_utf8_lossy(&o.stdout), dir, plugin),
+        None => vec![note(
+            "weave-dev",
+            Severity::Info,
+            plugin,
+            "tsc",
+            "tsc is not installed (npm install in the folder fetches it); no type check".into(),
+        )],
+    }
+}
+
+/// Python: `weave_node.lint --json` over the component scripts.
+fn check_python(dir: &Path, plugin: &str) -> Vec<Finding> {
+    let scripts = component_scripts(dir);
+    let (python, path) = weave_provider::process::python();
+    let mut cmd = Command::new(&python);
+    cmd.args(["-m", "weave_node.lint", "--json", "--plugin", plugin]).args(&scripts);
+    if let Some(path) = path {
+        cmd.env("PYTHONPATH", path);
+    }
+    let Some(o) = run(cmd) else {
+        return vec![note(
+            "weave-dev",
+            Severity::Info,
+            plugin,
+            "python",
+            format!("{} is not installed (or set WEAVE_PYTHON); no Python lint", python.display()),
+        )];
+    };
+    match serde_json::from_slice::<Json>(&o.stdout) {
+        Ok(report) => python_findings(&report, dir, plugin),
+        Err(_) => vec![note(
+            "weave-dev",
+            Severity::Info,
+            plugin,
+            "weave_node.lint",
+            format!(
+                "{} -m weave_node.lint did not run (is Weave's Python package installed?): {}",
+                python.display(),
+                String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")
+            ),
+        )],
+    }
+}
+
+/// The findings of a `weave_node.lint --json` *report*.
+fn python_findings(report: &Json, dir: &Path, plugin: &str) -> Vec<Finding> {
+    report["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| Finding {
+            rule: f["rule"].as_str().unwrap_or("").into(),
+            severity: crate::severity(f["severity"].as_str().unwrap_or("info")),
+            plugin: plugin.into(),
+            kind: f["kind"].as_str().unwrap_or("").into(),
+            location: rel(dir, Path::new(f["location"].as_str().unwrap_or(""))),
+            message: f["message"].as_str().unwrap_or("").into(),
+            fix: f["fix"].as_str().map(str::to_string),
+        })
+        .collect()
 }
 
 /// A command for *exe*; a Windows `.cmd` (npm's shims) runs through `cmd /C`.

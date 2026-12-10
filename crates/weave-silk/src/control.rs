@@ -786,6 +786,51 @@ mod tests {
         assert!(error.message.contains("nonsense"), "{}", error.message);
     }
 
+    /// The methods the module's namespace table (its descriptor) lists, after `silk.`.
+    fn described_methods(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .filter_map(|line| line.strip_prefix("//! | `silk."))
+            .filter_map(|rest| rest.split_once('`').map(|(method, _)| method.to_string()))
+            .collect()
+    }
+
+    /// The method names `call_with`'s `match` has an arm for.
+    fn dispatched_methods(source: &str) -> Vec<String> {
+        let body = source.split_once("fn call_with(").expect("call_with is defined").1;
+        let body = body.split_once("other => Err(").expect("call_with ends in a catch-all").0;
+        body.lines()
+            .filter_map(|line| line.trim().strip_prefix('"'))
+            .filter_map(|rest| rest.split_once("\" =>").map(|(method, _)| method.to_string()))
+            .collect()
+    }
+
+    /// Methods in *a* missing from *b*.
+    fn missing(a: &[String], b: &[String]) -> Vec<String> {
+        a.iter().filter(|m| !b.contains(m)).cloned().collect()
+    }
+
+    #[test]
+    fn every_described_method_is_dispatched_and_back() {
+        let source = include_str!("control.rs");
+        let described = described_methods(source);
+        let dispatched = dispatched_methods(source);
+        assert_eq!(described.len(), 18, "the descriptor's methods: {described:?}");
+        assert_eq!(missing(&described, &dispatched), Vec::<String>::new(), "described but not dispatched");
+        assert_eq!(missing(&dispatched, &described), Vec::<String>::new(), "dispatched but not described");
+
+        // The check fails both ways: a dropped arm, and an arm the table lacks.
+        let dropped = source.replacen("\"pins.list\" => pins_list(runtime),", "", 1);
+        assert_ne!(dropped, source, "the probe removed an arm");
+        assert_eq!(missing(&described, &dispatched_methods(&dropped)), vec!["pins.list".to_string()]);
+        let extra = source.replacen(
+            "        other => Err(",
+            "        \"pins.extra\" => pins_list(runtime),\n        other => Err(",
+            1,
+        );
+        assert_eq!(missing(&dispatched_methods(&extra), &described), vec!["pins.extra".to_string()]);
+    }
+
     #[test]
     fn a_hook_catalog_is_the_sixteen_events() {
         let rows = catalog_hooks();
