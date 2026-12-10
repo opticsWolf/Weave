@@ -569,119 +569,206 @@ fn num(row: &J, key: &str, default: f64) -> f64 {
     row.get(key).and_then(J::as_f64).unwrap_or(default)
 }
 
+/// A row's boolean under *key* (*default* when it has none).
+fn flag(row: &J, key: &str, default: bool) -> bool {
+    row.get(key).and_then(J::as_bool).unwrap_or(default)
+}
+
+/// A float row's spin box. Qt's spin box rounds its range to its decimals
+/// (±2π at four decimals is ±6.2832), so a value can't go past what it shows.
+fn float_widget(row: &J) -> Widget {
+    let decimals = row.get("decimals").and_then(J::as_u64).unwrap_or(3) as u32;
+    let scale = 10f64.powi(decimals as i32);
+    let round = |v: f64| (v * scale).round() / scale;
+    Widget::Float {
+        decimals,
+        minimum: round(num(row, "minimum", -1e9)),
+        maximum: round(num(row, "maximum", 1e9)),
+        step: num(row, "step", 1.0),
+        suffix: st(row, "suffix"),
+    }
+}
+
+fn int_widget(row: &J) -> Widget {
+    Widget::Int {
+        minimum: num(row, "minimum", -2_147_483_647.0) as i64,
+        maximum: num(row, "maximum", 2_147_483_647.0) as i64,
+        step: num(row, "step", 1.0) as i64,
+        suffix: st(row, "suffix"),
+    }
+}
+
+fn bool_widget(row: &J) -> Widget {
+    Widget::Bool { text: st(row, "text") }
+}
+
+/// A choice row's items: each option's label, and its value unless its
+/// `option_pairs` entry says it has none.
+fn choice_widget(row: &J) -> Widget {
+    let options = row.get("options").and_then(J::as_array).cloned().unwrap_or_default();
+    let pairs: Vec<bool> = row
+        .get("option_pairs")
+        .and_then(J::as_array)
+        .map(|p| p.iter().map(|b| b.as_bool().unwrap_or(true)).collect())
+        .unwrap_or_else(|| vec![true; options.len()]);
+    let item = |(o, pair): (&J, &bool)| {
+        let label = match &o["label"] {
+            J::String(s) => s.clone(),
+            other => py_str(other),
+        };
+        (label, if *pair { Some(o["value"].clone()) } else { None })
+    };
+    Widget::Choice {
+        items: options.iter().zip(pairs.iter().chain(std::iter::repeat(&true))).map(item).collect(),
+    }
+}
+
+fn text_widget(row: &J) -> Widget {
+    Widget::Text { placeholder: st(row, "placeholder"), multiline: flag(row, "multiline", false) }
+}
+
+fn path_widget(row: &J) -> Widget {
+    Widget::Path {
+        mode: row.get("mode").and_then(J::as_str).unwrap_or("file").to_string(),
+        filters: row
+            .get("filters")
+            .and_then(J::as_array)
+            .map(|f| f.iter().filter_map(J::as_str).map(str::to_string).collect())
+            .unwrap_or_default(),
+        placeholder: st(row, "placeholder"),
+        history: row.get("history").and_then(J::as_u64).unwrap_or(0) as usize,
+        recent: Vec::new(),
+    }
+}
+
+fn code_widget(row: &J) -> Widget {
+    Widget::Code { language: language(row) }
+}
+
+fn tree_widget(row: &J) -> Widget {
+    Widget::Tree {
+        items: row
+            .get("options")
+            .and_then(J::as_array)
+            .map(|o| o.iter().map(TreeItem::parse).collect())
+            .unwrap_or_default(),
+        checkable: flag(row, "checkable", false),
+    }
+}
+
+fn table_widget(row: &J) -> Widget {
+    Widget::Table { columns: strings(row, "columns"), editable: flag(row, "editable", true) }
+}
+
+fn list_widget(row: &J) -> Widget {
+    Widget::List {
+        placeholder: st(row, "placeholder"),
+        editable: flag(row, "editable", true),
+        browse: st(row, "mode"),
+    }
+}
+
+/// A display row: its format, and whether a plain one is muted.
+fn display_widget(row: &J) -> Widget {
+    let format = match row.get("format").and_then(J::as_str) {
+        Some("markdown") => DisplayFormat::Markdown,
+        Some("code") => DisplayFormat::Code { language: language(row) },
+        Some("diff") => DisplayFormat::Diff,
+        Some("table") => DisplayFormat::Table { columns: strings(row, "columns") },
+        Some("plot") => DisplayFormat::Plot,
+        _ => DisplayFormat::Plain,
+    };
+    let plain = format == DisplayFormat::Plain;
+    Widget::Display { muted: plain && flag(row, "muted", true), format }
+}
+
+fn action_widget(row: &J) -> Widget {
+    Widget::Action { enabled: flag(row, "enabled", true) }
+}
+
+fn heading_widget(row: &J) -> Widget {
+    Widget::Heading { text: st(row, "text") }
+}
+
+/// Builds one kind of control row's widget.
+type WidgetBuilder = fn(&J) -> Widget;
+
+/// Each built-in control kind's widget builder.
+const WIDGETS: &[(&str, WidgetBuilder)] = &[
+    ("float", float_widget),
+    ("int", int_widget),
+    ("bool", bool_widget),
+    ("choice", choice_widget),
+    ("text", text_widget),
+    ("path", path_widget),
+    ("markdown", |_| Widget::Markdown),
+    ("code", code_widget),
+    ("tree", tree_widget),
+    ("table", table_widget),
+    ("list", list_widget),
+    ("permission_tree", |_| Widget::PermissionTree { scope: Scope::default() }),
+    ("display", display_widget),
+    ("progress", |_| Widget::Progress),
+    ("action", action_widget),
+    ("heading", heading_widget),
+    ("dynamic", |_| Widget::Dynamic),
+    ("separator", |_| Widget::Separator),
+];
+
+/// The widget a row of *kind* shows: a built-in kind's, else an opaque one
+/// named for its widget class.
+fn widget(kind: &str, row: &J) -> Widget {
+    match WIDGETS.iter().find(|(k, _)| *k == kind) {
+        Some((_, build)) => build(row),
+        None => Widget::Opaque { class: row.get("widget").and_then(J::as_str).unwrap_or(kind).to_string() },
+    }
+}
+
+/// A field's caption, `"Label:"`: only a named row with a label shows one,
+/// and not an action (built-in or extension).
+fn caption(name: &Option<String>, label: Option<&str>, kind: &str, ext: bool, role: &str) -> Option<String> {
+    match (name, label) {
+        (Some(_), Some(label)) if kind != "action" && !(ext && role == "ACTION") => Some(format!("{label}:")),
+        _ => None,
+    }
+}
+
+/// A row's default as its widget starts from.
+fn default_value(widget: &Widget, row: &J) -> J {
+    match (widget, row.get("default")) {
+        // `s.get("default") or 0`: a missing or falsy default is zero.
+        (Widget::Float { .. } | Widget::Int { .. }, d) => {
+            d.filter(|d| truthy(d)).cloned().unwrap_or(json!(0))
+        }
+        (Widget::Display { .. }, None) => J::String(String::new()),
+        (Widget::Progress, None) => json!(0.0),
+        (_, d) => d.cloned().unwrap_or(J::Null),
+    }
+}
+
+/// Whether a field starts enabled: an extension control as its row says,
+/// an action as its widget says, a muted display never.
+fn starts_enabled(widget: &Widget, row: &J, ext: bool) -> bool {
+    match widget {
+        Widget::Action { enabled } => *enabled,
+        Widget::Display { muted: true, .. } => false,
+        _ => !ext || flag(row, "enabled", true),
+    }
+}
+
 /// A field from one control-schema row.
 pub fn field(row: &J) -> Field {
     let kind = st(row, "kind");
     let name = row.get("name").and_then(J::as_str).map(str::to_string);
-    let widget = match kind.as_str() {
-        "float" => {
-            let decimals = row.get("decimals").and_then(J::as_u64).unwrap_or(3) as u32;
-            // Qt's spin box rounds its range to its decimals (±2π at four
-            // decimals is ±6.2832), so a value can't go past what it shows.
-            let scale = 10f64.powi(decimals as i32);
-            let round = |v: f64| (v * scale).round() / scale;
-            Widget::Float {
-                decimals,
-                minimum: round(num(row, "minimum", -1e9)),
-                maximum: round(num(row, "maximum", 1e9)),
-                step: num(row, "step", 1.0),
-                suffix: st(row, "suffix"),
-            }
-        }
-        "int" => Widget::Int {
-            minimum: num(row, "minimum", -2_147_483_647.0) as i64,
-            maximum: num(row, "maximum", 2_147_483_647.0) as i64,
-            step: num(row, "step", 1.0) as i64,
-            suffix: st(row, "suffix"),
-        },
-        "bool" => Widget::Bool { text: st(row, "text") },
-        "choice" => {
-            let options = row.get("options").and_then(J::as_array).cloned().unwrap_or_default();
-            let pairs: Vec<bool> = row
-                .get("option_pairs")
-                .and_then(J::as_array)
-                .map(|p| p.iter().map(|b| b.as_bool().unwrap_or(true)).collect())
-                .unwrap_or_else(|| vec![true; options.len()]);
-            Widget::Choice {
-                items: options
-                    .iter()
-                    .zip(pairs.iter().chain(std::iter::repeat(&true)))
-                    .map(|(o, pair)| {
-                        let label = match &o["label"] {
-                            J::String(s) => s.clone(),
-                            other => py_str(other),
-                        };
-                        (label, if *pair { Some(o["value"].clone()) } else { None })
-                    })
-                    .collect(),
-            }
-        }
-        "text" => Widget::Text {
-            placeholder: st(row, "placeholder"),
-            multiline: row.get("multiline").and_then(J::as_bool).unwrap_or(false),
-        },
-        "path" => Widget::Path {
-            mode: row.get("mode").and_then(J::as_str).unwrap_or("file").to_string(),
-            filters: row
-                .get("filters")
-                .and_then(J::as_array)
-                .map(|f| f.iter().filter_map(J::as_str).map(str::to_string).collect())
-                .unwrap_or_default(),
-            placeholder: st(row, "placeholder"),
-            history: row.get("history").and_then(J::as_u64).unwrap_or(0) as usize,
-            recent: Vec::new(),
-        },
-        "markdown" => Widget::Markdown,
-        "code" => Widget::Code { language: language(row) },
-        "tree" => Widget::Tree {
-            items: row
-                .get("options")
-                .and_then(J::as_array)
-                .map(|o| o.iter().map(TreeItem::parse).collect())
-                .unwrap_or_default(),
-            checkable: row.get("checkable").and_then(J::as_bool).unwrap_or(false),
-        },
-        "table" => Widget::Table {
-            columns: strings(row, "columns"),
-            editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
-        },
-        "list" => Widget::List {
-            placeholder: st(row, "placeholder"),
-            editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
-            browse: st(row, "mode"),
-        },
-        "permission_tree" => Widget::PermissionTree { scope: Scope::default() },
-        "display" => {
-            let format = match row.get("format").and_then(J::as_str) {
-                Some("markdown") => DisplayFormat::Markdown,
-                Some("code") => DisplayFormat::Code { language: language(row) },
-                Some("diff") => DisplayFormat::Diff,
-                Some("table") => DisplayFormat::Table { columns: strings(row, "columns") },
-                Some("plot") => DisplayFormat::Plot,
-                _ => DisplayFormat::Plain,
-            };
-            let plain = format == DisplayFormat::Plain;
-            Widget::Display { muted: plain && row.get("muted").and_then(J::as_bool).unwrap_or(true), format }
-        }
-        "progress" => Widget::Progress,
-        "action" => Widget::Action { enabled: row.get("enabled").and_then(J::as_bool).unwrap_or(true) },
-        "heading" => Widget::Heading { text: st(row, "text") },
-        "dynamic" => Widget::Dynamic,
-        "separator" => Widget::Separator,
-        _ => Widget::Opaque {
-            class: row.get("widget").and_then(J::as_str).unwrap_or(kind.as_str()).to_string(),
-        },
-    };
+    let widget = widget(&kind, row);
     let label = row.get("label").and_then(J::as_str).filter(|l| !l.is_empty());
     let role = row.get("role").and_then(J::as_str).unwrap_or("INTERNAL").to_string();
     let ext = is_extension_control_kind(&kind);
-    let caption = match (&name, label) {
-        (Some(_), Some(label)) if kind != "action" && !(ext && role == "ACTION") => Some(format!("{label}:")),
-        _ => None,
-    };
+    let caption = caption(&name, label, &kind, ext, &role);
     let show_when = row
         .get("show_when")
         .and_then(|s| Some((s.get("control")?.as_str()?.to_string(), s.get("values")?.as_array()?.clone())));
+    let enabled = starts_enabled(&widget, row, ext);
     let mut f = Field {
         name,
         kind: kind.clone(),
@@ -692,28 +779,13 @@ pub fn field(row: &J) -> Field {
         datatype: row.get("datatype").and_then(J::as_str).unwrap_or("any").to_string(),
         widget,
         value: J::Null,
-        enabled: if ext { row.get("enabled").and_then(J::as_bool).unwrap_or(true) } else { true },
+        enabled,
         visible: true,
         debounce_ms: row.get("debounce_ms").and_then(J::as_u64).unwrap_or(0),
         show_when,
         schema: ext.then(|| row.clone()),
     };
-    let default = match (&f.widget, row.get("default")) {
-        // `s.get("default") or 0`: a missing or falsy default is zero.
-        (Widget::Float { .. } | Widget::Int { .. }, d) => {
-            d.filter(|d| truthy(d)).cloned().unwrap_or(json!(0))
-        }
-        (Widget::Display { .. }, None) => J::String(String::new()),
-        (Widget::Progress, None) => json!(0.0),
-        (_, d) => d.cloned().unwrap_or(J::Null),
-    };
-    f.value = f.widget_value(&default);
-    if let Widget::Action { enabled } = f.widget {
-        f.enabled = enabled;
-    }
-    if let Widget::Display { muted: true, .. } = f.widget {
-        f.enabled = false;
-    }
+    f.value = f.widget_value(&default_value(&f.widget, row));
     f
 }
 
