@@ -254,6 +254,11 @@ impl NodeView {
     }
 }
 
+/// The event kinds a control client asks the view to act on (§17.3): the
+/// router (`GraphModel::apply_event`) sends exactly these to
+/// `StaleBatch::apply_view_event`, and that is every kind it answers.
+pub const VIEW_EVENT_KINDS: &[&str] = &["view.select", "view.focus", "app.relaunch_requested"];
+
 /// What [`GraphModel::stale`] gathers over one batch of events.
 #[derive(Default)]
 struct StaleBatch {
@@ -271,7 +276,8 @@ impl StaleBatch {
     /// edit and nothing to read back -- a shell acts on it (its selection,
     /// its viewport, its banner).
     fn apply_view_event(&mut self, event: &J) {
-        match event["kind"].as_str().unwrap_or_default() {
+        let kind = event["kind"].as_str().unwrap_or_default();
+        match kind {
             "view.select" => {
                 self.out.view_select = Some(
                     event["uids"]
@@ -281,7 +287,12 @@ impl StaleBatch {
                 );
             }
             "view.focus" => self.out.view_focus = event["uid"].as_str().map(str::to_string),
-            _ => self.out.relaunch_requested = event["reason"].as_str().map(str::to_string),
+            "app.relaunch_requested" => {
+                self.out.relaunch_requested = event["reason"].as_str().map(str::to_string)
+            }
+            // The router only sends [`VIEW_EVENT_KINDS`] here; a kind that
+            // slips through is a missing arm, not a relaunch.
+            _ => debug_assert!(false, "unrouted view event {kind:?} (not in {VIEW_EVENT_KINDS:?})"),
         }
     }
 
@@ -484,7 +495,13 @@ impl GraphModel {
     /// Mark what one event touched in *batch*.
     fn apply_event(&mut self, batch: &mut StaleBatch, event: &J) {
         let uid = event["uid"].as_str().map(str::to_string);
-        match event["kind"].as_str().unwrap_or_default() {
+        let kind = event["kind"].as_str().unwrap_or_default();
+        // §17.3: what a client asked the view to act on is
+        // [`VIEW_EVENT_KINDS`] and nothing else.
+        if VIEW_EVENT_KINDS.contains(&kind) {
+            return batch.apply_view_event(event);
+        }
+        match kind {
             // The structure: wires and ports change other nodes'
             // "connected", groups and loads change everything.
             "node_added" | "wire" | "group" | "ports" | "shape" | "rebound" | "loaded" => {
@@ -504,7 +521,6 @@ impl GraphModel {
             }
             "step" => batch.steps = true,
             "settled" => {}
-            "view.select" | "view.focus" | "app.relaunch_requested" => batch.apply_view_event(event),
             "node.live" => self.apply_live_event(batch, uid, event),
             "computing" => self.apply_computing_event(batch, uid),
             "display" => self.apply_display_event(batch, uid, event),
@@ -640,5 +656,33 @@ impl GraphModel {
     /// The wire into `dst.input`, if any.
     pub fn wire_into(&self, dst: &str, input: &str) -> Option<&WireView> {
         self.wires.iter().find(|w| w.dst == dst && w.input == input)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// §17.3: every kind [`VIEW_EVENT_KINDS`] names is routed by
+    /// [`GraphModel::apply_event`] and answered by
+    /// [`StaleBatch::apply_view_event`]. A kind listed with no arm, or an arm
+    /// with no kind, panics here on the debug assert rather than at a user's
+    /// desk.
+    #[test]
+    fn every_view_event_kind_is_routed_and_answered() {
+        for kind in VIEW_EVENT_KINDS {
+            let event = json!({
+                "seq": 1,
+                "kind": kind,
+                "uids": ["n1"],
+                "uid": "n1",
+                "reason": "a node kind needs the new build",
+            });
+            let stale = GraphModel::new().stale(std::slice::from_ref(&event));
+            assert!(stale.view_asked(), "{kind} is not routed by apply_event");
+            let mut batch = StaleBatch::default();
+            batch.apply_view_event(&event);
+            assert!(batch.out.view_asked(), "{kind} has no arm in apply_view_event");
+        }
     }
 }

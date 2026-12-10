@@ -32,6 +32,14 @@ protocol, so anything a node prints goes to standard error.
 writes are :class:`_Channel`'s, the instances it keeps are
 :class:`_Residents`', and each request is served by the module-level
 ``_serve_*`` handler :data:`_OPS` names for its ``op``.
+
+That split is the module's API: what a host may use is ``python -m
+weave_node.worker NODES.py``, :class:`Worker` as ``Worker(defs, inp,
+out).run()``, :data:`REVISION` and :data:`HOOKS`, and nothing else. The
+``_`` names are private and move with the SDK's internals, so a worker
+holds no other state to reach for: there is no ``instances``, ``lock``,
+``frames`` or ``compute()`` on it, and a host that needs one is asking
+the protocol for something ``process.md`` does not serve.
 """
 from __future__ import annotations
 
@@ -480,7 +488,20 @@ def _dispatch(worker: "Worker", op: Any, header: Dict[str, Any], payload: bytes)
 
 
 class Worker:
-    """The protocol over *inp* and *out* for the definitions *defs*."""
+    """The protocol over *inp* and *out* for the definitions *defs*.
+
+    The documented use is one call::
+
+        Worker(defs, inp, out).run()
+
+    which speaks :data:`REVISION` and :data:`HOOKS` from *inp* to *out* and
+    returns the process's exit status (``python -m weave_node.worker
+    NODES.py`` is this, with *defs* the ones *NODES.py* defines). The rest
+    of a worker -- the frames, the resident instances, the handlers -- is
+    private and belongs to :class:`_Channel`, :class:`_Residents` and the
+    ``_serve_*`` functions, so no host may call ``compute()`` here or read
+    ``instances``, ``lock`` or ``frames``: a worker keeps nothing else.
+    """
 
     def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO) -> None:
         from weave_node import wire
