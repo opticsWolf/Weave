@@ -2359,6 +2359,44 @@ fn tcp_enforces_per_line_max_bytes_and_invalid_utf8() {
     assert_closed(&mut reader);
 }
 
+/// A refusal must end the connection, not reset it: what the peer sent and this
+/// connection never read -- the tail of an oversized line, the lines pipelined
+/// behind a refusal -- is discarded before the socket closes. Closed with those
+/// bytes still unread, Winsock answers with RST (`WSAECONNRESET`, os error
+/// 10054) instead of an end, and that reset can take the refusal reply with it
+/// (N14).
+#[test]
+fn tcp_refusal_ends_the_connection_without_a_reset() {
+    const MAX: usize = 256;
+    let server = Server::new();
+    let config = TcpConfig { max_line_bytes: MAX, ..TcpConfig::loopback("127.0.0.1:0") };
+    let addr = server.listen_tcp(config, Protocol::Control).unwrap();
+    let _serving = Serving::new(server, Control::new(), || Box::new(NativeSession::with_catalog()));
+
+    // A line over the cap leaves far more unread than the reader buffers
+    // itself, so the kernel still holds the tail when the socket closes.
+    let (mut reader, mut writer) = tcp_client(addr);
+    let long = format!(
+        r#"{{"jsonrpc":"2.0","id":9,"method":"weave.handshake","params":{{"client":"{}"}}}}"#,
+        "y".repeat(12 * 1024)
+    );
+    writeln!(writer, "{long}").unwrap();
+    writer.flush().unwrap();
+    assert_refused_then_closed(&mut reader, RpcError::PARSE);
+
+    // So does a batch with a line pipelined behind it: the batch is refused and
+    // the line behind it is never read, which is the same unread tail. One
+    // write, so that line is already on its way when the refusal is decided.
+    let (mut reader, mut writer) = tcp_client(addr);
+    let batch = r#"[{"jsonrpc":"2.0","id":1,"method":"graph.describe"}]"#;
+    let pipelined =
+        format!(r#"{{"jsonrpc":"2.0","id":2,"method":"graph.describe","pad":"{}"}}"#, "y".repeat(12 * 1024));
+    let both = format!("{batch}\n{pipelined}\n");
+    writer.write_all(both.as_bytes()).unwrap();
+    writer.flush().unwrap();
+    assert_refused_then_closed(&mut reader, RpcError::INVALID_REQUEST);
+}
+
 #[test]
 fn tcp_serves_a_line_of_exactly_max_bytes_and_closes_on_one_more() {
     const MAX: usize = 128;
