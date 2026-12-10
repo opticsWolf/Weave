@@ -1,75 +1,97 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The parameter store, and the control surface over it.
+//! The parameter store: a node's controls and the values it shows.
 //!
 //! A node's controls are its `Param`s: role, value, default, whether they
 //! persist, whether they take edits and presses, and the recent paths of a path
-//! control.  An edit (`set_param`) dirties the node and its downstream through
-//! the scheduler, once the shape a structure key drives has settled.
+//! control. Beside them [`ParamStore`] keeps what the node shows and serves
+//! besides its cache: displays, streamed chunks, progress, the activity
+//! indicator, last-valid values, port defaults and how it serves while
+//! disabled, and the control values a reshape parked.
 //!
-//! The hooks a node declares on a control (`ui.set`, `ui.set_enabled`,
-//! `ui.pulse`, ...) are applied here too: what they ask is collected as
-//! `UiEffect`s and applied in order by [`Engine::apply_ui`].
+//! Everything here is the node's own storage: no events, no dirtying. An
+//! edit's effects (an `Event::Param`, the downstream walk, a reshape) are the
+//! [`ShapeSession`]'s and the [`Scheduler`]'s; what a hook asks
+//! (`UiEffect`s) is applied by [`Scheduler::apply_ui`].
 
 use super::*;
 
-use crate::node::{Ui, UiEffect};
+use crate::node::{ParamSpec, Ui, UiEffect};
 
-impl Engine {
-    // ── the parameter store ──────────────────────────────────────
+/// One node's parameters and the values it shows and serves.
+pub(super) struct ParamStore {
+    pub(super) params: IndexMap<String, Param>,
+    pub(super) displays: ValueMap,
+    pub(super) streams: Vec<(String, Value)>,
+    pub(super) progress: i32,
+    /// The activity indicator a hook set (`ui.set_busy`).
+    pub(super) activity: bool,
+    pub(super) disabled_behavior: DisabledBehavior,
+    pub(super) port_defaults: ValueMap,
+    pub(super) last_valid: ValueMap,
+    /// Control values a shape change took away, for a later shape that
+    /// brings the control back (session memory, never saved).
+    pub(super) parked_values: HashMap<String, Value>,
+}
 
-    pub fn param(&self, id: NodeId, name: &str) -> Result<Value, EngineError> {
-        self.node(id)?
-            .params
-            .get(name)
-            .map(|p| p.value.clone())
-            .ok_or_else(|| EngineError::NoParam(id, name.into()))
-    }
-
-    pub fn params(&self, id: NodeId) -> Result<&IndexMap<String, Param>, EngineError> {
-        Ok(&self.node(id)?.params)
-    }
-
-    /// Set a parameter as a user edit: the node and its downstream go dirty.
-    /// An edit of a parameter: set it, say so (`Event::Param`), and dirty
-    /// the node and its downstream -- unless the engine is host-driven,
-    /// whose host dirties through its own walk once it has shown the value.
-    ///
-    /// An edit of a dynamic node's structure key reshapes the node first.
-    /// If the new shape cannot be built, the edit is undone and the error
-    /// returned: the node stays as it was.
-    pub fn set_param(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
-        let old = self.param(id, name)?;
-        self.set_param_quiet(id, name, value)?;
-        if self.n(id).structure_keys.iter().any(|k| k == name) {
-            if let Err(e) = self.reshape(id) {
-                self.set_param_quiet(id, name, old)?;
-                return Err(e);
+impl ParamStore {
+    /// The controls `specs` declare, at their defaults; a display starts
+    /// out showing its default.
+    pub(super) fn from_specs(specs: &[ParamSpec]) -> Self {
+        let mut params = IndexMap::new();
+        let mut displays = ValueMap::new();
+        for p in specs {
+            if p.role == Role::Display {
+                displays.insert(p.name.clone(), p.default.clone());
             }
+            params.insert(
+                p.name.clone(),
+                Param {
+                    role: p.role,
+                    value: p.default.clone(),
+                    default: p.default.clone(),
+                    persist: p.persist,
+                    enabled: p.enabled,
+                    history: p.history,
+                    recent: Vec::new(),
+                },
+            );
         }
-        self.emit(Event::Param(id, name.to_string()));
-        if !self.host_driven {
-            self.set_dirty(id);
+        ParamStore {
+            params,
+            displays,
+            streams: Vec::new(),
+            progress: 0,
+            activity: false,
+            disabled_behavior: DisabledBehavior::UseNone,
+            port_defaults: ValueMap::new(),
+            last_valid: ValueMap::new(),
+            parked_values: HashMap::new(),
         }
+    }
+
+    // ── the parameters ───────────────────────────────────────────
+
+    /// The value of `name` (of node `id`, for the error).
+    pub(super) fn value(&self, id: NodeId, name: &str) -> Result<Value, EngineError> {
+        self.params.get(name).map(|p| p.value.clone()).ok_or_else(|| EngineError::NoParam(id, name.into()))
+    }
+
+    fn param_mut(&mut self, id: NodeId, name: &str) -> Result<&mut Param, EngineError> {
+        self.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))
+    }
+
+    /// Set `name` alone: nothing else hears of it.
+    pub(super) fn set_quiet(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
+        self.param_mut(id, name)?.value = value;
         Ok(())
     }
 
-    /// Set a parameter without dirtying anything (restoring a saved node).
-    pub fn set_param_quiet(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
-        let param =
-            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
-        param.value = value;
-        Ok(())
-    }
-
-    /// Put `path` first among the recent paths of the path control `name`
-    /// (moved there if it was already in them), keeping as many as the
-    /// control keeps. A control without a history, or a blank path, keeps
-    /// nothing. Nothing goes dirty: the list is the node's, not an input.
-    pub fn remember(&mut self, id: NodeId, name: &str, path: &str) -> Result<(), EngineError> {
-        let param =
-            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
+    /// Put `path` first among the recent paths of `name`, keeping as many as
+    /// the control keeps (none without a history, or for a blank path).
+    pub(super) fn remember(&mut self, id: NodeId, name: &str, path: &str) -> Result<(), EngineError> {
+        let param = self.param_mut(id, name)?;
         let path = path.trim();
         if param.history == 0 || path.is_empty() {
             return Ok(());
@@ -80,198 +102,94 @@ impl Engine {
         Ok(())
     }
 
-    /// Replace the recent paths of `name` (a saved node's), cut to what
-    /// the control keeps.
-    pub fn set_recent(&mut self, id: NodeId, name: &str, paths: Vec<String>) -> Result<(), EngineError> {
-        let param =
-            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
+    /// Replace the recent paths of `name`, cut to what the control keeps.
+    pub(super) fn set_recent(
+        &mut self,
+        id: NodeId,
+        name: &str,
+        paths: Vec<String>,
+    ) -> Result<(), EngineError> {
+        let param = self.param_mut(id, name)?;
         param.recent = paths.into_iter().filter(|p| !p.trim().is_empty()).take(param.history).collect();
         Ok(())
     }
 
-    pub fn set_disabled_behavior(&mut self, id: NodeId, b: DisabledBehavior) -> Result<(), EngineError> {
-        self.node_mut(id)?.disabled_behavior = b;
-        Ok(())
-    }
-
-    pub fn disabled_behavior(&self, id: NodeId) -> Result<DisabledBehavior, EngineError> {
-        Ok(self.node(id)?.disabled_behavior)
-    }
-
-    pub fn set_port_default(&mut self, id: NodeId, port: &str, value: Value) -> Result<(), EngineError> {
-        self.node_mut(id)?.port_defaults.insert(port.to_string(), value);
-        Ok(())
-    }
-
-    /// Replace a node's parameters: `(name, role, value)` (a host whose
-    /// controls come and go, and whose widgets hold the values).
-    pub fn set_params(&mut self, id: NodeId, params: Vec<(String, Role, Value)>) -> Result<(), EngineError> {
-        let node = self.node_mut(id)?;
-        node.params = params
+    /// Replace the parameters with `(name, role, value)`; a control kept
+    /// across the re-sync keeps its enabled flag and recent paths.
+    pub(super) fn replace(&mut self, params: Vec<(String, Role, Value)>) {
+        let old = &self.params;
+        let params = params
             .into_iter()
             .map(|(name, role, value)| {
-                // A control keeps its enabled flag (and its recent paths)
-                // across a re-sync.
-                let old = node.params.get(&name);
-                let enabled = old.is_none_or(|p| p.enabled);
-                let (history, recent) = old.map_or((0, Vec::new()), |p| (p.history, p.recent.clone()));
+                let kept = old.get(&name);
+                let enabled = kept.is_none_or(|p| p.enabled);
+                let (history, recent) = kept.map_or((0, Vec::new()), |p| (p.history, p.recent.clone()));
                 (
                     name,
                     Param { role, default: value.clone(), value, persist: false, enabled, history, recent },
                 )
             })
             .collect();
-        Ok(())
+        self.params = params;
     }
-
-    // ── states ───────────────────────────────────────────────────
-
-    /// A user state change (`NORMAL` / `PASSTHROUGH` / `DISABLED`).
-    ///
-    /// Disabling snapshots the valid cache as "last valid".  The node
-    /// and its downstream go dirty, since what they serve changes. A
-    /// disabled node's detached run is stopped
-    /// ([`Kernel::cancel_detached`]): a node that serves nothing computes
-    /// nothing.
-    pub fn set_state(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
-        if self.host_driven {
-            // The host's own state change does the snapshot, the dirtying
-            // and the repaint, and writes the state back (set_state_quiet).
-            self.node(id)?;
-            self.emit(Event::State(id, state));
-            return Ok(());
-        }
-        if self.state(id)? == state {
-            return Ok(());
-        }
-        if state == NodeState::Disabled {
-            self.cancel_detached(id)?;
-        }
-        let node = self.node_mut(id)?;
-        if state == NodeState::Disabled {
-            let snapshot: Vec<(String, Value)> = node
-                .cache
-                .iter()
-                .filter(|(_, e)| e.valid)
-                .map(|(k, e)| (k.clone(), e.value.clone()))
-                .collect();
-            node.last_valid.extend(snapshot);
-        }
-        node.state = state;
-        node.dirty = true;
-        self.emit(Event::Dirty(id));
-        self.mark_downstream_dirty(id);
-        Ok(())
-    }
-
-    /// Set the state alone ([`Engine::set_state`] also snapshots and
-    /// dirties).
-    pub fn set_state_quiet(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
-        self.node_mut(id)?.state = state;
-        Ok(())
-    }
-
-    // ── last-valid values and port defaults ──────────────────────
-
-    fn values_mut(&mut self, id: NodeId, which: NodeValues) -> Result<&mut ValueMap, EngineError> {
-        let node = self.node_mut(id)?;
-        Ok(match which {
-            NodeValues::LastValid => &mut node.last_valid,
-            NodeValues::PortDefaults => &mut node.port_defaults,
-        })
-    }
-
-    /// The last-valid values or port defaults, in insertion order.
-    pub fn values(&self, id: NodeId, which: NodeValues) -> Result<&ValueMap, EngineError> {
-        let node = self.node(id)?;
-        Ok(match which {
-            NodeValues::LastValid => &node.last_valid,
-            NodeValues::PortDefaults => &node.port_defaults,
-        })
-    }
-
-    pub fn set_value(
-        &mut self,
-        id: NodeId,
-        which: NodeValues,
-        port: &str,
-        value: Value,
-    ) -> Result<(), EngineError> {
-        self.values_mut(id, which)?.insert(port.to_string(), value);
-        Ok(())
-    }
-
-    pub fn remove_value(
-        &mut self,
-        id: NodeId,
-        which: NodeValues,
-        port: &str,
-    ) -> Result<Option<Value>, EngineError> {
-        Ok(self.values_mut(id, which)?.shift_remove(port))
-    }
-
-    pub fn clear_values(&mut self, id: NodeId, which: NodeValues) -> Result<(), EngineError> {
-        self.values_mut(id, which)?.clear();
-        Ok(())
-    }
-
-    // ── main-thread hooks: actions and on_finished (C2) ──────────
 
     /// Whether the control `name` takes edits and presses.
-    pub fn is_enabled(&self, id: NodeId, name: &str) -> Result<bool, EngineError> {
-        self.node(id)?
-            .params
-            .get(name)
-            .map(|p| p.enabled)
-            .ok_or_else(|| EngineError::NoParam(id, name.into()))
+    pub(super) fn is_enabled(&self, id: NodeId, name: &str) -> Result<bool, EngineError> {
+        self.params.get(name).map(|p| p.enabled).ok_or_else(|| EngineError::NoParam(id, name.into()))
     }
 
-    /// Enable or grey out the control `name` (`ui.set_enabled`).
-    pub fn set_enabled(&mut self, id: NodeId, name: &str, enabled: bool) -> Result<(), EngineError> {
-        let param =
-            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
-        if param.enabled != enabled {
-            param.enabled = enabled;
-            self.emit(Event::Ui(id, name.to_string()));
+    /// Enable or grey out `name`; whether that changed anything.
+    pub(super) fn set_enabled(&mut self, id: NodeId, name: &str, enabled: bool) -> Result<bool, EngineError> {
+        let param = self.param_mut(id, name)?;
+        let changed = param.enabled != enabled;
+        param.enabled = enabled;
+        Ok(changed)
+    }
+
+    /// Relabel the action `name` (a control of any other role, or none,
+    /// is left alone); whether it did.
+    pub(super) fn set_label(&mut self, name: &str, text: &str) -> bool {
+        match self.params.get_mut(name) {
+            Some(p) if p.role == Role::Action => {
+                p.value = Value::str(text);
+                true
+            }
+            _ => false,
         }
-        Ok(())
     }
 
-    /// The activity indicator a hook set (`ui.set_busy`).
-    pub fn activity(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.node(id)?.activity)
+    /// Set the activity indicator; whether that changed it.
+    pub(super) fn set_activity(&mut self, busy: bool) -> bool {
+        let changed = self.activity != busy;
+        self.activity = busy;
+        changed
     }
 
-    /// The action names of the node, in declaration order.
-    pub fn actions(&self, id: NodeId) -> Result<Vec<String>, EngineError> {
-        Ok(self
-            .node(id)?
-            .params
-            .iter()
-            .filter(|(_, p)| p.role == Role::Action)
-            .map(|(n, _)| n.clone())
-            .collect())
+    /// The action names, in declaration order.
+    pub(super) fn actions(&self) -> Vec<String> {
+        self.params.iter().filter(|(_, p)| p.role == Role::Action).map(|(n, _)| n.clone()).collect()
     }
+
+    // ── hooks ────────────────────────────────────────────────────
 
     /// What a hook of the node sees: its control values and its cache.
-    pub(super) fn ui_for(&self, id: NodeId) -> Ui {
-        let node = self.n(id);
-        let params = node.params.iter().map(|(n, p)| (n.clone(), p.value.clone())).collect();
-        let cached = node.cache.iter().map(|(n, e)| (n.clone(), e.value.clone())).collect();
+    pub(super) fn ui(&self, cache: &IndexMap<String, CacheEntry>) -> Ui {
+        let params = self.params.iter().map(|(n, p)| (n.clone(), p.value.clone())).collect();
+        let cached = cache.iter().map(|(n, e)| (n.clone(), e.value.clone())).collect();
         Ui::new(params, cached)
     }
 
-    /// Run the handler of action `name` and return what it asked, not yet
-    /// applied, with the error it raised, if any (what it asked before
-    /// raising stands, as in Python). Refused for a disabled action. The
-    /// hooks run while a job holds the kernel too.
-    pub fn run_action(
-        &mut self,
+    /// Run the handler of action `name` through `hooks` and return what it
+    /// asked, not yet applied, with the error it raised, if any. Refused for
+    /// a disabled action or one the node does not have.
+    pub(super) fn run_action(
+        &self,
         id: NodeId,
         name: &str,
+        hooks: Option<&Arc<dyn Hooks>>,
+        cache: &IndexMap<String, CacheEntry>,
     ) -> Result<(Vec<UiEffect>, Option<KernelError>), EngineError> {
-        let node = self.node(id)?;
-        match node.params.get(name) {
+        match self.params.get(name) {
             Some(p) if p.role == Role::Action => {
                 if !p.enabled {
                     return Err(EngineError::Disabled(id, name.into()));
@@ -279,80 +197,64 @@ impl Engine {
             }
             _ => return Err(EngineError::NoParam(id, name.into())),
         }
-        let Some(hooks) = node.hooks.clone() else {
+        let Some(hooks) = hooks else {
             return Ok((Vec::new(), Some(KernelError::new(format!("node has no handler for {name:?}")))));
         };
-        let mut ui = self.ui_for(id);
+        let mut ui = self.ui(cache);
         let error = hooks.on_action(name, &mut ui).err();
         Ok((ui.into_effects(), error))
     }
 
-    /// Press the action `name`: run its handler and apply what it asked.
-    pub fn press(&mut self, id: NodeId, name: &str) -> Result<(), EngineError> {
-        let (effects, error) = self.run_action(id, name)?;
-        self.apply_ui(id, effects)?;
-        match error {
-            Some(error) => Err(EngineError::Hook { node: id, name: name.into(), error }),
-            None => Ok(()),
+    // ── last-valid values and port defaults ──────────────────────
+
+    pub(super) fn values(&self, which: NodeValues) -> &ValueMap {
+        match which {
+            NodeValues::LastValid => &self.last_valid,
+            NodeValues::PortDefaults => &self.port_defaults,
         }
     }
 
-    /// Apply what a hook asked, in order:
-    /// * `display` shows a value (`Event::Display`);
-    /// * `set` is an edit of the control (`set_param`: dirties);
-    /// * `set_enabled` / `set_label` change the control (`Event::Ui`);
-    /// * `set_busy` sets the activity indicator (`Event::Activity`);
-    /// * `pulse` wakes the nodes wired to that output (see [`Engine::pulse`]);
-    /// * `execute` runs the node now, or, on a host-driven engine, asks its
-    ///   host to (`Event::Execute`). Asked while the node computes (from
-    ///   `on_finished`) it only marks the node dirty, as in Python, where
-    ///   the evaluation guard turns the nested run away.
-    ///
-    /// A control that does not exist is skipped, but for `set`, whose
-    /// error is returned after the rest is applied.
-    pub fn apply_ui(&mut self, id: NodeId, effects: Vec<UiEffect>) -> Result<(), EngineError> {
-        self.node(id)?;
-        let mut first_error = None;
-        for effect in effects {
-            if !self.contains(id) {
-                break;
+    pub(super) fn values_mut(&mut self, which: NodeValues) -> &mut ValueMap {
+        match which {
+            NodeValues::LastValid => &mut self.last_valid,
+            NodeValues::PortDefaults => &mut self.port_defaults,
+        }
+    }
+
+    /// Keep the valid entries of `cache` as the last-valid values.
+    pub(super) fn snapshot_valid(&mut self, cache: &IndexMap<String, CacheEntry>) {
+        let snapshot = cache.iter().filter(|(_, e)| e.valid).map(|(k, e)| (k.clone(), e.value.clone()));
+        self.last_valid.extend(snapshot);
+    }
+
+    /// What output `port` of disabled node `id` serves, per its
+    /// `DisabledBehavior`.
+    pub(super) fn disabled_value(&self, id: NodeId, port: &str) -> Pulled {
+        Pulled::Value(match self.disabled_behavior {
+            DisabledBehavior::UseLastValid => self.last_valid.get(port).cloned().unwrap_or_default(),
+            DisabledBehavior::UseNone => Value::None,
+            DisabledBehavior::UseDefault => self.port_defaults.get(port).cloned().unwrap_or_default(),
+            DisabledBehavior::PropagateDisabled => {
+                return Pulled::Disabled { node: id, port: port.to_string() }
             }
-            match effect {
-                UiEffect::Display(name, value) => {
-                    self.n_mut(id).displays.insert(name.clone(), value);
-                    self.emit(Event::Display(id, name));
-                }
-                UiEffect::Set(name, value) => {
-                    if let Err(e) = self.set_param(id, &name, value) {
-                        first_error.get_or_insert(e);
-                    }
-                }
-                UiEffect::Enabled(name, enabled) => {
-                    let _ = self.set_enabled(id, &name, enabled);
-                }
-                UiEffect::Label(name, text) => {
-                    if let Some(p) = self.n_mut(id).params.get_mut(&name) {
-                        if p.role == Role::Action {
-                            p.value = Value::str(&text);
-                            self.emit(Event::Ui(id, name));
-                        }
-                    }
-                }
-                UiEffect::Busy(busy) => {
-                    let node = self.n_mut(id);
-                    if node.activity != busy {
-                        node.activity = busy;
-                        self.emit(Event::Activity(id));
-                    }
-                }
-                UiEffect::Execute => self.wake(id)?,
-                UiEffect::Pulse(port, payload) => self.pulse_with(id, &port, &payload)?,
-                UiEffect::Stream(port, value) => {
-                    self.n_mut(id).streams.push((port.clone(), value.clone()));
-                    self.forward_stream(id, &port, &value);
-                }
+        })
+    }
+
+    // ── gathering ────────────────────────────────────────────────
+
+    /// The value of the parameter that backs the unconnected input `name`
+    /// (a `BIDIRECTIONAL` / `INPUT` one), if any.
+    pub(super) fn backing(&self, name: &str) -> Option<&Value> {
+        self.params.get(name).filter(|p| p.role.backs_input()).map(|p| &p.value)
+    }
+
+    /// Add the `INTERNAL` parameters to `gathered` under their names, where
+    /// the inputs left the name free.
+    pub(super) fn add_internals(&self, gathered: &mut ValueMap) {
+        for (name, param) in &self.params {
+            if param.role == Role::Internal && !gathered.contains_key(name) {
+                gathered.insert(name.clone(), param.value.clone());
             }
         }
-        first_error.map_or(Ok(()), Err)
     }
 }

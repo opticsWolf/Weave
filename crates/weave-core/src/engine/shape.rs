@@ -1,74 +1,114 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Dynamic shape (R6): a node whose ports and controls follow its inputs.
+//! Dynamic shape (R6): a node whose ports and controls follow its inputs, and
+//! the edits that can set one off.
 //!
 //! A dynamic node declares `structure_keys`; the values those keys hold pick
 //! the facts (`Hooks::facts`), the facts pick the shape (`Hooks::shape`), and
-//! [`Engine::apply_shape`] makes the node match it -- keeping what survives by
-//! name, and parking the wires and control values that go, so a later shape
-//! that brings the name back brings them back with it.
+//! [`ShapeSession::apply_shape`] makes the node match it -- keeping what
+//! survives by name, and parking the wires and control values that go, so a
+//! later shape that brings the name back brings them back with it.
+//!
+//! A [`ShapeSession`] borrows the engine's topology, type registry and
+//! scheduler for the length of one edit: a wire made or cut, a parameter set,
+//! ports replaced, a node removed or rebound -- each of which may reshape a
+//! node, whose reshape may cut and remake wires, which may reshape another.
 
 use super::*;
 
 use crate::node::{ParamSpec, PortSpec, Shape};
 
-impl Engine {
-    // ── facts and parked wires (R6) ──────────────────────────────
+/// One edit of the graph's shape, over borrowed engine parts.
+pub(super) struct ShapeSession<'a> {
+    topo: &'a mut Topology,
+    types: &'a TypeRegistry,
+    sched: &'a mut Scheduler,
+}
 
-    /// The inputs and parameters that decide the node's shape (empty for
-    /// a static node).
-    pub fn structure_keys(&self, id: NodeId) -> Result<&[String], EngineError> {
-        Ok(&self.node(id)?.structure_keys)
+impl<'a> ShapeSession<'a> {
+    pub(super) fn new(topo: &'a mut Topology, types: &'a TypeRegistry, sched: &'a mut Scheduler) -> Self {
+        ShapeSession { topo, types, sched }
     }
 
-    /// Whether the node changes shape with its structure keys.
-    pub fn is_dynamic(&self, id: NodeId) -> Result<bool, EngineError> {
-        let node = self.node(id)?;
-        Ok(!node.structure_keys.is_empty() && node.hooks.is_some())
-    }
+    // ── edits ────────────────────────────────────────────────────
 
-    /// The facts the node's current shape was built for (`None`: static).
-    pub fn facts(&self, id: NodeId) -> Result<&Value, EngineError> {
-        Ok(&self.node(id)?.facts)
-    }
-
-    /// Record the facts a host built the node's shape for itself (a canvas
-    /// node that reshapes its own widgets), so the document saves them.
-    pub fn set_facts_quiet(&mut self, id: NodeId, facts: Value) -> Result<(), EngineError> {
-        self.node_mut(id)?.facts = facts;
+    /// Wire `src.output` to `dst.input` (see [`Topology::link`]), say so and
+    /// dirty the target's downstream (unless the engine is host-driven).
+    pub(super) fn connect(
+        &mut self,
+        src: NodeId,
+        output: &str,
+        dst: NodeId,
+        input: &str,
+        check_types: bool,
+    ) -> Result<(), EngineError> {
+        self.topo.link(self.types, src, output, dst, input, check_types)?;
+        self.sched.wired(self.topo, dst, input);
         Ok(())
     }
 
-    /// Wires a shape change took away and keeps for a shape that brings
-    /// their port back.
-    pub fn parked_wires(&self, id: NodeId) -> Result<&[ParkedWire], EngineError> {
-        Ok(&self.node(id)?.parked_wires)
+    /// Remove the wire feeding `dst.input`, if any. With `reshape`,
+    /// unplugging a dynamic node's structure key hands its shape back to the
+    /// control of that name at once (`on_port_connection_changed`).
+    pub(super) fn disconnect(&mut self, dst: NodeId, input: &str, reshape: bool) -> Result<(), EngineError> {
+        self.topo.has_input(dst, input)?;
+        if self.topo.unlink(dst, input) {
+            self.sched.cut(self.topo, dst, input);
+            if reshape && self.topo.n(dst).structure_keys.iter().any(|k| k == input) {
+                self.topo.n_mut(dst).gathered.shift_remove(input);
+                // A shape that cannot be built keeps the one the node has.
+                let _ = self.reshape(dst);
+            }
+        }
+        Ok(())
     }
 
-    /// What each structure key is now, as `StructureTracker.effective_values`
-    /// works it out: a control whose input is unconnected (or that has no
-    /// input) gives its value; a connected input gives its last gathered
-    /// upstream value, or its control's value until one has been seen. An
-    /// input with no control and no gathered value makes the answer
-    /// unknown (`None`): a node keeps its shape until real data arrives.
-    fn effective_values(&self, id: NodeId) -> Option<ValueMap> {
-        let node = self.n(id);
-        let mut values = ValueMap::new();
-        for key in &node.structure_keys {
-            let control = node.params.get(key).filter(|p| !matches!(p.role, Role::Output | Role::Action));
-            let connected = node.inputs.iter().any(|p| &p.name == key && p.source.is_some());
-            let value = match (control, connected) {
-                (Some(p), false) => p.value.clone(),
-                _ => match (node.gathered.get(key), control) {
-                    (Some(v), _) => v.clone(),
-                    (None, Some(p)) => p.value.clone(),
-                    (None, None) => return None,
-                },
-            };
-            values.insert(key.clone(), value);
+    /// Cut every wire of the node, stop its detached run, and drop it.
+    pub(super) fn remove_node(&mut self, id: NodeId) -> Result<(), EngineError> {
+        // The node is going: its detached run is stopped first, while the
+        // kernel that holds the token is still here.
+        let _ = Scheduler::cancel_detached(self.topo, id);
+        let inputs: Vec<String> = self.topo.node(id)?.inputs.iter().map(|p| p.name.clone()).collect();
+        for name in inputs {
+            // The node is going: no reshape of it for a cut wire.
+            self.disconnect(id, &name, false)?;
         }
-        Some(values)
+        let targets: Vec<(NodeId, String)> =
+            self.topo.node(id)?.outputs.iter().flat_map(|p| p.targets.clone()).collect();
+        for (dst, port) in targets {
+            self.disconnect(dst, &port, true)?;
+        }
+        self.topo.tombstone(id);
+        Ok(())
+    }
+
+    /// Replace the node's ports as an edit (R5d-5): wires of names that
+    /// remain stay, and a view hears of it (`Event::Ports`).
+    pub(super) fn edit_ports(&mut self, id: NodeId, (inputs, outputs): PortLists) -> Result<(), EngineError> {
+        self.topo.set_ports(self.types, id, inputs, outputs)?;
+        self.sched.emit(Event::Ports(id));
+        Ok(())
+    }
+
+    /// An edit of a parameter: set it, say so (`Event::Param`), and dirty
+    /// the node and its downstream -- unless the engine is host-driven.
+    /// An edit of a structure key reshapes the node first; a shape that
+    /// cannot be built undoes the edit and returns the error.
+    pub(super) fn set_param(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
+        let old = self.topo.node(id)?.store.value(id, name)?;
+        self.topo.n_mut(id).store.set_quiet(id, name, value)?;
+        if self.topo.n(id).structure_keys.iter().any(|k| k == name) {
+            if let Err(e) = self.reshape(id) {
+                self.topo.n_mut(id).store.set_quiet(id, name, old)?;
+                return Err(e);
+            }
+        }
+        self.sched.emit(Event::Param(id, name.to_string()));
+        if !self.sched.host_driven {
+            self.sched.set_dirty(self.topo, id);
+        }
+        Ok(())
     }
 
     // ── reshaping ────────────────────────────────────────────────
@@ -78,31 +118,30 @@ impl Engine {
     /// whether it changed shape. A static node, or one whose keys are not
     /// known yet, does not change. An error from the node's hooks leaves
     /// it as it was (`EngineError::Hook`).
-    pub fn reshape(&mut self, id: NodeId) -> Result<bool, EngineError> {
-        let node = self.node(id)?;
+    pub(super) fn reshape(&mut self, id: NodeId) -> Result<bool, EngineError> {
+        let node = self.topo.node(id)?;
         let Some(hooks) = node.hooks.clone().filter(|_| !node.structure_keys.is_empty()) else {
             return Ok(false);
         };
-        let Some(values) = self.effective_values(id) else { return Ok(false) };
+        let Some(values) = effective_values(node) else { return Ok(false) };
         let hook_error = |name: &str, error| EngineError::Hook { node: id, name: name.into(), error };
         let facts = hooks.facts(&values).map_err(|e| hook_error("facts()", e))?;
-        if facts == self.n(id).facts {
+        if facts == self.topo.n(id).facts {
             return Ok(false);
         }
         let shape = hooks.shape(&facts).map_err(|e| hook_error("structure()", e))?;
         self.apply_shape(id, shape, true);
-        self.n_mut(id).facts = facts;
+        self.topo.n_mut(id).facts = facts;
         Ok(true)
     }
 
     /// Give a dynamic node the shape of saved `facts` outright, with no
-    /// comparison and nothing parked (a load, an undone delete). Values
-    /// set afterwards land in the controls this makes. A node whose host
-    /// builds its shape itself (a canvas view) only keeps the facts.
-    pub fn restore_shape(&mut self, id: NodeId, facts: Value) -> Result<(), EngineError> {
-        let node = self.node(id)?;
+    /// comparison and nothing parked (a load, an undone delete). A node
+    /// whose host builds its shape itself only keeps the facts.
+    pub(super) fn restore_shape(&mut self, id: NodeId, facts: Value) -> Result<(), EngineError> {
+        let node = self.topo.node(id)?;
         let Some(hooks) = node.hooks.clone().filter(|_| !node.structure_keys.is_empty()) else {
-            self.n_mut(id).facts = facts;
+            self.topo.n_mut(id).facts = facts;
             return Ok(());
         };
         let shape = hooks.shape(&facts).map_err(|error| EngineError::Hook {
@@ -111,7 +150,7 @@ impl Engine {
             error,
         })?;
         self.apply_shape(id, shape, false);
-        self.n_mut(id).facts = facts;
+        self.topo.n_mut(id).facts = facts;
         Ok(())
     }
 
@@ -137,22 +176,22 @@ impl Engine {
             parked.iter().filter(|w| w.output).map(|w| (w.peer, w.peer_port.clone())).collect();
         orphaned.dedup();
         for (dst, input) in &retype_cut {
-            self.unlink(*dst, input);
+            self.topo.unlink(*dst, input);
         }
 
         // 2. Ports: kept by name, retyped in place, removed with their wires.
         let ports =
             |list: &[PortSpec]| list.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect::<Vec<_>>();
-        self.set_ports(id, ports(&shape.inputs), ports(&shape.outputs)).expect("live node");
+        self.topo.set_ports(self.types, id, ports(&shape.inputs), ports(&shape.outputs)).expect("live node");
 
         // 3. Parameters, in the shape's order.
-        let node = self.n_mut(id);
-        reshape_params(node, shape.params, park);
+        let node = self.topo.n_mut(id);
+        reshape_params(&mut node.store, shape.params, park);
         // 4. Values of outputs that went.
         node.cache.retain(|k, _| new_out.contains_key(k));
-        node.last_valid.retain(|k, _| new_out.contains_key(k));
-        node.port_defaults.retain(|k, _| new_out.contains_key(k));
-        node.gathered.retain(|k, _| new_in.contains_key(k) || node.params.contains_key(k));
+        node.store.last_valid.retain(|k, _| new_out.contains_key(k));
+        node.store.port_defaults.retain(|k, _| new_out.contains_key(k));
+        node.gathered.retain(|k, _| new_in.contains_key(k) || node.store.params.contains_key(k));
         if park {
             node.parked_wires.extend(parked);
         }
@@ -160,8 +199,8 @@ impl Engine {
         let cut: Vec<(NodeId, String)> =
             orphaned.into_iter().chain(retype_cut.into_iter().filter(|(d, _)| *d != id)).collect();
         self.announce_cut(&cut);
-        self.emit(Event::Ports(id));
-        self.emit(Event::Shape(id));
+        self.sched.emit(Event::Ports(id));
+        self.sched.emit(Event::Shape(id));
         self.hand_back_structure_keys(cut);
 
         // 5. Parked wires whose port is back.
@@ -182,9 +221,10 @@ impl Engine {
         parked: &mut Vec<ParkedWire>,
         retype_cut: &mut Vec<(NodeId, String)>,
     ) {
-        for p in &self.n(id).inputs {
+        for p in &self.topo.n(id).inputs {
             let Some((src, out)) = &p.source else { continue };
-            let carries = |ty| self.port_type(*src, out, true).is_none_or(|s| self.types.can_connect(s, ty));
+            let carries =
+                |ty| self.topo.port_type(*src, out, true).is_none_or(|s| self.types.can_connect(s, ty));
             let Some(cut) = wire_fate(p.ty, new_in.get(&p.name).copied(), carries) else { continue };
             parked.push(ParkedWire {
                 output: false,
@@ -207,11 +247,12 @@ impl Engine {
         parked: &mut Vec<ParkedWire>,
         retype_cut: &mut Vec<(NodeId, String)>,
     ) {
-        for p in &self.n(id).outputs {
+        for p in &self.topo.n(id).outputs {
             let new_ty = new_out.get(&p.name).copied();
             for (dst, input) in &p.targets {
-                let carries =
-                    |ty| self.port_type(*dst, input, false).is_none_or(|d| self.types.can_connect(ty, d));
+                let carries = |ty| {
+                    self.topo.port_type(*dst, input, false).is_none_or(|d| self.types.can_connect(ty, d))
+                };
                 let Some(cut) = wire_fate(p.ty, new_ty, carries) else { continue };
                 parked.push(ParkedWire {
                     output: true,
@@ -230,12 +271,8 @@ impl Engine {
     /// a wire event each, and dirty unless the host drives them.
     fn announce_cut(&mut self, cut: &[(NodeId, String)]) {
         for (dst, input) in cut {
-            if !self.contains(*dst) {
-                continue;
-            }
-            self.emit(Event::Wire(*dst, input.clone()));
-            if !self.host_driven {
-                self.set_dirty(*dst);
+            if self.topo.contains(*dst) {
+                self.sched.cut(self.topo, *dst, input);
             }
         }
     }
@@ -244,19 +281,10 @@ impl Engine {
     /// shape back to its control, as unplugging it would.
     fn hand_back_structure_keys(&mut self, cut: Vec<(NodeId, String)>) {
         for (dst, input) in cut {
-            if self.contains(dst) && self.n(dst).structure_keys.contains(&input) {
-                self.n_mut(dst).gathered.shift_remove(&input);
+            if self.topo.contains(dst) && self.topo.n(dst).structure_keys.contains(&input) {
+                self.topo.n_mut(dst).gathered.shift_remove(&input);
                 let _ = self.reshape(dst);
             }
-        }
-    }
-
-    fn port_type(&self, id: NodeId, port: &str, output: bool) -> Option<TypeId> {
-        let node = self.node(id).ok()?;
-        if output {
-            node.outputs.iter().find(|p| p.name == port).map(|p| p.ty)
-        } else {
-            node.inputs.iter().find(|p| p.name == port).map(|p| p.ty)
         }
     }
 
@@ -265,11 +293,11 @@ impl Engine {
     /// types fit. A wire whose types do not fit yet stays parked (a later
     /// retype may fit); one whose other end is gone or rewired is dropped.
     fn unpark_wires(&mut self, id: NodeId) {
-        let parked = std::mem::take(&mut self.n_mut(id).parked_wires);
+        let parked = std::mem::take(&mut self.topo.n_mut(id).parked_wires);
         let mut keep = Vec::new();
         for wire in parked {
-            let here = self.port_type(id, &wire.port, wire.output);
-            let there = self.port_type(wire.peer, &wire.peer_port, !wire.output);
+            let here = self.topo.port_type(id, &wire.port, wire.output);
+            let there = self.topo.port_type(wire.peer, &wire.peer_port, !wire.output);
             let (Some(here), Some(there)) = (here, there) else {
                 if here.is_none() && there.is_some() {
                     keep.push(wire); // the port is still away
@@ -281,7 +309,7 @@ impl Engine {
             } else {
                 (wire.peer, wire.peer_port.clone(), id, wire.port.clone(), there, here)
             };
-            if self.source_of(dst, &input).is_some() {
+            if self.topo.source_of(dst, &input).is_some() {
                 continue; // rewired meanwhile: leave it
             }
             if !self.types.can_connect(src_ty, dst_ty) {
@@ -290,8 +318,8 @@ impl Engine {
             }
             let _ = self.connect(src, &out, dst, &input, false);
         }
-        if self.contains(id) {
-            let node = self.n_mut(id);
+        if self.topo.contains(id) {
+            let node = self.topo.n_mut(id);
             keep.append(&mut node.parked_wires);
             node.parked_wires = keep;
         }
@@ -299,27 +327,25 @@ impl Engine {
 
     // ── rebinding to a new spec (P2) ─────────────────────────────
 
-    /// Bind node *id* to *spec* and *kernel* in place (P2, reconcile: a
-    /// placeholder whose plugin has loaded). The node keeps its id, uid,
-    /// title, state and every wire into or out of a port the spec keeps;
-    /// its ports and parameters become the spec's, kept ones keeping their
-    /// values (as a reshape keeps them). A caller that must not lose a
-    /// wire passes a spec that includes the node's present ports. Refused
-    /// while a job holds the node's kernel.
-    pub fn rebind(
+    /// Bind node *id* to *spec* and *kernel* in place (P2, reconcile; P4,
+    /// a reload). The node keeps its id, uid, title, state and every wire
+    /// into or out of a port the spec keeps; its ports and parameters
+    /// become the spec's, kept ones keeping their values. Refused while a
+    /// job holds the node's kernel.
+    pub(super) fn rebind(
         &mut self,
         id: NodeId,
         spec: &NodeSpec,
         kernel: Box<dyn Kernel>,
     ) -> Result<(), EngineError> {
-        if self.node(id)?.computing {
+        if self.topo.node(id)?.computing {
             return Err(EngineError::NoNode(id));
         }
         let shape =
             Shape { inputs: spec.inputs.clone(), outputs: spec.outputs.clone(), params: spec.params.clone() };
         self.apply_shape(id, shape, false);
         let hooks = kernel.hooks();
-        let node = self.n_mut(id);
+        let node = self.topo.n_mut(id);
         node.class_name = spec.class_name.clone();
         node.kernel = Some(kernel);
         node.hooks = hooks;
@@ -328,10 +354,34 @@ impl Engine {
         node.structure_keys = spec.structure_keys.clone();
         node.facts = spec.facts.clone();
         node.last_error = None;
-        self.emit(Event::Rebound(id));
-        self.set_dirty(id);
+        self.sched.emit(Event::Rebound(id));
+        self.sched.set_dirty(self.topo, id);
         Ok(())
     }
+}
+
+/// What each structure key is now, as `StructureTracker.effective_values`
+/// works it out: a control whose input is unconnected (or that has no
+/// input) gives its value; a connected input gives its last gathered
+/// upstream value, or its control's value until one has been seen. An
+/// input with no control and no gathered value makes the answer
+/// unknown (`None`): a node keeps its shape until real data arrives.
+fn effective_values(node: &NodeData) -> Option<ValueMap> {
+    let mut values = ValueMap::new();
+    for key in &node.structure_keys {
+        let control = node.store.params.get(key).filter(|p| !matches!(p.role, Role::Output | Role::Action));
+        let connected = node.inputs.iter().any(|p| &p.name == key && p.source.is_some());
+        let value = match (control, connected) {
+            (Some(p), false) => p.value.clone(),
+            _ => match (node.gathered.get(key), control) {
+                (Some(v), _) => v.clone(),
+                (None, Some(p)) => p.value.clone(),
+                (None, None) => return None,
+            },
+        };
+        values.insert(key.clone(), value);
+    }
+    Some(values)
 }
 
 /// What a reshape does to a wire on a port of type *old* that the new shape
@@ -350,30 +400,30 @@ fn wire_fate(old: TypeId, new: Option<TypeId>, carries: impl FnOnce(TypeId) -> b
 /// and flag and takes the new declaration; a new one starts from its parked
 /// value, if any, else its default. What goes is parked (with *park*) and
 /// its display dropped.
-fn reshape_params(node: &mut NodeData, specs: Vec<ParamSpec>, park: bool) {
-    let mut old = std::mem::take(&mut node.params);
+fn reshape_params(store: &mut ParamStore, specs: Vec<ParamSpec>, park: bool) {
+    let mut old = std::mem::take(&mut store.params);
     let mut params = IndexMap::new();
     for spec in specs {
         let name = spec.name.clone();
         let param = match old.shift_remove(&spec.name) {
             Some(p) => kept_param(spec, p),
-            None => new_param(node, spec),
+            None => new_param(store, spec),
         };
         params.insert(name, param);
     }
     let mut displays_gone: Vec<String> = Vec::new();
     for (name, p) in old {
         if park && p.persist {
-            node.parked_values.insert(name.clone(), p.value);
+            store.parked_values.insert(name.clone(), p.value);
         }
         if p.role == Role::Display {
             displays_gone.push(name);
         }
     }
     for name in &displays_gone {
-        node.displays.shift_remove(name);
+        store.displays.shift_remove(name);
     }
-    node.params = params;
+    store.params = params;
 }
 
 /// A parameter the new shape keeps: its value, flag and recent paths, under
@@ -391,10 +441,10 @@ fn kept_param(spec: ParamSpec, p: Param) -> Param {
 }
 
 /// A parameter the new shape brings: its parked value, else its default.
-fn new_param(node: &mut NodeData, spec: ParamSpec) -> Param {
-    let value = node.parked_values.remove(&spec.name).unwrap_or_else(|| spec.default.clone());
+fn new_param(store: &mut ParamStore, spec: ParamSpec) -> Param {
+    let value = store.parked_values.remove(&spec.name).unwrap_or_else(|| spec.default.clone());
     if spec.role == Role::Display {
-        node.displays.insert(spec.name.clone(), value.clone());
+        store.displays.insert(spec.name.clone(), value.clone());
     }
     Param {
         role: spec.role,
