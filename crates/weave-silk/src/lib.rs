@@ -71,6 +71,12 @@ pub mod kinds;
 pub mod live;
 pub mod runtime;
 
+// The process's runtime cell: `kinds` reads it when it makes a node, `runtime`
+// fills it and empties it from the host, and neither module calls the other to
+// get at it (`runtime_cell`'s note). Crate-private: the three names are public
+// through [`runtime`], which is where they always were.
+mod runtime_cell;
+
 #[cfg(feature = "gpui")]
 pub mod gpui;
 

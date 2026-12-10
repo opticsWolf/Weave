@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import (TYPE_CHECKING, Any, Dict, Iterable, List, Optional,
                     Sequence, Set, Tuple, Type, Union)
 
+from weave_node.spec.errors import SpecError
 from weave_node.spec.fields import (Action, Choice, Control, Dynamic, Input,
                                LayoutItem, Output, Role, ValueControl)
 
@@ -336,7 +337,6 @@ class StructureTracker:
 
     def build(self, facts: Dict[str, Any]) -> Layout:
         """The Layout for *facts*, validated.  Raises on a contradictory shape."""
-        from weave_node.spec.definition import SpecError
         structure = self.logic.structure(facts) if self.dynamic else Structure()
         if not isinstance(structure, Structure):
             raise SpecError(f"{self.definition.__name__}.structure() returned "

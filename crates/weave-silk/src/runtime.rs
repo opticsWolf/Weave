@@ -1,7 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The process's one `Arc<SilkRuntime>` (SILK_RUST_PLAN §4.1, §17.1 item 5).
+//! The process's one `Arc<SilkRuntime>`, built and shut down (SILK_RUST_PLAN
+//! §4.1, §17.1 item 5).
 //!
 //! [`SilkHost`] is the object Weave keeps: it builds the runtime with Weave's
 //! tokio handle, hands it out, and shuts it down in §4.1's order when the
@@ -17,8 +18,12 @@
 //! catalog's constructors read [`attached`], and every adapter
 //! ([`crate::kinds::SilkKernelAdapter`]) takes the handle from there. The cell
 //! holds a `Weak`, so it never keeps a runtime alive, and [`detach`] empties it.
+//!
+//! The cell itself lives in `runtime_cell`, one module below this one: the
+//! catalog's constructors need it too, and this is the module that registers
+//! them. The three names are re-exported here, so they are the API they were.
 
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::{Arc, RwLock};
 
 use silk_runtime::{RuntimeConfig, RuntimeError, RuntimeStatus, ShutdownReport, SilkRuntime};
 use weave_control::RpcError;
@@ -28,28 +33,7 @@ use weave_core::kernels::Catalog;
 
 use crate::control::{Timeout, wait};
 
-/// The runtime catalog constructors find: a `Weak`, so the cell never keeps a
-/// runtime alive.
-static PROCESS_RUNTIME: RwLock<Option<Weak<SilkRuntime>>> = RwLock::new(None);
-
-/// Make *runtime* the process's runtime: what [`crate::kinds::register_catalog`]
-/// and [`SilkHost`] do, and the only writer.
-pub fn attach(runtime: &Arc<SilkRuntime>) {
-    let mut slot = PROCESS_RUNTIME.write().unwrap_or_else(|e| e.into_inner());
-    *slot = Some(Arc::downgrade(runtime));
-}
-
-/// The process's runtime, when one is attached and still alive.
-pub fn attached() -> Option<Arc<SilkRuntime>> {
-    let slot = PROCESS_RUNTIME.read().unwrap_or_else(|e| e.into_inner());
-    slot.as_ref().and_then(Weak::upgrade)
-}
-
-/// Forget the process's runtime: a test's temporary one, after its assertions.
-pub fn detach() {
-    let mut slot = PROCESS_RUNTIME.write().unwrap_or_else(|e| e.into_inner());
-    *slot = None;
-}
+pub use crate::runtime_cell::{attach, attached, detach};
 
 // ── sessions: Silk inside `weave-control` ────────────────────────────────
 
@@ -266,10 +250,7 @@ impl Drop for SilkHost {
     /// Leave the process cell pointing at nothing: a test that drops its host
     /// must not leave a dead `Weak` behind for the next one to find.
     fn drop(&mut self) {
-        let mut slot = PROCESS_RUNTIME.write().unwrap_or_else(|e| e.into_inner());
-        if slot.as_ref().is_some_and(|weak| weak.ptr_eq(&Arc::downgrade(&self.runtime))) {
-            *slot = None;
-        }
+        crate::runtime_cell::detach_if(&self.runtime);
     }
 }
 

@@ -11,6 +11,8 @@
 
 use std::collections::BTreeSet;
 
+use gpui_kit::component::input::AnyInputState;
+
 use super::*;
 
 /// The place of a field that shows in a node's own body.
@@ -130,6 +132,22 @@ fn markdown_placeholder(f: &Field) -> String {
         .and_then(J::as_str)
         .filter(|p| !p.is_empty())
         .map_or_else(|| "Click to edit Markdown...".to_string(), str::to_string)
+}
+
+/// What an editor shows, and whether the keyboard is in it: the one question a
+/// test asks of a Markdown source ([`WeaveWindow::markdown_source`]), a
+/// multi-line box ([`WeaveWindow::text_area_text`]) and a code editor
+/// ([`WeaveWindow::code_text`]).
+///
+/// The three maps hold two state types, so this reads through the kit's
+/// [`AnyInputState`], which holds either; a caller passes its own entity.
+fn text_and_focus(
+    editor: Option<impl Into<AnyInputState>>,
+    window: &Window,
+    cx: &gpui_kit::App,
+) -> Option<(String, bool)> {
+    let editor: AnyInputState = editor?.into();
+    Some((editor.value(cx).to_string(), editor.focus_handle(cx).is_focused(window)))
 }
 
 /// The inline editors as the window shows them: one row's widget, a Markdown
@@ -417,8 +435,7 @@ impl WeaveWindow {
         window: &Window,
         cx: &gpui_kit::App,
     ) -> Option<(String, bool)> {
-        let state = self.edits.markdown_edits.get(&FieldKey::at(uid, name, place))?.read(cx);
-        Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
+        text_and_focus(self.edits.markdown_edits.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
     }
 
     /// Source code, as Qt's `CodeWidget` shows it: a `code` field in an
@@ -595,8 +612,7 @@ impl WeaveWindow {
         window: &Window,
         cx: &gpui_kit::App,
     ) -> Option<(String, bool)> {
-        let state = self.edits.text_areas.get(&FieldKey::at(uid, name, place))?.read(cx);
-        Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
+        text_and_focus(self.edits.text_areas.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
     }
 
     /// Commit the code editor in *slot*'s text, if it was edited.
@@ -740,7 +756,6 @@ impl WeaveWindow {
         window: &Window,
         cx: &gpui_kit::App,
     ) -> Option<(String, bool)> {
-        let state = self.edits.code_editors.get(&FieldKey::at(uid, name, place))?.read(cx);
-        Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
+        text_and_focus(self.edits.code_editors.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
     }
 }
