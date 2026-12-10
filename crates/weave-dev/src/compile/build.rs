@@ -424,7 +424,7 @@ fn manifest_text(plan: &CompilePlan, lib_ident: &str, path: &str, sha256: Option
     text.push_str("publisher = \"local\"\n");
     text.push_str(&format!("id = \"{lib_ident}\"\n"));
     text.push_str("version = \"0.1.0\"\n");
-    text.push_str("weave = \">=0.1, <0.2\"\n");
+    text.push_str(&format!("weave = \"{}\"\n", crate::weave_version_range()));
     text.push_str("\n[capabilities]\n");
     if plan.target == CompileTarget::Node {
         text.push_str("threads = true\n");

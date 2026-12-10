@@ -145,6 +145,7 @@ pub(crate) fn manifest(
     threads: bool,
 ) -> String {
     let caps = if threads { "\n[capabilities]\nthreads = true\n" } else { "" };
+    let range = crate::weave_version_range();
     format!(
         r#"format = "weave-plugin 1.1"
 
@@ -152,7 +153,7 @@ pub(crate) fn manifest(
 publisher = "{publisher}"
 id = "{id}"
 version = "0.1.0"
-weave = ">=0.1, <0.2"
+weave = "{range}"
 name = "{name}"
 {caps}
 [[component]]

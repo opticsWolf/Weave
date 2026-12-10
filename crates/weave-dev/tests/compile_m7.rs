@@ -285,6 +285,9 @@ fn a_multi_suite_graph_compiles_to_all_four_headless_targets() {
     assert!(manifest.contains("threads = true"), "{manifest}");
     assert!(manifest.contains("fs = [\"$PROJECT\"]"), "{manifest}");
     assert!(manifest.contains("contract = \"weave-node 1.3\""), "{manifest}");
+    // The packaged set names the Weave that just built it, not a range that
+    // went stale at the last release (N13).
+    assert!(manifest.contains(&format!("weave = \"{}\"", weave_dev::weave_version_range())), "{manifest}");
     // The C header declares the ABI the archive speaks.
     let header = fs::read_to_string(tmp.join("dist-lib-node").join("pipeline.h")).expect("a header");
     assert!(header.contains("void pipeline_evaluate(WeaveNamed* inputs"), "{header}");

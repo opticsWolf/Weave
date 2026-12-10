@@ -136,13 +136,17 @@ fn datatypes_are_canonical() {
 
 // --- the manifest reader -----------------------------------------------------
 
-const MANIFEST: &str = r#"format = "weave-plugin 1.1"
+/// A set manifest as this binary writes one: its `weave` range comes from
+/// `weave_version_range`, so the fixture cannot name another Weave (N13).
+fn manifest_text() -> String {
+    format!(
+        r#"format = "weave-plugin 1.1"
 
 [plugin]
 publisher = "acme"   # a comment
 id = "acme"
 version = "0.1.0"
-weave = ">=0.1, <0.2"
+weave = "{}"
 
 [capabilities]
 fs = ["$PROJECT"]
@@ -163,7 +167,10 @@ contract = "weave-node 1.3"
 [build.static]
 path = "kernels"
 crate = "acme-kernels"
-"#;
+"#,
+        crate::weave_version_range()
+    )
+}
 
 #[test]
 fn the_manifest_reader_reads_what_a_compile_asks() {
@@ -173,7 +180,8 @@ fn the_manifest_reader_reads_what_a_compile_asks() {
     fs::create_dir_all(&kernels).unwrap();
     fs::write(kernels.join("Cargo.toml"), "[package]\nname = \"acme-kernels\"\n").unwrap();
 
-    let manifest = parse_manifest(&dir, MANIFEST).expect("valid manifest parses");
+    let text = manifest_text();
+    let manifest = parse_manifest(&dir, &text).expect("valid manifest parses");
     assert_eq!(manifest.set_id, "acme");
     assert_eq!(manifest.components.len(), 2);
     assert_eq!(manifest.components[0].provider, weave_plugin::ProviderKind::Native);
@@ -184,7 +192,7 @@ fn the_manifest_reader_reads_what_a_compile_asks() {
     assert_eq!(manifest.static_crate_name.as_deref(), Some("acme-kernels"));
 
     // Inline `[build] static = { path = ... }` works through `weave_plugin::parse`.
-    let inline = MANIFEST.replace(
+    let inline = text.replace(
         "[build.static]\npath = \"kernels\"\ncrate = \"acme-kernels\"",
         "[build]\nstatic = { path = \"kernels\" }",
     );
@@ -193,11 +201,11 @@ fn the_manifest_reader_reads_what_a_compile_asks() {
     assert_eq!(parsed.static_crate_name, None);
 
     // A path that names the manifest itself resolves to its folder.
-    let direct = MANIFEST.replace("path = \"kernels\"", "path = \"kernels/Cargo.toml\"");
+    let direct = text.replace("path = \"kernels\"", "path = \"kernels/Cargo.toml\"");
     assert_eq!(parse_manifest(&dir, &direct).unwrap().static_crate.as_deref(), Some(kernels.as_path()));
 
     // A path with no `Cargo.toml` behind it is no crate: nothing to link.
-    let missing = MANIFEST.replace("path = \"kernels\"", "path = \"elsewhere\"");
+    let missing = text.replace("path = \"kernels\"", "path = \"elsewhere\"");
     assert!(parse_manifest(&dir, &missing).unwrap().static_crate.is_none());
 
     // A broken manifest returns None rather than guessing.
