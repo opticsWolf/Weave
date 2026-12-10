@@ -142,7 +142,16 @@ impl Focusable for NodePanel {
 impl Render for NodePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key = self.key.clone();
-        let body = self.weave.update(cx, |w, cx| w.panel_body(&key, window, cx)).ok();
+        // The window lends the inspector a read-only view of itself and
+        // its editors; the panel's widgets answer with commands.
+        let body = self
+            .weave
+            .update(cx, |w, cx| {
+                let target = w.panel_target(&key);
+                let mut ictx = crate::inspector_pane::inspector_ctx!(w, cx);
+                w.inspector.panel_body(&mut ictx, &key, target, window, cx)
+            })
+            .ok();
         div().size_full().children(body)
     }
 }
@@ -1159,7 +1168,7 @@ impl WeaveWindow {
     pub(crate) fn layouts_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let draft = self.inspector.layout_draft.clone()?;
         let handle = cx.entity().downgrade();
-        self.ensure_lace(cx);
+        ensure_lace(&self.theme, cx);
         let button = |id: String, label: &str, on: ButtonAction| {
             let h = handle.clone();
             div().debug_selector(sel(id.clone())).child(crate::lace_button(id, label).on_click(
@@ -1901,41 +1910,6 @@ impl WeaveWindow {
             client: self.canvas.client.shared(),
             notice: self.ext_notice.clone(),
         })
-    }
-
-    pub(crate) fn build_field_ctx(
-        &self,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        zoom: f32,
-        cx: &Context<Self>,
-    ) -> weave_gpui_ext::FieldCtx {
-        let (node_kind, displays) = self
-            .canvas
-            .graph
-            .nodes
-            .get(uid)
-            .map(|n| (n.kind.clone(), n.displays.clone()))
-            .unwrap_or_default();
-        let scope = f.name.as_deref().and_then(|n| displays.get(n).cloned());
-        let default = f.name.as_deref().and_then(|n| {
-            self.canvas
-                .kinds
-                .get(&node_kind)
-                .and_then(|decl| Form::from_declaration(decl).get(n).map(|d| d.value.clone()))
-        });
-        weave_gpui_ext::FieldCtx::new(
-            uid,
-            node_kind,
-            f.clone(),
-            displays,
-            scope,
-            default,
-            place,
-            zoom,
-            self.extension_host(cx),
-        )
     }
 }
 

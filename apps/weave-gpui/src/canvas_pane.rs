@@ -1455,8 +1455,9 @@ impl WeaveWindow {
                     let extra = if tall > 0 { (spare.max(0.0) / tall as f64) as f32 } else { 0.0 };
                     let mut any = false;
                     for f in &fields {
-                        if let Some(row) =
-                            self.node_field(&uid, f, RowGeometry { zoom: z, extra, column }, window, cx)
+                        let geometry = RowGeometry { zoom: z, extra, column };
+                        let mut ictx = crate::inspector_pane::inspector_ctx!(self, cx);
+                        if let Some(row) = self.inspector.node_field(&mut ictx, &uid, f, geometry, window, cx)
                         {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
@@ -1831,7 +1832,7 @@ impl WeaveWindow {
     /// The handles between its panes: Lace's splitter grip, lit (accent,
     /// thicker) under the pointer or while dragged.
     fn group_gutters(&self, gb: &weave_view::GroupBox, r: &Rect, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        self.ensure_lace(cx);
+        ensure_lace(&self.theme, cx);
         let style = cx.global::<lace_widgets::LaceStyle>().clone();
         let vp = self.canvas.viewport;
         let uid = &gb.uid;

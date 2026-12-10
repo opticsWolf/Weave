@@ -6,7 +6,7 @@
 //!
 //! The graph's **mirror contract** is the whole UI: one control, `Action`
 //! button, `Progress` bar or `Display` per mirrored field, each in a panel of
-//! its own ([`panel_body`](WeaveWindow::panel_body) draws them exactly as a
+//! its own (the inspector's panel body draws them exactly as a
 //! mirror does in Weave), around no canvas at all. There is nothing to pan,
 //! nothing to select and nothing to place: the editor's canvas panel is never
 //! built, so `debug_bounds("canvas")` is `None` in an app and its toolbar --
@@ -207,8 +207,8 @@ impl WeaveWindow {
                     slot = slot.text_color(cx.theme().colors.primary);
                 }
                 let handle = cx.entity().downgrade();
-                let button =
-                    self.push_button(format!("app-dock:{id}"), &label, true, cx).on_click(move |_, cx| {
+                let button = crate::push_button(&self.theme, format!("app-dock:{id}"), &label, true, cx)
+                    .on_click(move |_, cx| {
                         let id = id.clone();
                         let _ = handle.update(cx, |w, cx| w.toggle_ext_panel(&id, cx));
                     });
@@ -233,9 +233,10 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let handle = cx.entity().downgrade();
-        let button = self.push_button(id.to_string(), label, true, cx).on_click(move |_, cx| {
-            let _ = handle.update(cx, |w, cx| on(w, cx));
-        });
+        let button =
+            crate::push_button(&self.theme, id.to_string(), label, true, cx).on_click(move |_, cx| {
+                let _ = handle.update(cx, |w, cx| on(w, cx));
+            });
         div().debug_selector(sel(id.to_string())).child(button).into_any_element()
     }
 }

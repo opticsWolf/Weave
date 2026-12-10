@@ -7,6 +7,7 @@
 use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
 use serde_json::{Value as J, json};
 use weave_gpui::WeaveWindow;
+use weave_gpui::inspector_pane::{InspectorCommand, menu_field};
 use weave_view::{Client, LineClient, Local, Outcome};
 
 fn leak(s: String) -> &'static str {
@@ -344,7 +345,8 @@ fn a_history_path_field_offers_its_recent_paths(cx: &mut TestAppContext) {
     let f = s.view.read_with(&s.vcx, |w, _| {
         w.canvas.form(&m).unwrap().fields.into_iter().find(|f| f.name.as_deref() == Some("op")).unwrap()
     });
-    s.view.update(&mut s.vcx, |w, cx| w.choose_path(&m, &f, "Subtract (A - B)", cx));
+    let choose = InspectorCommand::ChoosePath { uid: m.clone(), field: f, path: "Subtract (A - B)".into() };
+    s.view.update(&mut s.vcx, |w, cx| w.inspector_command(choose, cx));
     assert_eq!(param(&mut s, &m, "op"), json!("Subtract (A - B)"));
 }
 
@@ -503,17 +505,19 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
         s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(),
         "the table on the node"
     );
-    let grid = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).expect("a table model");
+    let grid =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "grid", "node")).expect("a table model");
     let (headers, rows) = s.vcx.update(|_, cx| (grid.read(cx).headers().to_vec(), grid.read(cx).rows()));
     assert_eq!(headers, vec!["a", ""], "padded headers");
     assert_eq!(rows, vec![vec![Value::Int(1), Value::from("x")]]);
-    let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "op", "node")).expect("a tree view");
+    let view = s.view.read_with(&s.vcx, |w, _| w.inspector.item_view(&m, "op", "node")).expect("a tree view");
     s.vcx.update(|_, cx| view.update(cx, |v, cx| v.select(2, cx)));
     refresh(&mut s);
     assert_eq!(param(&mut s, &m, "op"), json!("Multiply"), "the picked item's value");
     // Ticks: a ticked parent ticks its children.
     redeclare_op(&mut s, &m, json!({"kind": "tree", "options": tree, "checkable": true}), None);
-    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "op", "node")).expect("a tree model");
+    let model =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "op", "node")).expect("a tree model");
     s.vcx.update(|_, cx| {
         model.update(cx, |md, cx| {
             for (node, state) in md.set_check(0, CheckState::Checked) {
@@ -531,7 +535,8 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
         w.edit_field(&m, &f, json!([[1, 2.5]]), cx);
     });
     refresh(&mut s);
-    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "op", "node")).expect("a table model");
+    let model =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "op", "node")).expect("a table model");
     s.vcx.update(|_, cx| {
         model.update(cx, |md, cx| {
             md.set(0, 1, 4.0);
@@ -616,7 +621,8 @@ fn a_permission_tree_lists_through_the_host_and_cycles_a_paths_mode(cx: &mut Tes
         s.vcx.debug_bounds(leak(format!("node-field:{m}:modes:items"))).is_some(),
         "the tree on the node"
     );
-    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("a tree model");
+    let model =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "modes", "node")).expect("a tree model");
     let rows = |s: &mut Shell, parent: Option<usize>| {
         s.vcx.update(|_, cx| {
             let md = model.read(cx);
@@ -690,7 +696,10 @@ fn a_permission_tree_opens_and_closes_its_folders_in_every_place_it_shows(cx: &m
     let m = add(&mut s, scoped::KIND, [40.0, 40.0], json!({"root": r}));
     call(&mut s, "graph.evaluate", json!({}));
     refresh(&mut s);
-    let node = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("the node's tree");
+    let node = s
+        .view
+        .read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "modes", "node"))
+        .expect("the node's tree");
     let first =
         |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, parent: Option<usize>| {
             s.vcx.update(|_, cx| md.read(cx).children(parent).first().copied())
@@ -718,11 +727,11 @@ fn a_permission_tree_opens_and_closes_its_folders_in_every_place_it_shows(cx: &m
     refresh(&mut s);
     let place = s
         .view
-        .read_with(&s.vcx, |w, _| w.item_places(&m, "modes"))
+        .read_with(&s.vcx, |w, _| w.inspector.item_places(&m, "modes"))
         .into_iter()
         .find(|p| p != "node")
         .expect("the inspector shows the tree too");
-    let panel = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", &place)).unwrap();
+    let panel = s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "modes", &place)).unwrap();
     let ptop = first(&mut s, &panel, None).unwrap();
     let psub = first(&mut s, &panel, Some(ptop)).unwrap();
     let pdeep = first(&mut s, &panel, Some(psub)).unwrap();
@@ -764,8 +773,10 @@ fn a_permission_trees_menu_sets_a_level_or_everything_and_keeps_folders_open(cx:
     let m = add(&mut s, scoped::KIND, [40.0, 40.0], json!({"root": r}));
     call(&mut s, "graph.evaluate", json!({}));
     refresh(&mut s);
-    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("a tree model");
-    let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "modes", "node")).expect("a tree view");
+    let model =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "modes", "node")).expect("a tree model");
+    let view =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_view(&m, "modes", "node")).expect("a tree view");
     let child = |s: &mut Shell, parent: usize, i: usize| {
         s.vcx.update(|_, cx| model.read(cx).children(Some(parent))[i])
     };
@@ -877,7 +888,8 @@ fn an_array_table_display_reads_only_the_rows_it_draws(cx: &mut TestAppContext) 
         s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(),
         "the table on the node"
     );
-    let grid = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).expect("a table model");
+    let grid =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "grid", "node")).expect("a table model");
     let fetched = |asked: &std::rc::Rc<std::cell::RefCell<Vec<(usize, usize)>>>| -> usize {
         asked.borrow().iter().map(|w| w.1).sum()
     };
@@ -891,7 +903,8 @@ fn an_array_table_display_reads_only_the_rows_it_draws(cx: &mut TestAppContext) 
     });
     assert!(fetched(&asked) < 2_000, "a window, not the array: {:?}", asked.borrow());
     // Scrolled half-way: that window is read, and only it.
-    let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "grid", "node")).expect("a table view");
+    let view =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_view(&m, "grid", "node")).expect("a table view");
     let before = fetched(&asked);
     s.vcx.update(|_, cx| view.update(cx, |v, cx| v.select(500_000, cx)));
     s.vcx.update(|w, _| w.refresh());
@@ -901,9 +914,10 @@ fn an_array_table_display_reads_only_the_rows_it_draws(cx: &mut TestAppContext) 
     // A new array (another describe): the same view, read again.
     call(&mut s, "node.rename", json!({"uid": m, "title": "Again"}));
     refresh(&mut s);
-    let again = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "grid", "node")).expect("a table view");
+    let again =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_view(&m, "grid", "node")).expect("a table view");
     assert_eq!(again.entity_id(), view.entity_id(), "it keeps its view and scroll");
-    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).unwrap();
+    let model = s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "grid", "node")).unwrap();
     assert_eq!(model.entity_id(), grid.entity_id());
 }
 
@@ -953,7 +967,8 @@ fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) 
     refresh(&mut s);
     assert_eq!(param(&mut s, &m, "op"), json!([first]), "removed");
     // An item edited in place.
-    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "op", "node")).expect("a list model");
+    let model =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "op", "node")).expect("a list model");
     s.vcx.update(|_, cx| {
         model.update(cx, |md, cx| {
             md.set(0, 0, "edited");
@@ -977,7 +992,8 @@ fn a_folder_list_adds_each_picked_folder_once(cx: &mut TestAppContext) {
     // What the folder dialog hands back goes through list_add_path.
     let slot = (m.clone(), "op".to_string(), "node".to_string());
     for picked in ["D:/data/a", "D:/data/b", "D:/data/a"] {
-        s.view.update(&mut s.vcx, |w, cx| w.list_add_path(&slot, picked, cx));
+        let add = InspectorCommand::ListAddPath { slot: slot.clone(), path: picked.into() };
+        s.view.update(&mut s.vcx, |w, cx| w.inspector_command(add, cx));
         refresh(&mut s);
     }
     assert_eq!(
@@ -1726,6 +1742,48 @@ fn escape_closes_the_group_dialog_and_gives_the_canvas_its_keys_back(cx: &mut Te
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.len()) == 1, "Escape sends nothing");
     s.vcx.simulate_keystrokes("ctrl-a");
     assert!(selected(&mut s) >= 2, "the canvas has its keys back");
+}
+
+/// AM-26: the inspector is a component of its own, drawn from a view of the
+/// window, and its text boxes keep their focus handles through that. A click
+/// in a panel's text box gives it the keyboard (the canvas's keys do not act
+/// there), Enter commits what was typed, the box keeps the
+/// keyboard through the frames that follow, and a click on the canvas gives
+/// the canvas its keys back.
+#[gpui_kit::test]
+fn an_inspector_text_box_holds_the_keyboard_and_commits_on_enter(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    // A text-kind op (the helper adds a second node to pick the kind up).
+    redeclare_op(&mut s, &m, json!({"kind": "text"}), None);
+    let selected = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len());
+    click(&mut s, format!("header:{m}"));
+    assert_eq!(selected(&mut s), 1);
+    assert!(s.vcx.debug_bounds("field:op:input").is_some(), "the inspector shows the text box");
+
+    click(&mut s, "field:op:input".into());
+    s.vcx.simulate_keystrokes("ctrl-a");
+    assert_eq!(selected(&mut s), 1, "Ctrl+A selects the box's text, not every node");
+    s.vcx.simulate_input("Multiply (A * B)");
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)"), "Enter commits it");
+
+    // The panel has been drawn again since; the box still has the keyboard.
+    s.vcx.simulate_input("!");
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)!"), "the box kept its focus");
+    s.vcx.simulate_keystrokes("ctrl-a");
+    assert_eq!(selected(&mut s), 1, "the canvas's keys still do not act in the box");
+
+    let canvas = s.vcx.debug_bounds("canvas").expect("the canvas");
+    let empty = gpui_kit::point(canvas.right() - gpui_kit::px(20.0), canvas.bottom() - gpui_kit::px(20.0));
+    s.vcx.simulate_click(empty, Modifiers::none());
+    s.vcx.run_until_parked();
+    s.vcx.simulate_keystrokes("ctrl-a");
+    assert_eq!(selected(&mut s), 2, "a click on the canvas gives it its keys back");
 }
 
 #[gpui_kit::test]
@@ -2844,7 +2902,9 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
     // Unregistered x-unknown.knob renders read-only opaque fallback in node & inspector, and is read-only in menu_field.
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{uid}:knob:opaque"))).is_some());
     assert!(s.vcx.debug_bounds("field:knob:opaque").is_some());
-    let knob_enabled = s.view.read_with(&s.vcx, |w, _| w.menu_field(&uid, "knob").unwrap().0.enabled);
+    let knob_enabled = s
+        .view
+        .read_with(&s.vcx, |w, _| menu_field(&w.canvas, w.extensions(), &uid, "knob").unwrap().0.enabled);
     assert!(!knob_enabled, "unregistered opaque control must be read-only in field menu");
 
     // Action button sends `"action"` (not `"name"`) to `node.press`.

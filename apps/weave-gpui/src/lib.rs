@@ -111,8 +111,10 @@ pub(crate) use canvas_pane::Stroke;
 use dock::DockHost;
 use edit_buffer::EditBuffer;
 pub(crate) use edit_buffer::FieldKey;
-use inspector_pane::InspectorPane;
-pub(crate) use inspector_pane::{RowGeometry, caption_column, input_text, paint_permissions};
+use inspector_pane::InspectorPanel;
+pub(crate) use inspector_pane::{
+    RowGeometry, caption_column, ensure_lace, input_text, paint_permissions, push_button,
+};
 use menu::MenuController;
 pub use menu::{CanvasMenu, MenuItem, MenuTarget};
 use theme::{
@@ -304,7 +306,7 @@ fn hsla(c: Rgba) -> Hsla {
 
 /// Lace's `QPushButton` labelled *label*, with `SyncButton`'s icon for it;
 /// a one-character label (an arrow) keeps to its own width. The caller
-/// has the Lace style installed (`WeaveWindow::ensure_lace`).
+/// has the Lace style installed (`ensure_lace`).
 pub(crate) fn lace_button(id: impl Into<SharedString>, label: &str) -> PushButton {
     let button = PushButton::new(ElementId::Name(id.into()), label.to_string());
     let button = if label.chars().count() == 1 { button.min_width(0.0) } else { button };
@@ -436,9 +438,9 @@ pub struct WeaveWindow {
     pub center_on_open: bool,
     /// The inline editors: text inputs, code, multi-line text, Markdown.
     pub(crate) edits: EditBuffer,
-    /// The node panels' own state: their tree and table views, the layouts
-    /// dialog.
-    pub(crate) inspector: InspectorPane,
+    /// The node panels ([`InspectorPanel`]): their tree and table views, the
+    /// layouts dialog.
+    pub inspector: InspectorPanel,
     subscriptions: Vec<Subscription>,
     /// The canvas's focus: its key bindings act while it holds it.
     focus: Option<gpui_kit::FocusHandle>,
@@ -618,8 +620,9 @@ impl weave_gpui_ext::ExtensionHost for WeaveHost {
     }
 
     fn press_action(&self, uid: &str, name: &str, cx: &mut App) {
+        let (uid, name) = (uid.to_string(), name.to_string());
         let _ = self.window.update(cx, |w, cx| {
-            w.press(uid, name, cx);
+            w.inspector_command(inspector_pane::InspectorCommand::Press { uid, name }, cx);
         });
     }
 
@@ -668,7 +671,7 @@ impl WeaveWindow {
             theme,
             center_on_open: false,
             edits: EditBuffer::default(),
-            inspector: InspectorPane::default(),
+            inspector: InspectorPanel::default(),
             subscriptions: Vec::new(),
             focus: None,
             font: None,
@@ -902,7 +905,7 @@ impl WeaveWindow {
         let r = match action {
             A::Open(uid) => {
                 let Some(group) = GroupSnapshot::of(&self.canvas, &uid) else { return };
-                self.ensure_lace(cx);
+                ensure_lace(&self.theme, cx);
                 let dialog = cx.new(|cx| GroupDialog::new(group, window, cx));
                 cx.subscribe_in(&dialog, window, |w, _, a: &A, window, cx| {
                     w.group_dialog_action(a.clone(), window, cx);
@@ -937,6 +940,38 @@ impl WeaveWindow {
         self.group_dialog = None;
         self.report(r);
         self.focus_canvas(window, cx);
+        cx.notify();
+    }
+
+    /// Run what the inspector ([`inspector_pane`]) asks for: send an edit,
+    /// press an action, pin a panel, remember a path; anything its own views
+    /// reported goes back to it, and what that asks for in turn is run here
+    /// too. The inspector never sees the window: it draws from a read-only
+    /// view of it and reaches it only through this.
+    pub fn inspector_command(&mut self, command: inspector_pane::InspectorCommand, cx: &mut Context<Self>) {
+        use inspector_pane::InspectorCommand as C;
+        let mut queue = std::collections::VecDeque::from([command]);
+        while let Some(command) = queue.pop_front() {
+            match command {
+                C::SetParam { uid, field, value } => self.edit_field(&uid, &field, value, cx),
+                C::Press { uid, name } => {
+                    let r = self.canvas.client.call("node.press", json!({"uid": uid, "action": name}));
+                    self.report(r);
+                    let r = self.canvas.sync();
+                    self.report(r);
+                }
+                C::RememberPath { uid, name, path } if !path.trim().is_empty() => {
+                    let r = self.canvas.remember_path(&uid, &name, &path);
+                    self.report(r);
+                }
+                C::RememberPath { .. } => {}
+                C::TogglePin(key) => self.toggle_pin(&key, cx),
+                other => {
+                    let emit = inspector_pane::Emitter::of(cx);
+                    queue.extend(self.inspector.handle(other, &self.canvas, &emit, cx));
+                }
+            }
+        }
         cx.notify();
     }
 
