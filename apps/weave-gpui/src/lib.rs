@@ -38,8 +38,9 @@
 //! Each part of that lives in its own module: [`edit_buffer`] (the inline
 //! editors and their flush points), [`canvas_pane`] (the node cards and the
 //! canvas's own hover and animation state), [`inspector_pane`] (the panels and
-//! field forms), [`menu`] (the menus, the toolbar and the actions they run) and
-//! [`dock`] (the dock, its panels and the layouts). [`WeaveWindow`] is what
+//! field forms), [`menu`] (the menus and the toolbar, which send typed
+//! [`MenuCommand`]s the window runs through `dispatch_menu_command`, in
+//! `menu_run`) and [`dock`] (the dock, its panels and the layouts). [`WeaveWindow`] is what
 //! holds them together, and `render` is pure: no frame commits an edit or
 //! writes the title (`09` §A5.2).
 //!
@@ -88,6 +89,7 @@ pub mod icons;
 pub mod inspector_pane;
 pub mod map;
 pub mod menu;
+mod menu_run;
 pub mod pulse;
 pub mod theme;
 #[doc(hidden)]
@@ -115,8 +117,7 @@ use inspector_pane::InspectorPanel;
 pub(crate) use inspector_pane::{
     RowGeometry, caption_column, ensure_lace, input_text, paint_permissions, push_button,
 };
-use menu::MenuController;
-pub use menu::{CanvasMenu, MenuItem, MenuTarget};
+pub use menu::{CanvasMenu, MenuCommand, MenuController, MenuItem, MenuTarget};
 use theme::{
     NodeTheme, Rgba, blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha,
 };
@@ -328,24 +329,6 @@ fn label_glyph(label: &str) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
     })
 }
 
-/// A Lace `PushButton` labelled *label*, under the debug selector *selector*
-/// (the button's own element id is `selector:button`), wired to *on* on the
-/// window *handle*: one of the relaunch banner's two answers (§17.3).
-fn banner_button(
-    selector: &str,
-    label: &str,
-    handle: gpui_kit::WeakEntity<WeaveWindow>,
-    on: fn(&mut WeaveWindow),
-) -> AnyElement {
-    let button = lace_button(format!("{selector}:button"), label).on_click(move |_, cx| {
-        let _ = handle.update(cx, |w, cx| {
-            on(w);
-            cx.notify();
-        });
-    });
-    div().debug_selector(sel(selector.to_string())).child(button).into_any_element()
-}
-
 /// Qt's `PortLabel` text: the port and its type.
 /// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
 fn round_stroke(width: f32) -> PathBuilder {
@@ -424,11 +407,10 @@ pub struct WeaveWindow {
     pub status: Option<String>,
     /// The last gesture's outcome (tests read it).
     pub last_outcome: Option<Outcome>,
-    /// The open menu: a right-click's, or the catalog a wire let go over
-    /// nothing opens.
-    pub menu: Option<CanvasMenu>,
-    /// The menu's own input, focus and right-click state.
-    pub(crate) menus: MenuController,
+    /// The menus ([`MenuController`]): the open one (a right-click's, or the
+    /// catalog a wire let go over nothing opens), its own input and focus,
+    /// and the right-click state.
+    pub menus: MenuController,
     pub renders: usize,
     /// The node theme the canvas is drawn in.
     pub theme: NodeTheme,
@@ -665,7 +647,6 @@ impl WeaveWindow {
             },
             status: None,
             last_outcome: None,
-            menu: None,
             menus: MenuController::default(),
             renders: 0,
             theme,
@@ -975,6 +956,71 @@ impl WeaveWindow {
         cx.notify();
     }
 
+    /// Run what a menu, the toolbar, the relaunch banner or a canvas key asks
+    /// for ([`menu`]): the one way a [`MenuCommand`] reaches the window. What
+    /// an editor still holds is committed first, once, whatever the command
+    /// -- a menu entry reads or replaces the graph, so a pending edit must not
+    /// be lost to it (`09` §A5.2); the menus themselves never flush. `false`
+    /// for an unknown canvas command or a theme file that would not load.
+    pub fn dispatch_menu_command(
+        &mut self,
+        command: MenuCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.flush_all_edits(cx);
+        let done = menu_run::run(self, command, window, cx);
+        cx.notify();
+        done
+    }
+
+    /// Give the canvas the keyboard (a click on it, a toolbar button).
+    pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        window.focus(&focus, cx);
+    }
+
+    /// Draw every widget, menu and panel at central font scale *scale*
+    /// (clamped to Lace's range), and keep it in the settings. The canvas's
+    /// nodes draw their text at it too, times the zoom, their rows grown
+    /// to fit.
+    pub fn set_font_scale(&mut self, scale: f32, cx: &mut App) {
+        let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
+        let scale = scale.clamp(lo, hi);
+        lace_widgets::set_font_scale(scale, cx);
+        if self.font_scale != scale {
+            self.font_scale = scale;
+            self.canvas.set_metrics(metrics_for(&self.theme, scale));
+            // Rows and bodies grow with it, so their measures do too.
+            self.install_measures();
+            self.minimap_command(map::MapCommand::SaveSettings);
+        }
+    }
+
+    /// Draw in theme *name* (`dark`, `dark_neo`, ...; see
+    /// [`theme::theme_names`], and the files loaded): the canvas and the kit
+    /// chrome, which `lace-gpui` skins from the same Lace palette. `false`
+    /// for a name that is none of them.
+    pub fn set_theme(&mut self, name: &str, cx: &mut App) -> bool {
+        let file = self.file_themes.iter().find(|t| t.name == name).cloned();
+        let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
+        lace_gpui::skin::apply_spec(&theme.chrome, cx);
+        lace_widgets::install(
+            lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)),
+            cx,
+        );
+        if self.font.is_none() {
+            let installed = cx.text_system().all_font_names();
+            self.font =
+                NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
+        }
+        self.canvas.set_metrics(metrics_for(&theme, self.font_scale));
+        self.theme = theme;
+        self.install_measures();
+        self.restyle_dock(cx);
+        true
+    }
+
     /// Run what the minimap asks for ([`map`]): pan, snap, reset, fit, or
     /// keep the window's settings (its own, the grid, wires, theme, font
     /// scale and recent files) in, or read them from, the settings file.
@@ -1072,10 +1118,12 @@ impl Render for WeaveWindow {
         // that handlers without one (`poll`, an edit, a client's call) do not
         // have; see `WeaveWindow::place_dock` (N7).
         self.place_dock(window, cx);
-        let toolbar = self.toolbar(cx);
+        let file_tool = self.file_tool(cx);
+        let bar = menu::MenuBar::of(self);
+        let toolbar = bar.toolbar(file_tool, cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (never acted on by itself, D79).
-        let banner = self.relaunch_banner_element(cx);
+        let banner = bar.banner(cx);
         let dock = self.sidebars.clone();
         let dialog = self.layouts_dialog(cx);
         let group_dialog = self.group_dialog.clone();
@@ -1096,7 +1144,7 @@ impl Render for WeaveWindow {
                 let f = focus.clone();
                 root = root.on_action(cx.listener(move |this, _: &canvas_action::$t, window, cx| {
                     if f.is_focused(window) {
-                        this.run_action(actions::$id, cx);
+                        this.dispatch_menu_command(MenuCommand::Action(actions::$id), window, cx);
                     } else {
                         cx.propagate();
                     }

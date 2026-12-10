@@ -363,7 +363,9 @@ fn fixture(rel: &str) -> String {
 /// window.
 fn fit(s: &mut Shell) {
     refresh(s);
-    s.view.update(&mut s.vcx, |w, cx| w.fit(cx));
+    let view = s.view.clone();
+    let fit = weave_gpui::MenuCommand::Action(weave_view::actions::FIT);
+    s.vcx.update(|window, cx| view.update(cx, |w, cx| w.dispatch_menu_command(fit, window, cx)));
     s.vcx.update(|w, _| w.refresh());
     s.vcx.run_until_parked();
 }

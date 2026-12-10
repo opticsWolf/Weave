@@ -1462,7 +1462,7 @@ impl WeaveWindow {
             font: self.font.clone(),
         };
         let minimap = self.minimap.overlay(&view, window, on_map_press);
-        let catalog = self.menu_overlay(cx);
+        let catalog = self.menus.overlay(&menu::MenuSnapshot::of(self), cx);
         let resizing = self.cards.grip_hovered.is_some()
             || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. });
         div()
@@ -1614,7 +1614,7 @@ impl WeaveWindow {
     /// in the wire style. Let go over nothing, it stays drawn to where it
     /// was let go while the menu it opened is up.
     fn pending_stroke(&self) -> Option<Stroke> {
-        let dropped = match self.menu.as_ref().map(|m| (&m.target, m.at)) {
+        let dropped = match self.menus.menu().map(|m| (&m.target, m.at)) {
             Some((menu::MenuTarget::Drop { node, port, output }, at)) => {
                 self.canvas.loose_wire(node, port, *output, at)
             }
@@ -1661,13 +1661,9 @@ impl WeaveWindow {
         // blur, `09` §A5.2).
         self.flush_pending_edits_in(window, cx);
         let p = self.local(ev.position);
-        if self.menu.is_some() {
-            // A click outside the menu closes it (its own entries handle
-            // their clicks first).
-            self.menu = None;
-            self.menus.menu_input = None;
-            self.menus.menu_subscription = None;
-        }
+        // A click outside the menu closes it (its own entries handle their
+        // clicks first).
+        self.menus.dismiss();
         if ev.click_count >= 2 && self.canvas_double_click(p, ev, window, cx) {
             return;
         }
@@ -1740,7 +1736,7 @@ impl WeaveWindow {
         self.focus_canvas(window, cx);
         self.flush_pending_edits_in(window, cx);
         let p = self.local(ev.position);
-        self.menu = None;
+        self.menus.dismiss();
         // Ctrl + right double-click frames the node there, or everything
         // (Qt's `_focus_on_item`).
         if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
@@ -1769,7 +1765,7 @@ impl WeaveWindow {
         if self.menus.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
             && !ctrl
         {
-            self.context_menu(p, window, cx);
+            self.dispatch_menu_command(menu::MenuCommand::ContextMenu(p), window, cx);
         }
         self.menus.right_field = None;
         cx.notify();
@@ -1826,7 +1822,8 @@ impl WeaveWindow {
             Outcome::Refused(e) => self.status = Some(e.to_string()),
             Outcome::Dropped { node, port, output, at } => {
                 let target = MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
-                self.open_menu(target, *at, window, cx);
+                let open = menu::MenuOp::Open { target, at: *at };
+                self.dispatch_menu_command(menu::MenuCommand::Menu(open), window, cx);
             }
             _ => {}
         }
