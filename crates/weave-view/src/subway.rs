@@ -239,217 +239,279 @@ fn compute_subway_routes_with_stats_internal(
         return (routes, stats);
     }
 
-    // Unmeasured nodes (zero size) are not obstacles.
-    let valid: Vec<usize> = (0..rects.len()).filter(|&i| rects[i].w > 0.0 && rects[i].h > 0.0).collect();
-    let valid_rects: Vec<SubwayRect> = valid.iter().map(|&i| rects[i]).collect();
-
     // Per-side inflation, clamped to half the gap to the nearest neighbour on
     // that side. With a fixed margin, tightly packed rows produce OVERLAPPING
     // obstacles — no corridor exists, every route between them strands and
     // falls back to a through-the-boxes elbow. Clamping guarantees a corridor
     // between any two non-touching boxes.
-    let inflations = compute_inflations(&valid_rects, options.clearance);
-    // rect index → index into `valid_rects` / `inflations`
-    let mut slot: HashMap<usize, usize> = HashMap::new();
-    for (slot_idx, &rect_idx) in valid.iter().enumerate() {
-        slot.insert(rect_idx, slot_idx);
-    }
-    let inflation_of = |rect_idx: Option<usize>| -> Option<&SideInflation> {
-        rect_idx.and_then(|i| slot.get(&i)).map(|&s| &inflations[s])
-    };
-    let rect_of = |rect_idx: Option<usize>| -> Option<SubwayRect> {
-        rect_idx.and_then(|i| slot.get(&i)).map(|&s| valid_rects[s])
-    };
+    let obstacles = Obstacles::new(rects, options.clearance);
+    let jobs = make_jobs(connections, &obstacles, options);
 
-    // Anchor stubs: step out to the node's inflated boundary in the direction
-    // the anchor faces, so the path starts ON a routable corridor. Anchor
-    // centers sit slightly INSIDE the node bounds, so stepping from the anchor
-    // itself would land inside the node's own obstacle and strand the search.
+    match Grid::build(&obstacles, &jobs, options, &mut stats) {
+        Some(grid) => route_all(&jobs, &grid, options, &mut routes, &mut stats),
+        None => stats.grid_fallbacks = elbow_all(&jobs, &mut routes),
+    }
+    nudge_overlaps(&mut routes, options.lane_gap, &obstacles.rects);
+    (routes, stats)
+}
+
+/// The obstacles one batch routes around: the measured rects (unmeasured,
+/// zero-size nodes are not obstacles), each one's per-side inflation, and
+/// where each input rect index sits among them.
+struct Obstacles {
+    rects: Vec<SubwayRect>,
+    inflations: Vec<SideInflation>,
+    /// rect index → index into `rects` / `inflations`
+    slot: HashMap<usize, usize>,
+}
+
+impl Obstacles {
+    fn new(rects: &[SubwayRect], clearance: f32) -> Self {
+        let valid: Vec<usize> = (0..rects.len()).filter(|&i| rects[i].w > 0.0 && rects[i].h > 0.0).collect();
+        let valid_rects: Vec<SubwayRect> = valid.iter().map(|&i| rects[i]).collect();
+        let inflations = compute_inflations(&valid_rects, clearance);
+        let slot = valid.iter().enumerate().map(|(slot_idx, &rect_idx)| (rect_idx, slot_idx)).collect();
+        Self { rects: valid_rects, inflations, slot }
+    }
+
+    /// Anchor stub: step out to the node's inflated boundary in the direction
+    /// the anchor faces, so the path starts ON a routable corridor. Anchor
+    /// centers sit slightly INSIDE the node bounds, so stepping from the anchor
+    /// itself would land inside the node's own obstacle and strand the search.
+    fn stub(&self, anchor: Point, rect_idx: Option<usize>, clearance: f32) -> Point {
+        let slot = rect_idx.and_then(|i| self.slot.get(&i)).copied();
+        make_stub(anchor, slot.map(|s| self.rects[s]), slot.map(|s| &self.inflations[s]), clearance)
+    }
+
+    /// Each obstacle's bounds grown by its inflation.
+    fn inflated(&self) -> Vec<InflatedRect> {
+        self.rects
+            .iter()
+            .zip(self.inflations.iter())
+            .map(|(r, s)| InflatedRect {
+                left: r.x - s.left,
+                right: r.x + r.w + s.right,
+                top: r.y - s.top,
+                bottom: r.y + r.h + s.bottom,
+            })
+            .collect()
+    }
+}
+
+/// One job per connection, its stubs on its nodes' inflated boundaries.
+///
+/// Escape lanes: the FIRST bend out of a pin (and the last one into a pin)
+/// is a special case — all wires sharing a node side get their own
+/// staggered stub column, ranked so the corners nest: among down-turning
+/// wires the topmost pin turns furthest out, among up-turners the
+/// bottommost does. Same-pin wires share one column (they're a trunk).
+fn make_jobs(connections: &[SubwayConnection], obstacles: &Obstacles, options: &SubwayOptions) -> Vec<Job> {
     let mut jobs: Vec<Job> = connections
         .iter()
         .enumerate()
         .map(|(i, c)| Job {
             index: i,
             conn: *c,
-            stub_start: make_stub(
-                c.start,
-                rect_of(c.start_obstacle),
-                inflation_of(c.start_obstacle),
-                options.clearance,
-            ),
-            stub_end: make_stub(
-                c.end,
-                rect_of(c.end_obstacle),
-                inflation_of(c.end_obstacle),
-                options.clearance,
-            ),
+            stub_start: obstacles.stub(c.start, c.start_obstacle, options.clearance),
+            stub_end: obstacles.stub(c.end, c.end_obstacle, options.clearance),
         })
         .collect();
+    apply_escape_lanes(&mut jobs, &obstacles.slot, &obstacles.rects, &obstacles.inflations, options.lane_gap);
+    jobs
+}
 
-    // Escape lanes: the FIRST bend out of a pin (and the last one into a pin)
-    // is a special case — all wires sharing a node side get their own
-    // staggered stub column, ranked so the corners nest: among down-turning
-    // wires the topmost pin turns furthest out, among up-turners the
-    // bottommost does. Same-pin wires share one column (they're a trunk).
-    apply_escape_lanes(&mut jobs, &slot, &valid_rects, &inflations, options.lane_gap);
+/// Every job as its mid-point elbow (the scene is past the grid budget);
+/// how many.
+fn elbow_all(jobs: &[Job], routes: &mut [Vec<Point>]) -> usize {
+    for j in jobs {
+        routes[j.index] = elbow_route(&j.conn, j.stub_start, j.stub_end);
+    }
+    jobs.len()
+}
 
-    let inflated: Vec<InflatedRect> = valid_rects
-        .iter()
-        .zip(inflations.iter())
-        .map(|(r, s)| InflatedRect {
-            left: r.x - s.left,
-            right: r.x + r.w + s.right,
-            top: r.y - s.top,
-            bottom: r.y + r.h + s.bottom,
-        })
-        .collect();
+/// The sparse routing grid: its corridor lines and which of its edges pass
+/// through a node interior.
+struct Grid {
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    /// h_blocked[yi * (nx-1) + xi] — the horizontal grid edge from
+    /// xs[xi]→xs[xi+1] along ys[yi] passes through a node interior.
+    h_blocked: Vec<bool>,
+    v_blocked: Vec<bool>,
+}
 
-    // Routing grid: every inflated rect edge plus every stub coordinate is a
-    // candidate corridor. Paths travel along these lines only.
+impl Grid {
+    /// The grid over *obstacles* and *jobs*' stubs, its size recorded in
+    /// *stats*; `None` when it is too small or past `max_grid_cells`.
+    fn build(
+        obstacles: &Obstacles,
+        jobs: &[Job],
+        options: &SubwayOptions,
+        stats: &mut SubwayRoutingStats,
+    ) -> Option<Grid> {
+        let inflated = obstacles.inflated();
+        let (xs, ys) = grid_lines(&inflated, jobs);
+        let (nx, ny) = (xs.len(), ys.len());
+        stats.grid_width = nx;
+        stats.grid_height = ny;
+        stats.grid_cells = nx.saturating_mul(ny);
+        if nx < 2 || ny < 2 || stats.grid_cells > options.max_grid_cells {
+            return None;
+        }
+        // Running exactly ON an inflated boundary is allowed (that IS the corridor).
+        let mut h_blocked = vec![false; ny * (nx - 1)];
+        let mut v_blocked = vec![false; nx * (ny - 1)];
+        for r in &inflated {
+            block_h_edges(&mut h_blocked, r, &xs, &ys);
+            block_v_edges(&mut v_blocked, r, &xs, &ys);
+        }
+        Some(Grid { xs, ys, h_blocked, v_blocked })
+    }
+}
+
+/// Routing grid lines: every inflated rect edge plus every stub coordinate is
+/// a candidate corridor. Paths travel along these lines only.
+fn grid_lines(inflated: &[InflatedRect], jobs: &[Job]) -> (Vec<f32>, Vec<f32>) {
     let mut xs_raw = Vec::with_capacity(inflated.len() * 2 + jobs.len() * 2);
     let mut ys_raw = Vec::with_capacity(inflated.len() * 2 + jobs.len() * 2);
-    for r in &inflated {
+    for r in inflated {
         xs_raw.push(r.left);
         xs_raw.push(r.right);
         ys_raw.push(r.top);
         ys_raw.push(r.bottom);
     }
-    for j in &jobs {
+    for j in jobs {
         xs_raw.push(j.stub_start.x);
         xs_raw.push(j.stub_end.x);
         ys_raw.push(j.stub_start.y);
         ys_raw.push(j.stub_end.y);
     }
-    let xs = dedupe_sorted(xs_raw);
-    let ys = dedupe_sorted(ys_raw);
-    let (nx, ny) = (xs.len(), ys.len());
-    stats.grid_width = nx;
-    stats.grid_height = ny;
-    stats.grid_cells = nx.saturating_mul(ny);
+    (dedupe_sorted(xs_raw), dedupe_sorted(ys_raw))
+}
 
-    if nx < 2 || ny < 2 || stats.grid_cells > options.max_grid_cells {
-        for j in &jobs {
-            routes[j.index] = elbow_route(&j.conn, j.stub_start, j.stub_end);
-        }
-        stats.grid_fallbacks = jobs.len();
-        nudge_overlaps(&mut routes, options.lane_gap, &valid_rects);
-        return (routes, stats);
-    }
-
-    // Edge blockers: h_blocked[yi * (nx-1) + xi] — the horizontal grid edge
-    // from xs[xi]→xs[xi+1] along ys[yi] passes through a node interior.
-    // Running exactly ON an inflated boundary is allowed (that IS the corridor).
-    let mut h_blocked = vec![false; ny * (nx - 1)];
-    let mut v_blocked = vec![false; nx * (ny - 1)];
-    for r in &inflated {
-        // Rows whose y is strictly inside the rect
-        let ry0 = upper_bound(&ys, r.top + EPS);
-        let ry1 = lower_bound(&ys, r.bottom - EPS) as isize - 1;
-        // Horizontal edges overlapping the rect's open x-interval
-        let hx0 = (upper_bound(&xs, r.left + EPS) as isize - 1).max(0);
-        let hx1 = (lower_bound(&xs, r.right - EPS) as isize - 1).min(nx as isize - 2);
-        for yi in ry0 as isize..=ry1 {
-            let base = yi as usize * (nx - 1);
-            for xi in hx0..=hx1 {
-                h_blocked[base + xi as usize] = true;
-            }
-        }
-        // Columns whose x is strictly inside the rect
-        let cx0 = upper_bound(&xs, r.left + EPS);
-        let cx1 = lower_bound(&xs, r.right - EPS) as isize - 1;
-        // Vertical edges overlapping the rect's open y-interval
-        let vy0 = (upper_bound(&ys, r.top + EPS) as isize - 1).max(0);
-        let vy1 = (lower_bound(&ys, r.bottom - EPS) as isize - 1).min(ny as isize - 2);
-        for xi in cx0 as isize..=cx1 {
-            let base = xi as usize * (ny - 1);
-            for yi in vy0..=vy1 {
-                v_blocked[base + yi as usize] = true;
-            }
+/// Block the horizontal edges inside *r*: rows whose y is strictly inside
+/// it, along edges overlapping its open x-interval.
+fn block_h_edges(h_blocked: &mut [bool], r: &InflatedRect, xs: &[f32], ys: &[f32]) {
+    let nx = xs.len();
+    let ry0 = upper_bound(ys, r.top + EPS);
+    let ry1 = lower_bound(ys, r.bottom - EPS) as isize - 1;
+    let hx0 = (upper_bound(xs, r.left + EPS) as isize - 1).max(0);
+    let hx1 = (lower_bound(xs, r.right - EPS) as isize - 1).min(nx as isize - 2);
+    for yi in ry0 as isize..=ry1 {
+        let base = yi as usize * (nx - 1);
+        for xi in hx0..=hx1 {
+            h_blocked[base + xi as usize] = true;
         }
     }
+}
 
+/// Block the vertical edges inside *r*: columns whose x is strictly inside
+/// it, along edges overlapping its open y-interval.
+fn block_v_edges(v_blocked: &mut [bool], r: &InflatedRect, xs: &[f32], ys: &[f32]) {
+    let ny = ys.len();
+    let cx0 = upper_bound(xs, r.left + EPS);
+    let cx1 = lower_bound(xs, r.right - EPS) as isize - 1;
+    let vy0 = (upper_bound(ys, r.top + EPS) as isize - 1).max(0);
+    let vy1 = (lower_bound(ys, r.bottom - EPS) as isize - 1).min(ny as isize - 2);
+    for xi in cx0 as isize..=cx1 {
+        let base = xi as usize * (ny - 1);
+        for yi in vy0..=vy1 {
+            v_blocked[base + yi as usize] = true;
+        }
+    }
+}
+
+/// Route every job over *grid*, shortest first.
+///
+/// Crossing avoidance: routes are laid down shortest-first, each leaving an
+/// occupancy imprint; later routes pay to cross or ride a foreign line, so
+/// pairs cross only where their endpoints force it. Same-pin routes are
+/// exempt — they SHOULD share a trunk corridor.
+fn route_all(
+    jobs: &[Job],
+    grid: &Grid,
+    options: &SubwayOptions,
+    routes: &mut [Vec<Point>],
+    stats: &mut SubwayRoutingStats,
+) {
     // Scratch buffers shared across all A* runs (generation-stamped so they
     // don't need clearing between connections).
-    let states = nx * ny * 3;
-    let mut scratch = AStarScratch {
-        g_score: vec![0.0; states],
-        came_from: vec![-1; states],
-        generation: vec![0; states],
-        current_gen: 0,
-        heap: MinHeap::default(),
-        expansions_used: 0,
-    };
-
-    // Crossing avoidance: routes are laid down shortest-first, each leaving an
-    // occupancy imprint; later routes pay to cross or ride a foreign line, so
-    // pairs cross only where their endpoints force it. Same-pin routes are
-    // exempt — they SHOULD share a trunk corridor.
+    let mut scratch = AStarScratch::new(grid.xs.len() * grid.ys.len() * 3);
     let mut occ = Occupancy::default();
     let mut order: Vec<usize> = (0..jobs.len()).collect();
     order.sort_by(|&a, &b| {
         let span = |j: &Job| (j.stub_end.x - j.stub_start.x).abs() + (j.stub_end.y - j.stub_start.y).abs();
         span(&jobs[a]).partial_cmp(&span(&jobs[b])).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(&b))
     });
-
     for oi in order {
         let j = &jobs[oi];
-        let sxi = index_of(&xs, j.stub_start.x);
-        let syi = index_of(&ys, j.stub_start.y);
-        let exi = index_of(&xs, j.stub_end.x);
-        let eyi = index_of(&ys, j.stub_end.y);
+        routes[j.index] = route_job(j, grid, options, &mut occ, &mut scratch, stats);
+    }
+    stats.expansions = scratch.expansions_used;
+}
 
-        let budget =
-            options.max_expansions.min(options.max_total_expansions.saturating_sub(scratch.expansions_used));
-
-        let s_key = anchor_key(j.conn.start);
-        let e_key = anchor_key(j.conn.end);
-
-        let expansions_before = scratch.expansions_used;
-        let mut path = None;
-        // (A let chain upstream; written out for edition 2021.)
-        if let (true, Some(sxi), Some(syi), Some(exi), Some(eyi)) = (budget > 0, sxi, syi, exi, eyi) {
-            let ctx = RouteCtx::new(
-                &xs,
-                &ys,
-                &h_blocked,
-                &v_blocked,
-                options,
-                if options.crossing_penalty > 0.0 || options.overlap_factor != 0.0 {
-                    Some(&occ)
-                } else {
-                    None
-                },
-            );
-            let req =
-                RouteRequest { start: (sxi, syi), goal: (exi, eyi), max_expansions: budget, s_key, e_key };
-            path = ctx.astar(&req, &mut scratch);
+/// One job's route: A* over *grid* when it finds one (imprinted on *occ*),
+/// else its elbow, counted in *stats* either way.
+fn route_job(
+    j: &Job,
+    grid: &Grid,
+    options: &SubwayOptions,
+    occ: &mut Occupancy,
+    scratch: &mut AStarScratch,
+    stats: &mut SubwayRoutingStats,
+) -> Vec<Point> {
+    let budget =
+        options.max_expansions.min(options.max_total_expansions.saturating_sub(scratch.expansions_used));
+    let (s_key, e_key) = (anchor_key(j.conn.start), anchor_key(j.conn.end));
+    let expansions_before = scratch.expansions_used;
+    match search_job(j, grid, options, occ, scratch, budget) {
+        Some(path) => {
+            stats.routed += 1;
+            let mut full = Vec::with_capacity(path.len() + 2);
+            full.push(j.conn.start);
+            full.extend(path);
+            full.push(j.conn.end);
+            let full = simplify(&full);
+            mark_occupancy(occ, &grid.xs, &grid.ys, &full, s_key, e_key);
+            full
         }
-
-        match path {
-            Some(path) => {
-                stats.routed += 1;
-                let mut full = Vec::with_capacity(path.len() + 2);
-                full.push(j.conn.start);
-                full.extend(path);
-                full.push(j.conn.end);
-                let full = simplify(&full);
-                mark_occupancy(&mut occ, &xs, &ys, &full, s_key, e_key);
-                routes[j.index] = full;
+        None => {
+            if budget == 0 || scratch.expansions_used - expansions_before >= budget {
+                stats.budget_fallbacks += 1;
+            } else {
+                stats.no_path_fallbacks += 1;
             }
-            None => {
-                if budget == 0 || scratch.expansions_used - expansions_before >= budget {
-                    stats.budget_fallbacks += 1;
-                } else {
-                    stats.no_path_fallbacks += 1;
-                }
-                routes[j.index] = elbow_route(&j.conn, j.stub_start, j.stub_end);
-            }
+            elbow_route(&j.conn, j.stub_start, j.stub_end)
         }
     }
+}
 
-    stats.expansions = scratch.expansions_used;
-    nudge_overlaps(&mut routes, options.lane_gap, &valid_rects);
-    (routes, stats)
+/// A* for one job from its start stub's grid cell to its end stub's, within
+/// *budget* expansions; `None` when either stub is off the grid.
+fn search_job(
+    j: &Job,
+    grid: &Grid,
+    options: &SubwayOptions,
+    occ: &Occupancy,
+    scratch: &mut AStarScratch,
+    budget: usize,
+) -> Option<Vec<Point>> {
+    if budget == 0 {
+        return None;
+    }
+    let cell = |p: Point| Some((index_of(&grid.xs, p.x)?, index_of(&grid.ys, p.y)?));
+    let (start, goal) = (cell(j.stub_start)?, cell(j.stub_end)?);
+    let priced = options.crossing_penalty > 0.0 || options.overlap_factor != 0.0;
+    let ctx =
+        RouteCtx::new(&grid.xs, &grid.ys, &grid.h_blocked, &grid.v_blocked, options, priced.then_some(occ));
+    let req = RouteRequest {
+        start,
+        goal,
+        max_expansions: budget,
+        s_key: anchor_key(j.conn.start),
+        e_key: anchor_key(j.conn.end),
+    };
+    ctx.astar(&req, scratch)
 }
 
 struct Job {
@@ -496,50 +558,61 @@ fn compute_inflations(rects: &[SubwayRect], margin: f32) -> Vec<SideInflation> {
     ];
     for i in 0..rects.len() {
         for j in (i + 1)..rects.len() {
-            let (a, b) = (rects[i], rects[j]);
-            // Horizontal gaps only constrain when the rects are vertically
-            // close enough for their inflated bands to interact, and vice versa.
-            let v_close = a.y - margin < b.y + b.h + margin && b.y - margin < a.y + a.h + margin;
-            if v_close {
-                if a.x + a.w <= b.x {
-                    let gap = b.x - (a.x + a.w);
-                    inf[i].clear_right = inf[i].clear_right.min(gap);
-                    inf[j].clear_left = inf[j].clear_left.min(gap);
-                    let half = (gap / 2.0).max(0.0);
-                    if half < margin {
-                        inf[i].right = inf[i].right.min(half);
-                        inf[j].left = inf[j].left.min(half);
-                    }
-                } else if b.x + b.w <= a.x {
-                    let gap = a.x - (b.x + b.w);
-                    inf[j].clear_right = inf[j].clear_right.min(gap);
-                    inf[i].clear_left = inf[i].clear_left.min(gap);
-                    let half = (gap / 2.0).max(0.0);
-                    if half < margin {
-                        inf[j].right = inf[j].right.min(half);
-                        inf[i].left = inf[i].left.min(half);
-                    }
-                }
-            }
-            let h_close = a.x - margin < b.x + b.w + margin && b.x - margin < a.x + a.w + margin;
-            if h_close {
-                if a.y + a.h <= b.y {
-                    let half = ((b.y - (a.y + a.h)) / 2.0).max(0.0);
-                    if half < margin {
-                        inf[i].bottom = inf[i].bottom.min(half);
-                        inf[j].top = inf[j].top.min(half);
-                    }
-                } else if b.y + b.h <= a.y {
-                    let half = ((a.y - (b.y + b.h)) / 2.0).max(0.0);
-                    if half < margin {
-                        inf[j].bottom = inf[j].bottom.min(half);
-                        inf[i].top = inf[i].top.min(half);
-                    }
-                }
-            }
+            constrain_pair(&mut inf, (i, rects[i]), (j, rects[j]), margin);
         }
     }
     inf
+}
+
+/// Shrink the inflations of rects *a* and *b* toward each other. Horizontal
+/// gaps only constrain when the rects are vertically close enough for their
+/// inflated bands to interact, and vice versa.
+fn constrain_pair(
+    inf: &mut [SideInflation],
+    (i, a): (usize, SubwayRect),
+    (j, b): (usize, SubwayRect),
+    margin: f32,
+) {
+    let v_close = a.y - margin < b.y + b.h + margin && b.y - margin < a.y + a.h + margin;
+    if let Some((left, right, gap)) = v_close.then(|| side_by_side((i, a), (j, b))).flatten() {
+        inf[left].clear_right = inf[left].clear_right.min(gap);
+        inf[right].clear_left = inf[right].clear_left.min(gap);
+        let half = (gap / 2.0).max(0.0);
+        if half < margin {
+            inf[left].right = inf[left].right.min(half);
+            inf[right].left = inf[right].left.min(half);
+        }
+    }
+    let h_close = a.x - margin < b.x + b.w + margin && b.x - margin < a.x + a.w + margin;
+    if let Some((upper, lower, gap)) = h_close.then(|| stacked((i, a), (j, b))).flatten() {
+        let half = (gap / 2.0).max(0.0);
+        if half < margin {
+            inf[upper].bottom = inf[upper].bottom.min(half);
+            inf[lower].top = inf[lower].top.min(half);
+        }
+    }
+}
+
+/// `(left, right, gap)` when one rect lies wholly left of the other.
+fn side_by_side((i, a): (usize, SubwayRect), (j, b): (usize, SubwayRect)) -> Option<(usize, usize, f32)> {
+    if a.x + a.w <= b.x {
+        Some((i, j, b.x - (a.x + a.w)))
+    } else if b.x + b.w <= a.x {
+        Some((j, i, a.x - (b.x + b.w)))
+    } else {
+        None
+    }
+}
+
+/// `(upper, lower, gap)` when one rect lies wholly above the other.
+fn stacked((i, a): (usize, SubwayRect), (j, b): (usize, SubwayRect)) -> Option<(usize, usize, f32)> {
+    if a.y + a.h <= b.y {
+        Some((i, j, b.y - (a.y + a.h)))
+    } else if b.y + b.h <= a.y {
+        Some((j, i, a.y - (b.y + b.h)))
+    } else {
+        None
+    }
 }
 
 /// +1 when the anchor sits on the right half of its node (output side), -1 otherwise.
@@ -706,6 +779,20 @@ struct AStarScratch {
     expansions_used: usize,
 }
 
+impl AStarScratch {
+    /// Buffers for a grid of *states* (cells × directions).
+    fn new(states: usize) -> Self {
+        Self {
+            g_score: vec![0.0; states],
+            came_from: vec![-1; states],
+            generation: vec![0; states],
+            current_gen: 0,
+            heap: MinHeap::default(),
+            expansions_used: 0,
+        }
+    }
+}
+
 /// Occupancy imprint of already-routed connections, for crossing avoidance.
 #[derive(Default)]
 struct Occupancy {
@@ -758,6 +845,32 @@ struct RouteRequest {
     e_key: AnchorKey,
 }
 
+/// One A* run's fixed data: its request, the search window (grid index
+/// bounds), the goal point and the generation stamp the scratch buffers
+/// carry for it.
+#[derive(Clone, Copy)]
+struct Run {
+    req: RouteRequest,
+    xi_min: usize,
+    xi_max: usize,
+    yi_min: usize,
+    yi_max: usize,
+    goal_at: (f32, f32),
+    generation: i32,
+    start_state: usize,
+}
+
+/// A state popped off the heap: its grid cell, the direction it was reached
+/// in and its cost so far.
+#[derive(Clone, Copy)]
+struct At {
+    state: usize,
+    xi: usize,
+    yi: usize,
+    dir: usize,
+    g: f32,
+}
+
 impl<'a> RouteCtx<'a> {
     /// The grid of *options*, with *occ*'s imprint of the routes already laid
     /// down (`None` when crossings and corridor sharing are not priced).
@@ -775,18 +888,51 @@ impl<'a> RouteCtx<'a> {
         Self { xs, ys, h_blocked, v_blocked, options, escape_cap, occ }
     }
 
+    fn state_of(&self, xi: usize, yi: usize, dir: usize) -> usize {
+        (yi * self.xs.len() + xi) * 3 + dir
+    }
+
     fn astar(&self, req: &RouteRequest, scratch: &mut AStarScratch) -> Option<Vec<Point>> {
-        let RouteCtx { xs, ys, h_blocked, v_blocked, options, escape_cap, occ } = *self;
-        let (max_expansions, s_key, e_key) = (req.max_expansions, req.s_key, req.e_key);
-        let (nx, ny) = (xs.len(), ys.len());
+        let run = self.begin(req, scratch);
+        let nx = self.xs.len();
+        let mut expansions = 0usize;
+        while let Some(current) = scratch.heap.pop() {
+            if expansions >= req.max_expansions {
+                return None;
+            }
+            scratch.expansions_used += 1;
+            expansions += 1;
+
+            let cell = current / 3;
+            let at = At {
+                state: current,
+                xi: cell % nx,
+                yi: cell / nx,
+                dir: current % 3,
+                g: scratch.g_score[current],
+            };
+            if (at.xi, at.yi) == req.goal {
+                return Some(reconstruct(self.xs, self.ys, nx, scratch, run.generation, current));
+            }
+            for step in [-1isize, 1] {
+                self.step_h(&run, scratch, at, step);
+            }
+            for step in [-1isize, 1] {
+                self.step_v(&run, scratch, at, step);
+            }
+        }
+        None
+    }
+
+    /// Start a run: clamp the search to a window around the endpoints and
+    /// seed the heap with the start. Detours rarely need to wander further;
+    /// if a route genuinely can't fit it falls back to an elbow, which the
+    /// lane pass still keeps non-overlapping.
+    fn begin(&self, req: &RouteRequest, scratch: &mut AStarScratch) -> Run {
+        const WINDOW_PAD: f32 = 800.0;
+        let (xs, ys) = (self.xs, self.ys);
         let (sxi, syi) = req.start;
         let (exi, eyi) = req.goal;
-        let state_of = |xi: usize, yi: usize, dir: usize| (yi * nx + xi) * 3 + dir;
-
-        // Clamp the search to a window around the endpoints. Detours rarely need
-        // to wander further; if a route genuinely can't fit it falls back to an
-        // elbow, which the lane pass still keeps non-overlapping.
-        const WINDOW_PAD: f32 = 800.0;
         let xi_min = lower_bound(xs, xs[sxi].min(xs[exi]) - WINDOW_PAD);
         let xi_max = upper_bound(xs, xs[sxi].max(xs[exi]) + WINDOW_PAD) - 1;
         let yi_min = lower_bound(ys, ys[syi].min(ys[eyi]) - WINDOW_PAD);
@@ -797,111 +943,111 @@ impl<'a> RouteCtx<'a> {
         scratch.heap.clear();
 
         let (ex, ey) = (xs[exi], ys[eyi]);
-
-        let start_state = state_of(sxi, syi, DIR_NONE);
+        let start_state = self.state_of(sxi, syi, DIR_NONE);
         scratch.g_score[start_state] = 0.0;
         scratch.came_from[start_state] = -1;
         scratch.generation[start_state] = generation;
         scratch.heap.push(start_state, ((ex - xs[sxi]).abs() + (ey - ys[syi]).abs()) * HEURISTIC_WEIGHT);
+        Run { req: *req, xi_min, xi_max, yi_min, yi_max, goal_at: (ex, ey), generation, start_state }
+    }
 
-        let mut expansions = 0usize;
-        while let Some(current) = scratch.heap.pop() {
-            if expansions >= max_expansions {
-                return None;
-            }
-            scratch.expansions_used += 1;
-            expansions += 1;
+    /// Whether a hop over a blocked edge of length *len* is refused. The
+    /// first hop out of the start (and the final hop into the goal) may cross
+    /// a SHORT blocked edge — anchors of tightly packed nodes can sit inside a
+    /// NEIGHBOUR's inflated bounds, and without an escape hatch the search
+    /// would strand there and fall back to a through-everything elbow. The
+    /// length cap stops the exception from tunnelling whole nodes.
+    fn refused(&self, run: &Run, at: At, into_goal: bool, len: f32) -> bool {
+        let may_escape = at.state == run.start_state || into_goal;
+        !may_escape || len > self.escape_cap
+    }
 
-            let dir = current % 3;
-            let cell = current / 3;
-            let xi = cell % nx;
-            let yi = cell / nx;
-
-            if xi == exi && yi == eyi {
-                return Some(reconstruct(xs, ys, nx, scratch, generation, current));
-            }
-
-            let g = scratch.g_score[current];
-            // The first hop out of the start (and the final hop into the goal) may
-            // cross a SHORT blocked edge — anchors of tightly packed nodes can sit
-            // inside a NEIGHBOUR's inflated bounds, and without an escape hatch the
-            // search would strand there and fall back to a through-everything
-            // elbow. The length cap stops the exception from tunnelling whole nodes.
-            let is_start = current == start_state;
-
-            // Horizontal neighbours
-            for step in [-1isize, 1] {
-                let nxi = xi as isize + step;
-                if nxi < xi_min as isize || nxi > xi_max as isize {
-                    continue;
-                }
-                let nxi = nxi as usize;
-                let edge = yi * (nx - 1) + if step == 1 { xi } else { nxi };
-                let len = (xs[nxi] - xs[xi]).abs();
-                if h_blocked[edge] {
-                    let may_escape = is_start || (nxi == exi && yi == eyi);
-                    if !may_escape || len > escape_cap {
-                        continue;
-                    }
-                }
-                let mut cost = len * if yi == eyi { 1.0 } else { 1.0 + OFF_GOAL_ROW_BIAS }
-                    + if dir == DIR_V { options.bend_penalty } else { 0.0 };
-                if let Some(occ) = occ {
-                    if occ.h_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                        cost += len * options.overlap_factor;
-                    }
-                    if occ.v_vertex.get(&(yi * nx + nxi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                        cost += options.crossing_penalty;
-                    }
-                }
-                let next = state_of(nxi, yi, DIR_H);
-                let ng = g + cost;
-                if scratch.generation[next] != generation || ng < scratch.g_score[next] {
-                    scratch.g_score[next] = ng;
-                    scratch.came_from[next] = current as i32;
-                    scratch.generation[next] = generation;
-                    let h = ((ex - xs[nxi]).abs() + (ey - ys[yi]).abs()) * HEURISTIC_WEIGHT;
-                    scratch.heap.push(next, ng + h);
-                }
-            }
-
-            // Vertical neighbours
-            for step in [-1isize, 1] {
-                let nyi = yi as isize + step;
-                if nyi < yi_min as isize || nyi > yi_max as isize {
-                    continue;
-                }
-                let nyi = nyi as usize;
-                let edge = xi * (ny - 1) + if step == 1 { yi } else { nyi };
-                let len = (ys[nyi] - ys[yi]).abs();
-                if v_blocked[edge] {
-                    let may_escape = is_start || (xi == exi && nyi == eyi);
-                    if !may_escape || len > escape_cap {
-                        continue;
-                    }
-                }
-                let mut cost = len + if dir == DIR_H { options.bend_penalty } else { 0.0 };
-                if let Some(occ) = occ {
-                    if occ.v_edge.get(&edge).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                        cost += len * options.overlap_factor;
-                    }
-                    if occ.h_vertex.get(&(nyi * nx + xi)).is_some_and(|s| has_foreign(s, s_key, e_key)) {
-                        cost += options.crossing_penalty;
-                    }
-                }
-                let next = state_of(xi, nyi, DIR_V);
-                let ng = g + cost;
-                if scratch.generation[next] != generation || ng < scratch.g_score[next] {
-                    scratch.g_score[next] = ng;
-                    scratch.came_from[next] = current as i32;
-                    scratch.generation[next] = generation;
-                    let h = ((ex - xs[xi]).abs() + (ey - ys[nyi]).abs()) * HEURISTIC_WEIGHT;
-                    scratch.heap.push(next, ng + h);
-                }
-            }
+    /// *base* plus what riding a foreign route's edge and crossing a foreign
+    /// route's vertex cost (horizontal hops ride `h_edge` and cross
+    /// `v_vertex`; vertical ones the other two).
+    fn priced(
+        &self,
+        run: &Run,
+        base: f32,
+        len: f32,
+        horizontal: bool,
+        (edge, vertex): (usize, usize),
+    ) -> f32 {
+        let Some(occ) = self.occ else { return base };
+        let (along, across) =
+            if horizontal { (&occ.h_edge, &occ.v_vertex) } else { (&occ.v_edge, &occ.h_vertex) };
+        let foreign = |set: Option<&HashSet<AnchorKey>>| {
+            set.is_some_and(|s| has_foreign(s, run.req.s_key, run.req.e_key))
+        };
+        let mut cost = base;
+        if foreign(along.get(&edge)) {
+            cost += len * self.options.overlap_factor;
         }
+        if foreign(across.get(&vertex)) {
+            cost += self.options.crossing_penalty;
+        }
+        cost
+    }
 
-        None
+    /// Reach state *next* at cost *ng* from *from*, if that is better than
+    /// what this run found so far; its heuristic is measured from *(x, y)*.
+    fn relax(
+        &self,
+        run: &Run,
+        scratch: &mut AStarScratch,
+        from: usize,
+        next: usize,
+        ng: f32,
+        (x, y): (f32, f32),
+    ) {
+        if scratch.generation[next] != run.generation || ng < scratch.g_score[next] {
+            scratch.g_score[next] = ng;
+            scratch.came_from[next] = from as i32;
+            scratch.generation[next] = run.generation;
+            let h = ((run.goal_at.0 - x).abs() + (run.goal_at.1 - y).abs()) * HEURISTIC_WEIGHT;
+            scratch.heap.push(next, ng + h);
+        }
+    }
+
+    /// The horizontal neighbour *step* columns from *at*.
+    fn step_h(&self, run: &Run, scratch: &mut AStarScratch, at: At, step: isize) {
+        let nxi = at.xi as isize + step;
+        if nxi < run.xi_min as isize || nxi > run.xi_max as isize {
+            return;
+        }
+        let nxi = nxi as usize;
+        let nx = self.xs.len();
+        let (exi, eyi) = run.req.goal;
+        let edge = at.yi * (nx - 1) + if step == 1 { at.xi } else { nxi };
+        let len = (self.xs[nxi] - self.xs[at.xi]).abs();
+        if self.h_blocked[edge] && self.refused(run, at, nxi == exi && at.yi == eyi, len) {
+            return;
+        }
+        let row = if at.yi == eyi { 1.0 } else { 1.0 + OFF_GOAL_ROW_BIAS };
+        let bend = if at.dir == DIR_V { self.options.bend_penalty } else { 0.0 };
+        let cost = self.priced(run, len * row + bend, len, true, (edge, at.yi * nx + nxi));
+        let next = self.state_of(nxi, at.yi, DIR_H);
+        self.relax(run, scratch, at.state, next, at.g + cost, (self.xs[nxi], self.ys[at.yi]));
+    }
+
+    /// The vertical neighbour *step* rows from *at*.
+    fn step_v(&self, run: &Run, scratch: &mut AStarScratch, at: At, step: isize) {
+        let nyi = at.yi as isize + step;
+        if nyi < run.yi_min as isize || nyi > run.yi_max as isize {
+            return;
+        }
+        let nyi = nyi as usize;
+        let (nx, ny) = (self.xs.len(), self.ys.len());
+        let (exi, eyi) = run.req.goal;
+        let edge = at.xi * (ny - 1) + if step == 1 { at.yi } else { nyi };
+        let len = (self.ys[nyi] - self.ys[at.yi]).abs();
+        if self.v_blocked[edge] && self.refused(run, at, at.xi == exi && nyi == eyi, len) {
+            return;
+        }
+        let bend = if at.dir == DIR_H { self.options.bend_penalty } else { 0.0 };
+        let cost = self.priced(run, len + bend, len, false, (edge, nyi * nx + at.xi));
+        let next = self.state_of(at.xi, nyi, DIR_V);
+        self.relax(run, scratch, at.state, next, at.g + cost, (self.xs[at.xi], self.ys[nyi]));
     }
 }
 

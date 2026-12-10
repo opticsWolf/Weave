@@ -318,6 +318,33 @@ fn has_error(findings: &[Finding]) -> bool {
     findings.iter().any(|f| f.severity == Severity::Error)
 }
 
+/// The components of *planned*'s manifest the host skipped (no provider or
+/// crate yet), each with the finding that says why (empty when none does).
+fn skipped_components(planned: &Planned, findings: &[Finding]) -> Vec<(Component, String)> {
+    planned
+        .manifest
+        .components
+        .iter()
+        .filter(|c| !planned.components.iter().any(|p| p.id == c.id))
+        .map(|c| {
+            let why = findings
+                .iter()
+                .find(|f| f.message.starts_with(&format!("{}:", c.id)))
+                .map(|f| f.message.clone())
+                .unwrap_or_default();
+            (c.clone(), why)
+        })
+        .collect()
+}
+
+/// Take back every component of *started*, last started first: its set was
+/// refused.
+fn discard_all(provider: &mut dyn Provider, planned: &Planned, started: &[(Component, Vec<Declaration>)]) {
+    for (c, _) in started.iter().rev() {
+        provider.discard(planned, c);
+    }
+}
+
 /// The plugin host: what is loaded, who owns which kind, what was granted.
 pub struct Host {
     pub info: HostInfo,
@@ -448,149 +475,31 @@ impl Host {
     ) -> SetReport {
         let id = planned.manifest.full_id();
         let mut findings = planned.findings.clone();
-        // A grant recorded before sets had publishers was keyed by the
-        // short id: a local or first-party set keeps it under its full id.
-        if matches!(planned.manifest.publisher.as_str(), manifest::LOCAL_PUBLISHER | manifest::FIRST_PARTY)
-            && self.grants.adopt(&planned.manifest.id, &id)
-        {
-            *grants_dirty = true;
-        }
+        self.adopt_short_grant(&planned, &id, grants_dirty);
+        let skipped = skipped_components(&planned, &findings);
         let mut line = SetReport {
             id: id.clone(),
             dir: planned.dir.clone(),
             version: Some(planned.manifest.version.to_string()),
             outcome: Outcome::Refused,
             kinds: Vec::new(),
-            components: Vec::new(),
+            components: skipped.iter().map(|(c, _)| (c.id.clone(), c.provider.as_str(), "skipped")).collect(),
             reconciled: 0,
             findings: Vec::new(),
         };
-        let skipped: Vec<(Component, String)> = planned
-            .manifest
-            .components
-            .iter()
-            .filter(|c| !planned.components.iter().any(|p| p.id == c.id))
-            .map(|c| {
-                let why = findings
-                    .iter()
-                    .find(|f| f.message.starts_with(&format!("{}:", c.id)))
-                    .map(|f| f.message.clone())
-                    .unwrap_or_default();
-                (c.clone(), why)
-            })
-            .collect();
-        for (c, _) in &skipped {
-            line.components.push((c.id.clone(), c.provider.as_str(), "skipped"));
-        }
-
-        // 3. Grant.
-        let wanted = &planned.manifest.capabilities;
-        let before = self.grants.refused(&id, wanted);
-        if !before.is_empty() {
-            findings.push(finding(
-                "WL314",
-                Severity::Error,
-                &id,
-                "capabilities",
-                format!(
-                    "this project refused {id}: {} (change .weave/grants.json to ask again)",
-                    before.describe().join("; ")
-                ),
-            ));
+        let staged = match self.grant(&planned, &id, asker, grants_dirty) {
+            Err(refusal) => {
+                findings.push(refusal);
+                None
+            }
+            Ok(()) => self
+                .start_set(&planned, &id, provider, &mut line, &mut findings)
+                .and_then(|started| self.register_set(&planned, &id, provider, started, &mut findings)),
+        };
+        let Some((all, registered)) = staged else {
             line.findings = findings;
             return line;
-        }
-        let new = self.grants.unanswered(&id, wanted);
-        if !new.is_empty() {
-            let yes = asker.ask(&planned.manifest, &new, &new.describe());
-            self.grants.answer(&id, &planned.manifest.version.to_string(), &new, yes);
-            *grants_dirty = true;
-            if !yes {
-                findings.push(finding(
-                    "WL314",
-                    Severity::Error,
-                    &id,
-                    "capabilities",
-                    format!("not granted: {}", new.describe().join("; ")),
-                ));
-                line.findings = findings;
-                return line;
-            }
-        }
-
-        // 4. Instantiate, and 2 (dynamic): the declaration lint.
-        let mut started: Vec<(Component, Vec<Declaration>)> = Vec::new();
-        let mut new_types: Vec<String> = Vec::new();
-        let mut failed = false;
-        for c in &planned.components {
-            match provider.instantiate(&planned, c) {
-                Ok(s) => {
-                    new_types.extend(s.types);
-                    started.push((c.clone(), s.declarations));
-                }
-                Err(e) => {
-                    findings.push(finding(
-                        "WL315",
-                        Severity::Error,
-                        &id,
-                        &c.id,
-                        format!("{} did not start: {e}", c.id),
-                    ));
-                    line.components.push((c.id.clone(), c.provider.as_str(), "failed"));
-                    failed = true;
-                    break;
-                }
-            }
-        }
-        if !failed {
-            findings.extend(self.check_declarations(&planned, &started, &new_types));
-        }
-        if failed || has_error(&findings) {
-            for (c, _) in started.iter().rev() {
-                provider.discard(&planned, c);
-            }
-            line.findings = findings;
-            return line;
-        }
-
-        // 5. Register.
-        let all: Vec<String> = started.iter().flat_map(|(_, d)| d.iter().map(|d| d.kind.clone())).collect();
-        if let Err(taken) = self.namespaces.claim(&id, &all) {
-            for t in taken {
-                findings.push(finding(
-                    "WL316",
-                    Severity::Error,
-                    &id,
-                    &t.name,
-                    format!("{} is registered by {} already", t.name, t.owner),
-                ));
-            }
-            for (c, _) in started.iter().rev() {
-                provider.discard(&planned, c);
-            }
-            line.findings = findings;
-            return line;
-        }
-        let mut registered: Vec<LoadedComponent> = Vec::new();
-        for (c, decls) in &started {
-            let kinds: Vec<String> = decls.iter().map(|d| d.kind.clone()).collect();
-            if let Err(e) = provider.register(&planned, c, &kinds) {
-                findings.push(finding(
-                    "WL315",
-                    Severity::Error,
-                    &id,
-                    &c.id,
-                    format!("{} did not register: {e}", c.id),
-                ));
-                self.namespaces.release(&id);
-                for (c, _) in started.iter().rev() {
-                    provider.discard(&planned, c);
-                }
-                line.findings = findings;
-                return line;
-            }
-            registered.push(LoadedComponent { component: c.clone(), kinds });
-        }
+        };
         for c in &registered {
             line.components.push((c.component.id.clone(), c.component.provider.as_str(), "started"));
         }
@@ -610,7 +519,7 @@ impl Host {
         line.outcome = Outcome::Loaded;
         line.kinds = all;
         line.findings = findings.clone();
-        let granted = self.grants.granted(&id).intersect(wanted);
+        let granted = self.grants.granted(&id).intersect(&planned.manifest.capabilities);
         self.loaded.insert(
             id,
             LoadedSet {
@@ -623,6 +532,146 @@ impl Host {
             },
         );
         line
+    }
+
+    /// A grant recorded before sets had publishers was keyed by the short
+    /// id: a local or first-party set keeps it under its full id *id*.
+    fn adopt_short_grant(&mut self, planned: &Planned, id: &str, grants_dirty: &mut bool) {
+        if matches!(planned.manifest.publisher.as_str(), manifest::LOCAL_PUBLISHER | manifest::FIRST_PARTY)
+            && self.grants.adopt(&planned.manifest.id, id)
+        {
+            *grants_dirty = true;
+        }
+    }
+
+    /// Step 3, grant: the capabilities set *id* asks for that this project
+    /// has not answered yet are asked of *asker*. A refusal, recorded now or
+    /// before, is the finding that refuses the set.
+    fn grant(
+        &mut self,
+        planned: &Planned,
+        id: &str,
+        asker: &mut dyn Asker,
+        grants_dirty: &mut bool,
+    ) -> Result<(), Finding> {
+        let wanted = &planned.manifest.capabilities;
+        let before = self.grants.refused(id, wanted);
+        if !before.is_empty() {
+            return Err(finding(
+                "WL314",
+                Severity::Error,
+                id,
+                "capabilities",
+                format!(
+                    "this project refused {id}: {} (change .weave/grants.json to ask again)",
+                    before.describe().join("; ")
+                ),
+            ));
+        }
+        let new = self.grants.unanswered(id, wanted);
+        if new.is_empty() {
+            return Ok(());
+        }
+        let yes = asker.ask(&planned.manifest, &new, &new.describe());
+        self.grants.answer(id, &planned.manifest.version.to_string(), &new, yes);
+        *grants_dirty = true;
+        if yes {
+            Ok(())
+        } else {
+            Err(finding(
+                "WL314",
+                Severity::Error,
+                id,
+                "capabilities",
+                format!("not granted: {}", new.describe().join("; ")),
+            ))
+        }
+    }
+
+    /// Step 4, instantiate, and step 2 (dynamic), the declaration lint: each
+    /// component started, with its declarations. `None` when one did not
+    /// start or the lint found an error; what started is discarded then.
+    fn start_set(
+        &mut self,
+        planned: &Planned,
+        id: &str,
+        provider: &mut dyn Provider,
+        line: &mut SetReport,
+        findings: &mut Vec<Finding>,
+    ) -> Option<Vec<(Component, Vec<Declaration>)>> {
+        let mut started: Vec<(Component, Vec<Declaration>)> = Vec::new();
+        let mut new_types: Vec<String> = Vec::new();
+        for c in &planned.components {
+            match provider.instantiate(planned, c) {
+                Ok(s) => {
+                    new_types.extend(s.types);
+                    started.push((c.clone(), s.declarations));
+                }
+                Err(e) => {
+                    findings.push(finding(
+                        "WL315",
+                        Severity::Error,
+                        id,
+                        &c.id,
+                        format!("{} did not start: {e}", c.id),
+                    ));
+                    line.components.push((c.id.clone(), c.provider.as_str(), "failed"));
+                    discard_all(provider, planned, &started);
+                    return None;
+                }
+            }
+        }
+        findings.extend(self.check_declarations(planned, &started, &new_types));
+        if has_error(findings) {
+            discard_all(provider, planned, &started);
+            return None;
+        }
+        Some(started)
+    }
+
+    /// Step 5, register: the started kinds claimed in *id*'s namespace and
+    /// made available, as (every kind, each component's). `None` when a kind
+    /// is taken or a component did not register; nothing stays then.
+    fn register_set(
+        &mut self,
+        planned: &Planned,
+        id: &str,
+        provider: &mut dyn Provider,
+        started: Vec<(Component, Vec<Declaration>)>,
+        findings: &mut Vec<Finding>,
+    ) -> Option<(Vec<String>, Vec<LoadedComponent>)> {
+        let all: Vec<String> = started.iter().flat_map(|(_, d)| d.iter().map(|d| d.kind.clone())).collect();
+        if let Err(taken) = self.namespaces.claim(id, &all) {
+            for t in taken {
+                findings.push(finding(
+                    "WL316",
+                    Severity::Error,
+                    id,
+                    &t.name,
+                    format!("{} is registered by {} already", t.name, t.owner),
+                ));
+            }
+            discard_all(provider, planned, &started);
+            return None;
+        }
+        let mut registered: Vec<LoadedComponent> = Vec::new();
+        for (c, decls) in &started {
+            let kinds: Vec<String> = decls.iter().map(|d| d.kind.clone()).collect();
+            if let Err(e) = provider.register(planned, c, &kinds) {
+                findings.push(finding(
+                    "WL315",
+                    Severity::Error,
+                    id,
+                    &c.id,
+                    format!("{} did not register: {e}", c.id),
+                ));
+                self.namespaces.release(id);
+                discard_all(provider, planned, &started);
+                return None;
+            }
+            registered.push(LoadedComponent { component: c.clone(), kinds });
+        }
+        Some((all, registered))
     }
 
     /// The declaration lint over a set's started components: tier 1, the
