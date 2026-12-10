@@ -337,6 +337,21 @@ fn skipped_components(planned: &Planned, findings: &[Finding]) -> Vec<(Component
         .collect()
 }
 
+/// Set *id*'s report line before its steps 3 to 6 run: refused until they
+/// all pass, with its *skipped* components listed.
+fn pending_line(planned: &Planned, id: &str, skipped: &[(Component, String)]) -> SetReport {
+    SetReport {
+        id: id.to_string(),
+        dir: planned.dir.clone(),
+        version: Some(planned.manifest.version.to_string()),
+        outcome: Outcome::Refused,
+        kinds: Vec::new(),
+        components: skipped.iter().map(|(c, _)| (c.id.clone(), c.provider.as_str(), "skipped")).collect(),
+        reconciled: 0,
+        findings: Vec::new(),
+    }
+}
+
 /// Take back every component of *started*, last started first: its set was
 /// refused.
 fn discard_all(provider: &mut dyn Provider, planned: &Planned, started: &[(Component, Vec<Declaration>)]) {
@@ -477,22 +492,13 @@ impl Host {
         let mut findings = planned.findings.clone();
         self.adopt_short_grant(&planned, &id, grants_dirty);
         let skipped = skipped_components(&planned, &findings);
-        let mut line = SetReport {
-            id: id.clone(),
-            dir: planned.dir.clone(),
-            version: Some(planned.manifest.version.to_string()),
-            outcome: Outcome::Refused,
-            kinds: Vec::new(),
-            components: skipped.iter().map(|(c, _)| (c.id.clone(), c.provider.as_str(), "skipped")).collect(),
-            reconciled: 0,
-            findings: Vec::new(),
-        };
+        let mut line = pending_line(&planned, &id, &skipped);
         let staged = match self.grant(&planned, &id, asker, grants_dirty) {
-            Err(refusal) => {
+            Some(refusal) => {
                 findings.push(refusal);
                 None
             }
-            Ok(()) => self
+            None => self
                 .start_set(&planned, &id, provider, &mut line, &mut findings)
                 .and_then(|started| self.register_set(&planned, &id, provider, started, &mut findings)),
         };
@@ -546,18 +552,18 @@ impl Host {
 
     /// Step 3, grant: the capabilities set *id* asks for that this project
     /// has not answered yet are asked of *asker*. A refusal, recorded now or
-    /// before, is the finding that refuses the set.
+    /// before, is the finding that refuses the set; `None` when granted.
     fn grant(
         &mut self,
         planned: &Planned,
         id: &str,
         asker: &mut dyn Asker,
         grants_dirty: &mut bool,
-    ) -> Result<(), Finding> {
+    ) -> Option<Finding> {
         let wanted = &planned.manifest.capabilities;
         let before = self.grants.refused(id, wanted);
         if !before.is_empty() {
-            return Err(finding(
+            return Some(finding(
                 "WL314",
                 Severity::Error,
                 id,
@@ -570,15 +576,15 @@ impl Host {
         }
         let new = self.grants.unanswered(id, wanted);
         if new.is_empty() {
-            return Ok(());
+            return None;
         }
         let yes = asker.ask(&planned.manifest, &new, &new.describe());
         self.grants.answer(id, &planned.manifest.version.to_string(), &new, yes);
         *grants_dirty = true;
         if yes {
-            Ok(())
+            None
         } else {
-            Err(finding(
+            Some(finding(
                 "WL314",
                 Severity::Error,
                 id,

@@ -690,8 +690,11 @@ fn heading_widget(row: &J) -> Widget {
     Widget::Heading { text: st(row, "text") }
 }
 
+/// Builds one kind of control row's widget.
+type WidgetBuilder = fn(&J) -> Widget;
+
 /// Each built-in control kind's widget builder.
-const WIDGETS: &[(&str, fn(&J) -> Widget)] = &[
+const WIDGETS: &[(&str, WidgetBuilder)] = &[
     ("float", float_widget),
     ("int", int_widget),
     ("bool", bool_widget),
