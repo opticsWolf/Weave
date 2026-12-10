@@ -3,56 +3,52 @@
 
 //! Topology: the node table, the ports of a node and the wires between them.
 //!
-//! `Engine` keeps its nodes as `Vec<Option<NodeData>>`: a removed node leaves a
-//! tombstone and its `NodeId` is never handed out again, so `Flight`'s tokens
-//! and `weave-silk`'s live wiring can never come to point at another node.
-//! Tombstones are compacted only where ids are rebuilt anyway (a load).
+//! [`Topology`] keeps the nodes as `Vec<Option<NodeData>>`: a removed node
+//! leaves a tombstone and its `NodeId` is never handed out again, so
+//! `Flight`'s tokens and `weave-silk`'s live wiring can never come to point at
+//! another node. Tombstones are compacted only where ids are rebuilt anyway (a
+//! load).
+//!
+//! Everything here is graph bookkeeping alone: no events, no dirtying. The
+//! effects of an edit (a wire event, the downstream walk, a reshape) are the
+//! [`Scheduler`]'s and the [`ShapeSession`]'s.
 
 use super::*;
 
 use crate::types::EXEC;
 
-impl Engine {
+/// The node table and its wiring.
+#[derive(Default)]
+pub(super) struct Topology {
+    nodes: Vec<Option<NodeData>>,
+}
+
+impl Topology {
     // ── the node table ───────────────────────────────────────────
 
-    pub fn add_node(&mut self, spec: &NodeSpec, kernel: Box<dyn Kernel>) -> NodeId {
+    /// A new node built from `spec`, with a fresh uid; dirty until it runs.
+    pub(super) fn add(&mut self, types: &TypeRegistry, spec: &NodeSpec, kernel: Box<dyn Kernel>) -> NodeId {
         let id = NodeId(self.nodes.len() as u32);
-        let port_in = |p: &crate::node::PortSpec| InPort {
-            name: p.name.clone(),
-            datatype: p.datatype.clone(),
-            ty: self.types.resolve(&p.datatype),
-            source: None,
-        };
-        let inputs = spec.inputs.iter().map(port_in).collect();
+        let inputs = spec
+            .inputs
+            .iter()
+            .map(|p| InPort {
+                name: p.name.clone(),
+                datatype: p.datatype.clone(),
+                ty: types.resolve(&p.datatype),
+                source: None,
+            })
+            .collect();
         let outputs = spec
             .outputs
             .iter()
             .map(|p| OutPort {
                 name: p.name.clone(),
                 datatype: p.datatype.clone(),
-                ty: self.types.resolve(&p.datatype),
+                ty: types.resolve(&p.datatype),
                 targets: Vec::new(),
             })
             .collect();
-        let mut params = IndexMap::new();
-        let mut displays = ValueMap::new();
-        for p in &spec.params {
-            if p.role == Role::Display {
-                displays.insert(p.name.clone(), p.default.clone());
-            }
-            params.insert(
-                p.name.clone(),
-                Param {
-                    role: p.role,
-                    value: p.default.clone(),
-                    default: p.default.clone(),
-                    persist: p.persist,
-                    enabled: p.enabled,
-                    history: p.history,
-                    recent: Vec::new(),
-                },
-            );
-        }
         let hooks = kernel.hooks();
         self.nodes.push(Some(NodeData {
             uid: new_uid(),
@@ -60,10 +56,9 @@ impl Engine {
             title: spec.title.clone(),
             inputs,
             outputs,
-            params,
+            store: ParamStore::from_specs(&spec.params),
             kernel: Some(kernel),
             hooks,
-            activity: false,
             dirty: true,
             computing: false,
             rerun: false,
@@ -75,47 +70,27 @@ impl Engine {
             opaque: false,
             manual: spec.manual,
             state: NodeState::Normal,
-            disabled_behavior: DisabledBehavior::UseNone,
-            port_defaults: ValueMap::new(),
             cache: IndexMap::new(),
-            last_valid: ValueMap::new(),
             last_error: None,
-            displays,
-            streams: Vec::new(),
-            progress: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             structure_keys: spec.structure_keys.clone(),
             facts: spec.facts.clone(),
             gathered: ValueMap::new(),
             parked_wires: Vec::new(),
-            parked_values: HashMap::new(),
         }));
         id
     }
 
-    pub fn remove_node(&mut self, id: NodeId) -> Result<(), EngineError> {
-        // The node is going: its detached run is stopped first, while the
-        // kernel that holds the token is still here.
-        let _ = self.cancel_detached(id);
-        let inputs: Vec<String> = self.node(id)?.inputs.iter().map(|p| p.name.clone()).collect();
-        for name in inputs {
-            // The node is going: no reshape of it for a cut wire.
-            self.disconnect_in(id, &name, false)?;
-        }
-        let targets: Vec<(NodeId, String)> =
-            self.node(id)?.outputs.iter().flat_map(|p| p.targets.clone()).collect();
-        for (dst, port) in targets {
-            self.disconnect(dst, &port)?;
-        }
+    /// Leave a tombstone where the node was (its wires are already cut).
+    pub(super) fn tombstone(&mut self, id: NodeId) {
         self.nodes[id.0 as usize] = None;
-        Ok(())
     }
 
-    pub fn node_ids(&self) -> Vec<NodeId> {
+    pub(super) fn ids(&self) -> Vec<NodeId> {
         (0..self.nodes.len() as u32).map(NodeId).filter(|id| self.nodes[id.0 as usize].is_some()).collect()
     }
 
-    pub fn contains(&self, id: NodeId) -> bool {
+    pub(super) fn contains(&self, id: NodeId) -> bool {
         self.nodes.get(id.0 as usize).is_some_and(|n| n.is_some())
     }
 
@@ -136,39 +111,74 @@ impl Engine {
     }
 
     /// The node with this uid, if any.
-    pub fn find_uid(&self, uid: &str) -> Option<NodeId> {
+    pub(super) fn find_uid(&self, uid: &str) -> Option<NodeId> {
         self.nodes.iter().enumerate().find_map(|(i, n)| match n {
             Some(n) if n.uid == uid => Some(NodeId(i as u32)),
             _ => None,
         })
     }
 
+    /// The nodes of *class*.
+    pub(super) fn nodes_of(&self, class: &str) -> Vec<NodeId> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| n.as_ref().filter(|n| n.class_name == class).map(|_| NodeId(i as u32)))
+            .collect()
+    }
+
+    /// The nodes of *class* with a job in flight.
+    pub(super) fn busy_of(&self, class: &str) -> Vec<NodeId> {
+        self.nodes_of(class).into_iter().filter(|id| self.n(*id).computing).collect()
+    }
+
+    /// The name a job's fence token carries for the node.
+    pub(super) fn owner_label(&self, id: NodeId) -> String {
+        let n = self.n(id);
+        if n.title.is_empty() {
+            n.uid.clone()
+        } else {
+            format!("{} ({})", n.title, n.uid)
+        }
+    }
+
     // ── ports ────────────────────────────────────────────────────
 
     /// `(name, datatype)` of the inputs.
-    pub fn inputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
+    pub(super) fn inputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
         Ok(self.node(id)?.inputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect())
     }
 
-    pub fn outputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
+    pub(super) fn outputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
         Ok(self.node(id)?.outputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect())
     }
 
     /// The inputs `output` of `id` feeds, in wire order.
-    pub fn targets_of(&self, id: NodeId, output: &str) -> Result<Vec<(NodeId, String)>, EngineError> {
+    pub(super) fn targets_of(&self, id: NodeId, output: &str) -> Result<Vec<(NodeId, String)>, EngineError> {
         let node = self.node(id)?;
         Ok(node.outputs.iter().find(|p| p.name == output).map(|p| p.targets.clone()).unwrap_or_default())
     }
 
-    /// Add one port at the end (an edit, R5d-5). The node's other ports
-    /// and their wires stay.
-    pub fn add_port(
-        &mut self,
+    /// The type of the port `port` (an output with `output`), if the node and
+    /// the port exist.
+    pub(super) fn port_type(&self, id: NodeId, port: &str, output: bool) -> Option<TypeId> {
+        let node = self.node(id).ok()?;
+        if output {
+            node.outputs.iter().find(|p| p.name == port).map(|p| p.ty)
+        } else {
+            node.inputs.iter().find(|p| p.name == port).map(|p| p.ty)
+        }
+    }
+
+    /// The node's port lists with `name` added at the end of one side;
+    /// refused if that side has it already.
+    pub(super) fn ports_with(
+        &self,
         id: NodeId,
         name: &str,
         datatype: &str,
         output: bool,
-    ) -> Result<(), EngineError> {
+    ) -> Result<PortLists, EngineError> {
         let (mut inputs, mut outputs) = (self.inputs(id)?, self.outputs(id)?);
         let side = if output { &mut outputs } else { &mut inputs };
         if side.iter().any(|(n, _)| n == name) {
@@ -179,13 +189,17 @@ impl Engine {
             });
         }
         side.push((name.to_string(), datatype.to_string()));
-        self.set_ports(id, inputs, outputs)?;
-        self.emit(Event::Ports(id));
-        Ok(())
+        Ok((inputs, outputs))
     }
 
-    /// Remove one port and cut its wires (an edit, R5d-5).
-    pub fn remove_port(&mut self, id: NodeId, name: &str, output: bool) -> Result<(), EngineError> {
+    /// The node's port lists with `name` taken off one side; refused if that
+    /// side does not have it.
+    pub(super) fn ports_without(
+        &self,
+        id: NodeId,
+        name: &str,
+        output: bool,
+    ) -> Result<PortLists, EngineError> {
         let (mut inputs, mut outputs) = (self.inputs(id)?, self.outputs(id)?);
         let side = if output { &mut outputs } else { &mut inputs };
         let before = side.len();
@@ -197,15 +211,14 @@ impl Engine {
                 kind: if output { "output" } else { "input" },
             });
         }
-        self.set_ports(id, inputs, outputs)?;
-        self.emit(Event::Ports(id));
-        Ok(())
+        Ok((inputs, outputs))
     }
 
     /// Replace a node's ports (dynamic ports), keeping the wires of the
     /// names that remain. Wires of removed ports are cut on both ends.
-    pub fn set_ports(
+    pub(super) fn set_ports(
         &mut self,
+        types: &TypeRegistry,
         id: NodeId,
         inputs: Vec<(String, String)>,
         outputs: Vec<(String, String)>,
@@ -250,7 +263,7 @@ impl Engine {
         let new_in: Vec<InPort> = inputs
             .into_iter()
             .map(|(name, datatype)| InPort {
-                ty: self.types.resolve(&datatype),
+                ty: types.resolve(&datatype),
                 source: old_in.get(&name).cloned().flatten(),
                 name,
                 datatype,
@@ -259,7 +272,7 @@ impl Engine {
         let new_out: Vec<OutPort> = outputs
             .into_iter()
             .map(|(name, datatype)| OutPort {
-                ty: self.types.resolve(&datatype),
+                ty: types.resolve(&datatype),
                 targets: old_out.get(&name).cloned().unwrap_or_default(),
                 name,
                 datatype,
@@ -274,11 +287,11 @@ impl Engine {
     // ── wires ────────────────────────────────────────────────────
 
     /// Wire `src.output` to `dst.input`, replacing what fed that input
-    /// (single source).  With `check_types`, an incompatible pair is
-    /// refused (the canvas rule); the headless Python engine does not
-    /// check.
-    pub fn connect(
+    /// (single source). With `check_types`, an incompatible pair is refused.
+    /// The wiring alone: the caller announces it and dirties.
+    pub(super) fn link(
         &mut self,
+        types: &TypeRegistry,
         src: NodeId,
         output: &str,
         dst: NodeId,
@@ -299,10 +312,10 @@ impl Engine {
             .find(|p| p.name == input)
             .map(|p| p.ty)
             .ok_or_else(|| EngineError::NoPort { node: dst, port: input.into(), kind: "input" })?;
-        if check_types && !self.types.can_connect(src_ty, dst_ty) {
+        if check_types && !types.can_connect(src_ty, dst_ty) {
             return Err(EngineError::TypeMismatch {
-                source_type: self.types.name(src_ty).into(),
-                target_type: self.types.name(dst_ty).into(),
+                source_type: types.name(src_ty).into(),
+                target_type: types.name(dst_ty).into(),
             });
         }
         self.unlink(dst, input);
@@ -310,44 +323,20 @@ impl Engine {
         port.source = Some((src, output.to_string()));
         let out = self.n_mut(src).outputs.iter_mut().find(|p| p.name == output).expect("checked");
         out.targets.push((dst, input.to_string()));
-        self.emit(Event::Wire(dst, input.to_string()));
-        if !self.host_driven {
-            // (A host-driven engine's host propagates dirtiness itself.)
-            self.set_dirty(dst);
-            // set_dirty stops at a dirty node; new wiring must still reach
-            // everything downstream of the target.
-            self.mark_downstream_dirty(dst);
-        }
         Ok(())
     }
 
-    /// Remove the wire feeding `dst.input`, if any. Unplugging a dynamic
-    /// node's structure key hands its shape back to the control of that
-    /// name at once (`on_port_connection_changed`).
-    pub fn disconnect(&mut self, dst: NodeId, input: &str) -> Result<(), EngineError> {
-        self.disconnect_in(dst, input, true)
-    }
-
-    fn disconnect_in(&mut self, dst: NodeId, input: &str, reshape: bool) -> Result<(), EngineError> {
+    /// `Ok` when `dst` has the input `input`.
+    pub(super) fn has_input(&self, dst: NodeId, input: &str) -> Result<(), EngineError> {
         self.node(dst)?.inputs.iter().find(|p| p.name == input).ok_or_else(|| EngineError::NoPort {
             node: dst,
             port: input.into(),
             kind: "input",
         })?;
-        if self.unlink(dst, input) {
-            self.emit(Event::Wire(dst, input.to_string()));
-            if !self.host_driven {
-                self.set_dirty(dst);
-            }
-            if reshape && self.n(dst).structure_keys.iter().any(|k| k == input) {
-                self.n_mut(dst).gathered.shift_remove(input);
-                // A shape that cannot be built keeps the one the node has.
-                let _ = self.reshape(dst);
-            }
-        }
         Ok(())
     }
 
+    /// Cut the wire feeding `dst.input` on both ends; whether there was one.
     pub(super) fn unlink(&mut self, dst: NodeId, input: &str) -> bool {
         let source =
             self.n_mut(dst).inputs.iter_mut().find(|p| p.name == input).and_then(|p| p.source.take());
@@ -365,14 +354,14 @@ impl Engine {
     }
 
     /// Where `dst.input` is fed from.
-    pub fn source_of(&self, dst: NodeId, input: &str) -> Option<(NodeId, String)> {
+    pub(super) fn source_of(&self, dst: NodeId, input: &str) -> Option<(NodeId, String)> {
         self.node(dst).ok()?.inputs.iter().find(|p| p.name == input)?.source.clone()
     }
 
     /// Every wire, as `(src, output, dst, input)`, in node and port order.
-    pub fn connections(&self) -> Vec<(NodeId, String, NodeId, String)> {
+    pub(super) fn connections(&self) -> Vec<(NodeId, String, NodeId, String)> {
         let mut out = Vec::new();
-        for id in self.node_ids() {
+        for id in self.ids() {
             for port in &self.n(id).outputs {
                 for (dst, input) in &port.targets {
                     out.push((id, port.name.clone(), *dst, input.clone()));
@@ -385,7 +374,7 @@ impl Engine {
     // ── graph walks ──────────────────────────────────────────────
 
     /// Distinct downstream nodes, in port and wiring order.
-    pub fn successors(&self, id: NodeId) -> Vec<NodeId> {
+    pub(super) fn successors(&self, id: NodeId) -> Vec<NodeId> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         if let Ok(node) = self.node(id) {
@@ -402,7 +391,7 @@ impl Engine {
 
     /// Distinct upstream nodes, in input order, whatever the wire carries
     /// (an exec wire included: a pulse still comes from above).
-    pub fn predecessors(&self, id: NodeId) -> Vec<NodeId> {
+    pub(super) fn predecessors(&self, id: NodeId) -> Vec<NodeId> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         if let Ok(node) = self.node(id) {
@@ -417,7 +406,7 @@ impl Engine {
         out
     }
 
-    /// As [`Engine::successors`], through data outputs only: an exec
+    /// As [`Topology::successors`], through data outputs only: an exec
     /// wire carries a pulse, not a value, so dirtiness never crosses it
     /// (`DataFlowCore._iter_downstream_nodes`).
     pub(super) fn dirty_successors(&self, id: NodeId) -> Vec<NodeId> {
@@ -439,10 +428,10 @@ impl Engine {
     /// nodes themselves, everything downstream of them, and whatever those
     /// wait on -- an upstream node that is computing while a dirty node of
     /// the cascade needs its output. Unknown uids are ignored.
-    pub fn cascade_of<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+    pub(super) fn cascade_of<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
         let wanted: HashSet<&str> = uids.into_iter().collect();
         let mut stack: Vec<NodeId> =
-            self.node_ids().into_iter().filter(|id| wanted.contains(self.n(*id).uid.as_str())).collect();
+            self.ids().into_iter().filter(|id| wanted.contains(self.n(*id).uid.as_str())).collect();
         let mut down: HashSet<NodeId> = HashSet::new();
         while let Some(id) = stack.pop() {
             if down.insert(id) {
@@ -468,12 +457,7 @@ impl Engine {
         }
         scope.into_iter().map(|id| self.n(id).uid.clone()).collect()
     }
-
-    /// Evaluations in flight that an edit of `uids` waits for: tokens of
-    /// nodes in [`Engine::cascade_of`] and every token not tied to a node.
-    /// An unrelated long compute elsewhere in the graph is not counted.
-    pub fn fence_count_for<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> usize {
-        let scope = self.cascade_of(uids);
-        self.fence.count_where(|node| node.is_none_or(|u| scope.contains(u)))
-    }
 }
+
+/// A node's `(inputs, outputs)` as `(name, datatype)` lists.
+pub(super) type PortLists = (Vec<(String, String)>, Vec<(String, String)>);
