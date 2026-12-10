@@ -427,8 +427,8 @@ impl Drop for Active {
     }
 }
 
-/// What a listener hands [`attach`] for a socket it took: a handle on the
-/// socket the server can shut, and the connection's place in the count.
+/// What a listener hands [`Connection::attach`] for a socket it took: a handle
+/// on the socket the server can shut, and the connection's place in the count.
 struct Socket {
     stream: TcpStream,
     active: Active,
@@ -476,8 +476,17 @@ impl Server {
         R: std::io::Read + Send + 'static,
         W: Write + Send + 'static,
     {
-        let abort_write = Arc::new(AtomicBool::new(false));
-        attach(self.tx.clone(), self.conn_id(), reader, writer, protocol, Link::local(), None, abort_write)
+        Connection {
+            conn: self.conn_id(),
+            tx: self.tx.clone(),
+            reader,
+            writer,
+            link: Link::local(),
+            protocol,
+            socket: None,
+            abort_write: Arc::new(AtomicBool::new(false)),
+        }
+        .attach()
     }
 
     /// Serve standard input and output.
@@ -536,8 +545,10 @@ impl Server {
                     continue;
                 }
                 // The backstop (R5): set on the accepted socket, so it is
-                // shared by every clone of it, the writer's included.
-                if stream.set_write_timeout(write_timeout).is_err() {
+                // shared by every clone of it, the writer's included. A socket
+                // that cannot take it is refused rather than served without it.
+                if let Err(e) = stream.set_write_timeout(write_timeout) {
+                    eprintln!("weave-control: a socket that cannot take the write timeout is refused: {e}");
                     let _ = stream.shutdown(Shutdown::Both);
                     continue;
                 }
@@ -551,7 +562,17 @@ impl Server {
                 let abort_write = Arc::new(AtomicBool::new(false));
                 let reader = SocketReader { stream: reader, abort: abort_write.clone() };
                 let writer = SocketWriter(stream);
-                attach(tx.clone(), conn, reader, writer, protocol, link.clone(), socket, abort_write);
+                Connection {
+                    conn,
+                    tx: tx.clone(),
+                    reader,
+                    writer,
+                    link: link.clone(),
+                    protocol,
+                    socket,
+                    abort_write,
+                }
+                .attach();
             }
         })?;
         Ok(local)
@@ -938,7 +959,8 @@ fn finished_writing(finished: Option<&Receiver<()>>, wait: Duration) -> bool {
 }
 
 /// A socket writer that ends the connection when the writer thread does:
-/// what was queued before was written and flushed, so both halves go.
+/// what was queued before was written and flushed, so both halves go -- the
+/// writing one first, so the peer reads a clean end rather than a reset (N14).
 struct SocketWriter(TcpStream);
 
 impl Write for SocketWriter {
@@ -952,12 +974,29 @@ impl Write for SocketWriter {
 
 impl Drop for SocketWriter {
     fn drop(&mut self) {
+        // The write half goes first: what was flushed is followed by a FIN, so a
+        // peer reads the last line (a refusal, say) and then end-of-stream.
+        // Closing both halves at once instead can reset the connection under a
+        // reply that peer has not read yet, and a reset discards it (N14). What
+        // the peer sent and this connection never read has already been
+        // discarded at that point (see [`discard_input`]).
+        let _ = self.0.shutdown(Shutdown::Write);
         let _ = self.0.shutdown(Shutdown::Both);
     }
 }
 
 /// How long a socket's reader waits for a byte before it looks at the
 /// connection's abort flag again (see [`SocketReader`]).
+///
+/// The 100 ms slice is mandatory, not a tuning knob. A blocking `recv` is woken
+/// by `shutdown` on Unix, but on Windows it is not: a socket another thread
+/// shuts down leaves `recv` parked, so a reader waiting on a peer that never
+/// sends again would hold its thread, its socket handle and its slot in
+/// [`TcpConfig::max_connections`] for as long as that peer stays silent. A short
+/// read timeout (`SO_RCVTIMEO`) is no way out either: once one fires, Winsock
+/// leaves the socket in an undefined state. `poll` / `WSAPoll` slices change
+/// nothing on the socket, so this is not something to "optimise" back into a
+/// blocking read.
 const READ_POLL: Duration = Duration::from_millis(100);
 
 /// A socket's read half, which stops once its connection is aborted.
@@ -1050,25 +1089,350 @@ fn readable(stream: &TcpStream, wait: Duration) -> std::io::Result<bool> {
     Ok(ready > 0)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn attach<R, W>(
-    tx: SyncSender<Incoming>,
+/// How much of a peer's unread input is discarded before its socket closes
+/// (see [`discard_input`]): enough for a line's tail and the lines pipelined
+/// behind it, never enough for a peer that keeps sending to buy its reader
+/// thread anything.
+const DRAIN_MAX_BYTES: usize = 64 * 1024;
+
+/// How long discarding a peer's unread input may take in all, so a peer that
+/// keeps sending cannot hold a connection's reader thread (and its slot in
+/// [`TcpConfig::max_connections`]) open with it (see [`discard_input`]).
+const DRAIN_BUDGET: Duration = Duration::from_millis(200);
+
+/// How long one readability wait inside that discard may last: a short slice,
+/// so a peer with nothing more to send costs one of these and no more.
+const DRAIN_POLL: Duration = Duration::from_millis(25);
+
+/// Discard what *stream*'s peer has already sent and this connection will never
+/// read, so that closing the socket ends the connection rather than resetting
+/// it (N14).
+///
+/// Winsock answers a `closesocket` that finds unread bytes in the kernel's
+/// receive buffer with a reset -- `WSAECONNRESET`, os error 10054 at the peer --
+/// and a reset can discard a reply the peer is still reading, so a refusal can
+/// be lost that way. A reader that stops at a refusal has almost always left
+/// the tail of that line, or the lines pipelined behind it, unread: discarding
+/// them here makes the close a clean end-of-stream instead.
+///
+/// It is bounded twice, by [`DRAIN_MAX_BYTES`] and by [`DRAIN_BUDGET`], so a
+/// peer that keeps sending cannot hold the thread: what is left after that is a
+/// connection that would have been reset anyway.
+fn discard_input(mut stream: &TcpStream) {
+    let mut buf = [0u8; 4096];
+    let mut discarded = 0;
+    let deadline = std::time::Instant::now() + DRAIN_BUDGET;
+    while discarded < DRAIN_MAX_BYTES {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        // Nothing readable means the receive buffer is empty, which is exactly
+        // what keeps the close from resetting the connection.
+        match readable(stream, left.min(DRAIN_POLL)) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read) => discarded += read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// One connection's writer thread, as it starts: the queue it drains, the half
+/// it writes to, and what it shares with the rest of the connection.
+struct ConnectionWriter<W> {
+    /// The id the server knows this connection by (its thread's name, too).
+    conn: u64,
+    /// Lines to write, in order; the queue closing means there will be no more.
+    out: Receiver<Outgoing>,
+    writer: W,
+    /// `Conn::queued`'s other side: how many lines are still here to write.
+    queued: Arc<AtomicUsize>,
+    /// Read before every line: set by [`Server::end`] and [`Conn::give_up`], and
+    /// by this thread as it ends, so no write starts after it (P13).
+    abort: Arc<AtomicBool>,
+    /// Signalled once this thread will write nothing more, which is what
+    /// [`Server::end`] waits for rather than joining a thread a peer's full
+    /// buffer may have parked (P13).
+    done: Sender<()>,
+}
+
+impl<W> ConnectionWriter<W>
+where
+    W: Write + Send + 'static,
+{
+    /// Start the thread that writes what is queued for this connection.
+    ///
+    /// It ends when the queue closes, on [`Outgoing::Close`], and on any write
+    /// error -- none of which is retried. A socket's `TimedOut` / `WouldBlock`
+    /// is the write-timeout backstop (`TcpConfig::write_timeout`): the peer made
+    /// no progress for that long, and after a Winsock `WSAETIMEDOUT` the
+    /// socket's state is undefined, so a retry could put the same bytes -- or a
+    /// lone newline -- on the stream twice.
+    fn spawn(self) -> thread::JoinHandle<()> {
+        let ConnectionWriter { conn, out, mut writer, queued, abort, done } = self;
+        thread::Builder::new()
+            .name(format!("weave-control-write-{conn}"))
+            .spawn(move || {
+                for queued_line in out {
+                    // `Server::end` (or a give-up) set this: no new write starts.
+                    if abort.load(Ordering::Acquire) {
+                        break;
+                    }
+                    // Any error ends this writer, and none is retried. Dropping
+                    // `writer` below shuts the socket, which ends the reader and
+                    // frees the connection.
+                    let stop = match queued_line {
+                        Outgoing::Line(line) => match write_line(&mut writer, line, &queued) {
+                            Ok(()) => false,
+                            Err(e) => {
+                                if matches!(
+                                    e.kind(),
+                                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                                ) {
+                                    eprintln!(
+                                        "weave-control: connection {conn}: a write made no progress \
+                                         within the write timeout; closing the connection"
+                                    );
+                                }
+                                true
+                            }
+                        },
+                        Outgoing::Close => true,
+                    };
+                    if stop {
+                        break;
+                    }
+                }
+                // This writer writes nothing more, so the connection is over: a
+                // socket's reader stops at its next poll (`SocketReader`) rather
+                // than waiting on a peer that may never send again, and the
+                // socket is shut now (a `SocketWriter` does so as it drops)
+                // rather than when the thread is joined. A pipe's reader does
+                // not look at it.
+                abort.store(true, Ordering::Release);
+                drop(writer);
+                // Nothing more will be written: `Server::end` waits for this
+                // rather than joining a thread a peer's full buffer may have
+                // parked (P13).
+                let _ = done.send(());
+            })
+            .expect("spawn writer")
+    }
+}
+
+/// Write one queued line and count it off *queued*, which is what
+/// [`Server::notify`] reads to skip a note that cannot fit.
+///
+/// The line and its newline go as one buffer, so a failure can never leave a
+/// line written without its terminator and then the terminator written again.
+fn write_line(writer: &mut impl Write, line: String, queued: &AtomicUsize) -> std::io::Result<()> {
+    let mut framed = line.into_bytes();
+    framed.push(b'\n');
+    let wrote = writer.write_all(&framed).and_then(|_| writer.flush());
+    queued.fetch_sub(1, Ordering::AcqRel);
+    wrote
+}
+
+/// One connection's reader thread, as it starts: what it reads, where its lines
+/// go, and what it must give back when it ends.
+struct ConnectionReader<R> {
+    /// The id the server knows this connection by.
     conn: u64,
     reader: R,
+    /// Where the lines it reads go: the server's queue of requests.
+    tx: SyncSender<Incoming>,
+    /// The longest line it serves ([`Link::max_line_bytes`]), and how it was
+    /// reached, which decides what its framing refuses.
+    max_line_bytes: usize,
+    transport: Transport,
+    /// Its place in the listener's [`TcpConfig::max_connections`], given back
+    /// when this reader ends however it ends; `None` over a pipe, which holds
+    /// no place in a count.
+    active: Option<Active>,
+    /// A handle on the socket, used for nothing but discarding what the peer
+    /// already sent before the socket closes (see [`discard_input`]); `None`
+    /// over a pipe.
+    drain: Option<TcpStream>,
+}
+
+impl<R> ConnectionReader<R>
+where
+    R: std::io::Read + Send + 'static,
+{
+    /// Start the thread that reads this connection's lines, one message a line.
+    fn spawn(self) -> thread::JoinHandle<()> {
+        let ConnectionReader { conn, reader, tx, max_line_bytes, transport, active, drain } = self;
+        thread::Builder::new()
+            .name(format!("weave-control-read-{conn}"))
+            .spawn(move || {
+                let _active = active;
+                let mut reader = BufReader::new(reader);
+                let mut line: Vec<u8> = Vec::new();
+                loop {
+                    line.clear();
+                    // The cap is made over again for every line: it bounds a
+                    // line, never the connection, so many short lines are fine.
+                    // One byte more than the cap is read, so a line over it is
+                    // seen whole; the terminator is read too, and trimmed
+                    // below, so it is framing rather than content.
+                    let mut take = reader.by_ref().take((max_line_bytes + 2) as u64);
+                    let read = match take.read_until(b'\n', &mut line) {
+                        Ok(read) => read,
+                        Err(_) => break,
+                    };
+                    if read == 0 {
+                        break;
+                    }
+                    let mut content = line.as_slice();
+                    if let Some(rest) = content.strip_suffix(b"\n") {
+                        content = rest.strip_suffix(b"\r").unwrap_or(rest);
+                    }
+                    // A line over the cap ends the connection, and says why
+                    // first: the reply is JSON-RPC framing, never anything an
+                    // HTTP client could parse (N16).
+                    if content.len() > max_line_bytes {
+                        let error = RpcError::new(
+                            RpcError::PARSE,
+                            format!(
+                                "a line over {max_line_bytes} bytes: this connection reads one \
+                                 JSON-RPC message a line"
+                            ),
+                        );
+                        let _ = tx.send(Incoming::Refused { conn, error });
+                        break;
+                    }
+                    let Ok(text) = std::str::from_utf8(content) else { break };
+                    let text = match frame(text, transport) {
+                        Framed::Line(text) => text,
+                        // A batch is not served over a socket: the client is
+                        // told, then the connection goes (N16).
+                        Framed::Batch => {
+                            let error = RpcError::new(
+                                RpcError::INVALID_REQUEST,
+                                "a JSON-RPC batch is not served over a socket: send one message a \
+                                 line, and call a local server for batched requests",
+                            );
+                            let _ = tx.send(Incoming::Refused { conn, error });
+                            break;
+                        }
+                        // Nothing a JSON-RPC client sent -- an HTTP request, a
+                        // byte-order mark, bytes that are not UTF-8: closed with
+                        // no reply at all, so a smuggled HTTP request gets
+                        // nothing it can parse back.
+                        Framed::Foreign => break,
+                    };
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if tx.send(Incoming::Message { conn, text: text.to_string() }).is_err() {
+                        break;
+                    }
+                }
+                // Whatever this connection will never serve -- the tail of an
+                // oversized line, the lines pipelined behind a refusal -- is
+                // discarded before anything closes the socket: left in the
+                // kernel's receive buffer, it makes the close a reset that can
+                // take the refusal reply with it (N14).
+                if let Some(socket) = &drain {
+                    discard_input(socket);
+                }
+                let _ = tx.send(Incoming::Closed { conn });
+            })
+            .expect("spawn reader")
+    }
+}
+
+/// One connection being attached: its two halves, its id, and the terms it was
+/// accepted under. Gathered into one value so a connection is attached from one
+/// argument rather than eight.
+struct Connection<R, W> {
+    /// The id the server knows it by.
+    conn: u64,
+    /// The server's queue of requests, where its lines are dispatched.
+    tx: SyncSender<Incoming>,
+    /// Its read half: a socket's bounded-poll reader, or a pipe.
+    reader: R,
+    /// Its write half: a socket that ends the connection as it drops, or a pipe.
     writer: W,
-    protocol: Protocol,
+    /// What it may do, and how it was reached.
     link: Link,
+    /// Which API it speaks.
+    protocol: Protocol,
+    /// The socket the server can shut, with the connection's place in the
+    /// listener's count; `None` over a pipe.
     socket: Option<Socket>,
+    /// Shared with its writer thread, which checks it before every line it
+    /// writes: set by [`Server::end`] (and [`Conn::give_up`]) so a writer
+    /// between lines starts no new one (see [`Server::end`]). The writer sets it
+    /// too as it exits, and a socket's [`SocketReader`] reads it as
+    /// end-of-stream, so a reader never outlives its writer on a silent peer.
     abort_write: Arc<AtomicBool>,
-) -> u64
+}
+
+impl<R, W> Connection<R, W>
 where
     R: std::io::Read + Send + 'static,
     W: Write + Send + 'static,
 {
-    // A socket's queue is bounded (see `Outbox`): a peer that stops reading is
-    // given up rather than grown. A pipe's is unbounded, so no reply to this
-    // process's own peer is ever dropped and the server loop never waits for one.
-    let (out, out_rx) = match link.transport {
+    /// Serve this connection: start its writer, tell the server it is open, and
+    /// start its reader. Returns its id.
+    ///
+    /// A socket's queue is bounded (see [`Outbox`]): a peer that stops reading
+    /// is given up rather than grown. A pipe's is unbounded, so no reply to this
+    /// process's own peer is ever dropped and the server loop never waits for
+    /// one (P8).
+    fn attach(self) -> u64 {
+        let Connection { conn, tx, reader, writer, link, protocol, socket, abort_write } = self;
+        let (out, out_rx) = outbox(link.transport);
+        // Lines the writer still has to write: `Conn::queued`, and `Conn::send`
+        // is the only thing that adds to it.
+        let queued = Arc::new(AtomicUsize::new(0));
+        let (done, finished) = channel::<()>();
+        let writer = ConnectionWriter {
+            conn,
+            out: out_rx,
+            writer,
+            queued: queued.clone(),
+            abort: abort_write.clone(),
+            done,
+        }
+        .spawn();
+        let (socket, active) = match socket {
+            Some(Socket { stream, active }) => (Some(stream), Some(active)),
+            None => (None, None),
+        };
+        // The reader discards what a peer sends and this connection never serves
+        // through a handle of its own, so the discarding cannot consume a line
+        // this connection is still going to read.
+        let drain = socket.as_ref().and_then(|stream| stream.try_clone().ok());
+        let (max_line_bytes, transport) = (link.max_line_bytes, link.transport);
+        let _ = tx.send(Incoming::Opened {
+            conn,
+            out,
+            protocol,
+            writer,
+            link,
+            socket,
+            queued,
+            finished,
+            abort_write,
+        });
+        ConnectionReader { conn, tx, reader, max_line_bytes, transport, active, drain }.spawn();
+        conn
+    }
+}
+
+/// The queue a connection's lines wait in, with the writer's end of it: bounded
+/// for a socket, unbounded for a pipe (see [`Outbox`]).
+fn outbox(transport: Transport) -> (Outbox, Receiver<Outgoing>) {
+    match transport {
         Transport::Tcp => {
             let (tx, rx) = sync_channel::<Outgoing>(OUT_QUEUE);
             (Outbox::Socket(tx), rx)
@@ -1077,151 +1441,7 @@ where
             let (tx, rx) = channel::<Outgoing>();
             (Outbox::Pipe(tx), rx)
         }
-    };
-    // Lines the writer still has to write: `Conn::queued`, and `Conn::send` is
-    // the only thing that adds to it.
-    let queued = Arc::new(AtomicUsize::new(0));
-    let written = queued.clone();
-    let (done, finished) = channel::<()>();
-    let aborted = abort_write.clone();
-    let handle = thread::Builder::new()
-        .name(format!("weave-control-write-{conn}"))
-        .spawn(move || {
-            let mut writer = writer;
-            for out in out_rx {
-                // `Server::end` (or a give-up) set this: no new write starts.
-                if aborted.load(Ordering::Acquire) {
-                    break;
-                }
-                let wrote = match out {
-                    Outgoing::Line(line) => {
-                        // The line and its newline go as one buffer, so a
-                        // failure can never leave a line written without its
-                        // terminator and then the terminator written again.
-                        let mut framed = line.into_bytes();
-                        framed.push(b'\n');
-                        let wrote = writer.write_all(&framed).and_then(|_| writer.flush());
-                        written.fetch_sub(1, Ordering::AcqRel);
-                        wrote
-                    }
-                    Outgoing::Close => break,
-                };
-                // Any error ends this writer, and none is retried. A socket's
-                // `TimedOut` / `WouldBlock` is the write-timeout backstop
-                // (`TcpConfig::write_timeout`): the peer made no progress for
-                // that long, and after a Winsock `WSAETIMEDOUT` the socket's
-                // state is undefined -- a retry can duplicate bytes or a
-                // newline on the stream. Dropping `writer` below shuts the
-                // socket, which ends the reader and frees the connection.
-                if let Err(e) = wrote {
-                    if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) {
-                        eprintln!(
-                            "weave-control: connection {conn}: a write made no progress within the write \
-                             timeout; closing the connection"
-                        );
-                    }
-                    break;
-                }
-            }
-            // This writer writes nothing more, so the connection is over: a
-            // socket's reader stops at its next poll (`SocketReader`) rather
-            // than waiting on a peer that may never send again, and the socket
-            // is shut now (a `SocketWriter` does so as it drops) rather than
-            // when the thread is joined. A pipe's reader does not look at it.
-            aborted.store(true, Ordering::Release);
-            drop(writer);
-            // Nothing more will be written: `Server::end` waits for this
-            // rather than joining a thread a peer's full buffer may have parked
-            // (P13).
-            let _ = done.send(());
-        })
-        .expect("spawn writer");
-    let (max_line_bytes, transport) = (link.max_line_bytes, link.transport);
-    let (shut, active) = match socket {
-        Some(Socket { stream, active }) => (Some(stream), Some(active)),
-        None => (None, None),
-    };
-    let _ = tx.send(Incoming::Opened {
-        conn,
-        out,
-        protocol,
-        writer: handle,
-        link,
-        socket: shut,
-        queued,
-        finished,
-        abort_write,
-    });
-    thread::Builder::new()
-        .name(format!("weave-control-read-{conn}"))
-        .spawn(move || {
-            let _active = active;
-            let mut reader = BufReader::new(reader);
-            let mut line: Vec<u8> = Vec::new();
-            loop {
-                line.clear();
-                // The cap is made over again for every line: it bounds a
-                // line, never the connection, so many short lines are fine.
-                // One byte more than the cap is read, so a line over it is
-                // seen whole; the terminator is read too, and trimmed
-                // below, so it is framing rather than content.
-                let mut take = reader.by_ref().take((max_line_bytes + 2) as u64);
-                let read = match take.read_until(b'\n', &mut line) {
-                    Ok(read) => read,
-                    Err(_) => break,
-                };
-                if read == 0 {
-                    break;
-                }
-                let mut content = line.as_slice();
-                if let Some(rest) = content.strip_suffix(b"\n") {
-                    content = rest.strip_suffix(b"\r").unwrap_or(rest);
-                }
-                // A line over the cap ends the connection, and says why first:
-                // the reply is JSON-RPC framing, never anything an HTTP client
-                // could parse (N16).
-                if content.len() > max_line_bytes {
-                    let error = RpcError::new(
-                        RpcError::PARSE,
-                        format!(
-                            "a line over {max_line_bytes} bytes: this connection reads one JSON-RPC \
-                             message a line"
-                        ),
-                    );
-                    let _ = tx.send(Incoming::Refused { conn, error });
-                    break;
-                }
-                let Ok(text) = std::str::from_utf8(content) else { break };
-                let text = match frame(text, transport) {
-                    Framed::Line(text) => text,
-                    // A batch is not served over a socket: the client is told,
-                    // then the connection goes (N16).
-                    Framed::Batch => {
-                        let error = RpcError::new(
-                            RpcError::INVALID_REQUEST,
-                            "a JSON-RPC batch is not served over a socket: send one message a line, and \
-                             call a local server for batched requests",
-                        );
-                        let _ = tx.send(Incoming::Refused { conn, error });
-                        break;
-                    }
-                    // Nothing a JSON-RPC client sent -- an HTTP request, a
-                    // byte-order mark, bytes that are not UTF-8: closed with no
-                    // reply at all, so a smuggled HTTP request gets nothing it
-                    // can parse back.
-                    Framed::Foreign => break,
-                };
-                if text.is_empty() {
-                    continue;
-                }
-                if tx.send(Incoming::Message { conn, text: text.to_string() }).is_err() {
-                    return;
-                }
-            }
-            let _ = tx.send(Incoming::Closed { conn });
-        })
-        .expect("spawn reader");
-    conn
+    }
 }
 
 /// What one line carries: a message to dispatch, a batch a socket does not
