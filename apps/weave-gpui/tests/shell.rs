@@ -1859,6 +1859,49 @@ fn drawing_the_canvas_changes_no_window_state_and_centring_follows_the_frame(cx:
     assert!((after.0, after.1) != (before.0, before.1), "the deferred step moved the view onto the graph");
 }
 
+/// N11: a canvas laid out at no size at all (a collapsed centre split) has
+/// nothing to centre the graph on, and the step that centres it must not keep
+/// asking for frames while it waits for one. It parks: no frame follows the
+/// one that laid the canvas out at zero, the graph still waits to be centred,
+/// and the next frame that gives the canvas a size centres it.
+///
+/// A regression does not fail on a missing frame here but on what the frames
+/// it kept asking for settle on: the size the canvas had before the collapse,
+/// which centres the graph on a size the canvas no longer has.
+#[gpui_kit::test]
+fn a_canvas_with_no_size_is_not_centred_and_asks_for_no_frames(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    add(&mut s, "weave.math.arithmetic", [2000.0, 1500.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| w.cards.center_on_open = true);
+    let waiting = |s: &mut Shell| {
+        s.view.read_with(&s.vcx, |w, _| {
+            let pan = w.canvas.viewport.pan;
+            (pan.x, pan.y, w.cards.center_on_open, w.renders)
+        })
+    };
+    let before = waiting(&mut s);
+
+    // The centre split collapses: the canvas is laid out 98 by 0, and the step
+    // its frame deferred parks instead of asking for another.
+    s.vcx.simulate_resize(gpui_kit::size(gpui_kit::px(0.0), gpui_kit::px(0.0)));
+    s.vcx.run_until_parked();
+    let canvas = s.vcx.debug_bounds("canvas").expect("the canvas is still drawn");
+    assert_eq!(canvas.size.height, gpui_kit::px(0.0), "the canvas has no size to centre on");
+    let collapsed = waiting(&mut s);
+    assert!(collapsed.3 > before.3, "that frame was drawn: {} -> {}", before.3, collapsed.3);
+    s.vcx.run_until_parked();
+    assert_eq!(waiting(&mut s), collapsed, "and no frame followed it");
+
+    // Not centred on a size it does not have, and not given up on either:
+    // with a size again, the graph is centred on it.
+    assert!(collapsed.2, "the graph still waits to be centred");
+    s.vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.0), gpui_kit::px(800.0)));
+    s.vcx.run_until_parked();
+    let grown = waiting(&mut s);
+    assert!(!grown.2, "centred once the canvas kept its size for a frame");
+    assert!((grown.0, grown.1) != (before.0, before.1), "the view moved onto the graph");
+}
+
 #[gpui_kit::test]
 fn a_groups_splitter_drags_and_restacks_when_cramped(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
