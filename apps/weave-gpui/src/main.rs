@@ -309,7 +309,7 @@ fn main() {
     let mut window = window;
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {
-        window.use_settings(path);
+        window.minimap_command(weave_gpui::map::MapCommand::UseSettings(path));
     }
     // `--session FILE` is the window's file: Save writes it back.
     if let Some((path, sections)) = opened {

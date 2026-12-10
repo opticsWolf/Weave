@@ -1440,7 +1440,7 @@ impl WeaveWindow {
                     .and_then(|g| g["uuid"].as_str())
                     .map(str::to_string);
                 if let Some(group) = group {
-                    self.configure_group(&group, window, cx);
+                    self.group_dialog_action(crate::group_dialog::GroupDialogAction::Open(group), window, cx);
                 }
                 return false;
             }
@@ -1476,15 +1476,15 @@ impl WeaveWindow {
             }
             MenuItem::Grid(g) => {
                 self.canvas.grid_type = g;
-                self.save_settings();
+                self.minimap_command(crate::map::MapCommand::SaveSettings);
             }
             MenuItem::PanelAccent => {
                 self.panel_accent = !self.panel_accent;
-                self.save_settings();
+                self.minimap_command(crate::map::MapCommand::SaveSettings);
             }
             MenuItem::Wires(w) => {
                 self.canvas.set_wire_style(w);
-                self.save_settings();
+                self.minimap_command(crate::map::MapCommand::SaveSettings);
             }
             _ => {}
         }
@@ -1736,7 +1736,7 @@ impl WeaveWindow {
     pub fn toggle_wires(&mut self, cx: &mut Context<Self>) {
         let next = self.canvas.wire_style.next();
         self.canvas.set_wire_style(next);
-        self.save_settings();
+        self.minimap_command(crate::map::MapCommand::SaveSettings);
         cx.notify();
     }
 
@@ -1807,11 +1807,11 @@ impl WeaveWindow {
             }
             actions::GRID_TYPE => {
                 self.canvas.grid_type = self.canvas.grid_type.next();
-                self.save_settings();
+                self.minimap_command(crate::map::MapCommand::SaveSettings);
             }
             actions::GRID_SNAP => {
                 self.canvas.grid_snap = !self.canvas.grid_snap;
-                self.save_settings();
+                self.minimap_command(crate::map::MapCommand::SaveSettings);
             }
             actions::CANCEL => {
                 self.canvas.cancel();
@@ -2045,7 +2045,7 @@ impl WeaveWindow {
             self.canvas.set_metrics(metrics_for(&self.theme, scale));
             // Rows and bodies grow with it, so their measures do too.
             self.install_measures();
-            self.save_settings();
+            self.minimap_command(crate::map::MapCommand::SaveSettings);
         }
     }
 
@@ -2100,7 +2100,7 @@ impl WeaveWindow {
             self.theme_files.push(path.to_path_buf());
         }
         self.set_theme(&name, cx);
-        self.save_settings();
+        self.minimap_command(crate::map::MapCommand::SaveSettings);
         cx.notify();
         Ok(name)
     }
@@ -2108,7 +2108,7 @@ impl WeaveWindow {
     /// Draw in theme *name*, as a menu picks it, and keep the choice.
     pub fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
         if self.set_theme(name, cx) {
-            self.save_settings();
+            self.minimap_command(crate::map::MapCommand::SaveSettings);
         }
         cx.notify();
     }

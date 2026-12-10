@@ -295,6 +295,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     menu::bind_menu_keys(cx);
     title::bind_title_keys(cx);
     file::bind_file_keys(cx);
+    group_dialog::bind_group_dialog_keys(cx);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -456,10 +457,8 @@ pub struct WeaveWindow {
     /// Panels draw a node's widgets in its header colour (V6's node
     /// palette), as the canvas does; off by default, kept in the settings.
     pub panel_accent: bool,
-    /// The minimap in its corner.
-    pub minimap: weave_view::minimap::Minimap,
-    /// The settings file the minimap's corner and pin are kept in.
-    pub settings: Option<std::path::PathBuf>,
+    /// The minimap in its corner, and the settings file it is kept in.
+    pub minimap: map::Minimap,
     /// The node panels and the session layouts.
     pub panels: weave_view::panels::Panels,
     /// The dock: the canvas, the panels' views, and Lace's skin on it.
@@ -493,8 +492,8 @@ pub struct WeaveWindow {
     /// the arrangement it waits for decides where the panels go, so nothing is
     /// put in the right dock only to be moved again (`N7`).
     pub(crate) pending_layout: Option<J>,
-    /// The Configure Group dialog, while it is open.
-    group_dialog: Option<group_dialog::GroupDialog>,
+    /// The Configure Group dialog, while it is open (tests read it).
+    pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
     /// §17.3: why an agent asked for a restart (`app.request_relaunch`), shown
     /// as a banner until a person answers it. Weave never restarts by itself
     /// (D79).
@@ -674,13 +673,12 @@ impl WeaveWindow {
             focus: None,
             font: None,
             title_edit: None,
-            minimap: weave_view::minimap::Minimap::default(),
+            minimap: map::Minimap::default(),
             file_themes: Vec::new(),
             theme_files: Vec::new(),
             saved_theme: None,
             font_scale: 1.0,
             panel_accent: false,
-            settings: None,
             panels: weave_view::panels::Panels::with_inspector(),
             docks: DockHost::default(),
             sidebars: None,
@@ -889,6 +887,118 @@ impl WeaveWindow {
     pub fn selected_uids(&self) -> Vec<String> {
         self.canvas.selection.iter().cloned().collect()
     }
+
+    /// Run what the Configure Group dialog asks for ([`group_dialog`]): open
+    /// it on a group, or apply, dissolve or close it. The dialog owns its own
+    /// state; while it is open it holds the keyboard, and when it closes the
+    /// canvas has it again.
+    pub fn group_dialog_action(
+        &mut self,
+        action: group_dialog::GroupDialogAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use group_dialog::{GroupDialog, GroupDialogAction as A, GroupEdit, GroupSnapshot};
+        let r = match action {
+            A::Open(uid) => {
+                let Some(group) = GroupSnapshot::of(&self.canvas, &uid) else { return };
+                self.ensure_lace(cx);
+                let dialog = cx.new(|cx| GroupDialog::new(group, window, cx));
+                cx.subscribe_in(&dialog, window, |w, _, a: &A, window, cx| {
+                    w.group_dialog_action(a.clone(), window, cx);
+                })
+                .detach();
+                window.focus(&dialog.focus_handle(cx), cx);
+                self.group_dialog = Some(dialog);
+                cx.notify();
+                return;
+            }
+            A::Apply(GroupEdit::Spec { spec, renames }) => {
+                self.canvas.replace_group_and(spec, renames, "Configure group")
+            }
+            // A frame-only group: the renames, then its own change.
+            A::Apply(GroupEdit::Frame { uid, renames, title, members }) => {
+                self.canvas.replace_group_and(None, renames, "Rename members").and_then(|()| {
+                    if title.is_some() || members.is_some() {
+                        self.canvas.update_group(&uid, title.as_deref(), members.as_deref()).map(|_| ())
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+            A::Dissolve(uid) => self.canvas.remove_group(&uid).map(|_| ()),
+            A::Close => {
+                self.group_dialog = None;
+                self.focus_canvas(window, cx);
+                cx.notify();
+                return;
+            }
+        };
+        self.group_dialog = None;
+        self.report(r);
+        self.focus_canvas(window, cx);
+        cx.notify();
+    }
+
+    /// Run what the minimap asks for ([`map`]): pan, snap, reset, fit, or
+    /// keep the window's settings (its own, the grid, wires, theme, font
+    /// scale and recent files) in, or read them from, the settings file.
+    /// The caller redraws.
+    pub fn minimap_command(&mut self, command: map::MapCommand) {
+        use map::MapCommand as C;
+        let screen = self.screen();
+        match command {
+            C::CenterOn(world) => self.canvas.center_on(world, screen),
+            C::ResetZoom => self.canvas.reset_zoom(screen),
+            C::Fit => self.canvas.fit(screen),
+            C::ToggleSnap => {
+                self.canvas.grid_snap = !self.canvas.grid_snap;
+                self.minimap_command(C::SaveSettings);
+            }
+            C::SaveSettings => self.minimap.save_settings(json!({
+                "grid_type": self.canvas.grid_type.name(),
+                "grid_snap": self.canvas.grid_snap,
+                "wire_style": self.canvas.wire_style.name(),
+                "theme": self.theme.name,
+                "font_scale": self.font_scale,
+                "panel_node_accent": self.panel_accent,
+                "theme_files": self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                "recent_files": self.file.recent_json(),
+            })),
+            C::UseSettings(path) => {
+                let themes = path.with_file_name("themes");
+                let saved = self.minimap.load_settings(path);
+                if let Some(g) = saved["grid_type"].as_str().and_then(weave_view::grid::GridType::from_name) {
+                    self.canvas.grid_type = g;
+                }
+                if let Some(on) = saved["grid_snap"].as_bool() {
+                    self.canvas.grid_snap = on;
+                }
+                if let Some(w) = saved["wire_style"].as_str().and_then(weave_view::WireStyle::from_name) {
+                    self.canvas.set_wire_style(w);
+                }
+                for file in map::settings_theme_files(&saved, &themes) {
+                    match theme_file::load(&file) {
+                        Ok(theme) => {
+                            self.file_themes.retain(|t| t.name != theme.name);
+                            self.file_themes.push(theme);
+                            self.theme_files.push(file);
+                        }
+                        Err(e) => eprintln!("weave-gpui: theme file {e}"),
+                    }
+                }
+                self.saved_theme = saved["theme"].as_str().map(String::from);
+                if let Some(s) = saved["font_scale"].as_f64() {
+                    self.font_scale = s as f32;
+                }
+                self.panel_accent = saved["panel_node_accent"].as_bool().unwrap_or(false);
+                // Layouts live in the graph file (`file.rs`), as the Qt app
+                // keeps them; a settings file from before keeps its `layouts`
+                // unread.
+                self.file.read_recent(&saved);
+            }
+        }
+    }
 }
 
 impl Render for WeaveWindow {
@@ -933,7 +1043,7 @@ impl Render for WeaveWindow {
         let banner = self.relaunch_banner_element(cx);
         let dock = self.sidebars.clone();
         let dialog = self.layouts_dialog(cx);
-        let group_dialog = self.group_dialog_element(cx);
+        let group_dialog = self.group_dialog.clone();
         let mut root = div()
             .size_full()
             .relative()

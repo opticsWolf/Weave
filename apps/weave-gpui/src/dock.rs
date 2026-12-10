@@ -37,6 +37,7 @@ use serde_json::{Value as J, json};
 use weave_view::panels::{LayoutDraft, PanelKind};
 
 use super::*;
+use crate::map::MapView;
 use crate::{INSPECTOR, WeaveWindow, sel};
 
 /// What the layouts dialog's buttons run when clicked.
@@ -1435,7 +1436,23 @@ impl WeaveWindow {
         .size_full();
 
         let nodes = self.nodes(&shown.boxes, window, cx);
-        let minimap = self.minimap_overlay(window, cx);
+        let on_map_press = cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+            let (p, screen) = (this.local(ev.position), this.screen());
+            let view = MapView { screen, canvas: &this.canvas, theme: &this.theme, font: None };
+            if let Some(commands) = this.minimap.press(p, mods(&ev.modifiers).control, &view) {
+                commands.into_iter().for_each(|c| this.minimap_command(c));
+                this.focus_canvas(window, cx);
+                cx.notify();
+                cx.stop_propagation();
+            }
+        });
+        let view = MapView {
+            screen: self.screen(),
+            canvas: &self.canvas,
+            theme: &self.theme,
+            font: self.font.clone(),
+        };
+        let minimap = self.minimap.overlay(&view, window, on_map_press);
         let catalog = self.menu_overlay(cx);
         let resizing = self.cards.grip_hovered.is_some()
             || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. });
@@ -1758,14 +1775,19 @@ impl WeaveWindow {
     fn on_canvas_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.canvas.modifiers = mods(&ev.modifiers);
         let p = self.local(ev.position);
-        let (was, due) = (self.minimap.minimized(), self.minimap.due());
-        if self.minimap_move(p) {
+        let (was, due) = (self.minimap.state.minimized(), self.minimap.state.due());
+        let view = MapView { screen: self.screen(), canvas: &self.canvas, theme: &self.theme, font: None };
+        if let Some(commands) = self.minimap.pointer_move(p, &view) {
+            commands.into_iter().for_each(|c| self.minimap_command(c));
             self.cards.grip_hovered = None;
             cx.notify();
         } else if !matches!(self.canvas.gesture, weave_view::Gesture::Idle) {
             self.canvas.pointer_move(p);
             cx.notify();
-        } else if self.hover_grips(p) || self.minimap.minimized() != was || self.minimap.due() != due {
+        } else if self.hover_grips(p)
+            || self.minimap.state.minimized() != was
+            || self.minimap.state.due() != due
+        {
             cx.notify();
         }
     }
@@ -1784,7 +1806,8 @@ impl WeaveWindow {
     }
 
     fn on_canvas_left_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.minimap_release() {
+        if let Some(commands) = self.minimap.release(self.screen()) {
+            commands.into_iter().for_each(|c| self.minimap_command(c));
             cx.notify();
             return;
         }
