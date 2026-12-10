@@ -443,12 +443,14 @@ impl WeaveWindow {
         let handle = cx.entity().downgrade();
         div()
             .debug_selector(sel("tool:file".into()))
-            .child(self.push_button("tool:file", "File", true, cx).on_click(move |window, cx| {
-                let _ = handle.update(cx, |w, cx| {
-                    let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
-                    w.open_menu(crate::menu::MenuTarget::File, at, window, cx);
-                });
-            }))
+            .child(crate::push_button(&self.theme, "tool:file", "File", true, cx).on_click(
+                move |window, cx| {
+                    let _ = handle.update(cx, |w, cx| {
+                        let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
+                        w.open_menu(crate::menu::MenuTarget::File, at, window, cx);
+                    });
+                },
+            ))
             .into_any_element()
     }
 }

@@ -109,6 +109,8 @@ pub(crate) struct EditBuffer {
     pub(crate) text_dirty: BTreeSet<FieldKey>,
     /// The code editors edited since their text was last committed.
     pub(crate) code_dirty: BTreeSet<FieldKey>,
+    /// What the editors report to the window through (kept while they live).
+    subscriptions: Vec<Subscription>,
 }
 
 impl EditBuffer {
@@ -235,135 +237,9 @@ impl WeaveWindow {
         // Typing finished: a path field with a history remembers it, as
         // Qt's picker does on `editingFinished`, changed or not.
         if finished && matches!(f.widget, Widget::Path { history, .. } if history > 0) {
-            self.remember_path(uid, key, text, cx);
+            let (uid, name, path) = (uid.to_string(), key.to_string(), text.to_string());
+            self.inspector_command(inspector_pane::InspectorCommand::RememberPath { uid, name, path }, cx);
         }
-    }
-
-    /// The text input of (*uid*, *field*), made the first time it is shown
-    /// and kept in step with the server while it is not being typed in.
-    pub(crate) fn input_for(
-        &mut self,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        let key = f.name.clone().unwrap_or_default();
-        let text = input_text(f);
-        if let Some(state) = self.edits.inputs.get(&FieldKey::at(uid, &key, place)).cloned() {
-            let focused = state.read(cx).focus_handle(cx).is_focused(window);
-            if !focused && state.read(cx).value().as_ref() != text {
-                state.update(cx, |s, cx| s.set_value(text, window, cx));
-            }
-            return state;
-        }
-        // On the canvas the field's menu holds the text box's edits too, so
-        // the kit's own right-click menu would be a second one.
-        let placeholder = match &f.widget {
-            Widget::Text { placeholder, .. } | Widget::Path { placeholder, .. } => placeholder.clone(),
-            _ => String::new(),
-        };
-        let state = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(text)
-                .placeholder(placeholder)
-                .context_menu(place != "node")
-        });
-        // A number's text is committed by its spin box (`spin_box`), which
-        // also steps it; every other text box commits here.
-        if !matches!(f.widget, Widget::Float { .. } | Widget::Int { .. }) {
-            let (u, k) = (uid.to_string(), key.clone());
-            let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| {
-                let text = state.read(cx).value().to_string();
-                match ev {
-                    // Live while typed in; a change made from the server's
-                    // value (not focused) sends nothing back.
-                    InputEvent::Change if state.read(cx).focus_handle(cx).is_focused(window) => {
-                        this.live_input(&u, &k, &text, cx)
-                    }
-                    InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_input(&u, &k, &text, cx),
-                    _ => {}
-                }
-            });
-            self.subscriptions.push(sub);
-        }
-        self.edits.inputs.insert(FieldKey::at(uid, &key, place), state.clone());
-        state
-    }
-
-    /// Markdown, as Qt's `MarkdownWidget` shows it: rendered, and for an
-    /// editable field its source in a text area once clicked, committed
-    /// and rendered again when the area loses the keyboard. A Markdown
-    /// display renders only, with its text selectable. `height` fixes the
-    /// box (on a node); without, it grows with the text (in a panel).
-    pub(crate) fn markdown_box(
-        &mut self,
-        id: String,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        height: Option<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let editable = matches!(f.widget, Widget::Markdown) && f.name.is_some() && f.enabled;
-        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
-        let frame = div().w_full().debug_selector(sel(id.clone()));
-        let frame = match height {
-            Some(h) => frame.h(h),
-            None => frame.min_h(px(80.0)),
-        };
-        self.ensure_lace(cx);
-        if let Some(state) = self.edits.markdown_edits.get(&slot).filter(|_| editable) {
-            let area = TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:source:edit"))), state);
-            return frame
-                .child(div().size_full().debug_selector(sel(format!("{id}:source"))).child(area))
-                .into_any_element();
-        }
-        let text = input_text(f);
-        let shown = if text.trim().is_empty() && editable {
-            // The hint stays inside the box, grey, until the source has a
-            // first character.
-            div()
-                .id(SharedString::from(format!("{id}:placeholder")))
-                .debug_selector(sel(format!("{id}:placeholder")))
-                .italic()
-                .text_color(cx.theme().muted_foreground)
-                .child(SharedString::from(markdown_placeholder(f)))
-                .into_any_element()
-        } else {
-            TextView::markdown(SharedString::from(format!("{id}:text")), text)
-                .selectable(!editable)
-                .into_any_element()
-        };
-        let view = div()
-            .id(SharedString::from(format!("{id}:view")))
-            .size_full()
-            .overflow_y_scroll()
-            .debug_selector(sel(format!("{id}:view")))
-            .child(shown);
-        let view = if editable {
-            // An editable field is a text box whether or not it has the
-            // keyboard: an input's fill, border, corners and padding, as the
-            // line edits and text areas beside it are drawn.
-            let (u, fc, p) = (uid.to_string(), f.clone(), place.to_string());
-            view.bg(cx.theme().input_background())
-                .border_1()
-                .border_color(cx.theme().input)
-                .rounded(cx.theme().radius)
-                .px(px(8.0))
-                .py(px(6.0))
-                .cursor_text()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        this.edit_markdown(&u, &fc, &p, window, cx)
-                    }),
-                )
-        } else {
-            view
-        };
-        frame.child(view).into_any_element()
     }
 
     /// Start editing Markdown field (*uid*, *f*) at *place*: its source in a
@@ -436,160 +312,6 @@ impl WeaveWindow {
         cx: &gpui_kit::App,
     ) -> Option<(String, bool)> {
         text_and_focus(self.edits.markdown_edits.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
-    }
-
-    /// Source code, as Qt's `CodeWidget` shows it: a `code` field in an
-    /// editor with line numbers, highlighted in its language, committed
-    /// when the editor loses the keyboard; a code or diff display in the
-    /// same editor, read-only. `height` fixes the box.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn code_box(
-        &mut self,
-        id: String,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        height: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let editable = matches!(f.widget, Widget::Code { .. }) && f.name.is_some() && f.enabled;
-        let state = self.code_editor_for(uid, f, place, editable, window, cx);
-        div()
-            .w_full()
-            .h(height)
-            .debug_selector(sel(id))
-            .child(Editor::new(&state).small().readonly(!editable).h(gpui_kit::relative(1.0)))
-            .into_any_element()
-    }
-
-    /// The editor of code field (*uid*, *f*) at *place*, made on first use
-    /// and kept in step with the field's value while it holds no edits.
-    fn code_editor_for(
-        &mut self,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        editable: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<EditorState> {
-        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
-        let text = input_text(f);
-        let language = match &f.widget {
-            Widget::Code { language } | Widget::Display { format: DisplayFormat::Code { language }, .. } => {
-                language.as_str()
-            }
-            Widget::Display { format: DisplayFormat::Diff, .. } => "diff",
-            _ => "",
-        };
-        if let Some(state) = self.edits.code_editors.get(&slot).cloned() {
-            let held = editable
-                && (self.edits.code_dirty.contains(&slot)
-                    || state.read(cx).focus_handle(cx).is_focused(window));
-            if !held && state.read(cx).value().as_ref() != text {
-                state.update(cx, |s, cx| s.set_value(text, window, cx));
-            }
-            if state.read(cx).language_name().as_ref() != language {
-                state.update(cx, |s, cx| s.set_highlighter(language.to_string(), cx));
-            }
-            return state;
-        }
-        // No kit menu on a node: the field's menu is the one there.
-        let state = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language(language.to_string())
-                .default_value(text)
-                .context_menu(place != "node")
-        });
-        if editable {
-            let s = slot.clone();
-            let sub =
-                cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| match ev {
-                    InputEvent::Change => {
-                        this.edits.code_dirty.insert(s.clone());
-                        // Live while typed in, as a text box.
-                        if state.read(cx).focus_handle(cx).is_focused(window) {
-                            let text = state.read(cx).value().to_string();
-                            this.live_input(&s.uid, &s.field, &text, cx);
-                        }
-                    }
-                    InputEvent::Blur => this.commit_code(&s, cx),
-                    _ => {}
-                });
-            self.subscriptions.push(sub);
-        }
-        self.edits.code_editors.insert(slot, state.clone());
-        state
-    }
-
-    /// A multi-line text field, as Qt's `QTextEdit`: plain text in a box
-    /// of `height` where Enter starts a new line, committed when the box
-    /// loses the keyboard.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn text_area_box(
-        &mut self,
-        id: String,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        height: Pixels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
-        let text = input_text(f);
-        let state = match self.edits.text_areas.get(&slot).cloned() {
-            Some(state) => {
-                let held = self.edits.text_dirty.contains(&slot)
-                    || state.read(cx).focus_handle(cx).is_focused(window);
-                if !held && state.read(cx).value().as_ref() != text {
-                    state.update(cx, |s, cx| s.set_value(text, window, cx));
-                }
-                state
-            }
-            None => {
-                let placeholder = match &f.widget {
-                    Widget::Text { placeholder, .. } => placeholder.clone(),
-                    _ => String::new(),
-                };
-                // No kit menu on a node: the field's menu is the one there.
-                let state = cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .default_value(text)
-                        .placeholder(placeholder)
-                        .context_menu(place != "node")
-                });
-                let s = slot.clone();
-                let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| {
-                    match ev {
-                        // Live while typed in, as a line edit.
-                        InputEvent::Change if state.read(cx).focus_handle(cx).is_focused(window) => {
-                            let text = state.read(cx).value().to_string();
-                            this.live_input(&s.uid, &s.field, &text, cx);
-                        }
-                        InputEvent::Change => {
-                            this.edits.text_dirty.insert(s.clone());
-                        }
-                        InputEvent::Blur => this.commit_text_area(&s, cx),
-                        _ => {}
-                    }
-                });
-                self.subscriptions.push(sub);
-                self.edits.text_areas.insert(slot, state.clone());
-                state
-            }
-        };
-        div()
-            .w_full()
-            .h(height)
-            .debug_selector(sel(id.clone()))
-            .child({
-                self.ensure_lace(cx);
-                TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:edit"))), &state)
-                    .disabled(!f.enabled)
-            })
-            .into_any_element()
     }
 
     /// Commit the text of the multi-line box in *slot*, if it was edited.
@@ -757,5 +479,289 @@ impl WeaveWindow {
         cx: &gpui_kit::App,
     ) -> Option<(String, bool)> {
         text_and_focus(self.edits.code_editors.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
+    }
+}
+
+/// The editors themselves, made on first use and kept in step with their
+/// fields: what the inspector's rows draw. Their events come back to the
+/// window, whose flush points commit them. The caller has the Lace style
+/// installed (`inspector_pane::ensure_lace`).
+impl EditBuffer {
+    /// The text input of (*uid*, *field*), made the first time it is shown
+    /// and kept in step with the server while it is not being typed in.
+    pub(crate) fn input_for(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Entity<InputState> {
+        let key = f.name.clone().unwrap_or_default();
+        let text = input_text(f);
+        if let Some(state) = self.inputs.get(&FieldKey::at(uid, &key, place)).cloned() {
+            let focused = state.read(cx).focus_handle(cx).is_focused(window);
+            if !focused && state.read(cx).value().as_ref() != text {
+                state.update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+            return state;
+        }
+        // On the canvas the field's menu holds the text box's edits too, so
+        // the kit's own right-click menu would be a second one.
+        let placeholder = match &f.widget {
+            Widget::Text { placeholder, .. } | Widget::Path { placeholder, .. } => placeholder.clone(),
+            _ => String::new(),
+        };
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(text)
+                .placeholder(placeholder)
+                .context_menu(place != "node")
+        });
+        // A number's text is committed by its spin box (`spin_box`), which
+        // also steps it; every other text box commits here.
+        if !matches!(f.widget, Widget::Float { .. } | Widget::Int { .. }) {
+            let (u, k) = (uid.to_string(), key.clone());
+            let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| {
+                let text = state.read(cx).value().to_string();
+                match ev {
+                    // Live while typed in; a change made from the server's
+                    // value (not focused) sends nothing back.
+                    InputEvent::Change if state.read(cx).focus_handle(cx).is_focused(window) => {
+                        this.live_input(&u, &k, &text, cx)
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_input(&u, &k, &text, cx),
+                    _ => {}
+                }
+            });
+            self.subscriptions.push(sub);
+        }
+        self.inputs.insert(FieldKey::at(uid, &key, place), state.clone());
+        state
+    }
+
+    /// Markdown, as Qt's `MarkdownWidget` shows it: rendered, and for an
+    /// editable field its source in a text area once clicked, committed
+    /// and rendered again when the area loses the keyboard. A Markdown
+    /// display renders only, with its text selectable. `height` fixes the
+    /// box (on a node); without, it grows with the text (in a panel).
+    pub(crate) fn markdown_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Option<Pixels>,
+        cx: &mut Context<WeaveWindow>,
+    ) -> AnyElement {
+        let editable = matches!(f.widget, Widget::Markdown) && f.name.is_some() && f.enabled;
+        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
+        let frame = div().w_full().debug_selector(sel(id.clone()));
+        let frame = match height {
+            Some(h) => frame.h(h),
+            None => frame.min_h(px(80.0)),
+        };
+        if let Some(state) = self.markdown_edits.get(&slot).filter(|_| editable) {
+            let area = TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:source:edit"))), state);
+            return frame
+                .child(div().size_full().debug_selector(sel(format!("{id}:source"))).child(area))
+                .into_any_element();
+        }
+        let text = input_text(f);
+        let shown = if text.trim().is_empty() && editable {
+            // The hint stays inside the box, grey, until the source has a
+            // first character.
+            div()
+                .id(SharedString::from(format!("{id}:placeholder")))
+                .debug_selector(sel(format!("{id}:placeholder")))
+                .italic()
+                .text_color(cx.theme().muted_foreground)
+                .child(SharedString::from(markdown_placeholder(f)))
+                .into_any_element()
+        } else {
+            TextView::markdown(SharedString::from(format!("{id}:text")), text)
+                .selectable(!editable)
+                .into_any_element()
+        };
+        let view = div()
+            .id(SharedString::from(format!("{id}:view")))
+            .size_full()
+            .overflow_y_scroll()
+            .debug_selector(sel(format!("{id}:view")))
+            .child(shown);
+        let view = if editable {
+            // An editable field is a text box whether or not it has the
+            // keyboard: an input's fill, border, corners and padding, as the
+            // line edits and text areas beside it are drawn.
+            let (u, fc, p) = (uid.to_string(), f.clone(), place.to_string());
+            view.bg(cx.theme().input_background())
+                .border_1()
+                .border_color(cx.theme().input)
+                .rounded(cx.theme().radius)
+                .px(px(8.0))
+                .py(px(6.0))
+                .cursor_text()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        this.edit_markdown(&u, &fc, &p, window, cx)
+                    }),
+                )
+        } else {
+            view
+        };
+        frame.child(view).into_any_element()
+    }
+
+    /// Source code, as Qt's `CodeWidget` shows it: a `code` field in an
+    /// editor with line numbers, highlighted in its language, committed
+    /// when the editor loses the keyboard; a code or diff display in the
+    /// same editor, read-only. `height` fixes the box.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn code_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> AnyElement {
+        let editable = matches!(f.widget, Widget::Code { .. }) && f.name.is_some() && f.enabled;
+        let state = self.code_editor_for(uid, f, place, editable, window, cx);
+        div()
+            .w_full()
+            .h(height)
+            .debug_selector(sel(id))
+            .child(Editor::new(&state).small().readonly(!editable).h(gpui_kit::relative(1.0)))
+            .into_any_element()
+    }
+
+    /// The editor of code field (*uid*, *f*) at *place*, made on first use
+    /// and kept in step with the field's value while it holds no edits.
+    fn code_editor_for(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        editable: bool,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Entity<EditorState> {
+        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
+        let text = input_text(f);
+        let language = match &f.widget {
+            Widget::Code { language } | Widget::Display { format: DisplayFormat::Code { language }, .. } => {
+                language.as_str()
+            }
+            Widget::Display { format: DisplayFormat::Diff, .. } => "diff",
+            _ => "",
+        };
+        if let Some(state) = self.code_editors.get(&slot).cloned() {
+            let held = editable
+                && (self.code_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window));
+            if !held && state.read(cx).value().as_ref() != text {
+                state.update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+            if state.read(cx).language_name().as_ref() != language {
+                state.update(cx, |s, cx| s.set_highlighter(language.to_string(), cx));
+            }
+            return state;
+        }
+        // No kit menu on a node: the field's menu is the one there.
+        let state = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language(language.to_string())
+                .default_value(text)
+                .context_menu(place != "node")
+        });
+        if editable {
+            let s = slot.clone();
+            let sub =
+                cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::Change => {
+                        this.edits.code_dirty.insert(s.clone());
+                        // Live while typed in, as a text box.
+                        if state.read(cx).focus_handle(cx).is_focused(window) {
+                            let text = state.read(cx).value().to_string();
+                            this.live_input(&s.uid, &s.field, &text, cx);
+                        }
+                    }
+                    InputEvent::Blur => this.commit_code(&s, cx),
+                    _ => {}
+                });
+            self.subscriptions.push(sub);
+        }
+        self.code_editors.insert(slot, state.clone());
+        state
+    }
+
+    /// A multi-line text field, as Qt's `QTextEdit`: plain text in a box
+    /// of `height` where Enter starts a new line, committed when the box
+    /// loses the keyboard.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_area_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> AnyElement {
+        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
+        let text = input_text(f);
+        let state = match self.text_areas.get(&slot).cloned() {
+            Some(state) => {
+                let held =
+                    self.text_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window);
+                if !held && state.read(cx).value().as_ref() != text {
+                    state.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
+                state
+            }
+            None => {
+                let placeholder = match &f.widget {
+                    Widget::Text { placeholder, .. } => placeholder.clone(),
+                    _ => String::new(),
+                };
+                // No kit menu on a node: the field's menu is the one there.
+                let state = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .default_value(text)
+                        .placeholder(placeholder)
+                        .context_menu(place != "node")
+                });
+                let s = slot.clone();
+                let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| {
+                    match ev {
+                        // Live while typed in, as a line edit.
+                        InputEvent::Change if state.read(cx).focus_handle(cx).is_focused(window) => {
+                            let text = state.read(cx).value().to_string();
+                            this.live_input(&s.uid, &s.field, &text, cx);
+                        }
+                        InputEvent::Change => {
+                            this.edits.text_dirty.insert(s.clone());
+                        }
+                        InputEvent::Blur => this.commit_text_area(&s, cx),
+                        _ => {}
+                    }
+                });
+                self.subscriptions.push(sub);
+                self.text_areas.insert(slot, state.clone());
+                state
+            }
+        };
+        div()
+            .w_full()
+            .h(height)
+            .debug_selector(sel(id.clone()))
+            .child({
+                TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:edit"))), &state)
+                    .disabled(!f.enabled)
+            })
+            .into_any_element()
     }
 }

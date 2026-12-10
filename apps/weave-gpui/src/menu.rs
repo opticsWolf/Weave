@@ -1037,7 +1037,11 @@ impl WeaveWindow {
         text: Option<TextBox>,
         row: Option<&str>,
     ) -> Vec<Row> {
-        let Some((f, default)) = self.menu_field(node, field) else { return Vec::new() };
+        let Some((f, default)) =
+            crate::inspector_pane::menu_field(&self.canvas, &self.extensions, node, field)
+        else {
+            return Vec::new();
+        };
         let slug = |command: &FieldCommand| match command {
             FieldCommand::SetAccess { path, mode } => {
                 format!("access:{}:{mode}", if path.is_some() { "row" } else { "all" })
@@ -1535,7 +1539,7 @@ impl WeaveWindow {
     /// The open menu, drawn where it opened.
     pub(crate) fn menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        self.ensure_lace(cx);
+        ensure_lace(&self.theme, cx);
         let rows = self.menu_rows(menu);
         let entries = lace_entries(&rows, self.menus.menu_input.as_ref(), cx);
         let s = self.canvas.viewport.to_screen(menu.at);
@@ -1835,7 +1839,7 @@ impl WeaveWindow {
         let at = self.canvas.viewport.to_world(p);
         // Pressed on a form row: that field's own menu.
         if let Some((node, field)) = self.menus.right_field.take()
-            && self.menu_field(&node, &field).is_some()
+            && crate::inspector_pane::menu_field(&self.canvas, &self.extensions, &node, &field).is_some()
         {
             let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
             let text = self.edits.inputs.get(&FieldKey::node(&node, &field)).map(|state| {
@@ -1847,7 +1851,7 @@ impl WeaveWindow {
                     has_text: !s.value().is_empty(),
                 }
             });
-            let row = self.selected_path(&node, &field, cx);
+            let row = self.inspector.selected_path(&node, &field, cx);
             self.open_menu(MenuTarget::Field { node, field, can_paste, text, row }, at, window, cx);
             return;
         }
@@ -1907,7 +1911,11 @@ impl WeaveWindow {
     /// Run a field menu entry on (*uid*, *name*): an edit (one `param.set`),
     /// or the clipboard.
     pub fn field_command(&mut self, uid: &str, name: &str, command: &FieldCommand, cx: &mut Context<Self>) {
-        let Some((field, default)) = self.menu_field(uid, name) else { return };
+        let Some((field, default)) =
+            crate::inspector_pane::menu_field(&self.canvas, &self.extensions, uid, name)
+        else {
+            return;
+        };
         if *command == FieldCommand::CopyValue {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(field_menu::copy_text(&field)));
             return;
@@ -1964,17 +1972,24 @@ impl WeaveWindow {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.file_tool(cx))
-            .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
-            .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
-            .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
-            .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
-            .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
-            .child(self.tool("wires", &style, |w, cx| w.toggle_wires(cx), cx))
-            .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
-            .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
-            .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
-            .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
-            .child(self.tool(
+            .child(tool(&self.theme, "undo", "Undo", |w, cx| w.undo(cx), cx))
+            .child(tool(&self.theme, "redo", "Redo", |w, cx| w.redo(cx), cx))
+            .child(tool(&self.theme, "evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
+            .child(tool(&self.theme, "fit", "Fit", |w, cx| w.fit(cx), cx))
+            .child(tool(&self.theme, "arrange", "Arrange", |w, cx| w.arrange(cx), cx))
+            .child(tool(&self.theme, "wires", &style, |w, cx| w.toggle_wires(cx), cx))
+            .child(tool(&self.theme, "copy", "Copy", |w, cx| w.copy(cx), cx))
+            .child(tool(&self.theme, "paste", "Paste", |w, cx| w.paste(cx), cx))
+            .child(tool(&self.theme, "delete", "Delete", |w, cx| w.delete(cx), cx))
+            .child(tool(
+                &self.theme,
+                "theme",
+                &format!("Theme: {}", self.theme.lace),
+                |w, cx| w.next_palette(cx),
+                cx,
+            ))
+            .child(tool(
+                &self.theme,
                 "geometry",
                 if self.theme.neo { "Neo" } else { "Basic" },
                 |w, cx| w.toggle_geometry(cx),
@@ -2001,7 +2016,7 @@ impl WeaveWindow {
     /// (D79).
     pub(crate) fn relaunch_banner_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let reason = self.relaunch_banner.clone()?;
-        self.ensure_lace(cx);
+        ensure_lace(&self.theme, cx);
         let handle = cx.entity().downgrade();
         let restart =
             banner_button("banner:relaunch:restart", "Restart", handle.clone(), |w| w.accept_relaunch());
@@ -2128,4 +2143,24 @@ impl WeaveWindow {
         self.set_theme(&name, cx);
         cx.notify();
     }
+}
+
+/// A toolbar button labelled *label* that runs *on* on the window, then
+/// gives the canvas the keyboard back.
+fn tool(
+    theme: &crate::theme::NodeTheme,
+    id: &str,
+    label: &str,
+    on: impl Fn(&mut WeaveWindow, &mut Context<WeaveWindow>) + 'static,
+    cx: &mut Context<WeaveWindow>,
+) -> AnyElement {
+    let handle = cx.entity().downgrade();
+    let button =
+        crate::push_button(theme, format!("tool:{id}"), label, true, cx).on_click(move |window, cx| {
+            let _ = handle.update(cx, |w, cx| {
+                on(w, cx);
+                w.focus_canvas(window, cx);
+            });
+        });
+    div().debug_selector(sel(format!("tool:{id}"))).child(button).into_any_element()
 }
