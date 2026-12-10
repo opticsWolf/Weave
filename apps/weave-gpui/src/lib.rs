@@ -37,8 +37,9 @@
 //!
 //! Each part of that lives in its own module: [`edit_buffer`] (the inline
 //! editors and their flush points), [`canvas_pane`] (the canvas's own hover
-//! and animation state; [`CanvasRenderer`] draws the node cards and the canvas
-//! surface, [`CanvasController`] runs its gestures and follows the server),
+//! and animation state; [`CanvasRenderer`] draws the node cards and the
+//! scene's strokes from the parts of a frame it borrows, never the window,
+//! [`CanvasController`] runs its gestures and follows the server),
 //! [`inspector_pane`] (the panels and field forms), [`menu`] (the menus and the
 //! toolbar, which send typed [`MenuCommand`]s the window runs through
 //! `dispatch_menu_command`, in `menu_run`) and [`dock`] ([`DockHost`]: the
@@ -117,7 +118,7 @@ use edit_buffer::EditBuffer;
 pub(crate) use edit_buffer::FieldKey;
 use inspector_pane::InspectorPanel;
 pub(crate) use inspector_pane::{
-    RowGeometry, caption_column, ensure_lace, input_text, paint_permissions, push_button,
+    InspectorCtx, RowGeometry, caption_column, ensure_lace, input_text, paint_permissions, push_button,
 };
 pub use menu::{CanvasMenu, MenuCommand, MenuController, MenuItem, MenuTarget};
 use theme::{
@@ -824,8 +825,7 @@ impl WeaveWindow {
 
     /// The canvas area, in its own pixels.
     pub(crate) fn screen(&self) -> Rect {
-        let b = self.cards.area.get();
-        Rect::new(0.0, 0.0, f64::from(f32::from(b.size.width)), f64::from(f32::from(b.size.height)))
+        self.cards.screen()
     }
 
     pub(crate) fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {

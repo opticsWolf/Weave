@@ -78,7 +78,7 @@ impl Focusable for CanvasPanel {
 
 impl Render for CanvasPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let surface = self.weave.update(cx, |w, cx| CanvasRenderer::new(w).surface(window, cx)).ok();
+        let surface = self.weave.update(cx, |w, cx| w.canvas_surface(window, cx)).ok();
         div().size_full().flex().children(surface)
     }
 }
@@ -1357,17 +1357,17 @@ impl CanvasRenderer<'_> {
         cx: &mut Context<WeaveWindow>,
         shown_fields: &mut Vec<(String, String)>,
     ) -> AnyElement {
-        let vp = self.w.canvas.viewport;
-        let m = self.w.canvas.metrics;
+        let vp = self.canvas.viewport;
+        let m = self.canvas.metrics;
         let z = vp.zoom as f32;
-        let t = self.w.style.theme.clone();
+        let t = self.style.theme.clone();
         let uid = node.uid.clone();
         let mut r = vp.rect_to_screen(b.rect);
         (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
         let (w, h) = (r.w as f32, r.h as f32);
         let header_base = t.header(node.color);
         let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
-        let hovered = self.w.cards.hovered.as_deref() == Some(uid.as_str());
+        let hovered = self.cards.hovered.as_deref() == Some(uid.as_str());
         let edge = highlight(header_base, -25, -25);
         let cap_h = (b.header.h as f32 * z).round();
         let u0 = uid.clone();
@@ -1380,7 +1380,7 @@ impl CanvasRenderer<'_> {
             .h(px(h))
             .debug_selector(sel(format!("node:{uid}")))
             .opacity(opacity)
-            .when_some(self.w.style.font.clone(), |d, f| d.font_family(f))
+            .when_some(self.style.font.clone(), |d, f| d.font_family(f))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over {
                     this.cards.hovered = Some(u0.clone());
@@ -1427,7 +1427,7 @@ impl CanvasRenderer<'_> {
                     .items_center()
                     .gap(px(6.0 * z))
                     .px(px(8.0 * z))
-                    .text_size(px(LABEL_PX * 1.1 * z * self.w.style.font_scale))
+                    .text_size(px(LABEL_PX * 1.1 * z * self.style.font_scale))
                     .text_color(hsla(ink))
                     .debug_selector(sel(format!("caption:{uid}")))
                     .children(
@@ -1435,7 +1435,7 @@ impl CanvasRenderer<'_> {
                             .map(|i| div().flex_none().ml(px(-2.0 * z)).child(i)),
                     )
                     // A double-click renames it here, as a node's header.
-                    .child(self.w.title_field(&uid, hsla(ink), false, z, cx).unwrap_or_else(|| {
+                    .child(self.cards.title_field(&uid, hsla(ink), false, z, cx).unwrap_or_else(|| {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
@@ -1451,7 +1451,7 @@ impl CanvasRenderer<'_> {
                     }),
             );
         }
-        if vp.zoom >= FORM_MIN_ZOOM && self.w.canvas.ghost_note(&uid).is_none() {
+        if vp.zoom >= FORM_MIN_ZOOM && self.canvas.ghost_note(&uid).is_none() {
             let top = cap_h + ((m.body_padding + FORM_TOP) as f32 * z);
             let natural = b.header.h + 2.0 * m.body_padding + node.form_height;
             if let Some(form) = self.node_form(node, top, b.rect.h - natural, window, cx, shown_fields) {
@@ -1460,7 +1460,9 @@ impl CanvasRenderer<'_> {
         }
         el.into_any_element()
     }
+}
 
+impl WeaveWindow {
     /// The canvas: the grid, groups, wires, nodes, minimap and menus, and
     /// the pointer gestures over them (the dock's centre panel draws it).
     ///
@@ -1468,11 +1470,24 @@ impl CanvasRenderer<'_> {
     /// canvas's prepaint records where it was laid out, and while the graph
     /// still waits to be centred it schedules
     /// [`CanvasController::center_when_settled`] for after the frame.
-    pub(crate) fn surface(&mut self, window: &mut Window, cx: &mut Context<WeaveWindow>) -> AnyElement {
-        let shown = self.w.canvas.visible(self.w.screen(), CULL_MARGIN);
-        let scene = self.canvas_scene(&shown);
-        let area = self.w.cards.area.clone();
-        let center = self.w.cards.center_on_open.then(|| cx.weak_entity());
+    pub(crate) fn canvas_surface(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> AnyElement {
+        let shown = self.canvas.visible(self.screen(), CULL_MARGIN);
+        // The scene and the cards are a renderer's pass over the parts of the
+        // window it reads, borrowed field by field; it is gone before the
+        // minimap and the menus, which need the window itself, are drawn.
+        let (scene, nodes, gutter) = {
+            let mut paint = CanvasRenderer::new(self);
+            let scene = paint.canvas_scene(&shown);
+            let gutter = paint.gutter_cursor();
+            let nodes = paint.nodes(&shown.boxes, window, cx);
+            (scene, nodes, gutter)
+        };
+        let area = self.cards.area.clone();
+        let center = self.cards.center_on_open.then(|| cx.weak_entity());
         let painter = canvas(
             move |bounds, _window, cx| {
                 area.set(bounds);
@@ -1488,7 +1503,6 @@ impl CanvasRenderer<'_> {
         .absolute()
         .size_full();
 
-        let nodes = self.nodes(&shown.boxes, window, cx);
         let on_map_press = cx.listener(|this, ev: &MouseDownEvent, window, cx| {
             let (p, screen) = (this.local(ev.position), this.screen());
             let view = MapView { screen, canvas: &this.canvas, theme: &this.style.theme, font: None };
@@ -1500,15 +1514,15 @@ impl CanvasRenderer<'_> {
             }
         });
         let view = MapView {
-            screen: self.w.screen(),
-            canvas: &self.w.canvas,
-            theme: &self.w.style.theme,
-            font: self.w.style.font.clone(),
+            screen: self.screen(),
+            canvas: &self.canvas,
+            theme: &self.style.theme,
+            font: self.style.font.clone(),
         };
-        let minimap = self.w.minimap.overlay(&view, window, on_map_press);
-        let catalog = self.w.menus.overlay(&menu::MenuSnapshot::of(self.w), cx);
-        let resizing = self.w.cards.grip_hovered.is_some()
-            || matches!(self.w.canvas.gesture, weave_view::Gesture::Resize { .. });
+        let minimap = self.minimap.overlay(&view, window, on_map_press);
+        let catalog = self.menus.overlay(&menu::MenuSnapshot::of(self), cx);
+        let resizing = self.cards.grip_hovered.is_some()
+            || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. });
         div()
             .id("canvas")
             .debug_selector(sel("canvas".into()))
@@ -1516,12 +1530,15 @@ impl CanvasRenderer<'_> {
             .flex_1()
             .h_full()
             .overflow_hidden()
-            .bg(hsla(self.w.style.theme.canvas_bg))
+            .bg(hsla(self.style.theme.canvas_bg))
             .when(resizing, |s| s.cursor_nwse_resize())
             // A group's splitter handle: along its axis.
-            .when_some(self.gutter_cursor(), |s, horizontal| {
-                if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
-            })
+            .when_some(
+                gutter,
+                |s, horizontal| {
+                    if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
+                },
+            )
             .on_hover(
                 cx.listener(|this, ev, window, cx| {
                     CanvasController::new(this).on_canvas_hover(ev, window, cx)
@@ -1583,22 +1600,24 @@ impl CanvasRenderer<'_> {
             )
             .into_any_element()
     }
+}
 
+impl CanvasRenderer<'_> {
     /// What the paint step strokes, layer by layer.
     fn canvas_scene(&self, shown: &weave_view::Visible) -> CanvasScene {
-        let vp = self.w.canvas.viewport;
-        let th = &self.w.style.theme;
-        let world_view = vp.rect_to_world(self.w.screen());
+        let vp = self.canvas.viewport;
+        let th = &self.style.theme;
+        let world_view = vp.rect_to_world(self.cards.screen());
         let groups =
-            shown.groups.iter().map(|&i| vp.rect_to_screen(self.w.canvas.layout.groups[i].1)).collect();
+            shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
         let mut strokes = self.wire_strokes(shown);
-        if let Some(b) = self.w.canvas.band() {
+        if let Some(b) = self.canvas.band() {
             strokes.push(band_stroke(b, th.sel_border));
         }
         strokes.extend(self.guide_strokes(world_view));
         // The grid, as Qt's `GridRenderer` draws it (none when too dense).
-        let grid_type = self.w.canvas.grid_type;
-        let (xs, ys) = weave_view::grid::lines(world_view, self.w.canvas.grid, grid_type);
+        let grid_type = self.canvas.grid_type;
+        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
         let (dots, grid_xs, grid_ys) = if grid_type.dots() {
             (grid_dots(&xs, &ys), Vec::new(), Vec::new())
         } else {
@@ -1622,10 +1641,10 @@ impl CanvasRenderer<'_> {
     /// its outline (Qt's trace); one whose port has gone is drawn in red
     /// to its node's edge.
     fn wire_strokes(&self, shown: &weave_view::Visible) -> Vec<Stroke> {
-        let detached = self.w.canvas.detached_wire().cloned();
+        let detached = self.canvas.detached_wire().cloned();
         let mut strokes: Vec<Stroke> = Vec::new();
         for &i in &shown.wires {
-            let w = &self.w.canvas.layout.wires[i];
+            let w = &self.canvas.layout.wires[i];
             // A wire picked up by its input end is drawn as the pending wire.
             if detached.as_ref() != Some(&w.wire) {
                 strokes.extend(self.wire_stroke(w));
@@ -1636,10 +1655,10 @@ impl CanvasRenderer<'_> {
 
     /// One wire's shadow, outline and trace.
     fn wire_stroke(&self, w: &weave_view::geometry::WireCurve) -> [Stroke; 3] {
-        let (th, z) = (&self.w.style.theme, self.w.canvas.viewport.zoom as f32);
+        let (th, z) = (&self.style.theme, self.canvas.viewport.zoom as f32);
         let g = th.geometry;
         let line = w.polyline(32);
-        let src = self.w.canvas.graph.nodes.get(&w.wire.src);
+        let src = self.canvas.graph.nodes.get(&w.wire.src);
         // A wire from a passthrough, disabled or failed node takes its
         // tint and fades with it.
         let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
@@ -1676,27 +1695,26 @@ impl CanvasRenderer<'_> {
     /// in the wire style. Let go over nothing, it stays drawn to where it
     /// was let go while the menu it opened is up.
     fn pending_stroke(&self) -> Option<Stroke> {
-        let dropped = match self.w.menus.menu().map(|m| (&m.target, m.at)) {
+        let dropped = match self.menus.menu().map(|m| (&m.target, m.at)) {
             Some((menu::MenuTarget::Drop { node, port, output }, at)) => {
-                self.w.canvas.loose_wire(node, port, *output, at)
+                self.canvas.loose_wire(node, port, *output, at)
             }
             _ => None,
         };
-        let line = self.w.canvas.pending_wire().or(dropped)?;
-        let z = self.w.canvas.viewport.zoom as f32;
+        let line = self.canvas.pending_wire().or(dropped)?;
+        let z = self.canvas.viewport.zoom as f32;
         Some(Stroke {
             line,
-            color: self.w.style.theme.drag_color,
-            width: self.w.style.theme.geometry.drag_width as f32 * z,
+            color: self.style.theme.drag_color,
+            width: self.style.theme.geometry.drag_width as f32 * z,
             offset: (0.0, 0.0),
         })
     }
 
     /// The snap guides, across the visible world.
     fn guide_strokes(&self, world_view: Rect) -> Vec<Stroke> {
-        let color = with_alpha(self.w.style.theme.sel_border, 200);
-        self.w
-            .canvas
+        let color = with_alpha(self.style.theme.sel_border, 200);
+        self.canvas
             .guides
             .iter()
             .map(|gd| {
@@ -2032,11 +2050,19 @@ impl DockHost {
         win: &WeaveWindow,
         cx: &Context<WeaveWindow>,
     ) -> Rc<dyn weave_gpui_ext::ExtensionHost> {
-        Rc::new(WeaveHost {
-            window: cx.entity().downgrade(),
-            client: win.canvas.client.shared(),
-            notice: win.host.ext_notice.clone(),
-        })
+        Self::extension_host_over(&win.canvas.client, win.host.ext_notice.clone(), cx)
+    }
+
+    /// The same host over the parts a canvas frame reads: the client and the
+    /// notice channel, and the entity an extension calls back into. A frame
+    /// holds the window, so it cannot borrow it for the host
+    /// ([`CanvasRenderer`]).
+    pub(crate) fn extension_host_over(
+        client: &SharedClient,
+        notice: Rc<std::cell::RefCell<Option<String>>>,
+        cx: &Context<WeaveWindow>,
+    ) -> Rc<dyn weave_gpui_ext::ExtensionHost> {
+        Rc::new(WeaveHost { window: cx.entity().downgrade(), client: client.shared(), notice })
     }
 }
 
