@@ -33,7 +33,7 @@ pub(crate) struct HeaderRowProps<'a> {
 
 /// The canvas pane's own state: where it was laid out, what the pointer is over,
 /// and the animations a frame's easing reads.
-pub(crate) struct CanvasPane {
+pub struct CanvasPane {
     /// Where the canvas area was laid out (window pixels), for pointer input.
     pub(crate) area: Rc<Cell<Bounds<Pixels>>>,
     /// Smooth (trackpad) scrolling not yet a whole zoom notch, pixels.
@@ -54,6 +54,12 @@ pub(crate) struct CanvasPane {
     pub(crate) pulses: HashMap<String, Instant>,
     /// The waveform computing nodes pulse with (Qt's `pulse_waveform`).
     pub(crate) pulse: pulse::Waveform,
+    /// Centre the graph at zoom 1 once the canvas has a size (as the Qt
+    /// view opens); a live window sets it, the headless tests keep the
+    /// view's origin.
+    pub center_on_open: bool,
+    /// The node title being renamed in place.
+    pub(crate) title_edit: Option<title::TitleEdit>,
 }
 
 impl CanvasPane {
@@ -65,6 +71,34 @@ impl CanvasPane {
         self.hovered = None;
         self.grip_hovered = None;
         self.gutter_hovered = None;
+    }
+}
+
+/// The canvas's drawing: node cards, ports, groups, the scene's strokes and the
+/// canvas surface itself, built from the window it borrows for one pass. It
+/// reads the window and eases the pane's own animation state; it never sends
+/// anything to the server.
+pub struct CanvasRenderer<'a> {
+    pub(crate) w: &'a mut WeaveWindow,
+}
+
+impl<'a> CanvasRenderer<'a> {
+    /// The renderer over *w*, for one pass.
+    pub fn new(w: &'a mut WeaveWindow) -> Self {
+        CanvasRenderer { w }
+    }
+}
+
+/// The canvas's interaction: pointer gestures, the header's buttons, centring
+/// once laid out, and following the server (`sync`, `poll`).
+pub struct CanvasController<'a> {
+    pub(crate) w: &'a mut WeaveWindow,
+}
+
+impl<'a> CanvasController<'a> {
+    /// The controller over *w*, for one handler.
+    pub fn new(w: &'a mut WeaveWindow) -> Self {
+        CanvasController { w }
     }
 }
 
@@ -149,6 +183,22 @@ pub(crate) struct WireHints {
     source: Option<(String, String, bool)>,
     snapped: Option<(String, String, bool)>,
     targets: std::collections::BTreeSet<(String, String, bool)>,
+}
+
+impl WireHints {
+    /// How port *spot* is drawn under the wire being drawn: plain (no wire,
+    /// the wire's own port, or one it can reach), lit (the one it would end
+    /// on), or dimmed (one it cannot reach).
+    fn port_wire(&self, spot: &weave_view::geometry::PortSpot) -> PortWire {
+        let key = (spot.node.clone(), spot.name.clone(), spot.output);
+        if !self.wiring || self.source.as_ref() == Some(&key) {
+            return PortWire::Plain;
+        }
+        if self.snapped.as_ref() == Some(&key) {
+            return PortWire::Snapped;
+        }
+        if self.targets.contains(&key) { PortWire::Plain } else { PortWire::Unreachable }
+    }
 }
 
 /// A frame's pass over the node cards: what they share, and what it
@@ -261,11 +311,11 @@ pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> Strin
 /// The canvas pane's drawing: the node cards and their parts, and keeping the
 /// canvas in step with the server (`sync`, `poll`) -- nothing here commits an
 /// edit or writes a title.
-impl WeaveWindow {
+impl CanvasRenderer<'_> {
     /// How wide *text* is drawn at *size* (in the canvas font).
     fn text_width(&self, text: &str, size: Pixels, bold: bool, window: &Window) -> f32 {
         let mut style = window.text_style();
-        if let Some(f) = &self.font {
+        if let Some(f) = &self.w.style.font {
             style.font_family = f.clone();
         }
         if bold {
@@ -282,7 +332,7 @@ impl WeaveWindow {
     /// middle gap; else each its share of the room by its widest label,
     /// never under its shortest elision.
     fn label_rooms(&self, node: &NodeView, w: f32, z: f32, window: &Window) -> (Option<f32>, Option<f32>) {
-        let size = px(LABEL_PX * z * self.font_scale);
+        let size = px(LABEL_PX * z * self.w.style.font_scale);
         let inset = LABEL_INSET as f32 * z;
         let widest = |ports: &[weave_view::graph::PortView]| {
             ports
@@ -309,68 +359,38 @@ impl WeaveWindow {
         ((in_room - inset).max(0.0).into(), (out_room - inset).max(0.0).into())
     }
 
-    /// A node's minimize button, Qt's two steps (`_step_minimize`): a full
-    /// node folds its ports into the summary ports, one with its ports
-    /// folded minimizes, a minimized one comes back in full. With Shift
-    /// (`_toggle_ports_collapsed`) only the ports fold or unfold; a
-    /// minimized node comes back with its ports folded.
-    pub fn toggle_minimized(&mut self, uid: &str, shift: bool, cx: &mut Context<Self>) {
-        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
-        let (method, params) = match (node.minimized, node.ports_collapsed, shift) {
-            (true, _, false) => {
-                ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false}))
-            }
-            (true, _, true) => {
-                ("node.collapse_ports", json!({"uid": uid, "collapsed": true, "minimized": false}))
-            }
-            (false, collapsed, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": !collapsed})),
-            (false, false, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true})),
-            (false, true, false) => ("node.minimize", json!({"uid": uid, "minimized": true})),
-        };
-        let r = self.canvas.client.call(method, params);
-        self.report(r);
-        let r = self.canvas.sync();
-        self.report(r);
-        cx.notify();
-    }
-
     /// Whether node *uid*'s resize grip is lit: under the pointer, or
     /// being dragged.
     pub fn grip_lit(&self, uid: &str) -> bool {
-        self.cards.grip_hovered.as_deref() == Some(uid)
-            || matches!(&self.canvas.gesture, weave_view::canvas::Gesture::Resize { uid: u, .. } if u == uid)
+        self.w.cards.grip_hovered.as_deref() == Some(uid)
+            || matches!(&self.w.canvas.gesture, weave_view::canvas::Gesture::Resize { uid: u, .. } if u == uid)
     }
 
     /// Whether group *uid*'s splitter handle *i* is lit: under the
     /// pointer, or being dragged.
     pub fn gutter_lit(&self, uid: &str, i: usize) -> bool {
-        if self.cards.gutter_hovered.as_ref().is_some_and(|(g, j)| g == uid && *j == i) {
+        if self.w.cards.gutter_hovered.as_ref().is_some_and(|(g, j)| g == uid && *j == i) {
             return true;
         }
-        let Some(shown) = self.canvas.layout.group(uid).and_then(|g| g.gutters.get(i)) else { return false };
-        matches!(&self.canvas.gesture, weave_view::Gesture::Gutter { group, gutter, .. }
+        let Some(shown) = self.w.canvas.layout.group(uid).and_then(|g| g.gutters.get(i)) else {
+            return false;
+        };
+        matches!(&self.w.canvas.gesture, weave_view::Gesture::Gutter { group, gutter, .. }
             if group == uid && gutter.path == shown.path && gutter.index == shown.index)
     }
 
     fn gutter_dragged(&self) -> bool {
-        matches!(self.canvas.gesture, weave_view::Gesture::Gutter { .. })
+        matches!(self.w.canvas.gesture, weave_view::Gesture::Gutter { .. })
     }
 
     /// The axis of the splitter handle under the pointer or being dragged
     /// (`true`: panes side by side, the cursor left-right).
     pub(crate) fn gutter_cursor(&self) -> Option<bool> {
-        if let weave_view::Gesture::Gutter { gutter, .. } = &self.canvas.gesture {
+        if let weave_view::Gesture::Gutter { gutter, .. } = &self.w.canvas.gesture {
             return Some(gutter.horizontal);
         }
-        let (g, i) = self.cards.gutter_hovered.as_ref()?;
-        self.canvas.layout.group(g)?.gutters.get(*i).map(|x| x.horizontal)
-    }
-
-    /// The canvas area point a world point is drawn at, in window pixels.
-    pub fn window_point(&self, world: Point) -> gpui_kit::Point<Pixels> {
-        let s = self.canvas.viewport.to_screen(world);
-        let o = self.cards.area.get().origin;
-        point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+        let (g, i) = self.w.cards.gutter_hovered.as_ref()?;
+        self.w.canvas.layout.group(g)?.gutters.get(*i).map(|x| x.horizontal)
     }
 
     /// A computing node's pulse, *secs* in, round a *w* by *h* node in
@@ -378,19 +398,19 @@ impl WeaveWindow {
     /// `sel_border_offset` out; orbital adds a spot running round the edge.
     fn pulse_glow(&self, uid: &str, secs: f64, color: Rgba, w: f32, h: f32, z: f32) -> Vec<AnyElement> {
         use pulse::Waveform;
-        let g = self.theme.geometry;
+        let g = self.w.style.theme.geometry;
         let radius = g.radius as f32 * z;
         let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
-        let (phase, band) = if self.cards.pulse == Waveform::Orbital {
+        let (phase, band) = if self.w.cards.pulse == Waveform::Orbital {
             let b = pulse::orbital_breath(t);
             (b, 4.0 + b * 8.0)
         } else {
-            let p = self.cards.pulse.phase(secs);
+            let p = self.w.cards.pulse.phase(secs);
             (p, pulse::width(p))
         };
         let mut out = Vec::new();
         let band = band as f32 * z;
-        if phase > 0.001 || self.cards.pulse == Waveform::Orbital {
+        if phase > 0.001 || self.w.cards.pulse == Waveform::Orbital {
             // Qt's eight stacked strokes add up to about twice their
             // tightest one's opacity at the edge.
             let alpha = (2.0
@@ -412,7 +432,7 @@ impl WeaveWindow {
                     .into_any_element(),
             );
         }
-        if self.cards.pulse == Waveform::Orbital {
+        if self.w.cards.pulse == Waveform::Orbital {
             // A comet: a bright head and a fading tail, clockwise.
             for k in 0..14 {
                 let (x, y) = pulse::around(w as f64, h as f64, radius as f64, t - k as f64 * 0.01);
@@ -457,9 +477,9 @@ impl WeaveWindow {
     /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
     /// as the title's line and `header_item_spacing / 3` before it.
     pub(crate) fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
-        let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
+        let stem = self.w.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
         let svg = icons::header_icon(&stem, if bold { 700 } else { 400 })?;
-        let side = (TITLE_PX * 1.3 * self.font_scale).round() * z;
+        let side = (TITLE_PX * 1.3 * self.w.style.font_scale).round() * z;
         Some(
             gpui_kit::svg()
                 .data(&svg)
@@ -476,33 +496,33 @@ impl WeaveWindow {
     /// The node whose title (its header, short of the slider and the
     /// minimize button) is under canvas point *p*.
     pub(crate) fn title_at(&self, p: Point) -> Option<String> {
-        let uid = match self.canvas.hit(p) {
+        let uid = match self.w.canvas.hit(p) {
             weave_view::Hit::Node { uid, .. } => uid,
             _ => return None,
         };
-        let b = self.canvas.layout.node(&uid)?;
-        let head = self.canvas.viewport.rect_to_screen(b.header);
+        let b = self.w.canvas.layout.node(&uid)?;
+        let head = self.w.canvas.viewport.rect_to_screen(b.header);
         // A group member's caption has no controls: all of it is the title.
-        if self.canvas.layout.group_of(&uid).is_some() {
+        if self.w.canvas.layout.group_of(&uid).is_some() {
             return (head.h > 0.0 && head.contains(p)).then_some(uid);
         }
         let controls = (HEADER_RIGHT_PADDING
             + MINIMIZE_SIZE
             + 2.0 * HEADER_ITEM_SPACING
             + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) as f64
-            * self.canvas.viewport.zoom;
+            * self.w.canvas.viewport.zoom;
         (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
     }
 
     /// Whether screen point *p* is on group *g*'s icon or title text (as
     /// its header lays them out: 10 px in, the icon, 6 px, the title).
     pub(crate) fn on_group_title(&self, g: &str, p: Point, window: &Window) -> bool {
-        let Some(gb) = self.canvas.layout.group(g) else { return false };
-        let z = self.canvas.viewport.zoom as f32;
-        let head = self.canvas.viewport.rect_to_screen(gb.header);
-        let icon = (TITLE_PX * 1.3 * self.font_scale).round() * z;
-        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
-        let text = self.text_width(&gb.title, px(TITLE_PX * z * self.font_scale), selected, window);
+        let Some(gb) = self.w.canvas.layout.group(g) else { return false };
+        let z = self.w.canvas.viewport.zoom as f32;
+        let head = self.w.canvas.viewport.rect_to_screen(gb.header);
+        let icon = (TITLE_PX * 1.3 * self.w.style.font_scale).round() * z;
+        let selected = gb.members.iter().all(|u| self.w.canvas.selection.contains(u));
+        let text = self.text_width(&gb.title, px(TITLE_PX * z * self.w.style.font_scale), selected, window);
         let controls = (HEADER_RIGHT_PADDING
             + 2.0 * MINIMIZE_SIZE
             + 3.0 * HEADER_ITEM_SPACING
@@ -513,32 +533,21 @@ impl WeaveWindow {
         head.contains(p) && (p.x as f32) < end
     }
 
-    /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.
-    pub fn cycle_state(&mut self, uid: &str, cx: &mut Context<Self>) {
-        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
-        let i = STATES.iter().position(|(s, _)| *s == node.state).map_or(0, |i| (i + 1) % STATES.len());
-        let r = self.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
-        self.report(r);
-        let r = self.canvas.sync();
-        self.report(r);
-        cx.notify();
-    }
-
     /// What the wire being drawn lights on the ports it passes.
     fn wire_hints(&self) -> WireHints {
-        let vp = self.canvas.viewport;
-        let (source, snapped) = match &self.canvas.gesture {
+        let vp = self.w.canvas.viewport;
+        let (source, snapped) = match &self.w.canvas.gesture {
             weave_view::Gesture::Wire { node, port, output, to, .. } => (
                 Some((node.clone(), port.clone(), *output)),
-                self.canvas.snap_target(vp.to_screen(*to)).map(|(n, p, o, _)| (n, p, o)),
+                self.w.canvas.snap_target(vp.to_screen(*to)).map(|(n, p, o, _)| (n, p, o)),
             ),
             _ => (None, None),
         };
         WireHints {
-            wiring: matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. }),
+            wiring: matches!(self.w.canvas.gesture, weave_view::Gesture::Wire { .. }),
             source,
             snapped,
-            targets: self.canvas.wire_targets(),
+            targets: self.w.canvas.wire_targets(),
         }
     }
 
@@ -546,7 +555,7 @@ impl WeaveWindow {
         &mut self,
         visible: &[usize],
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> Vec<AnyElement> {
         let mut pass = CardPass {
             now: Instant::now(),
@@ -556,13 +565,13 @@ impl WeaveWindow {
         };
         let mut out = Vec::new();
         for &i in visible {
-            let b = self.canvas.layout.boxes[i].clone();
+            let b = self.w.canvas.layout.boxes[i].clone();
             // A group is drawn as one node, its members' panes on it.
             if let Some(gi) = b.group {
                 out.push(self.group_element(gi, &b, &pass.hints, cx));
                 continue;
             }
-            let Some(node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
+            let Some(node) = self.w.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
             if b.pane.is_some() {
                 out.push(self.pane_element(&b, &node, window, cx, &mut pass.shown_fields));
                 continue;
@@ -580,15 +589,15 @@ impl WeaveWindow {
     /// animations of nodes that are gone.
     fn prune_cards(&mut self, shown_fields: &[(String, String)]) {
         let shown = |uid: &String, field: &String| shown_fields.iter().any(|(u, f)| u == uid && f == field);
-        self.edits.inputs.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.edits.markdown_edits.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        let nodes = &self.canvas.graph.nodes;
-        self.cards.slides.retain(|u, _| nodes.contains_key(u));
-        self.cards.pulses.retain(|u, _| nodes.contains_key(u));
-        self.cards.folds.retain(|u, _| nodes.contains_key(u));
+        self.w.edits.inputs.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.w.edits.markdown_edits.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.w.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.w.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.w.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        let nodes = &self.w.canvas.graph.nodes;
+        self.w.cards.slides.retain(|u, _| nodes.contains_key(u));
+        self.w.cards.pulses.retain(|u, _| nodes.contains_key(u));
+        self.w.cards.folds.retain(|u, _| nodes.contains_key(u));
     }
 
     /// One node's card: shadow, glow and pulse under it, its body and
@@ -599,11 +608,11 @@ impl WeaveWindow {
         mut node: NodeView,
         pass: &mut CardPass,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         // A ghost (its kind not loaded) is marked in its title, as Qt's
         // `GhostNode` is, and says what it stands for in its body.
-        let ghost = self.canvas.ghost_note(&b.uid);
+        let ghost = self.w.canvas.ghost_note(&b.uid);
         if ghost.is_some() {
             node.title = format!("{}  \u{27e8}?\u{27e9}", node.title);
         }
@@ -638,16 +647,16 @@ impl WeaveWindow {
     ) -> Card {
         let fade = self.fold_card(&mut b, &mut node, pass.now);
         pass.animating |= fade.is_some();
-        let z = self.canvas.viewport.zoom as f32;
+        let z = self.w.canvas.viewport.zoom as f32;
         let r = self.screen_box(b.rect);
         let (w, h) = (r.w as f32, r.h as f32);
-        let selected = self.canvas.selection.contains(&b.uid);
+        let selected = self.w.canvas.selection.contains(&b.uid);
         // Passthrough, disabled and failed nodes: tinted and faded.
         let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
-        let pal = self.card_palette(self.theme.header(node.color), selected, overlay);
+        let pal = self.card_palette(self.w.style.theme.header(node.color), selected, overlay);
         Card {
             uid: b.uid.clone(),
-            header_h: (self.canvas.metrics.header as f32 * z).min(h),
+            header_h: (self.w.canvas.metrics.header as f32 * z).min(h),
             b,
             node,
             ghost,
@@ -667,8 +676,8 @@ impl WeaveWindow {
     /// away it is drawn as it was expanded, its labels fading. Some(fade)
     /// while it folds, with *b* and *node* as drawn this frame.
     fn fold_card(&mut self, b: &mut NodeBox, node: &mut NodeView, now: Instant) -> Option<f32> {
-        let m = self.canvas.metrics;
-        let fold = self.cards.folds.entry(b.uid.clone()).or_insert_with(|| Fold {
+        let m = self.w.canvas.metrics;
+        let fold = self.w.cards.folds.entry(b.uid.clone()).or_insert_with(|| Fold {
             minimized: node.minimized,
             collapsed: node.ports_collapsed,
             height: Tween::still(b.rect.h),
@@ -701,7 +710,7 @@ impl WeaveWindow {
     /// *rect* on screen, on whole pixels: GPUI rounds each quad's bounds out
     /// to them, which would bend a card's discs and pills off a fraction.
     fn screen_box(&self, rect: Rect) -> Rect {
-        let mut r = self.canvas.viewport.rect_to_screen(rect);
+        let mut r = self.w.canvas.viewport.rect_to_screen(rect);
         (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
         r
     }
@@ -709,7 +718,7 @@ impl WeaveWindow {
     /// A card's colours as `NodeConfigMixin._update_colors` sets them, its
     /// header and body tinted by *overlay*.
     fn card_palette(&self, header_base: Rgba, selected: bool, overlay: Rgba) -> CardPalette {
-        let t = &self.theme;
+        let t = &self.w.style.theme;
         let outline_base = highlight(header_base, -25, -25);
         let title_base = title_on(t.title_ink, header_base);
         let (header, outline, body, title) = if selected {
@@ -728,13 +737,13 @@ impl WeaveWindow {
     /// A card's outline width, and half of it (how far the outline's box
     /// reaches out of the card).
     fn card_border(&self, z: f32) -> (Pixels, f32) {
-        let bw = px((self.theme.geometry.border_width as f32 * z).max(1.0));
+        let bw = px((self.w.style.theme.geometry.border_width as f32 * z).max(1.0));
         (bw, f32::from(bw) / 2.0)
     }
 
     /// The card's box: where it sits, its hover tracking, and under it the
     /// drop shadow and (selected or hovered) the glow.
-    fn card_frame(&self, card: &Card, cx: &mut Context<Self>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn card_frame(&self, card: &Card, cx: &mut Context<WeaveWindow>) -> gpui_kit::Stateful<gpui_kit::Div> {
         let (uid, r) = (&card.uid, &card.r);
         let u0 = uid.clone();
         div()
@@ -746,7 +755,7 @@ impl WeaveWindow {
             .h(px(card.h))
             .debug_selector(sel(format!("node:{uid}")))
             .opacity(card.opacity)
-            .when_some(self.font.clone(), |d, f| d.font_family(f))
+            .when_some(self.w.style.font.clone(), |d, f| d.font_family(f))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over {
                     this.cards.hovered = Some(u0.clone());
@@ -764,7 +773,7 @@ impl WeaveWindow {
     /// GPUI blurs each as one Gaussian box shadow; its sigma is fitted to
     /// the pixels Qt's layered strokes give.
     fn card_shadow(&self, z: f32) -> gpui_kit::Div {
-        let g = self.theme.geometry;
+        let g = self.w.style.theme.geometry;
         let (sx, sy) =
             (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
         let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
@@ -790,8 +799,8 @@ impl WeaveWindow {
     /// The glow over the shadow: selected, in the header's colour round
     /// the selection frame; hovered, a fainter one closer in.
     fn card_glow(&self, card: &Card) -> Option<gpui_kit::Div> {
-        let g = self.theme.geometry;
-        let hovered = self.cards.hovered.as_deref() == Some(card.uid.as_str());
+        let g = self.w.style.theme.geometry;
+        let hovered = self.w.cards.hovered.as_deref() == Some(card.uid.as_str());
         let (off, width, alpha) = if card.selected {
             (g.sel_border_offset + SEL_GLOW_OFFSET, g.sel_glow_width, SEL_GLOW_ALPHA)
         } else if hovered {
@@ -826,10 +835,10 @@ impl WeaveWindow {
     /// Qt pulses a node while it computes, or while a hook says busy.
     fn card_pulse(&mut self, card: &Card, pass: &mut CardPass) -> Vec<AnyElement> {
         if !(card.node.busy || card.node.state == "COMPUTING") {
-            self.cards.pulses.remove(&card.uid);
+            self.w.cards.pulses.remove(&card.uid);
             return Vec::new();
         }
-        let start = *self.cards.pulses.entry(card.uid.clone()).or_insert(pass.now);
+        let start = *self.w.cards.pulses.entry(card.uid.clone()).or_insert(pass.now);
         pass.animating = true;
         let secs = pass.now.duration_since(start).as_secs_f64();
         self.pulse_glow(&card.uid, secs, card.pal.header, card.w, card.h, card.z)
@@ -838,7 +847,7 @@ impl WeaveWindow {
     /// The selection frame: Qt strokes it centred `sel_border_offset` off
     /// the body, in the header's colour.
     fn selection_frame(&self, header: Rgba, w: f32, h: f32, z: f32) -> gpui_kit::Div {
-        let g = self.theme.geometry;
+        let g = self.w.style.theme.geometry;
         let sw = g.sel_border_width as f32 * z;
         let off = g.sel_border_offset as f32 * z + sw / 2.0;
         div()
@@ -856,7 +865,7 @@ impl WeaveWindow {
     /// card's edge; a GPUI border lies inside its box, so the box reaches
     /// half a border out.
     fn outline_body(&self, pal: CardPalette, w: f32, h: f32, z: f32) -> gpui_kit::Div {
-        let radius = px(self.theme.geometry.radius as f32 * z);
+        let radius = px(self.w.style.theme.geometry.radius as f32 * z);
         let (bw, o) = self.card_border(z);
         div()
             .absolute()
@@ -873,10 +882,16 @@ impl WeaveWindow {
     /// The header: a left-to-right gradient, the outline around its top, a
     /// lighter line under it; title, state slider (eased to the node's
     /// state), minimize button.
-    fn card_header(&mut self, card: &Card, pass: &mut CardPass, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn card_header(
+        &mut self,
+        card: &Card,
+        pass: &mut CardPass,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Vec<AnyElement> {
         let now = pass.now;
         let state_i = STATES.iter().position(|(s, _)| *s == card.node.state).unwrap_or(0);
-        let slide = self.cards.slides.entry(card.uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
+        let slide =
+            self.w.cards.slides.entry(card.uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
         slide.retarget(state_i as f64, SLIDER_SECS, now);
         pass.animating |= slide.running(now);
         let v = slide.value(now) as f32;
@@ -902,7 +917,7 @@ impl WeaveWindow {
         card: &Card,
         pass: &mut CardPass,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> Vec<AnyElement> {
         let mut out = vec![self.header_line(card)];
         out.extend(self.port_labels(card, window));
@@ -916,7 +931,7 @@ impl WeaveWindow {
     /// bottom edge: the half above it shows, the body covers the rest, and
     /// it runs to the outline either side.
     fn header_line(&self, card: &Card) -> AnyElement {
-        let (t, z) = (&self.theme, card.z);
+        let (t, z) = (&self.w.style.theme, card.z);
         let g = t.geometry;
         let (_, o) = self.card_border(z);
         let line = highlight(card.pal.header, t.header_bottom_line_shift, t.header_bottom_line_shift);
@@ -940,7 +955,7 @@ impl WeaveWindow {
         if node.ports_collapsed {
             return Vec::new();
         }
-        let vp = self.canvas.viewport;
+        let vp = self.w.canvas.viewport;
         let (in_room, out_room) = self.label_rooms(node, card.w, card.z, window);
         let mut out = Vec::new();
         for spot in &card.b.ports {
@@ -964,10 +979,10 @@ impl WeaveWindow {
         y: f32,
         room: Option<f32>,
     ) -> AnyElement {
-        let (t, z) = (&self.theme, card.z);
+        let (t, z) = (&self.w.style.theme, card.z);
         let color =
             if p.connected { highlight(t.port_label, t.port_label_connected_shift, 0) } else { t.port_label };
-        let row = (self.canvas.metrics.port_row as f32) * z;
+        let row = (self.w.canvas.metrics.port_row as f32) * z;
         let text = div()
             .overflow_hidden()
             .whitespace_nowrap()
@@ -981,7 +996,7 @@ impl WeaveWindow {
             .h(px(row))
             .flex()
             .items_center()
-            .text_size(px(LABEL_PX * z * self.font_scale))
+            .text_size(px(LABEL_PX * z * self.w.style.font_scale))
             .text_color(hsla(color))
             .opacity(card.fade)
             .whitespace_nowrap()
@@ -1004,7 +1019,7 @@ impl WeaveWindow {
 
     /// Where a card's form (or a ghost's note) starts, under its ports.
     fn form_top(&self, card: &Card) -> f32 {
-        let m = self.canvas.metrics;
+        let m = self.w.canvas.metrics;
         (m.header + m.body_padding + port_rows(&card.node) * m.port_row + FORM_TOP) as f32 * card.z
     }
 
@@ -1013,7 +1028,7 @@ impl WeaveWindow {
     fn ghost_body(&self, card: &Card) -> Option<AnyElement> {
         let z = card.z;
         let note =
-            card.ghost.clone().filter(|_| self.canvas.viewport.zoom >= FORM_MIN_ZOOM && !card.folding)?;
+            card.ghost.clone().filter(|_| self.w.canvas.viewport.zoom >= FORM_MIN_ZOOM && !card.folding)?;
         let uid = &card.uid;
         let tip = SharedString::from(note.clone());
         let first = note.lines().next().unwrap_or_default().to_string();
@@ -1024,15 +1039,15 @@ impl WeaveWindow {
                 .top(px(self.form_top(card)))
                 .left(px(FORM_INSET as f32 * z))
                 .right(px(FORM_INSET as f32 * z))
-                .h(px(self.canvas.metrics.field_row as f32 * z))
+                .h(px(self.w.canvas.metrics.field_row as f32 * z))
                 .flex()
                 .items_center()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .debug_selector(sel(format!("ghost:{uid}")))
-                .text_size(px(LABEL_PX * z * self.font_scale))
-                .text_color(hsla(with_alpha(self.theme.port_label, 160)))
+                .text_size(px(LABEL_PX * z * self.w.style.font_scale))
+                .text_color(hsla(with_alpha(self.w.style.theme.port_label, 160)))
                 .opacity(card.fade)
                 .italic()
                 .child(SharedString::from(first))
@@ -1048,12 +1063,12 @@ impl WeaveWindow {
         card: &Card,
         pass: &mut CardPass,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> Option<AnyElement> {
-        if card.ghost.is_some() || self.canvas.viewport.zoom < FORM_MIN_ZOOM || card.folding {
+        if card.ghost.is_some() || self.w.canvas.viewport.zoom < FORM_MIN_ZOOM || card.folding {
             return None;
         }
-        let m = self.canvas.metrics;
+        let m = self.w.canvas.metrics;
         let node = &card.node;
         let natural = m.header + port_rows(node) * m.port_row + 2.0 * m.body_padding + node.form_height;
         let top = self.form_top(card);
@@ -1093,10 +1108,10 @@ impl WeaveWindow {
         outline: Rgba,
         wire: PortWire,
     ) -> AnyElement {
-        let t = &self.theme;
-        let vp = self.canvas.viewport;
+        let t = &self.w.style.theme;
+        let vp = self.w.canvas.viewport;
         let z = vp.zoom as f32;
-        let node = self.canvas.graph.nodes.get(&spot.node);
+        let node = self.w.canvas.graph.nodes.get(&spot.node);
         let port = node.and_then(|n| {
             let side = if spot.output { &n.outputs } else { &n.inputs };
             side.iter().find(|p| p.name == spot.name)
@@ -1115,13 +1130,14 @@ impl WeaveWindow {
         let connected = port.is_some_and(|p| p.connected);
         // An input fed by another type shows both colours.
         let feeding = if connected && !spot.output {
-            self.canvas
+            self.w
+                .canvas
                 .graph
                 .wires
                 .iter()
                 .find(|w| w.dst == spot.node && w.input == spot.name)
                 .and_then(|w| {
-                    self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output)
+                    self.w.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output)
                 })
                 .map(|p| p.datatype.clone())
                 .filter(|d| !d.eq_ignore_ascii_case(datatype))
@@ -1206,13 +1222,13 @@ impl WeaveWindow {
         r: &Rect,
         outline: Rgba,
     ) -> AnyElement {
-        let t = &self.theme;
-        let z = self.canvas.viewport.zoom as f32;
-        let node = self.canvas.graph.nodes.get(uid);
+        let t = &self.w.style.theme;
+        let z = self.w.canvas.viewport.zoom as f32;
+        let node = self.w.canvas.graph.nodes.get(uid);
         let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
         let color = blend(t.traces[SUMMARY_PORT_TYPE % t.traces.len()], overlay);
         let connected = ports.iter().any(|p| p.connected);
-        let s = self.canvas.viewport.to_screen(at);
+        let s = self.w.canvas.viewport.to_screen(at);
         let rad = (t.geometry.port_radius as f32 * z).max(3.0).round();
         let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5).round();
         let inner =
@@ -1271,26 +1287,15 @@ impl WeaveWindow {
         outline: Rgba,
         hints: &WireHints,
     ) -> Vec<AnyElement> {
-        let WireHints { wiring, source, snapped, targets } = hints;
-        let vp = self.canvas.viewport;
-        let mut out = Vec::new();
-        for spot in b.ports.iter().filter(|_| !b.summary) {
-            if (vp.to_screen(spot.at).y - r.y) > r.h + 0.5 {
-                continue;
-            }
-            let key = (spot.node.clone(), spot.name.clone(), spot.output);
-            let wire_state = if !wiring || source.as_ref() == Some(&key) {
-                PortWire::Plain
-            } else if snapped.as_ref() == Some(&key) {
-                PortWire::Snapped
-            } else if targets.contains(&key) {
-                PortWire::Plain
-            } else {
-                PortWire::Unreachable
-            };
-            out.push(self.port_element(spot, r, outline, wire_state));
+        if b.summary {
+            return Vec::new();
         }
-        out
+        let vp = self.w.canvas.viewport;
+        b.ports
+            .iter()
+            .filter(|spot| vp.to_screen(spot.at).y - r.y <= r.h + 0.5)
+            .map(|spot| self.port_element(spot, r, outline, hints.port_wire(spot)))
+            .collect()
     }
 
     /// A node's error, in one column under it as wide as it: the error
@@ -1312,7 +1317,7 @@ impl WeaveWindow {
             .flex()
             .flex_col()
             .gap(px(2.0 * z))
-            .text_size(px(11.0 * z * self.font_scale))
+            .text_size(px(11.0 * z * self.w.style.font_scale))
             .line_height(gpui_kit::relative(1.3))
             .debug_selector(sel(format!("error:{uid}")))
             .children(
@@ -1335,9 +1340,9 @@ impl WeaveWindow {
     /// long and round caps. One stroked path, so arc and legs meet exactly
     /// (separate quads each snap to pixels apart).
     fn grip_element(&self, uid: &str, w: f32, h: f32, outline: Rgba) -> Vec<AnyElement> {
-        let t = &self.theme;
+        let t = &self.w.style.theme;
         let g = t.geometry;
-        let z = self.canvas.viewport.zoom as f32;
+        let z = self.w.canvas.viewport.zoom as f32;
         let rr = g.resize_handle_radius as f32 * z;
         let ext = g.resize_handle_extend as f32 * z;
         // Lit, in its hover colour and width, while the pointer is on it
@@ -1391,22 +1396,22 @@ impl WeaveWindow {
         top: f32,
         spare: f64,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
         shown_fields: &mut Vec<(String, String)>,
     ) -> Option<AnyElement> {
-        let z = self.canvas.viewport.zoom as f32;
+        let z = self.w.canvas.viewport.zoom as f32;
         let uid = node.uid.clone();
         {
             {
                 {
-                    let body_ext = self.extensions.body_arc(&node.kind);
+                    let body_ext = self.w.extensions.body_arc(&node.kind);
                     let full_body = body_ext
                         .as_ref()
                         .is_some_and(|b| b.placement() == weave_gpui_ext::BodyPlacement::Full);
                     let fields = if full_body {
                         Vec::new()
                     } else {
-                        self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
+                        self.w.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
                     };
                     let column = caption_column(&fields, z, window);
                     let mut form = div()
@@ -1446,6 +1451,7 @@ impl WeaveWindow {
                         .filter(|f| {
                             f.visible
                                 && self
+                                    .w
                                     .extensions
                                     .control_arc(&f.kind)
                                     .map_or_else(|| f.row_size(), |r| r.row_size(f))
@@ -1456,8 +1462,9 @@ impl WeaveWindow {
                     let mut any = false;
                     for f in &fields {
                         let geometry = RowGeometry { zoom: z, extra, column };
-                        let mut ictx = crate::inspector_pane::inspector_ctx!(self, cx);
-                        if let Some(row) = self.inspector.node_field(&mut ictx, &uid, f, geometry, window, cx)
+                        let mut ictx = crate::inspector_pane::inspector_ctx!(self.w, cx);
+                        if let Some(row) =
+                            self.w.inspector.node_field(&mut ictx, &uid, f, geometry, window, cx)
                         {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
@@ -1486,7 +1493,7 @@ impl WeaveWindow {
                         let ctx = weave_gpui_ext::BodyCtx::new(
                             node.clone(),
                             weave_gpui_ext::BodyPlace::Canvas { zoom: z },
-                            self.extension_host(cx),
+                            DockHost::extension_host(self.w, cx),
                         );
                         let built = renderer.build(&ctx, window, cx);
                         // The height the canvas measured the body at, scaled
@@ -1497,7 +1504,8 @@ impl WeaveWindow {
                         let body_h = renderer.preferred_height(node);
                         let body_h = if body_h > 0.0 { body_h } else { FIELD_ROW * 2.0 };
                         let grow = if tall > 0 { 0.0 } else { spare.max(0.0) };
-                        let body_h = ((body_h + grow) * f64::from(self.font_scale) * f64::from(z)) as f32;
+                        let body_h =
+                            ((body_h + grow) * f64::from(self.w.style.font_scale) * f64::from(z)) as f32;
                         form = form.child(
                             div()
                                 .w_full()
@@ -1518,9 +1526,9 @@ impl WeaveWindow {
                         // ...and, as V6's node palette (`build_theme_palette`),
                         // in the node's header colour for their accent:
                         // checks, focus rings, slider and progress fills.
-                        let accent = self.theme.header(node.color);
+                        let accent = self.w.style.theme.header(node.color);
                         return Some(
-                            lace_widgets::with_font_scale(z * self.font_scale, form)
+                            lace_widgets::with_font_scale(z * self.w.style.font_scale, form)
                                 .accent(accent)
                                 .into_any_element(),
                         );
@@ -1541,20 +1549,20 @@ impl WeaveWindow {
         gi: usize,
         b: &weave_view::NodeBox,
         hints: &WireHints,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
-        let gb = &self.canvas.layout.group_boxes[gi];
-        let z = self.canvas.viewport.zoom as f32;
+        let gb = &self.w.canvas.layout.group_boxes[gi];
+        let z = self.w.canvas.viewport.zoom as f32;
         let uid = gb.uid.clone();
         let r = self.screen_box(b.rect);
         let (w, h) = (r.w as f32, r.h as f32);
-        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
+        let selected = gb.members.iter().all(|u| self.w.canvas.selection.contains(u));
         // Its members' state, as a node shows its own: passthrough and
         // disabled tinted and faded, a failed member's group red.
-        let failure = self.canvas.group_error(&uid);
-        let state = self.canvas.group_state(&uid).unwrap_or_default();
+        let failure = self.w.canvas.group_error(&uid);
+        let state = self.w.canvas.group_state(&uid).unwrap_or_default();
         let (overlay, opacity) = state_visual(&state, failure.is_some());
-        let pal = self.card_palette(self.theme.header(gb.color), selected, overlay);
+        let pal = self.card_palette(self.w.style.theme.header(gb.color), selected, overlay);
         let mut el = div()
             .id(SharedString::from(format!("group:{uid}")))
             .absolute()
@@ -1564,11 +1572,11 @@ impl WeaveWindow {
             .h(px(h))
             .debug_selector(sel(format!("group:{uid}")))
             .opacity(opacity)
-            .when_some(self.font.clone(), |d, f| d.font_family(f))
+            .when_some(self.w.style.font.clone(), |d, f| d.font_family(f))
             .child(self.card_shadow(z));
         // A failed member's error under the group, as under a node.
         if let Some((e, waiting)) = &failure {
-            let muted = hsla(mix_rgb(self.theme.body_text, self.theme.body_bg, 0.55, 255));
+            let muted = hsla(mix_rgb(self.w.style.theme.body_text, self.w.style.theme.body_bg, 0.55, 255));
             el = el.child(self.error_note(&uid, e, *waiting, h, z, muted));
         }
         if selected {
@@ -1594,7 +1602,7 @@ impl WeaveWindow {
 
     /// The second outline, a little inside the first: a group, not a node.
     fn group_inner_outline(&self, uid: &str, outline: Rgba, w: f32, h: f32, z: f32) -> gpui_kit::Div {
-        let radius = px(self.theme.geometry.radius as f32 * z);
+        let radius = px(self.w.style.theme.geometry.radius as f32 * z);
         let inset = (GROUP_OUTLINE_GAP * z).round().max(2.0);
         div()
             .absolute()
@@ -1619,16 +1627,16 @@ impl WeaveWindow {
         selected: bool,
         w: f32,
         h: f32,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
-        let geo = self.theme.geometry;
-        let z = self.canvas.viewport.zoom as f32;
+        let geo = self.w.style.theme.geometry;
+        let z = self.w.canvas.viewport.zoom as f32;
         let uid = &gb.uid;
         let radius = px(geo.radius as f32 * z);
         let (bw, o) = self.card_border(z);
-        let header_h = (self.canvas.metrics.header as f32 * z).min(h);
+        let header_h = (self.w.canvas.metrics.header as f32 * z).min(h);
         let lay = GroupHeaderLayout::new(w, z);
-        let icon_size = (TITLE_PX * 1.3 * self.font_scale).round() * z;
+        let icon_size = (TITLE_PX * 1.3 * self.w.style.font_scale).round() * z;
         let icon = icons::header_icon(
             gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
             if selected { 700 } else { 400 },
@@ -1641,7 +1649,7 @@ impl WeaveWindow {
                 .text_color(hsla(pal.title))
                 .into_any_element()
         });
-        let title = self.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
+        let title = self.w.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
             div()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1675,7 +1683,7 @@ impl WeaveWindow {
             .gap(px(6.0 * z))
             .pl(px(10.0 * z))
             .pr(px(w - lay.button_x + HEADER_ITEM_SPACING * z))
-            .text_size(px(TITLE_PX * z * self.font_scale))
+            .text_size(px(TITLE_PX * z * self.w.style.font_scale))
             .text_color(hsla(pal.title))
             .debug_selector(sel(format!("group-header:{uid}")))
             .children(icon)
@@ -1692,16 +1700,16 @@ impl WeaveWindow {
         pal: CardPalette,
         w: f32,
         h: f32,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> [AnyElement; 3] {
-        let z = self.canvas.viewport.zoom as f32;
+        let z = self.w.canvas.viewport.zoom as f32;
         let uid = &gb.uid;
-        let header_h = (self.canvas.metrics.header as f32 * z).min(h);
+        let header_h = (self.w.canvas.metrics.header as f32 * z).min(h);
         let lay = GroupHeaderLayout::new(w, z);
         let (u1, u2, u3) = (uid.clone(), uid.clone(), uid.clone());
         // The knob at the members' worst state (an error reads as normal:
         // a click takes them all there).
-        let v = match self.canvas.group_state(uid).as_deref() {
+        let v = match self.w.canvas.group_state(uid).as_deref() {
             Some("PASSTHROUGH") => 1.0,
             Some("DISABLED") => 2.0,
             _ => 0.0,
@@ -1758,7 +1766,7 @@ impl WeaveWindow {
             .side(output)
             .iter()
             .filter_map(|e| {
-                let n = self.canvas.graph.nodes.get(&e.member)?;
+                let n = self.w.canvas.graph.nodes.get(&e.member)?;
                 let side = if output { &n.outputs } else { &n.inputs };
                 side.iter().find(|p| p.name == e.port).map(|p| weave_view::graph::PortView {
                     name: e.label.clone().unwrap_or_else(|| format!("{} · {}", n.title, p.name)),
@@ -1784,13 +1792,13 @@ impl WeaveWindow {
 
     /// One alias port's label.
     fn group_port_label(&self, spot: &weave_view::geometry::PortSpot, label: &str, r: &Rect) -> AnyElement {
-        let t = &self.theme;
-        let vp = self.canvas.viewport;
+        let t = &self.w.style.theme;
+        let vp = self.w.canvas.viewport;
         let z = vp.zoom as f32;
         let room = ((r.w as f32 - PORT_LABEL_GAP * z) / 2.0 - LABEL_INSET as f32 * z).max(0.0);
-        let row = self.canvas.metrics.port_row as f32 * z;
+        let row = self.w.canvas.metrics.port_row as f32 * z;
         let s = vp.to_screen(spot.at);
-        let connected = self.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
+        let connected = self.w.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
             let side = if spot.output { &n.outputs } else { &n.inputs };
             side.iter().any(|p| p.name == spot.name && p.connected)
         });
@@ -1803,7 +1811,7 @@ impl WeaveWindow {
             .w(px(room))
             .flex()
             .items_center()
-            .text_size(px(LABEL_PX * z * self.font_scale))
+            .text_size(px(LABEL_PX * z * self.w.style.font_scale))
             .text_color(hsla(color))
             .when(connected, |d| d.font_weight(FontWeight::BOLD))
             .debug_selector(sel(format!(
@@ -1831,10 +1839,15 @@ impl WeaveWindow {
 
     /// The handles between its panes: Lace's splitter grip, lit (accent,
     /// thicker) under the pointer or while dragged.
-    fn group_gutters(&self, gb: &weave_view::GroupBox, r: &Rect, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        ensure_lace(&self.theme, cx);
+    fn group_gutters(
+        &self,
+        gb: &weave_view::GroupBox,
+        r: &Rect,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Vec<AnyElement> {
+        ensure_lace(&self.w.style.theme, cx);
         let style = cx.global::<lace_widgets::LaceStyle>().clone();
-        let vp = self.canvas.viewport;
+        let vp = self.w.canvas.viewport;
         let uid = &gb.uid;
         let mut out = Vec::new();
         for (i, g) in gb.gutters.iter().enumerate() {
@@ -1867,11 +1880,11 @@ impl WeaveWindow {
     /// over the body's, its knob sliding between the three states and
     /// blending their colours) and the minimize button.
     #[allow(clippy::too_many_arguments)]
-    fn header_row(&self, props: HeaderRowProps<'_>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn header_row(&self, props: HeaderRowProps<'_>, cx: &mut Context<WeaveWindow>) -> Vec<AnyElement> {
         let HeaderRowProps { node, header, outline, title, body, selected, slide: v, w, header_h } = props;
-        let t = &self.theme;
+        let t = &self.w.style.theme;
         let g = t.geometry;
-        let z = self.canvas.viewport.zoom as f32;
+        let z = self.w.canvas.viewport.zoom as f32;
         let uid = node.uid.clone();
         let radius = px(g.radius as f32 * z);
         let bw = px((g.border_width as f32 * z).max(1.0));
@@ -1887,11 +1900,11 @@ impl WeaveWindow {
         let (u1, u2) = (uid.clone(), uid.clone());
         let slider = self
             .state_slider(&uid, slider_x, v, outline, body, header_h)
-            .on_click(cx.listener(move |w, _, _, cx| w.cycle_state(&u1, cx)));
+            .on_click(cx.listener(move |w, _, _, cx| CanvasController::new(w).cycle_state(&u1, cx)));
         let minimize = self
             .minimize_button(&uid, mini_x, header_h, node.minimized, node.ports_collapsed)
             .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| {
-                w.toggle_minimized(&u2, ev.modifiers().shift, cx)
+                CanvasController::new(w).toggle_minimized(&u2, ev.modifiers().shift, cx)
             }));
         // Half a border out, as the body (Qt's outline is centred on the edge).
         let o = f32::from(bw) / 2.0;
@@ -1917,11 +1930,11 @@ impl WeaveWindow {
             .gap(px(8.0 * z))
             .pl(px(10.0 * z))
             .pr(px(w - slider_x + HEADER_ITEM_SPACING * z))
-            .text_size(px(TITLE_PX * z * self.font_scale))
+            .text_size(px(TITLE_PX * z * self.w.style.font_scale))
             .text_color(hsla(title))
             .debug_selector(sel(format!("header:{uid}")))
             .children(self.header_icon(node, title, selected, z))
-            .child(self.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
+            .child(self.w.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
@@ -1933,11 +1946,11 @@ impl WeaveWindow {
                     .child(SharedString::from(node.title.clone()))
                     .into_any_element()
             }))
-            .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
+            .when(self.w.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
                 h.child(
                     div()
                         .debug_selector(sel(format!("unreviewed:{uid}")))
-                        .text_size(px(10.0 * z * self.font_scale))
+                        .text_size(px(10.0 * z * self.w.style.font_scale))
                         .text_color(hsla([235, 203, 139, 255]))
                         .child(SharedString::from("unreviewed")),
                 )
@@ -1959,7 +1972,7 @@ impl WeaveWindow {
         body: Rgba,
         header_h: f32,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let z = self.canvas.viewport.zoom as f32;
+        let z = self.w.canvas.viewport.zoom as f32;
         let edge = SLIDER_EDGE * z;
         let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
         let track_h = ((SLIDER_HEIGHT + 2.0 * SLIDER_PADDING) * z + edge).round();
@@ -2012,8 +2025,8 @@ impl WeaveWindow {
         minimized: bool,
         collapsed: bool,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let t = &self.theme;
-        let z = self.canvas.viewport.zoom as f32;
+        let t = &self.w.style.theme;
+        let z = self.w.canvas.viewport.zoom as f32;
         let mini = (MINIMIZE_SIZE * z).round();
         let hover = t.minimize_hover;
         let group = SharedString::from(format!("minimize:{uid}"));
@@ -2052,8 +2065,8 @@ impl WeaveWindow {
     /// *x*: a square with rounded corners turned by 45°, as wide and tall
     /// as the minimize circle and painted like it.
     fn diamond_button(&self, uid: &str, x: f32, header_h: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let t = &self.theme;
-        let z = self.canvas.viewport.zoom as f32;
+        let t = &self.w.style.theme;
+        let z = self.w.canvas.viewport.zoom as f32;
         let mini = (MINIMIZE_SIZE * z).round();
         let hover = t.minimize_hover;
         let group = SharedString::from(format!("group-configure:{uid}"));
@@ -2075,33 +2088,78 @@ impl WeaveWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .tooltip(|window, cx| Tooltip::new("Configure group").build(window, cx))
     }
+}
+
+impl CanvasController<'_> {
+    /// A node's minimize button, Qt's two steps (`_step_minimize`): a full
+    /// node folds its ports into the summary ports, one with its ports
+    /// folded minimizes, a minimized one comes back in full. With Shift
+    /// (`_toggle_ports_collapsed`) only the ports fold or unfold; a
+    /// minimized node comes back with its ports folded.
+    pub fn toggle_minimized(&mut self, uid: &str, shift: bool, cx: &mut Context<WeaveWindow>) {
+        let Some(node) = self.w.canvas.graph.nodes.get(uid) else { return };
+        let (method, params) = match (node.minimized, node.ports_collapsed, shift) {
+            (true, _, false) => {
+                ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false}))
+            }
+            (true, _, true) => {
+                ("node.collapse_ports", json!({"uid": uid, "collapsed": true, "minimized": false}))
+            }
+            (false, collapsed, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": !collapsed})),
+            (false, false, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true})),
+            (false, true, false) => ("node.minimize", json!({"uid": uid, "minimized": true})),
+        };
+        let r = self.w.canvas.client.call(method, params);
+        self.w.report(r);
+        let r = self.w.canvas.sync();
+        self.w.report(r);
+        cx.notify();
+    }
+
+    /// The canvas area point a world point is drawn at, in window pixels.
+    pub fn window_point(&self, world: Point) -> gpui_kit::Point<Pixels> {
+        let s = self.w.canvas.viewport.to_screen(world);
+        let o = self.w.cards.area.get().origin;
+        point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+    }
+
+    /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.
+    pub fn cycle_state(&mut self, uid: &str, cx: &mut Context<WeaveWindow>) {
+        let Some(node) = self.w.canvas.graph.nodes.get(uid) else { return };
+        let i = STATES.iter().position(|(s, _)| *s == node.state).map_or(0, |i| (i + 1) % STATES.len());
+        let r = self.w.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
+        self.w.report(r);
+        let r = self.w.canvas.sync();
+        self.w.report(r);
+        cx.notify();
+    }
 
     /// Follow the server (another client's edits, evaluations).
-    pub fn sync(&mut self, cx: &mut Context<Self>) {
+    pub fn sync(&mut self, cx: &mut Context<WeaveWindow>) {
         // A session another client switched, a server that reconnected to
         // another, or a graph reload that takes the node an editor is typing
         // into away: what that editor holds goes first, before the view
         // changes under it (`09` §A5.2). The live window polls, so this is
         // where a lost blur would otherwise lose an edit.
-        self.flush_pending_edits(cx);
-        let generation = self.canvas.generation;
-        let synced = self.canvas.sync();
-        let stale = self.report(synced);
+        self.w.flush_pending_edits(cx);
+        let generation = self.w.canvas.generation;
+        let synced = self.w.canvas.sync();
+        let stale = self.w.report(synced);
         // The panels the graph no longer holds close here, in the handler that
         // read it: a mirror or pin of a node that has gone is a state change,
         // and `render` changes no state (`W4.2`). The dock takes their views
         // out as it places what is left.
-        self.retain_panel_nodes();
+        DockHost::retain_panel_nodes(self.w);
         let asked = stale.as_ref().is_some_and(|stale| self.follow_view(stale));
         // A reload that replaced the graph (another client's session, a
         // reconnected server) may have taken the node an editor is typing into
         // away: what it still holds goes now, rather than with a view that is
         // already gone (`09` §A5.2).
         if stale.as_ref().is_some_and(|stale| stale.graph) {
-            self.flush_all_edits(cx);
+            self.w.flush_all_edits(cx);
         }
-        self.refresh_title(cx);
-        if asked || self.canvas.generation != generation {
+        self.w.refresh_title(cx);
+        if asked || self.w.canvas.generation != generation {
             // GPUI Fast reuses what did not change: say that this did.
             cx.notify();
         }
@@ -2119,31 +2177,31 @@ impl WeaveWindow {
         let mut changed = false;
         if let Some(uids) = &stale.view_select {
             let known: Vec<String> =
-                uids.iter().filter(|uid| self.canvas.graph.nodes.contains_key(*uid)).cloned().collect();
-            self.canvas.selection = self.canvas.layout.whole_groups(known);
+                uids.iter().filter(|uid| self.w.canvas.graph.nodes.contains_key(*uid)).cloned().collect();
+            self.w.canvas.selection = self.w.canvas.layout.whole_groups(known);
             changed = true;
         }
         if let Some(uid) = &stale.view_focus
-            && self.canvas.graph.nodes.contains_key(uid)
+            && self.w.canvas.graph.nodes.contains_key(uid)
         {
-            self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
-            let screen = self.screen();
-            match self.canvas.layout.node(uid).map(|b| b.rect) {
+            self.w.canvas.selection = self.w.canvas.layout.whole_groups([uid.clone()]);
+            let screen = self.w.screen();
+            match self.w.canvas.layout.node(uid).map(|b| b.rect) {
                 // Centre it, keeping the zoom a person chose: an agent pointing
                 // at a node must not undo their view.
                 Some(rect) => {
-                    self.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen)
+                    self.w.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen)
                 }
-                None => self.canvas.focus_selection(screen),
+                None => self.w.canvas.focus_selection(screen),
             }
             changed = true;
         }
         if let Some(reason) = &stale.relaunch_requested {
-            self.relaunch_banner = Some(reason.clone());
+            self.w.relaunch.banner = Some(reason.clone());
             changed = true;
         }
         if changed {
-            self.canvas.generation += 1;
+            self.w.canvas.generation += 1;
         }
         changed
     }
@@ -2154,21 +2212,21 @@ impl WeaveWindow {
     /// A control call an extension made while drawing (`silk.decisions.list`, a
     /// run action) could not write the toolbar from inside the render; its
     /// refusal lands here, the frame after.
-    pub fn poll(&mut self, cx: &mut Context<Self>) {
-        if let Some(notice) = self.ext_notice.borrow_mut().take() {
-            self.status = Some(notice);
+    pub fn poll(&mut self, cx: &mut Context<WeaveWindow>) {
+        if let Some(notice) = self.w.host.ext_notice.borrow_mut().take() {
+            self.w.status = Some(notice);
         }
-        let r = self.canvas.start();
-        self.report(r);
+        let r = self.w.canvas.start();
+        self.w.report(r);
         self.sync(cx);
     }
 
     /// Poll the server every *interval* (a live window).
-    pub fn start_polling(&self, interval: Duration, cx: &mut Context<Self>) {
+    pub fn start_polling(interval: Duration, cx: &mut Context<WeaveWindow>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
-                if this.update(cx, |w, cx| w.poll(cx)).is_err() {
+                if this.update(cx, |w, cx| CanvasController::new(w).poll(cx)).is_err() {
                     break;
                 }
             }

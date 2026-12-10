@@ -38,7 +38,7 @@ use serde_json::json;
 use weave_view::{Client, panels};
 
 use crate::menu::{MenuCommand, StyleCommand};
-use crate::{DEFAULT_THEME, TOOLBAR, WeaveWindow, sel, weave_gpui_ext};
+use crate::{DEFAULT_THEME, DockHost, TOOLBAR, WeaveWindow, sel, weave_gpui_ext};
 
 /// One mirrored surface of a compiled app: the node whose form is a panel,
 /// and where the app's layout puts it.
@@ -112,14 +112,14 @@ impl WeaveWindow {
         self.panels = panels;
         // There is no graph to centre on: the canvas the viewport would frame
         // is not drawn.
-        self.center_on_open = false;
+        self.cards.center_on_open = false;
         let show_ext_docks = config.show_ext_docks;
         self.app = Some(config);
         // The window is the app, not a file of Weave's: no path, no title of
         // the editor's.
         self.file.path = None;
         if !show_ext_docks {
-            for open in self.ext_open.values_mut() {
+            for open in self.docks.ext_open.values_mut() {
                 *open = false;
             }
         }
@@ -141,12 +141,12 @@ impl WeaveWindow {
     /// is the dock's placement pass (`sync_app_dock`), which only places what
     /// the panels already hold.
     pub(crate) fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.sync_app_dock(window, cx);
+        DockHost::sync_app_dock(self, window, cx);
         let bar = self.app_bar(cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (a compiled app is no more restarted by itself, D79).
         let banner = crate::menu::MenuBar::of(self).banner(cx);
-        let dock = self.sidebars.clone();
+        let dock = self.docks.sidebars.clone();
         div()
             .size_full()
             .relative()
@@ -173,7 +173,7 @@ impl WeaveWindow {
     /// registered dock extension, and what went wrong last.
     fn app_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let title = self.app.as_ref().map(|app| app.title.clone()).unwrap_or_default();
-        let theme = format!("Theme: {}", self.theme.lace);
+        let theme = format!("Theme: {}", self.style.theme.lace);
         let mut bar = div()
             .id("app-bar")
             .debug_selector(sel("app-bar".into()))
@@ -201,18 +201,19 @@ impl WeaveWindow {
             for ext in exts {
                 let id = ext.id().to_string();
                 let label = ext.title().to_string();
-                let open = self.ext_open.get(&id).copied().unwrap_or(false);
+                let open = self.docks.ext_open.get(&id).copied().unwrap_or(false);
                 let mut slot = div().debug_selector(sel(format!("app-dock:{id}")));
                 if open {
                     // A dock that is up says so, as the editor's menu checks do.
                     slot = slot.text_color(cx.theme().colors.primary);
                 }
                 let handle = cx.entity().downgrade();
-                let button = crate::push_button(&self.theme, format!("app-dock:{id}"), &label, true, cx)
-                    .on_click(move |_, cx| {
-                        let id = id.clone();
-                        let _ = handle.update(cx, |w, cx| w.toggle_ext_panel(&id, cx));
-                    });
+                let button =
+                    crate::push_button(&self.style.theme, format!("app-dock:{id}"), &label, true, cx)
+                        .on_click(move |_, cx| {
+                            let id = id.clone();
+                            let _ = handle.update(cx, |w, cx| DockHost::toggle_ext_panel(w, &id, cx));
+                        });
                 bar = bar.child(slot.child(button));
             }
         }
@@ -228,10 +229,11 @@ impl WeaveWindow {
     /// A Lace button in the app bar, under debug selector *id*.
     fn app_button(&self, id: &str, label: &str, command: MenuCommand, cx: &mut Context<Self>) -> AnyElement {
         let handle = cx.entity().downgrade();
-        let button =
-            crate::push_button(&self.theme, id.to_string(), label, true, cx).on_click(move |window, cx| {
+        let button = crate::push_button(&self.style.theme, id.to_string(), label, true, cx).on_click(
+            move |window, cx| {
                 let _ = handle.update(cx, |w, cx| w.dispatch_menu_command(command.clone(), window, cx));
-            });
+            },
+        );
         div().debug_selector(sel(id.to_string())).child(button).into_any_element()
     }
 }
@@ -267,7 +269,7 @@ pub fn run_app(
             cx,
             move |_win, cx| {
                 cx.new(move |cx| {
-                    window.start_polling(Duration::from_millis(25), cx);
+                    crate::CanvasController::start_polling(Duration::from_millis(25), cx);
                     window
                 })
             },

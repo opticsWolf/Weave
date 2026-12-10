@@ -321,8 +321,9 @@ fn main() {
     }
     // `--theme` first, then the settings' theme, then dark; `--theme
     // FILE.json` loads a theme file.
-    let theme =
-        theme.or_else(|| window.saved_theme.clone()).unwrap_or_else(|| weave_gpui::DEFAULT_THEME.to_string());
+    let theme = theme
+        .or_else(|| window.style.saved_theme.clone())
+        .unwrap_or_else(|| weave_gpui::DEFAULT_THEME.to_string());
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         weave_gpui::bind_keys(cx);
@@ -331,7 +332,7 @@ fn main() {
             match weave_gpui::theme_file::load(std::path::Path::new(&theme)) {
                 Ok(t) => {
                     let name = t.name.clone();
-                    window.file_themes.push(t);
+                    window.style.file_themes.push(t);
                     window.set_theme(&name, cx);
                 }
                 Err(e) => {
@@ -343,10 +344,10 @@ fn main() {
             window.set_theme(weave_gpui::DEFAULT_THEME, cx);
         }
         // The font size the settings kept, over the theme just installed.
-        let scale = window.font_scale;
-        window.font_scale = 1.0;
+        let scale = window.style.font_scale;
+        window.style.font_scale = 1.0;
         window.set_font_scale(scale, cx);
-        window.center_on_open = true;
+        window.cards.center_on_open = true;
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         // GPUI Kit's window: its Root holds the kit's overlays (dialogs,
         // notifications, menus) above the Weave window.
@@ -355,7 +356,7 @@ fn main() {
             cx,
             move |win, cx| {
                 let view = cx.new(move |cx| {
-                    window.start_polling(Duration::from_millis(25), cx);
+                    weave_gpui::CanvasController::start_polling(Duration::from_millis(25), cx);
                     window
                 });
                 // Closing with unsaved changes asks first.
