@@ -40,9 +40,16 @@
 //! * `shape` -- [`ShapeSession`]: an edit over borrowed engine parts that
 //!   may reshape a dynamic node -- wires, parameters, ports, parked wires,
 //!   rebinding (R6, P2);
-//! * `scheduler` -- [`Scheduler`]: the run-time state (events, fence,
-//!   held classes, pools, casts) and dirty propagation, pulls, prepare /
-//!   finish, hooks and running whole graphs.
+//! * `scheduler` -- [`Scheduler`]: the coordinator over the three parts
+//!   below, which pairs them for a call that needs two at once;
+//! * `eval` -- [`Evaluator`]: pulling, `prepare` / `finish`, live and
+//!   detached runs, and the run-time gates (the evaluation fence, a held
+//!   class, how values cross a wire);
+//! * `effects` -- [`effects::Effects`]: the event log, dirty propagation,
+//!   and the effects a hook asks for;
+//! * `events` -- [`events::EventLog`]: what a host asked to be told;
+//! * `graph` -- [`graph::GraphRunner`]: running whole graphs, level by
+//!   level, in a pool.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -59,11 +66,16 @@ use crate::node::{
 use crate::types::{TypeId, TypeRegistry};
 use crate::value::{Value, ValueMap};
 
+mod effects;
+mod eval;
+mod events;
+mod graph;
 mod params;
 mod scheduler;
 mod shape;
 mod topology;
 
+use eval::{EvalCtx, Evaluator};
 use params::ParamStore;
 use scheduler::Scheduler;
 use shape::ShapeSession;
@@ -442,7 +454,8 @@ pub struct Engine {
     /// The node table and its wiring.
     topo: Topology,
     pub types: TypeRegistry,
-    /// Events, the fence, held classes, pools, casts, host-driven mode.
+    /// The run-time state, in the parts that own it (evaluator, effects,
+    /// graph runner) and the coordinator that pairs them.
     sched: Scheduler,
 }
 
@@ -487,7 +500,7 @@ pub fn new_uid() -> String {
 impl Engine {
     /// An edit that may reshape a dynamic node, over this engine's parts.
     fn shape(&mut self) -> ShapeSession<'_> {
-        ShapeSession::new(&mut self.topo, &self.types, &mut self.sched)
+        ShapeSession::new(&mut self.topo, &self.types, &mut self.sched.fx)
     }
 
     // ── construction, casts and events ───────────────────────────
@@ -499,38 +512,38 @@ impl Engine {
     /// Evaluations in flight (jobs prepared and not yet finished or
     /// dropped). What the undo history waits on.
     pub fn fence(&self) -> &Fence {
-        &self.sched.fence
+        &self.sched.eval.fence
     }
 
     pub fn set_cast_hook(&mut self, hook: Option<Arc<dyn CastHook>>) {
-        self.sched.cast_hook = hook;
+        self.sched.eval.casts.hook = hook;
     }
 
     /// `WEAVE_PORT_CASTS=0`: values cross wires unchanged.
     pub fn set_casts_enabled(&mut self, enabled: bool) {
-        self.sched.casts_enabled = enabled;
+        self.sched.eval.casts.enabled = enabled;
     }
 
     /// Start (or stop) recording [`Event`]s for [`Engine::take_events`].
     pub fn record_events(&mut self, on: bool) {
-        self.sched.record_events(on);
+        self.sched.fx.log.record_events(on);
     }
 
     /// Record only events of these kinds (see [`Event::kind`]); `None`
     /// records every kind. A host that drains some kinds and makes the
     /// others happen itself keeps the queue short.
     pub fn set_event_kinds(&mut self, kinds: Option<Vec<&'static str>>) {
-        self.sched.set_event_kinds(kinds);
+        self.sched.fx.log.set_event_kinds(kinds);
     }
 
     pub fn take_events(&mut self) -> Vec<Event> {
-        self.sched.take_events()
+        self.sched.fx.log.take_events()
     }
 
     /// Tell the host something a caller of the engine did (the document's
     /// node ops, R5d-6).
     pub fn announce(&mut self, event: Event) {
-        self.sched.emit(event);
+        self.sched.fx.emit(event);
     }
 
     // ── the node table ───────────────────────────────────────────
@@ -577,7 +590,7 @@ impl Engine {
 
     pub fn set_title(&mut self, id: NodeId, title: &str) -> Result<(), EngineError> {
         self.topo.node_mut(id)?.title = title.to_string();
-        self.sched.emit(Event::Title(id));
+        self.sched.fx.emit(Event::Title(id));
         Ok(())
     }
 
@@ -726,7 +739,7 @@ impl Engine {
     /// An unrelated long compute elsewhere in the graph is not counted.
     pub fn fence_count_for<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> usize {
         let scope = self.topo.cascade_of(uids);
-        self.sched.fence.count_where(|node| node.is_none_or(|u| scope.contains(u)))
+        self.sched.eval.fence.count_where(|node| node.is_none_or(|u| scope.contains(u)))
     }
 
     // ── the parameter store ──────────────────────────────────────
@@ -833,7 +846,7 @@ impl Engine {
     /// Enable or grey out the control `name` (`ui.set_enabled`).
     pub fn set_enabled(&mut self, id: NodeId, name: &str, enabled: bool) -> Result<(), EngineError> {
         if self.topo.node_mut(id)?.store.set_enabled(id, name, enabled)? {
-            self.sched.emit(Event::Ui(id, name.to_string()));
+            self.sched.fx.emit(Event::Ui(id, name.to_string()));
         }
         Ok(())
     }
@@ -885,7 +898,8 @@ impl Engine {
     /// A control that does not exist is skipped, but for `set`, whose
     /// error is returned after the rest is applied.
     pub fn apply_ui(&mut self, id: NodeId, effects: Vec<UiEffect>) -> Result<(), EngineError> {
-        self.sched.apply_ui(&mut self.topo, &self.types, id, effects)
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.apply_ui(&mut ctx, id, effects)
     }
 
     // ── facts and parked wires (R6) ──────────────────────────────
@@ -1006,7 +1020,7 @@ impl Engine {
     /// ([`Kernel::cancel_detached`]): a node that serves nothing computes
     /// nothing.
     pub fn set_state(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
-        self.sched.set_state(&mut self.topo, id, state)
+        self.sched.fx.set_state(&mut self.topo, id, state)
     }
 
     /// Set the state alone ([`Engine::set_state`] also snapshots and
@@ -1132,12 +1146,12 @@ impl Engine {
     /// Mark the node and its downstream closure dirty (stops at a node
     /// that is already dirty).
     pub fn set_dirty(&mut self, id: NodeId) {
-        self.sched.set_dirty(&mut self.topo, id);
+        self.sched.fx.set_dirty(&mut self.topo, id);
     }
 
     /// Dirty the whole downstream closure of `id` -- iteratively.
     pub fn mark_downstream_dirty(&mut self, id: NodeId) {
-        self.sched.mark_downstream_dirty(&mut self.topo, id);
+        self.sched.fx.mark_downstream_dirty(&mut self.topo, id);
     }
 
     /// The downstream dirty walk, for a host that runs a hook on every
@@ -1151,7 +1165,7 @@ impl Engine {
     /// That is the walk `DataFlowCore._mark_downstream_dirty` makes, so the
     /// host can run each node's hook in the order it always has.
     pub fn walk_dirty(&mut self, root: NodeId) -> Result<Vec<(NodeId, bool)>, EngineError> {
-        self.sched.walk_dirty(&mut self.topo, root)
+        self.sched.fx.walk_dirty(&mut self.topo, root)
     }
 
     // ── pulling ──────────────────────────────────────────────────
@@ -1161,7 +1175,7 @@ impl Engine {
     /// through, not computing).
     pub fn is_pullable(&self, id: NodeId) -> Result<bool, EngineError> {
         self.topo.node(id)?;
-        Ok(self.sched.pullable(&self.topo, id))
+        Ok(self.sched.eval.pullable(&self.topo, id))
     }
 
     /// The nodes a pull of `id` evaluates, in order (upstream first, `id`
@@ -1173,7 +1187,7 @@ impl Engine {
         if visited.contains(&id) {
             return Ok(Vec::new());
         }
-        Ok(self.sched.pull_plan(&self.topo, id, &visited))
+        Ok(self.sched.eval.pull_plan(&self.topo, id, &visited))
     }
 
     /// The value of `id.port`, evaluating upstream first if needed.
@@ -1184,7 +1198,8 @@ impl Engine {
     /// As [`Engine::request`], keeping a `PROPAGATE_DISABLED` marker.
     pub fn request_raw(&mut self, id: NodeId, port: &str) -> Result<Pulled, EngineError> {
         self.topo.node(id)?;
-        Ok(self.sched.request_in(&mut self.topo, &self.types, id, port, &mut HashSet::new(), "main"))
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        Ok(self.sched.request_in(&mut ctx, id, port, &mut HashSet::new()))
     }
 
     // ── evaluating ───────────────────────────────────────────────
@@ -1192,13 +1207,15 @@ impl Engine {
     /// Evaluate now (gather, compute, finish), on this thread.
     pub fn evaluate(&mut self, id: NodeId) -> Result<(), EngineError> {
         self.topo.node(id)?;
-        self.sched.evaluate_in(&mut self.topo, &self.types, id, None, "main");
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.evaluate_in(&mut ctx, id, None);
         Ok(())
     }
 
     /// Evaluate even if not dirty and even if manual (`trigger` / `ui.execute`).
     pub fn trigger(&mut self, id: NodeId) -> Result<(), EngineError> {
-        self.sched.trigger(&mut self.topo, &self.types, id)
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.trigger(&mut ctx, id)
     }
 
     /// Gather the node's inputs and take its kernel: the first step of
@@ -1206,7 +1223,8 @@ impl Engine {
     /// computing.  Run the job anywhere, then hand it to [`Engine::finish`].
     pub fn prepare(&mut self, id: NodeId) -> Result<Option<Job>, EngineError> {
         self.topo.node(id)?;
-        Ok(self.sched.prepare_in(&mut self.topo, &self.types, id, None, "thread"))
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "thread");
+        Ok(self.sched.prepare_in(&mut ctx, id, None))
     }
 
     /// As [`Engine::prepare`], attaching a live channel to the job's [`Context`]
@@ -1217,23 +1235,25 @@ impl Engine {
         tx: std::sync::mpsc::Sender<LiveFrame>,
     ) -> Result<Option<Job>, EngineError> {
         self.topo.node(id)?;
-        Ok(self.sched.prepare_live(&mut self.topo, &self.types, id, tx))
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "thread");
+        Ok(self.sched.prepare_live(&mut ctx, id, tx))
     }
 
     /// Apply a live effect emitted mid-compute by a running job.
     /// Returns `Ok(false)` when the node is gone, no longer computing, marked
     /// for rerun, or the frame's `run_gen` is stale.
     pub fn apply_live(&mut self, frame: &LiveFrame) -> Result<bool, EngineError> {
-        Ok(self.sched.apply_live(&mut self.topo, &self.types, frame))
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        Ok(self.sched.apply_live(&mut ctx, frame))
     }
 
     /// A host decides what evaluates (see the field). Pulls serve caches.
     pub fn set_host_driven(&mut self, on: bool) {
-        self.sched.host_driven = on;
+        self.sched.fx.host_driven = on;
     }
 
     pub fn host_driven(&self) -> bool {
-        self.sched.host_driven
+        self.sched.fx.host_driven
     }
 
     /// A job whose inputs the engine gathers by its own rules -- wires
@@ -1250,7 +1270,8 @@ impl Engine {
         label: Option<&str>,
     ) -> Result<Option<Job>, EngineError> {
         self.topo.node(id)?;
-        Ok(self.sched.prepare_host(&mut self.topo, &self.types, id, overrides, site, label))
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, site);
+        Ok(self.sched.prepare_host(&mut ctx, id, overrides, label))
     }
 
     /// A job over inputs the host gathered itself -- a canvas that still
@@ -1270,19 +1291,21 @@ impl Engine {
         label: Option<&str>,
     ) -> Result<Option<Job>, EngineError> {
         self.topo.node(id)?;
-        Ok(self.sched.prepare_labelled(&mut self.topo, id, inputs, label))
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        Ok(self.sched.prepare_labelled(&mut ctx, id, inputs, label))
     }
 
     /// Give a job back without applying its result (the host applies it,
     /// or it was cancelled): the kernel returns to the node, the node stops
     /// computing, and the job's fence token is released.
     pub fn abandon(&mut self, job: Job) {
-        Scheduler::abandon(&mut self.topo, job);
+        Evaluator::abandon(&mut self.topo, job);
     }
 
     /// Apply a finished job: the last step of an evaluation.
     pub fn finish(&mut self, job: Job) {
-        self.sched.finish(&mut self.topo, &self.types, job);
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.finish(&mut ctx, job);
     }
 
     /// Apply a detached run's ending: the last step of a run the kernel
@@ -1302,7 +1325,8 @@ impl Engine {
         run_gen: u64,
         outcome: DetachedOutcome,
     ) -> Result<bool, EngineError> {
-        self.sched.finish_detached(&mut self.topo, &self.types, id, run_gen, outcome)
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.finish_detached(&mut ctx, id, run_gen, outcome)
     }
 
     // ── exec ─────────────────────────────────────────────────────
@@ -1319,7 +1343,8 @@ impl Engine {
     /// read pulses ([`Hooks::on_pulse`]); a node without that hook takes
     /// the default handling and never sees the payload.
     pub fn pulse_with(&mut self, id: NodeId, port: &str, payload: &Value) -> Result<(), EngineError> {
-        self.sched.pulse_with(&mut self.topo, &self.types, id, port, payload)
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.pulse_with(&mut ctx, id, port, payload)
     }
 
     // ── running whole graphs ─────────────────────────────────────
@@ -1327,7 +1352,8 @@ impl Engine {
     /// Evaluate every dirty, non-manual node reachable from `roots` (all
     /// nodes if `None`), upstream first (`run_graph`).
     pub fn run(&mut self, roots: Option<&[NodeId]>) {
-        self.sched.run(&mut self.topo, &self.types, roots);
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "main");
+        self.sched.run(&mut ctx, roots);
     }
 
     /// As [`Engine::run`], computing independent nodes at the same time.
@@ -1339,7 +1365,8 @@ impl Engine {
     /// order.  A graph with a
     /// cycle runs sequentially.  Results equal [`Engine::run`]'s.
     pub fn run_parallel(&mut self, roots: Option<&[NodeId]>, threads: Option<usize>) {
-        self.sched.run_parallel(&mut self.topo, &self.types, roots, threads);
+        let mut ctx = EvalCtx::new(&mut self.topo, &self.types, "thread");
+        self.sched.run_parallel(&mut ctx, roots, threads);
     }
 
     // ── stopping runs ────────────────────────────────────────────
@@ -1365,7 +1392,7 @@ impl Engine {
     /// Disabling and deleting a node call this too: their kernel does no
     /// more work.
     pub fn cancel_detached(&mut self, id: NodeId) -> Result<bool, EngineError> {
-        Scheduler::cancel_detached(&mut self.topo, id)
+        Evaluator::cancel_detached(&mut self.topo, id)
     }
 
     /// [`Engine::cancel_detached`] on every node; how many runs it stopped.
@@ -1385,16 +1412,16 @@ impl Engine {
     /// job (they stay dirty, and a pull serves their caches) until
     /// [`Engine::release`]. Jobs already running finish as they are.
     pub fn hold(&mut self, class: &str) {
-        self.sched.hold(class);
+        self.sched.eval.hold(class);
     }
 
     /// Stop holding *class*.
     pub fn release(&mut self, class: &str) {
-        self.sched.release(class);
+        self.sched.eval.release(class);
     }
 
     pub fn is_held(&self, class: &str) -> bool {
-        self.sched.is_held(class)
+        self.sched.eval.is_held(class)
     }
 
     /// The nodes of *class*.

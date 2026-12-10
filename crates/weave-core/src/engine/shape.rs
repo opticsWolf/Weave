@@ -11,11 +11,14 @@
 //! later shape that brings the name back brings them back with it.
 //!
 //! A [`ShapeSession`] borrows the engine's topology, type registry and
-//! scheduler for the length of one edit: a wire made or cut, a parameter set,
+//! [`Effects`] for the length of one edit: a wire made or cut, a parameter set,
 //! ports replaced, a node removed or rebound -- each of which may reshape a
 //! node, whose reshape may cut and remake wires, which may reshape another.
 
 use super::*;
+
+use super::effects::Effects;
+use super::eval::Evaluator;
 
 use crate::node::{ParamSpec, PortSpec, Shape};
 
@@ -23,12 +26,12 @@ use crate::node::{ParamSpec, PortSpec, Shape};
 pub(super) struct ShapeSession<'a> {
     topo: &'a mut Topology,
     types: &'a TypeRegistry,
-    sched: &'a mut Scheduler,
+    fx: &'a mut Effects,
 }
 
 impl<'a> ShapeSession<'a> {
-    pub(super) fn new(topo: &'a mut Topology, types: &'a TypeRegistry, sched: &'a mut Scheduler) -> Self {
-        ShapeSession { topo, types, sched }
+    pub(super) fn new(topo: &'a mut Topology, types: &'a TypeRegistry, fx: &'a mut Effects) -> Self {
+        ShapeSession { topo, types, fx }
     }
 
     // ── edits ────────────────────────────────────────────────────
@@ -44,7 +47,7 @@ impl<'a> ShapeSession<'a> {
         check_types: bool,
     ) -> Result<(), EngineError> {
         self.topo.link(self.types, src, output, dst, input, check_types)?;
-        self.sched.wired(self.topo, dst, input);
+        self.fx.wired(self.topo, dst, input);
         Ok(())
     }
 
@@ -54,7 +57,7 @@ impl<'a> ShapeSession<'a> {
     pub(super) fn disconnect(&mut self, dst: NodeId, input: &str, reshape: bool) -> Result<(), EngineError> {
         self.topo.has_input(dst, input)?;
         if self.topo.unlink(dst, input) {
-            self.sched.cut(self.topo, dst, input);
+            self.fx.cut(self.topo, dst, input);
             if reshape && self.topo.n(dst).structure_keys.iter().any(|k| k == input) {
                 self.topo.n_mut(dst).gathered.shift_remove(input);
                 // A shape that cannot be built keeps the one the node has.
@@ -68,7 +71,7 @@ impl<'a> ShapeSession<'a> {
     pub(super) fn remove_node(&mut self, id: NodeId) -> Result<(), EngineError> {
         // The node is going: its detached run is stopped first, while the
         // kernel that holds the token is still here.
-        let _ = Scheduler::cancel_detached(self.topo, id);
+        let _ = Evaluator::cancel_detached(self.topo, id);
         let inputs: Vec<String> = self.topo.node(id)?.inputs.iter().map(|p| p.name.clone()).collect();
         for name in inputs {
             // The node is going: no reshape of it for a cut wire.
@@ -87,7 +90,7 @@ impl<'a> ShapeSession<'a> {
     /// remain stay, and a view hears of it (`Event::Ports`).
     pub(super) fn edit_ports(&mut self, id: NodeId, (inputs, outputs): PortLists) -> Result<(), EngineError> {
         self.topo.set_ports(self.types, id, inputs, outputs)?;
-        self.sched.emit(Event::Ports(id));
+        self.fx.emit(Event::Ports(id));
         Ok(())
     }
 
@@ -104,9 +107,9 @@ impl<'a> ShapeSession<'a> {
                 return Err(e);
             }
         }
-        self.sched.emit(Event::Param(id, name.to_string()));
-        if !self.sched.host_driven {
-            self.sched.set_dirty(self.topo, id);
+        self.fx.emit(Event::Param(id, name.to_string()));
+        if !self.fx.host_driven {
+            self.fx.set_dirty(self.topo, id);
         }
         Ok(())
     }
@@ -199,8 +202,8 @@ impl<'a> ShapeSession<'a> {
         let cut: Vec<(NodeId, String)> =
             orphaned.into_iter().chain(retype_cut.into_iter().filter(|(d, _)| *d != id)).collect();
         self.announce_cut(&cut);
-        self.sched.emit(Event::Ports(id));
-        self.sched.emit(Event::Shape(id));
+        self.fx.emit(Event::Ports(id));
+        self.fx.emit(Event::Shape(id));
         self.hand_back_structure_keys(cut);
 
         // 5. Parked wires whose port is back.
@@ -272,7 +275,7 @@ impl<'a> ShapeSession<'a> {
     fn announce_cut(&mut self, cut: &[(NodeId, String)]) {
         for (dst, input) in cut {
             if self.topo.contains(*dst) {
-                self.sched.cut(self.topo, *dst, input);
+                self.fx.cut(self.topo, *dst, input);
             }
         }
     }
@@ -354,8 +357,8 @@ impl<'a> ShapeSession<'a> {
         node.structure_keys = spec.structure_keys.clone();
         node.facts = spec.facts.clone();
         node.last_error = None;
-        self.sched.emit(Event::Rebound(id));
-        self.sched.set_dirty(self.topo, id);
+        self.fx.emit(Event::Rebound(id));
+        self.fx.set_dirty(self.topo, id);
         Ok(())
     }
 }
