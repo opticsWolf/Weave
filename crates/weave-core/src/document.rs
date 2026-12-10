@@ -197,6 +197,18 @@ pub enum Op {
 }
 
 impl Op {
+    /// The op wiring `src.output` into `dst.input`: the one place a
+    /// [`Op::Connect`] is built from borrowed ids (both ends of an undone
+    /// connect go through it).
+    fn wire(src: &str, output: &str, dst: &str, input: &str) -> Self {
+        Op::Connect { src: src.into(), output: output.into(), dst: dst.into(), input: input.into() }
+    }
+
+    /// The op cutting the wire into `dst.input`.
+    fn cut(dst: &str, input: &str) -> Self {
+        Op::Disconnect { dst: dst.into(), input: input.into() }
+    }
+
     /// The nodes this op touches (for both ends of a wire).
     pub fn node_uids(&self) -> Vec<&str> {
         match self {
@@ -604,14 +616,10 @@ impl Document {
         let d = self.resolve(eng, dst)?;
         let previous = eng.source_of(d, input);
         eng.connect(s, output, d, input, false)?;
-        let mut inverse = vec![Op::Disconnect { dst: dst.to_string(), input: input.to_string() }];
+        let mut inverse = vec![Op::cut(dst, input)];
         if let Some((p, p_out)) = previous {
-            inverse.push(Op::Connect {
-                src: eng.uid(p)?.to_string(),
-                output: p_out,
-                dst: dst.to_string(),
-                input: input.to_string(),
-            });
+            let src = eng.uid(p)?.to_string();
+            inverse.push(Op::wire(&src, &p_out, dst, input));
         }
         Ok(inverse)
     }
@@ -623,12 +631,10 @@ impl Document {
         let previous = eng.source_of(d, input);
         eng.disconnect(d, input)?;
         Ok(match previous {
-            Some((p, p_out)) => vec![Op::Connect {
-                src: eng.uid(p)?.to_string(),
-                output: p_out,
-                dst: dst.to_string(),
-                input: input.to_string(),
-            }],
+            Some((p, p_out)) => {
+                let src = eng.uid(p)?.to_string();
+                vec![Op::wire(&src, &p_out, dst, input)]
+            }
             None => vec![],
         })
     }
@@ -801,8 +807,7 @@ impl Document {
         input: &str,
         now: u64,
     ) -> Result<Pushed, DocError> {
-        let op = Op::Connect { src: src.into(), output: output.into(), dst: dst.into(), input: input.into() };
-        self.edit_op(eng, "Connect", Kind::Structure, op, now)
+        self.edit_op(eng, "Connect", Kind::Structure, Op::wire(src, output, dst, input), now)
     }
 
     pub fn disconnect(
@@ -812,8 +817,7 @@ impl Document {
         input: &str,
         now: u64,
     ) -> Result<Pushed, DocError> {
-        let op = Op::Disconnect { dst: dst.into(), input: input.into() };
-        self.edit_op(eng, "Disconnect", Kind::Structure, op, now)
+        self.edit_op(eng, "Disconnect", Kind::Structure, Op::cut(dst, input), now)
     }
 
     /// A value edit (`WidgetValueCommand`). An unchanged value records
@@ -843,8 +847,7 @@ impl Document {
         title: &str,
         now: u64,
     ) -> Result<Pushed, DocError> {
-        let op = Op::SetTitle { uid: uid.into(), title: title.into() };
-        self.edit_op(eng, "Rename node", Kind::Ui, op, now)
+        self.edit_op(eng, "Rename node", Kind::Ui, Op::SetTitle { uid: uid.into(), title: title.into() }, now)
     }
 
     pub fn set_state(
@@ -854,8 +857,7 @@ impl Document {
         state: NodeState,
         now: u64,
     ) -> Result<Pushed, DocError> {
-        let op = Op::SetState { uid: uid.into(), state };
-        self.edit_op(eng, "Change node state", Kind::Structure, op, now)
+        self.edit_op(eng, "Change node state", Kind::Structure, Op::SetState { uid: uid.into(), state }, now)
     }
 
     pub fn move_nodes(

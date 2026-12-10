@@ -362,8 +362,8 @@ impl Grid {
         let mut h_blocked = vec![false; ny * (nx - 1)];
         let mut v_blocked = vec![false; nx * (ny - 1)];
         for r in &inflated {
-            block_h_edges(&mut h_blocked, r, &xs, &ys);
-            block_v_edges(&mut v_blocked, r, &xs, &ys);
+            block_edges(&mut h_blocked, r, &xs, &ys, EdgeAxis::Horizontal);
+            block_edges(&mut v_blocked, r, &xs, &ys, EdgeAxis::Vertical);
         }
         Some(Grid { xs, ys, h_blocked, v_blocked })
     }
@@ -389,34 +389,36 @@ fn grid_lines(inflated: &[InflatedRect], jobs: &[Job]) -> (Vec<f32>, Vec<f32>) {
     (dedupe_sorted(xs_raw), dedupe_sorted(ys_raw))
 }
 
-/// Block the horizontal edges inside *r*: rows whose y is strictly inside
-/// it, along edges overlapping its open x-interval.
-fn block_h_edges(h_blocked: &mut [bool], r: &InflatedRect, xs: &[f32], ys: &[f32]) {
-    let nx = xs.len();
-    let ry0 = upper_bound(ys, r.top + EPS);
-    let ry1 = lower_bound(ys, r.bottom - EPS) as isize - 1;
-    let hx0 = (upper_bound(xs, r.left + EPS) as isize - 1).max(0);
-    let hx1 = (lower_bound(xs, r.right - EPS) as isize - 1).min(nx as isize - 2);
-    for yi in ry0 as isize..=ry1 {
-        let base = yi as usize * (nx - 1);
-        for xi in hx0..=hx1 {
-            h_blocked[base + xi as usize] = true;
-        }
-    }
+/// Which of the grid's two edge families a block pass walks: `Horizontal`
+/// edges run along a y line (`blocked[yi * (nx-1) + xi]`, see [`Grid`]),
+/// `Vertical` ones along an x line (`blocked[xi * (ny-1) + yi]`).
+enum EdgeAxis {
+    Horizontal,
+    Vertical,
 }
 
-/// Block the vertical edges inside *r*: columns whose x is strictly inside
-/// it, along edges overlapping its open y-interval.
-fn block_v_edges(v_blocked: &mut [bool], r: &InflatedRect, xs: &[f32], ys: &[f32]) {
-    let ny = ys.len();
-    let cx0 = upper_bound(xs, r.left + EPS);
-    let cx1 = lower_bound(xs, r.right - EPS) as isize - 1;
-    let vy0 = (upper_bound(ys, r.top + EPS) as isize - 1).max(0);
-    let vy1 = (lower_bound(ys, r.bottom - EPS) as isize - 1).min(ny as isize - 2);
-    for xi in cx0 as isize..=cx1 {
-        let base = xi as usize * (ny - 1);
-        for yi in vy0..=vy1 {
-            v_blocked[base + yi as usize] = true;
+/// Block the `axis` edges inside *r*: edges lying along the rect's interior
+/// span of the other axis, on lines strictly inside it.
+///
+/// `Horizontal` blocks the rows whose y is strictly inside *r*, along the
+/// edges overlapping its open x-interval; `Vertical` is the same walk with the
+/// axes swapped.
+fn block_edges(blocked: &mut [bool], r: &InflatedRect, xs: &[f32], ys: &[f32], axis: EdgeAxis) {
+    // The axis the edge runs along (`minor`) and the one that picks the line it
+    // sits on (`major`), with the rect spans that correspond.
+    let (major, minor, along, inside) = match axis {
+        EdgeAxis::Horizontal => (ys, xs, (r.left, r.right), (r.top, r.bottom)),
+        EdgeAxis::Vertical => (xs, ys, (r.top, r.bottom), (r.left, r.right)),
+    };
+    let minor_edges = minor.len() - 1;
+    let major_lo = upper_bound(major, inside.0 + EPS);
+    let major_hi = lower_bound(major, inside.1 - EPS) as isize - 1;
+    let minor_lo = (upper_bound(minor, along.0 + EPS) as isize - 1).max(0);
+    let minor_hi = (lower_bound(minor, along.1 - EPS) as isize - 1).min(minor_edges as isize - 1);
+    for major_i in major_lo as isize..=major_hi {
+        let base = major_i as usize * minor_edges;
+        for minor_i in minor_lo..=minor_hi {
+            blocked[base + minor_i as usize] = true;
         }
     }
 }
