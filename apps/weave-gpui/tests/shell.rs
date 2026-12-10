@@ -8,7 +8,16 @@ use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, Visua
 use serde_json::{Value as J, json};
 use weave_gpui::WeaveWindow;
 use weave_gpui::inspector_pane::{InspectorCommand, menu_field};
+use weave_gpui::menu::{self, MenuCommand, MenuOp, MenuSnapshot, MenuTarget, StyleCommand};
+use weave_view::actions::{EVALUATE, GROUP, UNDO};
 use weave_view::{Client, LineClient, Local, Outcome};
+
+/// Run *command* as a menu entry, a toolbar button or a canvas key does:
+/// through the window's one menu entry point.
+fn menu_command(s: &mut Shell, command: MenuCommand) -> bool {
+    let view = s.view.clone();
+    s.vcx.update(|window, cx| view.update(cx, |w, cx| w.dispatch_menu_command(command, window, cx)))
+}
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -1395,8 +1404,8 @@ fn the_canvas_keys_select_duplicate_undo_and_delete(cx: &mut TestAppContext) {
     assert_eq!(nodes(&mut s), 2);
     s.vcx.simulate_keystrokes("ctrl-shift-z");
     assert_eq!(nodes(&mut s), 0, "Ctrl+Shift+Z redoes");
-    assert!(s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::RESET_ZOOM, cx)));
-    assert!(!s.view.update(&mut s.vcx, |w, cx| w.run_action("weave.canvas.no-such", cx)));
+    assert!(menu_command(&mut s, MenuCommand::Action(weave_view::actions::RESET_ZOOM)));
+    assert!(!menu_command(&mut s, MenuCommand::Action("weave.canvas.no-such")));
 }
 
 fn right_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
@@ -1497,7 +1506,7 @@ fn field_row(s: &mut Shell, uid: &str, name: &str) -> gpui_kit::Point<gpui_kit::
 /// current, then Enter (which opens a submenu at its first entry).
 fn choose(s: &mut Shell, selector: &str) {
     for _ in 0..64 {
-        let on = s.view.read_with(&s.vcx, |w, _| w.menu_current());
+        let on = s.view.read_with(&s.vcx, |w, _| w.menus.current(&MenuSnapshot::of(w)));
         match on {
             Some(on) if on == selector => {
                 s.vcx.simulate_keystrokes("enter");
@@ -1517,8 +1526,8 @@ fn choose(s: &mut Shell, selector: &str) {
 /// Whether the open menu's entry *selector* can run (`None`: no such entry).
 fn enabled(s: &mut Shell, selector: &str) -> Option<bool> {
     s.view.read_with(&s.vcx, |w, _| {
-        let menu = w.menu.as_ref()?;
-        w.menu_items(menu).into_iter().find(|e| e.3 == selector).map(|e| e.2.is_enabled())
+        let menu = w.menus.menu()?;
+        MenuSnapshot::of(w).items(menu).into_iter().find(|e| e.3 == selector).map(|e| e.2.is_enabled())
     })
 }
 
@@ -1537,7 +1546,7 @@ fn a_form_field_has_its_own_menu_to_step_reset_copy_and_paste(cx: &mut TestAppCo
     click(&mut s, "menu:field:step-up".into());
     let up = param(&mut s, &a, "B").as_f64().unwrap();
     assert!(up > 2.0, "stepped up: {up}");
-    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()), "the menu closes");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_none()), "the menu closes");
     right_click(&mut s, at);
     click(&mut s, "menu:field:reset".into());
     assert_eq!(param(&mut s, &a, "B"), json!(1.0), "the kind's default");
@@ -1582,7 +1591,10 @@ fn a_form_field_has_its_own_menu_to_step_reset_copy_and_paste(cx: &mut TestAppCo
     assert_eq!(enabled(&mut s, "menu:field:select-all"), Some(true));
     assert_eq!(enabled(&mut s, "menu:field:copy"), Some(true), "then the field's entries");
     click(&mut s, "menu:field:cut".into());
-    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_some()), "a greyed-out entry leaves the menu open");
+    assert!(
+        s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_some()),
+        "a greyed-out entry leaves the menu open"
+    );
     click(&mut s, "menu:field:select-all".into());
     s.vcx.update(|_, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("x".into())));
     right_click(&mut s, in_text);
@@ -1604,10 +1616,8 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
     let c = add(&mut s, "weave.math.arithmetic", [320.0, 40.0], json!({}));
-    s.view.update(&mut s.vcx, |w, cx| {
-        w.canvas.select_all();
-        w.run_action(weave_view::actions::GROUP, cx);
-    });
+    s.view.update(&mut s.vcx, |w, _| w.canvas.select_all());
+    menu_command(&mut s, MenuCommand::Action(GROUP));
     refresh(&mut s);
     let group = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned());
     let g = group(&mut s).expect("grouped")["uuid"].as_str().unwrap().to_string();
@@ -1640,7 +1650,7 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert_eq!(now["ports"][1]["label"], json!("Gain"));
     assert_eq!(now["captions"], json!(true));
     assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_some(), "captions drawn");
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     assert_eq!(group(&mut s).unwrap()["captions"], json!(false), "one undo step");
 
@@ -1675,7 +1685,7 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert!(s.vcx.debug_bounds(leak(format!("node:{c}"))).is_some());
 
     // One undo step brings the group back as it was.
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     assert_eq!(group(&mut s).unwrap()["members"], json!([a, b, c]));
 
@@ -1712,11 +1722,9 @@ fn escape_closes_the_group_dialog_and_gives_the_canvas_its_keys_back(cx: &mut Te
     cx.update(weave_gpui::bind_keys);
     add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
-    s.view.update(&mut s.vcx, |w, cx| {
-        w.canvas.select_all();
-        w.run_action(weave_view::actions::GROUP, cx);
-        w.canvas.selection.clear();
-    });
+    s.view.update(&mut s.vcx, |w, _| w.canvas.select_all());
+    menu_command(&mut s, MenuCommand::Action(GROUP));
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
     refresh(&mut s);
     let g = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups[0]["uuid"].as_str().unwrap().to_string());
     let selected = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len());
@@ -1791,10 +1799,8 @@ fn a_groups_splitter_drags_and_restacks_when_cramped(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({}));
-    s.view.update(&mut s.vcx, |w, cx| {
-        w.canvas.select_all();
-        w.run_action(weave_view::actions::GROUP, cx);
-    });
+    s.view.update(&mut s.vcx, |w, _| w.canvas.select_all());
+    menu_command(&mut s, MenuCommand::Action(GROUP));
     refresh(&mut s);
     let g = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups[0]["uuid"].as_str().unwrap().to_string());
     let gutter = |s: &mut Shell| {
@@ -1826,7 +1832,7 @@ fn a_groups_splitter_drags_and_restacks_when_cramped(cx: &mut TestAppContext) {
     let (na, nb) = (width(&mut s, &a), width(&mut s, &b));
     assert!(na > wa + gpui_kit::px(30.0), "{wa:?} -> {na:?}");
     assert!(((na + nb) - (wa + wb)).abs() < gpui_kit::px(1.5), "they share the same room");
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     assert!((width(&mut s, &a) - wa).abs() < gpui_kit::px(1.5), "one undo step");
 
@@ -1883,7 +1889,7 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     assert!(result.top() >= search.bottom(), "under the search field");
     assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some(), "the commands stay");
     assert_eq!(s.vcx.debug_bounds("menu").unwrap().size.width, menu_w, "one width, with results or without");
-    let best = s.view.read_with(&s.vcx, |w, _| w.menu_current()).unwrap_or_default();
+    let best = s.view.read_with(&s.vcx, |w, _| w.menus.current(&MenuSnapshot::of(w))).unwrap_or_default();
     assert!(best.starts_with("menu:place:"), "the best result is current, not a command: {best}");
     s.vcx.simulate_keystrokes("enter");
     assert_eq!(nodes(&mut s), 2, "Enter places it");
@@ -1921,7 +1927,9 @@ fn the_catalog_a_dropped_wire_opens_filters_as_it_is_typed_into(cx: &mut TestApp
     let empty = gpui_kit::point(from.x + gpui_kit::px(260.0), from.y + gpui_kit::px(160.0));
     drag(&mut s, from, empty);
     let count = |s: &mut Shell| {
-        s.view.update(&mut s.vcx, |w, _| w.menu.as_ref().map(|m| w.menu_items(m).len()).unwrap_or(0))
+        s.view.update(&mut s.vcx, |w, _| {
+            w.menus.menu().map(|m| MenuSnapshot::of(w).items(m).len()).unwrap_or(0)
+        })
     };
     let all = count(&mut s);
     assert!(all > 1, "the catalog lists what takes the wire");
@@ -2224,7 +2232,7 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
         });
     }
     s.vcx.run_until_parked();
-    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_none()));
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) > 1.5, "zoomed onto the node");
 }
 
@@ -2288,13 +2296,17 @@ fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppCon
     let file = dir.join("ocean.json");
     std::fs::write(&file, r##"{"__meta__": {"base_theme": "dark"}, "CANVAS": {"bg_color": "#102030"}}"##)
         .unwrap();
-    let name = s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&file, cx)).unwrap();
-    assert_eq!(name, "ocean");
+    assert!(menu_command(&mut s, MenuCommand::Style(StyleCommand::LoadThemeFile(file.clone()))));
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.name.clone()), "ocean");
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg), [0x10, 0x20, 0x30, 255]);
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme_names().last().cloned()), Some("ocean".into()));
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| menu::theme_names(&w.file_themes).last().cloned()),
+        Some("ocean".into())
+    );
     let bad = dir.join("bad.json");
     std::fs::write(&bad, "[1, 2]").unwrap();
-    assert!(s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&bad, cx)).is_err());
+    assert!(!menu_command(&mut s, MenuCommand::Style(StyleCommand::LoadThemeFile(bad.clone()))));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.status.is_some()), "why, in the status line");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2557,7 +2569,7 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
     // An undo back to the saved state is clean again.
     call(&mut s, "param.set", json!({"uid": a, "name": "B", "value": 5.0}));
     assert!(dirty(&mut s));
-    s.view.update(&mut s.vcx, |w, cx| w.undo(cx));
+    menu_command(&mut s, MenuCommand::Action(UNDO));
     assert!(!dirty(&mut s), "undone back to the file");
 
     s.view.update(&mut s.vcx, |w, cx| w.new_session(cx)).unwrap();
@@ -2893,9 +2905,8 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
     });
     s.vcx.run_until_parked();
     assert_eq!(param(&mut s, &uid, "gain"), json!(0.6));
-    s.view.update(&mut s.vcx, |w, cx| {
-        w.field_command(&uid, "gain", &FieldCommand::Reset, cx);
-    });
+    let command = MenuCommand::Field { uid: uid.clone(), name: "gain".into(), command: FieldCommand::Reset };
+    menu_command(&mut s, command);
     s.vcx.run_until_parked();
     assert_eq!(param(&mut s, &uid, "gain"), json!(0.25));
 
@@ -3494,12 +3505,12 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
     let loose = add(&mut s, "weave.math.arithmetic", [900.0, 600.0], json!({}));
-    s.view.update(&mut s.vcx, |w, cx| {
+    s.view.update(&mut s.vcx, |w, _| {
         w.canvas.selection.clear();
         w.canvas.selection.insert(a.clone());
         w.canvas.selection.insert(b.clone());
-        w.run_action(weave_view::actions::GROUP, cx);
     });
+    menu_command(&mut s, MenuCommand::Action(GROUP));
     refresh(&mut s);
     let spec =
         |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
@@ -3518,7 +3529,7 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
     assert_eq!((state(&mut s, &a), state(&mut s, &b)), ("PASSTHROUGH".into(), "PASSTHROUGH".into()));
     click(&mut s, format!("state:{g}"));
     assert_eq!(state(&mut s, &b), "DISABLED");
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     assert_eq!(
         (state(&mut s, &a), state(&mut s, &b)),
@@ -3555,7 +3566,8 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
         "nothing to group with"
     );
     let rows: Vec<String> = s.view.read_with(&s.vcx, |w, _| {
-        w.menu_rows(w.menu.as_ref().expect("a menu"))
+        MenuSnapshot::of(w)
+            .rows(w.menus.menu().expect("a menu"))
             .iter()
             .map(|r| r.entry().map_or_else(|| "separator".to_string(), |e| e.selector.clone()))
             .collect()
@@ -3622,11 +3634,11 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     };
     let color = |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].color);
     let group_of = |s: &mut Shell, us: &[&String]| {
-        s.view.update(&mut s.vcx, |w, cx| {
+        s.view.update(&mut s.vcx, |w, _| {
             w.canvas.selection.clear();
             w.canvas.selection.extend(us.iter().map(|u| (*u).clone()));
-            w.run_action(weave_view::actions::GROUP, cx);
         });
+        menu_command(s, MenuCommand::Action(GROUP));
         refresh(s);
     };
     let spec =
@@ -3637,7 +3649,7 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     paint(&mut s, &[&c], 5);
     group_of(&mut s, &[&a, &b, &c]);
     assert_eq!(spec(&mut s)["header_color_index"], json!(2), "the majority");
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     // A tie: the first node's (graph order).
     paint(&mut s, &[&a], 7);
@@ -3713,11 +3725,11 @@ fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
-    s.view.update(&mut s.vcx, |w, cx| {
+    s.view.update(&mut s.vcx, |w, _| {
         w.canvas.selection.clear();
         w.canvas.selection.extend([a.clone(), b.clone()]);
-        w.run_action(weave_view::actions::GROUP, cx);
     });
+    menu_command(&mut s, MenuCommand::Action(GROUP));
     refresh(&mut s);
     let spec =
         |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
@@ -3790,7 +3802,7 @@ fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
     click(&mut s, "group:ok".into());
     assert_eq!(call(&mut s, "node.describe", json!({"uid": b}))["title"], json!("Right"));
     assert_eq!(spec(&mut s)["title"], json!("Pair"));
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     assert_ne!(call(&mut s, "node.describe", json!({"uid": b}))["title"], json!("Right"), "one undo step");
     assert_ne!(spec(&mut s)["title"], json!("Pair"));
@@ -3838,7 +3850,7 @@ fn a_text_box_updates_live_while_typed_in(cx: &mut TestAppContext) {
     s.vcx.simulate_input("lo");
     s.vcx.run_until_parked();
     assert_eq!(param(&mut s, &a, "internal_text"), json!("hello"));
-    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
     assert_eq!(param(&mut s, &a, "internal_text"), json!(""), "one undo step");
 }
@@ -4052,7 +4064,7 @@ fn evaluate_flushes_the_edit_before_it_starts_the_graph(cx: &mut TestAppContext)
     let (mut s, calls) = open_recorded(cx);
     let _ = typing_over_a_server_copy(&mut s, &calls);
     let before = sent(&calls);
-    s.view.update(&mut s.vcx, |w, cx| w.evaluate(cx));
+    menu_command(&mut s, MenuCommand::Action(EVALUATE));
     let out = since(&calls, before);
     let set = out.iter().position(|(m, _)| m == "param.set").expect("a commit");
     let start = out.iter().position(|(m, _)| m == "graph.evaluate").expect("the evaluation");
@@ -4065,13 +4077,84 @@ fn undo_flushes_the_edit_before_it_undoes(cx: &mut TestAppContext) {
     let (mut s, calls) = open_recorded(cx);
     let (uid, _) = typing_over_a_server_copy(&mut s, &calls);
     let before = sent(&calls);
-    s.view.update(&mut s.vcx, |w, cx| w.undo(cx));
+    menu_command(&mut s, MenuCommand::Action(UNDO));
     let out = since(&calls, before);
     let set = out.iter().position(|(m, _)| m == "param.set").expect("the commit");
     let history = out.iter().position(|(m, _)| m == "history.undo").expect("the undo");
     assert!(set < history, "the edit goes before the undo: {out:?}");
     assert_eq!(out[set].1["value"], json!("kept text"));
     assert_ne!(param(&mut s, &uid, "op"), json!("kept text"), "the undo then took the graph back");
+}
+
+/// AM-24: every menu command is preceded by exactly one commit of what the
+/// editors hold, made by the window's `dispatch_menu_command` and never by
+/// the menus themselves.
+#[gpui_kit::test]
+fn every_menu_command_flushes_the_edit_once_and_only_the_window_flushes(cx: &mut TestAppContext) {
+    let (mut s, calls) = open_recorded(cx);
+    let _ = typing_over_a_server_copy(&mut s, &calls);
+    // Fit sends nothing of its own: what goes out is the dispatch's flush,
+    // and it commits the edit exactly once.
+    let before = sent(&calls);
+    assert!(menu_command(&mut s, MenuCommand::Action(weave_view::actions::FIT)));
+    assert_eq!(sets_since(&calls, before, "op"), 1, "one commit: {:?}", since(&calls, before));
+    assert_eq!(since(&calls, before)[0].0, "param.set", "the commit goes first: {:?}", since(&calls, before));
+    // With nothing left pending, more commands commit nothing again.
+    let before = sent(&calls);
+    let open = MenuOp::Open { target: MenuTarget::File, at: weave_view::Point::new(8.0, 8.0) };
+    assert!(menu_command(&mut s, MenuCommand::Menu(open)));
+    assert!(menu_command(&mut s, MenuCommand::Menu(MenuOp::Step(1))));
+    assert!(menu_command(&mut s, MenuCommand::Menu(MenuOp::Close)));
+    assert_eq!(sets_since(&calls, before, "op"), 0, "nothing more to commit: {:?}", since(&calls, before));
+    // The menus build rows and send commands; the flush is the window's alone.
+    for (file, src) in
+        [("menu.rs", include_str!("../src/menu.rs")), ("menu_run.rs", include_str!("../src/menu_run.rs"))]
+    {
+        assert!(!src.contains(".flush_"), "{file} flushes on its own");
+    }
+    assert!(!include_str!("../src/menu.rs").contains("impl WeaveWindow"), "the menus are not the window's");
+}
+
+/// AM-26: the menu keys walk a menu that holds the keyboard (Down, Up, Right
+/// into a submenu), Esc closes the submenu and then the menu, and the canvas
+/// has the keyboard back: its own keys act again.
+#[gpui_kit::test]
+fn menu_keys_walk_the_menu_and_esc_gives_the_canvas_the_keyboard_back(cx: &mut TestAppContext) {
+    cx.update(weave_gpui::bind_keys);
+    let mut s = open(cx, Box::new(Local::native()));
+    let uid = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let current = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.menus.current(&MenuSnapshot::of(w)));
+    let key = |s: &mut Shell, k: &str| {
+        s.vcx.simulate_keystrokes(k);
+        s.vcx.run_until_parked();
+    };
+    // A right-click on the node: its menu, which takes the keyboard.
+    let at = center(&mut s, format!("header:{uid}"));
+    right_click(&mut s, at);
+    let first = current(&mut s).expect("an entry is current");
+    key(&mut s, "down");
+    assert_ne!(current(&mut s).as_ref(), Some(&first), "Down moves");
+    key(&mut s, "up");
+    assert_eq!(current(&mut s), Some(first), "Up moves back");
+    for _ in 0..32 {
+        if current(&mut s).as_deref() == Some("menu:colors") {
+            break;
+        }
+        key(&mut s, "down");
+    }
+    assert_eq!(current(&mut s).as_deref(), Some("menu:colors"), "Down reaches Set Header Color");
+    key(&mut s, "right");
+    let inner = current(&mut s).unwrap_or_default();
+    assert!(inner.starts_with("menu:color:"), "Right opens the submenu: {inner}");
+    key(&mut s, "escape");
+    assert_eq!(current(&mut s).as_deref(), Some("menu:colors"), "Esc closes the submenu first");
+    key(&mut s, "escape");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_none()), "then the menu");
+    // The canvas holds the keyboard again: Select All reaches it.
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    key(&mut s, "cmd-a");
+    key(&mut s, "ctrl-a");
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.selected_uids()).is_empty(), "Select All reached the canvas");
 }
 
 #[gpui_kit::test]

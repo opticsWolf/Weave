@@ -91,7 +91,9 @@ fn a_saved_veil_graph_opens_evaluates_and_is_edited(cx: &mut TestAppContext) {
     let session = std::env::var("WEAVE_GPUI_SESSION").ok();
     let expect: f64 = std::env::var("WEAVE_GPUI_EXPECT").expect("the expected reflectance").parse().unwrap();
     let mut s = open(cx, &addr, session);
-    s.view.update(&mut s.vcx, |w, cx| w.fit(cx));
+    let view = s.view.clone();
+    let fit = weave_gpui::MenuCommand::Action(weave_view::actions::FIT);
+    s.vcx.update(|window, cx| view.update(cx, |w, cx| w.dispatch_menu_command(fit, window, cx)));
     refresh(&mut s);
     let veil = uid_of(&mut s, "VeilSolve");
     assert!(s.vcx.debug_bounds(leak(format!("node:{veil}"))).is_some(), "the saved graph is drawn");

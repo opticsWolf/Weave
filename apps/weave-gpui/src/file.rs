@@ -184,7 +184,7 @@ impl WeaveWindow {
         self.inspector.forget();
         self.cards.forget();
         self.title_edit = None;
-        self.menu = None;
+        self.menus.dismiss();
         // The old session's nodes are gone: their mirrors and pins close here,
         // in the handler that replaced the graph, and not in a frame (`W4.2`).
         self.retain_panel_nodes();
@@ -447,7 +447,8 @@ impl WeaveWindow {
                 move |window, cx| {
                     let _ = handle.update(cx, |w, cx| {
                         let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
-                        w.open_menu(crate::menu::MenuTarget::File, at, window, cx);
+                        let open = crate::menu::MenuOp::Open { target: crate::menu::MenuTarget::File, at };
+                        w.dispatch_menu_command(crate::menu::MenuCommand::Menu(open), window, cx);
                     });
                 },
             ))

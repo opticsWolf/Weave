@@ -37,6 +37,7 @@ use serde_json::json;
 
 use weave_view::{Client, panels};
 
+use crate::menu::{MenuCommand, StyleCommand};
 use crate::{DEFAULT_THEME, TOOLBAR, WeaveWindow, sel, weave_gpui_ext};
 
 /// One mirrored surface of a compiled app: the node whose form is a panel,
@@ -144,7 +145,7 @@ impl WeaveWindow {
         let bar = self.app_bar(cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (a compiled app is no more restarted by itself, D79).
-        let banner = self.relaunch_banner_element(cx);
+        let banner = crate::menu::MenuBar::of(self).banner(cx);
         let dock = self.sidebars.clone();
         div()
             .size_full()
@@ -192,8 +193,8 @@ impl WeaveWindow {
                     .font_weight(FontWeight::BOLD)
                     .child(SharedString::from(title)),
             )
-            .child(self.app_button("app-run", "Run", |w, cx| w.evaluate(cx), cx))
-            .child(self.app_button("app-theme", &theme, |w, cx| w.next_palette(cx), cx));
+            .child(self.app_button("app-run", "Run", MenuCommand::Action(weave_view::actions::EVALUATE), cx))
+            .child(self.app_button("app-theme", &theme, MenuCommand::Style(StyleCommand::NextPalette), cx));
         if self.app.as_ref().is_some_and(|app| app.show_ext_docks) {
             let exts: Vec<std::sync::Arc<dyn weave_gpui_ext::DockExtension>> =
                 self.extensions.dock_extensions().cloned().collect();
@@ -225,17 +226,11 @@ impl WeaveWindow {
     }
 
     /// A Lace button in the app bar, under debug selector *id*.
-    fn app_button(
-        &self,
-        id: &str,
-        label: &str,
-        on: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn app_button(&self, id: &str, label: &str, command: MenuCommand, cx: &mut Context<Self>) -> AnyElement {
         let handle = cx.entity().downgrade();
         let button =
-            crate::push_button(&self.theme, id.to_string(), label, true, cx).on_click(move |_, cx| {
-                let _ = handle.update(cx, |w, cx| on(w, cx));
+            crate::push_button(&self.theme, id.to_string(), label, true, cx).on_click(move |window, cx| {
+                let _ = handle.update(cx, |w, cx| w.dispatch_menu_command(command.clone(), window, cx));
             });
         div().debug_selector(sel(id.to_string())).child(button).into_any_element()
     }
