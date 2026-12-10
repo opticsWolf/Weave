@@ -39,6 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -145,31 +146,48 @@ def _declarations(declare: Any, defs: Dict[str, type]) -> str:
     return json.dumps(out)
 
 
-def _compute(types: Any, host: Any, defs: Dict[str, type], Err: Any, kind: str, inputs: List[Any],
-             params: str, state: Optional[str]) -> List[Any]:
-    """``compute``: one compute of *kind*, its result as WIT values."""
-    defn = defs.get(kind)
+@dataclass(frozen=True)
+class _ComputeCall:
+    """One ``compute`` export call of a component: the request (the *kind*
+    computed, its *inputs*, *params* and saved *state*) and the bindings
+    that serve it (the generated *types*, the imported *host*, the world's
+    *defs* and componentize-py's *Err*). One record, so a call reads as
+    what it is instead of eight arguments in a row."""
+
+    types: Any
+    host: Any
+    defs: Dict[str, type]
+    Err: Any
+    kind: str
+    inputs: List[Any]
+    params: str
+    state: Optional[str]
+
+
+def _compute(call: _ComputeCall) -> List[Any]:
+    """``compute``: one compute of ``call.kind``, its result as WIT values."""
+    defn = call.defs.get(call.kind)
     if defn is None:
-        raise Err(f"no node {kind!r} here")
+        raise call.Err(f"no node {call.kind!r} here")
     try:
-        values: Dict[str, Any] = dict(json.loads(params) if params else {})
-        for name, v in inputs:
-            py = _to_py(types, v)
+        values: Dict[str, Any] = dict(json.loads(call.params) if call.params else {})
+        for name, v in call.inputs:
+            py = _to_py(call.types, v)
             if py is not None or name not in values:
                 values[name] = py
         node = defn()
-        before = json.loads(state) if state else None
+        before = json.loads(call.state) if call.state else None
         if before:
             node.set_state(before)
-        result = node.compute(values, _HostCtx(host))
+        result = node.compute(values, _HostCtx(call.host))
         after = node.get_state()
         if after and after != before:
-            host.set_state(json.dumps(after))
-        return [(o.name, _from_py(types, result.get(o.name))) for o in defn.outputs if o.name in result]
-    except Err:
+            call.host.set_state(json.dumps(after))
+        return [(o.name, _from_py(call.types, result.get(o.name))) for o in defn.outputs if o.name in result]
+    except call.Err:
         raise
     except Exception as exc:  # noqa: BLE001 - a node's failure is the compute's result
-        raise Err(f"{type(exc).__name__}: {exc}") from exc
+        raise call.Err(f"{type(exc).__name__}: {exc}") from exc
 
 
 def _migrate(defs: Dict[str, type], Err: Any, kind: str, from_api: int, state: str) -> str:
@@ -203,7 +221,7 @@ def world(module: Any) -> type:
             return _declarations(declare, defs)
 
         def compute(self, kind: str, inputs: List[Any], params: str, state: Optional[str]) -> List[Any]:
-            return _compute(types, host, defs, Err, kind, inputs, params, state)
+            return _compute(_ComputeCall(types, host, defs, Err, kind, inputs, params, state))
 
         def migrate(self, kind: str, from_api: int, state: str) -> str:
             return _migrate(defs, Err, kind, from_api, state)

@@ -23,8 +23,23 @@ use weave_plugin::{Always, Grants, Host, ProviderKind};
 use weave_provider::backend::{read_declarations, Backend, HookOutcome};
 use weave_provider::{Components, Registry};
 
+/// The workspace root, as Windows spells it plainly: `canonicalize` answers
+/// `\\?\C:\...`, and a linker given that verbatim form reports `LNK1181`
+/// (AM-13).
 pub fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    plain(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap())
+}
+
+/// *path* without a `VerbatimDisk` `\\?\` prefix (`\\?\C:\x` -> `C:\x`).
+/// It comes off the text because `Path::strip_prefix` cannot take it:
+/// `\\?\C:` is a single `Prefix` component. A UNC verbatim path
+/// (`\\?\UNC\server\share`) is left whole.
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().into_owned();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
 }
 
 /// Where guests are built: a target folder of their own, so a build from a

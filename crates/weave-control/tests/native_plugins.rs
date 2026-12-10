@@ -14,8 +14,23 @@ use serde_json::{json, Value as J};
 use weave_control::native::NativeSession;
 use weave_control::{Control, RpcError};
 
+/// The workspace root, as Windows spells it plainly: `canonicalize` answers
+/// `\\?\C:\...`, and a linker given that verbatim form reports `LNK1181`
+/// (AM-13).
 fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+    plain(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap())
+}
+
+/// *path* without a `VerbatimDisk` `\\?\` prefix (`\\?\C:\x` -> `C:\x`).
+/// It comes off the text because `Path::strip_prefix` cannot take it:
+/// `\\?\C:` is a single `Prefix` component. A UNC verbatim path
+/// (`\\?\UNC\server\share`) is left whole.
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().into_owned();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
 }
 
 /// demo-kernels as a native library, built into the guests' own target.
@@ -79,10 +94,14 @@ fn write_set(root: &Path, id: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let name = lib.file_name().unwrap().to_str().unwrap().to_string();
     std::fs::copy(&lib, dir.join("bin").join(&name)).unwrap();
+    // The `weave` range is open on purpose: the host's own version moves with
+    // every release, so a closed range would refuse the set (WL305) on a
+    // bump. The refusal a closed range earns is weave-plugin's to test
+    // (`host.rs`), not this suite's.
     std::fs::write(
         dir.join("weave-plugin.toml"),
         format!(
-            "[plugin]\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n[capabilities]\nthreads = true\n\n\
+            "[plugin]\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n\n[capabilities]\nthreads = true\n\n\
              [[component]]\nid = \"{id}.kernels\"\nprovider = \"native\"\npath = \"bin/{name}\"\n\
              contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n"
         ),
@@ -245,7 +264,7 @@ fn write_python_set(root: &Path, id: &str, nodes: &str) -> PathBuf {
     std::fs::write(
         dir.join("weave-plugin.toml"),
         format!(
-            "[plugin]\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n\
+            "[plugin]\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n\n\
              [[component]]\nid = \"{id}.nodes\"\nprovider = \"python\"\nmodule = \"{id}_nodes\"\n\
              contract = \"weave-node 1.0\"\nnodes = [\"PyGain\", \"PyPid\"]\n"
         ),
@@ -336,7 +355,7 @@ fn a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants() {
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     std::fs::copy(&wasm, dir.join("bin/demo.wasm")).unwrap();
     std::fs::write(dir.join("weave-plugin.toml"),
-        "[plugin]\nid = \"scratch_wasm\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n\
+        "[plugin]\nid = \"scratch_wasm\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n\n\
          [[component]]\nid = \"scratch_wasm.demo\"\nprovider = \"wasm\"\npath = \"bin/demo.wasm\"\n\
          contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n").unwrap();
     write_set(&native_root, "scratch");
