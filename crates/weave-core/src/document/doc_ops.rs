@@ -29,6 +29,42 @@ pub(super) fn refusal(factory: &dyn NodeFactory, class_name: &str) -> Result<(),
     }
 }
 
+// ── the ops' fields, borrowed ────────────────────────────────────
+
+/// The fields of [`Op::AddPort`], borrowed from the op: the port to add,
+/// and what its undo needs to bring it back.
+struct PortSpec<'a> {
+    uid: &'a str,
+    name: &'a str,
+    datatype: &'a str,
+    output: bool,
+    description: &'a str,
+}
+
+/// The fields of [`Op::RemovePort`], borrowed. No datatype: removal reads
+/// it off the engine before cutting the port, so the op does not carry it.
+struct PortRemoval<'a> {
+    uid: &'a str,
+    name: &'a str,
+    output: bool,
+    description: &'a str,
+}
+
+/// The fields of [`Op::Connect`], borrowed: both ends of one wire.
+struct WireSpec<'a> {
+    src: &'a str,
+    output: &'a str,
+    dst: &'a str,
+    input: &'a str,
+}
+
+/// The fields of [`Op::SetParam`], borrowed: the control and its value.
+struct ParamSpec<'a> {
+    uid: &'a str,
+    name: &'a str,
+    value: &'a Value,
+}
+
 // ── applying ─────────────────────────────────────────────────────
 
 /// Apply one operation; return the operations that undo it.
@@ -42,18 +78,18 @@ pub(super) fn apply(
         Op::Host(_) => Err(DocError::HostOp),
         Op::AddNode(snap) => add_node(eng, state, factory, snap),
         Op::RemoveNode { uid } => remove_node(eng, state, uid),
-        Op::Connect { src, output, dst, input } => connect(eng, state, src, output, dst, input),
+        Op::Connect { src, output, dst, input } => connect(eng, state, WireSpec { src, output, dst, input }),
         Op::Disconnect { dst, input } => disconnect(eng, state, dst, input),
-        Op::SetParam { uid, name, value } => set_param(eng, state, uid, name, value),
+        Op::SetParam { uid, name, value } => set_param(eng, state, ParamSpec { uid, name, value }),
         Op::SetTitle { uid, title } => set_title(eng, state, uid, title),
         Op::SetState { uid, state: node_state } => set_state(eng, state, uid, *node_state),
         Op::SetMeta { uid, meta: layout } => set_meta(eng, state, uid, layout),
         Op::SetColor { uid, color } => set_color(eng, state, uid, *color),
         Op::AddPort { uid, name, datatype, output, description } => {
-            add_port(eng, state, uid, name, datatype, *output, description)
+            add_port(eng, state, PortSpec { uid, name, datatype, output: *output, description })
         }
         Op::RemovePort { uid, name, output, description } => {
-            remove_port(eng, state, uid, name, *output, description)
+            remove_port(eng, state, PortRemoval { uid, name, output: *output, description })
         }
         Op::AddGroup(group) => add_group(eng, state, group),
         Op::RemoveGroup { uid } => remove_group(eng, state, uid),
@@ -89,64 +125,49 @@ pub(super) fn apply_all(
 
 /// [`Op::AddPort`]: add the port at the end of its side, undone by
 /// removing it again.
-fn add_port(
-    eng: &mut Engine,
-    state: &mut DocState,
-    uid: &str,
-    name: &str,
-    datatype: &str,
-    output: bool,
-    description: &str,
-) -> Result<Vec<Op>, DocError> {
-    let id = state.resolve(eng, uid)?;
-    eng.add_port(id, name, datatype, output)?;
+fn add_port(eng: &mut Engine, state: &mut DocState, port: PortSpec<'_>) -> Result<Vec<Op>, DocError> {
+    let id = state.resolve(eng, port.uid)?;
+    eng.add_port(id, port.name, port.datatype, port.output)?;
     Ok(vec![Op::RemovePort {
-        uid: uid.to_string(),
-        name: name.to_string(),
-        output,
-        description: description.to_string(),
+        uid: port.uid.to_string(),
+        name: port.name.to_string(),
+        output: port.output,
+        description: port.description.to_string(),
     }])
 }
 
 /// [`Op::RemovePort`]: cut the port with its wires, undone by adding the
 /// port back and reconnecting what it fed or was fed by.
-fn remove_port(
-    eng: &mut Engine,
-    state: &mut DocState,
-    uid: &str,
-    name: &str,
-    output: bool,
-    description: &str,
-) -> Result<Vec<Op>, DocError> {
-    let id = state.resolve(eng, uid)?;
-    let side = if output { eng.outputs(id)? } else { eng.inputs(id)? };
-    let datatype = side.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).unwrap_or_default();
+fn remove_port(eng: &mut Engine, state: &mut DocState, port: PortRemoval<'_>) -> Result<Vec<Op>, DocError> {
+    let id = state.resolve(eng, port.uid)?;
+    let side = if port.output { eng.outputs(id)? } else { eng.inputs(id)? };
+    let datatype = side.iter().find(|(n, _)| n == port.name).map(|(_, t)| t.clone()).unwrap_or_default();
     // The wires the port had, to bring back after the port.
     let mut wires = Vec::new();
-    if output {
-        for (dst, input) in eng.targets_of(id, name)? {
+    if port.output {
+        for (dst, input) in eng.targets_of(id, port.name)? {
             wires.push(Op::Connect {
-                src: uid.to_string(),
-                output: name.to_string(),
+                src: port.uid.to_string(),
+                output: port.name.to_string(),
                 dst: eng.uid(dst)?.to_string(),
                 input,
             });
         }
-    } else if let Some((src, out)) = eng.source_of(id, name) {
+    } else if let Some((src, out)) = eng.source_of(id, port.name) {
         wires.push(Op::Connect {
             src: eng.uid(src)?.to_string(),
             output: out,
-            dst: uid.to_string(),
-            input: name.to_string(),
+            dst: port.uid.to_string(),
+            input: port.name.to_string(),
         });
     }
-    eng.remove_port(id, name, output)?;
+    eng.remove_port(id, port.name, port.output)?;
     let mut inverse = vec![Op::AddPort {
-        uid: uid.to_string(),
-        name: name.to_string(),
+        uid: port.uid.to_string(),
+        name: port.name.to_string(),
         datatype,
-        output,
-        description: description.to_string(),
+        output: port.output,
+        description: port.description.to_string(),
     }];
     inverse.extend(wires);
     Ok(inverse)
@@ -254,22 +275,15 @@ fn remove_group(eng: &mut Engine, state: &mut DocState, uid: &str) -> Result<Vec
 
 /// [`Op::Connect`]: wire the pair, undone by cutting the input and putting
 /// back what fed it before.
-fn connect(
-    eng: &mut Engine,
-    state: &mut DocState,
-    src: &str,
-    output: &str,
-    dst: &str,
-    input: &str,
-) -> Result<Vec<Op>, DocError> {
-    let s = state.resolve(eng, src)?;
-    let d = state.resolve(eng, dst)?;
-    let previous = eng.source_of(d, input);
-    eng.connect(s, output, d, input, false)?;
-    let mut inverse = vec![Op::cut(dst, input)];
+fn connect(eng: &mut Engine, state: &mut DocState, wire: WireSpec<'_>) -> Result<Vec<Op>, DocError> {
+    let s = state.resolve(eng, wire.src)?;
+    let d = state.resolve(eng, wire.dst)?;
+    let previous = eng.source_of(d, wire.input);
+    eng.connect(s, wire.output, d, wire.input, false)?;
+    let mut inverse = vec![Op::cut(wire.dst, wire.input)];
     if let Some((p, p_out)) = previous {
         let src = eng.uid(p)?.to_string();
-        inverse.push(Op::wire(&src, &p_out, dst, input));
+        inverse.push(Op::wire(&src, &p_out, wire.dst, wire.input));
     }
     Ok(inverse)
 }
@@ -292,17 +306,11 @@ fn disconnect(eng: &mut Engine, state: &mut DocState, dst: &str, input: &str) ->
 // ── values, titles, states, layout ───────────────────────────────
 
 /// [`Op::SetParam`]: set the control, undone with the value it held.
-fn set_param(
-    eng: &mut Engine,
-    state: &mut DocState,
-    uid: &str,
-    name: &str,
-    value: &Value,
-) -> Result<Vec<Op>, DocError> {
-    let id = state.resolve(eng, uid)?;
-    let old = eng.param(id, name)?;
-    eng.set_param(id, name, value.clone())?;
-    Ok(vec![Op::SetParam { uid: uid.to_string(), name: name.to_string(), value: old }])
+fn set_param(eng: &mut Engine, state: &mut DocState, param: ParamSpec<'_>) -> Result<Vec<Op>, DocError> {
+    let id = state.resolve(eng, param.uid)?;
+    let old = eng.param(id, param.name)?;
+    eng.set_param(id, param.name, param.value.clone())?;
+    Ok(vec![Op::SetParam { uid: param.uid.to_string(), name: param.name.to_string(), value: old }])
 }
 
 /// [`Op::SetTitle`]: rename the node, undone with the title it held.
