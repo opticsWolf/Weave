@@ -117,6 +117,53 @@ macro_rules! inspector_ctx {
 }
 pub(crate) use inspector_ctx;
 
+/// What the inspector's rows are drawn in: the window's read-only state and
+/// inline editors, the window being painted, and the window's context. It
+/// borrows the window's context, never the window itself.
+struct RenderCx<'a, 'b, 'w> {
+    ctx: &'a mut InspectorCtx<'b>,
+    window: &'a mut Window,
+    cx: &'a mut Context<'w, WeaveWindow>,
+}
+
+/// A field of a node as a row draws it: the node, the field, and the place
+/// it is drawn in (a panel's key, or `node`).
+#[derive(Clone, Copy)]
+struct FieldRef<'a> {
+    uid: &'a str,
+    f: &'a Field,
+    place: &'a str,
+}
+
+/// A field of a node drawn in a panel: the node, the field, the place it is
+/// drawn in, and the panel's selector prefix (`""` in the first inspector,
+/// `<key>/` in the others).
+#[derive(Clone, Copy)]
+struct PanelField<'a> {
+    uid: &'a str,
+    f: &'a Field,
+    prefix: &'a str,
+    place: &'a str,
+}
+
+impl<'a> PanelField<'a> {
+    /// The field as the widgets that draw it name it.
+    fn field(&self) -> FieldRef<'a> {
+        FieldRef { uid: self.uid, f: self.f, place: self.place }
+    }
+}
+
+/// What a panel draws: the node or group it is titled for (the selected one,
+/// or the one it is pinned to or mirrors), the panel's key, and the selector
+/// prefix of its parts.
+#[derive(Clone, Copy)]
+struct PanelShown<'a> {
+    key: &'a str,
+    prefix: &'a str,
+    target: Option<&'a str>,
+    group: Option<&'a weave_view::GroupBox>,
+}
+
 /// The inspector's own state: the tree and table views it has built, the
 /// folders open in them, and the Manage Layouts dialog.
 #[derive(Default)]
@@ -262,20 +309,28 @@ fn put_value(values: &mut Vec<J>, id: NodeId, v: J) {
 /// can be opened (its value is null).
 const UNLISTED: &str = "\u{2026}";
 
-/// Folder *parent*'s rows, from its listing: each entry's name, its path
-/// as the row's value, and a folder an [`UNLISTED`] row of its own.
-fn fill_folder(m: &mut ItemModel, values: &mut Vec<J>, parent: NodeId, entries: Vec<(String, String, bool)>) {
-    for c in m.children(Some(parent)).to_vec() {
-        m.remove(c);
-    }
-    for (name, path, dir) in entries {
-        let id = m.add_row(Some(parent), vec![ItemValue::from(name.as_str())]);
-        m.set_editable(id, false);
-        put_value(values, id, J::String(path));
-        if dir {
-            let below = m.add_row(Some(id), vec![ItemValue::from(UNLISTED)]);
-            m.set_editable(below, false);
-            put_value(values, below, J::Null);
+/// A permission tree as it is built: its model, and each row's value.
+struct TreeEdit<'a> {
+    model: &'a mut ItemModel,
+    values: &'a mut Vec<J>,
+}
+
+impl TreeEdit<'_> {
+    /// Folder *parent*'s rows, from its listing: each entry's name, its path
+    /// as the row's value, and a folder an [`UNLISTED`] row of its own.
+    fn fill(&mut self, parent: NodeId, entries: Vec<(String, String, bool)>) {
+        for c in self.model.children(Some(parent)).to_vec() {
+            self.model.remove(c);
+        }
+        for (name, path, dir) in entries {
+            let id = self.model.add_row(Some(parent), vec![ItemValue::from(name.as_str())]);
+            self.model.set_editable(id, false);
+            put_value(self.values, id, J::String(path));
+            if dir {
+                let below = self.model.add_row(Some(id), vec![ItemValue::from(UNLISTED)]);
+                self.model.set_editable(below, false);
+                put_value(self.values, below, J::Null);
+            }
         }
     }
 }
@@ -303,74 +358,81 @@ impl Opened {
     }
 }
 
-/// The entries of folder *path* in permission tree (*uid*, *field*), as
-/// `(name, path, is_folder)` (`fs.list`, a read through the canvas's own
-/// client); a folder that cannot be listed has none.
-fn list_folder(
-    canvas: &CanvasView<SharedClient>,
-    uid: &str,
-    field: &str,
-    path: &str,
-) -> Vec<(String, String, bool)> {
-    let Ok(out) = canvas.client.clone().call("fs.list", json!({"uid": uid, "name": field, "path": path}))
-    else {
-        return Vec::new();
-    };
-    out["entries"]
-        .as_array()
-        .map(|e| {
-            e.iter()
-                .filter_map(|e| {
-                    Some((
-                        e["name"].as_str()?.to_string(),
-                        e["path"].as_str()?.to_string(),
-                        e["dir"].as_bool()?,
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// Where a permission tree's folders are read from: the node, its field, and
+/// the canvas whose client lists them.
+#[derive(Clone, Copy)]
+struct TreeSource<'a> {
+    canvas: &'a CanvasView<SharedClient>,
+    uid: &'a str,
+    field: &'a str,
 }
 
-/// Cells of table display (*uid*, *name*), `node.table`: rows `row ..
-/// row+rows` (`None`: to the end), all columns.
+impl TreeSource<'_> {
+    /// Folder *path*'s entries, as `(name, path, is_folder)` (`fs.list`, a
+    /// read through the canvas's own client); a folder that cannot be listed
+    /// has none.
+    fn entries(&self, path: &str) -> Vec<(String, String, bool)> {
+        let params = json!({"uid": self.uid, "name": self.field, "path": path});
+        let Ok(out) = self.canvas.client.clone().call("fs.list", params) else {
+            return Vec::new();
+        };
+        out["entries"]
+            .as_array()
+            .map(|e| {
+                e.iter()
+                    .filter_map(|e| {
+                        Some((
+                            e["name"].as_str()?.to_string(),
+                            e["path"].as_str()?.to_string(),
+                            e["dir"].as_bool()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// A field of a node as the server names it: the node's uid and the field's
+/// name.
+#[derive(Clone, Copy)]
+struct FieldId<'a> {
+    uid: &'a str,
+    name: &'a str,
+}
+
+/// Cells of table display *id*, `node.table`: rows `row .. row+rows` (`None`:
+/// to the end), all columns.
 fn table_window(
     canvas: &CanvasView<SharedClient>,
-    uid: &str,
-    name: &str,
+    id: FieldId<'_>,
     row: usize,
     rows: Option<usize>,
 ) -> Result<J, weave_view::ViewError> {
-    let mut params = json!({"uid": uid, "name": name, "row": row});
+    let mut params = json!({"uid": id.uid, "name": id.name, "row": row});
     if let Some(n) = rows {
         params["rows"] = json!(n);
     }
     canvas.client.clone().call("node.table", params)
 }
 
-/// The folders under *parent* that *open* names, listed and opened, and
-/// theirs below them: a permission tree opened as another place shows it.
-fn open_saved(
-    canvas: &CanvasView<SharedClient>,
-    uid: &str,
-    field: &str,
-    m: &mut ItemModel,
-    values: &mut Vec<J>,
-    parent: NodeId,
-    open: &Opened,
-) {
-    for id in m.children(Some(parent)).to_vec() {
-        let Some(J::String(path)) = values.get(id).cloned() else { continue };
-        if !open.is_open(&path, false) || m.children(Some(id)).is_empty() {
+/// The folders under *parent* in *tree* that *open* names, listed (from
+/// *src*) and opened, and theirs below them: a permission tree opened as
+/// another place shows it.
+fn open_saved(src: TreeSource<'_>, tree: &mut TreeEdit<'_>, parent: NodeId, open: &Opened) {
+    for id in tree.model.children(Some(parent)).to_vec() {
+        let Some(J::String(path)) = tree.values.get(id).cloned() else { continue };
+        if !open.is_open(&path, false) || tree.model.children(Some(id)).is_empty() {
             continue;
         }
-        let unlisted = m.children(Some(id)).first().is_some_and(|c| values.get(*c).is_none_or(J::is_null));
+        let unlisted =
+            tree.model.children(Some(id)).first().is_some_and(|c| tree.values.get(*c).is_none_or(J::is_null));
         if unlisted {
-            let entries = list_folder(canvas, uid, field, &path);
-            fill_folder(m, values, id, entries);
+            let entries = src.entries(&path);
+            tree.fill(id, entries);
         }
-        m.set_expanded(id, true);
-        open_saved(canvas, uid, field, m, values, id, open);
+        tree.model.set_expanded(id, true);
+        open_saved(src, tree, id, open);
     }
 }
 
@@ -649,13 +711,19 @@ pub(crate) fn push_button(
     lace_button(id, label).disabled(!enabled)
 }
 
-/// An icon-only Lace button (Qt's `SyncButton(show_label=False)`) for
-/// *action* (a `SEMANTIC_MAP` label), *tip* shown on hover. The caller has
-/// the Lace style installed.
+/// What an icon-only button runs and says: the action's `SEMANTIC_MAP` label
+/// and the tip it shows on hover.
+#[derive(Clone, Copy)]
+struct IconAction<'a> {
+    action: &'a str,
+    tip: &'a str,
+}
+
+/// An icon-only Lace button (Qt's `SyncButton(show_label=False)`) for *icon*,
+/// its tip shown on hover. The caller has the Lace style installed.
 fn icon_button(
     id: String,
-    action: &str,
-    tip: &str,
+    icon: IconAction<'_>,
     enabled: bool,
     on: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -663,10 +731,10 @@ fn icon_button(
         .min_width(0.0)
         .disabled(!enabled)
         .on_click(on);
-    if let Some(glyph) = label_glyph(action) {
+    if let Some(glyph) = label_glyph(icon.action) {
         button = button.icon(glyph);
     }
-    let tip = SharedString::from(tip.to_string());
+    let tip = SharedString::from(icon.tip.to_string());
     div()
         .id(SharedString::from(id.clone()))
         .flex_none()
@@ -689,12 +757,13 @@ fn stepper(id: String, label: &str, on: impl Fn(&mut App) + 'static) -> AnyEleme
     div().debug_selector(sel(id)).child(button).into_any_element()
 }
 
-/// A choice field (*uid*, *f*) as lace's `QComboBox`: a button face with a
+/// A choice field *target* as lace's `QComboBox`: a button face with a
 /// drop-down chevron. It holds no state of its own: each render shows the
 /// field's value, so a pick never goes stale.
-fn combo_box(emit: &Emitter, id: String, uid: &str, f: &Field, items: &[(String, Option<J>)]) -> ComboBox {
+fn combo_box(emit: &Emitter, target: FieldRef<'_>, id: String, items: &[(String, Option<J>)]) -> ComboBox {
+    let f = target.f;
     let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| i as usize);
-    let (emit, u, field) = (emit.clone(), uid.to_string(), f.clone());
+    let (emit, u, field) = (emit.clone(), target.uid.to_string(), f.clone());
     ComboBox::new(SharedString::from(id), items.iter().map(|(t, _)| SharedString::from(t.clone())))
         .selected(current)
         .disabled(!f.enabled)
@@ -708,9 +777,10 @@ fn combo_box(emit: &Emitter, id: String, uid: &str, f: &Field, items: &[(String,
         })
 }
 
-/// A bool field (*uid*, *f*) as lace's `QCheckBox`.
-fn check_box(emit: &Emitter, id: String, uid: &str, f: &Field, text: &str) -> CheckBox {
-    let (emit, u, field) = (emit.clone(), uid.to_string(), f.clone());
+/// A bool field *target* as lace's `QCheckBox`.
+fn check_box(emit: &Emitter, target: FieldRef<'_>, id: String, text: &str) -> CheckBox {
+    let f = target.f;
+    let (emit, u, field) = (emit.clone(), target.uid.to_string(), f.clone());
     let check = CheckBox::new(SharedString::from(id));
     let check = if text.is_empty() { check } else { check.label(text.to_string()) };
     check.checked(f.value.as_bool().unwrap_or(false)).disabled(!f.enabled).on_change(move |v, _, cx| {
@@ -719,11 +789,11 @@ fn check_box(emit: &Emitter, id: String, uid: &str, f: &Field, text: &str) -> Ch
     })
 }
 
-/// An action field's push button, labelled with its caption, pressing node
-/// *uid*'s action.
-fn press_button(ctx: &InspectorCtx<'_>, id: String, uid: &str, f: &Field, cx: &mut App) -> PushButton {
-    let (emit, uid, name) =
-        (ctx.emit.clone(), uid.to_string(), f.name.clone().unwrap_or_else(|| f.kind.clone()));
+/// An action field's push button, labelled with its caption, pressing the
+/// node's action.
+fn press_button(ctx: &InspectorCtx<'_>, target: FieldRef<'_>, id: String, cx: &mut App) -> PushButton {
+    let (f, uid) = (target.f, target.uid.to_string());
+    let (emit, name) = (ctx.emit.clone(), f.name.clone().unwrap_or_else(|| f.kind.clone()));
     push_button(ctx.theme, id, &f.caption_text(), f.enabled, cx).on_click(move |_, cx| {
         emit.emit(InspectorCommand::Press { uid: uid.clone(), name: name.clone() }, cx);
     })
@@ -849,15 +919,10 @@ fn path_prompt(folder: bool) -> gpui_kit::PathPromptOptions {
     }
 }
 
-/// An extension control's context: field *f* of node *uid* at *place*, its
-/// node's displays and scope, the kind's default, and the window's host.
-fn field_ctx(
-    ctx: &InspectorCtx<'_>,
-    uid: &str,
-    f: &Field,
-    place: &str,
-    zoom: f32,
-) -> weave_gpui_ext::FieldCtx {
+/// An extension control's context: field *target*, its node's displays and
+/// scope, the kind's default, and the window's host, at *zoom*.
+fn field_ctx(ctx: &InspectorCtx<'_>, target: FieldRef<'_>, zoom: f32) -> weave_gpui_ext::FieldCtx {
+    let (uid, f, place) = (target.uid, target.f, target.place);
     let (node_kind, displays) =
         ctx.canvas.graph.nodes.get(uid).map(|n| (n.kind.clone(), n.displays.clone())).unwrap_or_default();
     let scope = f.name.as_deref().and_then(|n| displays.get(n).cloned());
@@ -1002,6 +1067,57 @@ fn list_after(
     Some((items, follow))
 }
 
+/// What the inspector's views report through: the canvas they read, the
+/// window's emitter, and its context (what [`InspectorPanel::handle`] is
+/// given).
+struct Reports<'a> {
+    canvas: &'a CanvasView<SharedClient>,
+    emit: &'a Emitter,
+    cx: &'a mut App,
+}
+
+/// What a permission tree reported: the slot it shows, and its model.
+#[derive(Clone, Copy)]
+struct TreeEvent<'a> {
+    slot: &'a FieldKey,
+    model: &'a Entity<ItemModel>,
+}
+
+/// A field of a node, with the canvas its form and graph are read from.
+#[derive(Clone, Copy)]
+struct FieldSource<'a> {
+    canvas: &'a CanvasView<SharedClient>,
+    uid: &'a str,
+    f: &'a Field,
+}
+
+/// A tree or table view to build from a field: where the field is read from,
+/// whether its edits go to the server, and the row to make current.
+#[derive(Clone, Copy)]
+struct ViewSpec<'a> {
+    src: FieldSource<'a>,
+    live: bool,
+    follow: Option<usize>,
+}
+
+/// A tree or table view the inspector watches: the window's emitter, the
+/// slot it shows, what it was built from, and its model and view.
+#[derive(Clone, Copy)]
+struct ViewWatch<'a> {
+    emit: &'a Emitter,
+    slot: &'a FieldKey,
+    spec: ViewSpec<'a>,
+    model: &'a Entity<ItemModel>,
+    view: &'a Entity<ItemView>,
+}
+
+/// A tall control's box in a row: the selector id of its parts, and the
+/// height it is drawn at.
+struct TallBox {
+    id: String,
+    height: Pixels,
+}
+
 /// The inspector's queries, what its views report, and its drawing: a
 /// field's row as the kit widget its control asks for, the node panels that
 /// show a form, and the item views (trees, tables, lists) behind them.
@@ -1056,34 +1172,42 @@ impl InspectorPanel {
         cx: &mut App,
     ) -> Vec<InspectorCommand> {
         use InspectorCommand as C;
+        let mut reports = Reports { canvas, emit, cx };
         match command {
             C::ChoosePath { uid, field, path } => choose_path(uid, field, path),
-            C::ListEdit { slot, op } => self.list_edit(canvas, &FieldKey::from(&slot), op, emit, cx),
-            C::ListAddPath { slot, path } => self.list_add_path(canvas, &FieldKey::from(&slot), &path),
-            C::ItemValue { slot, value } => self.commit_item_value(canvas, &FieldKey::from(&slot), value),
+            C::ListEdit { slot, op } => self.list_edit(&mut reports, &FieldKey::from(&slot), op),
+            C::ListAddPath { slot, path } => {
+                self.list_add_path(reports.canvas, &FieldKey::from(&slot), &path)
+            }
+            C::ItemValue { slot, value } => {
+                self.commit_item_value(reports.canvas, &FieldKey::from(&slot), value)
+            }
             C::ItemsTicked { slot, model } => {
                 let key = FieldKey::from(&slot);
-                let value = self.ticked_value(&key, &model, cx);
-                value.map_or_else(Vec::new, |v| self.commit_item_value(canvas, &key, v))
+                let value = self.ticked_value(&key, &model, reports.cx);
+                value.map_or_else(Vec::new, |v| self.commit_item_value(reports.canvas, &key, v))
             }
             C::ItemCurrent { slot, row } => {
                 let key = FieldKey::from(&slot);
                 let value = self.item_views.get(&key).and_then(|s| s.values.get(row).cloned());
-                value.map_or_else(Vec::new, |v| self.commit_item_value(canvas, &key, v))
+                value.map_or_else(Vec::new, |v| self.commit_item_value(reports.canvas, &key, v))
             }
             C::TreeChanged { slot, model } => {
-                self.tree_changed(canvas, &FieldKey::from(&slot), &model, cx);
+                let key = FieldKey::from(&slot);
+                self.tree_changed(&mut reports, TreeEvent { slot: &key, model: &model });
                 Vec::new()
             }
             C::PermissionClicked { slot, row, model } => {
-                self.permission_clicked(canvas, &FieldKey::from(&slot), row, &model, cx)
+                let key = FieldKey::from(&slot);
+                self.permission_clicked(&mut reports, TreeEvent { slot: &key, model: &model }, row)
             }
             C::FetchRows { slot, model, first, count } => {
                 // A failed read leaves the rows asked for: drawn empty, not
                 // asked again every frame.
-                if let Ok(w) = table_window(canvas, &slot.0, &slot.1, first, Some(count)) {
+                let id = FieldId { uid: &slot.0, name: &slot.1 };
+                if let Ok(w) = table_window(reports.canvas, id, first, Some(count)) {
                     let rows = table_cells(&w);
-                    model.update(cx, |m, cx| {
+                    model.update(reports.cx, |m, cx| {
                         m.fill_rows(first, rows);
                         cx.notify();
                     });
@@ -1097,24 +1221,17 @@ impl InspectorPanel {
     /// Add the entry's text to, remove the current item from, or move the
     /// current item in the `list` field of *slot*; or browse for a path to
     /// add.
-    fn list_edit(
-        &mut self,
-        canvas: &CanvasView<SharedClient>,
-        slot: &FieldKey,
-        op: ListOp,
-        emit: &Emitter,
-        cx: &mut App,
-    ) -> Vec<InspectorCommand> {
+    fn list_edit(&mut self, reports: &mut Reports<'_>, slot: &FieldKey, op: ListOp) -> Vec<InspectorCommand> {
         if op == ListOp::Browse {
             if let Some(Widget::List { browse, .. }) = self.item_views.get(slot).map(|s| s.widget.clone()) {
-                browse_list(emit.clone(), slot_of(slot), browse == "folder", cx);
+                browse_list(reports.emit.clone(), slot_of(slot), browse == "folder", reports.cx);
             }
             return Vec::new();
         }
-        let Some(f) = form_field(canvas, &slot.uid, &slot.field) else { return Vec::new() };
+        let Some(f) = form_field(reports.canvas, &slot.uid, &slot.field) else { return Vec::new() };
         let Some(s) = self.item_views.get_mut(slot) else { return Vec::new() };
-        let current = s.view.read(cx).current();
-        let entry = s.entry.as_ref().map(|e| e.read(cx).value().to_string());
+        let current = s.view.read(reports.cx).current();
+        let entry = s.entry.as_ref().map(|e| e.read(reports.cx).value().to_string());
         let Some((items, follow)) = list_after(&f.value, op, current, entry) else { return Vec::new() };
         s.follow = follow;
         s.clear_entry |= op == ListOp::Add;
@@ -1179,16 +1296,11 @@ impl InspectorPanel {
     /// A permission tree's folders changed: one opened for the first time
     /// is listed (`fs.list`), and every other place it shows opens and
     /// closes the same folders.
-    fn tree_changed(
-        &mut self,
-        canvas: &CanvasView<SharedClient>,
-        s: &FieldKey,
-        model: &Entity<ItemModel>,
-        cx: &mut App,
-    ) {
+    fn tree_changed(&mut self, reports: &mut Reports<'_>, event: TreeEvent<'_>) {
+        let TreeEvent { slot: s, model } = event;
         let Some(held) = self.item_views.get(s) else { return };
         let opened: Vec<(NodeId, String)> = {
-            let m = model.read(cx);
+            let m = model.read(reports.cx);
             held.values
                 .iter()
                 .enumerate()
@@ -1201,27 +1313,29 @@ impl InspectorPanel {
                 })
                 .collect()
         };
+        let src = TreeSource { canvas: reports.canvas, uid: &s.uid, field: &s.field };
         let key = (s.uid.clone(), s.field.clone());
         let saved = self.tree_open.get(&key).cloned().unwrap_or_default();
         for (id, path) in opened {
             // A folder that cannot be listed shows empty, and is not asked
             // again.
-            let entries = list_folder(canvas, &s.uid, &s.field, &path);
+            let entries = src.entries(&path);
             let Some(held) = self.item_views.get_mut(s) else { return };
             let Widget::PermissionTree { scope } = &held.widget else { return };
             let (ceiling, shown, live) = (scope.ceiling.clone(), held.shown.clone(), held.live);
             let values = &mut held.values;
-            model.update(cx, |m, cx| {
-                fill_folder(m, values, id, entries);
+            model.update(reports.cx, |m, cx| {
+                let mut tree = TreeEdit { model: m, values };
+                tree.fill(id, entries);
                 // Its folders another place has open, open here too.
-                open_saved(canvas, &s.uid, &s.field, m, values, id, &saved);
-                paint_permissions(m, values, &shown, ceiling.as_ref(), live);
+                open_saved(src, &mut tree, id, &saved);
+                paint_permissions(tree.model, tree.values, &shown, ceiling.as_ref(), live);
                 cx.notify();
             });
         }
         // What is open here now, for every other place to open too.
         let Some(held) = self.item_views.get(s) else { return };
-        let open = open_folders(model.read(cx), &held.values, &saved);
+        let open = open_folders(model.read(reports.cx), &held.values, &saved);
         if open == saved {
             return;
         }
@@ -1233,7 +1347,7 @@ impl InspectorPanel {
             .map(|(_, o)| (o.model.clone(), o.values.clone()))
             .collect();
         for (other, values) in others {
-            other.update(cx, |m, cx| {
+            other.update(reports.cx, |m, cx| {
                 let mut changed = false;
                 for (id, v) in values.iter().enumerate() {
                     let J::String(path) = v else { continue };
@@ -1257,12 +1371,11 @@ impl InspectorPanel {
     /// are sent.
     fn permission_clicked(
         &mut self,
-        canvas: &CanvasView<SharedClient>,
-        s: &FieldKey,
+        reports: &mut Reports<'_>,
+        event: TreeEvent<'_>,
         row: NodeId,
-        model: &Entity<ItemModel>,
-        cx: &mut App,
     ) -> Vec<InspectorCommand> {
+        let TreeEvent { slot: s, model } = event;
         let Some(held) = self.item_views.get(s) else { return Vec::new() };
         let Some(J::String(path)) = held.values.get(row).cloned() else { return Vec::new() };
         let Widget::PermissionTree { scope } = &held.widget else { return Vec::new() };
@@ -1270,70 +1383,61 @@ impl InspectorPanel {
         let modes = permissions::click(&permissions::modes_of(&held.shown), ceiling.as_ref(), &path);
         let value = permissions::entries_of(&modes);
         let values = held.values.clone();
-        model.update(cx, |m, cx| {
+        model.update(reports.cx, |m, cx| {
             paint_permissions(m, &values, &value, ceiling.as_ref(), true);
             cx.notify();
         });
-        self.commit_item_value(canvas, s, value)
+        self.commit_item_value(reports.canvas, s, value)
     }
 
     // ── Item views ────────────────────────────────────────────────────
 
     /// A tree or a table, in `lace_widgets`' item view: a `tree` field's
     /// pick or ticks, a `table` field's cells (edited in place), a table
-    /// display's rows. `height` fixes the box.
-    #[allow(clippy::too_many_arguments)]
+    /// display's rows. *tall* fixes the box.
     fn item_box(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
-        id: String,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        height: Pixels,
-        cx: &mut Context<WeaveWindow>,
+        paint: &mut RenderCx<'_, '_, '_>,
+        tall: TallBox,
+        target: FieldRef<'_>,
     ) -> AnyElement {
-        let view = self.item_view_for(ctx, uid, f, place, cx);
+        let view = self.item_view_for(paint, target);
         div()
             .w_full()
             .min_w_0()
-            .h(height)
+            .h(tall.height)
             .overflow_hidden()
-            .debug_selector(sel(id))
+            .debug_selector(sel(tall.id))
             .child(view)
             .into_any_element()
     }
 
-    /// The item view of field (*uid*, *f*) at *place*: built from the
-    /// field's value, and built again when the value changes other than by
-    /// an edit in the view itself.
-    fn item_view_for(
-        &mut self,
-        ctx: &mut InspectorCtx<'_>,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        cx: &mut Context<WeaveWindow>,
-    ) -> Entity<ItemView> {
-        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
-        if let Some(view) = self.reused_item_view(ctx.canvas, &slot, uid, f, cx) {
+    /// The item view of field *target*: built from the field's value, and
+    /// built again when the value changes other than by an edit in the view
+    /// itself.
+    fn item_view_for(&mut self, paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>) -> Entity<ItemView> {
+        let slot = FieldKey::at(target.uid, target.f.name.as_deref().unwrap_or_default(), target.place);
+        let src = FieldSource { canvas: paint.ctx.canvas, uid: target.uid, f: target.f };
+        if let Some(view) = self.reused_item_view(src, &slot, paint.cx) {
             return view;
         }
-        ensure_lace(ctx.theme, cx);
-        let live = f.name.is_some() && f.enabled;
+        ensure_lace(paint.ctx.theme, paint.cx);
+        let live = target.f.name.is_some() && target.f.enabled;
         let mut values = Vec::new();
         let old = self.item_views.remove(&slot);
         let (entry, follow) = match &old {
-            Some(o) => (o.entry.clone(), o.follow.or_else(|| o.view.read(cx).current())),
+            Some(o) => (o.entry.clone(), o.follow.or_else(|| o.view.read(paint.cx).current())),
             None => (None, None),
         };
         let clear_entry = old.as_ref().is_some_and(|o| o.clear_entry);
-        let (model, mode, current) = self.build_item_model(ctx.canvas, uid, f, live, follow, &mut values);
-        let (model, view) = new_item_view(model, mode, current, cx);
-        self.watch_item_view(&ctx.emit, &slot, f, live, &model, &view, cx);
+        let spec = ViewSpec { src, live, follow };
+        let (model, mode, current) = self.build_item_model(spec, &mut values);
+        let (model, view) = new_item_view(model, mode, current, paint.cx);
+        let watch = ViewWatch { emit: &paint.ctx.emit, slot: &slot, spec, model: &model, view: &view };
+        self.watch_item_view(watch, paint.cx);
         let slot_state = ItemSlot {
-            shown: f.value.clone(),
-            widget: f.widget.clone(),
+            shown: target.f.value.clone(),
+            widget: target.f.widget.clone(),
             model,
             view: view.clone(),
             values,
@@ -1346,17 +1450,16 @@ impl InspectorPanel {
         view
     }
 
-    /// The view *slot* already holds, when it still shows *f*'s value; or,
+    /// The view *slot* already holds, when it still shows *src*'s value; or,
     /// for a new array in a table display that showed one, the same view,
     /// which keeps its scroll and reads the rows it draws again.
     fn reused_item_view(
         &mut self,
-        canvas: &CanvasView<SharedClient>,
+        src: FieldSource<'_>,
         slot: &FieldKey,
-        uid: &str,
-        f: &Field,
         cx: &mut App,
     ) -> Option<Entity<ItemView>> {
+        let f = src.f;
         if let Some(s) = self.item_views.get(slot).filter(|s| s.shown == f.value && s.widget == f.widget) {
             return Some(s.view.clone());
         }
@@ -1365,7 +1468,7 @@ impl InspectorPanel {
             .get(slot)
             .filter(|s| f.value.get("$table").is_some() && s.widget == f.widget && s.model.read(cx).is_lazy())
             .map(|s| s.model.clone())?;
-        let (headers, rows) = table_head(canvas, uid, f);
+        let (headers, rows) = table_head(src);
         model.update(cx, |m, cx| {
             m.set_headers(headers);
             m.reset_rows(rows);
@@ -1376,28 +1479,21 @@ impl InspectorPanel {
         Some(s.view.clone())
     }
 
-    /// The model field *f*'s widget shows, its mode, and the row current
+    /// The model *spec*'s field widget shows, its mode, and the row current
     /// in it; *values* gets each row's value.
-    fn build_item_model(
-        &self,
-        canvas: &CanvasView<SharedClient>,
-        uid: &str,
-        f: &Field,
-        live: bool,
-        follow: Option<usize>,
-        values: &mut Vec<J>,
-    ) -> (ItemModel, Mode, Option<usize>) {
+    fn build_item_model(&self, spec: ViewSpec<'_>, values: &mut Vec<J>) -> (ItemModel, Mode, Option<usize>) {
+        let f = spec.src.f;
         match &f.widget {
             Widget::Tree { items, checkable } => tree_model(items, *checkable, &f.value, values),
             Widget::Table { columns, editable } => {
-                (table_model(&f.value, columns, *editable && live), Mode::Table, None)
+                (table_model(&f.value, columns, *editable && spec.live), Mode::Table, None)
             }
             // An array, described by its size: a lazy table, its rows read
             // with `node.table` as the view draws them.
             Widget::Display { format: DisplayFormat::Table { .. }, .. }
                 if f.value.get("$table").is_some() =>
             {
-                let (headers, rows) = table_head(canvas, uid, f);
+                let (headers, rows) = table_head(spec.src);
                 (ItemModel::lazy_table(headers, rows), Mode::Table, None)
             }
             Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
@@ -1407,12 +1503,12 @@ impl InspectorPanel {
                 let items = list_items(&f.value);
                 let mut m = ItemModel::list(items.iter().map(|s| ItemValue::from(s.as_str())));
                 for id in 0..items.len() {
-                    m.set_editable(id, *editable && live);
+                    m.set_editable(id, *editable && spec.live);
                 }
-                (m, Mode::List, follow.filter(|&i| i < items.len()))
+                (m, Mode::List, spec.follow.filter(|&i| i < items.len()))
             }
             Widget::PermissionTree { scope } => {
-                (self.permission_model(canvas, uid, f, scope, live, values), Mode::Tree, None)
+                (self.permission_model(spec, scope, values), Mode::Tree, None)
             }
             _ => (ItemModel::new([""]), Mode::List, None),
         }
@@ -1424,60 +1520,54 @@ impl InspectorPanel {
     /// `permissions::click`).
     fn permission_model(
         &self,
-        canvas: &CanvasView<SharedClient>,
-        uid: &str,
-        f: &Field,
+        spec: ViewSpec<'_>,
         scope: &permissions::Scope,
-        live: bool,
         values: &mut Vec<J>,
     ) -> ItemModel {
         let mut m = ItemModel::new([""]);
         m.auto_tristate = false;
-        let field = f.name.clone().unwrap_or_default();
+        let field = spec.src.f.name.clone().unwrap_or_default();
         // Open as another place shows it; at first, its roots.
-        let open = self.tree_open.get(&(uid.to_string(), field.clone())).cloned().unwrap_or_default();
-        for root in &scope.roots {
-            let label =
-                root.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(root);
-            let id = m.add_row(None, vec![ItemValue::from(label)]);
-            m.set_editable(id, false);
-            put_value(values, id, J::String(root.clone()));
-            let entries = list_folder(canvas, uid, &field, root);
-            fill_folder(&mut m, values, id, entries);
-            if open.is_open(root, true) {
-                m.set_expanded(id, true);
-                open_saved(canvas, uid, &field, &mut m, values, id, &open);
+        let open =
+            self.tree_open.get(&(spec.src.uid.to_string(), field.clone())).cloned().unwrap_or_default();
+        let src = TreeSource { canvas: spec.src.canvas, uid: spec.src.uid, field: &field };
+        {
+            // The tree borrows *m* and *values* both, and the model comes back
+            // whole: its borrows end with this block.
+            let mut tree = TreeEdit { model: &mut m, values };
+            for root in &scope.roots {
+                let label =
+                    root.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(root);
+                let id = tree.model.add_row(None, vec![ItemValue::from(label)]);
+                tree.model.set_editable(id, false);
+                put_value(tree.values, id, J::String(root.clone()));
+                let entries = src.entries(root);
+                tree.fill(id, entries);
+                if open.is_open(root, true) {
+                    tree.model.set_expanded(id, true);
+                    open_saved(src, &mut tree, id, &open);
+                }
             }
+            paint_permissions(tree.model, tree.values, &spec.src.f.value, scope.ceiling.as_ref(), spec.live);
         }
-        paint_permissions(&mut m, values, &f.value, scope.ceiling.as_ref(), live);
         m
     }
 
-    /// Commit what is edited in the item view at *slot*, and read a lazy
+    /// Commit what is edited in the item view *watch* names, and read a lazy
     /// table's rows as it draws them: each reported back as an
     /// [`InspectorCommand`].
-    #[allow(clippy::too_many_arguments)]
-    fn watch_item_view(
-        &mut self,
-        emit: &Emitter,
-        slot: &FieldKey,
-        f: &Field,
-        live: bool,
-        model: &Entity<ItemModel>,
-        view: &Entity<ItemView>,
-        cx: &mut App,
-    ) {
-        let key = slot_of(slot);
-        let is_permissions = matches!(f.widget, Widget::PermissionTree { .. });
+    fn watch_item_view(&mut self, watch: ViewWatch<'_>, cx: &mut App) {
+        let key = slot_of(watch.slot);
+        let is_permissions = matches!(watch.spec.src.f.widget, Widget::PermissionTree { .. });
         if is_permissions {
-            self.watch_permission_tree(emit, &key, model, live, cx);
+            self.watch_permission_tree(watch, cx);
         }
-        if live && !is_permissions {
-            self.watch_item_edits(emit, &key, f, model, view, cx);
+        if watch.spec.live && !is_permissions {
+            self.watch_item_edits(watch, cx);
         }
-        if model.read(cx).is_lazy() {
-            let (emit, key) = (emit.clone(), key.clone());
-            let sub = cx.subscribe(model, move |model, ev: &ModelEvent, cx| {
+        if watch.model.read(cx).is_lazy() {
+            let (emit, key) = (watch.emit.clone(), key.clone());
+            let sub = cx.subscribe(watch.model, move |model, ev: &ModelEvent, cx| {
                 let ModelEvent::FetchRows { first, count } = *ev else { return };
                 emit.emit(InspectorCommand::FetchRows { slot: key.clone(), model, first, count }, cx);
             });
@@ -1487,18 +1577,12 @@ impl InspectorPanel {
 
     /// Report the item view's edits, ticks and (a plain tree's) current row
     /// as the field's value.
-    fn watch_item_edits(
-        &mut self,
-        emit: &Emitter,
-        key: &Slot,
-        f: &Field,
-        model: &Entity<ItemModel>,
-        view: &Entity<ItemView>,
-        cx: &mut App,
-    ) {
+    fn watch_item_edits(&mut self, watch: ViewWatch<'_>, cx: &mut App) {
+        let f = watch.spec.src.f;
+        let key = slot_of(watch.slot);
         let is_list = matches!(f.widget, Widget::List { .. });
-        let (em, k) = (emit.clone(), key.clone());
-        let sub = cx.subscribe(model, move |model, ev: &ModelEvent, cx| {
+        let (em, k) = (watch.emit.clone(), key.clone());
+        let sub = cx.subscribe(watch.model, move |model, ev: &ModelEvent, cx| {
             let command = match ev {
                 ModelEvent::Edited { .. } => InspectorCommand::ItemValue {
                     slot: k.clone(),
@@ -1511,8 +1595,8 @@ impl InspectorPanel {
         });
         self.subscriptions.push(sub);
         if matches!(f.widget, Widget::Tree { checkable: false, .. }) {
-            let (em, k) = (emit.clone(), key.clone());
-            let sub = cx.subscribe(view, move |_view, ev: &ViewEvent, cx| {
+            let (em, k) = (watch.emit.clone(), key.clone());
+            let sub = cx.subscribe(watch.view, move |_view, ev: &ViewEvent, cx| {
                 let ViewEvent::CurrentChanged(Some(row)) = ev else { return };
                 em.emit(InspectorCommand::ItemCurrent { slot: k.clone(), row: *row }, cx);
             });
@@ -1521,26 +1605,20 @@ impl InspectorPanel {
     }
 
     /// A permission tree's two listeners: a folder opened or closed (listed
-    /// and matched elsewhere, [`Self::tree_changed`]), and, when *live*, a
-    /// click on a box ([`Self::permission_clicked`]).
-    fn watch_permission_tree(
-        &mut self,
-        emit: &Emitter,
-        key: &Slot,
-        model: &Entity<ItemModel>,
-        live: bool,
-        cx: &mut App,
-    ) {
-        let (em, k) = (emit.clone(), key.clone());
-        let sub = cx.observe(model, move |model, cx| {
+    /// and matched elsewhere, [`Self::tree_changed`]), and, when its edits
+    /// are live, a click on a box ([`Self::permission_clicked`]).
+    fn watch_permission_tree(&mut self, watch: ViewWatch<'_>, cx: &mut App) {
+        let key = slot_of(watch.slot);
+        let (em, k) = (watch.emit.clone(), key.clone());
+        let sub = cx.observe(watch.model, move |model, cx| {
             em.emit(InspectorCommand::TreeChanged { slot: k.clone(), model }, cx);
         });
         self.subscriptions.push(sub);
-        if !live {
+        if !watch.spec.live {
             return;
         }
-        let (em, k) = (emit.clone(), key.clone());
-        let sub = cx.subscribe(model, move |model, ev: &ModelEvent, cx| {
+        let (em, k) = (watch.emit.clone(), key.clone());
+        let sub = cx.subscribe(watch.model, move |model, ev: &ModelEvent, cx| {
             let ModelEvent::Checked { node, .. } = ev else { return };
             em.emit(InspectorCommand::PermissionClicked { slot: k.clone(), row: *node, model }, cx);
         });
@@ -1549,29 +1627,24 @@ impl InspectorPanel {
 
     /// A `list` field: its items in an item view (edited in place), and
     /// when editable a field to add one plus buttons to remove the current
-    /// item and move it up or down. `height` fixes the box.
-    #[allow(clippy::too_many_arguments)]
+    /// item and move it up or down. *tall* fixes the box.
     fn list_box(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
-        id: String,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        height: Pixels,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
+        paint: &mut RenderCx<'_, '_, '_>,
+        tall: TallBox,
+        target: FieldRef<'_>,
     ) -> AnyElement {
-        let view = self.item_view_for(ctx, uid, f, place, cx);
-        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
+        let view = self.item_view_for(paint, target);
+        let slot = FieldKey::at(target.uid, target.f.name.as_deref().unwrap_or_default(), target.place);
+        let TallBox { id, height } = tall;
         let mut col = div().w_full().h(height).flex().flex_col().gap_1().debug_selector(sel(id.clone()));
         col = col.child(div().flex_1().min_h_0().debug_selector(sel(format!("{id}:items"))).child(view));
-        let Some(entry) = self.list_entry_for(&ctx.emit, &slot, window, cx) else {
-            return col.into_any_element();
-        };
+        let entry = self.list_entry_for(&paint.ctx.emit, &slot, paint.window, paint.cx);
+        let Some(entry) = entry else { return col.into_any_element() };
         let key = slot_of(&slot);
+        let emit = paint.ctx.emit.clone();
         let button = |name: &str, label: &str, op: ListOp| {
-            let (emit, slot) = (ctx.emit.clone(), key.clone());
+            let (emit, slot) = (emit.clone(), key.clone());
             stepper(format!("{id}:{name}"), label, move |cx| {
                 emit.emit(InspectorCommand::ListEdit { slot: slot.clone(), op }, cx);
             })
@@ -1591,7 +1664,7 @@ impl InspectorPanel {
             .child(button("remove", "\u{2212}", ListOp::Remove))
             .child(button("up", "\u{2191}", ListOp::Move(-1)))
             .child(button("down", "\u{2193}", ListOp::Move(1)));
-        let row = match &f.widget {
+        let row = match &target.f.widget {
             Widget::List { browse, .. } if !browse.is_empty() => {
                 row.child(button("browse", "\u{2026}", ListOp::Browse))
             }
@@ -1635,20 +1708,13 @@ impl InspectorPanel {
 
     // ── Panel rows ────────────────────────────────────────────────────
 
-    /// A number field (*uid*, *f*) as lace's `QSpinBox`: typed into through
-    /// the field's own text box (`input_for`, which the field menu edits),
-    /// and stepped by its up/down buttons, the wheel and the arrow keys. It
+    /// A number field *target* as lace's `QSpinBox`: typed into through the
+    /// field's own text box (`input_for`, which the field menu edits), and
+    /// stepped by its up/down buttons, the wheel and the arrow keys. It
     /// keeps the field's range, step, decimals and suffix; an Int has no
     /// decimals.
-    fn spin_box(
-        ctx: &mut InspectorCtx<'_>,
-        id: String,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
-    ) -> AnyElement {
+    fn spin_box(paint: &mut RenderCx<'_, '_, '_>, id: String, target: FieldRef<'_>) -> AnyElement {
+        let (uid, f, place) = (target.uid, target.f, target.place);
         let (min, max, step, decimals, suffix, is_int) = match &f.widget {
             Widget::Float { decimals, minimum, maximum, step, suffix } => {
                 (*minimum, *maximum, *step, *decimals as usize, suffix.clone(), false)
@@ -1658,8 +1724,8 @@ impl InspectorPanel {
             }
             _ => return div().into_any_element(),
         };
-        let state = ctx.edits.input_for(uid, f, place, window, cx);
-        let (emit, u, field) = (ctx.emit.clone(), uid.to_string(), f.clone());
+        let state = paint.ctx.edits.input_for(uid, f, place, paint.window, paint.cx);
+        let (emit, u, field) = (paint.ctx.emit.clone(), uid.to_string(), f.clone());
         let spin = SpinBox::new(SharedString::from(id), f.value.as_f64().unwrap_or(0.0));
         // In a node it fills a row sized in rems, so it zooms with the node.
         let spin = if place == "node" { spin.fill() } else { spin };
@@ -1681,16 +1747,9 @@ impl InspectorPanel {
     /// first; picking one sets it), then an icon-only browse button that
     /// opens the system's dialog. *id* prefixes the `:input`, `:recent` and
     /// `:browse` selectors.
-    fn path_field(
-        ctx: &mut InspectorCtx<'_>,
-        id: &str,
-        uid: &str,
-        f: &Field,
-        place: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
-    ) -> AnyElement {
-        let state = ctx.edits.input_for(uid, f, place, window, cx);
+    fn path_field(paint: &mut RenderCx<'_, '_, '_>, id: &str, target: FieldRef<'_>) -> AnyElement {
+        let (uid, f, place) = (target.uid, target.f, target.place);
+        let state = paint.ctx.edits.input_for(uid, f, place, paint.window, paint.cx);
         let (mode, history, recent) = match &f.widget {
             Widget::Path { mode, history, recent, .. } => (mode.as_str(), *history, recent.clone()),
             _ => ("file", 0, Vec::new()),
@@ -1698,7 +1757,7 @@ impl InspectorPanel {
         let field = if history > 0 {
             let current = input_text(f);
             let selected = recent.iter().position(|p| *p == current);
-            let (emit, u, fc) = (ctx.emit.clone(), uid.to_string(), f.clone());
+            let (emit, u, fc) = (paint.ctx.emit.clone(), uid.to_string(), f.clone());
             let combo = ComboBox::new(
                 SharedString::from(format!("{id}:recent")),
                 recent.iter().map(|p| SharedString::from(p.clone())),
@@ -1719,8 +1778,9 @@ impl InspectorPanel {
             line_edit(format!("{id}:edit"), &state, f.enabled).fill().into_any_element()
         };
         let (action, tip) = icons::browse_action(mode);
-        let (emit, u, fc) = (ctx.emit.clone(), uid.to_string(), f.clone());
-        let browse = icon_button(format!("{id}:browse"), action, tip, f.enabled, move |_, cx| {
+        let (emit, u, fc) = (paint.ctx.emit.clone(), uid.to_string(), f.clone());
+        let icon = IconAction { action, tip };
+        let browse = icon_button(format!("{id}:browse"), icon, f.enabled, move |_, cx| {
             browse_path(emit.clone(), u.clone(), fc.clone(), cx);
         });
         div()
@@ -1735,26 +1795,17 @@ impl InspectorPanel {
             .into_any_element()
     }
 
-    /// Field *f* of node *uid*'s row in panel *place*: its caption, then the
-    /// kit widget its control asks for (an extension's own, an editor, a
-    /// tall box, or a plain control). None for a hidden field.
-    #[allow(clippy::too_many_arguments)]
-    fn field_row(
-        &mut self,
-        ctx: &mut InspectorCtx<'_>,
-        uid: &str,
-        f: &Field,
-        prefix: &str,
-        place: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
-    ) -> Option<AnyElement> {
+    /// Field *target*'s row in its panel: its caption, then the kit widget
+    /// its control asks for (an extension's own, an editor, a tall box, or a
+    /// plain control). None for a hidden field.
+    fn field_row(&mut self, paint: &mut RenderCx<'_, '_, '_>, target: PanelField<'_>) -> Option<AnyElement> {
+        let f = target.f;
         if !f.visible {
             return None;
         }
         // Qt's `QFormLayout` rows: each at least a control high, so a spin
         // box's row is as far from the next as a label's or a radio's.
-        let control = px(cx.global::<lace_widgets::LaceStyle>().control_height);
+        let control = px(paint.cx.global::<lace_widgets::LaceStyle>().control_height);
         // As wide as the panel and no wider, so a wide table scrolls in it.
         let mut row = div()
             .flex()
@@ -1763,50 +1814,53 @@ impl InspectorPanel {
             .gap_2()
             .items_center()
             .when(!matches!(f.widget, Widget::Separator), |d| d.min_h(control))
-            .debug_selector(sel(panel_field_id(f, prefix)));
+            .debug_selector(sel(panel_field_id(f, target.prefix)));
         if let Some(caption) = &f.caption {
             row = row.child(div().min_w(px(80.0)).child(SharedString::from(caption.clone())));
         }
-        let row = match ctx.extensions.control_arc(&f.kind) {
+        let row = match paint.ctx.extensions.control_arc(&f.kind) {
             Some(renderer) => {
-                let built = renderer.build(&field_ctx(ctx, uid, f, place, 1.0), window, cx);
+                let built =
+                    renderer.build(&field_ctx(paint.ctx, target.field(), 1.0), paint.window, paint.cx);
                 let row = if renderer.row_size(f) == RowSize::Tall { row.items_start() } else { row };
                 row.child(div().flex_1().min_w_0().child(built))
             }
-            None if panel_editor(f) => Self::panel_editor_row(ctx, row, uid, f, prefix, place, window, cx),
-            None if panel_tall(f) => self.panel_tall_row(ctx, row, uid, f, prefix, place, window, cx),
-            None => Self::panel_plain_row(ctx, row, uid, f, prefix, control, cx),
+            None if panel_editor(f) => Self::panel_editor_row(paint, row, target),
+            None if panel_tall(f) => self.panel_tall_row(paint, row, target),
+            None => Self::panel_plain_row(paint, row, target),
         };
         Some(row.into_any_element())
     }
 
     /// An editable number, text or path field in a panel: a spin box, a
     /// multi-line box, a line edit or a path picker.
-    #[allow(clippy::too_many_arguments)]
     fn panel_editor_row(
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         row: gpui_kit::Div,
-        uid: &str,
-        f: &Field,
-        prefix: &str,
-        place: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
+        target: PanelField<'_>,
     ) -> gpui_kit::Div {
-        let id = panel_field_id(f, prefix);
+        let (uid, f, place) = (target.uid, target.f, target.place);
+        let id = panel_field_id(f, target.prefix);
         match &f.widget {
             Widget::Float { .. } | Widget::Int { .. } => {
-                let spin = Self::spin_box(ctx, format!("{id}:spin"), uid, f, place, window, cx);
+                let spin = Self::spin_box(paint, format!("{id}:spin"), target.field());
                 row.child(div().w(px(120.0)).debug_selector(sel(format!("{id}:input"))).child(spin))
             }
             Widget::Text { multiline: true, .. } => {
-                let area =
-                    ctx.edits.text_area_box(format!("{id}:input"), uid, f, place, px(110.0), window, cx);
+                let area = paint.ctx.edits.text_area_box(
+                    format!("{id}:input"),
+                    uid,
+                    f,
+                    place,
+                    px(110.0),
+                    paint.window,
+                    paint.cx,
+                );
                 row.items_start().child(div().flex_1().min_w_0().child(area))
             }
-            Widget::Path { .. } => row.child(Self::path_field(ctx, &id, uid, f, place, window, cx)),
+            Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field())),
             _ => {
-                let state = ctx.edits.input_for(uid, f, place, window, cx);
+                let state = paint.ctx.edits.input_for(uid, f, place, paint.window, paint.cx);
                 let edit = line_edit(format!("{id}:edit"), &state, f.enabled).fill();
                 row.child(
                     div()
@@ -1821,34 +1875,34 @@ impl InspectorPanel {
 
     /// A tall field in a panel, under its caption: markdown, code, a plot, a
     /// list, or an item view (tree, table or permissions).
-    #[allow(clippy::too_many_arguments)]
     fn panel_tall_row(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         row: gpui_kit::Div,
-        uid: &str,
-        f: &Field,
-        prefix: &str,
-        place: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
+        target: PanelField<'_>,
     ) -> gpui_kit::Div {
-        let id = panel_field_id(f, prefix);
+        let (uid, f, place) = (target.uid, target.f, target.place);
+        let id = panel_field_id(f, target.prefix);
         let body = match &f.widget {
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
-                ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, place, None, cx)
+                paint.ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, place, None, paint.cx)
             }
             Widget::Code { .. }
-            | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
-                ctx.edits.code_box(format!("{id}:code"), uid, f, place, px(150.0), window, cx)
-            }
+            | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => paint
+                .ctx
+                .edits
+                .code_box(format!("{id}:code"), uid, f, place, px(150.0), paint.window, paint.cx),
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                plot_box(format!("{id}:plot"), f, px(180.0), cx)
+                plot_box(format!("{id}:plot"), f, px(180.0), paint.cx)
             }
             Widget::List { .. } => {
-                self.list_box(ctx, format!("{id}:list"), uid, f, place, px(180.0), window, cx)
+                let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
+                self.list_box(paint, tall, target.field())
             }
-            _ => self.item_box(ctx, format!("{id}:items"), uid, f, place, px(180.0), cx),
+            _ => {
+                let tall = TallBox { id: format!("{id}:items"), height: px(180.0) };
+                self.item_box(paint, tall, target.field())
+            }
         };
         row.items_start().child(div().flex_1().min_w_0().child(body))
     }
@@ -1857,23 +1911,23 @@ impl InspectorPanel {
     /// progress bar, a read-only value, a heading or separator, or a control
     /// nothing here draws.
     fn panel_plain_row(
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         row: gpui_kit::Div,
-        uid: &str,
-        f: &Field,
-        prefix: &str,
-        control: Pixels,
-        cx: &mut Context<WeaveWindow>,
+        target: PanelField<'_>,
     ) -> gpui_kit::Div {
-        let id = panel_field_id(f, prefix);
+        let f = target.f;
+        let field = target.field();
+        let id = panel_field_id(f, target.prefix);
+        // Qt's `QFormLayout` rows: each at least a control high.
+        let control = px(paint.cx.global::<lace_widgets::LaceStyle>().control_height);
         match &f.widget {
             Widget::Bool { text } => {
-                let check = check_box(&ctx.emit, format!("{id}:toggle"), uid, f, text);
+                let check = check_box(&paint.ctx.emit, field, format!("{id}:toggle"), text);
                 row.child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
             }
             // A drop-down, as on the node (Qt's `QComboBox` in both).
             Widget::Choice { items } => {
-                let combo = combo_box(&ctx.emit, format!("{id}:combo"), uid, f, items).fill();
+                let combo = combo_box(&paint.ctx.emit, field, format!("{id}:combo"), items).fill();
                 row.child(
                     div()
                         .flex_1()
@@ -1884,7 +1938,7 @@ impl InspectorPanel {
                 )
             }
             Widget::Action { .. } => {
-                let button = press_button(ctx, format!("{id}:press"), uid, f, cx);
+                let button = press_button(paint.ctx, field, format!("{id}:press"), paint.cx);
                 row.child(div().debug_selector(sel(format!("{id}:press"))).child(button))
             }
             Widget::Progress => {
@@ -1902,36 +1956,36 @@ impl InspectorPanel {
             Widget::Separator => row.w_full().child(Separator::horizontal()),
             Widget::Dynamic => row.child("(dynamic controls)"),
             Widget::Opaque { class } => {
-                let fb = ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
-                row.child(div().flex_1().min_w_0().child(fb.build_element(cx.theme().muted_foreground, &id)))
+                let fb = paint.ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
+                row.child(
+                    div().flex_1().min_w_0().child(fb.build_element(paint.cx.theme().muted_foreground, &id)),
+                )
             }
             // A read-only value: its text.
             _ => row.child(SharedString::from(input_text(f))),
         }
     }
 
-    /// The rows of node *uid*'s form in panel *key*, under *prefix*, each
-    /// greyed out while a wire feeds the input it backs.
+    /// The rows of node *uid*'s form in *panel*, each greyed out while a
+    /// wire feeds the input it backs.
     fn form_rows(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         uid: &str,
-        prefix: &str,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
+        panel: PanelShown<'_>,
     ) -> AnyElement {
-        let canvas = ctx.canvas;
+        let canvas = paint.ctx.canvas;
         let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
         for mut f in canvas.form(uid).map(|f| f.fields).unwrap_or_default() {
             if let Some(name) = f.name.as_deref() {
                 f.enabled &= !field_wired(canvas, uid, name);
             }
-            if let Some(row) = self.field_row(ctx, uid, &f, prefix, key, window, cx) {
+            let field = PanelField { uid, f: &f, prefix: panel.prefix, place: panel.key };
+            if let Some(row) = self.field_row(paint, field) {
                 rows = rows.child(row);
             }
         }
-        panel_accented(ctx, uid, rows)
+        panel_accented(paint.ctx, uid, rows)
     }
 
     // ── Panels ────────────────────────────────────────────────────────
@@ -1959,68 +2013,68 @@ impl InspectorPanel {
             .filter(|u| !canvas.graph.nodes.contains_key(u.as_str()))
             .and_then(|u| canvas.layout.group(u))
             .cloned();
-        let shown = target.clone().filter(|_| group.is_none());
+        let node = target.clone().filter(|_| group.is_none());
+        let shown = PanelShown { key, prefix: &prefix, target: target.as_deref(), group: group.as_ref() };
+        let mut paint = RenderCx { ctx, window, cx };
         let mut body = div()
             .size_full()
             .flex()
             .flex_col()
             .gap_2()
             .p_2()
-            .bg(cx.theme().sidebar)
-            .text_color(cx.theme().sidebar_foreground)
+            .bg(paint.cx.theme().sidebar)
+            .text_color(paint.cx.theme().sidebar_foreground)
             .debug_selector(sel(if first { "inspector".into() } else { format!("panel:{key}") }))
-            .child(title_row(ctx, &panel.kind, key, &prefix, target.as_deref(), group.as_ref()))
-            .children(state_badge(ctx, &prefix, target.as_deref(), group.as_ref(), cx));
+            .child(title_row(paint.ctx, &panel.kind, shown))
+            .children(state_badge(paint.ctx, shown, paint.cx));
         if let Some(g) = &group {
-            body = body.child(self.inspector_group(ctx, g, &prefix, key, window, cx));
+            body = body.child(self.inspector_group(&mut paint, g, shown));
         }
-        if let Some(uid) = &shown {
+        if let Some(uid) = &node {
             body = body
-                .children(node_notes(ctx, uid, cx))
-                .children(self.node_body(ctx, uid, &prefix, key, window, cx));
+                .children(node_notes(paint.ctx, uid, paint.cx))
+                .children(self.node_body(&mut paint, uid, shown));
         }
         // Inputs of nodes no longer shown here are dropped.
         let kept: Vec<String> =
-            group.as_ref().map_or_else(|| shown.iter().cloned().collect(), |g| g.members.clone());
-        drop_unshown(ctx.edits, &mut self.item_views, key, &kept);
+            group.as_ref().map_or_else(|| node.iter().cloned().collect(), |g| g.members.clone());
+        drop_unshown(paint.ctx.edits, &mut self.item_views, key, &kept);
         body.into_any_element()
     }
 
-    /// What node *uid* shows in panel *key*: its form's rows (a control
-    /// high, closer than the panel's other parts), unless an extension's
-    /// body takes its whole place, then that body.
+    /// What node *uid* shows in *panel*: its form's rows (a control high,
+    /// closer than the panel's other parts), unless an extension's body
+    /// takes its whole place, then that body.
     fn node_body(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         uid: &str,
-        prefix: &str,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
+        panel: PanelShown<'_>,
     ) -> Vec<AnyElement> {
-        let body_ext = ctx
+        let body_ext = paint
+            .ctx
             .canvas
             .graph
             .nodes
             .get(uid)
-            .and_then(|n| ctx.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
+            .and_then(|n| paint.ctx.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
         let full_body =
             body_ext.as_ref().is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
         let mut parts = Vec::new();
         if !full_body {
-            parts.push(self.form_rows(ctx, uid, prefix, key, window, cx));
+            parts.push(self.form_rows(paint, uid, panel));
         }
         if let Some((node, renderer)) = body_ext {
-            let place = weave_gpui_ext::BodyPlace::Panel { key: key.to_string() };
-            let built =
-                renderer.build(&weave_gpui_ext::BodyCtx::new(node, place, ctx.host.clone()), window, cx);
+            let place = weave_gpui_ext::BodyPlace::Panel { key: panel.key.to_string() };
+            let ctx = weave_gpui_ext::BodyCtx::new(node, place, paint.ctx.host.clone());
+            let built = renderer.build(&ctx, paint.window, paint.cx);
             // Its width is the panel's, never its own: a wide view scrolls
             // inside the panel rather than widening it.
             parts.push(
                 div()
                     .w_full()
                     .min_w_0()
-                    .debug_selector(sel(format!("{prefix}node-body")))
+                    .debug_selector(sel(format!("{}node-body", panel.prefix)))
                     .child(built)
                     .into_any_element(),
             );
@@ -2034,36 +2088,32 @@ impl InspectorPanel {
     /// other, and turns back only with 30 px to spare).
     fn inspector_group(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         g: &weave_view::GroupBox,
-        prefix: &str,
-        key: &str,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
+        panel: PanelShown<'_>,
     ) -> AnyElement {
-        let id = format!("{prefix}group:{}", g.uid);
+        let id = format!("{}group:{}", panel.prefix, g.uid);
         let layout = g.spec.layout.clone();
-        let props = InspectorSplitProps { id: &id, g, prefix, key };
-        let inner = self.inspector_split(ctx, &layout, &[], props, window, cx);
+        let props = InspectorSplitProps { id: &id, g, prefix: panel.prefix, key: panel.key };
+        let top = SplitAt { split: &layout, path: &[] };
+        let inner = self.inspector_split(paint, top, props);
         div().flex_1().min_h_0().w_full().debug_selector(sel(id.clone())).child(inner).into_any_element()
     }
 
-    /// One split (or pane) of [`inspector_group`](Self::inspector_group) at *path*.
+    /// One split (or pane) of [`inspector_group`](Self::inspector_group) at
+    /// *at*'s path.
     fn inspector_split(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
-        split: &weave_view::group::Split,
-        path: &[usize],
+        paint: &mut RenderCx<'_, '_, '_>,
+        at: SplitAt<'_>,
         props: InspectorSplitProps<'_>,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         use weave_view::group::Split;
-        match split {
-            Split::Leaf(member) => self.inspector_member_pane(ctx, member, props, window, cx),
+        match at.split {
+            Split::Leaf(member) => self.inspector_member_pane(paint, member, props),
             Split::Split { horizontal, sizes, children } => {
-                let shape = SplitShape { horizontal: *horizontal, sizes, children, path };
-                self.inspector_splitter(ctx, shape, props, window, cx)
+                let shape = SplitShape { horizontal: *horizontal, sizes, children, path: at.path };
+                self.inspector_splitter(paint, shape, props)
             }
         }
     }
@@ -2071,16 +2121,16 @@ impl InspectorPanel {
     /// A member's pane: its title over its form.
     fn inspector_member_pane(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         member: &str,
         props: InspectorSplitProps<'_>,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         let InspectorSplitProps { id, prefix, key, .. } = props;
         let title =
-            ctx.canvas.graph.nodes.get(member).map_or_else(|| member.to_string(), |n| n.title.clone());
-        let rows = self.form_rows(ctx, member, &format!("{prefix}{member}/"), key, window, cx);
+            paint.ctx.canvas.graph.nodes.get(member).map_or_else(|| member.to_string(), |n| n.title.clone());
+        let full_prefix = format!("{prefix}{member}/");
+        let panel = PanelShown { key, prefix: &full_prefix, target: None, group: None };
+        let rows = self.form_rows(paint, member, panel);
         div()
             .id(SharedString::from(format!("{id}/pane:{member}")))
             .size_full()
@@ -2092,7 +2142,7 @@ impl InspectorPanel {
             .debug_selector(sel(format!("{prefix}group-pane:{member}")))
             .child(
                 div()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(paint.cx.theme().muted_foreground)
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -2105,11 +2155,9 @@ impl InspectorPanel {
     /// A split's restacking splitter, its children's panes in it.
     fn inspector_splitter(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
+        paint: &mut RenderCx<'_, '_, '_>,
         shape: SplitShape<'_>,
         props: InspectorSplitProps<'_>,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         use weave_view::group::{GUTTER, natural};
         let SplitShape { horizontal, sizes, children, path } = shape;
@@ -2119,7 +2167,9 @@ impl InspectorPanel {
             .members
             .iter()
             .filter_map(|u| {
-                ctx.canvas
+                paint
+                    .ctx
+                    .canvas
                     .graph
                     .nodes
                     .get(u)
@@ -2145,7 +2195,7 @@ impl InspectorPanel {
         for (i, c) in children.iter().enumerate() {
             let mut p = path.to_vec();
             p.push(i);
-            let pane = self.inspector_split(ctx, c, &p, props, window, cx);
+            let pane = self.inspector_split(paint, SplitAt { split: c, path: &p }, props);
             let stretch = sizes.get(i).copied().filter(|v| *v > 0).unwrap_or(1) as f32;
             s = s.pane(pane, stretch);
         }
@@ -2175,9 +2225,12 @@ impl InspectorPanel {
         f.enabled &= !wired;
         let f = &f;
         let ext_renderer = ctx.extensions.control_arc(&f.kind);
-        let fr = node_field_row(ctx, uid, f, g, ext_renderer.as_deref());
+        let spec = RowSpec { geometry: g, renderer: ext_renderer.as_deref() };
+        let fr = node_field_row(ctx, uid, f, spec);
+        let mut paint = RenderCx { ctx, window, cx };
+        let target = FieldRef { uid, f, place: "node" };
         let el = if let Some(renderer) = ext_renderer {
-            let built = renderer.build(&field_ctx(ctx, uid, f, "node", fr.z), window, cx);
+            let built = renderer.build(&field_ctx(paint.ctx, target, fr.z), paint.window, paint.cx);
             // A custom control is never centred in its row, and never spills
             // past it: the row starts at its top and clips what would hang out.
             with_caption(fr.row.items_start().overflow_hidden(), f, fr.column)
@@ -2189,41 +2242,43 @@ impl InspectorPanel {
                 Widget::Float { .. } | Widget::Int { .. } | Widget::Text { .. } | Widget::Path { .. }
                     if editable =>
                 {
-                    Self::node_field_editor(ctx, uid, f, fr, window, cx)
+                    Self::node_field_editor(&mut paint, target, fr)
                 }
-                _ if panel_tall(f) => self.node_field_tall(ctx, uid, f, fr, window, cx),
-                _ => node_field_plain(ctx, uid, f, fr, cx),
+                _ if panel_tall(f) => self.node_field_tall(&mut paint, target, fr),
+                _ => node_field_plain(&mut paint, target, fr),
             }
         };
         Some(el)
     }
 
     /// An editable number, text or path field.
-    fn node_field_editor(
-        ctx: &mut InspectorCtx<'_>,
-        uid: &str,
-        f: &Field,
-        fr: FieldRow,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
-    ) -> AnyElement {
+    fn node_field_editor(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: FieldRow) -> AnyElement {
+        let (uid, f) = (target.uid, target.f);
         let FieldRow { id, row, column, tall, .. } = fr;
         let control = match &f.widget {
             Widget::Text { multiline: true, .. } => {
-                let area = ctx.edits.text_area_box(format!("{id}:input"), uid, f, "node", tall, window, cx);
+                let area = paint.ctx.edits.text_area_box(
+                    format!("{id}:input"),
+                    uid,
+                    f,
+                    "node",
+                    tall,
+                    paint.window,
+                    paint.cx,
+                );
                 return with_caption(row.items_start(), f, column)
                     .child(div().flex_1().min_w_0().child(area))
                     .into_any_element();
             }
             Widget::Path { .. } => {
-                let path = Self::path_field(ctx, &id, uid, f, "node", window, cx);
+                let path = Self::path_field(paint, &id, target);
                 return with_caption(row, f, column).child(path).into_any_element();
             }
             Widget::Text { .. } => {
-                let state = ctx.edits.input_for(uid, f, "node", window, cx);
+                let state = paint.ctx.edits.input_for(uid, f, "node", paint.window, paint.cx);
                 line_edit(format!("{id}:edit"), &state, f.enabled).fill().into_any_element()
             }
-            _ => Self::spin_box(ctx, format!("{id}:spin"), uid, f, "node", window, cx),
+            _ => Self::spin_box(paint, format!("{id}:spin"), target),
         };
         with_caption(row, f, column).child(control_box(format!("{id}:input"), control)).into_any_element()
     }
@@ -2232,25 +2287,31 @@ impl InspectorPanel {
     /// table or permissions), under its caption.
     fn node_field_tall(
         &mut self,
-        ctx: &mut InspectorCtx<'_>,
-        uid: &str,
-        f: &Field,
+        paint: &mut RenderCx<'_, '_, '_>,
+        target: FieldRef<'_>,
         fr: FieldRow,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         let FieldRow { id, row, column, tall: h, .. } = fr;
+        let (uid, f) = (target.uid, target.f);
         let body = match &f.widget {
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
-                ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx)
+                paint.ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), paint.cx)
             }
             Widget::Code { .. }
             | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
-                ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, window, cx)
+                paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
             }
-            Widget::Display { format: DisplayFormat::Plot, .. } => plot_box(format!("{id}:plot"), f, h, cx),
-            Widget::List { .. } => self.list_box(ctx, format!("{id}:list"), uid, f, "node", h, window, cx),
-            _ => self.item_box(ctx, format!("{id}:items"), uid, f, "node", h, cx),
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                plot_box(format!("{id}:plot"), f, h, paint.cx)
+            }
+            Widget::List { .. } => {
+                let tall = TallBox { id: format!("{id}:list"), height: h };
+                self.list_box(paint, tall, target)
+            }
+            _ => {
+                let tall = TallBox { id: format!("{id}:items"), height: h };
+                self.item_box(paint, tall, target)
+            }
         };
         with_caption(row.items_start(), f, column)
             .child(div().flex_1().min_w_0().child(body))
@@ -2265,6 +2326,13 @@ struct SplitShape<'a> {
     horizontal: bool,
     sizes: &'a [i64],
     children: &'a [weave_view::group::Split],
+    path: &'a [usize],
+}
+
+/// One split (or pane) of a group's layout, and where it is in that layout.
+#[derive(Clone, Copy)]
+struct SplitAt<'a> {
+    split: &'a weave_view::group::Split,
     path: &'a [usize],
 }
 
@@ -2283,9 +2351,9 @@ fn choose_path(uid: String, field: Field, path: String) -> Vec<InspectorCommand>
 
 /// A table display's headers and row count, from `node.table` (no rows):
 /// nothing when it cannot be read.
-fn table_head(canvas: &CanvasView<SharedClient>, uid: &str, f: &Field) -> (Vec<String>, usize) {
-    let name = f.name.as_deref().unwrap_or_default();
-    match table_window(canvas, uid, name, 0, Some(0)) {
+fn table_head(src: FieldSource<'_>) -> (Vec<String>, usize) {
+    let id = FieldId { uid: src.uid, name: src.f.name.as_deref().unwrap_or_default() };
+    match table_window(src.canvas, id, 0, Some(0)) {
         Ok(w) => (
             w["columns"]
                 .as_array()
@@ -2340,12 +2408,9 @@ fn opaque_label<'a>(f: &'a Field, class: &'a str) -> &'a str {
 fn title_row(
     ctx: &InspectorCtx<'_>,
     kind: &weave_view::panels::PanelKind,
-    key: &str,
-    prefix: &str,
-    target: Option<&str>,
-    group: Option<&weave_view::GroupBox>,
+    panel: PanelShown<'_>,
 ) -> AnyElement {
-    let title = panel_title(ctx.canvas, target, group);
+    let title = panel_title(ctx.canvas, panel.target, panel.group);
     let mut row = div().flex().items_center().gap_2().min_w_0().child(
         div()
             .flex_1()
@@ -2353,8 +2418,8 @@ fn title_row(
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .when(target.is_some(), |d| d.font_weight(gpui_kit::FontWeight::BOLD))
-            .debug_selector(sel(format!("{prefix}panel-title")))
+            .when(panel.target.is_some(), |d| d.font_weight(gpui_kit::FontWeight::BOLD))
+            .debug_selector(sel(format!("{}panel-title", panel.prefix)))
             .child(SharedString::from(title)),
     );
     if let weave_view::panels::PanelKind::Inspector { pinned } = kind {
@@ -2362,10 +2427,11 @@ fn title_row(
         let (action, tip, enabled) = if pinned.is_some() {
             ("icon:lock", "Unlock: follow the selection", true)
         } else {
-            ("icon:lock-open", "Lock to what is shown", target.is_some())
+            ("icon:lock-open", "Lock to what is shown", panel.target.is_some())
         };
-        let (emit, k) = (ctx.emit.clone(), key.to_string());
-        row = row.child(icon_button(format!("{prefix}pin"), action, tip, enabled, move |_, cx| {
+        let (emit, k) = (ctx.emit.clone(), panel.key.to_string());
+        let icon = IconAction { action, tip };
+        row = row.child(icon_button(format!("{}pin", panel.prefix), icon, enabled, move |_, cx| {
             emit.emit(InspectorCommand::TogglePin(k.clone()), cx);
         }));
     }
@@ -2374,14 +2440,8 @@ fn title_row(
 
 /// V6's state badge under the title (`PanelHeader.set_state_text`): the
 /// state's name, small and grey; a group's, its members' worst.
-fn state_badge(
-    ctx: &InspectorCtx<'_>,
-    prefix: &str,
-    target: Option<&str>,
-    group: Option<&weave_view::GroupBox>,
-    cx: &App,
-) -> Option<AnyElement> {
-    let state = match (group, target) {
+fn state_badge(ctx: &InspectorCtx<'_>, panel: PanelShown<'_>, cx: &App) -> Option<AnyElement> {
+    let state = match (panel.group, panel.target) {
         (Some(g), _) => ctx.canvas.group_state(&g.uid),
         (None, Some(u)) => ctx.canvas.graph.nodes.get(u).map(|n| n.state.clone()),
         _ => None,
@@ -2391,23 +2451,26 @@ fn state_badge(
             .mt(px(-6.0))
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .debug_selector(sel(format!("{prefix}panel-state")))
+            .debug_selector(sel(format!("{}panel-state", panel.prefix)))
             .child(SharedString::from(state))
             .into_any_element(),
     )
 }
 
+/// How a node field's row is sized and drawn: the row's geometry, and the
+/// extension control that draws it, if one does.
+#[derive(Clone, Copy)]
+struct RowSpec<'a> {
+    geometry: RowGeometry,
+    renderer: Option<&'a dyn weave_gpui_ext::ControlRenderer>,
+}
+
 /// Field *f*'s row in node *uid*: rows grow with the central font size; a
-/// tall row also takes `extra`, its share of a sized node's room beyond its
-/// form.
-fn node_field_row(
-    ctx: &InspectorCtx<'_>,
-    uid: &str,
-    f: &Field,
-    g: RowGeometry,
-    ext: Option<&dyn weave_gpui_ext::ControlRenderer>,
-) -> FieldRow {
-    let RowGeometry { zoom: z, extra, column } = g;
+/// tall row also takes its geometry's `extra`, its share of a sized node's
+/// room beyond its form.
+fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_>) -> FieldRow {
+    let RowGeometry { zoom: z, extra, column } = spec.geometry;
+    let ext = spec.renderer;
     let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
     let id = format!("node-field:{uid}:{key}");
     let row_sz = ext.map_or_else(|| f.row_size(), |r| r.row_size(f));
@@ -2437,9 +2500,10 @@ fn node_field_row(
 
 /// The other node fields: a separator, choice, check box, button, progress
 /// bar or heading, a read-only value, or a control nothing here draws.
-fn node_field_plain(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, fr: FieldRow, cx: &mut App) -> AnyElement {
+fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: FieldRow) -> AnyElement {
     let FieldRow { id, row, column, z, fs, .. } = fr;
-    let muted = hsla(mix_rgb(ctx.theme.body_text, ctx.theme.body_bg, 0.55, 255));
+    let f = target.f;
+    let muted = hsla(mix_rgb(paint.ctx.theme.body_text, paint.ctx.theme.body_bg, 0.55, 255));
     match &f.widget {
         Widget::Separator => div()
             .h(px((SEPARATOR_ROW as f32) * fs * z))
@@ -2451,17 +2515,17 @@ fn node_field_plain(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, fr: FieldRow, 
         Widget::Choice { items } => {
             // It fills a row sized in rems, so it zooms with the node, as
             // the spin box does.
-            let combo = combo_box(&ctx.emit, format!("{id}:combo"), uid, f, items).fill();
+            let combo = combo_box(&paint.ctx.emit, target, format!("{id}:combo"), items).fill();
             with_caption(row, f, column).child(control_box(format!("{id}:select"), combo)).into_any_element()
         }
         Widget::Bool { text } => {
-            let check = check_box(&ctx.emit, format!("{id}:toggle"), uid, f, text);
+            let check = check_box(&paint.ctx.emit, target, format!("{id}:toggle"), text);
             with_caption(row, f, column)
                 .child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
                 .into_any_element()
         }
         Widget::Action { .. } => {
-            let button = press_button(ctx, format!("{id}:press"), uid, f, cx).fill();
+            let button = press_button(paint.ctx, target, format!("{id}:press"), paint.cx).fill();
             row.child(control_box(format!("{id}:press"), button)).into_any_element()
         }
         Widget::Progress => {
@@ -2479,7 +2543,7 @@ fn node_field_plain(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, fr: FieldRow, 
         }
         Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
         Widget::Opaque { class } => {
-            let fb = ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
+            let fb = paint.ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
             with_caption(row, f, column)
                 .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
                 .into_any_element()
