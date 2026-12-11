@@ -3,6 +3,7 @@
 
 Usage:
     python spaghetti.py <repo_path> [--no-reindex] [--types TypeA,TypeB]
+    python spaghetti.py --self-test
 """
 from __future__ import annotations
 
@@ -89,12 +90,118 @@ def tarjan_scc(adj: Dict[str, Set[str]]) -> List[List[str]]:
     return sorted(sccs, key=lambda c: (-len(c), c[0]))
 
 
+def filter_smells(smells: List[dict], rule_id: str) -> List[Tuple[str, str, str]]:
+    """The prod smells of one rule, as `(file, entity, message)` rows (N15).
+
+    CodeRadar's `get-smells --format json` names the rule in `rule_id` and the
+    file inside a `file::entity` `entity_id`; there is no `kind`, `smell`,
+    `file_path` or `file` key. Filtering on those matched nothing on every run,
+    which read exactly like "no smells at all".
+    """
+    rows: List[Tuple[str, str, str]] = []
+    for smell in smells:
+        if smell.get("rule_id") != rule_id:
+            continue
+        path = str(smell.get("entity_id", "")).split("::", 1)[0]
+        if not is_prod_file(path):
+            continue
+        rows.append((path, str(smell.get("entity_name", "")), str(smell.get("message", ""))))
+    return rows
+
+
+# Recorded `get-smells --format json` rows, one per case the filter must get
+# right: a prod god class, a god class in a test file, and rows of other rules.
+SMELL_SAMPLE: List[dict] = [
+    {
+        "rule_id": "god-class",
+        "entity_id": "crates/weave-core/src/document.rs::Document",
+        "severity": "Critical",
+        "message": "Class 'Document' has WMC=118 and CBO=5 - likely God Class",
+        "entity_name": "Document",
+        "signals": {"wmc": 118.0, "cbo": 5.0},
+    },
+    {
+        "rule_id": "god-class",
+        "entity_id": "crates/weave-core/tests/document.rs::Document",
+        "severity": "Critical",
+        "message": "Class 'Document' has WMC=118 and CBO=5 - likely God Class",
+        "entity_name": "Document",
+        "signals": {"wmc": 118.0, "cbo": 5.0},
+    },
+    {
+        "rule_id": "long-method",
+        "entity_id": "crates/weave-core/src/document.rs::parse",
+        "severity": "Medium",
+        "message": "Method 'parse' is too long (LOC=90, Cyclomatic=10)",
+        "entity_name": "parse",
+        "signals": {"LOC": 90.0, "cyclomatic": 10.0},
+    },
+    {
+        "rule_id": "brain-method",
+        "entity_id": "apps/weave-gpui/src/lib.rs::WeaveWindow",
+        "severity": "High",
+        "message": "Class 'WeaveWindow' likely contains a Brain Method (Max Method Cyclomatic=15, WMC=120)",
+        "entity_name": "WeaveWindow",
+        "signals": {"max_method_cyclomatic": 15.0, "wmc": 120.0},
+    },
+]
+
+# What `filter_smells` must make of `SMELL_SAMPLE`: the prod god class alone,
+# the brain-method row under its own rule, and nothing else either way.
+SMELL_EXPECTED: Dict[str, List[Tuple[str, str, str]]] = {
+    "god-class": [
+        (
+            "crates/weave-core/src/document.rs",
+            "Document",
+            "Class 'Document' has WMC=118 and CBO=5 - likely God Class",
+        )
+    ],
+    "brain-method": [
+        (
+            "apps/weave-gpui/src/lib.rs",
+            "WeaveWindow",
+            "Class 'WeaveWindow' likely contains a Brain Method (Max Method Cyclomatic=15, WMC=120)",
+        )
+    ],
+}
+
+
+def self_test() -> int:
+    """Check the smell filter against recorded rows, so schema drift fails loudly.
+
+    Without this, a CodeRadar that renames `rule_id` or reshapes `entity_id`
+    turns the god-class and brain-method counts into silent zeroes.
+    """
+    failures = 0
+    for rule_id, expected in SMELL_EXPECTED.items():
+        got = filter_smells(SMELL_SAMPLE, rule_id)
+        if got != expected:
+            failures += 1
+            print(f"self-test: {rule_id}: expected {expected!r}, got {got!r}")
+        elif not got:
+            failures += 1
+            print(f"self-test: {rule_id}: nothing matched the recorded rows")
+    if failures:
+        print(f"self-test: FAILED ({failures} check(s))")
+        return 1
+    print("self-test: filter_smells matches the recorded smell rows")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("repo", type=Path)
+    ap.add_argument("repo", type=Path, nargs="?", help="the repository to audit")
     ap.add_argument("--no-reindex", action="store_true")
     ap.add_argument("--types", default="", help="Comma-separated type names to print breakdown for")
+    ap.add_argument(
+        "--self-test", action="store_true", help="Check the smell filter against recorded rows"
+    )
     args = ap.parse_args()
+
+    if args.self_test:
+        return self_test()
+    if args.repo is None:
+        ap.error("repo is required unless --self-test is given")
 
     repo = args.repo.resolve()
     if not args.no_reindex:
@@ -162,18 +269,15 @@ def main() -> int:
     for comp in sccs:
         print(f"  [{len(comp)}] {' <-> '.join(comp)}")
 
-    # 4. Per-file god-class smells
+    # 4. Per-file god-class and brain-method smells
     smells = extract_json(run_coderadar(repo, ["get-smells", "--format", "json"]))
     if isinstance(smells, dict):
         smells = smells.get("smells") or smells.get("findings") or []
-    gods = [
-        s for s in smells
-        if "god" in str(s.get("kind", s.get("smell", ""))).lower()
-        and is_prod_file(str(s.get("file_path", s.get("file", ""))))
-    ]
-    print(f"\n=== Per-file god-class smells (prod): {len(gods)} ===")
-    for g in gods[:20]:
-        print(f"  {g.get('entity', g.get('name', '?'))} @ {g.get('file_path', g.get('file', '?'))} ({g.get('message', '')})")
+    for rule_id in ("god-class", "brain-method"):
+        rows = filter_smells(smells, rule_id)
+        print(f"\n=== Per-file {rule_id} smells (prod): {len(rows)} ===")
+        for path, entity, message in rows[:20]:
+            print(f"  {entity} @ {path} ({message})")
 
     return 0
 

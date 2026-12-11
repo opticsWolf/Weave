@@ -958,9 +958,10 @@ fn finished_writing(finished: Option<&Receiver<()>>, wait: Duration) -> bool {
     }
 }
 
-/// A socket writer that ends the connection when the writer thread does:
-/// what was queued before was written and flushed, so both halves go -- the
-/// writing one first, so the peer reads a clean end rather than a reset (N14).
+/// A socket writer that ends the write half when the writer thread does: what
+/// was queued before was written and flushed, so the peer reads a clean end
+/// rather than a reset (N14). The read half is never shut here; the reader
+/// owns it and ends it with its own handle.
 struct SocketWriter(TcpStream);
 
 impl Write for SocketWriter {
@@ -974,14 +975,17 @@ impl Write for SocketWriter {
 
 impl Drop for SocketWriter {
     fn drop(&mut self) {
-        // The write half goes first: what was flushed is followed by a FIN, so a
+        // The write half alone: what was flushed is followed by a FIN, so a
         // peer reads the last line (a refusal, say) and then end-of-stream.
-        // Closing both halves at once instead can reset the connection under a
-        // reply that peer has not read yet, and a reset discards it (N14). What
-        // the peer sent and this connection never read has already been
-        // discarded at that point (see [`discard_input`]).
+        //
+        // Never both halves. A `SD_RECEIVE` shutdown on Windows resets a socket
+        // whose receive buffer still holds bytes the peer sent, and a reset can
+        // discard a reply that peer has not read yet. Those are the very bytes
+        // the reader is discarding at this point (see [`discard_input`]), so
+        // shutting the read half here races that drain and can lose the reply
+        // it exists to protect (N14). The read half is the reader's: it drains
+        // what will never be read and then drops its own handle.
         let _ = self.0.shutdown(Shutdown::Write);
-        let _ = self.0.shutdown(Shutdown::Both);
     }
 }
 
