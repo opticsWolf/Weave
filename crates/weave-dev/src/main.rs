@@ -38,13 +38,12 @@ use weave_dev::compile::{
     analyze, compile, format_diagnostics_json, format_diagnostics_text, CompileError, CompileOptions,
     CompileTarget, WitContract,
 };
-use weave_dev::conform::conform_set;
 use weave_dev::sidecar::{
     self, discover_status, install_sidecar, load_manifest, verify_manifest, InstallOptions, SidecarEntry,
 };
 use weave_dev::{check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
 use weave_lint::Finding;
-use weave_provider::conform::{lines, Options};
+use weave_provider::conform::{conform_set, lines, Options};
 use weave_provider::prove::{bench_set, prove_sets, ProveOptions};
 
 const USAGE: &str = "usage: weave-dev <command> ...

@@ -22,7 +22,6 @@ use weave_lint::{Finding, Severity};
 use weave_plugin::ProviderKind;
 
 pub mod compile;
-pub mod conform;
 pub mod lang;
 pub mod sidecar;
 pub use lang::Lang;
@@ -51,36 +50,15 @@ fn workspace_lock() -> PathBuf {
 ///
 /// Derived, never written out: a release bump cannot leave generated sets
 /// naming the Weave before last, which refused every set with `WL305` (N13).
-pub fn weave_version_range() -> String {
-    let mut parts = env!("CARGO_PKG_VERSION").split('.');
-    let major = parts.next().unwrap_or("0");
-    let minor: u64 = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
-    format!(">={major}.{minor}, <{major}.{}", minor + 1)
-}
+pub use weave_provider::conform::weave_version_range;
 
 /// `WL305` for a set whose `weave` range does not name this Weave -- the
 /// finding a host refuses the set with -- or nothing when it does.
-pub fn weave_version_findings(manifest: &weave_plugin::Manifest) -> Vec<Finding> {
-    let here = env!("CARGO_PKG_VERSION");
-    // `host_info` parses the version, so this crate needs no `semver` of its
-    // own; the providers and crates are empty because only the version is
-    // asked about.
-    let host = weave_plugin::host_info(here, &[], &[], weave_contracts::Policy::default())
-        .expect("CARGO_PKG_VERSION is a version");
-    if manifest.weave.matches(&host.weave) {
-        return Vec::new();
-    }
-    vec![note(
-        "WL305",
-        Severity::Error,
-        &manifest.full_id(),
-        "plugin.weave",
-        format!(
-            "{} {} runs on Weave {}, and this is Weave {here}",
-            manifest.id, manifest.version, manifest.weave
-        ),
-    )]
-}
+///
+/// This is the conformance harness's own check, and `conform` asks it before
+/// it starts anything, so `weave-dev conform` refuses a set a host refuses,
+/// in the same words (N17).
+pub use weave_provider::conform::weave_version_findings;
 
 /// A crate name from a folder name: lower case, `-` between words.
 pub fn crate_name(dir: &Path) -> String {
