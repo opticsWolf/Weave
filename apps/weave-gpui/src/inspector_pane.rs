@@ -103,7 +103,7 @@ pub(crate) struct InspectorCtx<'a> {
 macro_rules! inspector_ctx {
     ($w:expr, $cx:expr) => {
         $crate::inspector_pane::InspectorCtx {
-            host: $crate::DockHost::extension_host($w, $cx),
+            host: $crate::DockHost::extension_host_over(&$w.canvas.client, $w.host.ext_notice.clone(), $cx),
             emit: $crate::inspector_pane::Emitter::of($cx),
             canvas: &$w.canvas,
             theme: &$w.style.theme,

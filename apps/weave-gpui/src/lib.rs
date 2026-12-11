@@ -115,6 +115,7 @@ pub use canvas_pane::summary_tip;
 pub(crate) use canvas_pane::Stroke;
 pub use canvas_pane::{CanvasController, CanvasEffect, CanvasEffects, CanvasPane, CanvasRenderer};
 pub use dock::DockHost;
+pub(crate) use dock::dock_parts;
 use edit_buffer::EditBuffer;
 pub(crate) use edit_buffer::FieldKey;
 use inspector_pane::InspectorPanel;
@@ -727,7 +728,7 @@ impl WeaveWindow {
         self.observe_window_close(window, cx);
         if self.app.is_some() {
             // A compiled app has no saved dock arrangement to apply: its
-            // mirrored panels are its whole centre, which `sync_app_dock`
+            // mirrored panels are its whole centre, which `place_app`
             // builds from them.
             self.docks.pending_layout = None;
             self.show_app_title(window);
@@ -737,16 +738,19 @@ impl WeaveWindow {
         // dock arrangement waiting: this is the window it waits for.
         if let Some(dock) = self.docks.pending_layout.take() {
             let this = cx.entity();
-            DockHost::apply_dock_layout_in(self, &this, dock, window, cx);
+            self.docks.apply_dock_layout_in(&mut dock_parts!(self), &this, dock, window, cx);
         }
         // The window's title, once: every later change goes through
         // `refresh_title`, from the handler that made it.
         self.show_title(window);
-        // The dock's first arrangement: the panels the graph holds, placed in
-        // the window that now exists. After this one-shot, every arrangement
-        // is a handler's (`sync_dock`, `apply_dock_layout`), and a frame only
-        // places what they left (`place_dock`, W4.2).
-        DockHost::sync_dock(self, window, cx);
+        // The dock's first arrangement: the panel state the graph decides,
+        // then the panels it holds, placed in the window that now exists.
+        // After this one-shot, every arrangement is a handler's
+        // (`apply_pending_layout`), and a frame only places what they left
+        // (`DockHost::place`, W4.2).
+        DockHost::retain_panel_nodes(&self.canvas, &mut self.panels);
+        let this = cx.entity();
+        self.docks.place(&mut dock_parts!(self), &this, window, cx);
     }
 
     /// Keep the window this view draws in, and hear when it closes.
@@ -1021,7 +1025,7 @@ impl WeaveWindow {
                     self.report(r);
                 }
                 C::RememberPath { .. } => {}
-                C::TogglePin(key) => DockHost::toggle_pin(self, &key, cx),
+                C::TogglePin(key) => DockHost::toggle_pin(&self.canvas, &mut self.panels, &key, cx),
                 other => {
                     let emit = inspector_pane::Emitter::of(cx);
                     queue.extend(self.inspector.handle(other, &self.canvas, &emit, cx));
@@ -1186,13 +1190,14 @@ impl Render for WeaveWindow {
         // draws it measures it, and settles an arrangement over several frames,
         // so this is the one piece of dock work left in a frame. It decides
         // nothing and changes no state -- every panel, layout and `silk.*` dock
-        // is put there by a handler (`Panels`, `apply_dock_layout`, `ext_open`),
-        // and `place_dock` only places what those handlers already hold, which
-        // over settled state is nothing at all (W4.2). Moving it into the
-        // handlers is not possible while a placement needs the `&mut Window`
-        // that handlers without one (`poll`, an edit, a client's call) do not
-        // have; see `DockHost::place_dock` (N7).
-        DockHost::place_dock(self, window, cx);
+        // is put there by a handler (`Panels`, `apply_layout`, `ext_open`),
+        // and `DockHost::place` only places what those handlers already hold,
+        // which over settled state is nothing at all (W4.2). Moving it into
+        // the handlers is not possible while a placement needs the `&mut
+        // Window` that handlers without one (`poll`, an edit, a client's call)
+        // do not have; see `DockHost::place` (N7).
+        let this = cx.entity();
+        self.docks.place(&mut dock_parts!(self), &this, window, cx);
         let file_tool = self.file_tool(cx);
         let bar = menu::MenuBar::of(self);
         let toolbar = bar.toolbar(file_tool, cx);
@@ -1200,7 +1205,7 @@ impl Render for WeaveWindow {
         // answers it (never acted on by itself, D79).
         let banner = bar.banner(cx);
         let dock = self.docks.sidebars.clone();
-        let dialog = DockHost::layouts_dialog(self, cx);
+        let dialog = DockHost::layouts_dialog(&mut self.inspector, &self.style, cx);
         let group_dialog = self.group_dialog.clone();
         let mut root = div()
             .size_full()
