@@ -95,7 +95,7 @@ impl From<&(String, String, String)> for FieldKey {
 
 /// The window's inline editors and what they hold, by [`FieldKey`].
 #[derive(Default)]
-pub(crate) struct EditBuffer {
+pub struct EditBuffer {
     /// The text inputs, per field and place.
     pub(crate) inputs: BTreeMap<FieldKey, Entity<InputState>>,
     /// The Markdown fields being edited: their source in a text area. The
@@ -123,6 +123,75 @@ impl EditBuffer {
         self.text_dirty.clear();
         self.code_dirty.clear();
     }
+
+    /// Cut, Copy, Paste or Select All in the text box of (*uid*, *name*):
+    /// it takes the keyboard back and runs the kit's own action, so the
+    /// edit is the text box's (committed on Enter or on leaving it).
+    ///
+    /// It runs the editor it holds and nothing else, so it is the buffer's own
+    /// (`N16`).
+    pub(crate) fn text_edit(
+        &mut self,
+        uid: &str,
+        name: &str,
+        edit: menu::TextEdit,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
+        let Some(state) = self.inputs.get(&FieldKey::node(uid, name)).cloned() else {
+            return;
+        };
+        let focus = state.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let action: Box<dyn gpui_kit::Action> = match edit {
+            menu::TextEdit::Cut => Box::new(Cut),
+            menu::TextEdit::Copy => Box::new(Copy),
+            menu::TextEdit::Paste => Box::new(Paste),
+            menu::TextEdit::SelectAll => Box::new(SelectAll),
+        };
+        focus.dispatch_action(action.as_ref(), window, cx);
+        cx.notify();
+    }
+
+    /// The source of Markdown field (*uid*, *name*) at *place* while it is
+    /// being edited, and whether its text area has the keyboard.
+    pub fn markdown_source(
+        &self,
+        uid: &str,
+        name: &str,
+        place: &str,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, bool)> {
+        text_and_focus(self.markdown_edits.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
+    }
+
+    /// The text of multi-line field (*uid*, *name*)'s box at *place*, and
+    /// whether the box has the keyboard.
+    pub fn text_area_text(
+        &self,
+        uid: &str,
+        name: &str,
+        place: &str,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, bool)> {
+        text_and_focus(self.text_areas.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
+    }
+
+    /// The text of code field (*uid*, *name*)'s editor at *place*, and
+    /// whether the editor has the keyboard.
+    pub fn code_text(
+        &self,
+        uid: &str,
+        name: &str,
+        place: &str,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Option<(String, bool)> {
+        text_and_focus(self.code_editors.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
+    }
 }
 
 /// The grey hint an empty editable Markdown box shows: the row's own
@@ -137,9 +206,9 @@ fn markdown_placeholder(f: &Field) -> String {
 }
 
 /// What an editor shows, and whether the keyboard is in it: the one question a
-/// test asks of a Markdown source ([`WeaveWindow::markdown_source`]), a
-/// multi-line box ([`WeaveWindow::text_area_text`]) and a code editor
-/// ([`WeaveWindow::code_text`]).
+/// test asks of a Markdown source ([`EditBuffer::markdown_source`]), a
+/// multi-line box ([`EditBuffer::text_area_text`]) and a code editor
+/// ([`EditBuffer::code_text`]).
 ///
 /// The three maps hold two state types, so this reads through the kit's
 /// [`AnyInputState`], which holds either; a caller passes its own entity.
@@ -156,39 +225,12 @@ fn text_and_focus(
 /// field in source, a code or diff box, a multi-line text box -- and the flush
 /// points that turn what they hold into `param.set`s.
 impl WeaveWindow {
-    /// Cut, Copy, Paste or Select All in the text box of (*uid*, *name*):
-    /// it takes the keyboard back and runs the kit's own action, so the
-    /// edit is the text box's (committed on Enter or on leaving it).
-    pub fn text_edit(
-        &mut self,
-        uid: &str,
-        name: &str,
-        edit: menu::TextEdit,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
-        let Some(state) = self.edits.inputs.get(&FieldKey::node(uid, name)).cloned() else {
-            return;
-        };
-        let focus = state.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-        let action: Box<dyn gpui_kit::Action> = match edit {
-            menu::TextEdit::Cut => Box::new(Cut),
-            menu::TextEdit::Copy => Box::new(Copy),
-            menu::TextEdit::Paste => Box::new(Paste),
-            menu::TextEdit::SelectAll => Box::new(SelectAll),
-        };
-        focus.dispatch_action(action.as_ref(), window, cx);
-        cx.notify();
-    }
-
     /// A form edit: the field's widget value, sent as its parameter value.
     pub fn edit_field(&mut self, uid: &str, field: &Field, widget_value: J, cx: &mut Context<Self>) {
         let Some(name) = field.name.clone() else { return };
         let value = field.param_value(&field.widget_value(&field.param_value(&widget_value)));
         let r = self.canvas.set_param(uid, &name, value);
-        self.report(r);
+        report(&mut self.status, r);
         cx.notify();
     }
 
@@ -301,19 +343,6 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// The source of Markdown field (*uid*, *name*) at *place* while it is
-    /// being edited, and whether its text area has the keyboard.
-    pub fn markdown_source(
-        &self,
-        uid: &str,
-        name: &str,
-        place: &str,
-        window: &Window,
-        cx: &gpui_kit::App,
-    ) -> Option<(String, bool)> {
-        text_and_focus(self.edits.markdown_edits.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
-    }
-
     /// Commit the text of the multi-line box in *slot*, if it was edited.
     fn commit_text_area(&mut self, slot: &FieldKey, cx: &mut Context<Self>) {
         if !self.edits.text_dirty.remove(slot) {
@@ -322,19 +351,6 @@ impl WeaveWindow {
         let Some(state) = self.edits.text_areas.get(slot) else { return };
         let text = state.read(cx).value().to_string();
         self.commit_input(&slot.uid, &slot.field, &text, cx);
-    }
-
-    /// The text of multi-line field (*uid*, *name*)'s box at *place*, and
-    /// whether the box has the keyboard.
-    pub fn text_area_text(
-        &self,
-        uid: &str,
-        name: &str,
-        place: &str,
-        window: &Window,
-        cx: &gpui_kit::App,
-    ) -> Option<(String, bool)> {
-        text_and_focus(self.edits.text_areas.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
     }
 
     /// Commit the code editor in *slot*'s text, if it was edited.
@@ -459,26 +475,13 @@ impl WeaveWindow {
         let Some(window) = self.host.window else { return };
         let title = match &self.app {
             Some(app) => app.title.clone(),
-            None => self.title_text(),
+            None => self.file.title_text(self.unsaved()),
         };
         if title == self.file.title {
             return;
         }
         self.file.title = title.clone();
         window.update(cx, |_, window, _| window.set_window_title(&title)).ok();
-    }
-
-    /// The text of code field (*uid*, *name*)'s editor at *place*, and
-    /// whether the editor has the keyboard.
-    pub fn code_text(
-        &self,
-        uid: &str,
-        name: &str,
-        place: &str,
-        window: &Window,
-        cx: &gpui_kit::App,
-    ) -> Option<(String, bool)> {
-        text_and_focus(self.edits.code_editors.get(&FieldKey::at(uid, name, place)).cloned(), window, cx)
     }
 }
 

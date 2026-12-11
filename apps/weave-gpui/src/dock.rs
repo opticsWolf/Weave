@@ -1612,7 +1612,7 @@ impl WeaveWindow {
         .size_full();
 
         let on_map_press = cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-            let (p, screen) = (this.local(ev.position), this.screen());
+            let (p, screen) = (this.cards.local(ev.position), this.screen());
             let view = MapView { screen, canvas: &this.canvas, theme: &this.style.theme, font: None };
             if let Some(commands) = this.minimap.press(p, mods(&ev.modifiers).control, &view) {
                 commands.into_iter().for_each(|c| this.minimap_command(c));
@@ -1894,6 +1894,10 @@ impl CanvasController<'_> {
     /// ([`CanvasEffect::Focus`], [`CanvasEffect::CommitHeldEdits`]) as it
     /// moves the selection: an edit left without the keyboard is committed
     /// with it, a headless click sending no blur (`09` §A5.2).
+    ///
+    /// They are asked before the gesture runs, and the double-click adds its
+    /// own to the same list (`N18`): a press that renames a title still takes
+    /// the keyboard and still commits what an editor held.
     fn on_canvas_left_down(
         &mut self,
         ev: &MouseDownEvent,
@@ -1903,30 +1907,29 @@ impl CanvasController<'_> {
         let mut effects = CanvasEffects::default();
         effects.push(CanvasEffect::Focus);
         effects.push(CanvasEffect::CommitHeldEdits);
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         // A click outside the menu closes it (its own entries handle their
         // clicks first).
         self.menus.dismiss();
-        if ev.click_count >= 2
-            && let Some(asked) = self.canvas_double_click(p, ev, window, cx)
-        {
-            return asked;
+        if ev.click_count >= 2 && self.canvas_double_click(p, ev, &mut effects, window, cx) {
+            return effects;
         }
         self.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
         cx.notify();
         effects
     }
 
-    /// A left double-click at *p*: what it asks of the window, `None` when it
-    /// was not taken (the press then starts no gesture).
+    /// A left double-click at *p*: what it asks of the window goes after what
+    /// the press already asked for in *effects*, and it answers whether it
+    /// took the press (one it did not take starts no gesture).
     fn canvas_double_click(
         &mut self,
         p: Point,
         ev: &MouseDownEvent,
+        effects: &mut CanvasEffects,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
-    ) -> Option<CanvasEffects> {
-        let mut effects = CanvasEffects::default();
+    ) -> bool {
         let ctrl = ev.modifiers.control || ev.modifiers.platform;
         match self.canvas.hit(p) {
             // A double-click on a port takes its wires off (Qt's
@@ -1936,7 +1939,7 @@ impl CanvasController<'_> {
                 let r = self.canvas.disconnect_port(&node, &name, output);
                 self.report(r);
                 cx.notify();
-                return Some(effects);
+                return true;
             }
             // Ctrl + double-click clones the node (Qt's `_execute_clone`).
             weave_view::Hit::Node { uid, .. } if ctrl => {
@@ -1944,7 +1947,7 @@ impl CanvasController<'_> {
                 let r = self.canvas.clone_node(&uid);
                 self.report(r);
                 cx.notify();
-                return Some(effects);
+                return true;
             }
             _ => {}
         }
@@ -1955,15 +1958,15 @@ impl CanvasController<'_> {
             if on_group_title(self.canvas, self.style, &g, p, window) {
                 effects.push(CanvasEffect::Rename(g));
             }
-            return Some(effects);
+            return true;
         }
         // A double-click on a title renames the node there.
         if let Some(uid) = title_at(self.canvas, p) {
             self.canvas.cancel();
             effects.push(CanvasEffect::Rename(uid));
-            return Some(effects);
+            return true;
         }
-        None
+        false
     }
 
     /// The group whose header is under *p*.
@@ -1986,7 +1989,7 @@ impl CanvasController<'_> {
         let mut effects = CanvasEffects::default();
         effects.push(CanvasEffect::Focus);
         effects.push(CanvasEffect::CommitHeldEdits);
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         self.menus.dismiss();
         // Ctrl + right double-click frames the node there, or everything
         // (Qt's `_focus_on_item`).
@@ -2015,7 +2018,7 @@ impl CanvasController<'_> {
         cx: &mut Context<WeaveWindow>,
     ) -> CanvasEffects {
         let mut effects = CanvasEffects::default();
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         *self.last_outcome = Some(self.canvas.pointer_up(p));
         // A click, not a drag: the menu for what is under it (not with
         // Ctrl, which Qt keeps for framing).
@@ -2035,7 +2038,7 @@ impl CanvasController<'_> {
     }
 
     fn on_canvas_middle_down(&mut self, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         self.canvas.pointer_down(p, PointerButton::Middle, mods(&ev.modifiers));
         cx.notify();
     }
@@ -2048,7 +2051,7 @@ impl CanvasController<'_> {
     ) -> CanvasEffects {
         let mut effects = CanvasEffects::default();
         self.canvas.modifiers = mods(&ev.modifiers);
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         let (was, due) = (self.minimap.state.minimized(), self.minimap.state.due());
         let view = MapView {
             screen: self.cards.screen(),
@@ -2097,7 +2100,7 @@ impl CanvasController<'_> {
             cx.notify();
             return effects;
         }
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         let outcome = self.canvas.pointer_up(p);
         match &outcome {
             Outcome::Refused(e) => *self.status = Some(e.to_string()),
@@ -2114,7 +2117,7 @@ impl CanvasController<'_> {
     }
 
     fn on_canvas_middle_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let p = self.local(ev.position);
+        let p = self.cards.local(ev.position);
         *self.last_outcome = Some(self.canvas.pointer_up(p));
         cx.notify();
     }
@@ -2133,7 +2136,7 @@ impl CanvasController<'_> {
             }
         };
         if notches != 0 {
-            let p = self.local(ev.position);
+            let p = self.cards.local(ev.position);
             self.canvas.scroll(p, notches);
             cx.notify();
         }

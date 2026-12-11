@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{AnyElement, App, Context, Entity, PromptLevel, Window, div, prelude::*};
 use serde_json::{Value as J, json};
 
-use crate::{DockHost, KEY_CONTEXT, WeaveWindow, sel};
+use crate::{DockHost, KEY_CONTEXT, Style, WeaveWindow, report, sel};
 
 /// How many files Recent Files keeps.
 pub const RECENT_MAX: usize = 10;
@@ -95,6 +95,28 @@ impl SessionFile {
     pub fn recent_json(&self) -> J {
         json!(self.recent.iter().map(|p| p.display().to_string()).collect::<Vec<_>>())
     }
+
+    /// The window title: the file's name, `*` while the session has *unsaved*
+    /// changes ([`WeaveWindow::unsaved`]).
+    pub fn title_text(&self, unsaved: bool) -> String {
+        let name = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| UNTITLED.to_string());
+        format!("{name}{} — Weave", if unsaved { " *" } else { "" })
+    }
+
+    /// Show [`SessionFile::title_text`] in *window*'s title bar, when it
+    /// changed.
+    pub(crate) fn show_title(&mut self, window: &mut Window, unsaved: bool) {
+        let title = self.title_text(unsaved);
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
+    }
 }
 
 /// Write *text* to *path* through a file beside it, so a failed write
@@ -110,20 +132,31 @@ fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     })
 }
 
-impl WeaveWindow {
-    /// The window title: the file's name, `*` while it has unsaved
-    /// changes.
-    pub fn title_text(&self) -> String {
-        let name = self
-            .file
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| UNTITLED.to_string());
-        format!("{name}{} — Weave", if self.unsaved() { " *" } else { "" })
-    }
+/// Say *why* the session could not be read, written or opened in the status
+/// line, and redraw: what a handler that borrowed the line can do about it.
+fn fail(status: &mut Option<String>, why: String, cx: &mut Context<WeaveWindow>) {
+    *status = Some(why);
+    cx.notify();
+}
 
+/// The toolbar's File button: the File menu, at the canvas's corner. It draws
+/// from the style's theme and dispatches through the entity, never the window
+/// (`N16`).
+pub(crate) fn file_tool(style: &Style, cx: &mut Context<WeaveWindow>) -> AnyElement {
+    let handle = cx.entity().downgrade();
+    div()
+        .debug_selector(sel("tool:file".into()))
+        .child(crate::push_button(&style.theme, "tool:file", "File", true, cx).on_click(move |window, cx| {
+            let _ = handle.update(cx, |w, cx| {
+                let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
+                let open = crate::menu::MenuOp::Open { target: crate::menu::MenuTarget::File, at };
+                w.dispatch_menu_command(crate::menu::MenuCommand::Menu(open), window, cx);
+            });
+        }))
+        .into_any_element()
+}
+
+impl WeaveWindow {
     /// Whether the session has changes the file does not: the graph's, or
     /// the layouts'.
     pub fn unsaved(&self) -> bool {
@@ -152,16 +185,6 @@ impl WeaveWindow {
         DockHost::apply_pending_layout(self, cx);
     }
 
-    /// Show [`WeaveWindow::title_text`] in *window*'s title bar, when it
-    /// changed.
-    pub(crate) fn show_title(&mut self, window: &mut Window) {
-        let title = self.title_text();
-        if title != self.file.title {
-            window.set_window_title(&title);
-            self.file.title = title;
-        }
-    }
-
     /// Empty the graph: `session.clear`, or, from a host without it
     /// (weave-control 1.0), every node removed.
     fn clear_graph(&mut self) -> Result<(), String> {
@@ -178,7 +201,7 @@ impl WeaveWindow {
     /// Show the session the server holds now, from scratch.
     fn switched(&mut self, cx: &mut Context<Self>) {
         let r = self.canvas.reread();
-        self.report(r);
+        report(&mut self.status, r);
         // What was drawn for the old session's nodes.
         self.edits.clear();
         self.inspector.forget();
@@ -315,7 +338,7 @@ impl WeaveWindow {
                         then(self, window, cx);
                     }
                 }
-                Err(e) => self.fail(e, cx),
+                Err(e) => fail(&mut self.status, e, cx),
             },
             None => self.save_as_then(then, window, cx),
         }
@@ -349,7 +372,7 @@ impl WeaveWindow {
                         then(w, window, cx);
                     }
                 }
-                Err(e) => w.fail(e, cx),
+                Err(e) => fail(&mut w.status, e, cx),
             });
         })
         .detach();
@@ -360,7 +383,7 @@ impl WeaveWindow {
         self.ask_unsaved(
             Box::new(|w, _, cx| {
                 if let Err(e) = w.new_session(cx) {
-                    w.fail(e, cx);
+                    fail(&mut w.status, e, cx);
                 }
             }),
             window,
@@ -373,7 +396,7 @@ impl WeaveWindow {
         self.ask_unsaved(
             Box::new(move |w, _, cx| {
                 if let Err(e) = w.open_path(&path, cx) {
-                    w.fail(e, cx);
+                    fail(&mut w.status, e, cx);
                 }
             }),
             window,
@@ -396,7 +419,7 @@ impl WeaveWindow {
                     let Some(path) = paths.into_iter().next() else { return };
                     let _ = this.update(cx, |w, cx| {
                         if let Err(e) = w.open_path(&path, cx) {
-                            w.fail(e, cx);
+                            fail(&mut w.status, e, cx);
                         }
                     });
                 })
@@ -405,11 +428,6 @@ impl WeaveWindow {
             window,
             cx,
         );
-    }
-
-    fn fail(&mut self, why: String, cx: &mut Context<Self>) {
-        self.status = Some(why);
-        cx.notify();
     }
 
     /// Whether the window may close now: yes with nothing unsaved (or once
@@ -436,22 +454,5 @@ impl WeaveWindow {
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |w, cx| w.should_close(window, cx)).unwrap_or(true)
         });
-    }
-
-    /// The toolbar's File button: the File menu, at the canvas's corner.
-    pub(crate) fn file_tool(&self, cx: &mut Context<Self>) -> AnyElement {
-        let handle = cx.entity().downgrade();
-        div()
-            .debug_selector(sel("tool:file".into()))
-            .child(crate::push_button(&self.style.theme, "tool:file", "File", true, cx).on_click(
-                move |window, cx| {
-                    let _ = handle.update(cx, |w, cx| {
-                        let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
-                        let open = crate::menu::MenuOp::Open { target: crate::menu::MenuTarget::File, at };
-                        w.dispatch_menu_command(crate::menu::MenuCommand::Menu(open), window, cx);
-                    });
-                },
-            ))
-            .into_any_element()
     }
 }

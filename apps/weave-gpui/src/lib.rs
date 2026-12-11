@@ -422,7 +422,7 @@ pub struct WeaveWindow {
     /// its scale, and the themes loaded from files.
     pub style: Style,
     /// The inline editors: text inputs, code, multi-line text, Markdown.
-    pub(crate) edits: EditBuffer,
+    pub edits: EditBuffer,
     /// The node panels ([`InspectorPanel`]): their tree and table views, the
     /// layouts dialog.
     pub inspector: InspectorPanel,
@@ -483,6 +483,99 @@ impl Style {
             panel_accent: false,
         }
     }
+
+    /// Run style command *command* on the style it changes: the theme in use,
+    /// the themes loaded from files, the panel accents, the grid and the wire
+    /// style. What only the window can do with it -- skin the chrome from the
+    /// theme, install a font scale, ask for a theme file, keep the settings --
+    /// comes back as a [`StyleEffect`] (`N16`), as a canvas handler's own
+    /// answers do ([`CanvasEffects`]).
+    pub(crate) fn apply_command(
+        &mut self,
+        canvas: &mut CanvasView<SharedClient>,
+        command: &menu::StyleCommand,
+    ) -> StyleEffect {
+        use menu::StyleCommand as C;
+        match command {
+            C::Theme(name) => {
+                StyleEffect { theme: Some(name.clone()), save_settings: true, ..StyleEffect::PLAIN }
+            }
+            C::LoadThemeAsking => StyleEffect { ask_for_theme_file: true, ..StyleEffect::PLAIN },
+            // See [`theme_file`]: draw in it and keep it for later sessions;
+            // `false`, and why in the status line, if it would not load.
+            C::LoadThemeFile(path) => match theme_file::load(path) {
+                Ok(theme) => {
+                    let name = theme.name.clone();
+                    self.file_themes.retain(|t| t.name != name);
+                    self.file_themes.push(theme);
+                    if !self.theme_files.iter().any(|p| p == path) {
+                        self.theme_files.push(path.clone());
+                    }
+                    StyleEffect { theme: Some(name), save_settings: true, ..StyleEffect::PLAIN }
+                }
+                Err(e) => StyleEffect { status: Some(e), ran: false, ..StyleEffect::PLAIN },
+            },
+            C::Grid(g) => {
+                canvas.grid_type = *g;
+                StyleEffect { save_settings: true, ..StyleEffect::PLAIN }
+            }
+            C::PanelAccent => {
+                self.panel_accent = !self.panel_accent;
+                StyleEffect { save_settings: true, ..StyleEffect::PLAIN }
+            }
+            C::Wires(wires) => {
+                canvas.set_wire_style(*wires);
+                StyleEffect { save_settings: true, ..StyleEffect::PLAIN }
+            }
+            C::FontScale(scale) => StyleEffect { font_scale: Some(*scale), ..StyleEffect::PLAIN },
+            C::NextPalette => {
+                let names = theme::BASIC_NAMES;
+                let i = names.iter().position(|n| *n == self.theme.lace).map_or(0, |i| (i + 1) % names.len());
+                let name = if self.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
+                StyleEffect { theme: Some(name), ..StyleEffect::PLAIN }
+            }
+            C::ToggleGeometry => {
+                let name =
+                    if self.theme.neo { self.theme.lace.clone() } else { format!("{}_neo", self.theme.lace) };
+                StyleEffect { theme: Some(name), ..StyleEffect::PLAIN }
+            }
+        }
+    }
+}
+
+/// What running a [`menu::StyleCommand`] asks of the window besides the style:
+/// the theme to draw in, the font scale to install, whether the settings keep
+/// the change, and the theme file to ask for. The style changes where the
+/// command runs ([`Style::apply_command`]); the rest is the window's.
+#[derive(Clone, Debug)]
+pub(crate) struct StyleEffect {
+    /// Draw in this theme once the style holds it: the kit's chrome, the
+    /// canvas's metrics and the dock's skin follow it.
+    pub(crate) theme: Option<String>,
+    /// Draw at this central font scale.
+    pub(crate) font_scale: Option<f32>,
+    /// Keep what the command changed in the settings file (the grid, the wire
+    /// style, the panel accents, the theme's name).
+    pub(crate) save_settings: bool,
+    /// Ask for a theme file, and draw in it once it loads.
+    pub(crate) ask_for_theme_file: bool,
+    /// Why a theme file would not load: the status line's.
+    pub(crate) status: Option<String>,
+    /// Whether the command ran at all (`false` for a theme file that would not
+    /// load).
+    pub(crate) ran: bool,
+}
+
+impl StyleEffect {
+    /// It ran, and nothing but the style changed.
+    const PLAIN: StyleEffect = StyleEffect {
+        theme: None,
+        font_scale: None,
+        save_settings: false,
+        ask_for_theme_file: false,
+        status: None,
+        ran: true,
+    };
 }
 
 /// What ties a window's view to the window it draws in.
@@ -616,7 +709,7 @@ impl weave_gpui_ext::ExtensionHost for WeaveHost {
     fn set_param(&self, uid: &str, name: &str, value: J, cx: &mut App) {
         let _ = self.window.update(cx, |w, cx| {
             let r = w.canvas.set_param(uid, name, value);
-            w.report(r);
+            report(&mut w.status, r);
             cx.notify();
         });
     }
@@ -642,6 +735,58 @@ impl weave_gpui_ext::ExtensionHost for WeaveHost {
             w.status = message;
             cx.notify();
         });
+    }
+}
+
+/// Measure extension bodies and controls for *canvas*, in the world units its
+/// metrics are in: a renderer's preferred sizes are logical pixels at font
+/// scale 1, as the node row constants are, so each is scaled by *font_scale*.
+///
+/// It reads the registry and the style's font scale and nothing else, so it is
+/// a function over those, not a method of the window (`N16`).
+fn install_measures(
+    canvas: &mut CanvasView<SharedClient>,
+    extensions: &weave_gpui_ext::ExtensionRegistry,
+    font_scale: f32,
+) {
+    let fs = f64::from(font_scale.max(0.1));
+    let reg = extensions.clone();
+    canvas.set_body_measure(Some(std::sync::Arc::new(move |node| {
+        let body = reg.body_renderer(&node.kind)?;
+        // Enforce a positive floor when a BodyRenderer keeps the default
+        // `preferred_height() == 0.0` so `node-body:{uid}` remains enclosed
+        // inside `NodeBox.rect`.
+        let h = body.preferred_height(node);
+        let h = if h > 0.0 { h } else { FIELD_ROW * 2.0 };
+        Some(weave_view::BodyExtent {
+            height: h * fs,
+            width: body.preferred_width(node) * fs,
+            full: body.placement() == weave_gpui_ext::BodyPlacement::Full,
+        })
+    })));
+    let reg = extensions.clone();
+    canvas.set_control_measure(Some(std::sync::Arc::new(move |f: &Field| {
+        let control = reg.control_arc(&f.kind)?;
+        let (height, width) = (control.preferred_height(f) * fs, control.preferred_width(f) * fs);
+        Some((control.row_size(f), height, width))
+    })));
+}
+
+/// Show *r* in the status line *status*: the refusal or failure in it, or the
+/// value when there is one.
+///
+/// A handler that can reach a status line borrows it on its own, so this is a
+/// function over the line and not a method of the window (`N16`).
+pub(crate) fn report<T>(status: &mut Option<String>, r: Result<T, weave_view::ViewError>) -> Option<T> {
+    match r {
+        Ok(v) => {
+            *status = None;
+            Some(v)
+        }
+        Err(e) => {
+            *status = Some(e.to_string());
+            None
+        }
     }
 }
 
@@ -712,7 +857,7 @@ impl WeaveWindow {
         // The window-close hook is the registry's: a new registry means a new
         // hook, so the next frame registers again (`observe_window_close`).
         self.host.window_closed = None;
-        self.install_measures();
+        install_measures(&mut self.canvas, &self.extensions, self.style.font_scale);
     }
 
     /// Everything that needs a window, done once: the close this view has to
@@ -742,7 +887,7 @@ impl WeaveWindow {
         }
         // The window's title, once: every later change goes through
         // `refresh_title`, from the handler that made it.
-        self.show_title(window);
+        self.file.show_title(window, self.unsaved());
         // The dock's first arrangement: the panel state the graph decides,
         // then the panels it holds, placed in the window that now exists.
         // After this one-shot, every arrangement is a handler's
@@ -790,60 +935,13 @@ impl WeaveWindow {
         }));
     }
 
-    /// Measure extension bodies and controls for the canvas, in the world
-    /// units its metrics are in: a renderer's preferred sizes are logical
-    /// pixels at font scale 1, as the node row constants are, so each is
-    /// scaled by the window's font scale.
-    fn install_measures(&mut self) {
-        let fs = f64::from(self.style.font_scale.max(0.1));
-        let reg = self.extensions.clone();
-        self.canvas.set_body_measure(Some(std::sync::Arc::new(move |node| {
-            let body = reg.body_renderer(&node.kind)?;
-            // Enforce a positive floor when a BodyRenderer keeps the default
-            // `preferred_height() == 0.0` so `node-body:{uid}` remains enclosed
-            // inside `NodeBox.rect`.
-            let h = body.preferred_height(node);
-            let h = if h > 0.0 { h } else { FIELD_ROW * 2.0 };
-            Some(weave_view::BodyExtent {
-                height: h * fs,
-                width: body.preferred_width(node) * fs,
-                full: body.placement() == weave_gpui_ext::BodyPlacement::Full,
-            })
-        })));
-        let reg = self.extensions.clone();
-        self.canvas.set_control_measure(Some(std::sync::Arc::new(move |f: &Field| {
-            let control = reg.control_arc(&f.kind)?;
-            let (height, width) = (control.preferred_height(f) * fs, control.preferred_width(f) * fs);
-            Some((control.row_size(f), height, width))
-        })));
-    }
-
     pub fn extensions(&self) -> &weave_gpui_ext::ExtensionRegistry {
         &self.extensions
-    }
-
-    /// A window pixel as a point in the canvas area.
-    fn local(&self, p: gpui_kit::Point<Pixels>) -> Point {
-        let o = self.cards.area.get().origin;
-        Point::new(f64::from(f32::from(p.x - o.x)), f64::from(f32::from(p.y - o.y)))
     }
 
     /// The canvas area, in its own pixels.
     pub(crate) fn screen(&self) -> Rect {
         self.cards.screen()
-    }
-
-    pub(crate) fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {
-        match r {
-            Ok(v) => {
-                self.status = None;
-                Some(v)
-            }
-            Err(e) => {
-                self.status = Some(e.to_string());
-                None
-            }
-        }
     }
 
     /// One poll, in the window, as a live window runs it: the toolbar's notice
@@ -919,6 +1017,37 @@ impl WeaveWindow {
         }
     }
 
+    /// Do what a style command asked for and could not do itself
+    /// ([`StyleEffect`], [`Style::apply_command`]): draw in the theme it named
+    /// (the kit's chrome, the canvas's metrics and the dock's skin follow it),
+    /// install the font scale, ask for the theme file, say why one would not
+    /// load, and keep what the settings keep.
+    pub(crate) fn apply_style_effect(
+        &mut self,
+        effect: StyleEffect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(scale) = effect.font_scale {
+            self.set_font_scale(scale, cx);
+        }
+        // A theme the style holds is drawn in, and the settings keep it; a
+        // name it has no theme for draws nothing, and keeps nothing either.
+        let applied = match &effect.theme {
+            Some(name) => self.set_theme(name, cx),
+            None => true,
+        };
+        if effect.ask_for_theme_file {
+            menu_run::load_theme_asking(window, cx);
+        }
+        if let Some(why) = effect.status {
+            self.status = Some(why);
+        }
+        if applied && effect.save_settings {
+            self.minimap_command(map::MapCommand::SaveSettings);
+        }
+    }
+
     /// Why an agent asked Weave to restart, while the banner is up (§17.3).
     pub fn relaunch_banner(&self) -> Option<&str> {
         self.relaunch.banner.as_deref()
@@ -928,22 +1057,6 @@ impl WeaveWindow {
     /// person said yes. `None` until then.
     pub fn relaunch_intent(&self) -> Option<&str> {
         self.relaunch.intent.as_deref()
-    }
-
-    /// The banner's **Not now**: drop it, and keep working.
-    pub fn dismiss_relaunch_banner(&mut self) {
-        self.relaunch.banner = None;
-    }
-
-    /// The banner's **Restart**: a person said yes, so the intent is recorded
-    /// and the banner goes. Nothing is spawned and nothing is closed here — a
-    /// launcher restarts Weave (`--evaluate`, a packaged app's updater), which
-    /// is what keeps a test that presses it honest.
-    fn accept_relaunch(&mut self) {
-        if let Some(reason) = self.relaunch.banner.take() {
-            self.status = Some(format!("Restart asked for: {reason}. Save, then reopen Weave."));
-            self.relaunch.intent = Some(reason);
-        }
     }
 
     /// The uids the canvas has selected, in order (a shell test's assertion).
@@ -998,7 +1111,7 @@ impl WeaveWindow {
             }
         };
         self.group_dialog = None;
-        self.report(r);
+        report(&mut self.status, r);
         self.focus_canvas(window, cx);
         cx.notify();
     }
@@ -1016,13 +1129,13 @@ impl WeaveWindow {
                 C::SetParam { uid, field, value } => self.edit_field(&uid, &field, value, cx),
                 C::Press { uid, name } => {
                     let r = self.canvas.client.call("node.press", json!({"uid": uid, "action": name}));
-                    self.report(r);
+                    report(&mut self.status, r);
                     let r = self.canvas.sync();
-                    self.report(r);
+                    report(&mut self.status, r);
                 }
                 C::RememberPath { uid, name, path } if !path.trim().is_empty() => {
                     let r = self.canvas.remember_path(&uid, &name, &path);
-                    self.report(r);
+                    report(&mut self.status, r);
                 }
                 C::RememberPath { .. } => {}
                 C::TogglePin(key) => DockHost::toggle_pin(&self.canvas, &mut self.panels, &key, cx),
@@ -1071,7 +1184,7 @@ impl WeaveWindow {
             self.style.font_scale = scale;
             self.canvas.set_metrics(metrics_for(&self.style.theme, scale));
             // Rows and bodies grow with it, so their measures do too.
-            self.install_measures();
+            install_measures(&mut self.canvas, &self.extensions, self.style.font_scale);
             self.minimap_command(map::MapCommand::SaveSettings);
         }
     }
@@ -1095,7 +1208,7 @@ impl WeaveWindow {
         }
         self.canvas.set_metrics(metrics_for(&theme, self.style.font_scale));
         self.style.theme = theme;
-        self.install_measures();
+        install_measures(&mut self.canvas, &self.extensions, self.style.font_scale);
         self.docks.restyle_dock(cx);
         true
     }
@@ -1198,7 +1311,7 @@ impl Render for WeaveWindow {
         // do not have; see `DockHost::place` (N7).
         let this = cx.entity();
         self.docks.place(&mut dock_parts!(self), &this, window, cx);
-        let file_tool = self.file_tool(cx);
+        let file_tool = file::file_tool(&self.style, cx);
         let bar = menu::MenuBar::of(self);
         let toolbar = bar.toolbar(file_tool, cx);
         // §17.3: an agent's restart request, above the dock until a person

@@ -8,12 +8,20 @@
 //! them), the session file, the panels and layouts, the groups, the theme --
 //! and hands the open menu's own moves back to [`MenuController`].
 //!
-//! Only [`run`], [`step`] and [`window_command`] hold the whole
-//! [`WeaveWindow`]: they unpack the fields a command's own handler needs and
-//! hand those over. A handler reads and writes only what it is given (the
-//! canvas, the menus, the inline editors, the panels, the status line) and
-//! answers with what it cannot reach from them, so nothing here borrows the
-//! window it does not draw on.
+//! Only [`run`], [`step`], [`window_command`] and [`session_command`] hold
+//! the whole [`WeaveWindow`]: they unpack the fields a command's own handler
+//! needs and hand those over, bundled where a handler needs more than a few
+//! ([`MenuParts`], [`DockCommands`], the dock's own `DockParts`). A handler
+//! reads and writes only what it is given (the canvas, the menus, the inline
+//! editors, the panels, the status line) and answers with what it cannot reach
+//! from them, so nothing here borrows the window it does not draw on.
+//!
+//! [`window_command`] is one level: each family of the window's own commands is
+//! a call on the type that owns its state -- the [`crate::Style`], the dock and its
+//! panels, the canvas, the session file -- so no arm of it grows a second
+//! `match` of its own (`N16`). The one family that cannot be narrowed is the
+//! session's: opening a file replaces the scene every other handler draws
+//! from.
 //!
 //! [`WeaveWindow::dispatch_menu_command`] is the only way in, and it commits
 //! what an editor still holds once before it gets here; nothing here
@@ -28,13 +36,92 @@ use weave_view::field_menu::{self, FieldCommand};
 use weave_view::form::{Field, Widget};
 use weave_view::{CanvasView, Point, Rect, actions};
 
+use crate::dock::DockParts;
 use crate::edit_buffer::EditBuffer;
+use crate::file::SessionFile;
 use crate::inspector_pane::InspectorPanel;
 use crate::menu::{
     GraphCommand, GroupCommand, LayoutCommand, MenuCommand, MenuController, MenuSnapshot, MenuTarget,
     PanelCommand, SessionCommand, StyleCommand, TextBox,
 };
-use crate::{DockHost, FieldKey, SharedClient, WeaveWindow, map::MapCommand, theme, theme_file};
+use crate::{DockHost, FieldKey, Relaunch, SharedClient, WeaveWindow, map::MapCommand, report};
+
+// ---------------------------------------------------------------------------
+// What a command's own handler is given.
+
+/// The window parts a menu command's handler reads and writes, each borrowed
+/// on its own: the scene the right button went down on, the open menu, the
+/// extensions whose fields it offers, the editors whose held text a form row's
+/// menu reads, the panels' own views, and the status line a refusal goes to.
+///
+/// A handler takes these together instead of listing five or six of them
+/// (`N21`) and never the window: what it cannot reach from here it says in a
+/// [`crate::canvas_pane::CanvasEffect`], or hands back for the window to do.
+pub(crate) struct MenuParts<'a> {
+    /// The scene: the graph, its layout, the viewport and the gestures.
+    pub canvas: &'a mut CanvasView<SharedClient>,
+    /// The menus: the open one, its own input and the right-click state.
+    pub menus: &'a mut MenuController,
+    /// The registered extensions: node bodies and custom controls.
+    pub extensions: &'a ExtensionRegistry,
+    /// The inline editors, whose held text and capabilities a menu reads.
+    pub edits: &'a EditBuffer,
+    /// The panels' own views: the rows a field menu is about.
+    pub inspector: &'a mut InspectorPanel,
+    /// The last refusal or failure, shown in the toolbar.
+    pub status: &'a mut Option<String>,
+}
+
+/// Window *w*'s [`MenuParts`], each field borrowed on its own.
+///
+/// It expands where the borrow is taken, so nothing in this module holds a
+/// borrowing struct over the window -- the rule [`DockParts`] keeps for the
+/// dock (`N2`), here for the menus.
+macro_rules! menu_parts {
+    ($w:expr) => {
+        $crate::menu_run::MenuParts {
+            canvas: &mut $w.canvas,
+            menus: &mut $w.menus,
+            extensions: &$w.extensions,
+            edits: &$w.edits,
+            inspector: &mut $w.inspector,
+            status: &mut $w.status,
+        }
+    };
+}
+
+/// The window parts a panel or layout command reads and writes, each borrowed
+/// on its own: the dock that arranges them, the panels it places (with the
+/// extensions and the canvas focus the dock needs, [`DockParts`]), the scene
+/// its mirrors follow, the file its layouts are kept in, and the panels' own
+/// views (the Manage Layouts dialog's draft).
+pub(crate) struct DockCommands<'a> {
+    /// The dock: the `DockArea`, its skin, and the arrangement a layout
+    /// leaves waiting for a window.
+    pub docks: &'a mut DockHost,
+    /// The panels it places, the extensions whose docks it hosts and the
+    /// canvas focus its centre panel takes.
+    pub parts: DockParts<'a>,
+    /// The scene the mirrored panels follow and a layout is applied to.
+    pub canvas: &'a CanvasView<SharedClient>,
+    /// The session file the layouts are kept in.
+    pub file: &'a mut SessionFile,
+    /// The panels' own views: the Manage Layouts dialog's draft and rows.
+    pub inspector: &'a mut InspectorPanel,
+}
+
+/// Window *w*'s [`DockCommands`], each field borrowed on its own.
+macro_rules! dock_commands {
+    ($w:expr) => {
+        $crate::menu_run::DockCommands {
+            docks: &mut $w.docks,
+            parts: $crate::dock::dock_parts!($w),
+            canvas: &$w.canvas,
+            file: &mut $w.file,
+            inspector: &mut $w.inspector,
+        }
+    };
+}
 
 /// Run *command* on *w*, and whatever it asks for in turn, each before
 /// what comes after it (as a call would). `false` for an unknown canvas
@@ -74,8 +161,8 @@ fn step(
         }
         // A canvas command, or a layout's name (which is the dock's).
         MenuCommand::Action(id) => {
-            let screen = w.screen();
-            let ran = canvas_action(&mut w.canvas, &mut w.menus, &mut w.status, screen, id);
+            let screen = w.cards.screen();
+            let ran = canvas_action(&mut menu_parts!(w), screen, id);
             if !ran.handled {
                 let at = actions::LAYOUTS.iter().position(|l| *l == id);
                 let applied = at.is_some_and(|i| w.docks.apply_layout_at(&w.canvas, &mut w.panels, i, cx));
@@ -93,33 +180,24 @@ fn step(
             (true, Vec::new())
         }
         MenuCommand::ContextMenu(p) => {
-            let then =
-                context_menu(&mut w.canvas, &mut w.menus, &w.extensions, &w.edits, &w.inspector, p, cx);
+            let then = context_menu(&mut menu_parts!(w), p, cx);
             (true, then)
         }
         // A form edit is one `param.set`, which the canvas sends.
         MenuCommand::Field { uid, name, command } => {
-            let edit = field_command(
-                &w.canvas,
-                &w.extensions,
-                &mut w.inspector,
-                &mut w.status,
-                (&uid, &name),
-                &command,
-                cx,
-            );
+            let edit = field_command(&mut menu_parts!(w), (&uid, &name), &command, cx);
             if let Some((uid, field, value)) = edit {
                 w.edit_field(&uid, &field, value, cx);
             }
             (true, Vec::new())
         }
-        MenuCommand::Graph(command) => (graph_command(&mut w.canvas, &mut w.status, command), Vec::new()),
+        MenuCommand::Graph(command) => (graph_command(&mut menu_parts!(w), command), Vec::new()),
         MenuCommand::FocusCanvas => {
             w.focus_canvas(window, cx);
             (true, Vec::new())
         }
         MenuCommand::Text { uid, name, edit } => {
-            w.text_edit(&uid, &name, edit, window, cx);
+            w.edits.text_edit(&uid, &name, edit, window, cx);
             (true, Vec::new())
         }
         // The session, the panels, the layouts, the groups, the theme, the
@@ -156,28 +234,19 @@ impl Ran {
 /// Run the canvas command *id* (`weave_view::actions`): what its key, its
 /// menu entry and its toolbar button do. Not `handled` for an id that is no
 /// canvas command.
-fn canvas_action(
-    canvas: &mut CanvasView<SharedClient>,
-    menus: &mut MenuController,
-    status: &mut Option<String>,
-    screen: Rect,
-    id: &str,
-) -> Ran {
-    if let Some(ran) = history_action(canvas, status, id) {
+fn canvas_action(parts: &mut MenuParts<'_>, screen: Rect, id: &str) -> Ran {
+    if let Some(ran) = history_action(parts, id) {
         return ran;
     }
-    if let Some(ran) = graph_action(canvas, status, id) {
+    if let Some(ran) = graph_action(parts, id) {
         return ran;
     }
-    view_action(canvas, menus, screen, id).unwrap_or_default()
+    view_action(parts, screen, id).unwrap_or_default()
 }
 
 /// Undo, redo and evaluate: each changes what the title shows.
-fn history_action(
-    canvas: &mut CanvasView<SharedClient>,
-    status: &mut Option<String>,
-    id: &str,
-) -> Option<Ran> {
+fn history_action(parts: &mut MenuParts<'_>, id: &str) -> Option<Ran> {
+    let canvas = &mut *parts.canvas;
     let r = match id {
         actions::UNDO => canvas.undo().map(drop),
         actions::REDO => canvas.redo().map(drop),
@@ -185,12 +254,13 @@ fn history_action(
         actions::EVALUATE => canvas.evaluate().map(drop),
         _ => return None,
     };
-    reported(status, r);
+    report(parts.status, r);
     Some(Ran::TITLE)
 }
 
 /// The commands that change the graph.
-fn graph_action(canvas: &mut CanvasView<SharedClient>, status: &mut Option<String>, id: &str) -> Option<Ran> {
+fn graph_action(parts: &mut MenuParts<'_>, id: &str) -> Option<Ran> {
+    let canvas = &mut *parts.canvas;
     let r = match id {
         actions::COPY => canvas.copy().map(drop),
         actions::PASTE => {
@@ -205,7 +275,7 @@ fn graph_action(canvas: &mut CanvasView<SharedClient>, status: &mut Option<Strin
         actions::ARRANGE => canvas.arrange().map(drop),
         _ => return None,
     };
-    reported(status, r);
+    report(parts.status, r);
     Some(Ran::PLAIN)
 }
 
@@ -222,12 +292,8 @@ fn paste_point(canvas: &CanvasView<SharedClient>) -> Point {
 }
 
 /// The commands that change the view, not the graph.
-fn view_action(
-    canvas: &mut CanvasView<SharedClient>,
-    menus: &mut MenuController,
-    screen: Rect,
-    id: &str,
-) -> Option<Ran> {
+fn view_action(parts: &mut MenuParts<'_>, screen: Rect, id: &str) -> Option<Ran> {
+    let canvas = &mut *parts.canvas;
     match id {
         actions::FIT => {
             canvas.fit(screen);
@@ -249,7 +315,7 @@ fn view_action(
         actions::GRID_SNAP => canvas.grid_snap = !canvas.grid_snap,
         actions::CANCEL => {
             canvas.cancel();
-            menus.dismiss();
+            parts.menus.dismiss();
             return Some(Ran::PLAIN);
         }
         _ => return None,
@@ -262,42 +328,19 @@ fn view_action(
     })
 }
 
-/// Show *r* in the status line, as [`WeaveWindow::report`] does: what a
-/// handler holding the canvas and the status line can make of a refusal.
-fn reported<T>(status: &mut Option<String>, r: Result<T, weave_view::ViewError>) -> Option<T> {
-    match r {
-        Ok(v) => {
-            *status = None;
-            Some(v)
-        }
-        Err(e) => {
-            *status = Some(e.to_string());
-            None
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // The right-click menus.
 
 /// The menu a right-click at the canvas point *p* opens: a field's (pressed
 /// on a form row), a node's (it becomes the selection unless it is in it),
 /// a port's, a wire's, or the canvas's own.
-fn context_menu(
-    canvas: &mut CanvasView<SharedClient>,
-    menus: &mut MenuController,
-    extensions: &ExtensionRegistry,
-    edits: &EditBuffer,
-    inspector: &InspectorPanel,
-    p: Point,
-    cx: &mut Context<WeaveWindow>,
-) -> Vec<MenuCommand> {
-    let at = canvas.viewport.to_world(p);
-    let target = match field_target(canvas, menus, extensions, edits, inspector, cx) {
+fn context_menu(parts: &mut MenuParts<'_>, p: Point, cx: &mut Context<WeaveWindow>) -> Vec<MenuCommand> {
+    let at = parts.canvas.viewport.to_world(p);
+    let target = match field_target(parts, cx) {
         Some(target) => target,
         None => {
-            menus.color_member = caption_member(canvas, p, at);
-            hit_target(canvas, p)
+            parts.menus.color_member = caption_member(parts.canvas, p, at);
+            hit_target(parts.canvas, p)
         }
     };
     vec![MenuCommand::Menu(crate::menu::MenuOp::Open { target, at })]
@@ -305,18 +348,11 @@ fn context_menu(
 
 /// The field menu's target, when the right button went down on a form row
 /// with a field menu.
-fn field_target(
-    canvas: &CanvasView<SharedClient>,
-    menus: &mut MenuController,
-    extensions: &ExtensionRegistry,
-    edits: &EditBuffer,
-    inspector: &InspectorPanel,
-    cx: &mut Context<WeaveWindow>,
-) -> Option<MenuTarget> {
-    let (node, field) = menus.right_field.take()?;
-    crate::inspector_pane::menu_field(canvas, extensions, &node, &field)?;
+fn field_target(parts: &mut MenuParts<'_>, cx: &mut Context<WeaveWindow>) -> Option<MenuTarget> {
+    let (node, field) = parts.menus.right_field.take()?;
+    crate::inspector_pane::menu_field(parts.canvas, parts.extensions, &node, &field)?;
     let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
-    let text = edits.inputs.get(&FieldKey::node(&node, &field)).map(|state| {
+    let text = parts.edits.inputs.get(&FieldKey::node(&node, &field)).map(|state| {
         let s = state.read(cx);
         let caps = s.context_menu_capabilities();
         TextBox {
@@ -325,7 +361,7 @@ fn field_target(
             has_text: !s.value().is_empty(),
         }
     });
-    let row = inspector.selected_path(&node, &field, cx);
+    let row = parts.inspector.selected_path(&node, &field, cx);
     Some(MenuTarget::Field { node, field, can_paste, text, row })
 }
 
@@ -392,15 +428,12 @@ type FieldEdit = (String, Field, J);
 /// Run a field menu entry on (*uid*, *name*): an edit (one `param.set`), or
 /// the clipboard. The edit itself is handed back for the window to send.
 fn field_command(
-    canvas: &CanvasView<SharedClient>,
-    extensions: &ExtensionRegistry,
-    inspector: &mut InspectorPanel,
-    status: &mut Option<String>,
+    parts: &mut MenuParts<'_>,
     (uid, name): (&str, &str),
     command: &FieldCommand,
     cx: &mut Context<WeaveWindow>,
 ) -> Option<FieldEdit> {
-    let (field, default) = crate::inspector_pane::menu_field(canvas, extensions, uid, name)?;
+    let (field, default) = crate::inspector_pane::menu_field(parts.canvas, parts.extensions, uid, name)?;
     match command {
         FieldCommand::CopyValue => {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(field_menu::copy_text(&field)));
@@ -412,14 +445,14 @@ fn field_command(
         }
         FieldCommand::SetAccess { .. } if matches!(field.widget, Widget::PermissionTree { .. }) => {
             let value = field_menu::apply(&field, command, default.as_ref(), None)?;
-            set_access(inspector, (uid, name), &field, value, cx)
+            set_access(parts.inspector, (uid, name), &field, value, cx)
         }
         _ => {
             let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
             match field_menu::apply(&field, command, default.as_ref(), clipboard.as_deref()) {
                 Some(value) if value != field.value => Some((uid.to_string(), field.clone(), value)),
                 None if *command == FieldCommand::PasteValue => {
-                    *status = Some(format!("{name}: the clipboard holds no value for it"));
+                    *parts.status = Some(format!("{name}: the clipboard holds no value for it"));
                     None
                 }
                 _ => None,
@@ -459,11 +492,8 @@ fn set_access(
 // The graph commands.
 
 /// Place, connect and remove: the canvas's own edits, one undo step each.
-fn graph_command(
-    canvas: &mut CanvasView<SharedClient>,
-    status: &mut Option<String>,
-    command: GraphCommand,
-) -> bool {
+fn graph_command(parts: &mut MenuParts<'_>, command: GraphCommand) -> bool {
+    let canvas = &mut *parts.canvas;
     let r = match command {
         GraphCommand::Place { kind, at } => canvas.add_node(&kind, at).map(drop),
         GraphCommand::PlaceConnected { kind, port, at, from: (node, from, output) } => {
@@ -474,7 +504,7 @@ fn graph_command(
         }
         GraphCommand::DeleteWire(wire) => canvas.remove_wire(&wire),
     };
-    reported(status, r);
+    report(parts.status, r);
     true
 }
 
@@ -482,10 +512,11 @@ fn graph_command(
 // The window's own commands: the session, the panels and layouts, the groups,
 // the theme and the relaunch banner.
 
-/// The commands no narrow handler can run: each is a call on [`WeaveWindow`]
-/// or on [`DockHost`] with the whole window (the session file, the dock's
-/// panels and layouts, the group dialogs, the theme and its files, the
-/// relaunch banner). Everything else is `false`: it was not one of these.
+/// One level, one arm to a family (`N16`): which of the window's own commands
+/// *command* is, and the call that runs it on the type that owns its state --
+/// the [`crate::Style`], the dock and its panels, the canvas, the session file.
+/// No arm matches a second time, so this stays a router and each family's
+/// handler stays small. Everything else is `false`: it was not one of these.
 fn window_command(
     w: &mut WeaveWindow,
     command: MenuCommand,
@@ -493,148 +524,32 @@ fn window_command(
     cx: &mut Context<WeaveWindow>,
 ) -> (bool, Vec<MenuCommand>) {
     let done = match command {
-        MenuCommand::Session(command) => {
-            match command {
-                SessionCommand::New => w.new_session_asking(window, cx),
-                SessionCommand::Open => w.open_asking(window, cx),
-                SessionCommand::Save => w.save_then(None, window, cx),
-                SessionCommand::SaveAs => w.save_as_then(None, window, cx),
-                SessionCommand::OpenPath(path) => w.open_path_asking(path, window, cx),
-            }
-            true
-        }
-        MenuCommand::Panel(command) => {
-            match command {
-                PanelCommand::AddInspector => {
-                    DockHost::add_inspector(&mut w.panels, cx);
-                }
-                PanelCommand::Toggle(key) => {
-                    let hidden = w.panels.get(&key).is_some_and(|p| p.hidden);
-                    w.panels.set_hidden(&key, !hidden);
-                }
-                PanelCommand::ToggleExt(id) => w.docks.toggle_ext_panel(&w.extensions, &id, cx),
-                PanelCommand::ShowAll => {
-                    w.panels.show_all();
-                    DockHost::show_all_ext_panels(&mut w.docks);
-                }
-                PanelCommand::HideAll => {
-                    w.panels.hide_all();
-                    DockHost::hide_all_ext_panels(&mut w.docks);
-                }
-                PanelCommand::CloseAll => {
-                    w.panels.close_all();
-                    DockHost::hide_all_ext_panels(&mut w.docks);
-                }
-                PanelCommand::Mirror(target) => {
-                    DockHost::mirror_node(&w.canvas, &mut w.panels, &target, cx);
-                }
-                PanelCommand::CloseMirror(target) => {
-                    DockHost::close_panel(&mut w.panels, &weave_view::panels::mirror_key(&target), cx)
-                }
-            }
-            true
-        }
+        MenuCommand::Session(command) => session_command(w, command, window, cx),
+        MenuCommand::Panel(command) => panel_command(&mut dock_commands!(w), command, cx),
         MenuCommand::Layout(command) => {
-            match command {
-                LayoutCommand::Apply(i) => {
-                    if w.docks.apply_layout_at(&w.canvas, &mut w.panels, i, cx) {
-                        DockHost::apply_pending_layout(w, cx);
-                    }
-                }
-                LayoutCommand::Add => {
-                    w.docks.add_layout(&mut w.panels, &mut w.file, cx);
-                }
-                LayoutCommand::Replace => w.docks.replace_layout(&mut w.panels, &mut w.file, cx),
-                LayoutCommand::Manage => DockHost::manage_layouts(&w.panels, &mut w.inspector, window, cx),
+            let waits = layout_command(&mut dock_commands!(w), command, window, cx);
+            if waits {
+                // An arrangement is `DockArea` work in `&mut Window`: it is the
+                // one piece of the dock's work that cannot borrow its parts, so
+                // it comes back here (`N6`).
+                DockHost::apply_pending_layout(w, cx);
             }
             true
         }
         MenuCommand::Group(command) => {
-            let r = match command {
-                GroupCommand::Configure(group) => {
-                    w.group_dialog_action(crate::group_dialog::GroupDialogAction::Open(group), window, cx);
-                    return (true, Vec::new());
-                }
-                GroupCommand::ToggleMinimized(group) => w.canvas.toggle_group_minimized(&group).map(drop),
-                GroupCommand::Color { member: Some(m), color } => w.canvas.set_node_color(&m, color),
-                GroupCommand::Color { member: None, color } => w.canvas.set_color(color),
-            };
-            w.report(r);
+            if let Some(group) = group_command(&mut w.canvas, &mut w.status, command) {
+                w.group_dialog_action(crate::group_dialog::GroupDialogAction::Open(group), window, cx);
+            }
             true
         }
-        MenuCommand::Style(command) => match command {
-            StyleCommand::Theme(name) => {
-                if w.set_theme(&name, cx) {
-                    w.minimap_command(MapCommand::SaveSettings);
-                }
-                true
-            }
-            StyleCommand::LoadThemeAsking => {
-                load_theme_asking(window, cx);
-                true
-            }
-            // See [`theme_file`]: draw in it and keep it for later sessions;
-            // `false`, and why in the status line, if it would not load.
-            StyleCommand::LoadThemeFile(path) => match theme_file::load(&path) {
-                Ok(theme) => {
-                    let name = theme.name.clone();
-                    w.style.file_themes.retain(|t| t.name != name);
-                    w.style.file_themes.push(theme);
-                    if !w.style.theme_files.iter().any(|p| p == &path) {
-                        w.style.theme_files.push(path.clone());
-                    }
-                    w.set_theme(&name, cx);
-                    w.minimap_command(MapCommand::SaveSettings);
-                    true
-                }
-                Err(e) => {
-                    w.status = Some(e);
-                    false
-                }
-            },
-            StyleCommand::Grid(g) => {
-                w.canvas.grid_type = g;
-                w.minimap_command(MapCommand::SaveSettings);
-                true
-            }
-            StyleCommand::PanelAccent => {
-                w.style.panel_accent = !w.style.panel_accent;
-                w.minimap_command(MapCommand::SaveSettings);
-                true
-            }
-            StyleCommand::Wires(style) => {
-                w.canvas.set_wire_style(style);
-                w.minimap_command(MapCommand::SaveSettings);
-                true
-            }
-            StyleCommand::FontScale(scale) => {
-                w.set_font_scale(scale, cx);
-                true
-            }
-            StyleCommand::NextPalette => {
-                let names = theme::BASIC_NAMES;
-                let i =
-                    names.iter().position(|n| *n == w.style.theme.lace).map_or(0, |i| (i + 1) % names.len());
-                let name = if w.style.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
-                w.set_theme(&name, cx);
-                true
-            }
-            StyleCommand::ToggleGeometry => {
-                let name = if w.style.theme.neo {
-                    w.style.theme.lace.clone()
-                } else {
-                    format!("{}_neo", w.style.theme.lace)
-                };
-                w.set_theme(&name, cx);
-                true
-            }
-        },
+        MenuCommand::Style(command) => {
+            let effect = w.style.apply_command(&mut w.canvas, &command);
+            let ran = effect.ran;
+            w.apply_style_effect(effect, window, cx);
+            ran
+        }
         MenuCommand::Relaunch { restart } => {
-            if restart {
-                w.accept_relaunch()
-            } else {
-                w.dismiss_relaunch_banner()
-            }
+            relaunch(&mut w.relaunch, &mut w.status, restart);
             true
         }
         _ => false,
@@ -642,8 +557,123 @@ fn window_command(
     (done, Vec::new())
 }
 
-/// Ask for a theme file, and load it.
-fn load_theme_asking(window: &mut Window, cx: &mut Context<WeaveWindow>) {
+/// The session commands: New, Open, Save, Save As, and a path a host named.
+/// They replace the file and the scene every other handler reads from, so they
+/// are the one family that runs on the window itself -- the editors' flush
+/// points and the dock's new arrangement go with them -- one command at a time.
+fn session_command(
+    w: &mut WeaveWindow,
+    command: SessionCommand,
+    window: &mut Window,
+    cx: &mut Context<WeaveWindow>,
+) -> bool {
+    match command {
+        SessionCommand::New => w.new_session_asking(window, cx),
+        SessionCommand::Open => w.open_asking(window, cx),
+        SessionCommand::Save => w.save_then(None, window, cx),
+        SessionCommand::SaveAs => w.save_as_then(None, window, cx),
+        SessionCommand::OpenPath(path) => w.open_path_asking(path, window, cx),
+    }
+    true
+}
+
+/// The panel commands: what the Panels menu and a node's Add Mirror entry do to
+/// the panels the dock places, and to the extension docks beside them.
+fn panel_command(dock: &mut DockCommands<'_>, command: PanelCommand, cx: &mut Context<WeaveWindow>) -> bool {
+    match command {
+        PanelCommand::AddInspector => {
+            DockHost::add_inspector(dock.parts.panels, cx);
+        }
+        PanelCommand::Toggle(key) => {
+            let hidden = dock.parts.panels.get(&key).is_some_and(|p| p.hidden);
+            dock.parts.panels.set_hidden(&key, !hidden);
+        }
+        PanelCommand::ToggleExt(id) => dock.docks.toggle_ext_panel(dock.parts.extensions, &id, cx),
+        PanelCommand::ShowAll => {
+            dock.parts.panels.show_all();
+            DockHost::show_all_ext_panels(dock.docks);
+        }
+        PanelCommand::HideAll => {
+            dock.parts.panels.hide_all();
+            DockHost::hide_all_ext_panels(dock.docks);
+        }
+        PanelCommand::CloseAll => {
+            dock.parts.panels.close_all();
+            DockHost::hide_all_ext_panels(dock.docks);
+        }
+        PanelCommand::Mirror(target) => {
+            DockHost::mirror_node(dock.canvas, dock.parts.panels, &target, cx);
+        }
+        PanelCommand::CloseMirror(target) => {
+            DockHost::close_panel(dock.parts.panels, &weave_view::panels::mirror_key(&target), cx)
+        }
+    }
+    true
+}
+
+/// The layout commands: apply one (Ctrl+1...9, Alt+1...9, the Layouts menu) and
+/// keep or name them. `true` when one was applied and its arrangement waits for
+/// a window, which only the window can give it.
+fn layout_command(
+    dock: &mut DockCommands<'_>,
+    command: LayoutCommand,
+    window: &mut Window,
+    cx: &mut Context<WeaveWindow>,
+) -> bool {
+    match command {
+        LayoutCommand::Apply(i) => dock.docks.apply_layout_at(dock.canvas, dock.parts.panels, i, cx),
+        LayoutCommand::Add => {
+            dock.docks.add_layout(dock.parts.panels, dock.file, cx);
+            false
+        }
+        LayoutCommand::Replace => {
+            dock.docks.replace_layout(dock.parts.panels, dock.file, cx);
+            false
+        }
+        LayoutCommand::Manage => {
+            DockHost::manage_layouts(dock.parts.panels, dock.inspector, window, cx);
+            false
+        }
+    }
+}
+
+/// The group commands: the canvas's own edits (one undo step each), and the
+/// one that opens a dialog, whose group it is handed back for the window to
+/// open (`None` for the others).
+fn group_command(
+    canvas: &mut CanvasView<SharedClient>,
+    status: &mut Option<String>,
+    command: GroupCommand,
+) -> Option<String> {
+    let r = match command {
+        GroupCommand::Configure(group) => return Some(group),
+        GroupCommand::ToggleMinimized(group) => canvas.toggle_group_minimized(&group).map(drop),
+        GroupCommand::Color { member: Some(m), color } => canvas.set_node_color(&m, color),
+        GroupCommand::Color { member: None, color } => canvas.set_color(color),
+    };
+    report(status, r);
+    None
+}
+
+/// The relaunch banner's two answers (§17.3): **Not now** drops it, and
+/// **Restart** records the reason the agent gave and says what a person does
+/// next. Nothing is spawned and nothing is closed here -- a launcher restarts
+/// Weave (`--evaluate`, a packaged app's updater), which is what keeps a test
+/// that presses it honest.
+fn relaunch(relaunch: &mut Relaunch, status: &mut Option<String>, restart: bool) {
+    if !restart {
+        relaunch.banner = None;
+        return;
+    }
+    if let Some(reason) = relaunch.banner.take() {
+        *status = Some(format!("Restart asked for: {reason}. Save, then reopen Weave."));
+        relaunch.intent = Some(reason);
+    }
+}
+
+/// Ask for a theme file, and load it: what the Styles menu's Load Theme does
+/// once the style has said it should ([`crate::Style::apply_command`]).
+pub(crate) fn load_theme_asking(window: &mut Window, cx: &mut Context<WeaveWindow>) {
     let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
         files: true,
         directories: false,

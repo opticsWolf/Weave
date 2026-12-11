@@ -78,6 +78,12 @@ impl CanvasPane {
         let b = self.area.get();
         Rect::new(0.0, 0.0, f64::from(f32::from(b.size.width)), f64::from(f32::from(b.size.height)))
     }
+
+    /// A window pixel as a point in the canvas area.
+    pub(crate) fn local(&self, p: gpui_kit::Point<Pixels>) -> Point {
+        let o = self.area.get().origin;
+        Point::new(f64::from(f32::from(p.x - o.x)), f64::from(f32::from(p.y - o.y)))
+    }
 }
 
 /// The canvas's drawing: node cards, ports, groups, the scene's strokes and the
@@ -141,6 +147,15 @@ pub enum CanvasEffect {
     Focus,
     /// Commit what the editors hold and no longer have the keyboard for (`09`
     /// §A5.2), in the window the press was dispatched in.
+    ///
+    /// A press asks for it when it takes the press, before it runs the
+    /// gesture; the window does it once the handler has returned, so it comes
+    /// after the gesture did what it did (the selection moved, a title was
+    /// cancelled, a port's wires went off) and before every effect the gesture
+    /// pushed itself. The flush therefore reads the graph the gesture left, and
+    /// a field a double-click opens ([`CanvasEffect::Rename`], deferred to a
+    /// later frame) opens after the edit an editor held was committed, never
+    /// before it (`N19`).
     CommitHeldEdits,
     /// Commit every edit the editors hold, the one being typed in included: a
     /// reload that took that node away leaves nothing behind.
@@ -1861,14 +1876,14 @@ impl CanvasRenderer<'_> {
             self.state_slider(uid, lay.slider_x, v, pal.outline, pal.body, header_h)
                 .on_click(cx.listener(move |w, _, _, cx| {
                     let r = w.canvas.cycle_group_state(&u3);
-                    w.report(r);
+                    report(&mut w.status, r);
                     cx.notify();
                 }))
                 .into_any_element(),
             self.minimize_button(uid, lay.mini_x, header_h, gb.minimized, gb.ports_collapsed)
                 .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| {
                     let r = w.canvas.step_group_minimize(&u2, ev.modifiers().shift);
-                    w.report(r);
+                    report(&mut w.status, r);
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -2255,12 +2270,6 @@ impl CanvasController<'_> {
         let s = self.canvas.viewport.to_screen(world);
         let o = self.cards.area.get().origin;
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
-    }
-
-    /// A window pixel as a point in the canvas area.
-    pub(crate) fn local(&self, p: gpui_kit::Point<Pixels>) -> Point {
-        let o = self.cards.area.get().origin;
-        Point::new(f64::from(f32::from(p.x - o.x)), f64::from(f32::from(p.y - o.y)))
     }
 
     /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.

@@ -13,7 +13,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use crate::canvas_pane::CanvasPane;
-use crate::{TITLE_PX, WeaveWindow, sel};
+use crate::{TITLE_PX, WeaveWindow, report, sel};
 
 /// The key context of the title field.
 pub const TITLE_CONTEXT: &str = "WeaveTitle";
@@ -74,12 +74,12 @@ impl WeaveWindow {
                 spec.title = text;
                 spec.pos = (g.rect.x, g.rect.y);
                 let r = self.canvas.replace_group(spec.to_json(), "Rename group");
-                self.report(r);
+                report(&mut self.status, r);
             } else {
                 let r = self.canvas.client.call("node.rename", json!({"uid": edit.uid, "title": text}));
-                self.report(r);
+                report(&mut self.status, r);
                 let r = self.canvas.sync();
-                self.report(r);
+                report(&mut self.status, r);
             }
         }
         self.focus_canvas(window, cx);
@@ -101,6 +101,16 @@ impl CanvasPane {
     ///
     /// It reads the pane's own in-place edit; its keys and its closing are
     /// the window's (`title.rs`).
+    /// What the title field holds (tests read it).
+    pub fn title_value(&self, cx: &gpui_kit::App) -> Option<String> {
+        self.title_edit.as_ref().map(|e| e.input.read(cx).value().to_string())
+    }
+
+    /// The title being edited, if any (tests read it).
+    pub fn editing_title(&self) -> Option<SharedString> {
+        self.title_edit.as_ref().map(|e| SharedString::from(e.uid.clone()))
+    }
+
     pub(crate) fn title_field(
         &self,
         uid: &str,
@@ -141,17 +151,5 @@ impl CanvasPane {
                 )
                 .into_any_element(),
         )
-    }
-}
-
-impl WeaveWindow {
-    /// What the title field holds (tests read it).
-    pub fn title_value(&self, cx: &gpui_kit::App) -> Option<String> {
-        self.cards.title_edit.as_ref().map(|e| e.input.read(cx).value().to_string())
-    }
-
-    /// The title being edited, if any (tests read it).
-    pub fn editing_title(&self) -> Option<SharedString> {
-        self.cards.title_edit.as_ref().map(|e| SharedString::from(e.uid.clone()))
     }
 }
