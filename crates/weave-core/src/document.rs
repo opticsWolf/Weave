@@ -19,25 +19,24 @@
 //! so a host that already shares an engine (the `weave_rs.Engine` Python
 //! object) keeps doing so. Re-creating a removed node needs its kernel,
 //! which only the host can build for a Python definition: that is the
-//! [`NodeFactory`]. The native [`Catalog`] is one.
+//! [`NodeFactory`]. The native catalog ([`crate::kernels::Catalog`]) is one;
+//! it says so itself, so this module never names it.
 //!
-//! The state and the history are here; the rest is the three jobs beside
-//! them: `commands` holds the edits a host records, each one a step of the
-//! history; `doc_ops` applies an [`Op`] to the engine and returns its
-//! inverse; [`persist`] saves and loads the session.
+//! The state and the history are here, with the commands that record an
+//! edit as one step of it; `doc_ops` applies an [`Op`] to the engine and
+//! returns its inverse, over the state this document owns; [`persist`]
+//! saves and loads the session.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use crate::engine::{Engine, EngineError, NodeId};
-use crate::history::{Change, History, HistoryConfig, HistoryEvent, Kind, Pushed};
-use crate::kernels::Catalog;
-use crate::node::{Kernel, NodeSpec, NodeState};
+use crate::engine::{new_uid, Engine, EngineError, NodeId};
+use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
+use crate::node::{Kernel, NodeSpec, NodeState, Role, UiEffect};
 use crate::value::Value;
 
-mod commands;
 mod doc_ops;
 pub mod persist;
 
@@ -265,17 +264,6 @@ impl NodeFactory for Factories {
     }
 }
 
-impl NodeFactory for Catalog {
-    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
-        let e = self.for_class(class_name).or_else(|| self.get(class_name))?;
-        Some((e.spec.clone(), (e.make)()))
-    }
-
-    fn reject_class(&self, class_name: &str) -> Option<String> {
-        self.rejection(class_name).map(str::to_string)
-    }
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum DocError {
     #[error("no node with uid {0:?}")]
@@ -301,18 +289,80 @@ pub enum DocError {
     Engine(#[from] EngineError),
 }
 
+/// What the document keeps beside the engine: the live handle of every
+/// node by uid, the layout the engine does not hold, and the groups (C2).
+///
+/// One value, so applying an op takes the state it edits as one borrow
+/// beside the engine's (`doc_ops`) instead of reaching into the document
+/// for each map -- and the document owns that state rather than the three
+/// maps themselves, so nothing else can reach into it.
+#[derive(Debug, Default)]
+struct DocState {
+    /// Live engine handles by node uid (never reused: a re-created node
+    /// gets a new uid).
+    ids: HashMap<String, NodeId>,
+    /// Layout by node uid; a node with none sits where a fresh one does.
+    meta: HashMap<String, NodeMeta>,
+    /// Groups by uid, in the order they were made (C2).
+    groups: IndexMap<String, Group>,
+}
+
+impl DocState {
+    /// The live handle of `uid`. Survives nodes added behind the
+    /// document's back (a graph load): the map is rebuilt on a miss.
+    fn resolve(&mut self, eng: &Engine, uid: &str) -> Result<NodeId, DocError> {
+        if let Some(&id) = self.ids.get(uid) {
+            if eng.contains(id) && eng.uid(id).ok() == Some(uid) {
+                return Ok(id);
+            }
+        }
+        self.ids =
+            eng.node_ids().into_iter().filter_map(|id| Some((eng.uid(id).ok()?.to_string(), id))).collect();
+        self.ids.get(uid).copied().ok_or_else(|| DocError::NoNode(uid.to_string()))
+    }
+
+    /// A node's layout, defaulting to where a fresh node sits.
+    fn meta(&self, uid: &str) -> NodeMeta {
+        self.meta.get(uid).cloned().unwrap_or_default()
+    }
+
+    /// The group `member` is in, if any.
+    fn group_of(&self, member: &str) -> Option<&Group> {
+        self.groups.values().find(|g| g.members.iter().any(|m| m == member))
+    }
+
+    /// What it takes to bring `uid` back after removal.
+    fn snapshot(&mut self, eng: &Engine, uid: &str) -> Result<NodeSnapshot, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let params = eng
+            .params(id)?
+            .iter()
+            .filter(|(_, p)| !matches!(p.role, Role::Display | Role::Output | Role::Action))
+            .map(|(n, p)| (n.clone(), p.value.clone()))
+            .collect();
+        Ok(NodeSnapshot {
+            uid: uid.to_string(),
+            class_name: eng.class_name(id)?.to_string(),
+            title: eng.title(id)?.to_string(),
+            params,
+            kernel_state: eng.kernel_state(id)?,
+            state: eng.state(id)?,
+            meta: self.meta(uid),
+            facts: eng.facts(id)?.clone(),
+        })
+    }
+}
+
 pub struct Document {
     factory: Arc<dyn NodeFactory>,
-    ids: HashMap<String, NodeId>,
-    meta: HashMap<String, NodeMeta>,
+    /// The state every op changes (handles, layout, groups).
+    state: DocState,
     history: History<Op>,
     /// Count only the evaluations the pending edits set off (default).
     scoped_fence: bool,
     /// The saved entries of nodes a load could not build (placeholders,
     /// [`persist`]), by uid: written back as they came.
     placeholders: HashMap<String, serde_json::Value>,
-    /// Groups by uid, in the order they were made (C2).
-    groups: IndexMap<String, Group>,
 }
 
 impl Document {
@@ -323,12 +373,10 @@ impl Document {
     pub fn with_config(factory: Arc<dyn NodeFactory>, cfg: HistoryConfig) -> Self {
         Document {
             factory,
-            ids: HashMap::new(),
-            meta: HashMap::new(),
+            state: DocState::default(),
             history: History::new(cfg),
             scoped_fence: true,
             placeholders: HashMap::new(),
-            groups: IndexMap::new(),
         }
     }
 
@@ -351,27 +399,27 @@ impl Document {
     /// The live handle of `uid`. Survives nodes added behind the
     /// document's back (a graph load): the map is rebuilt on a miss.
     pub fn resolve(&mut self, eng: &Engine, uid: &str) -> Result<NodeId, DocError> {
-        doc_ops::resolve(eng, &mut self.ids, uid)
+        self.state.resolve(eng, uid)
     }
 
     pub fn meta(&self, uid: &str) -> NodeMeta {
-        doc_ops::meta_of(&self.meta, uid)
+        self.state.meta(uid)
     }
 
     // ── groups (C2) ──────────────────────────────────────────────
 
     /// Every group, in the order they were made.
     pub fn groups(&self) -> impl Iterator<Item = &Group> {
-        self.groups.values()
+        self.state.groups.values()
     }
 
     pub fn group(&self, uid: &str) -> Option<&Group> {
-        self.groups.get(uid)
+        self.state.groups.get(uid)
     }
 
     /// The group `member` is in, if any.
     pub fn group_of(&self, member: &str) -> Option<&Group> {
-        doc_ops::group_of(&self.groups, member)
+        self.state.group_of(member)
     }
 
     /// Put a group's current spec in the document without recording it:
@@ -379,23 +427,23 @@ impl Document {
     /// resized, relabelled) before it saves or records a change of it.
     /// A new uid is added at the end.
     pub fn set_group_quiet(&mut self, group: Group) {
-        self.groups.insert(group.uid.clone(), group);
+        self.state.groups.insert(group.uid.clone(), group);
     }
 
     /// Forget a group without recording it.
     pub fn drop_group_quiet(&mut self, uid: &str) -> Option<Group> {
-        self.groups.shift_remove(uid)
+        self.state.groups.shift_remove(uid)
     }
 
     /// Replace every group, without recording it (a host syncing what it
     /// shows before a save).
     pub fn set_groups_quiet(&mut self, groups: Vec<Group>) {
-        self.groups = groups.into_iter().map(|g| (g.uid.clone(), g)).collect();
+        self.state.groups = groups.into_iter().map(|g| (g.uid.clone(), g)).collect();
     }
 
     /// What it takes to bring `uid` back after removal.
     pub fn snapshot(&mut self, eng: &Engine, uid: &str) -> Result<NodeSnapshot, DocError> {
-        doc_ops::snapshot(eng, &mut self.ids, &self.meta, uid)
+        self.state.snapshot(eng, uid)
     }
 
     // ── applying ─────────────────────────────────────────────────
@@ -403,14 +451,278 @@ impl Document {
     /// Apply one operation; return the operations that undo it.
     ///
     /// The work is in [`doc_ops`]: one function per op kind, over the
-    /// engine and the document's own state (ids, layout, groups).
+    /// engine and the state this document owns.
     pub fn apply(&mut self, eng: &mut Engine, op: &Op) -> Result<Vec<Op>, DocError> {
-        doc_ops::apply(eng, &mut self.ids, &mut self.meta, &mut self.groups, self.factory.as_ref(), op)
+        doc_ops::apply(eng, &mut self.state, self.factory.as_ref(), op)
     }
 
     /// Apply `ops` in order; on failure undo what was applied and fail.
     pub fn apply_all(&mut self, eng: &mut Engine, ops: &[Op]) -> Result<Vec<Op>, DocError> {
-        doc_ops::apply_all(eng, &mut self.ids, &mut self.meta, &mut self.groups, self.factory.as_ref(), ops)
+        doc_ops::apply_all(eng, &mut self.state, self.factory.as_ref(), ops)
+    }
+
+    // ── recorded edits ───────────────────────────────────────────
+
+    /// Apply and record. The change joins the open macro (or opens one).
+    pub fn edit(
+        &mut self,
+        eng: &mut Engine,
+        label: &str,
+        kind: Kind,
+        ops: Vec<Op>,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let inverse = self.apply_all(eng, &ops)?;
+        Ok(self.history.push(Change { label: label.to_string(), kind, forward: ops, inverse }, now))
+    }
+
+    /// Apply and record one op: the shape every single-op edit has
+    /// ([`Document::connect`], [`Document::disconnect`],
+    /// [`Document::set_title`], the layout setters, ...).
+    fn edit_op(
+        &mut self,
+        eng: &mut Engine,
+        label: &str,
+        kind: Kind,
+        op: Op,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        self.edit(eng, label, kind, vec![op], now)
+    }
+
+    /// What [`Op::AddNode`] needs to make a fresh node of `class_name` (a
+    /// saved class name or a native kind) at `pos`, with a new uid. Nothing
+    /// is applied.
+    pub fn new_node(&self, class_name: &str, pos: (f64, f64)) -> Result<NodeSnapshot, DocError> {
+        self.refusal(class_name)?;
+        let (spec, _) =
+            self.factory.make(class_name).ok_or_else(|| DocError::UnknownClass(class_name.to_string()))?;
+        Ok(NodeSnapshot {
+            uid: new_uid(),
+            class_name: spec.class_name.clone(),
+            title: spec.title.clone(),
+            params: vec![],
+            kernel_state: Value::None,
+            state: NodeState::Normal,
+            meta: NodeMeta { pos, ..Default::default() },
+            facts: Value::None,
+        })
+    }
+
+    /// A new node of `class_name` at `pos`; returns its uid.
+    pub fn add_node(
+        &mut self,
+        eng: &mut Engine,
+        class_name: &str,
+        pos: (f64, f64),
+        now: u64,
+    ) -> Result<String, DocError> {
+        let snap = self.new_node(class_name, pos)?;
+        let (uid, label) = (snap.uid.clone(), format!("Add {}", snap.title));
+        self.edit(eng, &label, Kind::Structure, vec![Op::AddNode(Box::new(snap))], now)?;
+        Ok(uid)
+    }
+
+    /// Remove nodes. A group a removed node is in is dissolved first, in
+    /// the same step, as the canvas does (its other members stay).
+    pub fn remove_nodes(&mut self, eng: &mut Engine, uids: &[String], now: u64) -> Result<Pushed, DocError> {
+        let mut ops: Vec<Op> = Vec::new();
+        for uid in uids {
+            if let Some(group) = self.group_of(uid) {
+                let op = Op::RemoveGroup { uid: group.uid.clone() };
+                if !ops.iter().any(|o| matches!((o, &op), (Op::RemoveGroup { uid: a }, Op::RemoveGroup { uid: b }) if a == b)) {
+                    ops.push(op);
+                }
+            }
+        }
+        ops.extend(uids.iter().map(|u| Op::RemoveNode { uid: u.clone() }));
+        let label =
+            if uids.len() == 1 { "Remove node".to_string() } else { format!("Remove {} nodes", uids.len()) };
+        self.edit(eng, &label, Kind::Structure, ops, now)
+    }
+
+    pub fn connect(
+        &mut self,
+        eng: &mut Engine,
+        src: &str,
+        output: &str,
+        dst: &str,
+        input: &str,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        self.edit_op(eng, "Connect", Kind::Structure, Op::wire(src, output, dst, input), now)
+    }
+
+    pub fn disconnect(
+        &mut self,
+        eng: &mut Engine,
+        dst: &str,
+        input: &str,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        self.edit_op(eng, "Disconnect", Kind::Structure, Op::cut(dst, input), now)
+    }
+
+    /// A value edit (`WidgetValueCommand`). An unchanged value records
+    /// nothing.
+    pub fn set_param(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        value: Value,
+        coalesce: Coalesce,
+        now: u64,
+    ) -> Result<Option<Pushed>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        if eng.param(id, name)? == value {
+            return Ok(None);
+        }
+        let kind = Kind::Value { node: uid.into(), name: name.into(), coalesce };
+        let op = Op::SetParam { uid: uid.into(), name: name.into(), value };
+        self.edit(eng, &format!("Change '{name}'"), kind, vec![op], now).map(Some)
+    }
+
+    pub fn set_title(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        title: &str,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        self.edit_op(eng, "Rename node", Kind::Ui, Op::SetTitle { uid: uid.into(), title: title.into() }, now)
+    }
+
+    pub fn set_state(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        state: NodeState,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        self.edit_op(eng, "Change node state", Kind::Structure, Op::SetState { uid: uid.into(), state }, now)
+    }
+
+    pub fn move_nodes(
+        &mut self,
+        eng: &mut Engine,
+        moves: &[(String, (f64, f64))],
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let ops = moves
+            .iter()
+            .map(|(uid, pos)| Op::SetMeta {
+                uid: uid.clone(),
+                meta: NodeMeta { pos: *pos, ..self.meta(uid) },
+            })
+            .collect();
+        self.edit(eng, "Move nodes", Kind::Ui, ops, now)
+    }
+
+    pub fn resize_node(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        size: (f64, f64),
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let meta = NodeMeta { size: Some(size), ..self.meta(uid) };
+        self.edit_op(eng, "Resize node", Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
+    }
+
+    pub fn set_minimized(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        minimized: bool,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let meta = NodeMeta { minimized, ..self.meta(uid) };
+        self.edit_op(eng, "Toggle minimize", Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
+    }
+
+    /// Fold `uid`'s ports into its summary ports (or unfold them).
+    pub fn set_ports_collapsed(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        collapsed: bool,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let meta = NodeMeta { ports_collapsed: collapsed, ..self.meta(uid) };
+        let label = if collapsed { "Collapse ports" } else { "Expand ports" };
+        self.edit_op(eng, label, Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
+    }
+
+    /// Press the action `name` of `uid` (C2): its handler runs on the
+    /// engine and what it asks is applied in order. The control edits it
+    /// makes (`ui.set`) are recorded as one step named after the button
+    /// (`Press 'Start'`), so undo puts them back; displays, flags, labels,
+    /// the activity indicator and runs are not recorded. `None` when the
+    /// handler edited nothing. A handler that raised fails the press with
+    /// [`EngineError::Hook`], after what it asked first is applied and
+    /// recorded.
+    pub fn press(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<Option<Pushed>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let text = match eng.param(id, name)? {
+            Value::Str(s) if !s.is_empty() => s.to_string(),
+            _ => name.to_string(),
+        };
+        let (effects, error) = eng.run_action(id, name)?;
+        let (mut forward, mut inverses) = (Vec::new(), Vec::new());
+        for effect in effects {
+            match effect {
+                UiEffect::Set(param, value) => {
+                    if eng.param(id, &param)? == value {
+                        continue;
+                    }
+                    let op = Op::SetParam { uid: uid.into(), name: param, value };
+                    inverses.push(self.apply(eng, &op)?);
+                    forward.push(op);
+                }
+                other => eng.apply_ui(id, vec![other])?,
+            }
+        }
+        let pushed = (!forward.is_empty()).then(|| {
+            let inverse = inverses.into_iter().rev().flatten().collect();
+            self.history.push(
+                Change { label: format!("Press '{text}'"), kind: Kind::Structure, forward, inverse },
+                now,
+            )
+        });
+        match error {
+            Some(error) => Err(EngineError::Hook { node: id, name: name.into(), error }.into()),
+            None => Ok(pushed),
+        }
+    }
+
+    /// Group nodes (C2): `spec` is the group's description
+    /// (`GroupSpec.to_dict()`). Returns the group's uid. A layout-only
+    /// change: no evaluation waits on it.
+    pub fn group_nodes(
+        &mut self,
+        eng: &mut Engine,
+        spec: serde_json::Value,
+        now: u64,
+    ) -> Result<String, DocError> {
+        let group = Group::from_spec(spec)?;
+        let (uid, label) = (group.uid.clone(), format!("Group {} nodes", group.members.len()));
+        self.edit(eng, &label, Kind::Ui, vec![Op::AddGroup(Box::new(group))], now)?;
+        Ok(uid)
+    }
+
+    /// Dissolve a group; its members stay where the host put them.
+    pub fn ungroup(&mut self, eng: &mut Engine, uid: &str, now: u64) -> Result<Pushed, DocError> {
+        if !self.state.groups.contains_key(uid) {
+            return Err(DocError::NoGroup(uid.into()));
+        }
+        self.edit(eng, "Ungroup", Kind::Ui, vec![Op::RemoveGroup { uid: uid.into() }], now)
     }
 
     // ── history, through the document ────────────────────────────
@@ -461,15 +773,15 @@ impl Document {
     /// Tell the document a node's layout without recording it. The colour
     /// stays the node's ([`Document::set_color_quiet`] sets it).
     pub fn set_meta_quiet(&mut self, uid: &str, meta: NodeMeta) {
-        let color = self.meta(uid).color;
-        self.meta.insert(uid.to_string(), NodeMeta { color, ..meta });
+        let color = self.state.meta(uid).color;
+        self.state.meta.insert(uid.to_string(), NodeMeta { color, ..meta });
     }
 
     /// Tell the document a node's header colour without recording it.
     pub fn set_color_quiet(&mut self, uid: &str, color: Option<i64>) {
-        let mut meta = self.meta(uid);
+        let mut meta = self.state.meta(uid);
         meta.color = color;
-        self.meta.insert(uid.to_string(), meta);
+        self.state.meta.insert(uid.to_string(), meta);
     }
 
     // ── host-applied edits (R5d) ─────────────────────────────────
@@ -527,7 +839,6 @@ impl Document {
 mod tests {
     use super::*;
     use crate::engine::Event;
-    use crate::history::Coalesce;
     use crate::kernels::Catalog;
 
     struct T {
