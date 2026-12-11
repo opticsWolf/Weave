@@ -20,18 +20,25 @@
 //! object) keeps doing so. Re-creating a removed node needs its kernel,
 //! which only the host can build for a Python definition: that is the
 //! [`NodeFactory`]. The native [`Catalog`] is one.
+//!
+//! The state and the history are here; the rest is the three jobs beside
+//! them: `commands` holds the edits a host records, each one a step of the
+//! history; `doc_ops` applies an [`Op`] to the engine and returns its
+//! inverse; [`persist`] saves and loads the session.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use crate::engine::{new_uid, Engine, EngineError, Event, NodeId};
-use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
+use crate::engine::{Engine, EngineError, NodeId};
+use crate::history::{Change, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 use crate::kernels::Catalog;
-use crate::node::{Kernel, NodeSpec, NodeState, Role, UiEffect};
+use crate::node::{Kernel, NodeSpec, NodeState};
 use crate::value::Value;
 
+mod commands;
+mod doc_ops;
 pub mod persist;
 
 /// Canvas layout the engine does not keep.
@@ -336,10 +343,7 @@ impl Document {
     /// The factory's refusal of `class_name`, if it refuses it: a retired
     /// class never becomes a node, nor a ghost standing in for one.
     fn refusal(&self, class_name: &str) -> Result<(), DocError> {
-        match self.factory.reject_class(class_name) {
-            Some(reason) => Err(DocError::RejectedClass { class: class_name.to_string(), reason }),
-            None => Ok(()),
-        }
+        doc_ops::refusal(self.factory.as_ref(), class_name)
     }
 
     // ── uids ─────────────────────────────────────────────────────
@@ -347,18 +351,11 @@ impl Document {
     /// The live handle of `uid`. Survives nodes added behind the
     /// document's back (a graph load): the map is rebuilt on a miss.
     pub fn resolve(&mut self, eng: &Engine, uid: &str) -> Result<NodeId, DocError> {
-        if let Some(&id) = self.ids.get(uid) {
-            if eng.contains(id) && eng.uid(id).ok() == Some(uid) {
-                return Ok(id);
-            }
-        }
-        self.ids =
-            eng.node_ids().into_iter().filter_map(|id| Some((eng.uid(id).ok()?.to_string(), id))).collect();
-        self.ids.get(uid).copied().ok_or_else(|| DocError::NoNode(uid.to_string()))
+        doc_ops::resolve(eng, &mut self.ids, uid)
     }
 
     pub fn meta(&self, uid: &str) -> NodeMeta {
-        self.meta.get(uid).cloned().unwrap_or_default()
+        doc_ops::meta_of(&self.meta, uid)
     }
 
     // ── groups (C2) ──────────────────────────────────────────────
@@ -374,7 +371,7 @@ impl Document {
 
     /// The group `member` is in, if any.
     pub fn group_of(&self, member: &str) -> Option<&Group> {
-        self.groups.values().find(|g| g.members.iter().any(|m| m == member))
+        doc_ops::group_of(&self.groups, member)
     }
 
     /// Put a group's current spec in the document without recording it:
@@ -398,588 +395,22 @@ impl Document {
 
     /// What it takes to bring `uid` back after removal.
     pub fn snapshot(&mut self, eng: &Engine, uid: &str) -> Result<NodeSnapshot, DocError> {
-        let id = self.resolve(eng, uid)?;
-        let params = eng
-            .params(id)?
-            .iter()
-            .filter(|(_, p)| !matches!(p.role, Role::Display | Role::Output | Role::Action))
-            .map(|(n, p)| (n.clone(), p.value.clone()))
-            .collect();
-        Ok(NodeSnapshot {
-            uid: uid.to_string(),
-            class_name: eng.class_name(id)?.to_string(),
-            title: eng.title(id)?.to_string(),
-            params,
-            kernel_state: eng.kernel_state(id)?,
-            state: eng.state(id)?,
-            meta: self.meta(uid),
-            facts: eng.facts(id)?.clone(),
-        })
+        doc_ops::snapshot(eng, &mut self.ids, &self.meta, uid)
     }
 
     // ── applying ─────────────────────────────────────────────────
 
     /// Apply one operation; return the operations that undo it.
     ///
-    /// One helper per op kind below; each returns the inverse the history
-    /// records.
+    /// The work is in [`doc_ops`]: one function per op kind, over the
+    /// engine and the document's own state (ids, layout, groups).
     pub fn apply(&mut self, eng: &mut Engine, op: &Op) -> Result<Vec<Op>, DocError> {
-        match op {
-            Op::Host(_) => Err(DocError::HostOp),
-            Op::AddNode(snap) => self.apply_add_node(eng, snap),
-            Op::RemoveNode { uid } => self.apply_remove_node(eng, uid),
-            Op::Connect { src, output, dst, input } => self.apply_connect(eng, src, output, dst, input),
-            Op::Disconnect { dst, input } => self.apply_disconnect(eng, dst, input),
-            Op::SetParam { uid, name, value } => self.apply_set_param(eng, uid, name, value),
-            Op::SetTitle { uid, title } => self.apply_set_title(eng, uid, title),
-            Op::SetState { uid, state } => self.apply_set_state(eng, uid, *state),
-            Op::SetMeta { uid, meta } => self.apply_set_meta(eng, uid, meta),
-            Op::SetColor { uid, color } => self.apply_set_color(eng, uid, *color),
-            Op::AddPort { uid, name, datatype, output, description } => {
-                self.apply_add_port(eng, uid, name, datatype, *output, description)
-            }
-            Op::RemovePort { uid, name, output, description } => {
-                self.apply_remove_port(eng, uid, name, *output, description)
-            }
-            Op::AddGroup(group) => self.apply_add_group(eng, group),
-            Op::RemoveGroup { uid } => self.apply_remove_group(eng, uid),
-        }
-    }
-
-    /// [`Op::AddPort`]: add the port at the end of its side, undone by
-    /// removing it again.
-    fn apply_add_port(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        name: &str,
-        datatype: &str,
-        output: bool,
-        description: &str,
-    ) -> Result<Vec<Op>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        eng.add_port(id, name, datatype, output)?;
-        Ok(vec![Op::RemovePort {
-            uid: uid.to_string(),
-            name: name.to_string(),
-            output,
-            description: description.to_string(),
-        }])
-    }
-
-    /// [`Op::RemovePort`]: cut the port with its wires, undone by adding the
-    /// port back and reconnecting what it fed or was fed by.
-    fn apply_remove_port(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        name: &str,
-        output: bool,
-        description: &str,
-    ) -> Result<Vec<Op>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        let side = if output { eng.outputs(id)? } else { eng.inputs(id)? };
-        let datatype = side.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).unwrap_or_default();
-        // The wires the port had, to bring back after the port.
-        let mut wires = Vec::new();
-        if output {
-            for (dst, input) in eng.targets_of(id, name)? {
-                wires.push(Op::Connect {
-                    src: uid.to_string(),
-                    output: name.to_string(),
-                    dst: eng.uid(dst)?.to_string(),
-                    input,
-                });
-            }
-        } else if let Some((src, out)) = eng.source_of(id, name) {
-            wires.push(Op::Connect {
-                src: eng.uid(src)?.to_string(),
-                output: out,
-                dst: uid.to_string(),
-                input: name.to_string(),
-            });
-        }
-        eng.remove_port(id, name, output)?;
-        let mut inverse = vec![Op::AddPort {
-            uid: uid.to_string(),
-            name: name.to_string(),
-            datatype,
-            output,
-            description: description.to_string(),
-        }];
-        inverse.extend(wires);
-        Ok(inverse)
-    }
-
-    /// [`Op::AddNode`]: build the node and fill it in from the snapshot.
-    fn apply_add_node(&mut self, eng: &mut Engine, snap: &NodeSnapshot) -> Result<Vec<Op>, DocError> {
-        if self.resolve(eng, &snap.uid).is_ok() {
-            return Err(DocError::Duplicate(snap.uid.clone()));
-        }
-        // Before the factory is asked: a refused class is never
-        // built, whatever order the factories answer in.
-        self.refusal(&snap.class_name)?;
-        let (spec, kernel) = self
-            .factory
-            .make(&snap.class_name)
-            .ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
-        let id = eng.add_node(&spec, kernel);
-        eng.set_uid(id, &snap.uid)?;
-        // First, so a host has its view of the node before the
-        // title and state events below reach it.
-        eng.announce(Event::NodeAdded(id));
-        eng.set_title(id, &snap.title)?;
-        if !snap.facts.is_none() {
-            // Its shape first, so every saved value has its control.
-            if let Err(e) = eng.restore_shape(id, snap.facts.clone()) {
-                eng.remove_node(id).ok();
-                eng.announce(Event::NodeRemoved(snap.uid.clone()));
-                return Err(e.into());
-            }
-        }
-        for (name, value) in &snap.params {
-            eng.set_param_quiet(id, name, value.clone()).ok();
-        }
-        if !snap.kernel_state.is_none() {
-            eng.set_kernel_state(id, &snap.kernel_state)?;
-        }
-        if snap.state != NodeState::Normal && snap.state != NodeState::Error {
-            eng.set_state(id, snap.state)?;
-        }
-        self.ids.insert(snap.uid.clone(), id);
-        self.meta.insert(snap.uid.clone(), snap.meta.clone());
-        Ok(vec![Op::RemoveNode { uid: snap.uid.clone() }])
-    }
-
-    /// [`Op::AddGroup`]: make the group, refusing a member that is missing or
-    /// already in one, undone by dissolving it.
-    fn apply_add_group(&mut self, eng: &mut Engine, group: &Group) -> Result<Vec<Op>, DocError> {
-        if self.groups.contains_key(&group.uid) {
-            return Err(DocError::Duplicate(group.uid.clone()));
-        }
-        for member in &group.members {
-            self.resolve(eng, member)?;
-            if let Some(other) = self.group_of(member) {
-                return Err(DocError::Grouped { member: member.clone(), group: other.uid.clone() });
-            }
-        }
-        self.groups.insert(group.uid.clone(), group.clone());
-        eng.announce(Event::Group(group.uid.clone()));
-        Ok(vec![Op::RemoveGroup { uid: group.uid.clone() }])
-    }
-
-    /// [`Op::RemoveGroup`]: dissolve the group, its members staying.
-    fn apply_remove_group(&mut self, eng: &mut Engine, uid: &str) -> Result<Vec<Op>, DocError> {
-        let group = self.groups.shift_remove(uid).ok_or_else(|| DocError::NoGroup(uid.to_string()))?;
-        eng.announce(Event::Group(uid.to_string()));
-        Ok(vec![Op::AddGroup(Box::new(group))])
-    }
-
-    /// [`Op::RemoveNode`]: snapshot the node and its wires, then remove it.
-    fn apply_remove_node(&mut self, eng: &mut Engine, uid: &str) -> Result<Vec<Op>, DocError> {
-        if let Some(group) = self.group_of(uid) {
-            return Err(DocError::Grouped { member: uid.to_string(), group: group.uid.clone() });
-        }
-        let snap = self.snapshot(eng, uid)?;
-        let id = self.resolve(eng, uid)?;
-        let wires: Vec<Op> = eng
-            .connections()
-            .into_iter()
-            .filter(|(s, _, d, _)| *s == id || *d == id)
-            .map(|(s, out, d, input)| Op::Connect {
-                src: eng.uid(s).unwrap_or_default().to_string(),
-                output: out,
-                dst: eng.uid(d).unwrap_or_default().to_string(),
-                input,
-            })
-            .collect();
-        eng.remove_node(id)?;
-        eng.announce(Event::NodeRemoved(uid.to_string()));
-        self.ids.remove(uid);
-        self.meta.remove(uid);
-        let mut inverse = vec![Op::AddNode(Box::new(snap))];
-        inverse.extend(wires);
-        Ok(inverse)
-    }
-
-    /// [`Op::Connect`]: wire the pair, undone by cutting the input and putting
-    /// back what fed it before.
-    fn apply_connect(
-        &mut self,
-        eng: &mut Engine,
-        src: &str,
-        output: &str,
-        dst: &str,
-        input: &str,
-    ) -> Result<Vec<Op>, DocError> {
-        let s = self.resolve(eng, src)?;
-        let d = self.resolve(eng, dst)?;
-        let previous = eng.source_of(d, input);
-        eng.connect(s, output, d, input, false)?;
-        let mut inverse = vec![Op::cut(dst, input)];
-        if let Some((p, p_out)) = previous {
-            let src = eng.uid(p)?.to_string();
-            inverse.push(Op::wire(&src, &p_out, dst, input));
-        }
-        Ok(inverse)
-    }
-
-    /// [`Op::Disconnect`]: cut the wire feeding the input, undone by putting
-    /// its source back.
-    fn apply_disconnect(&mut self, eng: &mut Engine, dst: &str, input: &str) -> Result<Vec<Op>, DocError> {
-        let d = self.resolve(eng, dst)?;
-        let previous = eng.source_of(d, input);
-        eng.disconnect(d, input)?;
-        Ok(match previous {
-            Some((p, p_out)) => {
-                let src = eng.uid(p)?.to_string();
-                vec![Op::wire(&src, &p_out, dst, input)]
-            }
-            None => vec![],
-        })
-    }
-
-    /// [`Op::SetParam`]: set the control, undone with the value it held.
-    fn apply_set_param(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        name: &str,
-        value: &Value,
-    ) -> Result<Vec<Op>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        let old = eng.param(id, name)?;
-        eng.set_param(id, name, value.clone())?;
-        Ok(vec![Op::SetParam { uid: uid.to_string(), name: name.to_string(), value: old }])
-    }
-
-    /// [`Op::SetTitle`]: rename the node, undone with the title it held.
-    fn apply_set_title(&mut self, eng: &mut Engine, uid: &str, title: &str) -> Result<Vec<Op>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        let old = eng.title(id)?.to_string();
-        eng.set_title(id, title)?;
-        Ok(vec![Op::SetTitle { uid: uid.to_string(), title: old }])
-    }
-
-    /// [`Op::SetState`]: change the node's state, undone with the one it held.
-    fn apply_set_state(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        state: NodeState,
-    ) -> Result<Vec<Op>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        let old = eng.state(id)?;
-        eng.set_state(id, state)?;
-        Ok(vec![Op::SetState { uid: uid.to_string(), state: old }])
-    }
-
-    /// [`Op::SetMeta`]: layout only, so the colour stays the node's.
-    fn apply_set_meta(&mut self, eng: &mut Engine, uid: &str, meta: &NodeMeta) -> Result<Vec<Op>, DocError> {
-        self.resolve(eng, uid)?;
-        let old = self.meta(uid);
-        // Layout only: the colour stays the node's.
-        self.meta.insert(uid.to_string(), NodeMeta { color: old.color, ..meta.clone() });
-        Ok(vec![Op::SetMeta { uid: uid.to_string(), meta: old }])
-    }
-
-    /// [`Op::SetColor`]: the header colour, undone with the one it held.
-    fn apply_set_color(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        color: Option<i64>,
-    ) -> Result<Vec<Op>, DocError> {
-        self.resolve(eng, uid)?;
-        let mut meta = self.meta(uid);
-        let old = meta.color;
-        meta.color = color;
-        self.meta.insert(uid.to_string(), meta);
-        Ok(vec![Op::SetColor { uid: uid.to_string(), color: old }])
+        doc_ops::apply(eng, &mut self.ids, &mut self.meta, &mut self.groups, self.factory.as_ref(), op)
     }
 
     /// Apply `ops` in order; on failure undo what was applied and fail.
     pub fn apply_all(&mut self, eng: &mut Engine, ops: &[Op]) -> Result<Vec<Op>, DocError> {
-        let mut inverses: Vec<Vec<Op>> = Vec::new();
-        for op in ops {
-            match self.apply(eng, op) {
-                Ok(inv) => inverses.push(inv),
-                Err(e) => {
-                    for inv in inverses.iter().rev() {
-                        for undo in inv {
-                            self.apply(eng, undo).ok();
-                        }
-                    }
-                    return Err(e);
-                }
-            }
-        }
-        // The inverse of a sequence: each op's inverse, last op first.
-        Ok(inverses.into_iter().rev().flatten().collect())
-    }
-
-    // ── recorded edits ───────────────────────────────────────────
-
-    /// Apply and record. The change joins the open macro (or opens one).
-    pub fn edit(
-        &mut self,
-        eng: &mut Engine,
-        label: &str,
-        kind: Kind,
-        ops: Vec<Op>,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        let inverse = self.apply_all(eng, &ops)?;
-        Ok(self.history.push(Change { label: label.to_string(), kind, forward: ops, inverse }, now))
-    }
-
-    /// Apply and record one op: the shape every single-op edit has
-    /// ([`Document::connect`], [`Document::disconnect`],
-    /// [`Document::set_title`], the layout setters, ...).
-    fn edit_op(
-        &mut self,
-        eng: &mut Engine,
-        label: &str,
-        kind: Kind,
-        op: Op,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        self.edit(eng, label, kind, vec![op], now)
-    }
-
-    /// What [`Op::AddNode`] needs to make a fresh node of `class_name` (a
-    /// saved class name or a native kind) at `pos`, with a new uid. Nothing
-    /// is applied.
-    pub fn new_node(&self, class_name: &str, pos: (f64, f64)) -> Result<NodeSnapshot, DocError> {
-        self.refusal(class_name)?;
-        let (spec, _) =
-            self.factory.make(class_name).ok_or_else(|| DocError::UnknownClass(class_name.to_string()))?;
-        Ok(NodeSnapshot {
-            uid: new_uid(),
-            class_name: spec.class_name.clone(),
-            title: spec.title.clone(),
-            params: vec![],
-            kernel_state: Value::None,
-            state: NodeState::Normal,
-            meta: NodeMeta { pos, ..Default::default() },
-            facts: Value::None,
-        })
-    }
-
-    /// A new node of `class_name` at `pos`; returns its uid.
-    pub fn add_node(
-        &mut self,
-        eng: &mut Engine,
-        class_name: &str,
-        pos: (f64, f64),
-        now: u64,
-    ) -> Result<String, DocError> {
-        let snap = self.new_node(class_name, pos)?;
-        let (uid, label) = (snap.uid.clone(), format!("Add {}", snap.title));
-        self.edit(eng, &label, Kind::Structure, vec![Op::AddNode(Box::new(snap))], now)?;
-        Ok(uid)
-    }
-
-    /// Remove nodes. A group a removed node is in is dissolved first, in
-    /// the same step, as the canvas does (its other members stay).
-    pub fn remove_nodes(&mut self, eng: &mut Engine, uids: &[String], now: u64) -> Result<Pushed, DocError> {
-        let mut ops: Vec<Op> = Vec::new();
-        for uid in uids {
-            if let Some(group) = self.group_of(uid) {
-                let op = Op::RemoveGroup { uid: group.uid.clone() };
-                if !ops.iter().any(|o| matches!((o, &op), (Op::RemoveGroup { uid: a }, Op::RemoveGroup { uid: b }) if a == b)) {
-                    ops.push(op);
-                }
-            }
-        }
-        ops.extend(uids.iter().map(|u| Op::RemoveNode { uid: u.clone() }));
-        let label =
-            if uids.len() == 1 { "Remove node".to_string() } else { format!("Remove {} nodes", uids.len()) };
-        self.edit(eng, &label, Kind::Structure, ops, now)
-    }
-
-    pub fn connect(
-        &mut self,
-        eng: &mut Engine,
-        src: &str,
-        output: &str,
-        dst: &str,
-        input: &str,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        self.edit_op(eng, "Connect", Kind::Structure, Op::wire(src, output, dst, input), now)
-    }
-
-    pub fn disconnect(
-        &mut self,
-        eng: &mut Engine,
-        dst: &str,
-        input: &str,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        self.edit_op(eng, "Disconnect", Kind::Structure, Op::cut(dst, input), now)
-    }
-
-    /// A value edit (`WidgetValueCommand`). An unchanged value records
-    /// nothing.
-    pub fn set_param(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        name: &str,
-        value: Value,
-        coalesce: Coalesce,
-        now: u64,
-    ) -> Result<Option<Pushed>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        if eng.param(id, name)? == value {
-            return Ok(None);
-        }
-        let kind = Kind::Value { node: uid.into(), name: name.into(), coalesce };
-        let op = Op::SetParam { uid: uid.into(), name: name.into(), value };
-        self.edit(eng, &format!("Change '{name}'"), kind, vec![op], now).map(Some)
-    }
-
-    pub fn set_title(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        title: &str,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        self.edit_op(eng, "Rename node", Kind::Ui, Op::SetTitle { uid: uid.into(), title: title.into() }, now)
-    }
-
-    pub fn set_state(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        state: NodeState,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        self.edit_op(eng, "Change node state", Kind::Structure, Op::SetState { uid: uid.into(), state }, now)
-    }
-
-    pub fn move_nodes(
-        &mut self,
-        eng: &mut Engine,
-        moves: &[(String, (f64, f64))],
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        let ops = moves
-            .iter()
-            .map(|(uid, pos)| Op::SetMeta {
-                uid: uid.clone(),
-                meta: NodeMeta { pos: *pos, ..self.meta(uid) },
-            })
-            .collect();
-        self.edit(eng, "Move nodes", Kind::Ui, ops, now)
-    }
-
-    pub fn resize_node(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        size: (f64, f64),
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        let meta = NodeMeta { size: Some(size), ..self.meta(uid) };
-        self.edit_op(eng, "Resize node", Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
-    }
-
-    pub fn set_minimized(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        minimized: bool,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        let meta = NodeMeta { minimized, ..self.meta(uid) };
-        self.edit_op(eng, "Toggle minimize", Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
-    }
-
-    /// Fold `uid`'s ports into its summary ports (or unfold them).
-    pub fn set_ports_collapsed(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        collapsed: bool,
-        now: u64,
-    ) -> Result<Pushed, DocError> {
-        let meta = NodeMeta { ports_collapsed: collapsed, ..self.meta(uid) };
-        let label = if collapsed { "Collapse ports" } else { "Expand ports" };
-        self.edit_op(eng, label, Kind::Ui, Op::SetMeta { uid: uid.into(), meta }, now)
-    }
-
-    /// Press the action `name` of `uid` (C2): its handler runs on the
-    /// engine and what it asks is applied in order. The control edits it
-    /// makes (`ui.set`) are recorded as one step named after the button
-    /// (`Press 'Start'`), so undo puts them back; displays, flags, labels,
-    /// the activity indicator and runs are not recorded. `None` when the
-    /// handler edited nothing. A handler that raised fails the press with
-    /// [`EngineError::Hook`], after what it asked first is applied and
-    /// recorded.
-    pub fn press(
-        &mut self,
-        eng: &mut Engine,
-        uid: &str,
-        name: &str,
-        now: u64,
-    ) -> Result<Option<Pushed>, DocError> {
-        let id = self.resolve(eng, uid)?;
-        let text = match eng.param(id, name)? {
-            Value::Str(s) if !s.is_empty() => s.to_string(),
-            _ => name.to_string(),
-        };
-        let (effects, error) = eng.run_action(id, name)?;
-        let (mut forward, mut inverses) = (Vec::new(), Vec::new());
-        for effect in effects {
-            match effect {
-                UiEffect::Set(param, value) => {
-                    if eng.param(id, &param)? == value {
-                        continue;
-                    }
-                    let op = Op::SetParam { uid: uid.into(), name: param, value };
-                    inverses.push(self.apply(eng, &op)?);
-                    forward.push(op);
-                }
-                other => eng.apply_ui(id, vec![other])?,
-            }
-        }
-        let pushed = (!forward.is_empty()).then(|| {
-            let inverse = inverses.into_iter().rev().flatten().collect();
-            self.history.push(
-                Change { label: format!("Press '{text}'"), kind: Kind::Structure, forward, inverse },
-                now,
-            )
-        });
-        match error {
-            Some(error) => Err(EngineError::Hook { node: id, name: name.into(), error }.into()),
-            None => Ok(pushed),
-        }
-    }
-
-    /// Group nodes (C2): `spec` is the group's description
-    /// (`GroupSpec.to_dict()`). Returns the group's uid. A layout-only
-    /// change: no evaluation waits on it.
-    pub fn group_nodes(
-        &mut self,
-        eng: &mut Engine,
-        spec: serde_json::Value,
-        now: u64,
-    ) -> Result<String, DocError> {
-        let group = Group::from_spec(spec)?;
-        let (uid, label) = (group.uid.clone(), format!("Group {} nodes", group.members.len()));
-        self.edit(eng, &label, Kind::Ui, vec![Op::AddGroup(Box::new(group))], now)?;
-        Ok(uid)
-    }
-
-    /// Dissolve a group; its members stay where the host put them.
-    pub fn ungroup(&mut self, eng: &mut Engine, uid: &str, now: u64) -> Result<Pushed, DocError> {
-        if !self.groups.contains_key(uid) {
-            return Err(DocError::NoGroup(uid.into()));
-        }
-        self.edit(eng, "Ungroup", Kind::Ui, vec![Op::RemoveGroup { uid: uid.into() }], now)
+        doc_ops::apply_all(eng, &mut self.ids, &mut self.meta, &mut self.groups, self.factory.as_ref(), ops)
     }
 
     // ── history, through the document ────────────────────────────
@@ -1095,6 +526,8 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::Event;
+    use crate::history::Coalesce;
     use crate::kernels::Catalog;
 
     struct T {
