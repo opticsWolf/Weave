@@ -154,6 +154,22 @@ impl Catalog {
     }
 }
 
+/// The catalog as the document's [`NodeFactory`](crate::document::NodeFactory):
+/// a saved class name (or a native kind) finds its entry here, and a
+/// retired class is refused here. The document holds a `dyn NodeFactory`
+/// and never a catalog, so the tie belongs to the side that knows the
+/// kinds: the catalog.
+impl crate::document::NodeFactory for Catalog {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        let e = self.for_class(class_name).or_else(|| self.get(class_name))?;
+        Some((e.spec.clone(), (e.make)()))
+    }
+
+    fn reject_class(&self, class_name: &str) -> Option<String> {
+        self.rejection(class_name).map(str::to_string)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

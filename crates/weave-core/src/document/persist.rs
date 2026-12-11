@@ -479,8 +479,11 @@ impl Document {
     /// The uids of the nodes standing in for a class the factory could not
     /// build, in engine order.
     pub fn placeholders(&self, eng: &Engine) -> Vec<String> {
-        let mut uids: Vec<(NodeId, String)> =
-            self.placeholders.keys().filter_map(|u| self.ids.get(u).map(|id| (*id, u.clone()))).collect();
+        let mut uids: Vec<(NodeId, String)> = self
+            .placeholders
+            .keys()
+            .filter_map(|u| self.state.ids.get(u).map(|id| (*id, u.clone())))
+            .collect();
         uids.sort();
         uids.into_iter().map(|(_, u)| u).filter(|u| eng.find_uid(u).is_some()).collect()
     }
@@ -644,8 +647,8 @@ impl Document {
             {
                 eng.set_state(id, state)?;
             }
-            self.ids.insert(uid.clone(), id);
-            self.meta.insert(uid.clone(), meta_of(doc));
+            self.state.ids.insert(uid.clone(), id);
+            self.state.meta.insert(uid.clone(), meta_of(doc));
             if placeholder {
                 self.placeholders.insert(uid.clone(), raw.clone());
             } else {
