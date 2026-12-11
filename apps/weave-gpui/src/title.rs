@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use serde_json::json;
 
+use crate::canvas_pane::CanvasPane;
 use crate::{TITLE_PX, WeaveWindow, sel};
 
 /// The key context of the title field.
@@ -91,19 +92,24 @@ impl WeaveWindow {
         self.focus_canvas(window, cx);
         cx.notify();
     }
+}
 
+impl CanvasPane {
     /// The field in place of node *uid*'s title, if it is being renamed:
     /// the title's own text (*color*, bold when *bold*, at zoom *z*) on the
     /// header, no box of its own, only a faint dashed outline.
+    ///
+    /// It reads the pane's own in-place edit; its keys and its closing are
+    /// the window's (`title.rs`).
     pub(crate) fn title_field(
         &self,
         uid: &str,
         color: Hsla,
         bold: bool,
         z: f32,
-        cx: &mut Context<Self>,
+        cx: &mut Context<WeaveWindow>,
     ) -> Option<AnyElement> {
-        let edit = self.cards.title_edit.as_ref().filter(|e| e.uid == uid)?;
+        let edit = self.title_edit.as_ref().filter(|e| e.uid == uid)?;
         let size = TITLE_PX * z;
         let line = (size * 1.4).round();
         Some(
@@ -136,7 +142,9 @@ impl WeaveWindow {
                 .into_any_element(),
         )
     }
+}
 
+impl WeaveWindow {
     /// What the title field holds (tests read it).
     pub fn title_value(&self, cx: &gpui_kit::App) -> Option<String> {
         self.cards.title_edit.as_ref().map(|e| e.input.read(cx).value().to_string())

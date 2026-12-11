@@ -72,20 +72,59 @@ impl CanvasPane {
         self.grip_hovered = None;
         self.gutter_hovered = None;
     }
+
+    /// The canvas area, in its own pixels.
+    pub(crate) fn screen(&self) -> Rect {
+        let b = self.area.get();
+        Rect::new(0.0, 0.0, f64::from(f32::from(b.size.width)), f64::from(f32::from(b.size.height)))
+    }
 }
 
 /// The canvas's drawing: node cards, ports, groups, the scene's strokes and the
-/// canvas surface itself, built from the window it borrows for one pass. It
-/// reads the window and eases the pane's own animation state; it never sends
-/// anything to the server.
+/// canvas surface itself, drawn from the parts of a frame it reads. It borrows
+/// each of them on its own -- the scene, how it is drawn, the pane's own
+/// animation state, the editors and the panels a frame prunes -- and never the
+/// window: what it draws cannot reach the window's state (`W4.2`, `R13`). It
+/// eases the pane's animations; it never sends anything to the server.
 pub struct CanvasRenderer<'a> {
-    pub(crate) w: &'a mut WeaveWindow,
+    /// The scene: the graph, its layout, the viewport and the gestures.
+    pub(crate) canvas: &'a CanvasView<SharedClient>,
+    /// How it is drawn: the node theme, the font and its scale.
+    pub(crate) style: &'a Style,
+    /// The pane's own state: where it was laid out, what the pointer is over,
+    /// and the animations a frame eases.
+    pub(crate) cards: &'a mut CanvasPane,
+    /// The inline editors, kept for the fields the frame drew.
+    pub(crate) edits: &'a mut EditBuffer,
+    /// The panels' tree and table views, kept likewise.
+    pub(crate) inspector: &'a mut InspectorPanel,
+    /// The registered extensions: node bodies and custom controls.
+    pub(crate) extensions: &'a weave_gpui_ext::ExtensionRegistry,
+    /// The panels' own state, for the forms' control rows.
+    pub(crate) panels: &'a weave_view::panels::Panels,
+    /// The open menu, for the wire let go over nothing.
+    pub(crate) menus: &'a MenuController,
+    /// Where an extension's control call in a frame leaves its refusal (the
+    /// window is leased while drawing, so the frame cannot report it itself):
+    /// [`CanvasController::poll`] reads it into the toolbar.
+    pub(crate) notice: Rc<std::cell::RefCell<Option<String>>>,
 }
 
 impl<'a> CanvasRenderer<'a> {
-    /// The renderer over *w*, for one pass.
+    /// The renderer over window *w*, for one frame: each part it reads
+    /// borrowed on its own, so nothing it draws can touch the whole window.
     pub fn new(w: &'a mut WeaveWindow) -> Self {
-        CanvasRenderer { w }
+        CanvasRenderer {
+            canvas: &w.canvas,
+            style: &w.style,
+            cards: &mut w.cards,
+            edits: &mut w.edits,
+            inspector: &mut w.inspector,
+            extensions: &w.extensions,
+            panels: &w.panels,
+            menus: &w.menus,
+            notice: w.host.ext_notice.clone(),
+        }
     }
 }
 
@@ -315,7 +354,7 @@ impl CanvasRenderer<'_> {
     /// How wide *text* is drawn at *size* (in the canvas font).
     fn text_width(&self, text: &str, size: Pixels, bold: bool, window: &Window) -> f32 {
         let mut style = window.text_style();
-        if let Some(f) = &self.w.style.font {
+        if let Some(f) = &self.style.font {
             style.font_family = f.clone();
         }
         if bold {
@@ -332,7 +371,7 @@ impl CanvasRenderer<'_> {
     /// middle gap; else each its share of the room by its widest label,
     /// never under its shortest elision.
     fn label_rooms(&self, node: &NodeView, w: f32, z: f32, window: &Window) -> (Option<f32>, Option<f32>) {
-        let size = px(LABEL_PX * z * self.w.style.font_scale);
+        let size = px(LABEL_PX * z * self.style.font_scale);
         let inset = LABEL_INSET as f32 * z;
         let widest = |ports: &[weave_view::graph::PortView]| {
             ports
@@ -362,35 +401,35 @@ impl CanvasRenderer<'_> {
     /// Whether node *uid*'s resize grip is lit: under the pointer, or
     /// being dragged.
     pub fn grip_lit(&self, uid: &str) -> bool {
-        self.w.cards.grip_hovered.as_deref() == Some(uid)
-            || matches!(&self.w.canvas.gesture, weave_view::canvas::Gesture::Resize { uid: u, .. } if u == uid)
+        self.cards.grip_hovered.as_deref() == Some(uid)
+            || matches!(&self.canvas.gesture, weave_view::canvas::Gesture::Resize { uid: u, .. } if u == uid)
     }
 
     /// Whether group *uid*'s splitter handle *i* is lit: under the
     /// pointer, or being dragged.
     pub fn gutter_lit(&self, uid: &str, i: usize) -> bool {
-        if self.w.cards.gutter_hovered.as_ref().is_some_and(|(g, j)| g == uid && *j == i) {
+        if self.cards.gutter_hovered.as_ref().is_some_and(|(g, j)| g == uid && *j == i) {
             return true;
         }
-        let Some(shown) = self.w.canvas.layout.group(uid).and_then(|g| g.gutters.get(i)) else {
+        let Some(shown) = self.canvas.layout.group(uid).and_then(|g| g.gutters.get(i)) else {
             return false;
         };
-        matches!(&self.w.canvas.gesture, weave_view::Gesture::Gutter { group, gutter, .. }
+        matches!(&self.canvas.gesture, weave_view::Gesture::Gutter { group, gutter, .. }
             if group == uid && gutter.path == shown.path && gutter.index == shown.index)
     }
 
     fn gutter_dragged(&self) -> bool {
-        matches!(self.w.canvas.gesture, weave_view::Gesture::Gutter { .. })
+        matches!(self.canvas.gesture, weave_view::Gesture::Gutter { .. })
     }
 
     /// The axis of the splitter handle under the pointer or being dragged
     /// (`true`: panes side by side, the cursor left-right).
     pub(crate) fn gutter_cursor(&self) -> Option<bool> {
-        if let weave_view::Gesture::Gutter { gutter, .. } = &self.w.canvas.gesture {
+        if let weave_view::Gesture::Gutter { gutter, .. } = &self.canvas.gesture {
             return Some(gutter.horizontal);
         }
-        let (g, i) = self.w.cards.gutter_hovered.as_ref()?;
-        self.w.canvas.layout.group(g)?.gutters.get(*i).map(|x| x.horizontal)
+        let (g, i) = self.cards.gutter_hovered.as_ref()?;
+        self.canvas.layout.group(g)?.gutters.get(*i).map(|x| x.horizontal)
     }
 
     /// A computing node's pulse, *secs* in, round a *w* by *h* node in
@@ -398,19 +437,19 @@ impl CanvasRenderer<'_> {
     /// `sel_border_offset` out; orbital adds a spot running round the edge.
     fn pulse_glow(&self, uid: &str, secs: f64, color: Rgba, w: f32, h: f32, z: f32) -> Vec<AnyElement> {
         use pulse::Waveform;
-        let g = self.w.style.theme.geometry;
+        let g = self.style.theme.geometry;
         let radius = g.radius as f32 * z;
         let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
-        let (phase, band) = if self.w.cards.pulse == Waveform::Orbital {
+        let (phase, band) = if self.cards.pulse == Waveform::Orbital {
             let b = pulse::orbital_breath(t);
             (b, 4.0 + b * 8.0)
         } else {
-            let p = self.w.cards.pulse.phase(secs);
+            let p = self.cards.pulse.phase(secs);
             (p, pulse::width(p))
         };
         let mut out = Vec::new();
         let band = band as f32 * z;
-        if phase > 0.001 || self.w.cards.pulse == Waveform::Orbital {
+        if phase > 0.001 || self.cards.pulse == Waveform::Orbital {
             // Qt's eight stacked strokes add up to about twice their
             // tightest one's opacity at the edge.
             let alpha = (2.0
@@ -432,7 +471,7 @@ impl CanvasRenderer<'_> {
                     .into_any_element(),
             );
         }
-        if self.w.cards.pulse == Waveform::Orbital {
+        if self.cards.pulse == Waveform::Orbital {
             // A comet: a bright head and a fading tail, clockwise.
             for k in 0..14 {
                 let (x, y) = pulse::around(w as f64, h as f64, radius as f64, t - k as f64 * 0.01);
@@ -477,9 +516,9 @@ impl CanvasRenderer<'_> {
     /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
     /// as the title's line and `header_item_spacing / 3` before it.
     pub(crate) fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
-        let stem = self.w.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
+        let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
         let svg = icons::header_icon(&stem, if bold { 700 } else { 400 })?;
-        let side = (TITLE_PX * 1.3 * self.w.style.font_scale).round() * z;
+        let side = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
         Some(
             gpui_kit::svg()
                 .data(&svg)
@@ -496,33 +535,33 @@ impl CanvasRenderer<'_> {
     /// The node whose title (its header, short of the slider and the
     /// minimize button) is under canvas point *p*.
     pub(crate) fn title_at(&self, p: Point) -> Option<String> {
-        let uid = match self.w.canvas.hit(p) {
+        let uid = match self.canvas.hit(p) {
             weave_view::Hit::Node { uid, .. } => uid,
             _ => return None,
         };
-        let b = self.w.canvas.layout.node(&uid)?;
-        let head = self.w.canvas.viewport.rect_to_screen(b.header);
+        let b = self.canvas.layout.node(&uid)?;
+        let head = self.canvas.viewport.rect_to_screen(b.header);
         // A group member's caption has no controls: all of it is the title.
-        if self.w.canvas.layout.group_of(&uid).is_some() {
+        if self.canvas.layout.group_of(&uid).is_some() {
             return (head.h > 0.0 && head.contains(p)).then_some(uid);
         }
         let controls = (HEADER_RIGHT_PADDING
             + MINIMIZE_SIZE
             + 2.0 * HEADER_ITEM_SPACING
             + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) as f64
-            * self.w.canvas.viewport.zoom;
+            * self.canvas.viewport.zoom;
         (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
     }
 
     /// Whether screen point *p* is on group *g*'s icon or title text (as
     /// its header lays them out: 10 px in, the icon, 6 px, the title).
     pub(crate) fn on_group_title(&self, g: &str, p: Point, window: &Window) -> bool {
-        let Some(gb) = self.w.canvas.layout.group(g) else { return false };
-        let z = self.w.canvas.viewport.zoom as f32;
-        let head = self.w.canvas.viewport.rect_to_screen(gb.header);
-        let icon = (TITLE_PX * 1.3 * self.w.style.font_scale).round() * z;
-        let selected = gb.members.iter().all(|u| self.w.canvas.selection.contains(u));
-        let text = self.text_width(&gb.title, px(TITLE_PX * z * self.w.style.font_scale), selected, window);
+        let Some(gb) = self.canvas.layout.group(g) else { return false };
+        let z = self.canvas.viewport.zoom as f32;
+        let head = self.canvas.viewport.rect_to_screen(gb.header);
+        let icon = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
+        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
+        let text = self.text_width(&gb.title, px(TITLE_PX * z * self.style.font_scale), selected, window);
         let controls = (HEADER_RIGHT_PADDING
             + 2.0 * MINIMIZE_SIZE
             + 3.0 * HEADER_ITEM_SPACING
@@ -535,19 +574,19 @@ impl CanvasRenderer<'_> {
 
     /// What the wire being drawn lights on the ports it passes.
     fn wire_hints(&self) -> WireHints {
-        let vp = self.w.canvas.viewport;
-        let (source, snapped) = match &self.w.canvas.gesture {
+        let vp = self.canvas.viewport;
+        let (source, snapped) = match &self.canvas.gesture {
             weave_view::Gesture::Wire { node, port, output, to, .. } => (
                 Some((node.clone(), port.clone(), *output)),
-                self.w.canvas.snap_target(vp.to_screen(*to)).map(|(n, p, o, _)| (n, p, o)),
+                self.canvas.snap_target(vp.to_screen(*to)).map(|(n, p, o, _)| (n, p, o)),
             ),
             _ => (None, None),
         };
         WireHints {
-            wiring: matches!(self.w.canvas.gesture, weave_view::Gesture::Wire { .. }),
+            wiring: matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. }),
             source,
             snapped,
-            targets: self.w.canvas.wire_targets(),
+            targets: self.canvas.wire_targets(),
         }
     }
 
@@ -565,13 +604,13 @@ impl CanvasRenderer<'_> {
         };
         let mut out = Vec::new();
         for &i in visible {
-            let b = self.w.canvas.layout.boxes[i].clone();
+            let b = self.canvas.layout.boxes[i].clone();
             // A group is drawn as one node, its members' panes on it.
             if let Some(gi) = b.group {
                 out.push(self.group_element(gi, &b, &pass.hints, cx));
                 continue;
             }
-            let Some(node) = self.w.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
+            let Some(node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
             if b.pane.is_some() {
                 out.push(self.pane_element(&b, &node, window, cx, &mut pass.shown_fields));
                 continue;
@@ -589,15 +628,15 @@ impl CanvasRenderer<'_> {
     /// animations of nodes that are gone.
     fn prune_cards(&mut self, shown_fields: &[(String, String)]) {
         let shown = |uid: &String, field: &String| shown_fields.iter().any(|(u, f)| u == uid && f == field);
-        self.w.edits.inputs.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.w.edits.markdown_edits.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.w.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.w.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        self.w.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
-        let nodes = &self.w.canvas.graph.nodes;
-        self.w.cards.slides.retain(|u, _| nodes.contains_key(u));
-        self.w.cards.pulses.retain(|u, _| nodes.contains_key(u));
-        self.w.cards.folds.retain(|u, _| nodes.contains_key(u));
+        self.edits.inputs.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.markdown_edits.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        let nodes = &self.canvas.graph.nodes;
+        self.cards.slides.retain(|u, _| nodes.contains_key(u));
+        self.cards.pulses.retain(|u, _| nodes.contains_key(u));
+        self.cards.folds.retain(|u, _| nodes.contains_key(u));
     }
 
     /// One node's card: shadow, glow and pulse under it, its body and
@@ -612,7 +651,7 @@ impl CanvasRenderer<'_> {
     ) -> AnyElement {
         // A ghost (its kind not loaded) is marked in its title, as Qt's
         // `GhostNode` is, and says what it stands for in its body.
-        let ghost = self.w.canvas.ghost_note(&b.uid);
+        let ghost = self.canvas.ghost_note(&b.uid);
         if ghost.is_some() {
             node.title = format!("{}  \u{27e8}?\u{27e9}", node.title);
         }
@@ -647,16 +686,16 @@ impl CanvasRenderer<'_> {
     ) -> Card {
         let fade = self.fold_card(&mut b, &mut node, pass.now);
         pass.animating |= fade.is_some();
-        let z = self.w.canvas.viewport.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let r = self.screen_box(b.rect);
         let (w, h) = (r.w as f32, r.h as f32);
-        let selected = self.w.canvas.selection.contains(&b.uid);
+        let selected = self.canvas.selection.contains(&b.uid);
         // Passthrough, disabled and failed nodes: tinted and faded.
         let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
-        let pal = self.card_palette(self.w.style.theme.header(node.color), selected, overlay);
+        let pal = self.card_palette(self.style.theme.header(node.color), selected, overlay);
         Card {
             uid: b.uid.clone(),
-            header_h: (self.w.canvas.metrics.header as f32 * z).min(h),
+            header_h: (self.canvas.metrics.header as f32 * z).min(h),
             b,
             node,
             ghost,
@@ -676,8 +715,8 @@ impl CanvasRenderer<'_> {
     /// away it is drawn as it was expanded, its labels fading. Some(fade)
     /// while it folds, with *b* and *node* as drawn this frame.
     fn fold_card(&mut self, b: &mut NodeBox, node: &mut NodeView, now: Instant) -> Option<f32> {
-        let m = self.w.canvas.metrics;
-        let fold = self.w.cards.folds.entry(b.uid.clone()).or_insert_with(|| Fold {
+        let m = self.canvas.metrics;
+        let fold = self.cards.folds.entry(b.uid.clone()).or_insert_with(|| Fold {
             minimized: node.minimized,
             collapsed: node.ports_collapsed,
             height: Tween::still(b.rect.h),
@@ -710,7 +749,7 @@ impl CanvasRenderer<'_> {
     /// *rect* on screen, on whole pixels: GPUI rounds each quad's bounds out
     /// to them, which would bend a card's discs and pills off a fraction.
     fn screen_box(&self, rect: Rect) -> Rect {
-        let mut r = self.w.canvas.viewport.rect_to_screen(rect);
+        let mut r = self.canvas.viewport.rect_to_screen(rect);
         (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
         r
     }
@@ -718,7 +757,7 @@ impl CanvasRenderer<'_> {
     /// A card's colours as `NodeConfigMixin._update_colors` sets them, its
     /// header and body tinted by *overlay*.
     fn card_palette(&self, header_base: Rgba, selected: bool, overlay: Rgba) -> CardPalette {
-        let t = &self.w.style.theme;
+        let t = &self.style.theme;
         let outline_base = highlight(header_base, -25, -25);
         let title_base = title_on(t.title_ink, header_base);
         let (header, outline, body, title) = if selected {
@@ -737,7 +776,7 @@ impl CanvasRenderer<'_> {
     /// A card's outline width, and half of it (how far the outline's box
     /// reaches out of the card).
     fn card_border(&self, z: f32) -> (Pixels, f32) {
-        let bw = px((self.w.style.theme.geometry.border_width as f32 * z).max(1.0));
+        let bw = px((self.style.theme.geometry.border_width as f32 * z).max(1.0));
         (bw, f32::from(bw) / 2.0)
     }
 
@@ -755,7 +794,7 @@ impl CanvasRenderer<'_> {
             .h(px(card.h))
             .debug_selector(sel(format!("node:{uid}")))
             .opacity(card.opacity)
-            .when_some(self.w.style.font.clone(), |d, f| d.font_family(f))
+            .when_some(self.style.font.clone(), |d, f| d.font_family(f))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 if *over {
                     this.cards.hovered = Some(u0.clone());
@@ -773,7 +812,7 @@ impl CanvasRenderer<'_> {
     /// GPUI blurs each as one Gaussian box shadow; its sigma is fitted to
     /// the pixels Qt's layered strokes give.
     fn card_shadow(&self, z: f32) -> gpui_kit::Div {
-        let g = self.w.style.theme.geometry;
+        let g = self.style.theme.geometry;
         let (sx, sy) =
             (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
         let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
@@ -799,8 +838,8 @@ impl CanvasRenderer<'_> {
     /// The glow over the shadow: selected, in the header's colour round
     /// the selection frame; hovered, a fainter one closer in.
     fn card_glow(&self, card: &Card) -> Option<gpui_kit::Div> {
-        let g = self.w.style.theme.geometry;
-        let hovered = self.w.cards.hovered.as_deref() == Some(card.uid.as_str());
+        let g = self.style.theme.geometry;
+        let hovered = self.cards.hovered.as_deref() == Some(card.uid.as_str());
         let (off, width, alpha) = if card.selected {
             (g.sel_border_offset + SEL_GLOW_OFFSET, g.sel_glow_width, SEL_GLOW_ALPHA)
         } else if hovered {
@@ -835,10 +874,10 @@ impl CanvasRenderer<'_> {
     /// Qt pulses a node while it computes, or while a hook says busy.
     fn card_pulse(&mut self, card: &Card, pass: &mut CardPass) -> Vec<AnyElement> {
         if !(card.node.busy || card.node.state == "COMPUTING") {
-            self.w.cards.pulses.remove(&card.uid);
+            self.cards.pulses.remove(&card.uid);
             return Vec::new();
         }
-        let start = *self.w.cards.pulses.entry(card.uid.clone()).or_insert(pass.now);
+        let start = *self.cards.pulses.entry(card.uid.clone()).or_insert(pass.now);
         pass.animating = true;
         let secs = pass.now.duration_since(start).as_secs_f64();
         self.pulse_glow(&card.uid, secs, card.pal.header, card.w, card.h, card.z)
@@ -847,7 +886,7 @@ impl CanvasRenderer<'_> {
     /// The selection frame: Qt strokes it centred `sel_border_offset` off
     /// the body, in the header's colour.
     fn selection_frame(&self, header: Rgba, w: f32, h: f32, z: f32) -> gpui_kit::Div {
-        let g = self.w.style.theme.geometry;
+        let g = self.style.theme.geometry;
         let sw = g.sel_border_width as f32 * z;
         let off = g.sel_border_offset as f32 * z + sw / 2.0;
         div()
@@ -865,7 +904,7 @@ impl CanvasRenderer<'_> {
     /// card's edge; a GPUI border lies inside its box, so the box reaches
     /// half a border out.
     fn outline_body(&self, pal: CardPalette, w: f32, h: f32, z: f32) -> gpui_kit::Div {
-        let radius = px(self.w.style.theme.geometry.radius as f32 * z);
+        let radius = px(self.style.theme.geometry.radius as f32 * z);
         let (bw, o) = self.card_border(z);
         div()
             .absolute()
@@ -890,8 +929,7 @@ impl CanvasRenderer<'_> {
     ) -> Vec<AnyElement> {
         let now = pass.now;
         let state_i = STATES.iter().position(|(s, _)| *s == card.node.state).unwrap_or(0);
-        let slide =
-            self.w.cards.slides.entry(card.uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
+        let slide = self.cards.slides.entry(card.uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
         slide.retarget(state_i as f64, SLIDER_SECS, now);
         pass.animating |= slide.running(now);
         let v = slide.value(now) as f32;
@@ -931,7 +969,7 @@ impl CanvasRenderer<'_> {
     /// bottom edge: the half above it shows, the body covers the rest, and
     /// it runs to the outline either side.
     fn header_line(&self, card: &Card) -> AnyElement {
-        let (t, z) = (&self.w.style.theme, card.z);
+        let (t, z) = (&self.style.theme, card.z);
         let g = t.geometry;
         let (_, o) = self.card_border(z);
         let line = highlight(card.pal.header, t.header_bottom_line_shift, t.header_bottom_line_shift);
@@ -955,7 +993,7 @@ impl CanvasRenderer<'_> {
         if node.ports_collapsed {
             return Vec::new();
         }
-        let vp = self.w.canvas.viewport;
+        let vp = self.canvas.viewport;
         let (in_room, out_room) = self.label_rooms(node, card.w, card.z, window);
         let mut out = Vec::new();
         for spot in &card.b.ports {
@@ -979,10 +1017,10 @@ impl CanvasRenderer<'_> {
         y: f32,
         room: Option<f32>,
     ) -> AnyElement {
-        let (t, z) = (&self.w.style.theme, card.z);
+        let (t, z) = (&self.style.theme, card.z);
         let color =
             if p.connected { highlight(t.port_label, t.port_label_connected_shift, 0) } else { t.port_label };
-        let row = (self.w.canvas.metrics.port_row as f32) * z;
+        let row = (self.canvas.metrics.port_row as f32) * z;
         let text = div()
             .overflow_hidden()
             .whitespace_nowrap()
@@ -996,7 +1034,7 @@ impl CanvasRenderer<'_> {
             .h(px(row))
             .flex()
             .items_center()
-            .text_size(px(LABEL_PX * z * self.w.style.font_scale))
+            .text_size(px(LABEL_PX * z * self.style.font_scale))
             .text_color(hsla(color))
             .opacity(card.fade)
             .whitespace_nowrap()
@@ -1019,7 +1057,7 @@ impl CanvasRenderer<'_> {
 
     /// Where a card's form (or a ghost's note) starts, under its ports.
     fn form_top(&self, card: &Card) -> f32 {
-        let m = self.w.canvas.metrics;
+        let m = self.canvas.metrics;
         (m.header + m.body_padding + port_rows(&card.node) * m.port_row + FORM_TOP) as f32 * card.z
     }
 
@@ -1028,7 +1066,7 @@ impl CanvasRenderer<'_> {
     fn ghost_body(&self, card: &Card) -> Option<AnyElement> {
         let z = card.z;
         let note =
-            card.ghost.clone().filter(|_| self.w.canvas.viewport.zoom >= FORM_MIN_ZOOM && !card.folding)?;
+            card.ghost.clone().filter(|_| self.canvas.viewport.zoom >= FORM_MIN_ZOOM && !card.folding)?;
         let uid = &card.uid;
         let tip = SharedString::from(note.clone());
         let first = note.lines().next().unwrap_or_default().to_string();
@@ -1039,15 +1077,15 @@ impl CanvasRenderer<'_> {
                 .top(px(self.form_top(card)))
                 .left(px(FORM_INSET as f32 * z))
                 .right(px(FORM_INSET as f32 * z))
-                .h(px(self.w.canvas.metrics.field_row as f32 * z))
+                .h(px(self.canvas.metrics.field_row as f32 * z))
                 .flex()
                 .items_center()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .debug_selector(sel(format!("ghost:{uid}")))
-                .text_size(px(LABEL_PX * z * self.w.style.font_scale))
-                .text_color(hsla(with_alpha(self.w.style.theme.port_label, 160)))
+                .text_size(px(LABEL_PX * z * self.style.font_scale))
+                .text_color(hsla(with_alpha(self.style.theme.port_label, 160)))
                 .opacity(card.fade)
                 .italic()
                 .child(SharedString::from(first))
@@ -1065,10 +1103,10 @@ impl CanvasRenderer<'_> {
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) -> Option<AnyElement> {
-        if card.ghost.is_some() || self.w.canvas.viewport.zoom < FORM_MIN_ZOOM || card.folding {
+        if card.ghost.is_some() || self.canvas.viewport.zoom < FORM_MIN_ZOOM || card.folding {
             return None;
         }
-        let m = self.w.canvas.metrics;
+        let m = self.canvas.metrics;
         let node = &card.node;
         let natural = m.header + port_rows(node) * m.port_row + 2.0 * m.body_padding + node.form_height;
         let top = self.form_top(card);
@@ -1108,10 +1146,10 @@ impl CanvasRenderer<'_> {
         outline: Rgba,
         wire: PortWire,
     ) -> AnyElement {
-        let t = &self.w.style.theme;
-        let vp = self.w.canvas.viewport;
+        let t = &self.style.theme;
+        let vp = self.canvas.viewport;
         let z = vp.zoom as f32;
-        let node = self.w.canvas.graph.nodes.get(&spot.node);
+        let node = self.canvas.graph.nodes.get(&spot.node);
         let port = node.and_then(|n| {
             let side = if spot.output { &n.outputs } else { &n.inputs };
             side.iter().find(|p| p.name == spot.name)
@@ -1130,14 +1168,13 @@ impl CanvasRenderer<'_> {
         let connected = port.is_some_and(|p| p.connected);
         // An input fed by another type shows both colours.
         let feeding = if connected && !spot.output {
-            self.w
-                .canvas
+            self.canvas
                 .graph
                 .wires
                 .iter()
                 .find(|w| w.dst == spot.node && w.input == spot.name)
                 .and_then(|w| {
-                    self.w.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output)
+                    self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output)
                 })
                 .map(|p| p.datatype.clone())
                 .filter(|d| !d.eq_ignore_ascii_case(datatype))
@@ -1222,13 +1259,13 @@ impl CanvasRenderer<'_> {
         r: &Rect,
         outline: Rgba,
     ) -> AnyElement {
-        let t = &self.w.style.theme;
-        let z = self.w.canvas.viewport.zoom as f32;
-        let node = self.w.canvas.graph.nodes.get(uid);
+        let t = &self.style.theme;
+        let z = self.canvas.viewport.zoom as f32;
+        let node = self.canvas.graph.nodes.get(uid);
         let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
         let color = blend(t.traces[SUMMARY_PORT_TYPE % t.traces.len()], overlay);
         let connected = ports.iter().any(|p| p.connected);
-        let s = self.w.canvas.viewport.to_screen(at);
+        let s = self.canvas.viewport.to_screen(at);
         let rad = (t.geometry.port_radius as f32 * z).max(3.0).round();
         let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5).round();
         let inner =
@@ -1290,7 +1327,7 @@ impl CanvasRenderer<'_> {
         if b.summary {
             return Vec::new();
         }
-        let vp = self.w.canvas.viewport;
+        let vp = self.canvas.viewport;
         b.ports
             .iter()
             .filter(|spot| vp.to_screen(spot.at).y - r.y <= r.h + 0.5)
@@ -1317,7 +1354,7 @@ impl CanvasRenderer<'_> {
             .flex()
             .flex_col()
             .gap(px(2.0 * z))
-            .text_size(px(11.0 * z * self.w.style.font_scale))
+            .text_size(px(11.0 * z * self.style.font_scale))
             .line_height(gpui_kit::relative(1.3))
             .debug_selector(sel(format!("error:{uid}")))
             .children(
@@ -1340,9 +1377,9 @@ impl CanvasRenderer<'_> {
     /// long and round caps. One stroked path, so arc and legs meet exactly
     /// (separate quads each snap to pixels apart).
     fn grip_element(&self, uid: &str, w: f32, h: f32, outline: Rgba) -> Vec<AnyElement> {
-        let t = &self.w.style.theme;
+        let t = &self.style.theme;
         let g = t.geometry;
-        let z = self.w.canvas.viewport.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let rr = g.resize_handle_radius as f32 * z;
         let ext = g.resize_handle_extend as f32 * z;
         // Lit, in its hover colour and width, while the pointer is on it
@@ -1399,19 +1436,19 @@ impl CanvasRenderer<'_> {
         cx: &mut Context<WeaveWindow>,
         shown_fields: &mut Vec<(String, String)>,
     ) -> Option<AnyElement> {
-        let z = self.w.canvas.viewport.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let uid = node.uid.clone();
         {
             {
                 {
-                    let body_ext = self.w.extensions.body_arc(&node.kind);
+                    let body_ext = self.extensions.body_arc(&node.kind);
                     let full_body = body_ext
                         .as_ref()
                         .is_some_and(|b| b.placement() == weave_gpui_ext::BodyPlacement::Full);
                     let fields = if full_body {
                         Vec::new()
                     } else {
-                        self.w.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
+                        self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
                     };
                     let column = caption_column(&fields, z, window);
                     let mut form = div()
@@ -1451,7 +1488,6 @@ impl CanvasRenderer<'_> {
                         .filter(|f| {
                             f.visible
                                 && self
-                                    .w
                                     .extensions
                                     .control_arc(&f.kind)
                                     .map_or_else(|| f.row_size(), |r| r.row_size(f))
@@ -1462,9 +1498,18 @@ impl CanvasRenderer<'_> {
                     let mut any = false;
                     for f in &fields {
                         let geometry = RowGeometry { zoom: z, extra, column };
-                        let mut ictx = crate::inspector_pane::inspector_ctx!(self.w, cx);
-                        if let Some(row) =
-                            self.w.inspector.node_field(&mut ictx, &uid, f, geometry, window, cx)
+                        let mut ictx = InspectorCtx {
+                            host: DockHost::extension_host_over(&self.canvas.client, self.notice.clone(), cx),
+                            emit: crate::inspector_pane::Emitter::of(cx),
+                            canvas: self.canvas,
+                            theme: &self.style.theme,
+                            extensions: self.extensions,
+                            panels: self.panels,
+                            font_scale: self.style.font_scale,
+                            panel_accent: self.style.panel_accent,
+                            edits: &mut *self.edits,
+                        };
+                        if let Some(row) = self.inspector.node_field(&mut ictx, &uid, f, geometry, window, cx)
                         {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
@@ -1493,7 +1538,7 @@ impl CanvasRenderer<'_> {
                         let ctx = weave_gpui_ext::BodyCtx::new(
                             node.clone(),
                             weave_gpui_ext::BodyPlace::Canvas { zoom: z },
-                            DockHost::extension_host(self.w, cx),
+                            DockHost::extension_host_over(&self.canvas.client, self.notice.clone(), cx),
                         );
                         let built = renderer.build(&ctx, window, cx);
                         // The height the canvas measured the body at, scaled
@@ -1505,7 +1550,7 @@ impl CanvasRenderer<'_> {
                         let body_h = if body_h > 0.0 { body_h } else { FIELD_ROW * 2.0 };
                         let grow = if tall > 0 { 0.0 } else { spare.max(0.0) };
                         let body_h =
-                            ((body_h + grow) * f64::from(self.w.style.font_scale) * f64::from(z)) as f32;
+                            ((body_h + grow) * f64::from(self.style.font_scale) * f64::from(z)) as f32;
                         form = form.child(
                             div()
                                 .w_full()
@@ -1526,9 +1571,9 @@ impl CanvasRenderer<'_> {
                         // ...and, as V6's node palette (`build_theme_palette`),
                         // in the node's header colour for their accent:
                         // checks, focus rings, slider and progress fills.
-                        let accent = self.w.style.theme.header(node.color);
+                        let accent = self.style.theme.header(node.color);
                         return Some(
-                            lace_widgets::with_font_scale(z * self.w.style.font_scale, form)
+                            lace_widgets::with_font_scale(z * self.style.font_scale, form)
                                 .accent(accent)
                                 .into_any_element(),
                         );
@@ -1551,18 +1596,18 @@ impl CanvasRenderer<'_> {
         hints: &WireHints,
         cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
-        let gb = &self.w.canvas.layout.group_boxes[gi];
-        let z = self.w.canvas.viewport.zoom as f32;
+        let gb = &self.canvas.layout.group_boxes[gi];
+        let z = self.canvas.viewport.zoom as f32;
         let uid = gb.uid.clone();
         let r = self.screen_box(b.rect);
         let (w, h) = (r.w as f32, r.h as f32);
-        let selected = gb.members.iter().all(|u| self.w.canvas.selection.contains(u));
+        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
         // Its members' state, as a node shows its own: passthrough and
         // disabled tinted and faded, a failed member's group red.
-        let failure = self.w.canvas.group_error(&uid);
-        let state = self.w.canvas.group_state(&uid).unwrap_or_default();
+        let failure = self.canvas.group_error(&uid);
+        let state = self.canvas.group_state(&uid).unwrap_or_default();
         let (overlay, opacity) = state_visual(&state, failure.is_some());
-        let pal = self.card_palette(self.w.style.theme.header(gb.color), selected, overlay);
+        let pal = self.card_palette(self.style.theme.header(gb.color), selected, overlay);
         let mut el = div()
             .id(SharedString::from(format!("group:{uid}")))
             .absolute()
@@ -1572,11 +1617,11 @@ impl CanvasRenderer<'_> {
             .h(px(h))
             .debug_selector(sel(format!("group:{uid}")))
             .opacity(opacity)
-            .when_some(self.w.style.font.clone(), |d, f| d.font_family(f))
+            .when_some(self.style.font.clone(), |d, f| d.font_family(f))
             .child(self.card_shadow(z));
         // A failed member's error under the group, as under a node.
         if let Some((e, waiting)) = &failure {
-            let muted = hsla(mix_rgb(self.w.style.theme.body_text, self.w.style.theme.body_bg, 0.55, 255));
+            let muted = hsla(mix_rgb(self.style.theme.body_text, self.style.theme.body_bg, 0.55, 255));
             el = el.child(self.error_note(&uid, e, *waiting, h, z, muted));
         }
         if selected {
@@ -1602,7 +1647,7 @@ impl CanvasRenderer<'_> {
 
     /// The second outline, a little inside the first: a group, not a node.
     fn group_inner_outline(&self, uid: &str, outline: Rgba, w: f32, h: f32, z: f32) -> gpui_kit::Div {
-        let radius = px(self.w.style.theme.geometry.radius as f32 * z);
+        let radius = px(self.style.theme.geometry.radius as f32 * z);
         let inset = (GROUP_OUTLINE_GAP * z).round().max(2.0);
         div()
             .absolute()
@@ -1629,14 +1674,14 @@ impl CanvasRenderer<'_> {
         h: f32,
         cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
-        let geo = self.w.style.theme.geometry;
-        let z = self.w.canvas.viewport.zoom as f32;
+        let geo = self.style.theme.geometry;
+        let z = self.canvas.viewport.zoom as f32;
         let uid = &gb.uid;
         let radius = px(geo.radius as f32 * z);
         let (bw, o) = self.card_border(z);
-        let header_h = (self.w.canvas.metrics.header as f32 * z).min(h);
+        let header_h = (self.canvas.metrics.header as f32 * z).min(h);
         let lay = GroupHeaderLayout::new(w, z);
-        let icon_size = (TITLE_PX * 1.3 * self.w.style.font_scale).round() * z;
+        let icon_size = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
         let icon = icons::header_icon(
             gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
             if selected { 700 } else { 400 },
@@ -1649,7 +1694,7 @@ impl CanvasRenderer<'_> {
                 .text_color(hsla(pal.title))
                 .into_any_element()
         });
-        let title = self.w.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
+        let title = self.cards.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
             div()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1683,7 +1728,7 @@ impl CanvasRenderer<'_> {
             .gap(px(6.0 * z))
             .pl(px(10.0 * z))
             .pr(px(w - lay.button_x + HEADER_ITEM_SPACING * z))
-            .text_size(px(TITLE_PX * z * self.w.style.font_scale))
+            .text_size(px(TITLE_PX * z * self.style.font_scale))
             .text_color(hsla(pal.title))
             .debug_selector(sel(format!("group-header:{uid}")))
             .children(icon)
@@ -1702,14 +1747,14 @@ impl CanvasRenderer<'_> {
         h: f32,
         cx: &mut Context<WeaveWindow>,
     ) -> [AnyElement; 3] {
-        let z = self.w.canvas.viewport.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let uid = &gb.uid;
-        let header_h = (self.w.canvas.metrics.header as f32 * z).min(h);
+        let header_h = (self.canvas.metrics.header as f32 * z).min(h);
         let lay = GroupHeaderLayout::new(w, z);
         let (u1, u2, u3) = (uid.clone(), uid.clone(), uid.clone());
         // The knob at the members' worst state (an error reads as normal:
         // a click takes them all there).
-        let v = match self.w.canvas.group_state(uid).as_deref() {
+        let v = match self.canvas.group_state(uid).as_deref() {
             Some("PASSTHROUGH") => 1.0,
             Some("DISABLED") => 2.0,
             _ => 0.0,
@@ -1766,7 +1811,7 @@ impl CanvasRenderer<'_> {
             .side(output)
             .iter()
             .filter_map(|e| {
-                let n = self.w.canvas.graph.nodes.get(&e.member)?;
+                let n = self.canvas.graph.nodes.get(&e.member)?;
                 let side = if output { &n.outputs } else { &n.inputs };
                 side.iter().find(|p| p.name == e.port).map(|p| weave_view::graph::PortView {
                     name: e.label.clone().unwrap_or_else(|| format!("{} · {}", n.title, p.name)),
@@ -1792,13 +1837,13 @@ impl CanvasRenderer<'_> {
 
     /// One alias port's label.
     fn group_port_label(&self, spot: &weave_view::geometry::PortSpot, label: &str, r: &Rect) -> AnyElement {
-        let t = &self.w.style.theme;
-        let vp = self.w.canvas.viewport;
+        let t = &self.style.theme;
+        let vp = self.canvas.viewport;
         let z = vp.zoom as f32;
         let room = ((r.w as f32 - PORT_LABEL_GAP * z) / 2.0 - LABEL_INSET as f32 * z).max(0.0);
-        let row = self.w.canvas.metrics.port_row as f32 * z;
+        let row = self.canvas.metrics.port_row as f32 * z;
         let s = vp.to_screen(spot.at);
-        let connected = self.w.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
+        let connected = self.canvas.graph.nodes.get(&spot.node).is_some_and(|n| {
             let side = if spot.output { &n.outputs } else { &n.inputs };
             side.iter().any(|p| p.name == spot.name && p.connected)
         });
@@ -1811,7 +1856,7 @@ impl CanvasRenderer<'_> {
             .w(px(room))
             .flex()
             .items_center()
-            .text_size(px(LABEL_PX * z * self.w.style.font_scale))
+            .text_size(px(LABEL_PX * z * self.style.font_scale))
             .text_color(hsla(color))
             .when(connected, |d| d.font_weight(FontWeight::BOLD))
             .debug_selector(sel(format!(
@@ -1845,9 +1890,9 @@ impl CanvasRenderer<'_> {
         r: &Rect,
         cx: &mut Context<WeaveWindow>,
     ) -> Vec<AnyElement> {
-        ensure_lace(&self.w.style.theme, cx);
+        ensure_lace(&self.style.theme, cx);
         let style = cx.global::<lace_widgets::LaceStyle>().clone();
-        let vp = self.w.canvas.viewport;
+        let vp = self.canvas.viewport;
         let uid = &gb.uid;
         let mut out = Vec::new();
         for (i, g) in gb.gutters.iter().enumerate() {
@@ -1882,9 +1927,9 @@ impl CanvasRenderer<'_> {
     #[allow(clippy::too_many_arguments)]
     fn header_row(&self, props: HeaderRowProps<'_>, cx: &mut Context<WeaveWindow>) -> Vec<AnyElement> {
         let HeaderRowProps { node, header, outline, title, body, selected, slide: v, w, header_h } = props;
-        let t = &self.w.style.theme;
+        let t = &self.style.theme;
         let g = t.geometry;
-        let z = self.w.canvas.viewport.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let uid = node.uid.clone();
         let radius = px(g.radius as f32 * z);
         let bw = px((g.border_width as f32 * z).max(1.0));
@@ -1930,11 +1975,11 @@ impl CanvasRenderer<'_> {
             .gap(px(8.0 * z))
             .pl(px(10.0 * z))
             .pr(px(w - slider_x + HEADER_ITEM_SPACING * z))
-            .text_size(px(TITLE_PX * z * self.w.style.font_scale))
+            .text_size(px(TITLE_PX * z * self.style.font_scale))
             .text_color(hsla(title))
             .debug_selector(sel(format!("header:{uid}")))
             .children(self.header_icon(node, title, selected, z))
-            .child(self.w.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
+            .child(self.cards.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
@@ -1946,11 +1991,11 @@ impl CanvasRenderer<'_> {
                     .child(SharedString::from(node.title.clone()))
                     .into_any_element()
             }))
-            .when(self.w.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
+            .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
                 h.child(
                     div()
                         .debug_selector(sel(format!("unreviewed:{uid}")))
-                        .text_size(px(10.0 * z * self.w.style.font_scale))
+                        .text_size(px(10.0 * z * self.style.font_scale))
                         .text_color(hsla([235, 203, 139, 255]))
                         .child(SharedString::from("unreviewed")),
                 )
@@ -1972,7 +2017,7 @@ impl CanvasRenderer<'_> {
         body: Rgba,
         header_h: f32,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let z = self.w.canvas.viewport.zoom as f32;
+        let z = self.canvas.viewport.zoom as f32;
         let edge = SLIDER_EDGE * z;
         let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
         let track_h = ((SLIDER_HEIGHT + 2.0 * SLIDER_PADDING) * z + edge).round();
@@ -2025,8 +2070,8 @@ impl CanvasRenderer<'_> {
         minimized: bool,
         collapsed: bool,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let t = &self.w.style.theme;
-        let z = self.w.canvas.viewport.zoom as f32;
+        let t = &self.style.theme;
+        let z = self.canvas.viewport.zoom as f32;
         let mini = (MINIMIZE_SIZE * z).round();
         let hover = t.minimize_hover;
         let group = SharedString::from(format!("minimize:{uid}"));
@@ -2065,8 +2110,8 @@ impl CanvasRenderer<'_> {
     /// *x*: a square with rounded corners turned by 45°, as wide and tall
     /// as the minimize circle and painted like it.
     fn diamond_button(&self, uid: &str, x: f32, header_h: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
-        let t = &self.w.style.theme;
-        let z = self.w.canvas.viewport.zoom as f32;
+        let t = &self.style.theme;
+        let z = self.canvas.viewport.zoom as f32;
         let mini = (MINIMIZE_SIZE * z).round();
         let hover = t.minimize_hover;
         let group = SharedString::from(format!("group-configure:{uid}"));
