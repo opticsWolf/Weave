@@ -2,8 +2,12 @@
 """Reproducible cross-file CodeRadar structural audit (Plan 17 AM-31).
 
 Usage:
-    python spaghetti.py <repo_path> [--no-reindex] [--types TypeA,TypeB]
+    python spaghetti.py <repo_path> [--no-reindex] [--types TypeA,TypeB] [--gate]
     python spaghetti.py --self-test
+
+`--gate` turns the audit into a verdict: a prod `god-class` smell or a
+file-level cycle makes it exit 1, so CI can fail on one. A plain audit still
+exits 0, however much it prints.
 """
 from __future__ import annotations
 
@@ -13,7 +17,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 EXCLUDED_FRAGMENTS = (
     "/tests/",
@@ -24,6 +28,9 @@ EXCLUDED_FRAGMENTS = (
     "examples/",
     "examples\\",
 )
+
+# The rules `filter_smells` reports, in the order the audit prints them.
+SMELL_RULES = ("god-class", "brain-method")
 
 
 def is_prod_file(path: str) -> bool:
@@ -109,6 +116,26 @@ def filter_smells(smells: List[dict], rule_id: str) -> List[Tuple[str, str, str]
     return rows
 
 
+def validate_smell_schema(smells: List[dict]) -> None:
+    """Refuse a `get-smells` payload whose rows keep neither key we read (N23).
+
+    `filter_smells` needs `rule_id` and `entity_id`. A non-empty payload in
+    which not one row has both means CodeRadar's schema moved, and filtering
+    it would report 0 god classes -- indistinguishable from "no smells at
+    all". Raise instead, so the drift stops the run.
+    """
+    if not smells:
+        return
+    rows = [row for row in smells if isinstance(row, dict)]
+    if any("rule_id" in row and "entity_id" in row for row in rows):
+        return
+    keys = sorted(rows[0])[:8] if rows else []
+    raise RuntimeError(
+        f"get-smells rows carry neither 'rule_id' nor 'entity_id' ({len(smells)} row(s), "
+        f"first row keys: {keys}); CodeRadar's smell schema changed"
+    )
+
+
 # Recorded `get-smells --format json` rows, one per case the filter must get
 # right: a prod god class, a god class in a test file, and rows of other rules.
 SMELL_SAMPLE: List[dict] = [
@@ -165,13 +192,27 @@ SMELL_EXPECTED: Dict[str, List[Tuple[str, str, str]]] = {
     ],
 }
 
+# Payloads `get-smells` cannot have produced: a foreign schema, a row with no
+# `entity_id`, and a row with no `rule_id`. Each must fail validation, not
+# filter down to zero rows.
+SMELL_DRIFT_SAMPLES: List[List[dict]] = [
+    [{"kind": "god-class", "file_path": "crates/weave-core/src/document.rs"}],
+    [{"rule_id": "god-class", "entity_name": "Document", "message": "likely God Class"}],
+    [{"entity_id": "crates/weave-core/src/document.rs::Document", "entity_name": "Document"}],
+]
 
-def self_test() -> int:
-    """Check the smell filter against recorded rows, so schema drift fails loudly.
 
-    Without this, a CodeRadar that renames `rule_id` or reshapes `entity_id`
-    turns the god-class and brain-method counts into silent zeroes.
-    """
+def rejects_smells(smells: List[dict]) -> bool:
+    """Whether `validate_smell_schema` refuses `smells`."""
+    try:
+        validate_smell_schema(smells)
+    except RuntimeError:
+        return True
+    return False
+
+
+def check_smell_filter() -> int:
+    """The failures of the recorded-row cases (N15)."""
     failures = 0
     for rule_id, expected in SMELL_EXPECTED.items():
         got = filter_smells(SMELL_SAMPLE, rule_id)
@@ -181,81 +222,105 @@ def self_test() -> int:
         elif not got:
             failures += 1
             print(f"self-test: {rule_id}: nothing matched the recorded rows")
+    return failures
+
+
+def check_smell_schema() -> int:
+    """The failures of the schema cases: drift refused, readable rows kept."""
+    failures = 0
+    for smells in SMELL_DRIFT_SAMPLES:
+        if not rejects_smells(smells):
+            failures += 1
+            print(f"self-test: schema drift accepted: {smells!r}")
+    for smells in ([], SMELL_SAMPLE):
+        if rejects_smells(smells):
+            failures += 1
+            print(f"self-test: readable payload refused ({len(smells)} row(s))")
+    return failures
+
+
+def self_test() -> int:
+    """Check the smell filter and its schema guard against recorded rows.
+
+    Without this, a CodeRadar that renames `rule_id` or reshapes `entity_id`
+    turns the god-class and brain-method counts into silent zeroes.
+    """
+    failures = check_smell_filter() + check_smell_schema()
     if failures:
         print(f"self-test: FAILED ({failures} check(s))")
         return 1
     print("self-test: filter_smells matches the recorded smell rows")
+    print("self-test: validate_smell_schema refuses rows without rule_id or entity_id")
     return 0
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("repo", type=Path, nargs="?", help="the repository to audit")
-    ap.add_argument("--no-reindex", action="store_true")
-    ap.add_argument("--types", default="", help="Comma-separated type names to print breakdown for")
-    ap.add_argument(
-        "--self-test", action="store_true", help="Check the smell filter against recorded rows"
-    )
-    args = ap.parse_args()
-
-    if args.self_test:
-        return self_test()
-    if args.repo is None:
-        ap.error("repo is required unless --self-test is given")
-
-    repo = args.repo.resolve()
-    if not args.no_reindex:
-        run_coderadar(repo, ["reindex"])
-
+def load_prod_functions(repo: Path) -> List[dict]:
+    """The repository's prod functions, as `query functions` records them."""
     funcs = extract_json(run_coderadar(repo, ["query", "functions", "--format", "json"]))
-    prod_funcs = [f for f in funcs if is_prod_file(f.get("file_path", ""))]
+    return [f for f in funcs if is_prod_file(f.get("file_path", ""))]
 
-    # 1. Cross-file methods & WMC per type
+
+def group_by_type(funcs: List[dict]) -> Dict[str, List[dict]]:
+    """Each type's methods, keyed by the type's bare name."""
     by_type: Dict[str, List[dict]] = collections.defaultdict(list)
-    for f in prod_funcs:
-        pc = f.get("parent_class") or ""
-        if not pc:
+    for f in funcs:
+        parent = f.get("parent_class") or ""
+        if not parent:
             continue
-        tname = pc.split("::")[-1]
-        by_type[tname].append(f)
+        by_type[parent.split("::")[-1]].append(f)
+    return by_type
 
-    type_rows: List[Tuple[int, int, int, str, Dict[str, int]]] = []
+
+def print_type_summary(repo_name: str, by_type: Dict[str, List[dict]]) -> None:
+    """The cross-file aggregate types, widest first."""
+    rows: List[Tuple[int, int, int, str, Dict[str, int]]] = []
     for tname, flist in by_type.items():
         wmc = sum(int(f.get("complexity") or 1) for f in flist)
         per_file = collections.Counter(f["file_path"] for f in flist)
-        type_rows.append((len(flist), wmc, len(per_file), tname, dict(per_file)))
-    type_rows.sort(key=lambda r: (-r[0], -r[1]))
-
-    print(f"=== Cross-file aggregate types ({repo.name}) ===")
-    for count, wmc, nfiles, tname, per_file in type_rows[:15]:
+        rows.append((len(flist), wmc, len(per_file), tname, dict(per_file)))
+    rows.sort(key=lambda r: (-r[0], -r[1]))
+    print(f"=== Cross-file aggregate types ({repo_name}) ===")
+    for count, wmc, nfiles, tname, _per_file in rows[:15]:
         print(f"  {tname:28s} methods={count:3d}  WMC={wmc:4d}  files={nfiles}")
 
-    wanted = [t.strip() for t in args.types.split(",") if t.strip()]
-    if wanted:
-        print("\n=== Requested type breakdowns ===")
-        for t in wanted:
-            flist = by_type.get(t, [])
-            wmc = sum(int(f.get("complexity") or 1) for f in flist)
-            per_file = collections.Counter(f["file_path"] for f in flist)
-            print(f"  {t}: total_methods={len(flist)}, WMC={wmc}, files={len(per_file)}")
-            for fp, cnt in sorted(per_file.items(), key=lambda kv: (-kv[1], kv[0])):
-                print(f"    {cnt:3d}  {fp}")
 
-    # 2. Top hub functions (fan-out >= 12, CC >= 8)
-    hubs = []
-    for f in prod_funcs:
-        fo = int(f.get("callee_count") or 0)
+def parse_types(types: str) -> List[str]:
+    """The `--types` names, split and trimmed."""
+    return [t.strip() for t in types.split(",") if t.strip()]
+
+
+def print_type_breakdowns(wanted: List[str], by_type: Dict[str, List[dict]]) -> None:
+    """One `--types` type's methods per file, if any were asked for."""
+    if not wanted:
+        return
+    print("\n=== Requested type breakdowns ===")
+    for t in wanted:
+        flist = by_type.get(t, [])
+        wmc = sum(int(f.get("complexity") or 1) for f in flist)
+        per_file = collections.Counter(f["file_path"] for f in flist)
+        print(f"  {t}: total_methods={len(flist)}, WMC={wmc}, files={len(per_file)}")
+        for fp, cnt in sorted(per_file.items(), key=lambda kv: (-kv[1], kv[0])):
+            print(f"    {cnt:3d}  {fp}")
+
+
+def print_hubs(funcs: List[dict]) -> None:
+    """The top hub functions: fan-out >= 12 and CC >= 8."""
+    hubs: List[Tuple[int, int, int, str]] = []
+    for f in funcs:
+        fanout = int(f.get("callee_count") or 0)
         cc = int(f.get("complexity") or 1)
-        if fo >= 12 and cc >= 8:
-            hubs.append((fo, cc, int(f.get("line_count") or 0), f["id"]))
+        if fanout >= 12 and cc >= 8:
+            hubs.append((fanout, cc, int(f.get("line_count") or 0), f["id"]))
     hubs.sort(key=lambda r: (-r[0], -r[1]))
     print(f"\n=== Hub functions (fan-out >= 12 & CC >= 8): {len(hubs)} ===")
-    for fo, cc, loc, fid in hubs[:15]:
-        print(f"  fo={fo:2d}  CC={cc:2d}  LOC={loc:3d}  {fid}")
+    for fanout, cc, loc, fid in hubs[:15]:
+        print(f"  fo={fanout:2d}  CC={cc:2d}  LOC={loc:3d}  {fid}")
 
-    # 3. File-level SCC cycles
+
+def compute_sccs(funcs: List[dict]) -> List[List[str]]:
+    """The file-level import cycles among prod files."""
     adj: Dict[str, Set[str]] = collections.defaultdict(set)
-    for f in prod_funcs:
+    for f in funcs:
         src = f["file_path"].replace("\\", "/")
         for callee in f.get("callees") or []:
             if "::" not in callee or callee.startswith("external::"):
@@ -264,22 +329,86 @@ def main() -> int:
             if dst != src and is_prod_file(dst):
                 adj[src].add(dst)
                 adj.setdefault(dst, set())
-    sccs = tarjan_scc(adj)
+    return tarjan_scc(adj)
+
+
+def print_sccs(sccs: List[List[str]]) -> None:
+    """The file-level cycles found, widest first."""
     print(f"\n=== File-level SCC cycles (size >= 2): {len(sccs)} ===")
     for comp in sccs:
         print(f"  [{len(comp)}] {' <-> '.join(comp)}")
 
-    # 4. Per-file god-class and brain-method smells
+
+def load_smells(repo: Path) -> List[dict]:
+    """The repository's smells, refusing a payload the filter cannot read."""
     smells = extract_json(run_coderadar(repo, ["get-smells", "--format", "json"]))
     if isinstance(smells, dict):
         smells = smells.get("smells") or smells.get("findings") or []
-    for rule_id in ("god-class", "brain-method"):
-        rows = filter_smells(smells, rule_id)
-        print(f"\n=== Per-file {rule_id} smells (prod): {len(rows)} ===")
-        for path, entity, message in rows[:20]:
-            print(f"  {entity} @ {path} ({message})")
+    validate_smell_schema(smells)
+    return smells
 
-    return 0
+
+def print_smells(smells: List[dict], rule_id: str) -> List[Tuple[str, str, str]]:
+    """One rule's prod rows, printed and returned for `--gate`."""
+    rows = filter_smells(smells, rule_id)
+    print(f"\n=== Per-file {rule_id} smells (prod): {len(rows)} ===")
+    for path, entity, message in rows[:20]:
+        print(f"  {entity} @ {path} ({message})")
+    return rows
+
+
+def load_and_print_smells(repo: Path) -> Dict[str, List[Tuple[str, str, str]]]:
+    """Both prod smell sections, as the rows each rule found."""
+    smells = load_smells(repo)
+    found: Dict[str, List[Tuple[str, str, str]]] = {}
+    for rule_id in SMELL_RULES:
+        found[rule_id] = print_smells(smells, rule_id)
+    return found
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    """The audit's command line."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("repo", type=Path, nargs="?", help="the repository to audit")
+    ap.add_argument("--no-reindex", action="store_true")
+    ap.add_argument("--types", default="", help="Comma-separated type names to print breakdown for")
+    ap.add_argument(
+        "--self-test", action="store_true", help="Check the smell filter against recorded rows"
+    )
+    ap.add_argument(
+        "--gate",
+        action="store_true",
+        help="Exit 1 on a prod god-class smell or a file-level import cycle",
+    )
+    args = ap.parse_args(argv)
+    if args.repo is None and not args.self_test:
+        ap.error("repo is required unless --self-test is given")
+    return args
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(argv)
+    if args.self_test:
+        return self_test()
+
+    repo = args.repo.resolve()
+    if not args.no_reindex:
+        run_coderadar(repo, ["reindex"])
+    prod_funcs = load_prod_functions(repo)
+    by_type = group_by_type(prod_funcs)
+    print_type_summary(repo.name, by_type)
+    print_type_breakdowns(parse_types(args.types), by_type)
+    print_hubs(prod_funcs)
+    sccs = compute_sccs(prod_funcs)
+    print_sccs(sccs)
+    try:
+        found = load_and_print_smells(repo)
+    except RuntimeError as drift:
+        print(f"spaghetti: {drift}", file=sys.stderr)
+        return 2
+    if not args.gate:
+        return 0
+    return 1 if found.get("god-class") or sccs else 0
 
 
 if __name__ == "__main__":
