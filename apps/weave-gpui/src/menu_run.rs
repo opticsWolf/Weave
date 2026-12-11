@@ -78,7 +78,11 @@ fn step(
             let ran = canvas_action(&mut w.canvas, &mut w.menus, &mut w.status, screen, id);
             if !ran.handled {
                 let at = actions::LAYOUTS.iter().position(|l| *l == id);
-                return (at.is_some_and(|i| DockHost::apply_layout_at(w, i, cx)), Vec::new());
+                let applied = at.is_some_and(|i| w.docks.apply_layout_at(&w.canvas, &mut w.panels, i, cx));
+                if applied {
+                    DockHost::apply_pending_layout(w, cx);
+                }
+                return (applied, Vec::new());
             }
             if ran.title {
                 w.refresh_title(cx);
@@ -502,13 +506,13 @@ fn window_command(
         MenuCommand::Panel(command) => {
             match command {
                 PanelCommand::AddInspector => {
-                    DockHost::add_inspector(w, cx);
+                    DockHost::add_inspector(&mut w.panels, cx);
                 }
                 PanelCommand::Toggle(key) => {
                     let hidden = w.panels.get(&key).is_some_and(|p| p.hidden);
                     w.panels.set_hidden(&key, !hidden);
                 }
-                PanelCommand::ToggleExt(id) => DockHost::toggle_ext_panel(w, &id, cx),
+                PanelCommand::ToggleExt(id) => w.docks.toggle_ext_panel(&w.extensions, &id, cx),
                 PanelCommand::ShowAll => {
                     w.panels.show_all();
                     DockHost::show_all_ext_panels(&mut w.docks);
@@ -522,10 +526,10 @@ fn window_command(
                     DockHost::hide_all_ext_panels(&mut w.docks);
                 }
                 PanelCommand::Mirror(target) => {
-                    DockHost::mirror_node(w, &target, cx);
+                    DockHost::mirror_node(&w.canvas, &mut w.panels, &target, cx);
                 }
                 PanelCommand::CloseMirror(target) => {
-                    DockHost::close_panel(w, &weave_view::panels::mirror_key(&target), cx)
+                    DockHost::close_panel(&mut w.panels, &weave_view::panels::mirror_key(&target), cx)
                 }
             }
             true
@@ -533,13 +537,15 @@ fn window_command(
         MenuCommand::Layout(command) => {
             match command {
                 LayoutCommand::Apply(i) => {
-                    DockHost::apply_layout_at(w, i, cx);
+                    if w.docks.apply_layout_at(&w.canvas, &mut w.panels, i, cx) {
+                        DockHost::apply_pending_layout(w, cx);
+                    }
                 }
                 LayoutCommand::Add => {
-                    DockHost::add_layout(w, cx);
+                    w.docks.add_layout(&mut w.panels, &mut w.file, cx);
                 }
-                LayoutCommand::Replace => DockHost::replace_layout(w, cx),
-                LayoutCommand::Manage => DockHost::manage_layouts(w, window, cx),
+                LayoutCommand::Replace => w.docks.replace_layout(&mut w.panels, &mut w.file, cx),
+                LayoutCommand::Manage => DockHost::manage_layouts(&w.panels, &mut w.inspector, window, cx),
             }
             true
         }

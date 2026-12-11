@@ -23,6 +23,16 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
+/// Apply layout *name* as the window's handler does: the dock keeps the
+/// arrangement it makes, and the window it draws in arranges it.
+fn apply_layout(w: &mut WeaveWindow, name: &str, cx: &mut gpui_kit::Context<WeaveWindow>) -> bool {
+    let applied = w.docks.apply_layout(&w.canvas, &mut w.panels, name, cx);
+    if applied {
+        DockHost::apply_pending_layout(w, cx);
+    }
+    applied
+}
+
 struct Shell {
     view: Entity<WeaveWindow>,
     vcx: VisualTestContext,
@@ -1803,11 +1813,11 @@ fn a_layout_key_acts_from_the_canvas_and_not_from_a_docked_text_box(cx: &mut Tes
     let mut s = open(cx, Box::new(Local::native()));
     cx.update(weave_gpui::bind_keys);
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
-    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(w, &m, cx));
+    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &m, cx));
     s.vcx.run_until_parked();
-    let name = s.view.update(&mut s.vcx, DockHost::add_layout);
+    let name = s.view.update(&mut s.vcx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx));
     assert_eq!(name.as_deref(), Some("Layout 1"));
-    s.view.update(&mut s.vcx, |w, cx| DockHost::close_panel(w, FIRST_INSPECTOR, cx));
+    s.view.update(&mut s.vcx, |w, cx| DockHost::close_panel(&mut w.panels, FIRST_INSPECTOR, cx));
     s.vcx.run_until_parked();
     let inspector = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).is_some());
     assert!(!inspector(&mut s), "the inspector is closed");
@@ -2463,7 +2473,7 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     assert_eq!(param(&mut s, &m, "B"), json!(3.0), "and edits it");
 
     // A layout keeps both; closing every panel and Ctrl+1 brings them back.
-    let name = s.view.update(&mut s.vcx, DockHost::add_layout).unwrap();
+    let name = s.view.update(&mut s.vcx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx)).unwrap();
     assert_eq!(name, "Layout 1");
     right_click(&mut s, empty);
     // By the keyboard: Enter on Layouts opens it at its first entry.
@@ -2502,11 +2512,13 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
 
     // Manage Layouts: a copy, kept; the session has unsaved changes, and
     // the settings file no layouts (they live in the graph file).
-    s.vcx.update(|window, cx| s.view.update(cx, |w, cx| DockHost::manage_layouts(w, window, cx)));
+    s.vcx.update(|window, cx| {
+        s.view.update(cx, |w, cx| DockHost::manage_layouts(&w.panels, &mut w.inspector, window, cx))
+    });
     s.vcx.run_until_parked();
     click(&mut s, "layout-row:0:copy".into());
     click(&mut s, "layouts:ok".into());
-    assert!(!s.view.read_with(&s.vcx, |w, _| DockHost::managing_layouts(w)));
+    assert!(!s.view.read_with(&s.vcx, |w, _| DockHost::managing_layouts(&w.inspector)));
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), ["Layout 1", "Layout 1 copy"]);
     assert!(s.view.read_with(&s.vcx, |w, _| w.unsaved()));
     let saved: J = std::fs::read_to_string(&settings)
@@ -2517,7 +2529,7 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
 
     // A node that goes takes its mirror with it.
     s.view.update(&mut s.vcx, |w, cx| {
-        DockHost::apply_layout(w, "Layout 1", cx);
+        apply_layout(w, "Layout 1", cx);
     });
     s.vcx.run_until_parked();
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
@@ -2541,7 +2553,7 @@ fn a_frame_with_no_event_changes_no_panel_or_dock_state(cx: &mut TestAppContext)
     use weave_view::panels::mirror_key;
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
-    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(w, &m, cx));
+    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &m, cx));
     assert_eq!(mirror, mirror_key(&m));
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds(leak(format!("{mirror}/field:B"))).is_some(), "the mirror is in the dock");
@@ -2591,8 +2603,10 @@ fn a_layout_applied_before_the_first_frame_waits_for_it_and_parks(cx: &mut TestA
     // A view that has not drawn yet -- no window at all, which is the state
     // every handler that runs before `first_frame` is in.
     let view = cx.update(|cx| cx.new(|_cx| WeaveWindow::open(Box::new(Local::native())).expect("opens")));
-    let name = view.update(cx, DockHost::add_layout).expect("the layout is kept");
-    assert!(view.update(cx, |w, cx| DockHost::apply_layout(w, &name, cx)), "the layout is applied");
+    let name = view
+        .update(cx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx))
+        .expect("the layout is kept");
+    assert!(view.update(cx, |w, cx| apply_layout(w, &name, cx)), "the layout is applied");
 
     // Nothing waits in a task: the frame that learns the window arranges the
     // layout itself, so there is no retry to spin on.
@@ -2613,18 +2627,21 @@ fn a_layout_applied_inside_the_windows_own_update_is_arranged_by_one_task(cx: &m
     use weave_view::panels::mirror_key;
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
-    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(w, &m, cx));
+    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &m, cx));
     assert_eq!(mirror, mirror_key(&m));
     frames(&mut s);
     let field = leak(format!("{mirror}/field:B"));
-    let name = s.view.update(&mut s.vcx, DockHost::add_layout).expect("the layout is kept");
+    let name = s
+        .view
+        .update(&mut s.vcx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx))
+        .expect("the layout is kept");
 
     // The mirror hides; the layout puts it back.
     s.view.update(&mut s.vcx, |w, _| w.panels.set_hidden(&mirror, true));
     frames(&mut s);
     assert!(s.vcx.debug_bounds(field).is_none(), "the hidden panel is out of the dock");
 
-    assert!(s.vcx.update(|_window, cx| s.view.update(cx, |w, cx| DockHost::apply_layout(w, &name, cx))));
+    assert!(s.vcx.update(|_window, cx| s.view.update(cx, |w, cx| apply_layout(w, &name, cx))));
     // The arrangement waits in a task, since the window cannot be given again
     // while it is on its own update stack.
     assert!(
@@ -2845,17 +2862,17 @@ fn the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts(cx
     assert!(sidebars.read_with(&s.vcx, |sb, _| sb.is_pinned(id)));
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).is_some()), "pinned is not closed");
     // Closed while pinned, it leaves the sidebar too.
-    s.view.update(&mut s.vcx, |w, cx| DockHost::close_panel(w, FIRST_INSPECTOR, cx));
+    s.view.update(&mut s.vcx, |w, cx| DockHost::close_panel(&mut w.panels, FIRST_INSPECTOR, cx));
     s.vcx.run_until_parked();
     assert!(!sidebars.read_with(&s.vcx, |sb, _| sb.is_pinned(id)));
 
     // Layouts and the open panels are saved in the file, with the Qt
     // app's own keys, and come back with it.
     s.view.update(&mut s.vcx, |w, cx| {
-        DockHost::mirror_node(w, &m, cx);
+        DockHost::mirror_node(&w.canvas, &mut w.panels, &m, cx);
     });
     s.vcx.run_until_parked();
-    let name = s.view.update(&mut s.vcx, DockHost::add_layout).unwrap();
+    let name = s.view.update(&mut s.vcx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx)).unwrap();
     assert!(s.view.read_with(&s.vcx, |w, _| w.unsaved()) && title(&mut s).contains('*'));
     let path = dir.join("layouts.json");
     s.view.update(&mut s.vcx, |w, cx| w.save_to(&path, cx)).unwrap();
@@ -3472,16 +3489,18 @@ fn extension_dock_panels_restore_after_close_via_apply_layout(cx: &mut TestAppCo
     let mut s = Shell { view, vcx };
 
     assert!(s.vcx.debug_bounds("ext-panel:acme.monitor").is_some());
-    let open_layout = s.view.update(&mut s.vcx, DockHost::add_layout).unwrap();
+    let open_layout =
+        s.view.update(&mut s.vcx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx)).unwrap();
 
     // Toggle closed and verify hidden from dock, then save a closed layout too.
-    s.view.update(&mut s.vcx, |w, cx| DockHost::toggle_ext_panel(w, "acme.monitor", cx));
+    menu_command(&mut s, MenuCommand::Panel(menu::PanelCommand::ToggleExt("acme.monitor".into())));
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds("ext-panel:acme.monitor").is_none());
-    let closed_layout = s.view.update(&mut s.vcx, DockHost::add_layout).unwrap();
+    let closed_layout =
+        s.view.update(&mut s.vcx, |w, cx| w.docks.add_layout(&mut w.panels, &mut w.file, cx)).unwrap();
 
     // Applying the open layout restores the previously closed extension panel.
-    assert!(s.view.update(&mut s.vcx, |w, cx| DockHost::apply_layout(w, &open_layout, cx)));
+    assert!(s.view.update(&mut s.vcx, |w, cx| apply_layout(w, &open_layout, cx)));
     s.vcx.run_until_parked();
     assert!(
         s.vcx.debug_bounds("ext-panel:acme.monitor").is_some(),
@@ -3490,7 +3509,7 @@ fn extension_dock_panels_restore_after_close_via_apply_layout(cx: &mut TestAppCo
     assert!(s.vcx.debug_bounds("ext-dock-body:acme.monitor").is_some());
 
     // Applying the closed layout hides the extension panel again.
-    assert!(s.view.update(&mut s.vcx, |w, cx| DockHost::apply_layout(w, &closed_layout, cx)));
+    assert!(s.view.update(&mut s.vcx, |w, cx| apply_layout(w, &closed_layout, cx)));
     s.vcx.run_until_parked();
     assert!(
         s.vcx.debug_bounds("ext-panel:acme.monitor").is_none(),
@@ -3687,8 +3706,9 @@ fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
     // ...and the inspector shows the group: its title, its members' forms.
     s.vcx.simulate_keystrokes("escape");
     s.vcx.run_until_parked();
-    let title_text =
-        s.view.read_with(&s.vcx, |w, _| DockHost::panel_target(w, weave_gpui::dock::FIRST_INSPECTOR));
+    let title_text = s.view.read_with(&s.vcx, |w, _| {
+        DockHost::panel_target(&w.canvas, &w.panels, weave_gpui::dock::FIRST_INSPECTOR)
+    });
     assert_eq!(title_text.as_deref(), Some(g.as_str()));
     assert!(s.vcx.debug_bounds(leak(format!("group-pane:{a}"))).is_some(), "{a}'s form in the inspector");
     assert!(s.vcx.debug_bounds(leak(format!("{a}/field:B"))).is_some());

@@ -34,15 +34,16 @@ use lace_gpui::geometry::{
 use lace_gpui::sidebar::Sidebars;
 use lace_widgets::controls::LineEdit;
 use serde_json::{Value as J, json};
-use weave_view::panels::{LayoutDraft, PanelKind};
+use weave_view::panels::{LayoutDraft, PanelKind, Panels};
 
 use super::*;
 use crate::canvas_pane::{on_group_title, title_at};
 use crate::map::MapView;
 use crate::{INSPECTOR, WeaveWindow, sel};
 
-/// What the layouts dialog's buttons run when clicked.
-type ButtonAction = Box<dyn Fn(&mut WeaveWindow, &mut Window, &mut Context<WeaveWindow>)>;
+/// What the layouts dialog's buttons run when clicked: the dialog's own state
+/// (its draft and its name fields) is all of it that they change.
+type ButtonAction = Box<dyn Fn(&mut InspectorPanel, &mut Window, &mut Context<WeaveWindow>)>;
 
 /// The key of the canvas in a dock state.
 pub const CANVAS_KEY: &str = "canvas";
@@ -148,7 +149,7 @@ impl Render for NodePanel {
         let body = self
             .weave
             .update(cx, |w, cx| {
-                let target = DockHost::panel_target(w, &key);
+                let target = DockHost::panel_target(&w.canvas, &w.panels, &key);
                 let mut ictx = crate::inspector_pane::inspector_ctx!(w, cx);
                 w.inspector.panel_body(&mut ictx, &key, target, window, cx)
             })
@@ -176,7 +177,7 @@ impl BasePanel for NodePanel {
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let (weave, key) = (self.weave.clone(), self.key.clone());
         cx.defer(move |cx| {
-            let _ = weave.update(cx, |w, cx| DockHost::panel_removed(w, &key, cx));
+            let _ = weave.update(cx, |w, cx| w.docks.panel_removed(&mut w.panels, &key, cx));
         });
     }
 }
@@ -216,7 +217,13 @@ impl Focusable for ExtPanel {
 impl Render for ExtPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id.clone();
-        let body = self.weave.update(cx, |w, cx| DockHost::ext_panel_body(w, &id, window, cx)).ok();
+        let body = self
+            .weave
+            .update(cx, |w, cx| {
+                let host = DockHost::extension_host_over(&w.canvas.client, w.host.ext_notice.clone(), cx);
+                DockHost::ext_panel_body(&w.extensions, host, &id, window, cx)
+            })
+            .ok();
         div().size_full().children(body)
     }
 }
@@ -237,7 +244,7 @@ impl BasePanel for ExtPanel {
     fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let (weave, id) = (self.weave.clone(), self.id.clone());
         cx.defer(move |cx| {
-            let _ = weave.update(cx, |w, cx| DockHost::ext_panel_removed(w, &id, cx));
+            let _ = weave.update(cx, |w, cx| w.docks.ext_panel_removed(&id, cx));
         });
     }
 }
@@ -378,9 +385,13 @@ fn app_pane(views: &[Entity<NodePanel>], cx: &App) -> DockLayout {
 /// round it, the canvas panel, the view of each node or extension panel by key,
 /// which extension docks are open, and an arrangement waiting for a window.
 ///
-/// Its own state's queries and changes are methods; the arrangement and the
-/// panel and layout commands, which read the graph and the panels too, are its
-/// associated functions over the window (`DockHost::sync_dock(win, ..)`).
+/// It borrows the rest of the window field by field and never as a whole
+/// (`N2`): its own state's queries and changes are methods, the arrangement
+/// and the panel and layout commands are methods or associated functions over
+/// the parts they read (`DockParts`, the canvas, the panels, the file), and
+/// the only work that needs the window itself -- arranging the dock in a
+/// `&mut Window` -- waits in `pending_layout` for
+/// [`DockHost::apply_pending_layout`].
 #[derive(Default)]
 pub struct DockHost {
     /// The dock: the canvas, and the panels' views by key.
@@ -396,69 +407,59 @@ pub struct DockHost {
     pub(crate) ext_open: std::collections::BTreeMap<String, bool>,
     /// A dock arrangement waiting for the window that arranges it: a session
     /// file's panels, read before there is a window (`main.rs`), so
-    /// `first_frame` applies it; or one a handler applied while the window was
-    /// busy with its own update, which gets one deferred attempt and no more
-    /// (`DockHost::apply_dock_layout`, `N6`). Every other way in (New, Open,
-    /// a layout) arranges the dock itself, in its handler: `render` arranges
-    /// nothing (`W4.2`).
+    /// `first_frame` applies it; a layout a handler applied
+    /// ([`DockHost::apply_layout`]); or one a handler applied while the window
+    /// was busy with its own update, which gets one deferred attempt and no
+    /// more (`DockHost::apply_pending_layout`, `N6`). Every other way in (New,
+    /// Open, a layout) arranges the dock itself, in its handler: `render`
+    /// arranges nothing (`W4.2`).
     ///
-    /// While it waits, the frame's placement pass adds no panel (`place_dock`):
-    /// the arrangement it waits for decides where the panels go, so nothing is
-    /// put in the right dock only to be moved again (`N7`).
+    /// While it waits, the frame's placement pass adds no panel
+    /// ([`DockHost::place`]): the arrangement it waits for decides where the
+    /// panels go, so nothing is put in the right dock only to be moved again
+    /// (`N7`).
     pub(crate) pending_layout: Option<J>,
 }
 
-impl DockHost {
-    /// Run *f* with this view's window, from a handler that has only its
-    /// context: a dock command is reached from a key action, a menu or a
-    /// panel's own callback, and the arrangement it makes needs the window
-    /// the view draws in (`W4.2`). `false` before the first frame, when there
-    /// is no window to arrange yet (the layout waits, and `first_frame`
-    /// applies it).
-    fn with_window(
-        win: &mut WeaveWindow,
-        cx: &mut Context<WeaveWindow>,
-        f: impl FnOnce(&mut WeaveWindow, &Entity<WeaveWindow>, &mut Window, &mut App),
-    ) -> bool {
-        let Some(handle) = win.host.window else { return false };
-        let this = cx.entity();
-        let view = &mut *win;
-        cx.update_window(handle, move |_root, window, app| f(view, &this, window, app)).is_ok()
-    }
+/// The window parts a dock arrangement reads and writes, each borrowed on its
+/// own: the panels it places, the extensions whose docks it hosts, the canvas
+/// focus its centre panel takes, and whether the window is a compiled app's.
+///
+/// The dock arranges itself through these and never through the window it
+/// draws in (`N2`). The one part it cannot borrow is the `&mut Window` an
+/// arrangement needs -- a `DockArea` places a panel as the frame that draws it
+/// measures it -- so a handler without one hands its arrangement to
+/// [`DockHost::apply_pending_layout`].
+pub(crate) struct DockParts<'a> {
+    /// The node panels and the session layouts.
+    pub panels: &'a mut Panels,
+    /// The registered extensions, whose dock panels the dock hosts.
+    pub extensions: &'a weave_gpui_ext::ExtensionRegistry,
+    /// The window's canvas focus: the dock's centre panel takes it, so the
+    /// dock focusing the panel focuses the canvas and its keys.
+    pub focus: &'a mut Option<FocusHandle>,
+    /// Whether the window is a compiled app's (`--target app`, M7.2).
+    pub is_app: bool,
+}
 
-    /// The dock, made on the first frame: the canvas in the centre, the
-    /// sidebars around it.
-    fn ensure_dock(
-        win: &mut WeaveWindow,
-        this: &Entity<WeaveWindow>,
-        window: &mut Window,
-        app: &mut App,
-    ) -> Entity<DockArea> {
-        if let Some(d) = &win.docks.dock {
-            return d.clone();
+/// Window *w*'s [`DockParts`], each field borrowed on its own.
+///
+/// It expands where the borrow is taken, so no function and no struct in the
+/// dock ever holds the window (`N2`) -- as `inspector_ctx!` does for the
+/// panels' own views.
+macro_rules! dock_parts {
+    ($w:expr) => {
+        $crate::dock::DockParts {
+            panels: &mut $w.panels,
+            extensions: &$w.extensions,
+            focus: &mut $w.host.focus,
+            is_app: $w.app.is_none(),
         }
-        let focus = win.host.focus.get_or_insert_with(|| app.focus_handle()).clone();
-        let (weave, area_this) = (this.downgrade(), this.clone());
-        let canvas = app.new(|cx| CanvasPanel {
-            weave,
-            focus,
-            _redraw: cx.observe(&area_this, |_, _, cx| cx.notify()),
-        });
-        let (area, skin) = GeometryDockSkin::dock_area("weave", Some(1), dock_style(app), window, app);
-        skin.set_close_button_visible(true, app);
-        let handle = panel_handle(canvas.clone());
-        area.update(app, |a, cx| {
-            let center = DockLayout::tabs().panel_view(handle, cx);
-            a.set_center(center, window, cx);
-        });
-        let sidebars = app.new(|cx| Sidebars::new(area.clone(), &skin, cx));
-        win.docks.canvas_panel = Some(canvas);
-        win.docks.dock = Some(area.clone());
-        win.docks.dock_skin = Some(skin);
-        win.docks.sidebars = Some(sidebars);
-        area
-    }
+    };
+}
+pub(crate) use dock_parts;
 
+impl DockHost {
     /// Restyle the dock for the theme the kit wears now.
     pub(crate) fn restyle_dock(&self, cx: &mut App) {
         if let Some(skin) = &self.dock_skin {
@@ -483,20 +484,24 @@ impl DockHost {
         }
     }
 
+    // ── The views ────────────────────────────────────────────────────────
+
+    /// Panel *key*'s view, made on first sight: the window draws its body.
     pub(crate) fn panel_view(
-        win: &mut WeaveWindow,
+        &mut self,
+        parts: &mut DockParts<'_>,
         this: &Entity<WeaveWindow>,
         key: &str,
         app: &mut App,
     ) -> Entity<NodePanel> {
-        if let Some(v) = win.docks.panel_views.get(key) {
+        if let Some(v) = self.panel_views.get(key) {
             return v.clone();
         }
         let (weave, observed) = (this.downgrade(), this.clone());
-        let title = win.panels.get(key).map(|p| p.title.clone()).unwrap_or_default();
+        let title = parts.panels.get(key).map(|p| p.title.clone()).unwrap_or_default();
         // A compiled app's mirrored panels are its whole UI: they are never
         // closed away, so their title bars offer no close button.
-        let closable = win.app.is_none();
+        let closable = !parts.is_app;
         let v = app.new(|cx| NodePanel {
             weave,
             key: key.to_string(),
@@ -506,21 +511,22 @@ impl DockHost {
             _redraw: cx.observe(&observed, |_, _, cx| cx.notify()),
         });
         // Its title bar's pin button sends it to a sidebar.
-        if let Some(s) = &win.docks.sidebars {
+        if let Some(s) = &self.sidebars {
             s.update(app, |s, _| s.pinnable(&v, None));
         }
-        win.docks.panel_views.insert(key.to_string(), v.clone());
+        self.panel_views.insert(key.to_string(), v.clone());
         v
     }
 
+    /// Extension *ext*'s dock panel's view, made on first sight.
     pub(crate) fn ext_panel_view(
-        win: &mut WeaveWindow,
+        &mut self,
         this: &Entity<WeaveWindow>,
         ext: &dyn weave_gpui_ext::DockExtension,
         app: &mut App,
     ) -> Entity<ExtPanel> {
         let id = ext.id();
-        if let Some(v) = win.docks.ext_panel_views.get(id) {
+        if let Some(v) = self.ext_panel_views.get(id) {
             return v.clone();
         }
         let (weave, observed) = (this.downgrade(), this.clone());
@@ -532,219 +538,68 @@ impl DockHost {
             focus: cx.focus_handle(),
             _redraw: cx.observe(&observed, |_, _, cx| cx.notify()),
         });
-        if let Some(s) = &win.docks.sidebars {
+        if let Some(s) = &self.sidebars {
             s.update(app, |s, _| s.pinnable(&v, None));
         }
-        win.docks.ext_panel_views.insert(id.to_string(), v.clone());
+        self.ext_panel_views.insert(id.to_string(), v.clone());
         v
     }
 
-    /// Bring the window's panel **state** in step with the graph: the mirrors
-    /// and pins of nodes and groups that have gone close.
-    ///
-    /// This is a state change, so it runs where the state changes -- the
-    /// sync's [`CanvasEffect::RetainPanels`] -- and never in `render` (`W4.2`):
-    /// a frame nobody asked for changes nothing.
-    pub(crate) fn retain_panel_nodes(
-        canvas: &CanvasView<SharedClient>,
-        panels: &mut weave_view::panels::Panels,
-    ) {
-        let (nodes, layout) = (&canvas.graph.nodes, &canvas.layout);
-        panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
-    }
-
-    /// Bring the dock in step with the panels: the panel state the graph
-    /// decides first, then the arrangement of it. Called by the handlers that
-    /// change the graph, a layout or a panel; `render` only places what they
-    /// left ([`DockHost::place_dock`], `W4.2`).
-    pub(crate) fn sync_dock(win: &mut WeaveWindow, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        DockHost::retain_panel_nodes(&win.canvas, &mut win.panels);
-        DockHost::place_dock(win, window, cx);
-    }
-
-    /// The dock's arrangement of the panels as the handlers left them: hidden
-    /// and closed panels leave it, shown ones not in it join the right dock, a
-    /// title follows its panel's.
-    ///
-    /// This is the one piece of dock work `render` does, and it is idempotent:
-    /// over settled state a frame arranges nothing (`W4.2`).
-    ///
-    /// It stays in the frame rather than moving to the handlers that change
-    /// [`weave_view::panels::Panels`], and that is the `G1`/`W4.2` decision,
-    /// not an oversight (`N7`). Two reasons, both `gpui-kit`'s:
-    ///
-    /// - Placing a panel is `DockArea` work that needs `&mut Window`
-    ///   (`add_panel_view`, `remove_panel`, `remove_dock`) and settles over
-    ///   the frames that measure the panels it places. A handler reached from
-    ///   `poll`, an edit or a client's call has no window to give it; the
-    ///   frame that draws the dock is the one place every change has one.
-    /// - Doing it here decides nothing: the state it reads -- `panels`, a
-    ///   layout, `ext_open` -- is written by the handlers, and over settled
-    ///   state this pass changes nothing at all
-    ///   (`a_frame_with_no_event_changes_no_panel_or_dock_state`).
-    ///
-    /// What it must not do is *guess*: while an arrangement waits for the
-    /// window (`pending_layout`, `N6`), a newly shown panel is left where it
-    /// is instead of being dropped into the right dock and moved again -- see
-    /// [`DockHost::place_panels`].
-    pub(crate) fn place_dock(win: &mut WeaveWindow, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let this = cx.entity();
-        let area = DockHost::ensure_dock(win, &this, window, cx);
-        DockHost::place_panels(win, &this, &area, window, cx);
-    }
-
-    /// The arrangement itself, in the dock *area*.
-    fn place_panels(
-        win: &mut WeaveWindow,
+    /// The dock, made on the first frame: the canvas in the centre, the
+    /// sidebars around it.
+    fn ensure_dock(
+        &mut self,
+        parts: &mut DockParts<'_>,
         this: &Entity<WeaveWindow>,
-        area: &Entity<DockArea>,
         window: &mut Window,
         app: &mut App,
-    ) {
-        // An arrangement is waiting for the window (`N6`): the panels it
-        // places are its call, so a panel it has not placed yet waits with it
-        // rather than flashing into the right dock for a frame (`N7`). Hiding
-        // and closing still happen now -- a panel that is gone is gone.
-        let arranging = win.docks.pending_layout.is_some();
-        let views: Vec<(String, Entity<NodePanel>)> =
-            win.docks.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        for (key, view) in views {
-            let shown = win.panels.get(&key).is_some_and(|p| !p.hidden);
-            let id = PanelId::from(view.entity_id());
-            if !shown && win.docks.in_dock(id, app) {
-                win.docks.unpin(id, window, app);
-                area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
-            }
-            // A view whose panel has gone has nothing left to place: the
-            // panel's state was closed by the handler that closed it.
-            if win.panels.get(&key).is_none() {
-                win.docks.panel_views.remove(&key);
-            }
+    ) -> Entity<DockArea> {
+        if let Some(d) = &self.dock {
+            return d.clone();
         }
-        let ext_views: Vec<(String, Entity<ExtPanel>)> =
-            win.docks.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        for (id, view) in ext_views {
-            // A panel whose extension has gone has no views left to keep;
-            // whether it belongs in the dock is `sync_ext_docks`' call.
-            if !win.extensions.has_dock_extension(&id) {
-                let pid = PanelId::from(view.entity_id());
-                if win.docks.in_dock(pid, app) {
-                    win.docks.unpin(pid, window, app);
-                    area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
-                }
-                win.docks.ext_panel_views.remove(&id);
-            }
-        }
-        // A dock left with nothing in it goes, rather than stand empty.
-        win.docks.retire_empty_docks(area, window, app);
-        let shown: Vec<(String, String)> = win
-            .panels
-            .panels
-            .iter()
-            .filter(|p| !p.hidden)
-            .map(|p| (p.key.clone(), p.title.clone()))
-            .collect();
-        for (key, title) in shown {
-            let view = DockHost::panel_view(win, this, &key, app);
-            if view.read(app).title.as_ref() != title {
-                view.update(app, |v, cx| {
-                    v.title = title.into();
-                    cx.notify();
-                });
-            }
-            if !win.docks.in_dock(PanelId::from(view.entity_id()), app) {
-                let handle = panel_handle(view);
-                if !arranging {
-                    area.update(app, |a, cx| {
-                        a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx)
-                    });
-                }
-            }
-        }
-        DockHost::sync_ext_docks(win, this, area, window, app);
-    }
-
-    /// The docks left with nothing in them go, rather than stand empty.
-    fn retire_empty_docks(&self, area: &Entity<DockArea>, window: &mut Window, app: &mut App) {
-        area.update(app, |a, cx| {
-            for placement in DOCKS {
-                if a.has_dock(placement) && a.is_empty(placement, cx) {
-                    a.remove_dock(placement, window, cx);
-                }
-            }
+        let focus = parts.focus.get_or_insert_with(|| app.focus_handle()).clone();
+        let (weave, area_this) = (this.downgrade(), this.clone());
+        let canvas = app.new(|cx| CanvasPanel {
+            weave,
+            focus,
+            _redraw: cx.observe(&area_this, |_, _, cx| cx.notify()),
         });
-    }
-
-    /// The extension docks in step with [`DockHost::ext_open`]: a closed
-    /// one leaves the dock, an open one joins the side its extension asks for.
-    /// The compiled app (`sync_app_dock`) and the editor share it, so a
-    /// `silk.*` dock toggles the same way in both.
-    pub(crate) fn sync_ext_docks(
-        win: &mut WeaveWindow,
-        this: &Entity<WeaveWindow>,
-        area: &Entity<DockArea>,
-        window: &mut Window,
-        app: &mut App,
-    ) {
-        let ext_views: Vec<(String, Entity<ExtPanel>)> =
-            win.docks.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        for (id, view) in ext_views {
-            let registered = win.extensions.has_dock_extension(&id);
-            let shown = registered && win.docks.ext_open.get(&id).copied().unwrap_or(false);
-            let pid = PanelId::from(view.entity_id());
-            if !shown && win.docks.in_dock(pid, app) {
-                win.docks.unpin(pid, window, app);
-                area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
-            }
-            if !registered {
-                win.docks.ext_panel_views.remove(&id);
-            }
-        }
-        win.docks.retire_empty_docks(area, window, app);
-        let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
-            win.extensions.dock_extensions().cloned().collect();
-        for ext in exts {
-            if !win.docks.ext_open.get(ext.id()).copied().unwrap_or(false) {
-                continue;
-            }
-            let view = DockHost::ext_panel_view(win, this, ext.as_ref(), app);
-            let title = ext.title().to_string();
-            if view.read(app).title.as_ref() != title {
-                view.update(app, |v, cx| {
-                    v.title = title.into();
-                    cx.notify();
-                });
-            }
-            if !win.docks.in_dock(PanelId::from(view.entity_id()), app) {
-                let placement = dock_placement(ext.placement());
-                let handle = panel_handle(view);
-                area.update(app, |a, cx| {
-                    a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx)
-                });
-            }
-        }
+        let (area, skin) = GeometryDockSkin::dock_area("weave", Some(1), dock_style(app), window, app);
+        skin.set_close_button_visible(true, app);
+        let handle = panel_handle(canvas.clone());
+        area.update(app, |a, cx| {
+            let center = DockLayout::tabs().panel_view(handle, cx);
+            a.set_center(center, window, cx);
+        });
+        let sidebars = app.new(|cx| Sidebars::new(area.clone(), &skin, cx));
+        self.canvas_panel = Some(canvas);
+        self.dock = Some(area.clone());
+        self.dock_skin = Some(skin);
+        self.sidebars = Some(sidebars);
+        area
     }
 
     /// The dock a compiled app (`--target app`, M7.2) draws: **no canvas
     /// panel at all** — the app's mirrored surfaces are its whole centre —
     /// and the extension docks around them.
     fn ensure_app_dock(
-        win: &mut WeaveWindow,
+        &mut self,
+        parts: &mut DockParts<'_>,
         this: &Entity<WeaveWindow>,
         window: &mut Window,
         app: &mut App,
     ) -> Entity<DockArea> {
-        if let Some(d) = &win.docks.dock {
+        if let Some(d) = &self.dock {
             return d.clone();
         }
         let (area, skin) = GeometryDockSkin::dock_area("weave-app", Some(1), dock_style(app), window, app);
         skin.set_close_button_visible(true, app);
-        let center = DockHost::app_center_layout(win, this, app);
+        let center = self.app_center_layout(parts, this, app);
         area.update(app, |a, cx| a.set_center(center, window, cx));
         let sidebars = app.new(|cx| Sidebars::new(area.clone(), &skin, cx));
-        win.docks.dock = Some(area.clone());
-        win.docks.dock_skin = Some(skin);
-        win.docks.sidebars = Some(sidebars);
+        self.dock = Some(area.clone());
+        self.dock_skin = Some(skin);
+        self.sidebars = Some(sidebars);
         area
     }
 
@@ -753,8 +608,13 @@ impl DockHost {
     /// past three, so a long list is not squeezed). Every mirrored panel is
     /// visible and clickable from the first frame, which is what
     /// `--auto-surface`'s two-pane `inputs` / `outputs` form asks for.
-    fn app_center_layout(win: &mut WeaveWindow, this: &Entity<WeaveWindow>, app: &mut App) -> DockLayout {
-        let keys: Vec<(String, Option<String>)> = win
+    fn app_center_layout(
+        &mut self,
+        parts: &mut DockParts<'_>,
+        this: &Entity<WeaveWindow>,
+        app: &mut App,
+    ) -> DockLayout {
+        let keys: Vec<(String, Option<String>)> = parts
             .panels
             .panels
             .iter()
@@ -763,7 +623,7 @@ impl DockHost {
             .collect();
         let mut sections: Vec<(Option<String>, Vec<Entity<NodePanel>>)> = Vec::new();
         for (key, section) in keys {
-            let view = DockHost::panel_view(win, this, &key, app);
+            let view = self.panel_view(parts, this, &key, app);
             match sections.iter_mut().find(|(s, _)| *s == section) {
                 Some((_, views)) => views.push(view),
                 None => sections.push((section, vec![view])),
@@ -780,14 +640,91 @@ impl DockHost {
         split
     }
 
-    /// Bring a compiled app's dock in step with its panels and extension
-    /// docks: the mirrored panels join the centre (a surface added after the
-    /// first frame too), and the `silk.*` docks their sides, as the editor's
-    /// do.
-    pub(crate) fn sync_app_dock(win: &mut WeaveWindow, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let this = cx.entity();
-        let area = DockHost::ensure_app_dock(win, &this, window, cx);
-        let shown: Vec<(String, String)> = win
+    // ── The arrangement ──────────────────────────────────────────────────
+
+    /// The dock's arrangement of the panels as the handlers left them: hidden
+    /// and closed panels leave it, shown ones not in it join the right dock, a
+    /// title follows its panel's.
+    ///
+    /// This is the one piece of dock work `render` does, and it is idempotent:
+    /// over settled state a frame arranges nothing (`W4.2`). The panel state
+    /// the graph decides is a handler's ([`DockHost::retain_panel_nodes`]);
+    /// this only places what the handlers left.
+    ///
+    /// It stays in the frame rather than moving to the handlers that change
+    /// [`weave_view::panels::Panels`], and that is the `G1`/`W4.2` decision,
+    /// not an oversight (`N7`). Two reasons, both `gpui-kit`'s:
+    ///
+    /// - Placing a panel is `DockArea` work that needs `&mut Window`
+    ///   (`add_panel_view`, `remove_panel`, `remove_dock`) and settles over
+    ///   the frames that measure the panels it places. A handler reached from
+    ///   `poll`, an edit or a client's call has no window to give it; the
+    ///   frame that draws the dock is the one place every change has one.
+    /// - Doing it here decides nothing: the state it reads is written by the
+    ///   handlers, and over settled state this pass changes nothing at all
+    ///   (`a_frame_with_no_event_changes_no_panel_or_dock_state`).
+    ///
+    /// What it must not do is *guess*: while an arrangement waits for the
+    /// window (`pending_layout`, `N6`), a newly shown panel is left where it
+    /// is instead of being dropped into the right dock and moved again -- see
+    /// [`DockHost::place_panels`].
+    pub(crate) fn place(
+        &mut self,
+        parts: &mut DockParts<'_>,
+        this: &Entity<WeaveWindow>,
+        window: &mut Window,
+        app: &mut App,
+    ) {
+        let area = self.ensure_dock(parts, this, window, app);
+        self.place_panels(parts, this, &area, window, app);
+    }
+
+    /// The arrangement itself, in the dock *area*.
+    fn place_panels(
+        &mut self,
+        parts: &mut DockParts<'_>,
+        this: &Entity<WeaveWindow>,
+        area: &Entity<DockArea>,
+        window: &mut Window,
+        app: &mut App,
+    ) {
+        // An arrangement is waiting for the window (`N6`): the panels it
+        // places are its call, so a panel it has not placed yet waits with it
+        // rather than flashing into the right dock for a frame (`N7`). Hiding
+        // and closing still happen now -- a panel that is gone is gone.
+        let arranging = self.pending_layout.is_some();
+        let views: Vec<(String, Entity<NodePanel>)> =
+            self.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (key, view) in views {
+            let shown = parts.panels.get(&key).is_some_and(|p| !p.hidden);
+            let id = PanelId::from(view.entity_id());
+            if !shown && self.in_dock(id, app) {
+                self.unpin(id, window, app);
+                area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
+            }
+            // A view whose panel has gone has nothing left to place: the
+            // panel's state was closed by the handler that closed it.
+            if parts.panels.get(&key).is_none() {
+                self.panel_views.remove(&key);
+            }
+        }
+        let ext_views: Vec<(String, Entity<ExtPanel>)> =
+            self.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (id, view) in ext_views {
+            // A panel whose extension has gone has no views left to keep;
+            // whether it belongs in the dock is `sync_ext_docks`' call.
+            if !parts.extensions.has_dock_extension(&id) {
+                let pid = PanelId::from(view.entity_id());
+                if self.in_dock(pid, app) {
+                    self.unpin(pid, window, app);
+                    area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
+                }
+                self.ext_panel_views.remove(&id);
+            }
+        }
+        // A dock left with nothing in it goes, rather than stand empty.
+        self.retire_empty_docks(area, window, app);
+        let shown: Vec<(String, String)> = parts
             .panels
             .panels
             .iter()
@@ -795,25 +732,127 @@ impl DockHost {
             .map(|p| (p.key.clone(), p.title.clone()))
             .collect();
         for (key, title) in shown {
-            let view = DockHost::panel_view(win, &this, &key, cx);
-            if view.read(cx).title.as_ref() != title {
-                view.update(cx, |v, cx| {
+            let view = self.panel_view(parts, this, &key, app);
+            if view.read(app).title.as_ref() != title {
+                view.update(app, |v, cx| {
                     v.title = title.into();
                     cx.notify();
                 });
             }
-            if !win.docks.in_dock(PanelId::from(view.entity_id()), cx) {
+            if !self.in_dock(PanelId::from(view.entity_id()), app) {
                 let handle = panel_handle(view);
-                area.update(cx, |a, cx| a.add_panel_view(handle, DockPlacement::Center, None, window, cx));
+                if !arranging {
+                    area.update(app, |a, cx| {
+                        a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx)
+                    });
+                }
             }
         }
-        DockHost::sync_ext_docks(win, &this, &area, window, cx);
+        self.sync_ext_docks(parts, this, area, window, app);
     }
 
-    /// Lay the dock out as *dock* (a `DockArea::dump`) says, with the
+    /// The docks left with nothing in them go, rather than stand empty.
+    fn retire_empty_docks(&self, area: &Entity<DockArea>, window: &mut Window, app: &mut App) {
+        area.update(app, |a, cx| {
+            for placement in DOCKS {
+                if a.has_dock(placement) && a.is_empty(placement, cx) {
+                    a.remove_dock(placement, window, cx);
+                }
+            }
+        });
+    }
+
+    /// The extension docks in step with [`DockHost::ext_open`]: a closed
+    /// one leaves the dock, an open one joins the side its extension asks for.
+    /// The compiled app ([`DockHost::place_app`]) and the editor share it, so a
+    /// `silk.*` dock toggles the same way in both.
+    pub(crate) fn sync_ext_docks(
+        &mut self,
+        parts: &mut DockParts<'_>,
+        this: &Entity<WeaveWindow>,
+        area: &Entity<DockArea>,
+        window: &mut Window,
+        app: &mut App,
+    ) {
+        let ext_views: Vec<(String, Entity<ExtPanel>)> =
+            self.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (id, view) in ext_views {
+            let registered = parts.extensions.has_dock_extension(&id);
+            let shown = registered && self.ext_open.get(&id).copied().unwrap_or(false);
+            let pid = PanelId::from(view.entity_id());
+            if !shown && self.in_dock(pid, app) {
+                self.unpin(pid, window, app);
+                area.update(app, |a, cx| a.remove_panel(view.clone(), window, cx));
+            }
+            if !registered {
+                self.ext_panel_views.remove(&id);
+            }
+        }
+        self.retire_empty_docks(area, window, app);
+        let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
+            parts.extensions.dock_extensions().cloned().collect();
+        for ext in exts {
+            if !self.ext_open.get(ext.id()).copied().unwrap_or(false) {
+                continue;
+            }
+            let view = self.ext_panel_view(this, ext.as_ref(), app);
+            let title = ext.title().to_string();
+            if view.read(app).title.as_ref() != title {
+                view.update(app, |v, cx| {
+                    v.title = title.into();
+                    cx.notify();
+                });
+            }
+            if !self.in_dock(PanelId::from(view.entity_id()), app) {
+                let placement = dock_placement(ext.placement());
+                let handle = panel_handle(view);
+                area.update(app, |a, cx| {
+                    a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx)
+                });
+            }
+        }
+    }
+
+    /// Bring a compiled app's dock in step with its panels and extension
+    /// docks: the mirrored panels join the centre (a surface added after the
+    /// first frame too), and the `silk.*` docks their sides, as the editor's
+    /// do.
+    pub(crate) fn place_app(
+        &mut self,
+        parts: &mut DockParts<'_>,
+        this: &Entity<WeaveWindow>,
+        window: &mut Window,
+        app: &mut App,
+    ) {
+        let area = self.ensure_app_dock(parts, this, window, app);
+        let shown: Vec<(String, String)> = parts
+            .panels
+            .panels
+            .iter()
+            .filter(|p| !p.hidden)
+            .map(|p| (p.key.clone(), p.title.clone()))
+            .collect();
+        for (key, title) in shown {
+            let view = self.panel_view(parts, this, &key, app);
+            if view.read(app).title.as_ref() != title {
+                view.update(app, |v, cx| {
+                    v.title = title.into();
+                    cx.notify();
+                });
+            }
+            if !self.in_dock(PanelId::from(view.entity_id()), app) {
+                let handle = panel_handle(view);
+                area.update(app, |a, cx| a.add_panel_view(handle, DockPlacement::Center, None, window, cx));
+            }
+        }
+        self.sync_ext_docks(parts, this, &area, window, app);
+    }
+
+    /// Arrange the dock as *dock* (a `DockArea::dump`) says, with the
     /// panels that are shown.
     fn arrange_dock(
-        win: &mut WeaveWindow,
+        &mut self,
+        parts: &mut DockParts<'_>,
         this: &Entity<WeaveWindow>,
         area: &Entity<DockArea>,
         dock: J,
@@ -822,24 +861,23 @@ impl DockHost {
     ) {
         let Ok(state) = serde_json::from_value::<DockAreaState>(dock) else { return };
         // The layout places every panel; none stays in a sidebar.
-        let pinned: Vec<PanelId> = win
-            .docks
+        let pinned: Vec<PanelId> = self
             .panel_views
             .values()
             .map(|v| PanelId::from(v.entity_id()))
-            .chain(win.docks.ext_panel_views.values().map(|v| PanelId::from(v.entity_id())))
+            .chain(self.ext_panel_views.values().map(|v| PanelId::from(v.entity_id())))
             .collect();
         for id in pinned {
-            win.docks.unpin(id, window, app);
+            self.unpin(id, window, app);
         }
         let mut views: HashMap<String, Arc<dyn BasePanelView>> = HashMap::new();
-        if let Some(c) = &win.docks.canvas_panel {
+        if let Some(c) = &self.canvas_panel {
             views.insert(CANVAS_KEY.to_string(), panel_handle(c.clone()));
         }
         let keys: Vec<String> =
-            win.panels.panels.iter().filter(|p| !p.hidden).map(|p| p.key.clone()).collect();
+            parts.panels.panels.iter().filter(|p| !p.hidden).map(|p| p.key.clone()).collect();
         for key in keys {
-            let v = DockHost::panel_view(win, this, &key, app);
+            let v = self.panel_view(parts, this, &key, app);
             views.insert(key, panel_handle(v));
         }
         let mut saved_keys = HashSet::new();
@@ -848,13 +886,13 @@ impl DockHost {
             collect_panel_keys(d.panel(), &mut saved_keys);
         }
         let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
-            win.extensions.dock_extensions().cloned().collect();
+            parts.extensions.dock_extensions().cloned().collect();
         for ext in exts {
             let ext_key = format!("ext:{}", ext.id());
             let in_saved_state = saved_keys.contains(&ext_key);
-            win.docks.ext_open.insert(ext.id().to_string(), in_saved_state);
+            self.ext_open.insert(ext.id().to_string(), in_saved_state);
             if in_saved_state {
-                let v = DockHost::ext_panel_view(win, this, ext.as_ref(), app);
+                let v = self.ext_panel_view(this, ext.as_ref(), app);
                 views.insert(ext_key, panel_handle(v));
             }
         }
@@ -889,33 +927,130 @@ impl DockHost {
         });
     }
 
-    /// Panel *key* left the dock. Its close button closes it; the window's
-    /// own removals (hiding, a layout) find it hidden, closed or back.
-    pub(crate) fn panel_removed(win: &mut WeaveWindow, key: &str, cx: &mut Context<WeaveWindow>) {
-        let Some(view) = win.docks.panel_views.get(key) else { return };
-        let shown = win.panels.get(key).is_some_and(|p| !p.hidden);
-        if shown && !win.docks.in_dock(PanelId::from(view.entity_id()), cx) {
-            win.panels.close(key);
-            win.docks.panel_views.remove(key);
-            cx.notify();
-        }
+    /// Arrange the dock as *dock* says, in the window the caller already
+    /// holds: the dock, its panels' views, and then the arrangement of them.
+    pub(crate) fn apply_dock_layout_in(
+        &mut self,
+        parts: &mut DockParts<'_>,
+        this: &Entity<WeaveWindow>,
+        dock: J,
+        window: &mut Window,
+        app: &mut App,
+    ) {
+        let area = self.ensure_dock(parts, this, window, app);
+        self.arrange_dock(parts, this, &area, dock, window, app);
+        self.place_panels(parts, this, &area, window, app);
     }
 
-    pub(crate) fn ext_panel_removed(win: &mut WeaveWindow, id: &str, cx: &mut Context<WeaveWindow>) {
-        let Some(view) = win.docks.ext_panel_views.get(id) else { return };
-        let shown = win.docks.ext_open.get(id).copied().unwrap_or(false);
-        if shown && !win.docks.in_dock(PanelId::from(view.entity_id()), cx) {
-            win.docks.ext_open.insert(id.to_string(), false);
-            cx.notify();
-        }
-    }
-
-    pub fn toggle_ext_panel(win: &mut WeaveWindow, id: &str, cx: &mut Context<WeaveWindow>) {
-        if !win.extensions.has_dock_extension(id) {
+    /// Arrange the dock by the arrangement waiting for it, when one waits: a
+    /// layout a handler applied ([`DockHost::apply_layout`]), or a session
+    /// file's `"panels"` section read before there was anywhere to arrange it
+    /// (`file.rs`, `main.rs`).
+    ///
+    /// This is the one piece of the dock's work that needs the whole window.
+    /// Arranging it is `DockArea` work in `&mut Window`, and a dock command is
+    /// reached from a key action, a menu or a panel's own callback, which have
+    /// the view but not the window it draws in (`W4.2`); everything else the
+    /// dock does borrows its fields one at a time (`DockParts`).
+    ///
+    /// A layout that arrives before the first frame waits for it; one that
+    /// arrives while the window is busy with its own update waits for one
+    /// task. Neither waits for a *frame*, and neither can wait for ever
+    /// (`N6`).
+    pub fn apply_pending_layout(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) {
+        let Some(dock) = win.docks.pending_layout.take() else { return };
+        // No window at all means this handler ran before the first frame: the
+        // frame that learns the window applies what waits here
+        // (`WeaveWindow::first_frame`), and **nothing** is spawned for it -- no
+        // task can make a window, so a task that waited for one would only
+        // spawn its successor (`N6`).
+        let Some(handle) = win.host.window else {
+            win.docks.pending_layout = Some(dock);
+            return;
+        };
+        let this = cx.entity();
+        let view = &mut *win;
+        let arranged = dock.clone();
+        let applied = cx
+            .update_window(handle, move |_root, window, app| {
+                view.docks.apply_dock_layout_in(&mut dock_parts!(view), &this, arranged, window, app);
+            })
+            .is_ok();
+        if applied {
             return;
         }
-        let open = win.docks.ext_open.get(id).copied().unwrap_or(false);
-        win.docks.ext_open.insert(id.to_string(), !open);
+        // A window that cannot be updated means this handler runs inside that
+        // window's own update (a click on a layout) or the window has gone. The
+        // first case gets one deferred attempt, which the attempt itself makes
+        // final: a window that has gone must not queue arrangements for ever,
+        // and a layout it can never be given is dropped.
+        win.docks.pending_layout = Some(dock);
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |w, cx| {
+                let Some(dock) = w.docks.pending_layout.take() else { return };
+                let Some(handle) = w.host.window else {
+                    w.docks.pending_layout = Some(dock);
+                    return;
+                };
+                let this = cx.entity();
+                let view = &mut *w;
+                let _ = cx.update_window(handle, move |_root, window, app| {
+                    view.docks.apply_dock_layout_in(&mut dock_parts!(view), &this, dock, window, app);
+                });
+            });
+        })
+        .detach();
+    }
+
+    // ── The panels' state ────────────────────────────────────────────────
+
+    /// Bring the window's panel **state** in step with the graph: the mirrors
+    /// and pins of nodes and groups that have gone close.
+    ///
+    /// This is a state change, so it runs where the state changes -- the
+    /// sync's [`CanvasEffect::RetainPanels`] -- and never in `render` (`W4.2`):
+    /// a frame nobody asked for changes nothing.
+    pub(crate) fn retain_panel_nodes(
+        canvas: &CanvasView<SharedClient>,
+        panels: &mut weave_view::panels::Panels,
+    ) {
+        let (nodes, layout) = (&canvas.graph.nodes, &canvas.layout);
+        panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
+    }
+
+    /// Panel *key* left the dock. Its close button closes it; the window's
+    /// own removals (hiding, a layout) find it hidden, closed or back.
+    pub(crate) fn panel_removed(&mut self, panels: &mut Panels, key: &str, cx: &mut Context<WeaveWindow>) {
+        let Some(view) = self.panel_views.get(key) else { return };
+        let shown = panels.get(key).is_some_and(|p| !p.hidden);
+        if shown && !self.in_dock(PanelId::from(view.entity_id()), cx) {
+            panels.close(key);
+            self.panel_views.remove(key);
+            cx.notify();
+        }
+    }
+
+    /// Extension dock panel *id* left the dock: it closes, as a panel does.
+    pub(crate) fn ext_panel_removed(&mut self, id: &str, cx: &mut Context<WeaveWindow>) {
+        let Some(view) = self.ext_panel_views.get(id) else { return };
+        let shown = self.ext_open.get(id).copied().unwrap_or(false);
+        if shown && !self.in_dock(PanelId::from(view.entity_id()), cx) {
+            self.ext_open.insert(id.to_string(), false);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_ext_panel(
+        &mut self,
+        extensions: &weave_gpui_ext::ExtensionRegistry,
+        id: &str,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        if !extensions.has_dock_extension(id) {
+            return;
+        }
+        let open = self.ext_open.get(id).copied().unwrap_or(false);
+        self.ext_open.insert(id.to_string(), !open);
         cx.notify();
     }
 
@@ -951,40 +1086,45 @@ impl DockHost {
 
     // ── Panel commands ───────────────────────────────────────────────────
 
-    pub fn add_inspector(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) -> String {
-        let key = win.panels.add_inspector();
+    pub fn add_inspector(panels: &mut Panels, cx: &mut Context<WeaveWindow>) -> String {
+        let key = panels.add_inspector();
         cx.notify();
         key
     }
 
     /// Node (or group) *uid*'s mirror: shown, or made.
-    pub fn mirror_node(win: &mut WeaveWindow, uid: &str, cx: &mut Context<WeaveWindow>) -> String {
-        let title = match (win.canvas.graph.nodes.get(uid), win.canvas.layout.group(uid)) {
+    pub fn mirror_node(
+        canvas: &CanvasView<SharedClient>,
+        panels: &mut Panels,
+        uid: &str,
+        cx: &mut Context<WeaveWindow>,
+    ) -> String {
+        let title = match (canvas.graph.nodes.get(uid), canvas.layout.group(uid)) {
             (Some(n), _) => n.title.clone(),
             (None, Some(g)) => g.title.clone(),
             _ => uid.to_string(),
         };
-        let (key, _) = win.panels.mirror(uid, &title);
+        let (key, _) = panels.mirror(uid, &title);
         cx.notify();
         key
     }
 
     /// The group the selection is, when it is exactly one group's
     /// members and nothing more.
-    pub fn selected_group(win: &WeaveWindow) -> Option<String> {
-        let sel = &win.canvas.selection;
+    pub fn selected_group(canvas: &CanvasView<SharedClient>) -> Option<String> {
+        let sel = &canvas.selection;
         let first = sel.iter().next()?;
-        let g = win.canvas.layout.group_of(first)?;
+        let g = canvas.layout.group_of(first)?;
         (g.members.len() == sel.len() && g.members.iter().all(|u| sel.contains(u))).then(|| g.uid.clone())
     }
 
     /// How many things the selection is: each group it touches once, each
     /// node in no group once.
-    pub fn selection_units(win: &WeaveWindow) -> usize {
+    pub fn selection_units(canvas: &CanvasView<SharedClient>) -> usize {
         let mut groups = std::collections::BTreeSet::new();
         let mut loose = 0;
-        for u in &win.canvas.selection {
-            match win.canvas.layout.group_of(u) {
+        for u in &canvas.selection {
+            match canvas.layout.group_of(u) {
                 Some(g) => {
                     groups.insert(g.uid.clone());
                 }
@@ -996,168 +1136,119 @@ impl DockHost {
 
     /// What inspector *key* shows for the selection: its pin or mirror,
     /// the one node selected, or the group the selection is.
-    pub fn panel_target(win: &WeaveWindow, key: &str) -> Option<String> {
-        let p = win.panels.get(key)?;
-        let selection: Vec<String> = win.canvas.selection.iter().cloned().collect();
+    pub fn panel_target(canvas: &CanvasView<SharedClient>, panels: &Panels, key: &str) -> Option<String> {
+        let p = panels.get(key)?;
+        let selection: Vec<String> = canvas.selection.iter().cloned().collect();
         p.shows(&selection).map(String::from).or_else(|| match &p.kind {
-            PanelKind::Inspector { pinned: None } => DockHost::selected_group(win),
+            PanelKind::Inspector { pinned: None } => DockHost::selected_group(canvas),
             _ => None,
         })
     }
 
-    pub fn close_panel(win: &mut WeaveWindow, key: &str, cx: &mut Context<WeaveWindow>) {
-        win.panels.close(key);
+    pub fn close_panel(panels: &mut Panels, key: &str, cx: &mut Context<WeaveWindow>) {
+        panels.close(key);
         cx.notify();
     }
 
     /// Pin inspector *key* to the node it shows, or unpin it.
-    pub fn toggle_pin(win: &mut WeaveWindow, key: &str, cx: &mut Context<WeaveWindow>) {
-        let Some(p) = win.panels.get(key) else { return };
+    pub fn toggle_pin(
+        canvas: &CanvasView<SharedClient>,
+        panels: &mut Panels,
+        key: &str,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        let Some(p) = panels.get(key) else { return };
         let pin = match &p.kind {
-            PanelKind::Inspector { pinned: None } => DockHost::panel_target(win, key),
+            PanelKind::Inspector { pinned: None } => DockHost::panel_target(canvas, panels, key),
             _ => None,
         };
-        win.panels.pin(key, pin);
+        panels.pin(key, pin);
         cx.notify();
     }
 
     // ── Layouts ──────────────────────────────────────────────────────────
 
     /// Keep the panels as a new layout, "Layout N"; its name.
-    pub fn add_layout(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) -> Option<String> {
-        let name = win.panels.unused_layout_name("Layout");
-        let dock = win.docks.dock_state(cx);
-        let added = win.panels.add_layout(&name, dock);
-        win.file.layouts_changed |= added;
+    pub fn add_layout(
+        &self,
+        panels: &mut Panels,
+        file: &mut file::SessionFile,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Option<String> {
+        let name = panels.unused_layout_name("Layout");
+        let dock = self.dock_state(cx);
+        let added = panels.add_layout(&name, dock);
+        file.layouts_changed |= added;
         cx.notify();
         added.then_some(name)
     }
 
     /// Keep the panels over the active layout.
-    pub fn replace_layout(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) {
-        let Some(name) = win.panels.active.clone() else { return };
-        let dock = win.docks.dock_state(cx);
-        win.file.layouts_changed |= win.panels.replace_layout(&name, dock);
+    pub fn replace_layout(
+        &self,
+        panels: &mut Panels,
+        file: &mut file::SessionFile,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        let Some(name) = panels.active.clone() else { return };
+        let dock = self.dock_state(cx);
+        file.layouts_changed |= panels.replace_layout(&name, dock);
         cx.notify();
     }
 
     /// Apply layout *name*: every panel closes, its own come back where
-    /// they were, arranged by that layout's dock now. Chrome, like the
-    /// viewport: the file is not changed by it (the next save records it as
-    /// the active layout).
-    pub fn apply_layout(win: &mut WeaveWindow, name: &str, cx: &mut Context<WeaveWindow>) -> bool {
-        let nodes = &win.canvas.graph.nodes;
-        let Some(layout) = win.panels.apply_layout(name, |u| nodes.contains_key(u)) else { return false };
-        DockHost::apply_dock_layout(win, layout.dock, cx);
+    /// they were, and the arrangement it keeps waits for the window
+    /// ([`DockHost::apply_pending_layout`]). Chrome, like the viewport: the
+    /// file is not changed by it (the next save records it as the active
+    /// layout).
+    pub fn apply_layout(
+        &mut self,
+        canvas: &CanvasView<SharedClient>,
+        panels: &mut Panels,
+        name: &str,
+        cx: &mut Context<WeaveWindow>,
+    ) -> bool {
+        let nodes = &canvas.graph.nodes;
+        let Some(layout) = panels.apply_layout(name, |u| nodes.contains_key(u)) else { return false };
+        self.pending_layout = Some(layout.dock);
         cx.notify();
         true
     }
 
-    pub fn apply_layout_at(win: &mut WeaveWindow, index: usize, cx: &mut Context<WeaveWindow>) -> bool {
-        match win.panels.layout_at(index).map(String::from) {
-            Some(name) => DockHost::apply_layout(win, &name, cx),
-            None => false,
-        }
-    }
-
-    /// Arrange the dock as a saved layout's `DockArea::dump` says, now: a
-    /// layout is a state change, so the handler that applies it arranges it
-    /// rather than leaving it for a frame (`W4.2`).
-    ///
-    /// A layout that arrives before the first frame waits for it; one that
-    /// arrives while the window is busy with its own update waits for one
-    /// task. Neither waits for a *frame*, and neither can wait for ever
-    /// (`N6`).
-    pub(crate) fn apply_dock_layout(win: &mut WeaveWindow, dock: J, cx: &mut Context<WeaveWindow>) {
-        DockHost::apply_dock_layout_with(win, dock, true, cx);
-    }
-
-    /// The arrangement, and how much waiting it may do for a window.
-    ///
-    /// No window at all means this handler ran before the first frame: the
-    /// frame that learns the window applies what waits here
-    /// (`WeaveWindow::first_frame`), and **nothing** is spawned for it --
-    /// no task can make a window, so a task that waited for one would only
-    /// spawn its successor (`N6`).
-    ///
-    /// A window that cannot be updated means this handler runs inside that
-    /// window's own update (a click on a layout) or the window has gone. The
-    /// first case gets one deferred attempt, which `allow_retry` withdraws
-    /// from the attempt itself: a window that has gone must not queue
-    /// arrangements for ever, and a layout it can never be given is dropped.
-    fn apply_dock_layout_with(
-        win: &mut WeaveWindow,
-        dock: J,
-        allow_retry: bool,
+    /// The same, for the layout at *index*.
+    pub fn apply_layout_at(
+        &mut self,
+        canvas: &CanvasView<SharedClient>,
+        panels: &mut Panels,
+        index: usize,
         cx: &mut Context<WeaveWindow>,
-    ) {
-        if win.host.window.is_none() {
-            win.docks.pending_layout = Some(dock);
-            return;
-        }
-        let arranged = dock.clone();
-        if DockHost::with_window(win, cx, move |w, this, window, app| {
-            DockHost::apply_dock_layout_in(w, this, arranged, window, app)
-        }) {
-            return;
-        }
-        if !allow_retry {
-            return;
-        }
-        win.docks.pending_layout = Some(dock);
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, DockHost::apply_dock_layout_deferred);
-        })
-        .detach();
-    }
-
-    /// The one deferred attempt a busy window gets (`N6`): the arrangement
-    /// waited for the task this runs in, so it is applied with no second
-    /// chance. A second failure drops it, leaving nothing waiting.
-    fn apply_dock_layout_deferred(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) {
-        if let Some(dock) = win.docks.pending_layout.take() {
-            DockHost::apply_dock_layout_with(win, dock, false, cx);
-        }
-    }
-
-    /// The same, in the window the caller already holds.
-    pub(crate) fn apply_dock_layout_in(
-        win: &mut WeaveWindow,
-        this: &Entity<WeaveWindow>,
-        dock: J,
-        window: &mut Window,
-        app: &mut App,
-    ) {
-        let area = DockHost::ensure_dock(win, this, window, app);
-        DockHost::arrange_dock(win, this, &area, dock, window, app);
-        DockHost::place_panels(win, this, &area, window, app);
-    }
-
-    /// Arrange the dock by the layout waiting for a window, when one waits: a
-    /// session file's `"panels"` section, read before there was anywhere to
-    /// arrange it. A handler that has no window of its own gets one here; the
-    /// first frame (`WeaveWindow::first_frame`) applies it with its own.
-    pub(crate) fn apply_pending_layout(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) {
-        if let Some(dock) = win.docks.pending_layout.take() {
-            DockHost::apply_dock_layout(win, dock, cx);
+    ) -> bool {
+        match panels.layout_at(index).map(String::from) {
+            Some(name) => self.apply_layout(canvas, panels, &name, cx),
+            None => false,
         }
     }
 
     // ── Manage Layouts ───────────────────────────────────────────────────
 
     /// Open the Manage Layouts dialog on the layouts as they are.
-    pub fn manage_layouts(win: &mut WeaveWindow, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let draft = LayoutDraft::of(&win.panels);
-        DockHost::set_draft(win, draft, window, cx);
+    pub fn manage_layouts(
+        panels: &Panels,
+        inspector: &mut InspectorPanel,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        let draft = LayoutDraft::of(panels);
+        DockHost::set_draft(inspector, draft, window, cx);
     }
 
     fn set_draft(
-        win: &mut WeaveWindow,
+        inspector: &mut InspectorPanel,
         draft: LayoutDraft,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) {
-        win.inspector.layout_names = draft
+        inspector.layout_names = draft
             .entries
             .iter()
             .map(|(name, _, _)| {
@@ -1165,75 +1256,84 @@ impl DockHost {
                 cx.new(|cx| InputState::new(window, cx).default_value(name))
             })
             .collect();
-        win.inspector.layout_draft = Some(draft);
-        win.inspector.layout_problem = None;
+        inspector.layout_draft = Some(draft);
+        inspector.layout_problem = None;
         cx.notify();
     }
 
     /// The draft with the names as typed.
-    fn typed_draft(win: &WeaveWindow, cx: &App) -> Option<LayoutDraft> {
-        let mut d = win.inspector.layout_draft.clone()?;
-        for (i, input) in win.inspector.layout_names.iter().enumerate() {
+    fn typed_draft(inspector: &InspectorPanel, cx: &App) -> Option<LayoutDraft> {
+        let mut d = inspector.layout_draft.clone()?;
+        for (i, input) in inspector.layout_names.iter().enumerate() {
             d.rename(i, input.read(cx).value().as_ref());
         }
         Some(d)
     }
 
     fn edit_draft(
-        win: &mut WeaveWindow,
+        inspector: &mut InspectorPanel,
         edit: impl FnOnce(&mut LayoutDraft),
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) {
-        let Some(mut d) = DockHost::typed_draft(win, cx) else { return };
+        let Some(mut d) = DockHost::typed_draft(inspector, cx) else { return };
         edit(&mut d);
-        DockHost::set_draft(win, d, window, cx);
+        DockHost::set_draft(inspector, d, window, cx);
     }
 
     /// Keep the dialog's list (one step), unless a name is empty or taken.
-    pub fn accept_layouts(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) -> bool {
-        let Some(d) = DockHost::typed_draft(win, cx) else { return false };
+    pub fn accept_layouts(
+        inspector: &mut InspectorPanel,
+        panels: &mut Panels,
+        file: &mut file::SessionFile,
+        cx: &mut Context<WeaveWindow>,
+    ) -> bool {
+        let Some(d) = DockHost::typed_draft(inspector, cx) else { return false };
         if let Some(problem) = d.problem() {
-            win.inspector.layout_problem = Some(problem);
+            inspector.layout_problem = Some(problem);
             cx.notify();
             return false;
         }
-        let before = (win.panels.layouts.clone(), win.panels.active.clone());
-        win.panels.edit_layouts(&d.entries);
-        win.file.layouts_changed |= before != (win.panels.layouts.clone(), win.panels.active.clone());
-        win.inspector.layout_draft = None;
-        win.inspector.layout_names.clear();
+        let before = (panels.layouts.clone(), panels.active.clone());
+        panels.edit_layouts(&d.entries);
+        file.layouts_changed |= before != (panels.layouts.clone(), panels.active.clone());
+        inspector.layout_draft = None;
+        inspector.layout_names.clear();
         cx.notify();
         true
     }
 
-    pub fn cancel_layouts(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) {
-        win.inspector.layout_draft = None;
-        win.inspector.layout_names.clear();
+    pub fn cancel_layouts(inspector: &mut InspectorPanel, cx: &mut Context<WeaveWindow>) {
+        inspector.layout_draft = None;
+        inspector.layout_names.clear();
         cx.notify();
     }
 
     /// Whether the Manage Layouts dialog is open (tests read it).
-    pub fn managing_layouts(win: &WeaveWindow) -> bool {
-        win.inspector.layout_draft.is_some()
+    pub fn managing_layouts(inspector: &InspectorPanel) -> bool {
+        inspector.layout_draft.is_some()
     }
 
     /// The dialog over the window, while it is open.
-    pub(crate) fn layouts_dialog(win: &mut WeaveWindow, cx: &mut Context<WeaveWindow>) -> Option<AnyElement> {
-        let draft = win.inspector.layout_draft.clone()?;
+    pub(crate) fn layouts_dialog(
+        inspector: &mut InspectorPanel,
+        style: &Style,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Option<AnyElement> {
+        let draft = inspector.layout_draft.clone()?;
         let handle = cx.entity().downgrade();
-        ensure_lace(&win.style.theme, cx);
+        ensure_lace(&style.theme, cx);
         let button = |id: String, label: &str, on: ButtonAction| {
             let h = handle.clone();
             div().debug_selector(sel(id.clone())).child(crate::lace_button(id, label).on_click(
                 move |window, cx| {
-                    let _ = h.update(cx, |w, cx| on(w, window, cx));
+                    let _ = h.update(cx, |w, cx| on(&mut w.inspector, window, cx));
                 },
             ))
         };
         let n = draft.entries.len();
         let mut list = div().flex().flex_col().gap_1();
-        for (i, input) in win.inspector.layout_names.iter().enumerate() {
+        for (i, input) in inspector.layout_names.iter().enumerate() {
             let hint = format!("{}{}", crate::menu::key_hint("secondary-"), i + 1);
             list = list.child(
                 div()
@@ -1262,27 +1362,31 @@ impl DockHost {
                         r.child(button(
                             format!("layout-row:{i}:up"),
                             "↑",
-                            Box::new(move |w, win, cx| DockHost::edit_draft(w, |d| d.shift(i, -1), win, cx)),
+                            Box::new(move |i2, win, cx| {
+                                DockHost::edit_draft(i2, |d| d.shift(i, -1), win, cx)
+                            }),
                         ))
                     })
                     .when(i + 1 < n, |r| {
                         r.child(button(
                             format!("layout-row:{i}:down"),
                             "↓",
-                            Box::new(move |w, win, cx| DockHost::edit_draft(w, |d| d.shift(i, 1), win, cx)),
+                            Box::new(move |i2, win, cx| DockHost::edit_draft(i2, |d| d.shift(i, 1), win, cx)),
                         ))
                     })
                     .when(n < weave_view::panels::MAX_LAYOUTS, |r| {
                         r.child(button(
                             format!("layout-row:{i}:copy"),
                             "Duplicate",
-                            Box::new(move |w, win, cx| DockHost::edit_draft(w, |d| d.duplicate(i), win, cx)),
+                            Box::new(move |i2, win, cx| {
+                                DockHost::edit_draft(i2, |d| d.duplicate(i), win, cx)
+                            }),
                         ))
                     })
                     .child(button(
                         format!("layout-row:{i}:remove"),
                         "Remove",
-                        Box::new(move |w, win, cx| DockHost::edit_draft(w, |d| d.remove(i), win, cx)),
+                        Box::new(move |i2, win, cx| DockHost::edit_draft(i2, |d| d.remove(i), win, cx)),
                     )),
             );
         }
@@ -1299,7 +1403,7 @@ impl DockHost {
             .items_center()
             .gap_2()
             .children(
-                win.inspector
+                inspector
                     .layout_problem
                     .clone()
                     .map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))),
@@ -1307,13 +1411,13 @@ impl DockHost {
             .child(div().flex_1())
             .child(div().debug_selector(sel("layouts:cancel".into())).child(
                 crate::lace_button("layouts:cancel", "Cancel").on_click(move |_, cx| {
-                    let _ = cancel.update(cx, DockHost::cancel_layouts);
+                    let _ = cancel.update(cx, |w, cx| DockHost::cancel_layouts(&mut w.inspector, cx));
                 }),
             ))
             .child(div().debug_selector(sel("layouts:ok".into())).child(
                 crate::lace_button("layouts:ok", "OK").default_button().on_click(move |_, cx| {
                     let _ = ok.update(cx, |w, cx| {
-                        DockHost::accept_layouts(w, cx);
+                        DockHost::accept_layouts(&mut w.inspector, &mut w.panels, &mut w.file, cx);
                     });
                 }),
             ));
@@ -2037,8 +2141,11 @@ impl CanvasController<'_> {
 }
 
 impl DockHost {
+    /// An extension dock panel's body: what its extension builds, or the
+    /// refusal that stands in for it.
     pub(crate) fn ext_panel_body(
-        win: &mut WeaveWindow,
+        extensions: &weave_gpui_ext::ExtensionRegistry,
+        host: Rc<dyn weave_gpui_ext::ExtensionHost>,
         id: &str,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
@@ -2052,13 +2159,10 @@ impl DockHost {
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .debug_selector(sel(format!("ext-panel:{id}")));
-        match win.extensions.resolve_dock_or_fallback(
-            id,
-            cx.theme().muted_foreground,
-            &format!("ext-panel:{id}"),
-        ) {
+        match extensions.resolve_dock_or_fallback(id, cx.theme().muted_foreground, &format!("ext-panel:{id}"))
+        {
             Ok(ext) => {
-                let ctx = weave_gpui_ext::DockCtx::new(id, DockHost::extension_host(win, cx));
+                let ctx = weave_gpui_ext::DockCtx::new(id, host);
                 body = body.child(ext.build(&ctx, window, cx));
             }
             Err(fallback) => body = body.child(fallback),
@@ -2067,7 +2171,7 @@ impl DockHost {
     }
 
     /// Show every registered `silk.*` dock: the next frame's placement pass
-    /// (`sync_dock`) brings them into the dock.
+    /// (`place`) brings them into the dock.
     pub(crate) fn show_all_ext_panels(docks: &mut DockHost) {
         for v in docks.ext_open.values_mut() {
             *v = true;
@@ -2081,17 +2185,9 @@ impl DockHost {
         }
     }
 
-    pub(crate) fn extension_host(
-        win: &WeaveWindow,
-        cx: &Context<WeaveWindow>,
-    ) -> Rc<dyn weave_gpui_ext::ExtensionHost> {
-        Self::extension_host_over(&win.canvas.client, win.host.ext_notice.clone(), cx)
-    }
-
-    /// The same host over the parts a canvas frame reads: the client and the
-    /// notice channel, and the entity an extension calls back into. A frame
-    /// holds the window, so it cannot borrow it for the host
-    /// ([`CanvasRenderer`]).
+    /// The host over the parts a canvas frame reads: the client and the notice
+    /// channel, and the entity an extension calls back into. A frame holds the
+    /// window, so it cannot borrow it for the host ([`CanvasRenderer`]).
     pub(crate) fn extension_host_over(
         client: &SharedClient,
         notice: Rc<std::cell::RefCell<Option<String>>>,

@@ -38,7 +38,7 @@ use serde_json::json;
 use weave_view::{Client, panels};
 
 use crate::menu::{MenuCommand, StyleCommand};
-use crate::{DEFAULT_THEME, DockHost, TOOLBAR, WeaveWindow, sel, weave_gpui_ext};
+use crate::{DEFAULT_THEME, TOOLBAR, WeaveWindow, dock_parts, sel, weave_gpui_ext};
 
 /// One mirrored surface of a compiled app: the node whose form is a panel,
 /// and where the app's layout puts it.
@@ -138,10 +138,11 @@ impl WeaveWindow {
     /// Like the editor's frame, this one decides nothing (W4.2): a panel's edit
     /// is committed by the handler that takes the keyboard away from it, and
     /// the title by [`WeaveWindow::refresh_title`]. Its one piece of frame work
-    /// is the dock's placement pass (`sync_app_dock`), which only places what
-    /// the panels already hold.
+    /// is the dock's placement pass ([`crate::DockHost::place_app`]), which only
+    /// places what the panels already hold.
     pub(crate) fn render_app(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        DockHost::sync_app_dock(self, window, cx);
+        let this = cx.entity();
+        self.docks.place_app(&mut dock_parts!(self), &this, window, cx);
         let bar = self.app_bar(cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (a compiled app is no more restarted by itself, D79).
@@ -212,7 +213,8 @@ impl WeaveWindow {
                     crate::push_button(&self.style.theme, format!("app-dock:{id}"), &label, true, cx)
                         .on_click(move |_, cx| {
                             let id = id.clone();
-                            let _ = handle.update(cx, |w, cx| DockHost::toggle_ext_panel(w, &id, cx));
+                            let _ =
+                                handle.update(cx, |w, cx| w.docks.toggle_ext_panel(&w.extensions, &id, cx));
                         });
                 bar = bar.child(slot.child(button));
             }

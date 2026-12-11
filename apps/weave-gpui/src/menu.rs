@@ -795,8 +795,8 @@ impl<'a> MenuSnapshot<'a> {
             ext_open: &w.docks.ext_open,
             panel_accent: w.style.panel_accent,
             font_scale: w.style.font_scale,
-            selection_units: DockHost::selection_units(w),
-            selected_group: DockHost::selected_group(w),
+            selection_units: DockHost::selection_units(&w.canvas),
+            selected_group: DockHost::selected_group(&w.canvas),
             screen: w.screen(),
         }
     }
