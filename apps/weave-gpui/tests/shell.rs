@@ -398,14 +398,16 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
     s.vcx.simulate_input("Multiply (A * B)");
     s.vcx.run_until_parked();
     let (view_, m_) = (s.view.clone(), m.clone());
-    let source = s.vcx.update(|window, cx| view_.read(cx).markdown_source(&m_, "op", "node", window, cx));
+    let source =
+        s.vcx.update(|window, cx| view_.read(cx).edits.markdown_source(&m_, "op", "node", window, cx));
     assert_eq!(source, Some(("Multiply (A * B)".to_string(), true)), "typed, with the keyboard");
     assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)"), "sent while typing");
     click(&mut s, format!("header:{m}"));
     refresh(&mut s);
     assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)"), "committed on leaving it");
     let (view_, m_) = (s.view.clone(), m.clone());
-    let source = s.vcx.update(|window, cx| view_.read(cx).markdown_source(&m_, "op", "node", window, cx));
+    let source =
+        s.vcx.update(|window, cx| view_.read(cx).edits.markdown_source(&m_, "op", "node", window, cx));
     assert_eq!(source, None, "the source is closed");
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:view"))).is_some(), "rendered again");
     // In the inspector, too.
@@ -438,7 +440,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
         "the diff on the node"
     );
     let (view_, m_) = (s.view.clone(), m.clone());
-    let diff = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "changes", "node", window, cx));
+    let diff = s.vcx.update(|window, cx| view_.read(cx).edits.code_text(&m_, "changes", "node", window, cx));
     assert_eq!(diff.map(|d| d.0), Some("-a\n+b".to_string()), "the diff's text");
     // Type into the editor; leaving it commits the text.
     click(&mut s, format!("node-field:{m}:op:code"));
@@ -446,7 +448,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     s.vcx.simulate_input("fn main() {}");
     s.vcx.run_until_parked();
     let (view_, m_) = (s.view.clone(), m.clone());
-    let text = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "op", "node", window, cx));
+    let text = s.vcx.update(|window, cx| view_.read(cx).edits.code_text(&m_, "op", "node", window, cx));
     assert_eq!(text, Some(("fn main() {}".to_string(), true)), "typed, with the keyboard");
     assert_eq!(param(&mut s, &m, "op"), json!("fn main() {}"), "sent while typing");
     click(&mut s, format!("header:{m}"));
@@ -457,7 +459,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     s.vcx.simulate_input("x");
     s.vcx.run_until_parked();
     let (view_, m_) = (s.view.clone(), m.clone());
-    let diff = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "changes", "node", window, cx));
+    let diff = s.vcx.update(|window, cx| view_.read(cx).edits.code_text(&m_, "changes", "node", window, cx));
     assert_eq!(diff.map(|d| d.0), Some("-a\n+b".to_string()), "read-only");
     assert!(s.vcx.debug_bounds("field:op:code").is_some(), "in the inspector");
 }
@@ -480,7 +482,7 @@ fn a_multiline_text_field_takes_several_lines_and_commits_on_leaving(cx: &mut Te
     s.vcx.simulate_input("two");
     s.vcx.run_until_parked();
     let (view_, m_) = (s.view.clone(), m.clone());
-    let text = s.vcx.update(|window, cx| view_.read(cx).text_area_text(&m_, "op", "node", window, cx));
+    let text = s.vcx.update(|window, cx| view_.read(cx).edits.text_area_text(&m_, "op", "node", window, cx));
     assert_eq!(text, Some(("one\ntwo".to_string(), true)), "two lines, with the keyboard");
     click(&mut s, format!("header:{m}"));
     refresh(&mut s);
@@ -2239,15 +2241,15 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     s.vcx.simulate_event(down(2));
     s.vcx.simulate_event(up(2));
     s.vcx.run_until_parked();
-    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_some()), "the field is open");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.cards.editing_title().is_some()), "the field is open");
     assert!(s.vcx.debug_bounds(leak(format!("title-edit:{a}"))).is_some());
     s.vcx.simulate_input("Adder");
-    assert_eq!(s.view.read_with(&s.vcx, |w, cx| w.title_value(cx)), Some("Adder".into()));
+    assert_eq!(s.view.read_with(&s.vcx, |w, cx| w.cards.title_value(cx)), Some("Adder".into()));
     s.vcx.simulate_keystrokes("enter");
     s.vcx.run_until_parked();
     let node = call(&mut s, "node.describe", json!({"uid": a}));
     assert_eq!(node["title"], json!("Adder"), "typed over the selected title");
-    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.cards.editing_title().is_none()));
 
     // Esc drops an edit.
     refresh(&mut s);
@@ -2273,7 +2275,7 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     s.vcx.simulate_input("Nope");
     s.vcx.simulate_keystrokes("escape");
     s.vcx.run_until_parked();
-    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.cards.editing_title().is_none()));
     assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["title"], json!("Adder"));
 }
 
@@ -2669,7 +2671,7 @@ fn dirty(s: &mut Shell) -> bool {
 }
 
 fn title(s: &mut Shell) -> String {
-    s.view.read_with(&s.vcx, |w, _| w.title_text())
+    s.view.read_with(&s.vcx, |w, _| w.file.title_text(w.unsaved()))
 }
 
 fn node_count(s: &mut Shell) -> usize {
@@ -3831,7 +3833,7 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     double_click(&mut s, bare, Modifiers::none());
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds("group-dialog").is_none(), "no dialog");
-    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()), "no field");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.cards.editing_title().is_none()), "no field");
     // ...on its title, it edits it; Enter renames the group.
     let title = center(&mut s, format!("group-title:{g}"));
     double_click(&mut s, title, Modifiers::none());
@@ -4053,7 +4055,7 @@ fn last_set(calls: &Calls, name: &str) -> Option<J> {
 /// has the keyboard.
 fn code_text(s: &mut Shell, uid: &str) -> Option<(String, bool)> {
     let (view, uid) = (s.view.clone(), uid.to_string());
-    s.vcx.update(|window, cx| view.read(cx).code_text(&uid, "op", "node", window, cx))
+    s.vcx.update(|window, cx| view.read(cx).edits.code_text(&uid, "op", "node", window, cx))
 }
 
 /// An arithmetic node whose `op` row is a code field, typed into: "kept text"
@@ -4143,7 +4145,7 @@ fn escape_closes_a_markdown_source_and_commits_it(cx: &mut TestAppContext) {
     s.vcx.run_until_parked();
     let source = {
         let (view, uid) = (s.view.clone(), uid.clone());
-        s.vcx.update(|window, cx| view.read(cx).markdown_source(&uid, "op", "node", window, cx))
+        s.vcx.update(|window, cx| view.read(cx).edits.markdown_source(&uid, "op", "node", window, cx))
     };
     assert_eq!(source, Some(("Escape keeps this".to_string(), true)), "typed, with the keyboard");
     // The server's copy changes under the open source: only a commit can put
@@ -4156,7 +4158,7 @@ fn escape_closes_a_markdown_source_and_commits_it(cx: &mut TestAppContext) {
     s.vcx.run_until_parked();
     let source = {
         let (view, uid) = (s.view.clone(), uid.clone());
-        s.vcx.update(|window, cx| view.read(cx).markdown_source(&uid, "op", "node", window, cx))
+        s.vcx.update(|window, cx| view.read(cx).edits.markdown_source(&uid, "op", "node", window, cx))
     };
     assert_eq!(source, None, "the source is closed");
     assert_eq!(param(&mut s, &uid, "op"), json!("Escape keeps this"), "committed by Escape");
