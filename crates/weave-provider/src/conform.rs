@@ -26,6 +26,12 @@
 //!   component's refused network uses are counted; a native library or a
 //!   process is not sandboxed, so it is reported as unchecked).
 //!
+//! Before it starts anything it asks the question a *host* asks of a set:
+//! whether the `weave` range the manifest names includes this Weave
+//! (`WL305`). A set naming another Weave is refused here, in the same words
+//! a host refuses it with, rather than conformed green and then refused on
+//! load (N17).
+//!
 //! Every finding is the shared findings record, as tier 1's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -755,22 +761,69 @@ pub struct Opened {
     pub refused_net: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
-/// Read the set in *set_dir* and start its WASM, library and process
-/// components (only *component* when given), a WASM one under *opts*'
-/// budgets. An unreadable manifest, no such component, or one that does
-/// not start is an error.
-pub fn open_set(
+/// The `weave` range a set must name to run here, which is also the range
+/// every manifest `weave-dev` writes names: this build's major.minor, open to
+/// the next minor (`0.2.5` writes `">=0.2, <0.3"`).
+///
+/// Derived, never written out, and the workspace's crates version together
+/// with it: one release bump moves the range a set must name and the range a
+/// scaffold writes at once, so neither can leave a generated set naming the
+/// Weave before last (`WL305`, N13).
+pub fn weave_version_range() -> String {
+    let mut parts = env!("CARGO_PKG_VERSION").split('.');
+    let major = parts.next().unwrap_or("0");
+    let minor: u64 = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    format!(">={major}.{minor}, <{major}.{}", minor + 1)
+}
+
+/// `WL305` for a set whose `weave` range does not name this Weave -- the
+/// finding a host refuses the set with -- or nothing when it does.
+pub fn weave_version_findings(manifest: &weave_plugin::Manifest) -> Vec<Finding> {
+    let here = env!("CARGO_PKG_VERSION");
+    // `host_info` parses the version, so this crate needs no `semver` of its
+    // own; the providers and crates are empty because only the version is
+    // asked about.
+    let host = weave_plugin::host_info(here, &[], &[], weave_contracts::Policy::default())
+        .expect("CARGO_PKG_VERSION is a version");
+    if manifest.weave.matches(&host.weave) {
+        return Vec::new();
+    }
+    vec![Finding {
+        rule: "WL305".into(),
+        severity: Severity::Error,
+        plugin: manifest.full_id(),
+        kind: String::new(),
+        location: "plugin.weave".into(),
+        message: format!(
+            "{} {} runs on Weave {}, and this is Weave {here}",
+            manifest.id, manifest.version, manifest.weave
+        ),
+        fix: None,
+    }]
+}
+
+/// The set manifest in *set_dir*, or what is wrong with it (`WL3xx`) joined.
+fn read_manifest(
     set_dir: &std::path::Path,
-    component: Option<&str>,
-    opts: &Options,
     policy: weave_contracts::Policy,
-) -> Result<(weave_plugin::Manifest, Vec<Opened>), String> {
+) -> Result<weave_plugin::Manifest, String> {
     let text = std::fs::read_to_string(set_dir.join(weave_plugin::FILE_NAME))
         .map_err(|e| format!("{}: {e}", set_dir.display()))?;
     let (manifest, findings) = weave_plugin::parse(&text, policy);
-    let manifest = manifest.ok_or_else(|| {
+    manifest.ok_or_else(|| {
         findings.iter().map(|f| format!("{} {}", f.rule, f.message)).collect::<Vec<_>>().join("; ")
-    })?;
+    })
+}
+
+/// Start *manifest*'s WASM, library and process components (only *component*
+/// when given), a WASM one under *opts*' budgets. No such component, or one
+/// that does not start, is an error.
+fn start_components(
+    set_dir: &std::path::Path,
+    manifest: &weave_plugin::Manifest,
+    component: Option<&str>,
+    opts: &Options,
+) -> Result<Vec<Opened>, String> {
     let chosen: Vec<&Component> = manifest
         .components
         .iter()
@@ -808,19 +861,42 @@ pub fn open_set(
         };
         opened.push(Opened { component: c.clone(), backend, refused_net });
     }
+    Ok(opened)
+}
+
+/// Read the set in *set_dir* and start its WASM, library and process
+/// components (only *component* when given), a WASM one under *opts*'
+/// budgets. An unreadable manifest, no such component, or one that does
+/// not start is an error.
+pub fn open_set(
+    set_dir: &std::path::Path,
+    component: Option<&str>,
+    opts: &Options,
+    policy: weave_contracts::Policy,
+) -> Result<(weave_plugin::Manifest, Vec<Opened>), String> {
+    let manifest = read_manifest(set_dir, policy)?;
+    let opened = start_components(set_dir, &manifest, component, opts)?;
     Ok((manifest, opened))
 }
 
 /// Tier 2 for one component of the set in *set_dir* (every WASM, library
-/// and process component when *component* is `None`).
+/// and process component when *component* is `None`). A set whose `weave`
+/// range does not name this Weave is refused with `WL305` before anything
+/// of it starts, as a host refuses it.
 pub fn conform_set(
     set_dir: &std::path::Path,
     component: Option<&str>,
     opts: &Options,
     policy: weave_contracts::Policy,
 ) -> Result<Vec<Finding>, String> {
-    let (manifest, opened) = open_set(set_dir, component, opts, policy)?;
-    let mut out = Vec::new();
+    let manifest = read_manifest(set_dir, policy)?;
+    let mut out = weave_version_findings(&manifest);
+    if out.iter().any(|f| f.severity == Severity::Error) {
+        // A host refuses an out-of-range set before it starts anything, so
+        // running the set's examples here would prove nothing.
+        return Ok(out);
+    }
+    let opened = start_components(set_dir, &manifest, component, opts)?;
     for Opened { component: c, backend, refused_net: refused } in opened {
         let mut found = conform_backend(backend, &manifest.id, refused.is_some(), opts);
         if let Some(r) = refused {
@@ -862,4 +938,65 @@ pub fn lines(findings: &[Finding]) -> Vec<String> {
 /// The findings as JSON (the shared record).
 pub fn to_json(findings: &[Finding]) -> Json {
     json!({"tier": 2, "findings": findings})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A set manifest in *dir* naming *range*, as `weave-dev scaffold`
+    /// writes one, with a component nothing built.
+    fn set_manifest(dir: &std::path::Path, range: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join(weave_plugin::FILE_NAME),
+            format!(
+                r#"[plugin]
+id = "acme"
+version = "0.1.0"
+weave = "{range}"
+
+[capabilities]
+threads = true
+
+[[component]]
+id = "acme.kernels"
+provider = "native"
+path = "bin/acme.dll"
+contract = "weave-node 1.1"
+nodes = ["AcmeGainNode"]
+"#
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_set_naming_another_weave_is_refused_before_anything_runs() {
+        let tmp = std::env::temp_dir().join(format!("weave-provider-wl305-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        // What every set used to be written with, and what a host refuses.
+        let stale = tmp.join("stale");
+        set_manifest(&stale, ">=0.1, <0.2");
+        let found = conform_set(&stale, None, &Options::default(), weave_contracts::Policy::default())
+            .expect("a refusal is a finding, not a set that cannot be read");
+        assert!(found.iter().any(|f| f.rule == "WL305" && f.severity == Severity::Error), "{found:?}");
+        // `bin/acme.dll` is not there either: a check that started the
+        // component would have failed instead of reporting WL305, so having
+        // that finding alone says nothing of the set was started.
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("runs on Weave"), "{found:?}");
+
+        // The range this build names is the one it accepts, so the run gets
+        // past the check and on to the set's (unbuilt) component.
+        let mine = tmp.join("mine");
+        set_manifest(&mine, &weave_version_range());
+        match conform_set(&mine, None, &Options::default(), weave_contracts::Policy::default()) {
+            Ok(found) => assert!(found.iter().all(|f| f.rule != "WL305"), "{found:?}"),
+            Err(e) => assert!(!e.contains("WL305"), "{e}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

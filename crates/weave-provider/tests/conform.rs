@@ -15,6 +15,26 @@ use common::*;
 use weave_lint::Severity;
 use weave_provider::conform::{conform_set, Options};
 
+/// The set `write_set` writes, but naming this build's Weave: conformance
+/// now refuses a set whose `weave` range does not name it before it starts
+/// anything (`WL305`), so a fixture written for an older host would be
+/// refused rather than conformed.
+fn conformable_set(
+    root: PathBuf,
+    id: &str,
+    provider: &str,
+    artefact: &Path,
+    contract: &str,
+    nodes: &[&str],
+) -> PathBuf {
+    let set = write_set(&root, id, provider, artefact, contract, nodes);
+    let file = set.join(weave_plugin::FILE_NAME);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let range = weave_provider::conform::weave_version_range();
+    std::fs::write(&file, text.replace(">=0.1, <0.2", &range)).unwrap();
+    set
+}
+
 fn conform_wasm() -> Option<PathBuf> {
     static P: OnceLock<Option<PathBuf>> = OnceLock::new();
     P.get_or_init(|| {
@@ -46,7 +66,7 @@ fn drafts() -> weave_contracts::Policy {
 #[test]
 fn each_rule_is_caught_and_a_clean_kind_stays_clean() {
     let Some(wasm) = conform_wasm() else { return eprintln!("skipped: no zig") };
-    let set = write_set(&scratch("conform-set"), "ct", "wasm", &wasm, "weave-node 1.1", KINDS);
+    let set = conformable_set(scratch("conform-set"), "ct", "wasm", &wasm, "weave-node 1.1", KINDS);
     let opts = Options { memory: 32 << 20, fuel: Some(150_000_000), ..Options::default() };
     let found = conform_set(&set, None, &opts, drafts()).unwrap();
     for l in weave_provider::conform::lines(&found) {
@@ -73,8 +93,14 @@ fn each_rule_is_caught_and_a_clean_kind_stays_clean() {
 
 #[test]
 fn a_native_kernel_that_ignores_cancellation_is_reported() {
-    let set =
-        write_set(&scratch("conform-lib"), "demo", "native", &demo_library(), "weave-node 1.3", DEMO_KINDS);
+    let set = conformable_set(
+        scratch("conform-lib"),
+        "demo",
+        "native",
+        &demo_library(),
+        "weave-node 1.3",
+        DEMO_KINDS,
+    );
     let opts = Options {
         runs: 2,
         cancel_after: Duration::from_millis(15),
@@ -130,7 +156,7 @@ fn a_component_sees_the_files_its_set_was_granted_and_no_others() {
 #[test]
 fn the_cli_reports_and_exits_by_severity() {
     let Some(wasm) = conform_wasm() else { return eprintln!("skipped: no zig") };
-    let set = write_set(&scratch("conform-cli"), "ct", "wasm", &wasm, "weave-node 1.1", KINDS);
+    let set = conformable_set(scratch("conform-cli"), "ct", "wasm", &wasm, "weave-node 1.1", KINDS);
     let exe = env!("CARGO_BIN_EXE_weave-conform");
     let out = std::process::Command::new(exe)
         .arg(&set)
