@@ -20,7 +20,7 @@
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use serde_json::{Value as J, json};
-use weave_gpui::{AppShellConfig, AppSurface, CanvasController, WeaveWindow};
+use weave_gpui::{AppShellConfig, AppSurface, WeaveWindow};
 use weave_view::{Client, Local};
 
 fn leak(s: String) -> &'static str {
@@ -52,7 +52,7 @@ fn call(s: &mut Shell, method: &str, params: J) -> J {
 
 /// Repaint and let layout settle.
 fn refresh(s: &mut Shell) {
-    s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).sync(cx));
+    s.view.update(&mut s.vcx, |w, cx| w.sync_canvas(cx));
     s.vcx.update(|w, _| w.refresh());
     s.vcx.run_until_parked();
 }

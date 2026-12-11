@@ -32,7 +32,7 @@ use std::sync::Arc;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use serde_json::{Value as J, json};
 use weave_control::native::NativeSession;
-use weave_gpui::{AppShellConfig, AppSurface, CanvasController, WeaveWindow};
+use weave_gpui::{AppShellConfig, AppSurface, WeaveWindow};
 use weave_silk::gpui::{cached_views_for as cached_silk_views, clear_cached_views};
 use weave_silk::silk_core::decision::DecisionRequest;
 use weave_silk::silk_core::toolbox::Floor;
@@ -112,7 +112,7 @@ fn call(s: &mut Shell, method: &str, params: J) -> J {
 }
 
 fn refresh(s: &mut Shell) {
-    s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).sync(cx));
+    s.view.update(&mut s.vcx, |w, cx| w.sync_canvas(cx));
     s.vcx.update(|w, _| w.refresh());
     s.vcx.run_until_parked();
 }

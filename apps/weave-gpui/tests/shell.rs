@@ -8,7 +8,7 @@ use gpui_kit::{AppContext, Entity, Modifiers, MouseButton, TestAppContext, Visua
 use serde_json::{Value as J, json};
 use weave_gpui::inspector_pane::{InspectorCommand, menu_field};
 use weave_gpui::menu::{self, MenuCommand, MenuOp, MenuSnapshot, MenuTarget, StyleCommand};
-use weave_gpui::{CanvasController, CanvasRenderer, DockHost, WeaveWindow};
+use weave_gpui::{CanvasRenderer, DockHost, WeaveWindow};
 use weave_view::actions::{EVALUATE, GROUP, UNDO};
 use weave_view::{Client, LineClient, Local, Outcome};
 
@@ -44,7 +44,7 @@ fn call(s: &mut Shell, method: &str, params: J) -> J {
 
 /// Repaint and let layout settle (after an edit made outside the window).
 fn refresh(s: &mut Shell) {
-    s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).sync(cx));
+    s.view.update(&mut s.vcx, |w, cx| w.sync_canvas(cx));
     s.vcx.update(|w, _| w.refresh());
     s.vcx.run_until_parked();
 }
@@ -160,7 +160,7 @@ fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
 /// Poll as the live window does until nothing is dirty; the polls it took.
 fn poll_until_clean(s: &mut Shell, uids: &[&str]) -> usize {
     for polls in 1..400 {
-        s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).poll(cx));
+        s.view.update(&mut s.vcx, |w, cx| w.poll_canvas(cx));
         s.vcx.run_until_parked();
         let clean = s.view.read_with(&s.vcx, |w, _| {
             uids.iter().all(|u| w.canvas.graph.nodes.get(*u).is_some_and(|n| !n.dirty && n.state == "NORMAL"))
@@ -1440,7 +1440,7 @@ fn run_node_from_its_menu_runs_it_again_in_the_background(cx: &mut TestAppContex
 /// Poll as the live window does until *done* holds for node *uid*.
 fn poll_until(s: &mut Shell, uid: &str, done: impl Fn(&weave_view::graph::NodeView) -> bool) {
     for _ in 0..400 {
-        s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).poll(cx));
+        s.view.update(&mut s.vcx, |w, cx| w.poll_canvas(cx));
         s.vcx.run_until_parked();
         if s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes.get(uid).is_some_and(&done)) {
             return;
@@ -2563,7 +2563,7 @@ fn a_frame_with_no_event_changes_no_panel_or_dock_state(cx: &mut TestAppContext)
 
     // The handler is where the state changes: the mirror closes with its node,
     // and the next frames leave that alone too.
-    s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).sync(cx));
+    s.view.update(&mut s.vcx, |w, cx| w.sync_canvas(cx));
     s.vcx.run_until_parked();
     assert!(!s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)), "the handler closes it");
     frames(&mut s);
@@ -3227,7 +3227,7 @@ fn live_slow_task_polling_updates_progress_and_status_mid_compute(cx: &mut TestA
     let initial_renders = s.view.read_with(&s.vcx, |w, _| w.renders);
 
     for _ in 0..80 {
-        s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).poll(cx));
+        s.view.update(&mut s.vcx, |w, cx| w.poll_canvas(cx));
         s.vcx.run_until_parked();
         let (state, dirty, prog, form_prog, status_text, renders) = s.view.read_with(&s.vcx, |w, _| {
             let n = w.canvas.graph.nodes.get(&uid).unwrap();
@@ -3571,7 +3571,7 @@ fn mixed_display_and_progress_kernel_rerun_updates_form_in_window(cx: &mut TestA
     refresh(&mut s);
     let mut saw_250 = false;
     for _ in 0..80 {
-        s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).poll(cx));
+        s.view.update(&mut s.vcx, |w, cx| w.poll_canvas(cx));
         s.vcx.run_until_parked();
         let (dirty, state, prog, form_val) = s.view.read_with(&s.vcx, |w, _| {
             let n = &w.canvas.graph.nodes[&uid];

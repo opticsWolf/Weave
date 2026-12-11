@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{AnyElement, App, Context, Entity, PromptLevel, Window, div, prelude::*};
 use serde_json::{Value as J, json};
 
-use crate::{CanvasController, DockHost, KEY_CONTEXT, WeaveWindow, sel};
+use crate::{DockHost, KEY_CONTEXT, WeaveWindow, sel};
 
 /// How many files Recent Files keeps.
 pub const RECENT_MAX: usize = 10;
@@ -187,7 +187,7 @@ impl WeaveWindow {
         self.menus.dismiss();
         // The old session's nodes are gone: their mirrors and pins close here,
         // in the handler that replaced the graph, and not in a frame (`W4.2`).
-        DockHost::retain_panel_nodes(self);
+        DockHost::retain_panel_nodes(&self.canvas, &mut self.panels);
         if self.screen().w > 0.0 {
             let screen = self.screen();
             self.canvas.fit(screen);
@@ -269,7 +269,7 @@ impl WeaveWindow {
         self.file.path = Some(path.to_path_buf());
         self.file.remember(path);
         self.minimap_command(crate::map::MapCommand::SaveSettings);
-        CanvasController::new(self).sync(cx);
+        self.sync_canvas(cx);
         cx.notify();
         Ok(())
     }
