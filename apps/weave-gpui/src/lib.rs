@@ -39,7 +39,8 @@
 //! editors and their flush points), [`canvas_pane`] (the canvas's own hover
 //! and animation state; [`CanvasRenderer`] draws the node cards and the
 //! scene's strokes from the parts of a frame it borrows, never the window,
-//! [`CanvasController`] runs its gestures and follows the server),
+//! [`CanvasController`] runs its gestures and follows the server, and says
+//! what the window must do about it in [`CanvasEffects`]),
 //! [`inspector_pane`] (the panels and field forms), [`menu`] (the menus and the
 //! toolbar, which send typed [`MenuCommand`]s the window runs through
 //! `dispatch_menu_command`, in `menu_run`) and [`dock`] ([`DockHost`]: the
@@ -112,7 +113,7 @@ pub use canvas_pane::summary_tip;
 // The helpers a module's neighbours draw with: one name at the crate root,
 // as they had before the split.
 pub(crate) use canvas_pane::Stroke;
-pub use canvas_pane::{CanvasController, CanvasPane, CanvasRenderer};
+pub use canvas_pane::{CanvasController, CanvasEffect, CanvasEffects, CanvasPane, CanvasRenderer};
 pub use dock::DockHost;
 use edit_buffer::EditBuffer;
 pub(crate) use edit_buffer::FieldKey;
@@ -502,7 +503,7 @@ pub(crate) struct WindowHost {
     /// close event and a later release are one cleanup, never two.
     pub(crate) pruned: Rc<Cell<bool>>,
     /// The last extension control call's refusal, for the toolbar: written by
-    /// the host from inside a render, read by [`CanvasController::poll`].
+    /// the host from inside a render, read by [`WeaveWindow::poll_canvas`].
     pub(crate) ext_notice: Rc<std::cell::RefCell<Option<String>>>,
 }
 
@@ -556,7 +557,7 @@ fn mods(m: &gpui_kit::Modifiers) -> Modifiers {
 /// An extension draws **inside** the window's own render, while `WeaveWindow` is
 /// leased (`ExtPanel::render` calls back into it): a `call_control` from there
 /// cannot touch the window entity, so the host asks the document through this
-/// handle instead and leaves following it to the next [`CanvasController::poll`] (a
+/// handle instead and leaves following it to the next [`WeaveWindow::poll_canvas`] (a
 /// live window's 25 ms frame) or the caller's own sync.
 #[derive(Clone)]
 pub struct SharedClient {
@@ -837,6 +838,79 @@ impl WeaveWindow {
             Err(e) => {
                 self.status = Some(e.to_string());
                 None
+            }
+        }
+    }
+
+    /// One poll, in the window, as a live window runs it: the toolbar's notice
+    /// from the frame before (an extension's control call could not write it
+    /// from inside a render), the editors' flush (`09` §A5.2 -- a poll reads the
+    /// graph, so what an editor still holds goes first), then the server, and
+    /// what the canvas asks of the window in turn ([`CanvasEffects`]).
+    pub fn poll_canvas(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = self.host.ext_notice.borrow_mut().take() {
+            self.status = Some(notice);
+        }
+        self.flush_pending_edits(cx);
+        let effects = CanvasController::new(self).poll(cx);
+        self.apply_canvas_effects(effects, None, cx);
+    }
+
+    /// Follow the server in the window, after a command that read or replaced
+    /// the graph: what the editors hold goes first (`09` §A5.2), then the
+    /// canvas, then what it asks of the window.
+    pub fn sync_canvas(&mut self, cx: &mut Context<Self>) {
+        self.flush_pending_edits(cx);
+        let effects = CanvasController::new(self).sync(cx);
+        self.apply_canvas_effects(effects, None, cx);
+    }
+
+    /// Do what a canvas handler asked for and could not do itself
+    /// ([`CanvasEffects`]): give the canvas the keyboard, commit what the
+    /// editors hold, name the window, take the panels of nodes that have gone
+    /// out of the dock, run a menu command, keep the settings, rename a node in
+    /// place.
+    ///
+    /// *window* is the one the handler was dispatched in; a poll has none, and
+    /// the effects a poll produces never need one.
+    pub(crate) fn apply_canvas_effects(
+        &mut self,
+        effects: CanvasEffects,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        for effect in effects {
+            match effect {
+                CanvasEffect::Focus => {
+                    if let Some(window) = window.as_mut() {
+                        self.focus_canvas(window, cx);
+                    }
+                }
+                // A press has the window it was dispatched in; a poll has only
+                // the handle it was opened with.
+                CanvasEffect::CommitHeldEdits => match window.as_mut() {
+                    Some(window) => self.flush_pending_edits_in(window, cx),
+                    None => self.flush_pending_edits(cx),
+                },
+                CanvasEffect::CommitAllEdits => self.flush_all_edits(cx),
+                CanvasEffect::RefreshTitle => self.refresh_title(cx),
+                CanvasEffect::RetainPanels => DockHost::retain_panel_nodes(&self.canvas, &mut self.panels),
+                CanvasEffect::Menu(command) => {
+                    if let Some(window) = window.as_mut() {
+                        self.dispatch_menu_command(command, window, cx);
+                        // The right press's form row is spent with the menu it
+                        // asked for, as it was while the press was handled.
+                        self.menus.right_field = None;
+                    }
+                }
+                CanvasEffect::Minimap(command) => self.minimap_command(command),
+                // After the press: the window's own focus handling would take
+                // the field's focus back.
+                CanvasEffect::Rename(uid) => {
+                    if let Some(window) = window.as_mut() {
+                        cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
+                    }
+                }
             }
         }
     }

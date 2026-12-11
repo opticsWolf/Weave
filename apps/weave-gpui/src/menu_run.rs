@@ -511,15 +511,15 @@ fn window_command(
                 PanelCommand::ToggleExt(id) => DockHost::toggle_ext_panel(w, &id, cx),
                 PanelCommand::ShowAll => {
                     w.panels.show_all();
-                    DockHost::show_all_ext_panels(w);
+                    DockHost::show_all_ext_panels(&mut w.docks);
                 }
                 PanelCommand::HideAll => {
                     w.panels.hide_all();
-                    DockHost::hide_all_ext_panels(w);
+                    DockHost::hide_all_ext_panels(&mut w.docks);
                 }
                 PanelCommand::CloseAll => {
                     w.panels.close_all();
-                    DockHost::hide_all_ext_panels(w);
+                    DockHost::hide_all_ext_panels(&mut w.docks);
                 }
                 PanelCommand::Mirror(target) => {
                     DockHost::mirror_node(w, &target, cx);

@@ -37,6 +37,7 @@ use serde_json::{Value as J, json};
 use weave_view::panels::{LayoutDraft, PanelKind};
 
 use super::*;
+use crate::canvas_pane::{on_group_title, title_at};
 use crate::map::MapView;
 use crate::{INSPECTOR, WeaveWindow, sel};
 
@@ -542,11 +543,14 @@ impl DockHost {
     /// and pins of nodes and groups that have gone close.
     ///
     /// This is a state change, so it runs where the state changes -- the
-    /// poll's [`CanvasController::sync`] -- and never in `render` (`W4.2`): a frame
-    /// nobody asked for changes nothing.
-    pub(crate) fn retain_panel_nodes(win: &mut WeaveWindow) {
-        let (nodes, layout) = (&win.canvas.graph.nodes, &win.canvas.layout);
-        win.panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
+    /// sync's [`CanvasEffect::RetainPanels`] -- and never in `render` (`W4.2`):
+    /// a frame nobody asked for changes nothing.
+    pub(crate) fn retain_panel_nodes(
+        canvas: &CanvasView<SharedClient>,
+        panels: &mut weave_view::panels::Panels,
+    ) {
+        let (nodes, layout) = (&canvas.graph.nodes, &canvas.layout);
+        panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
     }
 
     /// Bring the dock in step with the panels: the panel state the graph
@@ -554,7 +558,7 @@ impl DockHost {
     /// change the graph, a layout or a panel; `render` only places what they
     /// left ([`DockHost::place_dock`], `W4.2`).
     pub(crate) fn sync_dock(win: &mut WeaveWindow, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        DockHost::retain_panel_nodes(win);
+        DockHost::retain_panel_nodes(&win.canvas, &mut win.panels);
         DockHost::place_dock(win, window, cx);
     }
 
@@ -1551,19 +1555,22 @@ impl WeaveWindow {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_left_down(ev, window, cx)
+                    let effects = CanvasController::new(this).on_canvas_left_down(ev, window, cx);
+                    this.apply_canvas_effects(effects, Some(window), cx);
                 }),
             )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_right_down(ev, window, cx)
+                    let effects = CanvasController::new(this).on_canvas_right_down(ev, window, cx);
+                    this.apply_canvas_effects(effects, Some(window), cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Right,
                 cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_right_up(ev, window, cx)
+                    let effects = CanvasController::new(this).on_canvas_right_up(ev, window, cx);
+                    this.apply_canvas_effects(effects, Some(window), cx);
                 }),
             )
             .on_mouse_down(
@@ -1576,15 +1583,15 @@ impl WeaveWindow {
                 this.canvas.modifiers = mods(&ev.modifiers);
                 cx.notify();
             }))
-            .on_mouse_move(
-                cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_move(ev, window, cx)
-                }),
-            )
+            .on_mouse_move(cx.listener(|this, ev, window, cx| {
+                let effects = CanvasController::new(this).on_canvas_move(ev, window, cx);
+                this.apply_canvas_effects(effects, Some(window), cx);
+            }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_left_up(ev, window, cx)
+                    let effects = CanvasController::new(this).on_canvas_left_up(ev, window, cx);
+                    this.apply_canvas_effects(effects, Some(window), cx);
                 }),
             )
             .on_mouse_up(
@@ -1740,127 +1747,128 @@ impl CanvasController<'_> {
     /// collapsed centre split, or a window not laid out yet) waits for the
     /// frame that gives it one instead of drawing empty frames forever (N11).
     pub(crate) fn center_when_settled(&mut self, cx: &mut Context<WeaveWindow>) {
-        if !self.w.cards.center_on_open {
+        if !self.cards.center_on_open {
             return;
         }
-        let screen = self.w.screen();
+        let screen = self.cards.screen();
         if !(screen.w > 0.0 && screen.h > 0.0) {
             // Nothing to centre on, and nothing this frame could settle: the
             // graph is centred when the canvas next has a size, which is a
             // frame the dock asks for itself.
-            self.w.cards.open_size = None;
+            self.cards.open_size = None;
             return;
         }
-        let settled = self.w.cards.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
+        let settled = self.cards.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
         if !settled {
             // The canvas was laid out on this frame: centre after the next
             // that has the same size.
             cx.notify();
             return;
         }
-        if let Some(b) = self.w.canvas.layout.bounds() {
-            let zoom = self.w.canvas.viewport.zoom;
-            self.w.canvas.viewport.pan = Point::new(
+        if let Some(b) = self.canvas.layout.bounds() {
+            let zoom = self.canvas.viewport.zoom;
+            self.canvas.viewport.pan = Point::new(
                 screen.w / 2.0 - (b.x + b.w / 2.0) * zoom,
                 screen.h / 2.0 - (b.y + b.h / 2.0) * zoom,
             );
         }
-        self.w.cards.center_on_open = false;
+        self.cards.center_on_open = false;
         cx.notify();
     }
 
     /// Off the canvas, no grip is under the pointer.
     fn on_canvas_hover(&mut self, over: &bool, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        if !*over
-            && (self.w.cards.grip_hovered.take().is_some() | self.w.cards.gutter_hovered.take().is_some())
-        {
+        if !*over && (self.cards.grip_hovered.take().is_some() | self.cards.gutter_hovered.take().is_some()) {
             cx.notify();
         }
     }
 
+    /// A left press on the canvas: the keyboard and the selection, and the
+    /// gesture it starts.
+    ///
+    /// The press asks the window for the keyboard and for the editors' flush
+    /// ([`CanvasEffect::Focus`], [`CanvasEffect::CommitHeldEdits`]) as it
+    /// moves the selection: an edit left without the keyboard is committed
+    /// with it, a headless click sending no blur (`09` §A5.2).
     fn on_canvas_left_down(
         &mut self,
         ev: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
-    ) {
-        self.w.focus_canvas(window, cx);
-        // A press moves the selection, and the keyboard with it: an edit
-        // left without it is committed first (a headless click sends no
-        // blur, `09` §A5.2).
-        self.w.flush_pending_edits_in(window, cx);
-        let p = self.w.local(ev.position);
+    ) -> CanvasEffects {
+        let mut effects = CanvasEffects::default();
+        effects.push(CanvasEffect::Focus);
+        effects.push(CanvasEffect::CommitHeldEdits);
+        let p = self.local(ev.position);
         // A click outside the menu closes it (its own entries handle their
         // clicks first).
-        self.w.menus.dismiss();
-        if ev.click_count >= 2 && self.canvas_double_click(p, ev, window, cx) {
-            return;
+        self.menus.dismiss();
+        if ev.click_count >= 2
+            && let Some(asked) = self.canvas_double_click(p, ev, window, cx)
+        {
+            return asked;
         }
-        self.w.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
+        self.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
         cx.notify();
+        effects
     }
 
-    /// A left double-click at *p*; true when it was taken (the press then
-    /// starts no gesture).
+    /// A left double-click at *p*: what it asks of the window, `None` when it
+    /// was not taken (the press then starts no gesture).
     fn canvas_double_click(
         &mut self,
         p: Point,
         ev: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
-    ) -> bool {
+    ) -> Option<CanvasEffects> {
+        let mut effects = CanvasEffects::default();
         let ctrl = ev.modifiers.control || ev.modifiers.platform;
-        match self.w.canvas.hit(p) {
+        match self.canvas.hit(p) {
             // A double-click on a port takes its wires off (Qt's
             // `_clear_port_connections`).
             weave_view::Hit::Port { node, name, output } => {
-                self.w.canvas.cancel();
-                let r = self.w.canvas.disconnect_port(&node, &name, output);
-                self.w.report(r);
+                self.canvas.cancel();
+                let r = self.canvas.disconnect_port(&node, &name, output);
+                self.report(r);
                 cx.notify();
-                return true;
+                return Some(effects);
             }
             // Ctrl + double-click clones the node (Qt's `_execute_clone`).
             weave_view::Hit::Node { uid, .. } if ctrl => {
-                self.w.canvas.cancel();
-                let r = self.w.canvas.clone_node(&uid);
-                self.w.report(r);
+                self.canvas.cancel();
+                let r = self.canvas.clone_node(&uid);
+                self.report(r);
                 cx.notify();
-                return true;
+                return Some(effects);
             }
             _ => {}
         }
         // A group's header: a double-click on its title renames it there;
         // elsewhere on it, nothing (its diamond configures it).
         if let Some(g) = self.group_header_at(p) {
-            self.w.canvas.cancel();
-            if CanvasRenderer::new(self.w).on_group_title(&g, p, window) {
-                cx.defer_in(window, move |this, window, cx| this.edit_title(&g, window, cx));
+            self.canvas.cancel();
+            if on_group_title(self.canvas, self.style, &g, p, window) {
+                effects.push(CanvasEffect::Rename(g));
             }
-            return true;
+            return Some(effects);
         }
         // A double-click on a title renames the node there.
-        if let Some(uid) = CanvasRenderer::new(self.w).title_at(p) {
-            self.w.canvas.cancel();
-            // After the press: the window's own focus handling would take
-            // the field's focus back.
-            cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
-            return true;
+        if let Some(uid) = title_at(self.canvas, p) {
+            self.canvas.cancel();
+            effects.push(CanvasEffect::Rename(uid));
+            return Some(effects);
         }
-        false
+        None
     }
 
     /// The group whose header is under *p*.
     fn group_header_at(&self, p: Point) -> Option<String> {
-        let world = self.w.canvas.viewport.to_world(p);
-        match self.w.canvas.hit(p) {
-            weave_view::Hit::Node { uid, header: true } => self
-                .w
-                .canvas
-                .layout
-                .group_of(&uid)
-                .filter(|g| g.header.contains(world))
-                .map(|g| g.uid.clone()),
+        let world = self.canvas.viewport.to_world(p);
+        match self.canvas.hit(p) {
+            weave_view::Hit::Node { uid, header: true } => {
+                self.canvas.layout.group_of(&uid).filter(|g| g.header.contains(world)).map(|g| g.uid.clone())
+            }
             _ => None,
         }
     }
@@ -1868,115 +1876,142 @@ impl CanvasController<'_> {
     fn on_canvas_right_down(
         &mut self,
         ev: &MouseDownEvent,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<WeaveWindow>,
-    ) {
-        self.w.focus_canvas(window, cx);
-        self.w.flush_pending_edits_in(window, cx);
-        let p = self.w.local(ev.position);
-        self.w.menus.dismiss();
+    ) -> CanvasEffects {
+        let mut effects = CanvasEffects::default();
+        effects.push(CanvasEffect::Focus);
+        effects.push(CanvasEffect::CommitHeldEdits);
+        let p = self.local(ev.position);
+        self.menus.dismiss();
         // Ctrl + right double-click frames the node there, or everything
         // (Qt's `_focus_on_item`).
         if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
-            self.w.menus.right_down = None;
-            self.w.canvas.selection = match self.w.canvas.hit(p) {
+            self.menus.right_down = None;
+            self.canvas.selection = match self.canvas.hit(p) {
                 weave_view::Hit::Node { uid, .. } => [uid].into_iter().collect(),
                 _ => Default::default(),
             };
-            let screen = self.w.screen();
-            self.w.canvas.focus_selection(screen);
+            let screen = self.cards.screen();
+            self.canvas.focus_selection(screen);
             cx.notify();
-            return;
+            return effects;
         }
-        self.w.menus.right_down = Some(p);
+        self.menus.right_down = Some(p);
         // A right drag on the empty canvas pans, as in Qt.
-        self.w.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
+        self.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
         cx.notify();
+        effects
     }
 
-    fn on_canvas_right_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let p = self.w.local(ev.position);
-        self.w.last_outcome = Some(self.w.canvas.pointer_up(p));
+    fn on_canvas_right_up(
+        &mut self,
+        ev: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> CanvasEffects {
+        let mut effects = CanvasEffects::default();
+        let p = self.local(ev.position);
+        *self.last_outcome = Some(self.canvas.pointer_up(p));
         // A click, not a drag: the menu for what is under it (not with
         // Ctrl, which Qt keeps for framing).
         let ctrl = ev.modifiers.control || ev.modifiers.platform;
-        if self.w.menus.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
+        if self.menus.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP)
             && !ctrl
         {
-            self.w.dispatch_menu_command(menu::MenuCommand::ContextMenu(p), window, cx);
+            // The press's form row (a field's own menu) goes with the command:
+            // [`WeaveWindow::apply_canvas_effects`] clears it once the menu has
+            // read it, as dispatching here did.
+            effects.push(CanvasEffect::Menu(menu::MenuCommand::ContextMenu(p)));
+        } else {
+            self.menus.right_field = None;
         }
-        self.w.menus.right_field = None;
         cx.notify();
+        effects
     }
 
     fn on_canvas_middle_down(&mut self, ev: &MouseDownEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let p = self.w.local(ev.position);
-        self.w.canvas.pointer_down(p, PointerButton::Middle, mods(&ev.modifiers));
+        let p = self.local(ev.position);
+        self.canvas.pointer_down(p, PointerButton::Middle, mods(&ev.modifiers));
         cx.notify();
     }
 
-    fn on_canvas_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        self.w.canvas.modifiers = mods(&ev.modifiers);
-        let p = self.w.local(ev.position);
-        let (was, due) = (self.w.minimap.state.minimized(), self.w.minimap.state.due());
+    fn on_canvas_move(
+        &mut self,
+        ev: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> CanvasEffects {
+        let mut effects = CanvasEffects::default();
+        self.canvas.modifiers = mods(&ev.modifiers);
+        let p = self.local(ev.position);
+        let (was, due) = (self.minimap.state.minimized(), self.minimap.state.due());
         let view = MapView {
-            screen: self.w.screen(),
-            canvas: &self.w.canvas,
-            theme: &self.w.style.theme,
+            screen: self.cards.screen(),
+            canvas: &*self.canvas,
+            theme: &self.style.theme,
             font: None,
         };
-        if let Some(commands) = self.w.minimap.pointer_move(p, &view) {
-            commands.into_iter().for_each(|c| self.w.minimap_command(c));
-            self.w.cards.grip_hovered = None;
+        if let Some(commands) = self.minimap.pointer_move(p, &view) {
+            commands.into_iter().for_each(|c| effects.push(CanvasEffect::Minimap(c)));
+            self.cards.grip_hovered = None;
             cx.notify();
-        } else if !matches!(self.w.canvas.gesture, weave_view::Gesture::Idle) {
-            self.w.canvas.pointer_move(p);
+        } else if !matches!(self.canvas.gesture, weave_view::Gesture::Idle) {
+            self.canvas.pointer_move(p);
             cx.notify();
         } else if self.hover_grips(p)
-            || self.w.minimap.state.minimized() != was
-            || self.w.minimap.state.due() != due
+            || self.minimap.state.minimized() != was
+            || self.minimap.state.due() != due
         {
             cx.notify();
         }
+        effects
     }
 
     /// Light up the grip or gutter under *p*, by the canvas's own hit test
     /// so it lights up wherever a press would take it; true when it changed.
     fn hover_grips(&mut self, p: Point) -> bool {
-        let grip = self.w.canvas.grip_at(p);
-        let gutter = if grip.is_none() { self.w.canvas.gutter_at(p) } else { None };
-        if grip == self.w.cards.grip_hovered && gutter == self.w.cards.gutter_hovered {
+        let grip = self.canvas.grip_at(p);
+        let gutter = if grip.is_none() { self.canvas.gutter_at(p) } else { None };
+        if grip == self.cards.grip_hovered && gutter == self.cards.gutter_hovered {
             return false;
         }
-        self.w.cards.grip_hovered = grip;
-        self.w.cards.gutter_hovered = gutter;
+        self.cards.grip_hovered = grip;
+        self.cards.gutter_hovered = gutter;
         true
     }
 
-    fn on_canvas_left_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<WeaveWindow>) {
-        if let Some(commands) = self.w.minimap.release(self.w.screen()) {
-            commands.into_iter().for_each(|c| self.w.minimap_command(c));
+    fn on_canvas_left_up(
+        &mut self,
+        ev: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> CanvasEffects {
+        let mut effects = CanvasEffects::default();
+        if let Some(commands) = self.minimap.release(self.cards.screen()) {
+            commands.into_iter().for_each(|c| effects.push(CanvasEffect::Minimap(c)));
             cx.notify();
-            return;
+            return effects;
         }
-        let p = self.w.local(ev.position);
-        let outcome = self.w.canvas.pointer_up(p);
+        let p = self.local(ev.position);
+        let outcome = self.canvas.pointer_up(p);
         match &outcome {
-            Outcome::Refused(e) => self.w.status = Some(e.to_string()),
+            Outcome::Refused(e) => *self.status = Some(e.to_string()),
             Outcome::Dropped { node, port, output, at } => {
                 let target = MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
                 let open = menu::MenuOp::Open { target, at: *at };
-                self.w.dispatch_menu_command(menu::MenuCommand::Menu(open), window, cx);
+                effects.push(CanvasEffect::Menu(menu::MenuCommand::Menu(open)));
             }
             _ => {}
         }
-        self.w.last_outcome = Some(outcome);
+        *self.last_outcome = Some(outcome);
         cx.notify();
+        effects
     }
 
     fn on_canvas_middle_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        let p = self.w.local(ev.position);
-        self.w.last_outcome = Some(self.w.canvas.pointer_up(p));
+        let p = self.local(ev.position);
+        *self.last_outcome = Some(self.canvas.pointer_up(p));
         cx.notify();
     }
 
@@ -1987,15 +2022,15 @@ impl CanvasController<'_> {
             ScrollDelta::Lines(l) if l.y != 0.0 => l.y.signum() as i32,
             ScrollDelta::Lines(_) => 0,
             ScrollDelta::Pixels(p) => {
-                self.w.cards.wheel_rest += f32::from(p.y);
-                let n = (self.w.cards.wheel_rest / WHEEL_NOTCH_PX).trunc();
-                self.w.cards.wheel_rest -= n * WHEEL_NOTCH_PX;
+                self.cards.wheel_rest += f32::from(p.y);
+                let n = (self.cards.wheel_rest / WHEEL_NOTCH_PX).trunc();
+                self.cards.wheel_rest -= n * WHEEL_NOTCH_PX;
                 n as i32
             }
         };
         if notches != 0 {
-            let p = self.w.local(ev.position);
-            self.w.canvas.scroll(p, notches);
+            let p = self.local(ev.position);
+            self.canvas.scroll(p, notches);
             cx.notify();
         }
     }
@@ -2033,15 +2068,15 @@ impl DockHost {
 
     /// Show every registered `silk.*` dock: the next frame's placement pass
     /// (`sync_dock`) brings them into the dock.
-    pub(crate) fn show_all_ext_panels(win: &mut WeaveWindow) {
-        for v in win.docks.ext_open.values_mut() {
+    pub(crate) fn show_all_ext_panels(docks: &mut DockHost) {
+        for v in docks.ext_open.values_mut() {
             *v = true;
         }
     }
 
     /// Close every registered `silk.*` dock (`show_all_ext_panels`, reversed).
-    pub(crate) fn hide_all_ext_panels(win: &mut WeaveWindow) {
-        for v in win.docks.ext_open.values_mut() {
+    pub(crate) fn hide_all_ext_panels(docks: &mut DockHost) {
+        for v in docks.ext_open.values_mut() {
             *v = false;
         }
     }

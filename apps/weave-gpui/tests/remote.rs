@@ -14,7 +14,7 @@
 
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
 use serde_json::{Value as J, json};
-use weave_gpui::{CanvasController, WeaveWindow};
+use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient};
 
 fn leak(s: String) -> &'static str {
@@ -51,7 +51,7 @@ fn call(s: &mut Shell, method: &str, params: J) -> J {
 }
 
 fn refresh(s: &mut Shell) {
-    s.view.update(&mut s.vcx, |w, cx| CanvasController::new(w).sync(cx));
+    s.view.update(&mut s.vcx, |w, cx| w.sync_canvas(cx));
     s.vcx.update(|w, _| w.refresh());
     s.vcx.run_until_parked();
 }

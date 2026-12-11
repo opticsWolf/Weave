@@ -106,7 +106,7 @@ pub struct CanvasRenderer<'a> {
     pub(crate) menus: &'a MenuController,
     /// Where an extension's control call in a frame leaves its refusal (the
     /// window is leased while drawing, so the frame cannot report it itself):
-    /// [`CanvasController::poll`] reads it into the toolbar.
+    /// [`WeaveWindow::poll_canvas`] reads it into the toolbar.
     pub(crate) notice: Rc<std::cell::RefCell<Option<String>>>,
 }
 
@@ -128,16 +128,101 @@ impl<'a> CanvasRenderer<'a> {
     }
 }
 
+/// What a canvas handler asks of the window it cannot reach, in the order it
+/// asks it. The canvas borrows the parts of a frame it reads, so what only the
+/// window can do -- give the canvas the keyboard, commit what the editors
+/// hold, name the window, take a panel whose node has gone out of the dock,
+/// run a menu command or a minimap one, rename a node in place -- comes back
+/// as one of these, and [`WeaveWindow::apply_canvas_effects`] does it (`N1`).
+#[derive(Clone, Debug)]
+pub enum CanvasEffect {
+    /// Give the canvas the keyboard: a press on it moves the selection, and
+    /// the keyboard with it.
+    Focus,
+    /// Commit what the editors hold and no longer have the keyboard for (`09`
+    /// §A5.2), in the window the press was dispatched in.
+    CommitHeldEdits,
+    /// Commit every edit the editors hold, the one being typed in included: a
+    /// reload that took that node away leaves nothing behind.
+    CommitAllEdits,
+    /// Say in the title bar what the file shows now.
+    RefreshTitle,
+    /// Take the panels of nodes and groups the graph no longer holds out of
+    /// the dock ([`DockHost::retain_panel_nodes`]).
+    RetainPanels,
+    /// Run a menu command: the menu a right-click opens, a wire let go over
+    /// nothing, a header's own command.
+    Menu(MenuCommand),
+    /// Pan, snap, fit, or keep the window's settings, as the minimap asks.
+    Minimap(map::MapCommand),
+    /// Rename node or group *uid* in place, once the press has been handled.
+    Rename(String),
+}
+
+/// The effects one canvas handler produced, in the order it wants them done.
+#[derive(Clone, Debug, Default)]
+pub struct CanvasEffects(Vec<CanvasEffect>);
+
+impl CanvasEffects {
+    /// Ask the window for *effect*, after whatever was asked before it.
+    pub fn push(&mut self, effect: CanvasEffect) {
+        self.0.push(effect);
+    }
+}
+
+impl IntoIterator for CanvasEffects {
+    type Item = CanvasEffect;
+    type IntoIter = std::vec::IntoIter<CanvasEffect>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// The canvas's interaction: pointer gestures, the header's buttons, centring
 /// once laid out, and following the server (`sync`, `poll`).
+///
+/// It borrows the parts of the window a gesture reads and writes, each on its
+/// own -- the scene, the pane's own state, the menus, the minimap, the status
+/// line, the last outcome, the relaunch banner and the style -- and never the
+/// window: what only the window can do comes back as [`CanvasEffects`], and
+/// [`WeaveWindow::apply_canvas_effects`] does it (`N1`).
 pub struct CanvasController<'a> {
-    pub(crate) w: &'a mut WeaveWindow,
+    /// The scene: the graph, its layout, the viewport and the gestures.
+    pub(crate) canvas: &'a mut CanvasView<SharedClient>,
+    /// The pane's own state: where it was laid out, what the pointer is over,
+    /// and the animations a frame eases.
+    pub(crate) cards: &'a mut CanvasPane,
+    /// The menus: the open one, its own input and focus, the right-click
+    /// state.
+    pub(crate) menus: &'a mut MenuController,
+    /// The minimap in the corner.
+    pub(crate) minimap: &'a mut map::Minimap,
+    /// The last refusal or failure, shown in the toolbar.
+    pub(crate) status: &'a mut Option<String>,
+    /// The last gesture's outcome (tests read it).
+    pub(crate) last_outcome: &'a mut Option<Outcome>,
+    /// §17.3: an agent's restart request and what a person answered.
+    pub(crate) relaunch: &'a mut Relaunch,
+    /// How the canvas is drawn: the node theme and the font, which a press on
+    /// a title is measured in.
+    pub(crate) style: &'a Style,
 }
 
 impl<'a> CanvasController<'a> {
-    /// The controller over *w*, for one handler.
+    /// The controller over *w*, for one handler: each part it reads or writes
+    /// borrowed on its own, so nothing it does can reach the whole window.
     pub fn new(w: &'a mut WeaveWindow) -> Self {
-        CanvasController { w }
+        CanvasController {
+            canvas: &mut w.canvas,
+            cards: &mut w.cards,
+            menus: &mut w.menus,
+            minimap: &mut w.minimap,
+            status: &mut w.status,
+            last_outcome: &mut w.last_outcome,
+            relaunch: &mut w.relaunch,
+            style: &w.style,
+        }
     }
 }
 
@@ -347,25 +432,68 @@ pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> Strin
     format!("{head}\n{}", lines.join("\n"))
 }
 
-/// The canvas pane's drawing: the node cards and their parts, and keeping the
-/// canvas in step with the server (`sync`, `poll`) -- nothing here commits an
-/// edit or writes a title.
-impl CanvasRenderer<'_> {
-    /// How wide *text* is drawn at *size* (in the canvas font).
-    fn text_width(&self, text: &str, size: Pixels, bold: bool, window: &Window) -> f32 {
-        let mut style = window.text_style();
-        if let Some(f) = &self.style.font {
-            style.font_family = f.clone();
-        }
-        if bold {
-            style.font_weight = FontWeight::BOLD;
-        }
-        let run = style.to_run(text.len());
-        f32::from(
-            window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width,
-        )
+/// How wide *text* is drawn at *size*, in *style*'s node font.
+fn text_width(style: &Style, text: &str, size: Pixels, bold: bool, window: &Window) -> f32 {
+    let mut drawn = window.text_style();
+    if let Some(f) = &style.font {
+        drawn.font_family = f.clone();
     }
+    if bold {
+        drawn.font_weight = FontWeight::BOLD;
+    }
+    let run = drawn.to_run(text.len());
+    f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width)
+}
 
+/// The node whose title (its header, short of the slider and the minimize
+/// button) is under canvas point *p*.
+pub(crate) fn title_at(canvas: &CanvasView<SharedClient>, p: Point) -> Option<String> {
+    let uid = match canvas.hit(p) {
+        weave_view::Hit::Node { uid, .. } => uid,
+        _ => return None,
+    };
+    let b = canvas.layout.node(&uid)?;
+    let head = canvas.viewport.rect_to_screen(b.header);
+    // A group member's caption has no controls: all of it is the title.
+    if canvas.layout.group_of(&uid).is_some() {
+        return (head.h > 0.0 && head.contains(p)).then_some(uid);
+    }
+    let controls = (HEADER_RIGHT_PADDING
+        + MINIMIZE_SIZE
+        + 2.0 * HEADER_ITEM_SPACING
+        + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) as f64
+        * canvas.viewport.zoom;
+    (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
+}
+
+/// Whether screen point *p* is on group *g*'s icon or title text (as its
+/// header lays them out: 10 px in, the icon, 6 px, the title).
+pub(crate) fn on_group_title(
+    canvas: &CanvasView<SharedClient>,
+    style: &Style,
+    g: &str,
+    p: Point,
+    window: &Window,
+) -> bool {
+    let Some(gb) = canvas.layout.group(g) else { return false };
+    let z = canvas.viewport.zoom as f32;
+    let head = canvas.viewport.rect_to_screen(gb.header);
+    let icon = (TITLE_PX * 1.3 * style.font_scale).round() * z;
+    let selected = gb.members.iter().all(|u| canvas.selection.contains(u));
+    let text = text_width(style, &gb.title, px(TITLE_PX * z * style.font_scale), selected, window);
+    let controls = (HEADER_RIGHT_PADDING
+        + 2.0 * MINIMIZE_SIZE
+        + 3.0 * HEADER_ITEM_SPACING
+        + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO)
+        * z;
+    let end =
+        (head.x as f32 + 10.0 * z + icon + 6.0 * z + text).min(head.x as f32 + head.w as f32 - controls);
+    head.contains(p) && (p.x as f32) < end
+}
+
+/// The canvas pane's drawing: the node cards and their parts -- nothing here
+/// commits an edit or writes a title.
+impl CanvasRenderer<'_> {
     /// The width each side's port labels may take on a node *w* wide (Qt's
     /// `_fit_port_labels`): none (`None`) when both sides fit beside the
     /// middle gap; else each its share of the room by its widest label,
@@ -377,7 +505,8 @@ impl CanvasRenderer<'_> {
             ports
                 .iter()
                 .map(|p| {
-                    self.text_width(&port_label(&p.name, &p.datatype), size, p.connected, window) + inset
+                    text_width(self.style, &port_label(&p.name, &p.datatype), size, p.connected, window)
+                        + inset
                 })
                 .fold(0.0f32, f32::max)
         };
@@ -530,46 +659,6 @@ impl CanvasRenderer<'_> {
                 .text_color(hsla(ink))
                 .into_any_element(),
         )
-    }
-
-    /// The node whose title (its header, short of the slider and the
-    /// minimize button) is under canvas point *p*.
-    pub(crate) fn title_at(&self, p: Point) -> Option<String> {
-        let uid = match self.canvas.hit(p) {
-            weave_view::Hit::Node { uid, .. } => uid,
-            _ => return None,
-        };
-        let b = self.canvas.layout.node(&uid)?;
-        let head = self.canvas.viewport.rect_to_screen(b.header);
-        // A group member's caption has no controls: all of it is the title.
-        if self.canvas.layout.group_of(&uid).is_some() {
-            return (head.h > 0.0 && head.contains(p)).then_some(uid);
-        }
-        let controls = (HEADER_RIGHT_PADDING
-            + MINIMIZE_SIZE
-            + 2.0 * HEADER_ITEM_SPACING
-            + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) as f64
-            * self.canvas.viewport.zoom;
-        (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
-    }
-
-    /// Whether screen point *p* is on group *g*'s icon or title text (as
-    /// its header lays them out: 10 px in, the icon, 6 px, the title).
-    pub(crate) fn on_group_title(&self, g: &str, p: Point, window: &Window) -> bool {
-        let Some(gb) = self.canvas.layout.group(g) else { return false };
-        let z = self.canvas.viewport.zoom as f32;
-        let head = self.canvas.viewport.rect_to_screen(gb.header);
-        let icon = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
-        let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
-        let text = self.text_width(&gb.title, px(TITLE_PX * z * self.style.font_scale), selected, window);
-        let controls = (HEADER_RIGHT_PADDING
-            + 2.0 * MINIMIZE_SIZE
-            + 3.0 * HEADER_ITEM_SPACING
-            + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO)
-            * z;
-        let end =
-            (head.x as f32 + 10.0 * z + icon + 6.0 * z + text).min(head.x as f32 + head.w as f32 - controls);
-        head.contains(p) && (p.x as f32) < end
     }
 
     /// What the wire being drawn lights on the ports it passes.
@@ -2142,7 +2231,7 @@ impl CanvasController<'_> {
     /// (`_toggle_ports_collapsed`) only the ports fold or unfold; a
     /// minimized node comes back with its ports folded.
     pub fn toggle_minimized(&mut self, uid: &str, shift: bool, cx: &mut Context<WeaveWindow>) {
-        let Some(node) = self.w.canvas.graph.nodes.get(uid) else { return };
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
         let (method, params) = match (node.minimized, node.ports_collapsed, shift) {
             (true, _, false) => {
                 ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false}))
@@ -2154,60 +2243,69 @@ impl CanvasController<'_> {
             (false, false, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true})),
             (false, true, false) => ("node.minimize", json!({"uid": uid, "minimized": true})),
         };
-        let r = self.w.canvas.client.call(method, params);
-        self.w.report(r);
-        let r = self.w.canvas.sync();
-        self.w.report(r);
+        let r = self.canvas.client.call(method, params);
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
         cx.notify();
     }
 
     /// The canvas area point a world point is drawn at, in window pixels.
     pub fn window_point(&self, world: Point) -> gpui_kit::Point<Pixels> {
-        let s = self.w.canvas.viewport.to_screen(world);
-        let o = self.w.cards.area.get().origin;
+        let s = self.canvas.viewport.to_screen(world);
+        let o = self.cards.area.get().origin;
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+    }
+
+    /// A window pixel as a point in the canvas area.
+    pub(crate) fn local(&self, p: gpui_kit::Point<Pixels>) -> Point {
+        let o = self.cards.area.get().origin;
+        Point::new(f64::from(f32::from(p.x - o.x)), f64::from(f32::from(p.y - o.y)))
     }
 
     /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.
     pub fn cycle_state(&mut self, uid: &str, cx: &mut Context<WeaveWindow>) {
-        let Some(node) = self.w.canvas.graph.nodes.get(uid) else { return };
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
         let i = STATES.iter().position(|(s, _)| *s == node.state).map_or(0, |i| (i + 1) % STATES.len());
-        let r = self.w.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
-        self.w.report(r);
-        let r = self.w.canvas.sync();
-        self.w.report(r);
+        let r = self.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
         cx.notify();
     }
 
-    /// Follow the server (another client's edits, evaluations).
-    pub fn sync(&mut self, cx: &mut Context<WeaveWindow>) {
-        // A session another client switched, a server that reconnected to
-        // another, or a graph reload that takes the node an editor is typing
-        // into away: what that editor holds goes first, before the view
-        // changes under it (`09` §A5.2). The live window polls, so this is
-        // where a lost blur would otherwise lose an edit.
-        self.w.flush_pending_edits(cx);
-        let generation = self.w.canvas.generation;
-        let synced = self.w.canvas.sync();
-        let stale = self.w.report(synced);
+    /// Follow the server (another client's edits, evaluations), and say what
+    /// the window still has to do about it.
+    ///
+    /// What the editors hold went first, in [`WeaveWindow::sync_canvas`]: a
+    /// session another client switched, a server that reconnected to another,
+    /// or a graph reload that takes the node an editor is typing into away must
+    /// not be read before it (`09` §A5.2). The live window polls, so that is
+    /// where a lost blur would otherwise lose an edit.
+    pub fn sync(&mut self, cx: &mut Context<WeaveWindow>) -> CanvasEffects {
+        let mut effects = CanvasEffects::default();
+        let generation = self.canvas.generation;
+        let synced = self.canvas.sync();
+        let stale = self.report(synced);
         // The panels the graph no longer holds close here, in the handler that
         // read it: a mirror or pin of a node that has gone is a state change,
         // and `render` changes no state (`W4.2`). The dock takes their views
         // out as it places what is left.
-        DockHost::retain_panel_nodes(self.w);
+        effects.push(CanvasEffect::RetainPanels);
         let asked = stale.as_ref().is_some_and(|stale| self.follow_view(stale));
         // A reload that replaced the graph (another client's session, a
         // reconnected server) may have taken the node an editor is typing into
         // away: what it still holds goes now, rather than with a view that is
         // already gone (`09` §A5.2).
         if stale.as_ref().is_some_and(|stale| stale.graph) {
-            self.w.flush_all_edits(cx);
+            effects.push(CanvasEffect::CommitAllEdits);
         }
-        self.w.refresh_title(cx);
-        if asked || self.w.canvas.generation != generation {
+        effects.push(CanvasEffect::RefreshTitle);
+        if asked || self.canvas.generation != generation {
             // GPUI Fast reuses what did not change: say that this did.
             cx.notify();
         }
+        effects
     }
 
     /// §17.3: what a control client asked the front end to do, from the events
@@ -2222,48 +2320,42 @@ impl CanvasController<'_> {
         let mut changed = false;
         if let Some(uids) = &stale.view_select {
             let known: Vec<String> =
-                uids.iter().filter(|uid| self.w.canvas.graph.nodes.contains_key(*uid)).cloned().collect();
-            self.w.canvas.selection = self.w.canvas.layout.whole_groups(known);
+                uids.iter().filter(|uid| self.canvas.graph.nodes.contains_key(*uid)).cloned().collect();
+            self.canvas.selection = self.canvas.layout.whole_groups(known);
             changed = true;
         }
         if let Some(uid) = &stale.view_focus
-            && self.w.canvas.graph.nodes.contains_key(uid)
+            && self.canvas.graph.nodes.contains_key(uid)
         {
-            self.w.canvas.selection = self.w.canvas.layout.whole_groups([uid.clone()]);
-            let screen = self.w.screen();
-            match self.w.canvas.layout.node(uid).map(|b| b.rect) {
+            self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+            let screen = self.cards.screen();
+            match self.canvas.layout.node(uid).map(|b| b.rect) {
                 // Centre it, keeping the zoom a person chose: an agent pointing
                 // at a node must not undo their view.
                 Some(rect) => {
-                    self.w.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen)
+                    self.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen)
                 }
-                None => self.w.canvas.focus_selection(screen),
+                None => self.canvas.focus_selection(screen),
             }
             changed = true;
         }
         if let Some(reason) = &stale.relaunch_requested {
-            self.w.relaunch.banner = Some(reason.clone());
+            self.relaunch.banner = Some(reason.clone());
             changed = true;
         }
         if changed {
-            self.w.canvas.generation += 1;
+            self.canvas.generation += 1;
         }
         changed
     }
 
     /// One poll: move the server's background evaluation on (what turned
-    /// dirty evaluates by itself, as in Qt), then follow the server.
-    ///
-    /// A control call an extension made while drawing (`silk.decisions.list`, a
-    /// run action) could not write the toolbar from inside the render; its
-    /// refusal lands here, the frame after.
-    pub fn poll(&mut self, cx: &mut Context<WeaveWindow>) {
-        if let Some(notice) = self.w.host.ext_notice.borrow_mut().take() {
-            self.w.status = Some(notice);
-        }
-        let r = self.w.canvas.start();
-        self.w.report(r);
-        self.sync(cx);
+    /// dirty evaluates by itself, as in Qt), then follow the server
+    /// ([`Self::sync`]).
+    pub fn poll(&mut self, cx: &mut Context<WeaveWindow>) -> CanvasEffects {
+        let r = self.canvas.start();
+        self.report(r);
+        self.sync(cx)
     }
 
     /// Poll the server every *interval* (a live window).
@@ -2271,12 +2363,27 @@ impl CanvasController<'_> {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(interval).await;
-                if this.update(cx, |w, cx| CanvasController::new(w).poll(cx)).is_err() {
+                if this.update(cx, |w, cx| w.poll_canvas(cx)).is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    /// Show *r* in the status line, as [`WeaveWindow::report`] does: what a
+    /// handler holding the status line makes of a refusal.
+    pub(crate) fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {
+        match r {
+            Ok(v) => {
+                *self.status = None;
+                Some(v)
+            }
+            Err(e) => {
+                *self.status = Some(e.to_string());
+                None
+            }
+        }
     }
 }
 
