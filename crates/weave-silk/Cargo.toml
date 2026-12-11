@@ -43,13 +43,13 @@ weave-control = { path = "../weave-control", features = ["full-catalog"] }
 # §17.1: what crosses the boundary is JSON, and these are the crates that
 # speak it. `silk-nodes` and `silk-runtime` reach none of `ort`, `lbug`, `pyo3`,
 # `rusqlite` or Qt, and `cargo xtask pins` holds that line for both.
-silk-wire = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
-silk-core = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
-silk-ledger = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
-silk-sandbox = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
-silk-models = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
-silk-runtime = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
-silk-nodes = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5" }
+silk-wire = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
+silk-core = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
+silk-ledger = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
+silk-sandbox = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
+silk-models = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
+silk-runtime = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
+silk-nodes = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -58,7 +58,7 @@ thiserror.workspace = true
 # receivers, time for the bounded waits.
 tokio = { version = "1.53", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"] }
 
-silk-gpui = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.5", optional = true }
+silk-gpui = { git = "https://github.com/opticsWolf/Silk", tag = "v0.5.6", optional = true }
 weave-gpui-ext = { path = "../weave-gpui-ext", optional = true }
 weave-view = { path = "../weave-view", optional = true }
 # Exactly the versions `weave-gpui` links, so a window holds one copy of each;
