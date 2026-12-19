@@ -1,0 +1,600 @@
+# silk: LOC by unit (files, lines, test files, test lines)
+functions                                       118    43429     0        0
+crates/silk-nodes                                77    34636     9     4290
+tests                                            95    25433    95    25433
+nodes                                            38    16079     0        0
+crates/silk-models                               27    15460     6     2184
+crates/silk-tools                                21     9112     8     1819
+crates/silk-runtime                              14     8078     5     1799
+crates/silk-mcp                                  22     7809     8     2174
+crates/silk-gpui                                 24     7374     3     1185
+crates/silk-core                                 25     6981     5     1697
+bins/silk-onnx-serve                             10     6219     3      900
+crates/silk-okf                                  14     5450     2      397
+crates/silk-ledger                               15     4095     5      973
+crates/silk-sandbox                              13     3877     3     1113
+widgets                                          15     3670     0        0
+bins/silk-cli                                     5     2189     2      733
+crates/silk-acp                                   4     2078     1      378
+crates/silk-wire                                 10     1091     2      252
+xtask                                             1      803     0        0
+__init__.py                                       1       54     0        0
+contracts                                         1       40     0        0
+
+# biggest files
+   2770  crates/silk-models/src/llama_pool.rs
+   2495  crates/silk-runtime/src/onnx.rs
+   2066  crates/silk-nodes/src/kinds/agent.rs
+   1998  bins/silk-onnx-serve/src/routes.rs
+   1785  crates/silk-nodes/src/kinds/knowledge_graph.rs
+   1663  crates/silk-tools/src/web.rs
+   1657  bins/silk-onnx-serve/src/models.rs
+   1474  functions/ledger.py
+   1440  nodes/agent.py
+   1399  crates/silk-models/src/hf.rs
+   1317  crates/silk-models/src/providers.rs
+   1309  crates/silk-runtime/src/runtime.rs
+   1221  crates/silk-tools/src/graph.rs
+   1216  functions/node_dev.py
+   1214  functions/task_store.py
+   1191  functions/mcp_toolset.py
+   1178  functions/hook_catalog.py
+   1176  crates/silk-tools/src/files.rs
+   1161  crates/silk-gpui/src/backend.rs
+   1159  functions/hooks.py
+   1116  functions/capabilities.py
+   1113  functions/tool_box.py
+   1111  crates/silk-nodes/src/kinds/hf_download.rs
+   1101  functions/agent_loop.py
+   1084  crates/silk-nodes/tests/ms10_topologies.rs
+   1074  crates/silk-models/src/openai.rs
+   1071  crates/silk-acp/src/client.rs
+   1060  tests/test_silk_invariants.py
+   1058  nodes/gguf_loader.py
+   1010  crates/silk-core/src/agent_loop.rs
+    996  functions/okf_graph.py
+    986  crates/silk-core/src/toolbox.rs
+    981  crates/silk-nodes/src/kernel.rs
+    960  crates/silk-okf/src/daemon.rs
+    948  functions/classifier.py
+    920  nodes/hf_download.py
+    905  crates/silk-tools/src/node_dev.rs
+    897  functions/compaction.py
+    892  crates/silk-okf/src/lanes.rs
+    876  crates/silk-nodes/src/kinds/orchestrator.rs
+    874  crates/silk-mcp/src/supervisor.rs
+    868  tests/test_silk_compaction.py
+    844  crates/silk-nodes/tests/ms10_knowledge_tools.rs
+    841  nodes/knowledge_graph.py
+    832  crates/silk-ledger/src/task.rs
+
+# smells by rule (all): {'long-parameter-list': 252, 'dead-code': 1002, 'long-method': 396, 'high-cyclomatic-complexity': 217, 'deep-nesting': 209, 'excessive-returns': 89, 'too-many-fields': 51, 'data-class': 101, 'brain-method': 22, 'god-class': 11}
+# smells by rule (non-test): {'dead-code': 1002, 'long-method': 357, 'long-parameter-list': 235, 'high-cyclomatic-complexity': 208, 'deep-nesting': 196, 'excessive-returns': 88, 'too-many-fields': 51, 'data-class': 99, 'brain-method': 22, 'god-class': 11}
+
+# files with most (non-dead) smells
+  29  functions/tools/file_read.py
+  27  crates/silk-tools/src/files.rs
+  25  crates/silk-models/src/providers.rs
+  23  functions/classifier.py
+  21  functions/task_store.py
+  21  functions/mcp_toolset.py
+  20  functions/tools/file_write.py
+  20  crates/silk-models/src/llama_pool.rs
+  20  functions/okf_graph.py
+  20  functions/stream_events.py
+  19  functions/ledger.py
+  16  crates/silk-tools/src/web.rs
+  15  crates/silk-runtime/src/onnx.rs
+  15  functions/tool_box.py
+  15  functions/tools/node_dev_tools.py
+  14  functions/agent_loop.py
+  14  functions/okf_wiring.py
+  12  crates/silk-ledger/src/task.rs
+  12  functions/capabilities.py
+  12  functions/orchestrator.py
+  12  functions/classifier_hooks.py
+  12  functions/node_dev.py
+  11  nodes/hf_download.py
+  11  functions/model_pool.py
+  11  functions/hooks.py
+  11  functions/compaction.py
+  11  functions/tools/task_tracker.py
+  10  functions/hf_hub.py
+  10  crates/silk-tools/src/node_dev.rs
+  10  crates/silk-nodes/src/kinds/agent.rs
+
+# god-class: 11 (top 25)
+  crates/silk-runtime/src/onnx.rs::OnnxSidecarManager  {'WMC': 148, 'CBO': 7}
+  nodes/agent.py::SilkAgentNode  {'CBO': 25, 'WMC': 144}
+  functions/tool_box.py::ToolBox  {'WMC': 131, 'CBO': 9}
+  functions/task_store.py::SqliteTaskStore  {'WMC': 131, 'CBO': 6}
+  functions/agent_loop.py::AgentLoop  {'WMC': 105, 'CBO': 16}
+  functions/ledger.py::TaskLedger  {'WMC': 103, 'CBO': 6}
+  crates/silk-core/src/agent_loop.rs::AgentLoop  {'CBO': 7, 'WMC': 97}
+  functions/mcp_toolset.py::MCPToolset  {'WMC': 74, 'CBO': 9}
+  functions/graph_engine.py::GraphEngine  {'CBO': 6, 'WMC': 73}
+  crates/silk-okf/src/daemon.rs::OkfDaemonManager  {'WMC': 61, 'CBO': 6}
+  nodes/toolbox.py::SilkToolBoxNode  {'CBO': 11, 'WMC': 52}
+
+# brain-method: 22 (top 25)
+  crates/silk-runtime/src/onnx.rs::OnnxSidecarManager  {'max_method_cyclomatic': 23, 'WMC': 148}
+  nodes/agent.py::SilkAgentNode  {'WMC': 144, 'max_method_cyclomatic': 58}
+  crates/silk-nodes/src/kinds/agent.rs::AgentKernel  {'WMC': 132, 'max_method_cyclomatic': 18}
+  functions/tool_box.py::ToolBox  {'WMC': 131, 'max_method_cyclomatic': 15}
+  nodes/hf_download.py::SilkHFDownloadNode  {'WMC': 123, 'max_method_cyclomatic': 20}
+  functions/agent_loop.py::AgentLoop  {'WMC': 105, 'max_method_cyclomatic': 39}
+  nodes/gguf_loader.py::GGUFLNode  {'WMC': 99, 'max_method_cyclomatic': 24}
+  crates/silk-core/src/agent_loop.rs::AgentLoop  {'WMC': 97, 'max_method_cyclomatic': 55}
+  crates/silk-runtime/src/runtime.rs::SilkRuntime  {'WMC': 84, 'max_method_cyclomatic': 15}
+  nodes/knowledge_graph.py::SilkKnowledgeGraphNode  {'WMC': 82, 'max_method_cyclomatic': 30}
+  functions/graph_engine.py::GraphEngine  {'WMC': 73, 'max_method_cyclomatic': 16}
+  crates/silk-okf/src/daemon.rs::OkfDaemonManager  {'max_method_cyclomatic': 17, 'WMC': 61}
+  nodes/toolbox.py::SilkToolBoxNode  {'WMC': 52, 'max_method_cyclomatic': 25}
+  widgets/hook_select.py::HookSelectWidget  {'max_method_cyclomatic': 15, 'WMC': 45}
+  functions/okf_graph.py::OkfSpec  {'WMC': 32, 'max_method_cyclomatic': 25}
+  crates/silk-models/src/providers.rs::Gemini  {'max_method_cyclomatic': 17, 'WMC': 32}
+  crates/silk-wire/src/event.rs::EventType  {'WMC': 31, 'max_method_cyclomatic': 25}
+  crates/silk-wire/src/stream.rs::StreamEvent  {'WMC': 30, 'max_method_cyclomatic': 25}
+  crates/silk-models/src/providers.rs::Anthropic  {'max_method_cyclomatic': 18, 'WMC': 29}
+  nodes/classifier.py::SilkClassifierNode  {'max_method_cyclomatic': 17, 'WMC': 28}
+  functions/node_dev.py::Spec  {'max_method_cyclomatic': 16, 'WMC': 22}
+  bins/silk-onnx-serve/src/main.rs::Options  {'max_method_cyclomatic': 21, 'WMC': 21}
+
+# high-cyclomatic-complexity: 208 (top 25)
+  functions/approval.py::attach_approval_gate  {'cyclomatic': 59}
+  nodes/agent.py::SilkAgentNode.compute  {'cyclomatic': 58}
+  crates/silk-core/src/agent_loop.rs::AgentLoop.rounds  {'cyclomatic': 55}
+  crates/silk-models/src/llama_pool.rs::actor_with  {'cyclomatic': 44}
+  functions/agent_loop.py::AgentLoop._run_rounds  {'cyclomatic': 39}
+  functions/tools/graph_authoring.py::attach_graph_tools  {'cyclomatic': 38}
+  crates/silk-nodes/src/kinds/hook_monitor.rs::format_event  {'cyclomatic': 38}
+  functions/hf_hub.py::download_file  {'cyclomatic': 37}
+  crates/silk-mcp/src/supervisor.rs::handle  {'cyclomatic': 35}
+  crates/silk-nodes/src/contract.rs::violations  {'cyclomatic': 34}
+  crates/silk-core/src/validate.rs::walk  {'cyclomatic': 31}
+  nodes/knowledge_graph.py::SilkKnowledgeGraphNode.compute  {'cyclomatic': 30}
+  crates/silk-tools/src/search.rs::search  {'cyclomatic': 29}
+  functions/approval.py::attach_approval_gate.gate  {'cyclomatic': 29}
+  functions/event_format.py::format_event  {'cyclomatic': 28}
+  crates/silk-nodes/src/contract.rs::control_violations  {'cyclomatic': 26}
+  functions/okf_graph.py::OkfSpec.launch_env  {'cyclomatic': 25}
+  nodes/toolbox.py::SilkToolBoxNode.compute  {'cyclomatic': 25}
+  crates/silk-wire/src/stream.rs::StreamEvent.event_type  {'cyclomatic': 25}
+  crates/silk-wire/src/event.rs::EventType.as_str  {'cyclomatic': 25}
+  crates/silk-nodes/src/ports.rs::validate  {'cyclomatic': 25}
+  nodes/gguf_loader.py::GGUFLNode.compute  {'cyclomatic': 24}
+  crates/silk-runtime/src/onnx.rs::OnnxSidecarManager.lease_on  {'cyclomatic': 23}
+  functions/orchestrator.py::_run_one  {'cyclomatic': 23}
+  crates/silk-okf/src/fake.rs::route  {'cyclomatic': 22}
+
+# long-method: 357 (top 25)
+  functions/approval.py::attach_approval_gate  {'cyclomatic': 59, 'LOC': 307}
+  nodes/agent.py::SilkAgentNode.compute  {'cyclomatic': 58, 'LOC': 538}
+  crates/silk-core/src/agent_loop.rs::AgentLoop.rounds  {'LOC': 371, 'cyclomatic': 55}
+  crates/silk-models/src/llama_pool.rs::actor_with  {'LOC': 333, 'cyclomatic': 44}
+  functions/agent_loop.py::AgentLoop._run_rounds  {'LOC': 390, 'cyclomatic': 39}
+  functions/tools/graph_authoring.py::attach_graph_tools  {'LOC': 387, 'cyclomatic': 38}
+  crates/silk-nodes/src/kinds/hook_monitor.rs::format_event  {'cyclomatic': 38, 'LOC': 117}
+  functions/hf_hub.py::download_file  {'cyclomatic': 37, 'LOC': 147}
+  crates/silk-mcp/src/supervisor.rs::handle  {'cyclomatic': 35, 'LOC': 156}
+  crates/silk-nodes/src/contract.rs::violations  {'cyclomatic': 34, 'LOC': 107}
+  crates/silk-core/src/validate.rs::walk  {'LOC': 76, 'cyclomatic': 31}
+  nodes/knowledge_graph.py::SilkKnowledgeGraphNode.compute  {'LOC': 176, 'cyclomatic': 30}
+  crates/silk-tools/src/search.rs::search  {'cyclomatic': 29, 'LOC': 141}
+  functions/approval.py::attach_approval_gate.gate  {'LOC': 137, 'cyclomatic': 29}
+  functions/event_format.py::format_event  {'LOC': 82, 'cyclomatic': 28}
+  crates/silk-nodes/src/contract.rs::control_violations  {'cyclomatic': 26, 'LOC': 90}
+  functions/okf_graph.py::OkfSpec.launch_env  {'cyclomatic': 25, 'LOC': 59}
+  nodes/toolbox.py::SilkToolBoxNode.compute  {'cyclomatic': 25, 'LOC': 194}
+  crates/silk-wire/src/stream.rs::StreamEvent.event_type  {'LOC': 29, 'cyclomatic': 25}
+  crates/silk-wire/src/event.rs::EventType.as_str  {'LOC': 28, 'cyclomatic': 25}
+  crates/silk-nodes/src/ports.rs::validate  {'cyclomatic': 25, 'LOC': 29}
+  nodes/gguf_loader.py::GGUFLNode.compute  {'cyclomatic': 24, 'LOC': 171}
+  crates/silk-runtime/src/onnx.rs::OnnxSidecarManager.lease_on  {'LOC': 122, 'cyclomatic': 23}
+  functions/orchestrator.py::_run_one  {'LOC': 112, 'cyclomatic': 23}
+  crates/silk-okf/src/fake.rs::route  {'LOC': 108, 'cyclomatic': 22}
+
+# deep-nesting: 196 (top 25)
+  crates/silk-nodes/src/kinds/knowledge_graph.rs::plan  {'nesting_depth': 8}
+  crates/silk-tools/src/wasm.rs::trap_text  {'nesting_depth': 8}
+  functions/model_pool.py::LazyGGUFPool.ensure  {'nesting_depth': 7}
+  functions/tools/file_read.py::_list_directory_impl._walk  {'nesting_depth': 6}
+  crates/silk-models/src/gguf.rs::read_value  {'nesting_depth': 6}
+  crates/silk-tools/src/node_dev.rs::compile_errors  {'nesting_depth': 6}
+  functions/tools/file_read.py::_list_directory_impl  {'nesting_depth': 6}
+  crates/silk-core/src/prefix.rs::PrefixGuard.observe  {'nesting_depth': 6}
+  functions/tools/node_dev_tools.py::attach_node_dev_floor.floor  {'nesting_depth': 6}
+  functions/capabilities.py::Capability.get_instructions  {'nesting_depth': 6}
+  crates/silk-models/src/ensemble.rs::combine  {'nesting_depth': 6}
+  functions/tools/node_dev_tools.py::attach_node_dev_floor  {'nesting_depth': 6}
+  crates/silk-tools/src/files.rs::list_directory.walk  {'nesting_depth': 6}
+  functions/gguf_meta.py::read_embedding_meta  {'nesting_depth': 6}
+  crates/silk-tools/src/files.rs::list_directory  {'nesting_depth': 6}
+  crates/silk-models/src/llama_pool.rs::parse_version  {'nesting_depth': 6}
+  crates/silk-tools/src/files.rs::write_file  {'nesting_depth': 6}
+  crates/silk-core/src/agent_loop.rs::AgentLoop.rounds  {'nesting_depth': 6}
+  functions/hf_hub.py::download_file  {'nesting_depth': 6}
+  functions/tools/file_write.py::_write_file_impl  {'nesting_depth': 6}
+  crates/silk-models/src/hf.rs::answer  {'nesting_depth': 5}
+  crates/silk-ledger/src/events.rs::redact  {'nesting_depth': 5}
+  crates/silk-mcp/src/supervisor.rs::handle  {'nesting_depth': 5}
+  functions/tools/toolchains.py::attach_toolchain_tools  {'nesting_depth': 5}
+  functions/classifier.py::_combine_choice  {'nesting_depth': 5}
+
+# too-many-fields: 51 (top 25)
+  functions/okf_graph.py::OkfSpec  {'field_count': 30}
+  functions/mcp_toolset.py::MCPToolset  {'field_count': 28}
+  functions/stream_events.py::EventType  {'field_count': 22}
+  nodes/agent.py::SilkAgentNode  {'field_count': 18}
+  functions/presets.py::InferenceSettingsPreset  {'field_count': 16}
+  functions/compaction.py::Compactor  {'field_count': 15}
+  nodes/onnx_loader.py::SilkOnnxRerankerNode  {'field_count': 15}
+  nodes/onnx_loader.py::SilkOnnxEmbedderNode  {'field_count': 15}
+  nodes/hf_download.py::SilkHFDownloadNode  {'field_count': 13}
+  nodes/embedder_loader.py::EmbedderLoaderNode  {'field_count': 13}
+  nodes/classifier_loader.py::ClassifierLoaderNode  {'field_count': 13}
+  nodes/onnx_loader.py::_OnnxModelNode  {'field_count': 13}
+  functions/mcp_session.py::MCPServerSpec  {'field_count': 12}
+  functions/presets.py::GGUFModelPreset  {'field_count': 12}
+  functions/node_dev.py::Spec  {'field_count': 12}
+  functions/tools/node_dev_tools.py::DeclareArgs  {'field_count': 12}
+  functions/classifier.py::ClassifierSpec  {'field_count': 12}
+  functions/task_store.py::Task  {'field_count': 12}
+  nodes/prompt.py::SilkPromptNode  {'field_count': 11}
+  nodes/onnx_model_loader.py::OnnxLoaderNode  {'field_count': 11}
+  nodes/gguf_loader.py::GGUFLNode  {'field_count': 11}
+  functions/classifier_hooks.py::HookContext  {'field_count': 11}
+  nodes/knowledge_graph.py::SilkKnowledgeGraphNode  {'field_count': 11}
+  nodes/toolbox.py::SilkToolBoxNode  {'field_count': 11}
+  functions/tools/toolchains.py::CommandSpec  {'field_count': 11}
+
+# long-parameter-list: 235 (top 25)
+  functions/mcp_toolset.py::MCPToolset.__init__  {'param_count': 19, 'total_param_count': 19}
+  functions/tools/file_sandbox.py::FileToolSandbox.__init__  {'param_count': 14, 'total_param_count': 14}
+  functions/tool_box.py::ToolBox.register  {'total_param_count': 12, 'param_count': 12}
+  functions/capabilities.py::Capability.tool_plain  {'param_count': 10, 'total_param_count': 10}
+  functions/hooks.py::HookContext.__init__  {'param_count': 10, 'total_param_count': 10}
+  crates/silk-nodes/src/kinds/role.rs::descriptor  {'total_param_count': 10, 'param_count': 10}
+  functions/stream_events.py::EventBuilder.build_run_result  {'param_count': 10, 'total_param_count': 10}
+  widgets/run_queue.py::StopEscalation.__init__  {'param_count': 10, 'total_param_count': 10}
+  functions/capabilities.py::Capability.tool  {'param_count': 10, 'total_param_count': 10}
+  functions/tools/ripgrep_tool.py::attach_ripgrep_tools._ripgrep_search  {'param_count': 10, 'total_param_count': 10}
+  functions/tools/ripgrep_tool.py::_search_ripgrep_impl  {'total_param_count': 9, 'param_count': 9}
+  functions/decision_log.py::DecisionLog.record  {'param_count': 9, 'total_param_count': 9}
+  functions/subagent.py::run_subagent  {'total_param_count': 9, 'param_count': 9}
+  functions/approval.py::attach_approval_gate  {'param_count': 9, 'total_param_count': 9}
+  functions/classifier.py::SystemOneBackend.__init__  {'param_count': 9, 'total_param_count': 9}
+  functions/spill.py::attach_spill_hook  {'param_count': 9, 'total_param_count': 9}
+  functions/ledger.py::TaskLedger._record  {'total_param_count': 9, 'param_count': 9}
+  crates/silk-nodes/src/kinds/toolbox.rs::descriptor  {'total_param_count': 8, 'param_count': 8}
+  functions/prefix_guard.py::PrefixGuard._compare  {'param_count': 8, 'total_param_count': 8}
+  functions/triage.py::build_state  {'total_param_count': 8, 'param_count': 8}
+  crates/silk-tools/src/files.rs::list_directory.walk  {'total_param_count': 8, 'param_count': 8}
+  functions/ledger.py::HistoryLedger.record_turn  {'total_param_count': 8, 'param_count': 8}
+  functions/classifier.py::ChainClassifier.__init__  {'total_param_count': 8, 'param_count': 8}
+  functions/agent_loop.py::AgentLoop.__init__  {'total_param_count': 8, 'param_count': 8}
+  functions/hf_hub.py::download_file  {'total_param_count': 8, 'param_count': 8}
+
+# excessive-returns: 88 (top 25)
+  functions/tools/graph_authoring.py::attach_graph_tools  {'return_count': 43}
+  functions/approval.py::attach_approval_gate  {'return_count': 22}
+  functions/tools/node_dev_tools.py::attach_node_dev_tools  {'return_count': 19}
+  crates/silk-core/src/agent_loop.rs::AgentLoop.rounds  {'return_count': 18}
+  functions/tools/okf_tools.py::attach_okf_tools  {'return_count': 16}
+  functions/tools/node_dev_tools.py::attach_node_dev_floor  {'return_count': 14}
+  functions/tools/suite_tools.py::attach_suite_tools  {'return_count': 13}
+  functions/okf_wiring.py::wiring_problem  {'return_count': 12}
+  functions/tools/web_tools.py::attach_web_tools  {'return_count': 12}
+  functions/tools/file_write.py::_edit_file_impl  {'return_count': 11}
+  nodes/knowledge_graph.py::SilkKnowledgeGraphNode.compute  {'return_count': 11}
+  functions/tools/node_dev_tools.py::attach_node_dev_floor.floor  {'return_count': 11}
+  functions/output_schema.py::OutputSchema.validate  {'return_count': 11}
+  crates/silk-tools/src/web.rs::research_by_category  {'return_count': 11}
+  functions/spill.py::attach_spill_hook  {'return_count': 11}
+  functions/tools/task_tracker.py::attach_task_tools  {'return_count': 11}
+  functions/approval.py::attach_approval_gate.gate  {'return_count': 10}
+  crates/silk-tools/src/search.rs::search  {'return_count': 9}
+  functions/tools/ripgrep_tool.py::_search_ripgrep_impl  {'return_count': 9}
+  crates/silk-runtime/src/onnx.rs::OnnxSidecarManager.lease_on  {'return_count': 9}
+  functions/tools/file_write.py::_insert_text_impl  {'return_count': 9}
+  functions/mcp_toolset.py::_map_mcp_tool_result  {'return_count': 9}
+  nodes/agent.py::SilkAgentNode.compute  {'return_count': 9}
+  bins/silk-onnx-serve/src/systemone.rs::validate  {'return_count': 9}
+  crates/silk-nodes/src/ports.rs::file_permissions  {'return_count': 9}
+
+# clone groups: 96
+  type-2 sim=1.00 Medium 13L x15: functions/capabilities.py::BaseCapability.for_run:128 | functions/capabilities.py::BaseCapability.after_run:155 | functions/capabilities.py::BaseCapability.before_model_request:215 | functions/capabilities.py::BaseCapability.after_model_request:232
+  type-2 sim=1.00 High 17L x6: functions/capabilities.py::BaseCapability.on_run_error:190 | functions/capabilities.py::BaseCapability.on_model_request_error:530 | functions/capabilities.py::BaseCapability.on_tool_validate_error:570 | functions/capabilities.py::BaseCapability.on_tool_execute_error:611
+  type-2 sim=1.00 High 14L x4: crates/silk-nodes/src/kinds/endpoint.rs::compute:170 | crates/silk-nodes/src/kinds/mcp_aggregator.rs::compute:151 | crates/silk-nodes/src/kinds/model.rs::compute:135 | crates/silk-nodes/src/kinds/model_endpoint.rs::compute:86
+  type-2 sim=1.00 High 8L x4: functions/stream_events.py::EventBuilder.build_delta:639 | functions/stream_events.py::EventBuilder.build_error:735 | functions/stream_events.py::EventBuilder.build_usage_limit:751 | functions/stream_events.py::EventBuilder.build_reflection:767
+  type-2 sim=1.00 Medium 12L x4: functions/toolset.py::ToolSet.prepared:154 | functions/toolset.py::ToolSet.renamed:168 | functions/toolset.py::ToolSet.approval_required:182 | functions/toolset.py::ToolSet.defer_loading:194
+  type-2 sim=1.00 High 10L x4: functions/usage_limits.py::SubBudget.reserve_tool_calls:320 | functions/usage_limits.py::SubBudget.reserve_output_tokens:332 | functions/usage_limits.py::SubBudget.reserve_input_tokens:344 | functions/usage_limits.py::SubBudget.reserve_cost:356
+  type-3 sim=0.80 Medium 14L x4: functions/tools/graph_authoring.py::attach_graph_tools._connect:329 | functions/tools/graph_authoring.py::attach_graph_tools._set_node_value:403 | functions/tools/graph_authoring.py::attach_graph_tools._disconnect:434 | functions/tools/graph_authoring.py::attach_graph_tools._remove_node:468
+  type-2 sim=1.00 High 12L x3: crates/silk-mcp/src/prompts.rs::PromptGet.new:102 | crates/silk-mcp/src/resources.rs::ResourceList.new:51 | crates/silk-mcp/src/resources.rs::ResourceRead.new:106
+  type-2 sim=1.00 High 14L x3: crates/silk-mcp/src/session.rs::McpSession.list_resources:468 | crates/silk-mcp/src/session.rs::McpSession.list_resource_templates:487 | crates/silk-mcp/src/session.rs::McpSession.list_prompts:502
+  type-2 sim=1.00 High 14L x3: crates/silk-mcp/tests/support/mod.rs::InProcServer.list_resources:230 | crates/silk-mcp/tests/support/mod.rs::InProcServer.list_resource_templates:250 | crates/silk-mcp/tests/support/mod.rs::InProcServer.list_prompts:293
+  type-2 sim=1.00 High 12L x3: crates/silk-models/tests/stream_cancel.rs::an_anthropic_stream_that_goes_silent_ends_on_cancel:235 | crates/silk-models/tests/stream_cancel.rs::a_gemini_stream_that_goes_silent_ends_on_cancel:249 | crates/silk-models/tests/stream_cancel.rs::an_ollama_stream_that_goes_silent_ends_on_cancel:263
+  type-2 sim=1.00 Certain 22L x3: crates/silk-nodes/src/kinds/classifier_loader.rs::ClassifierLoaderKernel.on_action:114 | crates/silk-nodes/src/kinds/embedder_loader.rs::EmbedderLoaderKernel.on_action:117 | crates/silk-nodes/src/kinds/reranker_loader.rs::RerankerLoaderKernel.on_action:125
+  type-2 sim=1.00 High 14L x3: crates/silk-nodes/src/kinds/converter_settings.rs::compute:138 | crates/silk-nodes/src/kinds/task.rs::compute:293 | crates/silk-nodes/src/kinds/worker.rs::compute:403
+  type-2 sim=1.00 High 10L x3: functions/capabilities.py::BaseCapability.get_ordering:105 | functions/capabilities.py::BaseCapability.handle_deferred_tool_calls:461 | functions/capabilities.py::BaseCapability.get_wrapper_toolset:484
+  type-2 sim=1.00 High 13L x3: functions/graph_engine.py::GraphEngine.can_price:170 | functions/graph_engine.py::GraphEngine.supports_native_tools:234 | functions/graph_engine.py::GraphEngine.context_length:411
+  type-2 sim=1.00 High 14L x3: functions/hooks.py::Hooks.on_tool_execute_error:943 | functions/hooks.py::Hooks.on_output_validate_error:964 | functions/hooks.py::Hooks.on_output_process_error:985
+  type-2 sim=1.00 High 10L x3: functions/usage_limits.py::UsageLimits.check_output_tokens:84 | functions/usage_limits.py::UsageLimits.check_input_tokens:96 | functions/usage_limits.py::UsageLimits.check_tool_calls:119
+  type-3 sim=0.95 High 33L x3: crates/silk-nodes/src/kinds/classifier_loader.rs::the_unload_button_stops_the_pool_the_last_evaluation_named:210 | crates/silk-nodes/src/kinds/embedder_loader.rs::the_unload_button_stops_the_pool_the_last_evaluation_named:226 | crates/silk-nodes/src/kinds/reranker_loader.rs::the_unload_button_stops_the_pool_the_last_evaluation_named:233
+  type-3 sim=0.88 High 116L x3: nodes/classifier_loader.py::ClassifierLoaderNode.__init__:153 | nodes/embedder_loader.py::EmbedderLoaderNode.__init__:131 | nodes/reranker_loader.py::RerankerLoaderNode.__init__:93
+  type-3 sim=0.85 High 33L x3: crates/silk-models/src/providers.rs::Anthropic.stream:212 | crates/silk-models/src/providers.rs::Gemini.stream:488 | crates/silk-models/src/providers.rs::Ollama.stream:710
+  type-3 sim=0.83 High 49L x3: nodes/hook_monitor.py::SilkHookMonitorNode.__init__:69 | nodes/plan_viewer.py::SilkPlanViewerNode.__init__:81 | nodes/task_hub.py::SilkTaskHubNode.__init__:80
+  type-3 sim=0.82 High 85L x3: nodes/mcp_server.py::SilkMCPServerNode.__init__:78 | nodes/task.py::SilkTaskNode.__init__:87 | nodes/worker.py::SilkWorkerNode.__init__:91
+  type-1 sim=1.00 High 15L x2: bins/silk-onnx-serve/src/models.rs::Engine.drop_view:275 | bins/silk-onnx-serve/src/models.rs::View.release:410
+  type-1 sim=1.00 Certain 19L x2: crates/silk-acp/tests/acp_client.rs::Asked.stream_response:147 | crates/silk-nodes/tests/ms10_acp_agent.rs::Asked.stream_response:119
+  type-1 sim=1.00 Certain 21L x2: crates/silk-gpui/tests/controls.rs::catalog:51 | crates/silk-gpui/tests/layout.rs::catalog:125
+  type-1 sim=1.00 High 7L x2: crates/silk-ledger/src/store.rs::PyFormatter.begin_array_value:68 | crates/silk-ledger/src/store.rs::PyFormatter.begin_object_key:80
+  type-1 sim=1.00 High 11L x2: crates/silk-nodes/src/kernel.rs::kind_of:749 | crates/silk-nodes/src/kinds/map.rs::kind_of:232
+  type-1 sim=1.00 Medium 10L x2: crates/silk-nodes/src/kinds/plan_store.rs::status_glyph:244 | crates/silk-tools/src/plan.rs::glyph:97
+  type-1 sim=1.00 High 13L x2: crates/silk-runtime/tests/run_grants.rs::first_delta:33 | crates/silk-runtime/tests/runtime.rs::first_delta:220
+  type-1 sim=1.00 High 11L x2: functions/endpoint_settings.py::EndpointSettings.describe_age:206 | functions/model_catalog.py::ModelCatalog.describe_age:351
+  type-1 sim=1.00 High 10L x2: nodes/classifier_loader.py::ClassifierLoaderNode._update_estimation:275 | nodes/embedder_loader.py::EmbedderLoaderNode._update_estimation:274
+  type-1 sim=1.00 High 13L x2: nodes/classifier_loader.py::ClassifierLoaderNode._read_max_ctx:336 | nodes/embedder_loader.py::EmbedderLoaderNode._read_max_ctx:325
+  type-1 sim=1.00 High 13L x2: nodes/classifier_loader.py::ClassifierLoaderNode._apply_probe:352 | nodes/embedder_loader.py::EmbedderLoaderNode._apply_probe:341
+  type-1 sim=1.00 High 10L x2: nodes/classifier_loader.py::ClassifierLoaderNode.cleanup:563 | nodes/embedder_loader.py::EmbedderLoaderNode.cleanup:544
+  type-2 sim=1.00 Medium 10L x2: bins/silk-onnx-serve/src/models.rs::Need.describe:98 | crates/silk-models/src/llama_pool.rs::PoolState.as_str:91
+  type-2 sim=1.00 High 12L x2: crates/silk-gpui/src/controls/bands_table.rs::BandsTable.new:82 | crates/silk-gpui/src/controls/toolchain_list.rs::ToolchainList.new:90
+  type-2 sim=1.00 High 12L x2: crates/silk-gpui/src/controls/bands_table.rs::BandsTable.subscribe:96 | crates/silk-gpui/src/controls/toolchain_list.rs::ToolchainList.subscribe:105
+  type-2 sim=1.00 High 13L x2: crates/silk-gpui/src/controls/hook_popover.rs::HookPopover.subscribe:106 | crates/silk-gpui/src/controls/model_picker.rs::ModelPicker.subscribe:114
+  type-2 sim=1.00 Medium 10L x2: crates/silk-gpui/src/controls/hook_popover.rs::HookPopover.set_value:193 | crates/silk-gpui/src/controls/model_picker.rs::ModelPicker.set_value:179
+  type-2 sim=1.00 Medium 10L x2: crates/silk-gpui/src/controls/tool_tree.rs::ToolTree.set_enabled:170 | crates/silk-gpui/src/whitelist.rs::NodeWhitelist.set_kind:147
+  type-2 sim=1.00 High 12L x2: crates/silk-gpui/src/decision_strip.rs::DecisionStrip.subscribe:74 | crates/silk-gpui/src/run_queue.rs::RunQueueView.subscribe:54
+  type-2 sim=1.00 High 13L x2: crates/silk-mcp/src/session.rs::McpSession.resource_error:612 | crates/silk-mcp/src/session.rs::McpSession.prompt_error:627
+  type-2 sim=1.00 High 13L x2: crates/silk-models/src/llama_pool.rs::model_stem:382 | crates/silk-nodes/src/kinds/file_path.rs::stem:71
+  type-2 sim=1.00 High 13L x2: crates/silk-nodes/src/kinds/gguf_loader.rs::compute:487 | crates/silk-nodes/src/kinds/hf_download.rs::compute:664
+  type-2 sim=1.00 High 11L x2: crates/silk-tools/tests/web.rs::read_only:86 | crates/silk-tools/tests/web_runtime.rs::rig:44
+  type-2 sim=1.00 Medium 9L x2: functions/capabilities.py::BaseCapability.get_description:117 | functions/hooks.py::Hooks.on:878
+  type-2 sim=1.00 High 12L x2: functions/capabilities.py::BaseCapability.wrap_tool_validate:551 | functions/capabilities.py::BaseCapability.wrap_tool_execute:592
+  type-2 sim=1.00 Certain 47L x2: functions/capabilities.py::Capability.tool_plain:780 | functions/capabilities.py::Capability.tool:866
+  type-2 sim=1.00 Certain 26L x2: functions/capabilities.py::Capability.tool_plain.decorator:797 | functions/capabilities.py::Capability.tool.decorator:886
+  type-2 sim=1.00 High 10L x2: functions/endpoint_settings.py::EndpointSettings.context_for:194 | functions/model_catalog.py::ModelCatalog.context_for:339
+  type-2 sim=1.00 High 14L x2: functions/endpoint_settings.py::EndpointSettings.set_context:254 | functions/model_catalog.py::ModelCatalog.set_context:366
+  type-2 sim=1.00 Certain 24L x2: functions/mcp_toolset.py::MCPToolset.list_resources:838 | functions/mcp_toolset.py::MCPToolset.list_prompts:921
+  type-2 sim=1.00 Medium 12L x2: functions/tool_groups.py::coerce_paths:231 | functions/toolset.py::ToolSet.include_return_schemas:206
+  type-2 sim=1.00 High 10L x2: nodes/classifier_loader.py::ClassifierLoaderNode._unload_model:422 | nodes/embedder_loader.py::EmbedderLoaderNode._unload_model:413
+  type-2 sim=1.00 Medium 9L x2: nodes/classifier_loader.py::ClassifierLoaderNode._on_pool_started:445 | nodes/embedder_loader.py::EmbedderLoaderNode._on_pool_started:437
+  type-2 sim=1.00 High 14L x2: nodes/hf_cache_loader.py::SilkHFCacheNode._admit:208 | nodes/hf_download.py::SilkHFDownloadNode._admit:702
+  type-3 sim=0.99 High 8L x2: bins/silk-onnx-serve/src/routes.rs::rerank:674 | bins/silk-onnx-serve/src/routes.rs::view_rerank:687
+  type-3 sim=0.99 Certain 32L x2: nodes/classifier_loader.py::ClassifierLoaderNode._restore_remembered:367 | nodes/embedder_loader.py::EmbedderLoaderNode._restore_remembered:357
+  type-3 sim=0.99 High 10L x2: bins/silk-onnx-serve/src/routes.rs::systemone_answer:747 | bins/silk-onnx-serve/src/routes.rs::view_systemone:762
+  type-3 sim=0.98 High 8L x2: bins/silk-onnx-serve/src/routes.rs::embeddings:534 | bins/silk-onnx-serve/src/routes.rs::view_embeddings:547
+  type-3 sim=0.97 Certain 25L x2: crates/silk-nodes/src/ports.rs::silk_workers:302 | crates/silk-nodes/src/ports.rs::toolchains:421
+  type-3 sim=0.97 High 20L x2: crates/silk-nodes/src/kinds/gguf_pool.rs::status:384 | crates/silk-nodes/src/kinds/pool_monitor.rs::status:274
+  type-3 sim=0.97 High 15L x2: crates/silk-nodes/src/ports.rs::silk_role:284 | crates/silk-nodes/src/ports.rs::endpoint:612
+  type-3 sim=0.94 Medium 15L x2: crates/silk-nodes/src/kinds/classifier_loader.rs::handle:61 | crates/silk-nodes/src/kinds/embedder_loader.rs::handle:68
+  type-3 sim=0.93 Medium 11L x2: tests/test_silk_tool_discovery.py::test_bm25_ranks_the_specific_tool_above_the_generic_one:187 | tests/test_silk_tool_discovery.py::test_bm25_discounts_a_term_every_tool_shares:201
+  type-3 sim=0.92 High 23L x2: crates/silk-mcp/src/bin/fake-mcp-server.rs::resources_page:130 | crates/silk-mcp/src/bin/fake-mcp-server.rs::templates_page:156
+  type-3 sim=0.91 Low 9L x2: tests/test_silk_approval_gate.py::test_a_durable_grant_skips_the_question:265 | tests/test_silk_approval_gate.py::test_a_grant_cannot_create_a_question_it_only_removes_one:291
+  type-3 sim=0.91 Medium 11L x2: tests/test_silk_endpoint_nodes.py::test_a_manual_max_is_kept_per_model:192 | tests/test_silk_endpoint_nodes.py::test_a_reduced_slider_is_kept_per_model:206
+  type-3 sim=0.91 Medium 9L x2: functions/stream_events.py::EventBuilder.build_tool_result:670 | functions/stream_events.py::EventBuilder.build_final_result:689
+  type-3 sim=0.90 Medium 11L x2: crates/silk-runtime/src/vram.rs::VramRegistry.set_policy:414 | crates/silk-runtime/src/vram.rs::VramRegistry.note_estimate:454
+  type-3 sim=0.89 High 34L x2: functions/endpoint_settings.py::EndpointSettings.load:135 | functions/model_catalog.py::ModelCatalog.load:302
+  type-3 sim=0.88 Medium 19L x2: crates/silk-tools/tests/tools.rs::rig:34 | crates/silk-tools/tests/web.rs::rig:66
+  type-3 sim=0.88 High 22L x2: functions/endpoint_settings.py::EndpointSettings.save:270 | functions/model_catalog.py::ModelCatalog.save:387
+  type-3 sim=0.86 High 26L x2: crates/silk-models/src/llama_pool.rs::the_temp_log_of_an_ejected_pool_is_removed:2696 | crates/silk-models/src/llama_pool.rs::a_shutdown_removes_the_temp_logs:2747
+  type-3 sim=0.85 Medium 10L x2: tests/test_silk_gguf_meta.py::test_a_plain_chat_template_is_not_tool_aware:133 | tests/test_silk_gguf_meta.py::test_half_a_marker_is_not_a_tool_template:162
+  type-3 sim=0.85 High 31L x2: nodes/endpoint.py::SilkEndpointNode.__init__:71 | nodes/model_endpoint.py::SilkModelEndpointNode.__init__:108
+  type-3 sim=0.83 Medium 11L x2: bins/silk-onnx-serve/src/main.rs::host:458 | bins/silk-onnx-serve/src/models.rs::host:1206
+  type-3 sim=0.83 Low 15L x2: crates/silk-gpui/src/backend.rs::RunAction.kind:140 | crates/silk-models/src/errors.rs::ErrorKind.as_str:69
+  type-3 sim=0.83 Medium 16L x2: crates/silk-nodes/tests/ms10_knowledge_tools.rs::a_pinned_component_that_is_not_one_is_refused_by_the_loader_itself:761 | crates/silk-nodes/tests/ms10_knowledge_tools.rs::a_pin_that_is_not_these_bytes_is_refused_with_the_digest_it_found:779
+  type-3 sim=0.83 High 27L x2: xtask/src/main.rs::reaches_from:333 | xtask/src/main.rs::members_reaching:363
+
+# dead-code non-test findings: 400; by tier Counter({'High': 351, 'Medium': 49})
+  High     131L crates/silk-gpui/src/prompt_composer.rs::PromptComposer.render  (no inbound callers; class has external base: none)
+  Medium   107L crates/silk-gpui/src/controls/hook_popover.rs::HookPopover.editor  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      83L crates/silk-gpui/src/docks/grant_manager.rs::GrantManagerDock.render  (no inbound callers; class has external base: none)
+  Medium    76L crates/silk-core/src/toolbox.rs::ToolBox.prepare  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      74L crates/silk-gpui/src/agent_body.rs::AgentBodyView.render  (no inbound callers; class has external base: none)
+  High      67L functions/node_dev.py::bench  (no inbound callers)
+  High      63L crates/silk-gpui/src/controls/hook_popover.rs::HookPopover.render  (no inbound callers; class has external base: none)
+  High      58L functions/self_modify.py::record_quarantine  (no inbound callers)
+  High      56L crates/silk-gpui/src/controls/preset_bar.rs::PresetBar.render  (no inbound callers; class has external base: none)
+  High      53L functions/mcp_toolset.py::load_mcp_toolsets  (no inbound callers)
+  Medium    53L crates/silk-core/src/toolbox.rs::ToolBox.run_one  (all 2 caller(s) are themselves dead; class has external base: none)
+  High      48L functions/node_dev.py::promote  (no inbound callers)
+  High      45L crates/silk-models/src/engine.rs::Run<'_>.absorb  (no inbound callers)
+  Medium    45L crates/silk-nodes/src/kinds/acp_agent.rs::AcpAgentKernel.connection  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      44L crates/silk-gpui/src/controls/mod.rs::SearchField.element  (no inbound callers; class has external base: none)
+  Medium    43L crates/silk-nodes/src/kinds/knowledge_graph.rs::KnowledgeGraphKernel.settings_for  (all 1 caller(s) are themselves dead; class has external base: none)
+  Medium    41L crates/silk-sandbox/src/grant_store.rs::FileGrantStore.mutate  (all 3 caller(s) are themselves dead; class has external base: none)
+  Medium    40L functions/tools/command_advice.py::hint_for_command  (all 1 caller(s) are themselves dead)
+  High      39L crates/silk-runtime/src/runtime.rs::SilkRuntime.shutdown_sidecars  (no inbound callers; class has external base: none)
+  High      38L functions/node_dev.py::build  (no inbound callers)
+  High      37L crates/silk-runtime/src/onnx.rs::OnnxSidecarManager.drain  (no inbound callers; class has external base: none)
+  Medium    36L functions/mcp_toolset.py::_expand_env_vars  (all 2 caller(s) are themselves dead; private name)
+  Medium    36L crates/silk-nodes/src/kinds/verify_gate.rs::VerifyGateKernel.judge  (all 1 caller(s) are themselves dead; class has external base: none)
+  Medium    34L crates/silk-gpui/src/docks/grant_manager.rs::GrantManagerDock.grant_row  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      33L crates/silk-okf/src/lease.rs::Keeper.renew  (no inbound callers; class has external base: none)
+  Medium    33L crates/silk-nodes/src/kinds/knowledge_graph.rs::KnowledgeGraphKernel.rerank_half  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      31L crates/silk-nodes/src/kinds/hf_download.rs::HFDownloadKernel.on_action  (no inbound callers; class has external base: none)
+  High      31L crates/silk-gpui/src/controls/tool_tree.rs::ToolTree.render  (no inbound callers; class has external base: none)
+  High      31L crates/silk-nodes/src/kinds/agent.rs::AgentKernel.set_state  (no inbound callers; class has external base: none)
+  High      31L crates/silk-okf/src/lease.rs::LeaseKeeper.start_renewer  (no inbound callers; class has external base: none)
+  Medium    31L crates/silk-nodes/src/kinds/orchestrator.rs::OrchestratorKernel.mount  (all 2 caller(s) are themselves dead; class has external base: none)
+  Medium    31L functions/node_dev.py::load  (all 1 caller(s) are themselves dead)
+  High      30L crates/silk-tools/src/graph.rs::GraphSeam.entry  (no inbound callers; class has external base: none)
+  High      30L crates/silk-gpui/src/docks/decision_inbox.rs::DecisionInboxDock.header_row  (no inbound callers; class has external base: none)
+  High      30L crates/silk-gpui/src/docks/decision_inbox.rs::DecisionInboxDock.render  (no inbound callers; class has external base: none)
+  High      29L crates/silk-runtime/src/runtime.rs::SilkRuntime.shutdown_decisions  (no inbound callers; class has external base: none)
+  Medium    29L crates/silk-nodes/src/kinds/task_hub.rs::TaskHubKernel.read_rows  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      28L functions/node_dev.py::load_plan  (no inbound callers)
+  High      28L functions/reflection.py::parse_output_error  (no inbound callers)
+  High      27L crates/silk-gpui/src/controls/model_picker.rs::ModelPicker.render  (no inbound callers; class has external base: none)
+  High      27L crates/silk-core/src/toolbox.rs::ToolBox.execute_batch  (no inbound callers; class has external base: none)
+  Medium    27L crates/silk-gpui/src/agent_body.rs::AgentBodyView.banner  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      26L functions/stream_events.py::EventBuilder.build_run_result  (no inbound callers; class has external base: none)
+  High      26L crates/silk-runtime/src/runtime.rs::SilkRuntime.shutdown_runs  (no inbound callers; class has external base: none)
+  High      26L crates/silk-gpui/src/whitelist.rs::NodeWhitelist.on_checked  (no inbound callers; class has external base: none)
+  High      26L crates/silk-gpui/src/controls/toolchain_list.rs::ToolchainList.render  (no inbound callers; class has external base: none)
+  High      25L crates/silk-nodes/src/kinds/agent.rs::AgentKernel.on_pulse  (no inbound callers; class has external base: none)
+  Medium    25L crates/silk-gpui/src/docks/grant_manager.rs::GrantManagerDock.pin_row  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      24L crates/silk-gpui/src/whitelist.rs::NodeWhitelist.render  (no inbound callers; class has external base: none)
+  Medium    24L functions/node_dev.py::_bring_in  (all 2 caller(s) are themselves dead; private name)
+  Medium    24L functions/node_dev.py::load_detail  (all 1 caller(s) are themselves dead)
+  High      23L crates/silk-core/src/fake.rs::FakeTools.execute_batch  (no inbound callers; class has external base: none)
+  High      23L crates/silk-models/src/gguf.rs::GgufMeta.note_int  (no inbound callers; class has external base: none)
+  Medium    23L functions/output_schema.py::OutputSchema._check_type  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      22L crates/silk-gpui/src/controls/bands_table.rs::BandsTable.render  (no inbound callers; class has external base: none)
+  High      22L crates/silk-nodes/src/kinds/reranker_loader.rs::RerankerLoaderKernel.on_action  (no inbound callers; class has external base: none)
+  High      22L crates/silk-nodes/src/kinds/embedder_loader.rs::EmbedderLoaderKernel.on_action  (no inbound callers; class has external base: none)
+  High      22L widgets/hook_select.py::HookSelectWidget._write  (no inbound callers; private method of a framework subclass: not a dispatch target)
+  High      22L crates/silk-nodes/src/kinds/classifier_loader.rs::ClassifierLoaderKernel.on_action  (no inbound callers; class has external base: none)
+  Medium    22L functions/okf_graph.py::_pid_alive  (all 1 caller(s) are themselves dead; private name)
+
+# scaffolding [
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_transient_retry.py",
+"line": 65,
+"label": "check_request is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "widgets/tool_tree.py",
+"line": 575,
+"label": "_write is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_transient_retry.py",
+"line": 68,
+"label": "check_input_tokens is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_model_fallback.py",
+"line": 273,
+"label": "clear_stop is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_embed_prefixes.py",
+"line": 242,
+"label": "close is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "functions/mcp_toolset.py",
+"line": 399,
+"label": "__call__ is a stub",
+"snippet": "..."
+},
+{
+"kind": "placeholder-body",
+"file": "nodes/model_picker.py",
+"line": 222,
+"label": "_picker_provider_key is a stub",
+"snippet": "raise NotImplementedError"
+},
+{
+"kind": "placeholder-body",
+"file": "functions/hooks.py",
+"line": 37,
+"label": "__call__ is a stub",
+"snippet": "..."
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_invariants.py",
+"line": 245,
+"label": "register is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hooks.py",
+"line": 136,
+"label": "check_input_tokens is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_model_fallback.py",
+"line": 270,
+"label": "request_stop is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hooks.py",
+"line": 137,
+"label": "check_tool_calls is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hook_wiring.py",
+"line": 129,
+"label": "request_stop is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hooks.py",
+"line": 138,
+"label": "record_tool_calls is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hooks.py",
+"line": 135,
+"label": "check_request is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "functions/embeddings.py",
+"line": 114,
+"label": "_vector is a stub",
+"snippet": "raise NotImplementedError"
+},
+{
+"kind": "placeholder-body",
+"file": "functions/model_pool.py",
+"line": 544,
+"label": "register_instance is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hooks.py",
+"line": 168,
+"label": "request_stop is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hf_download.py",
+"line": 564,
+"label": "__init__ is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_hf_download.py",
+"line": 42,
+"label": "log_message is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "tests/test_silk_cost.py",
+"line": 156,
+"label": "request_stop is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "functions/classifier.py",
+"line": 1

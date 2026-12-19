@@ -1,0 +1,471 @@
+# weave: LOC by unit (files, lines, test files, test lines)
+apps/weave-gpui                                  24    17876     6     5151
+crates/weave-dev                                 19    14201     5     4394
+crates/weave-core                                21    14145     3     2414
+crates/weave-view                                17    11897     1     1617
+crates/weave-provider                            32    10479    16     3013
+crates/weave-control                             17     8042     6     3017
+crates/weave-silk                                14     7175     7     2350
+crates/weave-numpy                               13     7078     1      307
+sdk/python                                       13     4601     1      534
+crates/weave-stdlib                              16     4358     5      874
+sdk/rust/weave-node                              11     4182     1      603
+crates/weave-plugin                               6     3314     1      407
+crates/weave-contracts                           18     1688     2      352
+crates/weave-array                                4     1419     0        0
+plugins/weave-polars                              6     1418     2      317
+sdk/rust/weave-node-macros                        1     1408     0        0
+crates/weave-lint                                 3     1198     1       64
+crates/weave-gpui-ext                             6     1067     1      336
+sdk/ts                                            2      859     0        0
+plugins/veil-kernels                              3      635     1      127
+crates/weave-lint-rust                            3      600     1       35
+sdk/c                                             2      496     0        0
+plugins/demo-kernels                              3      433     0        0
+bench                                             1      146     0        0
+
+# biggest files
+   5831  apps/weave-gpui/src/lib.rs
+   3280  apps/weave-gpui/tests/shell.rs
+   3016  crates/weave-core/src/engine.rs
+   2552  crates/weave-dev/src/compile/codegen.rs
+   2361  crates/weave-control/src/lib.rs
+   2188  crates/weave-view/src/subway.rs
+   1852  crates/weave-view/src/canvas.rs
+   1753  crates/weave-control/tests/control.rs
+   1728  crates/weave-dev/src/compile/classify.rs
+   1637  sdk/rust/weave-node/src/lib.rs
+   1617  crates/weave-view/tests/view.rs
+   1438  apps/weave-gpui/src/menu.rs
+   1428  crates/weave-core/src/document.rs
+   1408  sdk/rust/weave-node-macros/src/lib.rs
+   1399  crates/weave-silk/src/gpui.rs
+   1391  crates/weave-provider/src/wasm.rs
+   1368  crates/weave-core/tests/engine.rs
+   1321  crates/weave-dev/tests/compile.rs
+   1260  crates/weave-dev/src/sidecar.rs
+   1242  crates/weave-core/src/history.rs
+   1097  crates/weave-view/src/form.rs
+   1092  crates/weave-core/src/document/persist.rs
+   1080  apps/weave-gpui/tests/silk_shell.rs
+   1024  apps/weave-gpui/src/dock.rs
+   1016  crates/weave-view/src/geometry.rs
+   1013  crates/weave-dev/tests/compile_m7.rs
+   1008  crates/weave-lint/src/lib.rs
+    981  crates/weave-silk/src/compiled.rs
+    975  crates/weave-numpy/src/analysis.rs
+    967  crates/weave-dev/tests/sidecar.rs
+    949  crates/weave-provider/wit/wasi-lookup/deps/sockets.wit
+    924  crates/weave-view/src/group.rs
+    903  crates/weave-numpy/src/create.rs
+    893  crates/weave-plugin/src/lib.rs
+    891  crates/weave-plugin/src/manifest.rs
+    843  crates/weave-numpy/src/ufunc.rs
+    816  sdk/ts/src/index.ts
+    804  crates/weave-silk/src/control.rs
+    779  crates/weave-dev/src/main.rs
+    751  crates/weave-provider/src/process.rs
+    747  crates/weave-core/src/declaration.rs
+    741  crates/weave-numpy/src/math.rs
+    740  crates/weave-core/src/bindings.rs
+    732  apps/weave-gpui/src/theme.rs
+    709  crates/weave-numpy/src/nd.rs
+
+# smells by rule (all): {'long-parameter-list': 182, 'dead-code': 1009, 'deep-nesting': 241, 'long-method': 423, 'high-cyclomatic-complexity': 280, 'excessive-returns': 44, 'brain-method': 24, 'god-class': 3, 'data-class': 20, 'too-many-fields': 1}
+# smells by rule (non-test): {'long-parameter-list': 164, 'dead-code': 1009, 'deep-nesting': 223, 'long-method': 322, 'high-cyclomatic-complexity': 266, 'excessive-returns': 44, 'brain-method': 24, 'god-class': 3, 'data-class': 18}
+
+# files with most (non-dead) smells
+  93  apps/weave-gpui/src/lib.rs
+  39  crates/weave-core/src/engine.rs
+  36  crates/weave-numpy/src/ufunc.rs
+  32  crates/weave-view/src/subway.rs
+  24  crates/weave-dev/src/compile/classify.rs
+  22  crates/weave-numpy/src/math.rs
+  22  crates/weave-provider/src/kernel.rs
+  21  sdk/rust/weave-node-macros/src/lib.rs
+  18  apps/weave-gpui/src/menu.rs
+  18  crates/weave-dev/templates/ts/weave_node.ts
+  17  crates/weave-numpy/src/create.rs
+  17  crates/weave-view/src/form.rs
+  16  crates/weave-numpy/src/nd.rs
+  16  crates/weave-numpy/src/analysis.rs
+  16  crates/weave-view/src/canvas.rs
+  16  crates/weave-core/src/kernels/math.rs
+  15  sdk/ts/src/index.ts
+  15  crates/weave-provider/src/wasm.rs
+  15  crates/weave-stdlib/src/py.rs
+  15  sdk/python/src/weave/spec/fields.py
+  14  crates/weave-dev/src/sidecar.rs
+  13  crates/weave-lint/src/lib.rs
+  13  crates/weave-dev/src/compile/codegen.rs
+  12  crates/weave-provider/src/process.rs
+  12  sdk/python/src/weave/sdk/rust.py
+  11  crates/weave-array/src/ffi.rs
+  11  crates/weave-plugin/src/resolve.rs
+  11  crates/weave-array/src/array.rs
+  11  crates/weave-dev/src/lib.rs
+  11  crates/weave-provider/src/library.rs
+
+# god-class: 3 (top 25)
+  crates/weave-core/src/engine.rs::Engine  {'CBO': 8, 'WMC': 453}
+  crates/weave-core/src/document.rs::Document  {'WMC': 104, 'CBO': 5}
+  sdk/python/src/weave/sdk/worker.py::Worker  {'WMC': 79, 'CBO': 5}
+
+# brain-method: 24 (top 25)
+  apps/weave-gpui/src/lib.rs::WeaveWindow  {'max_method_cyclomatic': 62, 'WMC': 634}
+  crates/weave-core/src/engine.rs::Engine  {'max_method_cyclomatic': 27, 'WMC': 453}
+  crates/weave-control/src/lib.rs::Control  {'max_method_cyclomatic': 166, 'WMC': 219}
+  crates/weave-core/src/document.rs::Document  {'WMC': 104, 'max_method_cyclomatic': 32}
+  crates/weave-provider/src/wasm.rs::WasmBackend  {'max_method_cyclomatic': 16, 'WMC': 103}
+  crates/weave-provider/src/process.rs::ProcessBackend  {'max_method_cyclomatic': 17, 'WMC': 98}
+  crates/weave-numpy/src/nd.rs::Nd  {'max_method_cyclomatic': 15, 'WMC': 86}
+  crates/weave-plugin/src/lib.rs::Host  {'max_method_cyclomatic': 21, 'WMC': 79}
+  crates/weave-view/src/graph.rs::GraphModel  {'max_method_cyclomatic': 42, 'WMC': 64}
+  crates/weave-view/src/form.rs::Form  {'max_method_cyclomatic': 27, 'WMC': 59}
+  crates/weave-view/src/form.rs::Field  {'max_method_cyclomatic': 26, 'WMC': 58}
+  crates/weave-array/src/array.rs::DType  {'max_method_cyclomatic': 16, 'WMC': 56}
+  crates/weave-control/src/server.rs::Server  {'WMC': 49, 'max_method_cyclomatic': 19}
+  crates/weave-plugin/src/capability.rs::Capabilities  {'WMC': 48, 'max_method_cyclomatic': 16}
+  crates/weave-provider/src/kernel.rs::PluginKernel  {'WMC': 47, 'max_method_cyclomatic': 15}
+  crates/weave-view/src/geometry.rs::Layout  {'max_method_cyclomatic': 19, 'WMC': 46}
+  crates/weave-numpy/src/math.rs::UnaryMath  {'WMC': 42, 'max_method_cyclomatic': 42}
+  crates/weave-numpy/src/ufunc.rs::Un  {'WMC': 42, 'max_method_cyclomatic': 35}
+  crates/weave-numpy/src/ufunc.rs::Bin  {'max_method_cyclomatic': 28, 'WMC': 37}
+  crates/weave-silk/src/gpui.rs::SilkControlRenderer  {'max_method_cyclomatic': 21, 'WMC': 36}
+  crates/weave-numpy/src/create.rs::Wave  {'max_method_cyclomatic': 21, 'WMC': 30}
+  crates/weave-silk/src/control.rs::RunRequest  {'WMC': 25, 'max_method_cyclomatic': 15}
+  crates/weave-numpy/src/create.rs::RangeND  {'max_method_cyclomatic': 16, 'WMC': 21}
+  crates/weave-numpy/src/math.rs::Reduction  {'max_method_cyclomatic': 20, 'WMC': 20}
+
+# high-cyclomatic-complexity: 266 (top 25)
+  crates/weave-control/src/lib.rs::Control.dispatch  {'cyclomatic': 166}
+  sdk/rust/weave-node-macros/src/lib.rs::expand  {'cyclomatic': 122}
+  crates/weave-plugin/src/manifest.rs::parse  {'cyclomatic': 65}
+  sdk/rust/weave-node-macros/src/lib.rs::parse_field_attr  {'cyclomatic': 62}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.surface  {'cyclomatic': 62}
+  crates/weave-numpy/samples.py::_cases  {'cyclomatic': 57}
+  crates/weave-provider/src/conform.rs::conform_backend  {'cyclomatic': 52}
+  apps/weave-gpui/src/menu.rs::WeaveWindow.menu_run  {'cyclomatic': 51}
+  crates/weave-view/src/canvas.rs::CanvasView<C>.pointer_up  {'cyclomatic': 45}
+  crates/weave-numpy/src/ufunc.rs::int_loop  {'cyclomatic': 43}
+  crates/weave-view/src/graph.rs::GraphModel.stale  {'cyclomatic': 42}
+  crates/weave-numpy/src/math.rs::UnaryMath.compute  {'cyclomatic': 42}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.nodes  {'cyclomatic': 41}
+  sdk/python/src/weave/sdk/lint.py::lint_source  {'cyclomatic': 40}
+  crates/weave-numpy/src/ufunc.rs::float_unary  {'cyclomatic': 38}
+  crates/weave-numpy/src/ufunc.rs::complex_unary  {'cyclomatic': 38}
+  crates/weave-view/src/subway.rs::assign_lanes  {'cyclomatic': 38}
+  crates/weave-view/src/form.rs::field  {'cyclomatic': 38}
+  sdk/rust/weave-node/src/process.rs::serve  {'cyclomatic': 37}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.item_view_for  {'cyclomatic': 36}
+  crates/weave-numpy/src/ufunc.rs::Un.name  {'cyclomatic': 35}
+  crates/weave-dev/src/compile/classify.rs::analyze  {'cyclomatic': 34}
+  crates/weave-view/src/canvas.rs::CanvasView<C>.pointer_move  {'cyclomatic': 33}
+  crates/weave-core/src/document.rs::Document.apply  {'cyclomatic': 32}
+  crates/weave-dev/src/main.rs::run  {'cyclomatic': 31}
+
+# long-method: 322 (top 25)
+  crates/weave-control/src/lib.rs::Control.dispatch  {'LOC': 954, 'cyclomatic': 166}
+  sdk/rust/weave-node-macros/src/lib.rs::expand  {'cyclomatic': 122, 'LOC': 630}
+  crates/weave-plugin/src/manifest.rs::parse  {'LOC': 285, 'cyclomatic': 65}
+  sdk/rust/weave-node-macros/src/lib.rs::parse_field_attr  {'cyclomatic': 62, 'LOC': 212}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.surface  {'cyclomatic': 62, 'LOC': 436}
+  crates/weave-numpy/samples.py::_cases  {'LOC': 307, 'cyclomatic': 57}
+  crates/weave-provider/src/conform.rs::conform_backend  {'cyclomatic': 52, 'LOC': 173}
+  apps/weave-gpui/src/menu.rs::WeaveWindow.menu_run  {'LOC': 189, 'cyclomatic': 51}
+  crates/weave-view/src/canvas.rs::CanvasView<C>.pointer_up  {'LOC': 168, 'cyclomatic': 45}
+  crates/weave-numpy/src/ufunc.rs::int_loop  {'LOC': 109, 'cyclomatic': 43}
+  crates/weave-view/src/graph.rs::GraphModel.stale  {'cyclomatic': 42, 'LOC': 147}
+  crates/weave-numpy/src/math.rs::UnaryMath.compute  {'LOC': 51, 'cyclomatic': 42}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.nodes  {'cyclomatic': 41, 'LOC': 376}
+  sdk/python/src/weave/sdk/lint.py::lint_source  {'cyclomatic': 40, 'LOC': 111}
+  crates/weave-numpy/src/ufunc.rs::float_unary  {'LOC': 49, 'cyclomatic': 38}
+  crates/weave-numpy/src/ufunc.rs::complex_unary  {'LOC': 69, 'cyclomatic': 38}
+  crates/weave-view/src/subway.rs::assign_lanes  {'LOC': 239, 'cyclomatic': 38}
+  crates/weave-view/src/form.rs::field  {'cyclomatic': 38, 'LOC': 142}
+  sdk/rust/weave-node/src/process.rs::serve  {'LOC': 148, 'cyclomatic': 37}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.item_view_for  {'cyclomatic': 36, 'LOC': 227}
+  crates/weave-numpy/src/ufunc.rs::Un.name  {'LOC': 39, 'cyclomatic': 35}
+  crates/weave-dev/src/compile/classify.rs::analyze  {'LOC': 211, 'cyclomatic': 34}
+  crates/weave-view/src/canvas.rs::CanvasView<C>.pointer_move  {'cyclomatic': 33, 'LOC': 146}
+  crates/weave-core/src/document.rs::Document.apply  {'cyclomatic': 32, 'LOC': 195}
+  crates/weave-dev/src/main.rs::run  {'cyclomatic': 31, 'LOC': 152}
+
+# deep-nesting: 223 (top 25)
+  sdk/rust/weave-node-macros/src/lib.rs::expand  {'nesting_depth': 15}
+  crates/weave-numpy/src/stats.rs::kendall_p_exact  {'nesting_depth': 12}
+  crates/weave-plugin/src/resolve.rs::resolve.visit  {'nesting_depth': 9}
+  crates/weave-plugin/src/resolve.rs::resolve  {'nesting_depth': 9}
+  crates/weave-dev/src/compile/classify.rs::classify_node  {'nesting_depth': 9}
+  crates/weave-view/src/graph.rs::GraphModel.stale  {'nesting_depth': 8}
+  crates/weave-provider/src/conform.rs::conform_backend  {'nesting_depth': 8}
+  crates/weave-provider/src/wasm.rs::WasmBackend.trap_text  {'nesting_depth': 8}
+  crates/weave-view/src/canvas.rs::CanvasView<C>.pointer_move  {'nesting_depth': 8}
+  crates/weave-view/src/subway.rs::nudge_overlaps  {'nesting_depth': 8}
+  crates/weave-dev/src/lang.rs::code_only  {'nesting_depth': 8}
+  crates/weave-core/src/engine.rs::Engine.gather_inputs  {'nesting_depth': 8}
+  crates/weave-provider/src/kernel.rs::splice_structure  {'nesting_depth': 8}
+  plugins/weave-polars/src/excel.rs::column  {'nesting_depth': 8}
+  crates/weave-stdlib/src/lib.rs::splice  {'nesting_depth': 8}
+  sdk/python/src/weave/sdk/lint.py::lint_source  {'nesting_depth': 7}
+  crates/weave-control/src/lib.rs::Control.dispatch  {'nesting_depth': 7}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.port_elements  {'nesting_depth': 7}
+  crates/weave-view/src/subway.rs::compute_inflations  {'nesting_depth': 7}
+  crates/weave-numpy/src/ufunc.rs::float_unary  {'nesting_depth': 7}
+  apps/weave-gpui/src/pulse.rs::Waveform.shape  {'nesting_depth': 7}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.surface  {'nesting_depth': 7}
+  crates/weave-stdlib/src/difflib.rs::Matcher<'a>.opcodes  {'nesting_depth': 7}
+  crates/weave-numpy/src/analysis.rs::OutlierFilter<IQR>.build  {'nesting_depth': 6}
+  crates/weave-lint/src/lib.rs::ports_and_names  {'nesting_depth': 6}
+
+# too-many-fields: 0 (top 25)
+
+# long-parameter-list: 164 (top 25)
+  crates/weave-view/src/subway.rs::astar  {'total_param_count': 13, 'param_count': 13}
+  sdk/python/src/weave/sdk/__init__.py::node  {'param_count': 11, 'total_param_count': 11}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.header_row  {'total_param_count': 10, 'param_count': 10}
+  sdk/rust/weave-node/src/library.rs::compute_13  {'total_param_count': 9, 'param_count': 9}
+  sdk/rust/weave-node/src/library.rs::on_action  {'param_count': 9, 'total_param_count': 9}
+  crates/weave-gpui-ext/src/control.rs::FieldCtx.new  {'total_param_count': 9, 'param_count': 9}
+  sdk/python/src/weave/sdk/rust.py::write_set  {'param_count': 8, 'total_param_count': 8}
+  sdk/python/src/weave/sdk/rust.py::check  {'param_count': 8, 'total_param_count': 8}
+  sdk/rust/weave-node/src/library.rs::compute  {'param_count': 8, 'total_param_count': 8}
+  crates/weave-dev/templates/c/node.c::weave_node_on_action  {'total_param_count': 8, 'param_count': 8}
+  sdk/c/examples/gain/src/gain.c::weave_node_on_action  {'total_param_count': 8, 'param_count': 8}
+  sdk/c/examples/gain/src/gain.c::weave_node_compute_13  {'param_count': 8, 'total_param_count': 8}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.inspector_split  {'total_param_count': 8, 'param_count': 8}
+  sdk/python/src/weave/sdk/lint.py::_finding  {'total_param_count': 8, 'param_count': 8}
+  sdk/rust/weave-node/src/library.rs::on_finished  {'param_count': 8, 'total_param_count': 8}
+  crates/weave-dev/templates/c/node.c::weave_node_compute_13  {'total_param_count': 8, 'param_count': 8}
+  crates/weave-dev/templates/c/node.c::weave_node_compute  {'param_count': 7, 'total_param_count': 7}
+  crates/weave-control/src/table.rs::array_window  {'total_param_count': 7, 'param_count': 7}
+  crates/weave-plugin/src/resolve.rs::resolve.visit  {'total_param_count': 7, 'param_count': 7}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.port_elements  {'param_count': 7, 'total_param_count': 7}
+  crates/weave-dev/templates/c/node.c::weave_node_on_finished  {'param_count': 7, 'total_param_count': 7}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.text_area_box  {'total_param_count': 7, 'param_count': 7}
+  sdk/c/examples/gain/src/gain.c::weave_node_on_finished  {'param_count': 7, 'total_param_count': 7}
+  sdk/rust/weave-node/src/wasm.rs::on_action  {'total_param_count': 7, 'param_count': 7}
+  crates/weave-dev/templates/c/node.cpp::weave_node_compute_13  {'total_param_count': 7, 'param_count': 7}
+
+# excessive-returns: 44 (top 25)
+  crates/weave-control/src/lib.rs::Control.dispatch  {'return_count': 29}
+  sdk/python/src/weave/sdk/component.py::world  {'return_count': 18}
+  apps/weave-gpui/src/menu.rs::WeaveWindow.menu_run  {'return_count': 16}
+  sdk/ts/src/index.ts::serve  {'return_count': 12}
+  crates/weave-dev/templates/ts/weave_node.ts::serve  {'return_count': 12}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.watch_permission_tree  {'return_count': 11}
+  crates/weave-core/src/kernels/math.rs::py_pow  {'return_count': 11}
+  sdk/ts/src/index.ts::typedFor  {'return_count': 10}
+  crates/weave-dev/templates/ts/weave_node.ts::Out.value  {'return_count': 10}
+  crates/weave-dev/templates/ts/weave_node.ts::typedFor  {'return_count': 10}
+  sdk/python/src/weave/sdk/wire.py::Outgoing.value  {'return_count': 10}
+  sdk/rust/weave-node-macros/src/lib.rs::expand  {'return_count': 10}
+  sdk/ts/src/index.ts::PayloadWriter.value  {'return_count': 10}
+  crates/weave-dev/templates/ts/weave_node.ts::serve.handle  {'return_count': 9}
+  crates/weave-numpy/src/stats.rs::Correlation.build  {'return_count': 9}
+  crates/weave-numpy/export_declarations.py::jsonable  {'return_count': 9}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.list_edit  {'return_count': 9}
+  sdk/ts/src/index.ts::serve.handle  {'return_count': 9}
+  apps/weave-gpui/src/lib.rs::WeaveWindow.item_view_for  {'return_count': 8}
+  crates/weave-plugin/src/capability.rs::NetEntry.parse  {'return_count': 8}
+  crates/weave-array/src/ffi.rs::import  {'return_count': 8}
+  crates/weave-numpy/src/math.rs::UnaryMath.compute  {'return_count': 8}
+  sdk/python/src/weave/sdk/component.py::world.from_py  {'return_count': 7}
+  sdk/rust/weave-node-macros/src/lib.rs::parse_field_attr  {'return_count': 7}
+  sdk/rust/weave-node-macros/src/lib.rs::parse_json_literal  {'return_count': 7}
+
+# clone groups: 59
+  type-1 sim=1.00 High 15L x3: crates/weave-core/src/declaration.rs::is_extension_control_kind:119 | crates/weave-view/src/form.rs::is_extension_control_kind:245 | sdk/rust/weave-node/src/lib.rs::is_extension_control_kind:1148
+  type-1 sim=1.00 Medium 10L x3: crates/weave-dev/tests/compile_m7.rs::Node.new:46 | crates/weave-dev/tests/compile_m7_1.rs::Node.new:46 | crates/weave-dev/tests/compile_m7_2.rs::Node.new:47
+  type-1 sim=1.00 High 17L x3: crates/weave-numpy/src/lib.rs::table:68 | crates/weave-stdlib/src/lib.rs::table:63 | plugins/weave-polars/src/lib.rs::table:35
+  type-2 sim=1.00 Medium 10L x3: crates/weave-dev/tests/compile_m7.rs::build_cache:309 | crates/weave-dev/tests/compile_m7_1.rs::build_cache:243 | crates/weave-dev/tests/compile_m7_2.rs::build_cache:283
+  type-2 sim=1.00 Medium 3L x3: crates/weave-provider/src/kernel.rs::NoBackend.compute:653 | crates/weave-provider/tests/conform.rs::conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213.FaultyHooksBackend.on_action:469 | crates/weave-provider/tests/conform.rs::conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213.FaultyHooksBackend.on_finished:479
+  type-2 sim=1.00 High 12L x3: crates/weave-provider/src/wasm.rs::wit_value_10:801 | crates/weave-provider/src/wasm.rs::wit_value_11:814 | crates/weave-provider/src/wasm.rs::wit_value_13:827
+  type-3 sim=0.89 Low 11L x3: crates/weave-core/src/node.rs::Role.parse:44 | crates/weave-core/src/node.rs::NodeState.parse:84 | crates/weave-dev/src/compile/mod.rs::CompileTarget.parse:62
+  type-3 sim=0.86 Medium 15L x3: crates/weave-numpy/src/create.rs::ArrayNode.compute:95 | crates/weave-numpy/src/create.rs::RangeND.compute:440 | crates/weave-numpy/src/create.rs::ComplexCombiner.compute:685
+  type-3 sim=0.76 Low 12L x3: apps/weave-gpui/src/menu.rs::Entry.new:206 | crates/weave-dev/tests/compile.rs::Node.new:36 | crates/weave-plugin/src/manifest.rs::finding:227
+  type-1 sim=1.00 High 12L x2: apps/weave-gpui/tests/app_shell.rs::click:87 | apps/weave-gpui/tests/silk_app_shell.rs::click:119
+  type-1 sim=1.00 High 16L x2: apps/weave-gpui/tests/silk_shell.rs::wires_of:387 | crates/weave-silk/tests/v7_guard.rs::wires_of:131
+  type-1 sim=1.00 Certain 17L x2: crates/weave-core/src/kernels/core.rs::native_decl:125 | crates/weave-core/src/kernels/math.rs::native_decl:528
+  type-1 sim=1.00 High 12L x2: crates/weave-dev/templates/c/node.c::fail:65 | sdk/c/examples/gain/src/gain.c::fail:100
+  type-1 sim=1.00 High 10L x2: crates/weave-dev/templates/c/node.c::weave_node_on_action:182 | sdk/c/examples/gain/src/gain.c::weave_node_on_action:252
+  type-1 sim=1.00 Medium 9L x2: crates/weave-dev/templates/c/node.c::weave_node_on_finished:194 | sdk/c/examples/gain/src/gain.c::weave_node_on_finished:264
+  type-1 sim=1.00 Certain 73L x2: crates/weave-dev/tests/compile.rs::silk_graph:849 | crates/weave-dev/tests/compile_m7_2.rs::prompt_agent_chat:173
+  type-1 sim=1.00 High 16L x2: crates/weave-dev/tests/compile_m7_1.rs::Node.to_json:73 | crates/weave-dev/tests/compile_m7_2.rs::Node.to_json:74
+  type-1 sim=1.00 High 11L x2: crates/weave-dev/tests/compile_m7_1.rs::crates:269 | crates/weave-dev/tests/compile_m7_2.rs::crates:308
+  type-1 sim=1.00 High 17L x2: crates/weave-silk/src/kinds.rs::SilkKernelAdapter.with_cx:294 | crates/weave-silk/src/kinds.rs::SilkKernelHooks.with_cx:438
+  type-2 sim=1.00 High 11L x2: apps/weave-gpui/src/lib.rs::WeaveWindow.commit_text_areas:2477 | apps/weave-gpui/src/lib.rs::WeaveWindow.commit_code_edits:2509
+  type-2 sim=1.00 Medium 10L x2: apps/weave-gpui/src/pulse.rs::Waveform.name:36 | crates/weave-core/src/node.rs::Role.name:56
+  type-2 sim=1.00 High 17L x2: crates/weave-array/src/array.rs::DType.name:83 | crates/weave-array/src/array.rs::DType.typestr:106
+  type-2 sim=1.00 High 11L x2: crates/weave-array/src/ffi.rs::release_schema:199 | crates/weave-array/src/ffi.rs::release_array:236
+  type-2 sim=1.00 High 11L x2: crates/weave-control/src/lib.rs::Session.undo:274 | crates/weave-control/src/lib.rs::Session.redo:286
+  type-2 sim=1.00 High 15L x2: crates/weave-core/src/declaration.rs::canonical:553 | sdk/rust/weave-node/src/lib.rs::canonical_json:1164
+  type-2 sim=1.00 Medium 4L x2: crates/weave-core/src/document.rs::Document.disconnect:712 | crates/weave-core/src/document.rs::Document.set_title:743
+  type-2 sim=1.00 High 15L x2: crates/weave-dev/templates/ts/weave_node.ts::typedFor:122 | sdk/ts/src/index.ts::typedFor:425
+  type-2 sim=1.00 High 24L x2: crates/weave-dev/tests/compile_m7.rs::a_node_target_passes_conformance_and_loads_back:548 | crates/weave-dev/tests/compile_m7.rs::a_wasm_node_target_passes_conformance_and_loads_back:574
+  type-2 sim=1.00 High 15L x2: crates/weave-numpy/tests/parity.rs::saved_state_matches_the_v6_manifest:26 | crates/weave-stdlib/tests/parity.rs::saved_state_matches_the_v6_manifest:19
+  type-2 sim=1.00 Medium 3L x2: crates/weave-provider/src/backend.rs::Backend.on_action:91 | crates/weave-provider/src/backend.rs::Backend.on_finished:102
+  type-2 sim=1.00 Medium 10L x2: crates/weave-provider/src/library.rs::cb_display:312 | crates/weave-provider/src/library.rs::cb_stream:329
+  type-2 sim=1.00 High 12L x2: crates/weave-provider/src/wasm.rs::from_wit_10:840 | crates/weave-provider/src/wasm.rs::from_wit_11:853
+  type-2 sim=1.00 Medium 10L x2: crates/weave-silk/src/gpui.rs::value_changed:551 | crates/weave-silk/src/gpui.rs::catalog_changed:563
+  type-2 sim=1.00 High 13L x2: crates/weave-stdlib/src/text_files.rs::TextFileLoader.compute:164 | crates/weave-stdlib/src/text_files.rs::AdvancedTextLoader.compute:183
+  type-3 sim=0.99 Certain 20L x2: crates/weave-provider/src/wasm.rs::WasmBackend.on_action:1174 | crates/weave-provider/src/wasm.rs::WasmBackend.on_finished:1202
+  type-3 sim=0.99 High 14L x2: crates/weave-dev/templates/ts/weave_node.ts::arrayBytes:180 | sdk/ts/src/index.ts::arrayBytes:485
+  type-3 sim=0.99 Certain 18L x2: sdk/rust/weave-node/src/lib.rs::Plugin.on_action:1102 | sdk/rust/weave-node/src/lib.rs::Plugin.on_finished:1128
+  type-3 sim=0.99 High 12L x2: crates/weave-silk/src/control.rs::transcript_rewind:584 | crates/weave-silk/src/control.rs::transcript_export:612
+  type-3 sim=0.97 High 6L x2: sdk/rust/weave-node/src/wasm.rs::on_action:228 | sdk/rust/weave-node/src/wasm.rs::on_finished:243
+  type-3 sim=0.97 High 18L x2: crates/weave-silk/src/live.rs::CoalescingDetachedLive.display:350 | crates/weave-silk/src/live.rs::CoalescingDetachedLive.stream:371
+  type-3 sim=0.97 Certain 19L x2: crates/weave-provider/src/process.rs::ProcessBackend.on_action:644 | crates/weave-provider/src/process.rs::ProcessBackend.on_finished:671
+  type-3 sim=0.96 High 5L x2: crates/weave-provider/tests/common/mod.rs::InProcessBackend.on_action:402 | crates/weave-provider/tests/common/mod.rs::InProcessBackend.on_finished:415
+  type-3 sim=0.96 Certain 26L x2: crates/weave-provider/src/library.rs::LibraryBackend.on_action:515 | crates/weave-provider/src/library.rs::LibraryBackend.on_finished:549
+  type-3 sim=0.93 Medium 19L x2: crates/weave-silk/src/kinds.rs::SilkKernelHooks.dispatch_pulse:460 | crates/weave-silk/src/kinds.rs::SilkKernelHooks.on_action:488
+  type-3 sim=0.93 High 25L x2: crates/weave-dev/templates/ts/weave_node.ts::Out.value:207 | sdk/ts/src/index.ts::PayloadWriter.value:515
+  type-3 sim=0.91 High 25L x2: sdk/python/src/weave/sdk/worker.py::Worker.on_action:376 | sdk/python/src/weave/sdk/worker.py::Worker.on_finished:403
+  type-3 sim=0.90 Medium 12L x2: sdk/rust/weave-node/src/library.rs::on_action:347 | sdk/rust/weave-node/src/library.rs::on_finished:374
+  type-3 sim=0.90 Medium 19L x2: crates/weave-dev/tests/compile_m7_1.rs::Graph.text:112 | crates/weave-dev/tests/compile_m7_2.rs::Graph.text:125
+  type-3 sim=0.89 High 39L x2: crates/weave-dev/templates/ts/weave_node.ts::serve.handle:326 | sdk/ts/src/index.ts::serve.handle:747
+  type-3 sim=0.85 High 39L x2: crates/weave-numpy/export_declarations.py::main:57 | plugins/weave-polars/export_declarations.py::main:26
+  type-3 sim=0.84 Medium 14L x2: crates/weave-core/src/history.rs::History<O>.undo:604 | crates/weave-core/src/history.rs::History<O>.redo:619
+  type-3 sim=0.84 Low 10L x2: crates/weave-dev/tests/compile.rs::sum_graph:390 | crates/weave-dev/tests/compile.rs::interactive_graph:1075
+  type-3 sim=0.84 Low 10L x2: crates/weave-provider/tests/wasm.rs::kernels11:25 | crates/weave-provider/tests/wasm.rs::kernels10:36
+  type-3 sim=0.84 High 26L x2: crates/weave-dev/templates/ts/weave_node.ts::serve.compute:279 | sdk/ts/src/index.ts::serve.compute:680
+  type-3 sim=0.83 Medium 19L x2: crates/weave-dev/templates/ts/weave_node.ts::serve.hook:306 | sdk/ts/src/index.ts::serve.hook:711
+  type-3 sim=0.82 High 23L x2: sdk/rust/weave-node/src/library.rs::compute:212 | sdk/rust/weave-node/src/library.rs::compute_13:251
+  type-3 sim=0.81 Medium 20L x2: crates/weave-dev/tests/compile.rs::Graph.text:141 | crates/weave-dev/tests/compile_m7.rs::Graph.text:115
+  type-3 sim=0.81 Medium 16L x2: crates/weave-numpy/src/analysis.rs::MovingAverage.compute:893 | crates/weave-numpy/src/analysis.rs::RollingAggregation.compute:942
+  type-3 sim=0.80 High 32L x2: crates/weave-numpy/src/ufunc.rs::Bin.name:60 | crates/weave-numpy/src/ufunc.rs::Un.name:538
+
+# dead-code non-test findings: 400; by tier Counter({'High': 391, 'Medium': 9})
+  High     436L apps/weave-gpui/src/lib.rs::WeaveWindow.surface  (no inbound callers; class has external base: none)
+  Medium   376L apps/weave-gpui/src/lib.rs::WeaveWindow.nodes  (all 1 caller(s) are themselves dead; class has external base: none)
+  Medium   273L apps/weave-gpui/src/lib.rs::WeaveWindow.group_element  (all 1 caller(s) are themselves dead; class has external base: none)
+  Medium   227L apps/weave-gpui/src/lib.rs::WeaveWindow.item_view_for  (all 2 caller(s) are themselves dead; class has external base: none)
+  Medium   184L apps/weave-gpui/src/lib.rs::WeaveWindow.node_field  (all 1 caller(s) are themselves dead; class has external base: none)
+  High     143L apps/weave-gpui/src/lib.rs::WeaveWindow.panel_body  (no inbound callers; class has external base: none)
+  Medium   134L apps/weave-gpui/src/lib.rs::WeaveWindow.node_form  (all 2 caller(s) are themselves dead; class has external base: none)
+  Medium   120L apps/weave-gpui/src/lib.rs::WeaveWindow.field_row  (all 2 caller(s) are themselves dead; class has external base: none)
+  High     119L sdk/python/src/weave/sdk/component.py::world  (no inbound callers)
+  Medium   106L apps/weave-gpui/src/lib.rs::WeaveWindow.pane_element  (all 1 caller(s) are themselves dead; class has external base: none)
+  Medium    97L apps/weave-gpui/src/lib.rs::WeaveWindow.watch_permission_tree  (all 1 caller(s) are themselves dead; class has external base: none)
+  Medium    91L apps/weave-gpui/src/lib.rs::WeaveWindow.port_element  (all 1 caller(s) are themselves dead; class has external base: none)
+  High      64L apps/weave-gpui/src/lib.rs::WeaveWindow.render  (no inbound callers; class has external base: none)
+  High      55L apps/weave-gpui/src/menu.rs::WeaveWindow.layouts_rows  (no inbound callers)
+  High      45L apps/weave-gpui/src/menu.rs::WeaveWindow.browse_rows  (no inbound callers)
+  High      39L crates/weave-numpy/src/ufunc.rs::Un.name  (no inbound callers; class has external base: none)
+  High      34L apps/weave-gpui/src/app_shell.rs::WeaveWindow.install_app  (no inbound callers)
+  High      34L crates/weave-dev/src/sidecar.rs::SidecarError.fmt  (no inbound callers; class has external base: none)
+  High      34L crates/weave-provider/src/library.rs::LibraryBackend.on_action  (no inbound callers; class has external base: none)
+  High      34L crates/weave-provider/src/wasm.rs::WasmBackend.compute_for  (no inbound callers; class has external base: none)
+  High      33L apps/weave-gpui/src/lib.rs::WeaveWindow.browse_path  (no inbound callers; class has external base: none)
+  High      33L crates/weave-dev/src/compile/classify.rs::PluginRoots<'a>.claim  (no inbound callers)
+  High      32L crates/weave-numpy/src/ufunc.rs::Bin.name  (no inbound callers; class has external base: none)
+  High      31L crates/weave-stdlib/src/difflib.rs::Matcher<'a>.grouped_opcodes  (no inbound callers)
+  High      29L crates/weave-provider/src/wasm.rs::Sandbox.wasi  (no inbound callers; class has external base: none)
+  High      29L crates/weave-control/src/native_plugins.rs::Plugins.new  (no inbound callers; class has external base: none)
+  High      28L crates/weave-provider/src/wasm.rs::WasmBackend.on_action  (no inbound callers; class has external base: none)
+  High      27L sdk/python/src/weave/spec/structure.py::StructureTracker.effective_values  (no inbound callers; class has external base: none)
+  High      27L crates/weave-provider/src/process.rs::ProcessBackend.on_action  (no inbound callers; class has external base: none)
+  High      24L crates/weave-plugin/src/capability.rs::Grants.read_json  (no inbound callers; class has external base: none)
+  High      23L sdk/python/src/weave/sdk/component.py::world.to_py  (no inbound callers)
+  High      22L crates/weave-control/src/native_plugins.rs::Plugins.unload  (no inbound callers; class has external base: none)
+  High      21L crates/weave-view/src/panels.rs::Panel.to_json  (no inbound callers; class has external base: none)
+  High      20L crates/weave-provider/src/process.rs::ProcessBackend.compute_for  (no inbound callers; class has external base: none)
+  High      20L crates/weave-numpy/src/create.rs::Wave.signal  (no inbound callers; class has external base: none)
+  High      19L apps/weave-gpui/src/lib.rs::WeaveWindow.ext_panel_body  (no inbound callers; class has external base: none)
+  High      19L crates/weave-plugin/src/manifest.rs::Reader<'_>.strings  (no inbound callers)
+  High      19L crates/weave-core/src/history.rs::FenceWait.expired  (no inbound callers; class has external base: none)
+  High      18L crates/weave-silk/src/kinds.rs::SilkKernelHooks.on_action  (no inbound callers; class has external base: none)
+  High      18L apps/weave-gpui/src/lib.rs::WeaveWindow.title_at  (no inbound callers; class has external base: none)
+  High      18L apps/weave-gpui/src/menu.rs::WeaveWindow.menu_hover  (no inbound callers)
+  High      18L crates/weave-provider/src/kernel.rs::PluginKernel.hooks  (no inbound callers; class has external base: none)
+  High      18L sdk/python/src/weave/spec/fields.py::histories_from_state  (no inbound callers; not in __all__)
+  High      17L crates/weave-control/src/native_plugins.rs::Plugins.list  (no inbound callers; class has external base: none)
+  High      16L crates/weave-provider/src/wasm.rs::WasmBackend.release  (no inbound callers; class has external base: none)
+  High      16L crates/weave-provider/src/kernel.rs::PluginHooks.on_action  (no inbound callers; class has external base: none)
+  High      16L crates/weave-silk/src/live.rs::CoalescingDetachedLive.finish  (no inbound callers; class has external base: none)
+  High      16L sdk/python/src/weave/spec/structure.py::StructureTracker.propose  (no inbound callers; class has external base: none)
+  High      15L apps/weave-gpui/src/lib.rs::WeaveWindow.commit_item_value  (no inbound callers; class has external base: none)
+  High      15L crates/weave-provider/src/library.rs::LibraryBackend.compute_for  (no inbound callers; class has external base: none)
+  High      14L sdk/python/src/weave/sdk/component.py::world.from_py  (no inbound callers)
+  High      14L crates/weave-control/src/lib.rs::Session.evaluate  (no inbound callers; class has external base: none)
+  High      14L crates/weave-plugin/src/manifest.rs::Reader<'_>.str  (no inbound callers)
+  High      14L crates/weave-provider/src/net.rs::Entry.grants_name  (no inbound callers)
+  High      14L sdk/python/src/weave/spec/structure.py::StructureTracker.saved_facts  (no inbound callers; class has external base: none)
+  High      13L crates/weave-dev/src/compile/mod.rs::AnalyzeError.fmt  (no inbound callers; class has external base: none)
+  High      13L crates/weave-stdlib/src/difflib.rs::Matcher<'a>.new  (no inbound callers)
+  High      13L apps/weave-gpui/src/map.rs::WeaveWindow.minimap_press  (no inbound callers)
+  High      13L crates/weave-control/src/lib.rs::Session.take_events  (no inbound callers; class has external base: none)
+  High      13L apps/weave-gpui/src/map.rs::WeaveWindow.minimap_move  (no inbound callers)
+
+# scaffolding [
+{
+"kind": "placeholder-body",
+"file": "crates/weave-numpy/samples.py",
+"line": 54,
+"label": "stream is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "sdk/python/src/weave/sdk/component.py",
+"line": 71,
+"label": "stream is a stub",
+"snippet": "pass"
+},
+{
+"kind": "placeholder-body",
+"file": "crates/weave-numpy/samples.py",
+"line": 57,
+"label": "progress is a stub",
+"snippet": "pass"
+},
+{
+"kind": "comment-marker",
+"file": "docs/RULES_FINDINGS_POLICY_RESOLUTION.md",
+"line": 155,
+"label": "TODO",
+"snippet": "@rule(\"WVW602\", \"leftover authoring artifact ([cite:N] / TODO / FIXME)\","
+},
+{
+"kind": "comment-marker",
+"file": "docs/Weave_Custom_Node_Implementation_Guidelines - v6.md",
+"line": 665,
+"label": "implement this",
+"snippet": "`PyQtPlotNode` / `ThemeAwarePlotWidget` implement this: LMB pan, MMB pan,"
+},
+{
+"kind": "comment-marker",
+"file": "docs/WEAVE_LINTER_RULEBOOK.md",
+"line": 515,
+"label": "TODO",
+"snippet": "#### WV801 \u2014 Leftover authoring artifact ([cite:N] / TODO / FIXME)"
+},
+{
+"kind": "comment-marker",
+"file": "docs/WEAVE_LINTER_RULEBOOK.md",
+"line": 517,
+"label": "TODO",
+"snippet": "- **Trigger:** `[cite: N]`, `TODO`, or `FIXME` comments in node code"
+},
+{
+"kind": "comment-marker",
+"file": "docs/WEAVE_LINTER_RULEBOOK.md",
+"line": 746,
+"label": "TODO",
+"snippet": "#### WVW602 \u2014 Leftover authoring artifact ([cite:N] / TODO / FIXME)"
+},
+{
+"kind": "comment-marker",
+"file": "docs/WEAVE_LINTER_RULEBOOK.md",
+"line": 748,
+"label": "TODO",
+"snippet": "- **Trigger:** `[cite: N]`, `TODO`, or `FIXME` comments in widget code"
+},
+{
+"kind": "scan-stats",
+"file": "",
+"line": 0,
+"label": "placeholder scan: 5535 functions, 3 stubs, 0 skipped (no-module 0, unreadable 0, span 0; 0 via id fallback)",
+"snippet": ""
+}
+]
