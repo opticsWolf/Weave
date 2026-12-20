@@ -46,7 +46,7 @@ fn counter_case(doc: &mut Doc) {
     old.insert("api".to_string(), Value::Int(1));
     old.insert("state".to_string(), Value::str("40"));
     let mut e = doc.engine.lock().unwrap();
-    e.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::map(old))).unwrap();
+    e.node_mut(id).unwrap().set_kernel_state(&Value::map(old));
     e.set_dirty(id);
     drop(e);
     assert_eq!(doc.request(&c, "total"), Value::Float(41.0), "api 1's 40, migrated, plus one");

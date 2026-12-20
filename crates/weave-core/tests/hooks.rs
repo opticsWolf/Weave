@@ -355,7 +355,7 @@ fn a_pulse_runs_a_manual_node_downstream_and_dirties_any_other() {
     let auto = eng.add_node(&probe(false), Box::new(Probe(auto_runs.clone())));
     eng.connect(saver, "on_saved", manual, "go", true).unwrap();
     eng.connect(saver, "on_saved", auto, "go", true).unwrap();
-    eng.node_mut(auto).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+    eng.node_mut(auto).unwrap().set_dirty_flag(false);
 
     eng.press(saver, "save").unwrap();
     assert_eq!(*manual_runs.lock().unwrap(), 1, "a manual node runs on a pulse");

@@ -119,14 +119,14 @@ fn disabled_behaviours() {
     eng.set_state(s, NodeState::Disabled).unwrap();
     // USE_NONE (default): downstream sees nothing.
     assert_eq!(eng.request(m, "out").unwrap(), Value::None);
-    eng.node_mut(s).and_then(|mut n| n.set_disabled_behavior(DisabledBehavior::UseLastValid)).unwrap();
+    eng.node_mut(s).unwrap().set_disabled_behavior(DisabledBehavior::UseLastValid);
     eng.set_dirty(m);
     assert_eq!(eng.request(m, "out").unwrap(), Value::Float(4.0));
-    eng.node_mut(s).and_then(|mut n| n.set_disabled_behavior(DisabledBehavior::UseDefault)).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_port_default("out", Value::Float(-1.0))).unwrap();
+    eng.node_mut(s).unwrap().set_disabled_behavior(DisabledBehavior::UseDefault);
+    eng.node_mut(s).unwrap().set_port_default("out", Value::Float(-1.0));
     eng.set_dirty(m);
     assert_eq!(eng.request(m, "out").unwrap(), Value::Float(-1.0));
-    eng.node_mut(s).and_then(|mut n| n.set_disabled_behavior(DisabledBehavior::PropagateDisabled)).unwrap();
+    eng.node_mut(s).unwrap().set_disabled_behavior(DisabledBehavior::PropagateDisabled);
     assert!(matches!(eng.request_raw(s, "out").unwrap(), Pulled::Disabled { .. }));
     // A marker is not data: downstream gathers None.
     eng.set_dirty(m);
@@ -479,22 +479,18 @@ fn the_host_can_store_the_cache_itself() {
     use weave_core::engine::CacheEntry;
     let mut eng = Engine::new();
     let s = source(&mut eng, 3.0, counter());
-    eng.node_mut(s)
-        .and_then(|mut n| {
-            n.replace_cache(vec![
-                ("out".into(), CacheEntry { value: Value::Float(7.0), valid: true }),
-                ("extra".into(), CacheEntry { value: Value::Int(1), valid: true }),
-            ])
-        })
-        .unwrap();
+    eng.node_mut(s).unwrap().replace_cache(vec![
+        ("out".into(), CacheEntry { value: Value::Float(7.0), valid: true }),
+        ("extra".into(), CacheEntry { value: Value::Int(1), valid: true }),
+    ]);
     assert_eq!(eng.node(s).unwrap().cached("out"), Value::Float(7.0));
-    eng.node_mut(s).and_then(|mut n| n.set_cache_valid("out", false)).unwrap();
+    eng.node_mut(s).unwrap().set_cache_valid("out", false);
     let entries = eng.node(s).unwrap().cache_entries();
     assert_eq!(
         entries.iter().map(|(k, e)| (k.as_str(), e.valid)).collect::<Vec<_>>(),
         [("out", false), ("extra", true)]
     );
-    assert!(eng.node_mut(s).and_then(|mut n| n.remove_cache_entry("extra")).unwrap().is_some());
+    assert!(eng.node_mut(s).unwrap().remove_cache_entry("extra").is_some());
     assert_eq!(eng.node(s).unwrap().cache_entries().len(), 1);
 }
 
@@ -516,10 +512,8 @@ fn a_host_driven_engine_gathers_by_its_rules_but_evaluates_nothing() {
     // The host evaluated s and stored its cache: now the wire carries it.
     use weave_core::engine::CacheEntry;
     eng.node_mut(s)
-        .and_then(|mut n| {
-            n.replace_cache(vec![("out".into(), CacheEntry { value: Value::Float(5.0), valid: true })])
-        })
-        .unwrap();
+        .unwrap()
+        .replace_cache(vec![("out".into(), CacheEntry { value: Value::Float(5.0), valid: true })]);
     let job = eng.prepare_host(m, ValueMap::new(), "main", None).unwrap().unwrap();
     assert_eq!(job.inputs()["in"], Value::Float(5.0));
     eng.abandon(job);
@@ -535,14 +529,10 @@ fn an_unconnected_or_none_input_falls_back_to_its_parameter_in_a_host_gather() {
     let mut eng = Engine::new();
     eng.set_host_driven(true);
     let m = scale(&mut eng, 2.0, counter());
-    eng.node_mut(m)
-        .and_then(|mut n| {
-            n.set_params(vec![
-                ("in".into(), Role::Input, Value::Float(4.0)),
-                ("k".into(), Role::Internal, Value::Float(3.0)),
-            ])
-        })
-        .unwrap();
+    eng.node_mut(m).unwrap().set_params(vec![
+        ("in".into(), Role::Input, Value::Float(4.0)),
+        ("k".into(), Role::Internal, Value::Float(3.0)),
+    ]);
     let ov = ValueMap::from([("in".to_string(), Value::None)]);
     let job = eng.prepare_host(m, ov, "main", None).unwrap().unwrap();
     assert_eq!(job.inputs()["in"], Value::Float(4.0), "None from the host still falls back");
@@ -588,10 +578,8 @@ fn a_failed_host_gather_is_a_failed_job() {
     let b = eng.add_node(&spec_b, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 1.0))));
     eng.connect(a, "out", b, "in", false).unwrap();
     eng.node_mut(a)
-        .and_then(|mut n| {
-            n.replace_cache(vec![("out".into(), CacheEntry { value: Value::Float(1.0), valid: true })])
-        })
-        .unwrap();
+        .unwrap()
+        .replace_cache(vec![("out".into(), CacheEntry { value: Value::Float(1.0), valid: true })]);
     let job = eng.prepare_host(b, ValueMap::new(), "thread", None).unwrap().unwrap();
     assert!(job.error().is_some(), "no host to cast: the gather failed");
     eng.abandon(job);
@@ -607,18 +595,18 @@ fn the_host_writes_flags_without_side_effects() {
     let s = source(&mut eng, 1.0, counter());
     let m = scale(&mut eng, 2.0, counter());
     eng.connect(s, "out", m, "in", true).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
-    eng.node_mut(m).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+    eng.node_mut(s).unwrap().set_dirty_flag(false);
+    eng.node_mut(m).unwrap().set_dirty_flag(false);
     eng.events().take_events();
-    eng.node_mut(s).and_then(|mut n| n.set_dirty_flag(true)).unwrap();
+    eng.node_mut(s).unwrap().set_dirty_flag(true);
     assert!(eng.node(s).unwrap().is_dirty());
     assert!(!eng.node(m).unwrap().is_dirty(), "no downstream dirtying");
-    eng.node_mut(s).and_then(|mut n| n.set_state_quiet(NodeState::Disabled)).unwrap();
+    eng.node_mut(s).unwrap().set_state_quiet(NodeState::Disabled);
     assert_eq!(eng.node(s).unwrap().state(), NodeState::Disabled);
     assert!(eng.node(s).unwrap().values(NodeValues::LastValid).is_empty(), "no snapshot");
     assert!(eng.events().take_events().is_empty(), "and no events");
-    eng.node_mut(m).and_then(|mut n| n.set_manual(true)).unwrap();
-    eng.node_mut(m).and_then(|mut n| n.set_busy(true)).unwrap();
+    eng.node_mut(m).unwrap().set_manual(true);
+    eng.node_mut(m).unwrap().set_busy(true);
     assert!(eng.node(m).unwrap().is_manual() && eng.node(m).unwrap().is_busy());
 }
 
@@ -629,24 +617,22 @@ fn a_disabled_source_serves_the_values_its_host_stored() {
     let s = source(&mut eng, 1.0, counter());
     let m = scale(&mut eng, 2.0, counter());
     eng.connect(s, "out", m, "in", true).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_state_quiet(NodeState::Disabled)).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_disabled_behavior(DisabledBehavior::UseLastValid)).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_value(NodeValues::LastValid, "out", Value::Float(7.0))).unwrap();
+    eng.node_mut(s).unwrap().set_state_quiet(NodeState::Disabled);
+    eng.node_mut(s).unwrap().set_disabled_behavior(DisabledBehavior::UseLastValid);
+    eng.node_mut(s).unwrap().set_value(NodeValues::LastValid, "out", Value::Float(7.0));
     let job = eng.prepare_host(m, ValueMap::new(), "main", None).unwrap().unwrap();
     assert_eq!(job.inputs()["in"], Value::Float(7.0));
     eng.abandon(job);
-    eng.node_mut(s).and_then(|mut n| n.set_disabled_behavior(DisabledBehavior::UseDefault)).unwrap();
-    eng.node_mut(s)
-        .and_then(|mut n| n.set_value(NodeValues::PortDefaults, "out", Value::Float(-1.0)))
-        .unwrap();
+    eng.node_mut(s).unwrap().set_disabled_behavior(DisabledBehavior::UseDefault);
+    eng.node_mut(s).unwrap().set_value(NodeValues::PortDefaults, "out", Value::Float(-1.0));
     let job = eng.prepare_host(m, ValueMap::new(), "main", None).unwrap().unwrap();
     assert_eq!(job.inputs()["in"], Value::Float(-1.0));
     eng.abandon(job);
     assert_eq!(
-        eng.node_mut(s).and_then(|mut n| n.remove_value(NodeValues::PortDefaults, "out")).unwrap(),
+        eng.node_mut(s).unwrap().remove_value(NodeValues::PortDefaults, "out"),
         Some(Value::Float(-1.0))
     );
-    eng.node_mut(s).and_then(|mut n| n.clear_values(NodeValues::LastValid)).unwrap();
+    eng.node_mut(s).unwrap().clear_values(NodeValues::LastValid);
     assert!(eng.node(s).unwrap().values(NodeValues::LastValid).is_empty());
 }
 
@@ -665,18 +651,18 @@ fn the_pull_plan_is_the_order_the_recursion_evaluates_in() {
     assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![a, b, c, d]);
     assert_eq!(eng.plan_pull(d, &[b]).unwrap(), vec![c, d], "visited: served from its cache");
     assert_eq!(eng.plan_pull(d, &[d]).unwrap(), vec![]);
-    eng.node_mut(b).and_then(|mut n| n.set_busy(true)).unwrap();
+    eng.node_mut(b).unwrap().set_busy(true);
     assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![c, d], "the host is computing b");
-    eng.node_mut(b).and_then(|mut n| n.set_busy(false)).unwrap();
-    eng.node_mut(b).and_then(|mut n| n.set_manual(true)).unwrap();
+    eng.node_mut(b).unwrap().set_busy(false);
+    eng.node_mut(b).unwrap().set_manual(true);
     assert!(!eng.is_pullable(b).unwrap());
     assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![c, d]);
-    eng.node_mut(b).and_then(|mut n| n.set_state_quiet(NodeState::Passthrough)).unwrap();
+    eng.node_mut(b).unwrap().set_state_quiet(NodeState::Passthrough);
     assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![a, b, c, d], "passthrough ignores manual");
-    eng.node_mut(b).and_then(|mut n| n.set_state_quiet(NodeState::Disabled)).unwrap();
+    eng.node_mut(b).unwrap().set_state_quiet(NodeState::Disabled);
     assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![c, d]);
-    eng.node_mut(c).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
-    eng.node_mut(d).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+    eng.node_mut(c).unwrap().set_dirty_flag(false);
+    eng.node_mut(d).unwrap().set_dirty_flag(false);
     assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![]);
 }
 
@@ -701,7 +687,7 @@ fn wiring_a_host_driven_engine_leaves_the_dirty_flags_to_the_host() {
     eng.set_host_driven(true);
     let s = source(&mut eng, 1.0, counter());
     let m = scale(&mut eng, 2.0, counter());
-    eng.node_mut(m).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+    eng.node_mut(m).unwrap().set_dirty_flag(false);
     eng.connect(s, "out", m, "in", true).unwrap();
     assert!(!eng.node(m).unwrap().is_dirty());
     eng.disconnect(m, "in").unwrap();
@@ -729,9 +715,9 @@ fn the_dirty_walk_visits_in_pythons_order_and_expands_only_what_it_dirtied() {
     eng.connect(b, "out", d, "in", true).unwrap();
     eng.connect(c, "out", e, "in", true).unwrap();
     for n in [r, a, b, d, e] {
-        eng.node_mut(n).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+        eng.node_mut(n).unwrap().set_dirty_flag(false);
     }
-    eng.node_mut(c).and_then(|mut n| n.set_dirty_flag(true)).unwrap();
+    eng.node_mut(c).unwrap().set_dirty_flag(true);
     // Stack: r expands to a, b (both turned); b is popped first (LIFO):
     // c (already dirty: listed, not expanded), d; then a: c seen.
     let visits = eng.walk_dirty(r).unwrap();
@@ -753,13 +739,13 @@ fn dirtiness_never_crosses_an_exec_wire() {
     eng.connect(a, "done", b, "run", true).unwrap();
     eng.connect(a, "out", c, "in", true).unwrap();
     for n in [a, b, c] {
-        eng.node_mut(n).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+        eng.node_mut(n).unwrap().set_dirty_flag(false);
     }
     eng.set_host_driven(true);
     assert_eq!(eng.walk_dirty(a).unwrap(), vec![(c, true)]);
     assert!(!eng.node(b).unwrap().is_dirty());
     eng.set_host_driven(false);
-    eng.node_mut(c).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+    eng.node_mut(c).unwrap().set_dirty_flag(false);
     eng.set_dirty(a);
     assert!(eng.node(c).unwrap().is_dirty() && !eng.node(b).unwrap().is_dirty());
 }
@@ -770,7 +756,7 @@ fn an_opaque_node_is_never_planned() {
     let s = source(&mut eng, 1.0, counter());
     let m = scale(&mut eng, 1.0, counter());
     eng.connect(s, "out", m, "in", true).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_opaque(true)).unwrap();
+    eng.node_mut(s).unwrap().set_opaque(true);
     assert!(!eng.is_pullable(s).unwrap());
     assert_eq!(eng.plan_pull(m, &[]).unwrap(), vec![m]);
 }
@@ -786,8 +772,8 @@ fn a_parameter_edit_is_an_event_and_a_host_driven_engine_leaves_dirtying_to_its_
     let s = source(&mut eng, 1.0, counter());
     let m = scale(&mut eng, 2.0, counter());
     eng.connect(s, "out", m, "in", true).unwrap();
-    eng.node_mut(s).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
-    eng.node_mut(m).and_then(|mut n| n.set_dirty_flag(false)).unwrap();
+    eng.node_mut(s).unwrap().set_dirty_flag(false);
+    eng.node_mut(m).unwrap().set_dirty_flag(false);
     eng.set_param(s, "v", Value::Float(4.0)).unwrap();
     assert_eq!(eng.node(s).and_then(|n| n.param("v")).unwrap(), Value::Float(4.0));
     assert!(!eng.node(s).unwrap().is_dirty() && !eng.node(m).unwrap().is_dirty(), "the host dirties");
@@ -941,7 +927,7 @@ fn live_context_delivers_mid_compute_without_duplication_on_finish() {
     assert_eq!(eng.node(n).unwrap().progress(), 42);
     assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Mid-run"));
     assert_eq!(
-        eng.node_mut(n).and_then(|mut n| n.take_streams()).unwrap(),
+        eng.node_mut(n).unwrap().take_streams(),
         vec![("tokens".into(), Value::str("chunk-1")), ("tokens".into(), Value::str("chunk-2"))]
     );
     let mid_events = eng.events().take_events();
@@ -957,10 +943,7 @@ fn live_context_delivers_mid_compute_without_duplication_on_finish() {
     eng.finish(job);
 
     // No duplicate streams or duplicate Event::Display on finish.
-    assert_eq!(
-        eng.node_mut(n).and_then(|mut n| n.take_streams()).unwrap(),
-        vec![("tokens".into(), Value::str("chunk-3"))]
-    );
+    assert_eq!(eng.node_mut(n).unwrap().take_streams(), vec![("tokens".into(), Value::str("chunk-3"))]);
     assert_eq!(eng.node(n).unwrap().progress(), 100);
     assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Done"));
     let finish_events = eng.events().take_events();
@@ -997,10 +980,7 @@ fn live_context_falls_back_to_batch_when_unattached_or_disconnected() {
     eng.evaluate(n).unwrap();
     assert_eq!(eng.node(n).unwrap().progress(), 75);
     assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("BatchDone"));
-    assert_eq!(
-        eng.node_mut(n).and_then(|mut n| n.take_streams()).unwrap(),
-        vec![("s".into(), Value::Int(1))]
-    );
+    assert_eq!(eng.node_mut(n).unwrap().take_streams(), vec![("s".into(), Value::Int(1))]);
 
     // 2. Dropped receiver falls back to batch buffer cleanly on finish.
     let (live_tx, live_rx) = mpsc::channel::<LiveFrame>();
@@ -1010,10 +990,7 @@ fn live_context_falls_back_to_batch_when_unattached_or_disconnected() {
     assert_eq!(job.run_gen(), 2);
     job.run();
     eng.finish(job);
-    assert_eq!(
-        eng.node_mut(n).and_then(|mut n| n.take_streams()).unwrap(),
-        vec![("s".into(), Value::Int(1))]
-    );
+    assert_eq!(eng.node_mut(n).unwrap().take_streams(), vec![("s".into(), Value::Int(1))]);
 }
 
 #[test]
@@ -1240,7 +1217,7 @@ mod detached {
         }
         assert_eq!(eng.node(n).unwrap().progress(), 100);
         assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("chat:2"));
-        assert_eq!(eng.node_mut(n).and_then(|mut n| n.take_streams()).unwrap().len(), 3);
+        assert_eq!(eng.node_mut(n).unwrap().take_streams().len(), 3);
 
         let ending = ending.expect("the run ended");
         assert!(eng.finish_detached(n, gen, ending).unwrap(), "the ending applies");

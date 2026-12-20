@@ -576,7 +576,7 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
                 (entry.spec.clone(), (entry.make)())
             };
         let id = engine.add_node(&spec, kernel);
-        engine.node_mut(id).and_then(|mut n| n.set_uid(&node.uid)).map_err(|e| format!("{}: {e}", node.uid))?;
+        engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_uid(&node.uid);
         if !node.facts.is_null() {
             engine
                 .restore_shape(id, Value::from_json(&node.facts))
@@ -586,12 +586,11 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
             let _ = engine.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value)));
         }
         if !node.kernel_state.is_null() {
-            engine.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::from_json(&node.kernel_state)))
-                .map_err(|e| format!("{}: {e}", node.uid))?;
+            engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_kernel_state(&Value::from_json(&node.kernel_state));
         }
         if node.state != "NORMAL" {
             if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.node_mut(id).and_then(|mut n| n.set_state_quiet(state));
+                let _ = engine.node_mut(id).map(|mut n| n.set_state_quiet(state));
             }
         }
         ids.insert(node.uid.clone(), id);
@@ -622,7 +621,7 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
                 .map(|p| p.name.clone())
                 .ok_or("the Constant kernel has no output")?;
             let cid = engine.add_node(&entry.spec, (entry.make)());
-            engine.node_mut(cid).and_then(|mut n| n.set_uid(&format!("__input_{}", port.name))).map_err(|e| format!("{}: {e}", port.name))?;
+            engine.node_mut(cid).map_err(|e| format!("{}: {e}", port.name))?.set_uid(&format!("__input_{}", port.name));
             engine.node_mut(cid).and_then(|mut n| n.set_param_quiet("value", value))
                 .map_err(|e| format!("{}: {e}", port.name))?;
             engine
@@ -865,7 +864,7 @@ fn run_silk(
             .or_else(|| catalog.get(&node.canonical_kind))
             .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
         let id = engine.add_node(&entry.spec, (entry.make)());
-        engine.node_mut(id).and_then(|mut n| n.set_uid(&node.uid)).map_err(|e| format!("{}: {e}", node.uid))?;
+        engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_uid(&node.uid);
         if !node.facts.is_null() {
             engine
                 .restore_shape(id, Value::from_json(&node.facts))
@@ -877,12 +876,11 @@ fn run_silk(
             let _ = engine.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value)));
         }
         if !node.kernel_state.is_null() {
-            engine.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::from_json(&node.kernel_state)))
-                .map_err(|e| format!("{}: {e}", node.uid))?;
+            engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_kernel_state(&Value::from_json(&node.kernel_state));
         }
         if node.state != "NORMAL" {
             if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.node_mut(id).and_then(|mut n| n.set_state_quiet(state));
+                let _ = engine.node_mut(id).map(|mut n| n.set_state_quiet(state));
             }
         }
         ids.insert(node.uid.clone(), id);
@@ -913,8 +911,7 @@ fn run_silk(
                 .map(|p| p.name.clone())
                 .ok_or("the Constant kernel has no output")?;
             let cid = engine.add_node(&entry.spec, (entry.make)());
-            engine.node_mut(cid).and_then(|mut n| n.set_uid(&format!("__input_{}", port.name)))
-                .map_err(|e| format!("{}: {e}", port.name))?;
+            engine.node_mut(cid).map_err(|e| format!("{}: {e}", port.name))?.set_uid(&format!("__input_{}", port.name));
             engine.node_mut(cid).and_then(|mut n| n.set_param_quiet("value", value))
                 .map_err(|e| format!("{}: {e}", port.name))?;
             engine
@@ -2350,10 +2347,7 @@ pub fn evaluate_plan(
             .or_else(|| catalog.get(&node.canonical_kind))
             .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
         let id = engine.add_node(&entry.spec, (entry.make)());
-        engine
-            .node_mut(id)
-            .and_then(|mut n| n.set_uid(&node.uid))
-            .map_err(|e| format!("{}: {e}", node.uid))?;
+        engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_uid(&node.uid);
         if !node.facts.is_null() {
             engine
                 .restore_shape(id, Value::from_json(&node.facts))
@@ -2365,12 +2359,12 @@ pub fn evaluate_plan(
         if !node.kernel_state.is_null() {
             engine
                 .node_mut(id)
-                .and_then(|mut n| n.set_kernel_state(&Value::from_json(&node.kernel_state)))
-                .map_err(|e| format!("{}: {e}", node.uid))?;
+                .map_err(|e| format!("{}: {e}", node.uid))?
+                .set_kernel_state(&Value::from_json(&node.kernel_state));
         }
         if node.state != "NORMAL" {
             if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.node_mut(id).and_then(|mut n| n.set_state_quiet(state));
+                let _ = engine.node_mut(id).map(|mut n| n.set_state_quiet(state));
             }
         }
         ids.insert(node.uid.clone(), id);
@@ -2403,8 +2397,8 @@ pub fn evaluate_plan(
             let cid = engine.add_node(&entry.spec, (entry.make)());
             engine
                 .node_mut(cid)
-                .and_then(|mut n| n.set_uid(&format!("__input_{}", port.name)))
-                .map_err(|e| format!("{}: {e}", port.name))?;
+                .map_err(|e| format!("{}: {e}", port.name))?
+                .set_uid(&format!("__input_{}", port.name));
             engine
                 .node_mut(cid)
                 .and_then(|mut n| n.set_param_quiet("value", value))

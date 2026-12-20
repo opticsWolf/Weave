@@ -117,7 +117,7 @@ fn an_agents_events_reach_the_chat_display_while_it_runs() {
     // ... and the node it came from kept the chunk it streamed (its host reads
     // `node.live`, which is where the canvas draws a run's text).
     assert_eq!(
-        engine.node_mut(agent_id).and_then(|mut n| n.take_streams()).expect("the agent has streams").len(),
+        engine.node_mut(agent_id).expect("the agent has streams").take_streams().len(),
         1,
         "the agent kept its chunk"
     );

@@ -544,7 +544,7 @@ impl Document {
                 eng.node_mut(id).and_then(|mut n| n.set_param_quiet(&name, value)).ok();
             }
             if !record.is_none() {
-                eng.node_mut(id)?.set_kernel_state(&record)?;
+                eng.node_mut(id)?.set_kernel_state(&record);
             }
             self.placeholders.remove(&uid);
             out.bound.push(uid);
@@ -604,13 +604,13 @@ impl Document {
                 }
             };
             added.push(id);
-            eng.node_mut(id)?.set_uid(&uid)?;
+            eng.node_mut(id)?.set_uid(&uid);
             if let Some(facts) = doc.get("facts").filter(|_| !placeholder) {
                 // The saved shape first, so the saved ports and values land.
                 eng.restore_shape(id, Value::from_json(facts))?;
             }
             if placeholder {
-                eng.node_mut(id)?.set_opaque(true)?;
+                eng.node_mut(id)?.set_opaque(true);
             } else {
                 // Saved ports the built node does not declare (a canvas
                 // node gets its ports from its view): the wires need them.
@@ -635,7 +635,7 @@ impl Document {
                 }
             }
             if !record.is_none() {
-                eng.node_mut(id)?.set_kernel_state(&record)?;
+                eng.node_mut(id)?.set_kernel_state(&record);
             }
             // The document's own copy; else the one in a Qt canvas node's
             // record (its widgets keep the list there).

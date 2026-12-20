@@ -51,7 +51,7 @@ pub(crate) fn node_timing(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
         out = json!({"uid": uid, "runs": t.runs, "last_ms": ms(t.last), "mean_ms": ms(t.mean()),
                      "min_ms": ms(t.min), "total_ms": ms(t.total)});
         if reset {
-            eng.node_mut(id)?.reset_timing()?;
+            eng.node_mut(id)?.reset_timing();
         }
         Ok(())
     })?;

@@ -476,7 +476,7 @@ impl Bindings {
                 continue;
             }
             let Ok(id) = doc.resolve(eng, &uid) else { continue };
-            let Ok(streams) = eng.node_mut(id).and_then(|mut n| n.take_streams()) else { continue };
+            let Ok(streams) = eng.node_mut(id).map(|mut n| n.take_streams()) else { continue };
             for (port, value) in streams {
                 for sid in self.surfaces_of(&uid) {
                     self.events.push(BindingEvent::Stream {

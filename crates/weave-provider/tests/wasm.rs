@@ -96,7 +96,7 @@ fn a_1_1_component_loads_computes_and_keeps_its_state() {
     old.insert("api".to_string(), Value::Int(1));
     old.insert("state".to_string(), Value::str("count:41"));
     let mut e = doc.engine.lock().unwrap();
-    e.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::map(old))).unwrap();
+    e.node_mut(id).unwrap().set_kernel_state(&Value::map(old));
     e.set_dirty(id);
     drop(e);
     assert_eq!(doc.request(&c, "count"), Value::Int(42));

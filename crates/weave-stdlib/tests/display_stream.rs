@@ -183,10 +183,7 @@ fn existing_v6_session_unaffected() {
             Value::str(convert(&Value::from_json(&json!({"a": [1, 2, 3]})))),
             "compute's text"
         );
-        assert!(
-            eng.node_mut(display).and_then(|mut n| n.take_streams()).unwrap().is_empty(),
-            "the hooks stream nothing"
-        );
+        assert!(eng.node_mut(display).unwrap().take_streams().is_empty(), "the hooks stream nothing");
     }
 
     // The `TypeAdapter` still types its input from the value, unchanged.

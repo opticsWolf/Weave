@@ -203,7 +203,7 @@ pub fn load(
                     }
                 }
                 if let Some(logic) = state.get("logic_state") {
-                    engine.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::from_json(logic))).ok();
+                    engine.node_mut(id).map(|mut n| n.set_kernel_state(&Value::from_json(logic))).ok();
                 }
                 if let Some(recent) = state.get("path_history") {
                     restore_path_history(engine, id, recent);
@@ -233,7 +233,7 @@ pub fn load(
             engine.set_title(id, title).ok();
         }
         if let Some(uid) = entry.get("id").and_then(J::as_str) {
-            engine.node_mut(id).and_then(|mut n| n.set_uid(uid)).ok();
+            engine.node_mut(id).map(|mut n| n.set_uid(uid)).ok();
             by_uid.insert(uid.to_string(), id);
         }
         ids.push(id);

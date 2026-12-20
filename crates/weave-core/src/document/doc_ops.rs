@@ -191,7 +191,7 @@ fn add_node(
     let (spec, kernel) =
         factory.make(&snap.class_name).ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
     let id = eng.add_node(&spec, kernel);
-    eng.node_mut(id)?.set_uid(&snap.uid)?;
+    eng.node_mut(id)?.set_uid(&snap.uid);
     // First, so a host has its view of the node before the
     // title and state events below reach it.
     eng.events().announce(Event::NodeAdded(id));
@@ -208,7 +208,7 @@ fn add_node(
         eng.node_mut(id).and_then(|mut n| n.set_param_quiet(name, value.clone())).ok();
     }
     if !snap.kernel_state.is_none() {
-        eng.node_mut(id)?.set_kernel_state(&snap.kernel_state)?;
+        eng.node_mut(id)?.set_kernel_state(&snap.kernel_state);
     }
     if snap.state != NodeState::Normal && snap.state != NodeState::Error {
         eng.set_state(id, snap.state)?;
