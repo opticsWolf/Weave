@@ -255,7 +255,7 @@ fn a_detached_job_leaves_the_pool_free_while_another_node_computes_and_finishes(
             Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str("slow"))])))
         })),
     );
-    let (duid, suid) = (eng.uid(d).unwrap().to_string(), eng.uid(s).unwrap().to_string());
+    let (duid, suid) = (eng.node(d).unwrap().uid().to_string(), eng.node(s).unwrap().uid().to_string());
 
     let mut flight = Flight::default();
     let first = flight.step(&mut eng);
@@ -264,7 +264,7 @@ fn a_detached_job_leaves_the_pool_free_while_another_node_computes_and_finishes(
 
     // The detaching job came back at once: it is no longer a pool job.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !eng.is_detached(d).unwrap() {
+    while !eng.node(d).unwrap().is_detached() {
         assert!(Instant::now() < deadline, "the node never detached");
         flight.step(&mut eng);
         std::thread::sleep(Duration::from_millis(2));
@@ -274,7 +274,7 @@ fn a_detached_job_leaves_the_pool_free_while_another_node_computes_and_finishes(
     assert!(!flight.running().contains(&duid), "it holds no compute thread: {:?}", flight.running());
     assert_eq!(flight.detached_token(d), Some("token-run"));
     assert!(flight.busy(), "the other node's job is still out");
-    assert!(eng.is_computing(s).unwrap());
+    assert!(eng.node(s).unwrap().is_computing());
 
     // The pool drains: the slow node finished, the run elsewhere did not.
     while flight.busy() {
@@ -282,9 +282,9 @@ fn a_detached_job_leaves_the_pool_free_while_another_node_computes_and_finishes(
         flight.step(&mut eng);
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(eng.cached(s, "out").unwrap(), Value::str("slow"), "the pool ran the other node");
+    assert_eq!(eng.node(s).unwrap().cached("out"), Value::str("slow"), "the pool ran the other node");
     assert!(flight.is_detached(d), "the detached run is unaffected");
-    assert_eq!(eng.cached(d, "out").unwrap(), Value::None, "and has no outputs yet");
+    assert_eq!(eng.node(d).unwrap().cached("out"), Value::None, "and has no outputs yet");
     assert!(!flight.busy(), "computing elsewhere is not computing here");
     let _ = suid;
 }
@@ -296,13 +296,13 @@ fn flight_drains_display_progress_and_stream_frames_from_a_detached_run() {
     let mut eng = Engine::new();
     let (det, _) = Detacher::new(6, Duration::from_millis(3));
     let d = eng.add_node(&detacher_spec(false), Box::new(det));
-    let uid = eng.uid(d).unwrap().to_string();
+    let uid = eng.node(d).unwrap().uid().to_string();
 
     let mut flight = Flight::default();
     flight.step(&mut eng);
     let mut live = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while eng.cached(d, "out").unwrap() == Value::None {
+    while eng.node(d).unwrap().cached("out") == Value::None {
         assert!(Instant::now() < deadline, "the run never ended");
         live.extend(flight.step(&mut eng).live);
         std::thread::sleep(Duration::from_millis(1));
@@ -321,11 +321,11 @@ fn flight_drains_display_progress_and_stream_frames_from_a_detached_run() {
     assert!(streams.iter().all(|(port, _)| port == "tokens"), "{streams:?}");
 
     // The ending arrived and was applied by the same ticks.
-    assert_eq!(eng.cached(d, "out").unwrap(), Value::str("run-out"));
-    assert_eq!(eng.displays(d).unwrap()["status_text"], Value::str("run:done"));
-    assert_eq!(eng.kernel_state(d).unwrap(), Value::str("run-state"));
+    assert_eq!(eng.node(d).unwrap().cached("out"), Value::str("run-out"));
+    assert_eq!(eng.node(d).unwrap().displays()["status_text"], Value::str("run:done"));
+    assert_eq!(eng.node(d).unwrap().kernel_state(), Value::str("run-state"));
     assert!(!flight.is_detached(d), "the run is over");
-    assert!(!eng.is_detached(d).unwrap(), "and the node no longer reports it");
+    assert!(!eng.node(d).unwrap().is_detached(), "and the node no longer reports it");
     assert!(flight.detached_running().is_empty());
 }
 
@@ -343,14 +343,14 @@ fn a_completion_wakes_the_downstream_node_on_the_next_step_and_clears_detached()
     });
     let below = eng.add_node(&doubler_spec(), Box::new(kernel));
     eng.connect(d, "out", below, "in", false).unwrap();
-    let duid = eng.uid(d).unwrap().to_string();
+    let duid = eng.node(d).unwrap().uid().to_string();
 
     let mut flight = Flight::default();
     let first = flight.step(&mut eng);
     assert_eq!(first.started, vec![duid.clone()], "only the detached node starts");
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut steps = Vec::new();
-    while eng.cached(d, "out").unwrap() == Value::None {
+    while eng.node(d).unwrap().cached("out") == Value::None {
         assert!(Instant::now() < deadline, "the run never ended");
         steps.push(flight.step(&mut eng));
         std::thread::sleep(Duration::from_millis(1));
@@ -361,15 +361,15 @@ fn a_completion_wakes_the_downstream_node_on_the_next_step_and_clears_detached()
         .unwrap_or_else(|| panic!("the ending was never reported: {steps:?}"));
     assert!(!applied.started.contains(&duid), "the run is reported finished, not started again: {applied:?}");
     assert!(!flight.is_detached(d));
-    assert!(!eng.is_computing(d).unwrap(), "no longer computing");
+    assert!(!eng.node(d).unwrap().is_computing(), "no longer computing");
 
     // The node below reads the run's outputs afterwards.
-    while flight.busy() || eng.cached(below, "out").unwrap() == Value::None {
+    while flight.busy() || eng.node(below).unwrap().cached("out") == Value::None {
         assert!(Instant::now() < deadline, "the node below never ran");
         flight.step(&mut eng);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(eng.cached(below, "out").unwrap(), Value::str("run-out+"));
+    assert_eq!(eng.node(below).unwrap().cached("out"), Value::str("run-out+"));
     assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
@@ -382,7 +382,7 @@ fn a_completion_from_a_run_the_node_no_longer_owns_is_dropped() {
     // A manual node runs once, on the tick its flight was asked for it.
     flight.run(&mut eng, d);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !eng.is_detached(d).unwrap() {
+    while !eng.node(d).unwrap().is_detached() {
         assert!(Instant::now() < deadline, "the node never detached");
         flight.step(&mut eng);
         std::thread::sleep(Duration::from_millis(2));
@@ -399,8 +399,8 @@ fn a_completion_from_a_run_the_node_no_longer_owns_is_dropped() {
         flight.step(&mut eng);
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert_eq!(eng.cached(d, "out").unwrap(), Value::None, "the stale ending was applied");
-    assert!(eng.is_dirty(d).unwrap(), "the node still runs again when asked");
+    assert_eq!(eng.node(d).unwrap().cached("out"), Value::None, "the stale ending was applied");
+    assert!(eng.node(d).unwrap().is_dirty(), "the node still runs again when asked");
     assert!(flight.detached_running().is_empty());
     assert_eq!(record.computed.load(Ordering::SeqCst), 1, "the stopped run is not restarted");
 
@@ -577,8 +577,8 @@ fn a_kernel_that_detaches_nonetheless_computes_in_line_when_a_blocking_evaluatio
     // No live channel: `evaluate` runs the kernel in line (a kernel that
     // wants to run elsewhere returns its outputs then).
     eng.evaluate(d).unwrap();
-    assert!(!eng.is_detached(d).unwrap());
-    assert_eq!(eng.cached(d, "out").unwrap(), Value::str("run"));
+    assert!(!eng.node(d).unwrap().is_detached());
+    assert_eq!(eng.node(d).unwrap().cached("out"), Value::str("run"));
     // The same through the API, as a blocking evaluation does it.
     let mut s = NativeSession::new(Arc::new(Factory::new(2, Duration::from_millis(20))), declarations());
     let mut c = Control::new().with_drafts(true);

@@ -576,23 +576,22 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
                 (entry.spec.clone(), (entry.make)())
             };
         let id = engine.add_node(&spec, kernel);
-        engine.set_uid(id, &node.uid).map_err(|e| format!("{}: {e}", node.uid))?;
+        engine.node_mut(id).and_then(|mut n| n.set_uid(&node.uid)).map_err(|e| format!("{}: {e}", node.uid))?;
         if !node.facts.is_null() {
             engine
                 .restore_shape(id, Value::from_json(&node.facts))
                 .map_err(|e| format!("{}: {e}", node.uid))?;
         }
         for (name, value) in &node.params {
-            let _ = engine.set_param_quiet(id, name, Value::from_json(value));
+            let _ = engine.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value)));
         }
         if !node.kernel_state.is_null() {
-            engine
-                .set_kernel_state(id, &Value::from_json(&node.kernel_state))
+            engine.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::from_json(&node.kernel_state)))
                 .map_err(|e| format!("{}: {e}", node.uid))?;
         }
         if node.state != "NORMAL" {
             if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.set_state_quiet(id, state);
+                let _ = engine.node_mut(id).and_then(|mut n| n.set_state_quiet(state));
             }
         }
         ids.insert(node.uid.clone(), id);
@@ -623,9 +622,8 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
                 .map(|p| p.name.clone())
                 .ok_or("the Constant kernel has no output")?;
             let cid = engine.add_node(&entry.spec, (entry.make)());
-            engine.set_uid(cid, &format!("__input_{}", port.name)).map_err(|e| format!("{}: {e}", port.name))?;
-            engine
-                .set_param_quiet(cid, "value", value)
+            engine.node_mut(cid).and_then(|mut n| n.set_uid(&format!("__input_{}", port.name))).map_err(|e| format!("{}: {e}", port.name))?;
+            engine.node_mut(cid).and_then(|mut n| n.set_param_quiet("value", value))
                 .map_err(|e| format!("{}: {e}", port.name))?;
             engine
                 .connect(cid, &out_port, id, &port.port_name, false)
@@ -634,7 +632,7 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
     }
 {{RUN}}    for node in &graph.nodes {
         if let Some(&id) = ids.get(&node.uid) {
-            if let Ok(Some(err)) = engine.last_error(id) {
+            if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
                 return Err(format!("{}: {err}", node.title));
             }
         }
@@ -643,7 +641,7 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
         let Some(action) = &node.action_to_fire else { continue };
         let Some(&id) = ids.get(&node.uid) else { continue };
         engine.press(id, action).map_err(|e| format!("{}: {e}", node.title))?;
-        if let Ok(Some(err)) = engine.last_error(id) {
+        if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
             return Err(format!("{}: {err}", node.title));
         }
     }
@@ -867,7 +865,7 @@ fn run_silk(
             .or_else(|| catalog.get(&node.canonical_kind))
             .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
         let id = engine.add_node(&entry.spec, (entry.make)());
-        engine.set_uid(id, &node.uid).map_err(|e| format!("{}: {e}", node.uid))?;
+        engine.node_mut(id).and_then(|mut n| n.set_uid(&node.uid)).map_err(|e| format!("{}: {e}", node.uid))?;
         if !node.facts.is_null() {
             engine
                 .restore_shape(id, Value::from_json(&node.facts))
@@ -876,16 +874,15 @@ fn run_silk(
         let mut params = node.params.clone();
         silence_canvas_tools(node, &mut params);
         for (name, value) in &params {
-            let _ = engine.set_param_quiet(id, name, Value::from_json(value));
+            let _ = engine.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value)));
         }
         if !node.kernel_state.is_null() {
-            engine
-                .set_kernel_state(id, &Value::from_json(&node.kernel_state))
+            engine.node_mut(id).and_then(|mut n| n.set_kernel_state(&Value::from_json(&node.kernel_state)))
                 .map_err(|e| format!("{}: {e}", node.uid))?;
         }
         if node.state != "NORMAL" {
             if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.set_state_quiet(id, state);
+                let _ = engine.node_mut(id).and_then(|mut n| n.set_state_quiet(state));
             }
         }
         ids.insert(node.uid.clone(), id);
@@ -916,11 +913,9 @@ fn run_silk(
                 .map(|p| p.name.clone())
                 .ok_or("the Constant kernel has no output")?;
             let cid = engine.add_node(&entry.spec, (entry.make)());
-            engine
-                .set_uid(cid, &format!("__input_{}", port.name))
+            engine.node_mut(cid).and_then(|mut n| n.set_uid(&format!("__input_{}", port.name)))
                 .map_err(|e| format!("{}: {e}", port.name))?;
-            engine
-                .set_param_quiet(cid, "value", value)
+            engine.node_mut(cid).and_then(|mut n| n.set_param_quiet("value", value))
                 .map_err(|e| format!("{}: {e}", port.name))?;
             engine
                 .connect(cid, &out_port, id, &port.port_name, false)
@@ -966,7 +961,7 @@ fn run_silk(
         let Some(&id) = ids.get(&node.uid) else {
             continue;
         };
-        let Ok(displays) = engine.displays(id) else {
+        let Ok(displays) = engine.node(id).map(|n| n.displays()) else {
             continue;
         };
         let Some(value) = displays.get("display") else {
@@ -2355,23 +2350,27 @@ pub fn evaluate_plan(
             .or_else(|| catalog.get(&node.canonical_kind))
             .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
         let id = engine.add_node(&entry.spec, (entry.make)());
-        engine.set_uid(id, &node.uid).map_err(|e| format!("{}: {e}", node.uid))?;
+        engine
+            .node_mut(id)
+            .and_then(|mut n| n.set_uid(&node.uid))
+            .map_err(|e| format!("{}: {e}", node.uid))?;
         if !node.facts.is_null() {
             engine
                 .restore_shape(id, Value::from_json(&node.facts))
                 .map_err(|e| format!("{}: {e}", node.uid))?;
         }
         for (name, value) in &node.params {
-            let _ = engine.set_param_quiet(id, name, Value::from_json(value));
+            let _ = engine.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value)));
         }
         if !node.kernel_state.is_null() {
             engine
-                .set_kernel_state(id, &Value::from_json(&node.kernel_state))
+                .node_mut(id)
+                .and_then(|mut n| n.set_kernel_state(&Value::from_json(&node.kernel_state)))
                 .map_err(|e| format!("{}: {e}", node.uid))?;
         }
         if node.state != "NORMAL" {
             if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.set_state_quiet(id, state);
+                let _ = engine.node_mut(id).and_then(|mut n| n.set_state_quiet(state));
             }
         }
         ids.insert(node.uid.clone(), id);
@@ -2403,9 +2402,13 @@ pub fn evaluate_plan(
                 .ok_or("the Constant kernel has no output")?;
             let cid = engine.add_node(&entry.spec, (entry.make)());
             engine
-                .set_uid(cid, &format!("__input_{}", port.name))
+                .node_mut(cid)
+                .and_then(|mut n| n.set_uid(&format!("__input_{}", port.name)))
                 .map_err(|e| format!("{}: {e}", port.name))?;
-            engine.set_param_quiet(cid, "value", value).map_err(|e| format!("{}: {e}", port.name))?;
+            engine
+                .node_mut(cid)
+                .and_then(|mut n| n.set_param_quiet("value", value))
+                .map_err(|e| format!("{}: {e}", port.name))?;
             engine
                 .connect(cid, &out_port, id, &port.port_name, false)
                 .map_err(|e| format!("{}: {e}", port.name))?;
@@ -2414,7 +2417,7 @@ pub fn evaluate_plan(
     engine.run_parallel(None, None);
     for node in &plan.graph.nodes {
         if let Some(&id) = ids.get(&node.uid) {
-            if let Ok(Some(err)) = engine.last_error(id) {
+            if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
                 return Err(format!("{}: {err}", node.title));
             }
         }

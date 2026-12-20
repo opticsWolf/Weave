@@ -202,7 +202,7 @@ impl Scheduler {
 
 /// Mark every cache entry invalid and the node dirty, keeping the valid
 /// values as last-valid first with `preserve_last_valid`.
-pub(super) fn invalidate(node: &mut NodeData, preserve_last_valid: bool) {
+pub(super) fn invalidate(node: &mut Node, preserve_last_valid: bool) {
     if preserve_last_valid {
         node.store.snapshot_valid(&node.cache);
     }

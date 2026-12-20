@@ -142,7 +142,8 @@ impl Bindings {
 
     fn view(&self, eng: &Engine, id: NodeId, uid: &str) -> Result<Vec<ParamView>, DocError> {
         Ok(eng
-            .params(id)?
+            .node(id)?
+            .params()
             .iter()
             .filter(|(_, p)| p.role != Role::Output)
             .map(|(name, p)| {
@@ -170,7 +171,7 @@ impl Bindings {
         let id = doc.resolve(eng, uid)?;
         // Flags the host has not set start from the engine's (a hook's
         // `ui.set_enabled`, an action declared disabled).
-        for (name, p) in eng.params(id).map_err(DocError::from)? {
+        for (name, p) in eng.node(id).map(|n| n.params()).map_err(DocError::from)? {
             self.flags
                 .entry((uid.to_string(), name.clone()))
                 .or_insert(Flags { visible: true, enabled: p.enabled });
@@ -217,7 +218,7 @@ impl Bindings {
     ) -> Result<(String, bool), BindingError> {
         let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
         let id = doc.resolve(eng, &uid)?;
-        let role = eng.params(id).map_err(DocError::from)?.get(name).map(|p| p.role);
+        let role = eng.node(id).map(|n| n.params()).map_err(DocError::from)?.get(name).map(|p| p.role);
         match role {
             Some(Role::Display) => return Err(BindingError::ReadOnly(name.into(), "display")),
             Some(Role::Output) => return Err(BindingError::ReadOnly(name.into(), "output")),
@@ -296,7 +297,7 @@ impl Bindings {
         let pushed = doc.set_param(eng, &uid, name, value, coalesce, now)?;
         // What the engine holds now (it may have normalised the value).
         let id = doc.resolve(eng, &uid)?;
-        let stored = eng.param(id, name).map_err(DocError::from)?;
+        let stored = eng.node(id).and_then(|n| n.param(name)).map_err(DocError::from)?;
         self.fan_out_value(&uid, name, stored, Some(surface));
         Ok(pushed)
     }
@@ -345,7 +346,7 @@ impl Bindings {
         // The engine holds an action's flag (a hook may have changed it
         // since the surfaces were last told).
         let id = doc.resolve(eng, &uid)?;
-        let enabled = match eng.is_enabled(id, name) {
+        let enabled = match eng.node(id).and_then(|n| n.is_enabled(name)) {
             Ok(enabled) => enabled,
             Err(_) => self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled,
         };
@@ -374,7 +375,7 @@ impl Bindings {
         let id = doc.resolve(eng, uid)?;
         // Controls that came start from the engine's flags; those that went
         // forget theirs.
-        let live = eng.params(id).map_err(DocError::from)?;
+        let live = eng.node(id).map(|n| n.params()).map_err(DocError::from)?;
         self.flags.retain(|(u, n), _| u != uid || live.contains_key(n));
         for (name, p) in live {
             self.flags
@@ -411,7 +412,7 @@ impl Bindings {
                 self.shown.retain(|(u, _), _| u != &uid);
                 continue;
             };
-            let Ok(params) = eng.params(id) else { continue };
+            let Ok(params) = eng.node(id).map(|n| n.params()) else { continue };
             let changed: Vec<(String, Value)> = params
                 .iter()
                 .filter(|(_, p)| !matches!(p.role, Role::Output | Role::Display))
@@ -430,7 +431,7 @@ impl Bindings {
         for ev in events {
             if let Event::Shape(id) = ev {
                 // A dynamic node changed shape (R6): every surface rebuilds.
-                let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
+                let Ok(uid) = eng.node(*id).map(|n| n.uid()).map(str::to_string) else { continue };
                 if self.surface_count(&uid) > 0 {
                     let _ = self.structure_changed(doc, eng, &uid);
                 }
@@ -438,8 +439,11 @@ impl Bindings {
             }
             if let Event::Ui(id, name) = ev {
                 // A hook greyed out a control or relabelled an action.
-                let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
-                let Some(param) = eng.params(*id).ok().and_then(|p| p.get(name).cloned()) else { continue };
+                let Ok(uid) = eng.node(*id).map(|n| n.uid()).map(str::to_string) else { continue };
+                let Some(param) = eng.node(*id).map(|n| n.params()).ok().and_then(|p| p.get(name).cloned())
+                else {
+                    continue;
+                };
                 let key = (uid.clone(), name.clone());
                 let visible = self.flags.get(&key).is_none_or(|f| f.visible);
                 if self.flags.get(&key).map(|f| f.enabled) != Some(param.enabled) {
@@ -451,8 +455,11 @@ impl Bindings {
                 continue;
             }
             let Event::Display(id, name) = ev else { continue };
-            let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
-            let Some(value) = eng.displays(*id).ok().and_then(|d| d.get(name).cloned()) else { continue };
+            let Ok(uid) = eng.node(*id).map(|n| n.uid()).map(str::to_string) else { continue };
+            let Some(value) = eng.node(*id).map(|n| n.displays()).ok().and_then(|d| d.get(name).cloned())
+            else {
+                continue;
+            };
             for sid in self.surfaces_of(&uid) {
                 self.events.push(BindingEvent::Display {
                     surface: sid,
@@ -469,7 +476,7 @@ impl Bindings {
                 continue;
             }
             let Ok(id) = doc.resolve(eng, &uid) else { continue };
-            let Ok(streams) = eng.take_streams(id) else { continue };
+            let Ok(streams) = eng.node_mut(id).and_then(|mut n| n.take_streams()) else { continue };
             for (port, value) in streams {
                 for sid in self.surfaces_of(&uid) {
                     self.events.push(BindingEvent::Stream {
@@ -504,7 +511,7 @@ mod tests {
     impl T {
         fn new() -> Self {
             let mut eng = Engine::new();
-            eng.record_events(true);
+            eng.events().record_events(true);
             T { eng, doc: Document::new(Arc::new(Catalog::builtin())), b: Bindings::new(), now: 0 }
         }
         fn settle(&mut self) {
@@ -552,7 +559,7 @@ mod tests {
         assert!(matches!(&events[0], BindingEvent::Value { surface, name, value: Value::Float(v), .. }
             if *surface == node && name == "B" && *v == 7.0));
         let id = t.doc.resolve(&t.eng, &uid).unwrap();
-        assert_eq!(t.eng.param(id, "B").unwrap(), Value::Float(7.0));
+        assert_eq!(t.eng.node(id).and_then(|n| n.param("B")).unwrap(), Value::Float(7.0));
     }
 
     #[test]
@@ -594,9 +601,9 @@ mod tests {
             Err(BindingError::ReadOnly(..))
         ));
         let mid = t.doc.resolve(&t.eng, &m).unwrap();
-        t.eng.take_events();
+        t.eng.events().take_events();
         t.eng.request(mid, "result").unwrap();
-        let engine_events = t.eng.take_events();
+        let engine_events = t.eng.events().take_events();
         t.b.on_engine_events(&mut t.doc, &mut t.eng, &engine_events);
         let ev = t.b.take_events();
         let displays: Vec<SurfaceId> = ev
@@ -679,7 +686,7 @@ mod tests {
         let node_saw = t.values_for(node);
         assert_eq!(node_saw, vec![("B".to_string(), Value::Float(2.0))]);
         let id = t.doc.resolve(&t.eng, &uid).unwrap();
-        assert_eq!(t.eng.param(id, "B").unwrap(), Value::Float(2.0));
+        assert_eq!(t.eng.node(id).and_then(|n| n.param("B")).unwrap(), Value::Float(2.0));
     }
 
     #[test]

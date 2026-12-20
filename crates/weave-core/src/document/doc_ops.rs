@@ -140,22 +140,22 @@ fn add_port(eng: &mut Engine, state: &mut DocState, port: PortSpec<'_>) -> Resul
 /// port back and reconnecting what it fed or was fed by.
 fn remove_port(eng: &mut Engine, state: &mut DocState, port: PortRemoval<'_>) -> Result<Vec<Op>, DocError> {
     let id = state.resolve(eng, port.uid)?;
-    let side = if port.output { eng.outputs(id)? } else { eng.inputs(id)? };
+    let side = if port.output { eng.node(id)?.outputs() } else { eng.node(id)?.inputs() };
     let datatype = side.iter().find(|(n, _)| n == port.name).map(|(_, t)| t.clone()).unwrap_or_default();
     // The wires the port had, to bring back after the port.
     let mut wires = Vec::new();
     if port.output {
-        for (dst, input) in eng.targets_of(id, port.name)? {
+        for (dst, input) in eng.node(id)?.targets_of(port.name) {
             wires.push(Op::Connect {
                 src: port.uid.to_string(),
                 output: port.name.to_string(),
-                dst: eng.uid(dst)?.to_string(),
+                dst: eng.node(dst)?.uid().to_string(),
                 input,
             });
         }
-    } else if let Some((src, out)) = eng.source_of(id, port.name) {
+    } else if let Some((src, out)) = eng.node(id).ok().and_then(|n| n.source_of(port.name)) {
         wires.push(Op::Connect {
-            src: eng.uid(src)?.to_string(),
+            src: eng.node(src)?.uid().to_string(),
             output: out,
             dst: port.uid.to_string(),
             input: port.name.to_string(),
@@ -191,24 +191,24 @@ fn add_node(
     let (spec, kernel) =
         factory.make(&snap.class_name).ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
     let id = eng.add_node(&spec, kernel);
-    eng.set_uid(id, &snap.uid)?;
+    eng.node_mut(id)?.set_uid(&snap.uid)?;
     // First, so a host has its view of the node before the
     // title and state events below reach it.
-    eng.announce(Event::NodeAdded(id));
+    eng.events().announce(Event::NodeAdded(id));
     eng.set_title(id, &snap.title)?;
     if !snap.facts.is_none() {
         // Its shape first, so every saved value has its control.
         if let Err(e) = eng.restore_shape(id, snap.facts.clone()) {
             eng.remove_node(id).ok();
-            eng.announce(Event::NodeRemoved(snap.uid.clone()));
+            eng.events().announce(Event::NodeRemoved(snap.uid.clone()));
             return Err(e.into());
         }
     }
     for (name, value) in &snap.params {
-        eng.set_param_quiet(id, name, value.clone()).ok();
+        eng.node_mut(id).and_then(|mut n| n.set_param_quiet(name, value.clone())).ok();
     }
     if !snap.kernel_state.is_none() {
-        eng.set_kernel_state(id, &snap.kernel_state)?;
+        eng.node_mut(id)?.set_kernel_state(&snap.kernel_state)?;
     }
     if snap.state != NodeState::Normal && snap.state != NodeState::Error {
         eng.set_state(id, snap.state)?;
@@ -226,18 +226,19 @@ fn remove_node(eng: &mut Engine, state: &mut DocState, uid: &str) -> Result<Vec<
     let snap = state.snapshot(eng, uid)?;
     let id = state.resolve(eng, uid)?;
     let wires: Vec<Op> = eng
+        .graph()
         .connections()
         .into_iter()
         .filter(|(s, _, d, _)| *s == id || *d == id)
         .map(|(s, out, d, input)| Op::Connect {
-            src: eng.uid(s).unwrap_or_default().to_string(),
+            src: eng.node(s).map(|n| n.uid()).unwrap_or_default().to_string(),
             output: out,
-            dst: eng.uid(d).unwrap_or_default().to_string(),
+            dst: eng.node(d).map(|n| n.uid()).unwrap_or_default().to_string(),
             input,
         })
         .collect();
     eng.remove_node(id)?;
-    eng.announce(Event::NodeRemoved(uid.to_string()));
+    eng.events().announce(Event::NodeRemoved(uid.to_string()));
     state.ids.remove(uid);
     state.meta.remove(uid);
     let mut inverse = vec![Op::AddNode(Box::new(snap))];
@@ -260,14 +261,14 @@ fn add_group(eng: &mut Engine, state: &mut DocState, group: &Group) -> Result<Ve
         }
     }
     state.groups.insert(group.uid.clone(), group.clone());
-    eng.announce(Event::Group(group.uid.clone()));
+    eng.events().announce(Event::Group(group.uid.clone()));
     Ok(vec![Op::RemoveGroup { uid: group.uid.clone() }])
 }
 
 /// [`Op::RemoveGroup`]: dissolve the group, its members staying.
 fn remove_group(eng: &mut Engine, state: &mut DocState, uid: &str) -> Result<Vec<Op>, DocError> {
     let group = state.groups.shift_remove(uid).ok_or_else(|| DocError::NoGroup(uid.to_string()))?;
-    eng.announce(Event::Group(uid.to_string()));
+    eng.events().announce(Event::Group(uid.to_string()));
     Ok(vec![Op::AddGroup(Box::new(group))])
 }
 
@@ -278,11 +279,11 @@ fn remove_group(eng: &mut Engine, state: &mut DocState, uid: &str) -> Result<Vec
 fn connect(eng: &mut Engine, state: &mut DocState, wire: WireSpec<'_>) -> Result<Vec<Op>, DocError> {
     let s = state.resolve(eng, wire.src)?;
     let d = state.resolve(eng, wire.dst)?;
-    let previous = eng.source_of(d, wire.input);
+    let previous = eng.node(d).ok().and_then(|n| n.source_of(wire.input));
     eng.connect(s, wire.output, d, wire.input, false)?;
     let mut inverse = vec![Op::cut(wire.dst, wire.input)];
     if let Some((p, p_out)) = previous {
-        let src = eng.uid(p)?.to_string();
+        let src = eng.node(p)?.uid().to_string();
         inverse.push(Op::wire(&src, &p_out, wire.dst, wire.input));
     }
     Ok(inverse)
@@ -292,11 +293,11 @@ fn connect(eng: &mut Engine, state: &mut DocState, wire: WireSpec<'_>) -> Result
 /// its source back.
 fn disconnect(eng: &mut Engine, state: &mut DocState, dst: &str, input: &str) -> Result<Vec<Op>, DocError> {
     let d = state.resolve(eng, dst)?;
-    let previous = eng.source_of(d, input);
+    let previous = eng.node(d).ok().and_then(|n| n.source_of(input));
     eng.disconnect(d, input)?;
     Ok(match previous {
         Some((p, p_out)) => {
-            let src = eng.uid(p)?.to_string();
+            let src = eng.node(p)?.uid().to_string();
             vec![Op::wire(&src, &p_out, dst, input)]
         }
         None => vec![],
@@ -308,7 +309,7 @@ fn disconnect(eng: &mut Engine, state: &mut DocState, dst: &str, input: &str) ->
 /// [`Op::SetParam`]: set the control, undone with the value it held.
 fn set_param(eng: &mut Engine, state: &mut DocState, param: ParamSpec<'_>) -> Result<Vec<Op>, DocError> {
     let id = state.resolve(eng, param.uid)?;
-    let old = eng.param(id, param.name)?;
+    let old = eng.node(id).and_then(|n| n.param(param.name))?;
     eng.set_param(id, param.name, param.value.clone())?;
     Ok(vec![Op::SetParam { uid: param.uid.to_string(), name: param.name.to_string(), value: old }])
 }
@@ -316,7 +317,7 @@ fn set_param(eng: &mut Engine, state: &mut DocState, param: ParamSpec<'_>) -> Re
 /// [`Op::SetTitle`]: rename the node, undone with the title it held.
 fn set_title(eng: &mut Engine, state: &mut DocState, uid: &str, title: &str) -> Result<Vec<Op>, DocError> {
     let id = state.resolve(eng, uid)?;
-    let old = eng.title(id)?.to_string();
+    let old = eng.node(id)?.title().to_string();
     eng.set_title(id, title)?;
     Ok(vec![Op::SetTitle { uid: uid.to_string(), title: old }])
 }
@@ -329,7 +330,7 @@ fn set_state(
     node_state: NodeState,
 ) -> Result<Vec<Op>, DocError> {
     let id = state.resolve(eng, uid)?;
-    let old = eng.state(id)?;
+    let old = eng.node(id)?.state();
     eng.set_state(id, node_state)?;
     Ok(vec![Op::SetState { uid: uid.to_string(), state: old }])
 }

@@ -10,7 +10,7 @@ pub(crate) fn fs_list(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> R
     let mut shown: Option<Value> = None;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        shown = eng.displays(id)?.get(&name).cloned();
+        shown = eng.node(id)?.displays().get(&name).cloned();
         Ok(())
     })?;
     let roots = shown.map(|v| fs::scope_roots(&s.value_json(&v))).unwrap_or_default();

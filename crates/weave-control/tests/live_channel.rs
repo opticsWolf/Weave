@@ -551,16 +551,16 @@ fn a_jobs_trailing_frames_are_applied_before_it_finishes() {
     // The engine kept every chunk, in order: a frame sent just before
     // `job.run()` returned is applied while the node still computes, never
     // dropped for arriving after `Engine::finish`.
-    let kept = eng.take_streams(up).expect("the node's streams");
+    let kept = eng.node_mut(up).and_then(|mut n| n.take_streams()).expect("the node's streams");
     assert_eq!(kept.len(), CHUNKS, "no trailing chunk is lost");
     for (index, (port, value)) in kept.iter().enumerate() {
         assert_eq!(port, "out");
         assert_eq!(text(value), format!("chunk-{index}"));
     }
     assert_eq!(reported.len(), CHUNKS, "the host's live updates carry them too");
-    assert_eq!(eng.progress(up).expect("progress"), (CHUNKS - 1) as i32);
+    assert_eq!(eng.node(up).expect("progress").progress(), (CHUNKS - 1) as i32);
     assert_eq!(
-        text(&eng.displays(up).expect("displays")["state"]),
+        text(&eng.node(up).expect("displays").displays()["state"]),
         format!("{CHUNKS} chunks"),
         "the display set at the very end of the run survives"
     );
@@ -633,7 +633,7 @@ fn a_runs_overflow_is_reported_out_of_band_and_its_stream_keeps_its_type() {
         );
     }
     // The engine's own view of the run holds the same thing.
-    let kept = eng.take_streams(up).expect("the node's streams");
+    let kept = eng.node_mut(up).and_then(|mut n| n.take_streams()).expect("the node's streams");
     assert!(
         kept.iter().all(|(_, value)| matches!(value, Value::Bytes(_))),
         "the engine's stream is the run's own values"

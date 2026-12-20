@@ -66,12 +66,16 @@ impl DocState {
     /// document's back (a graph load): the map is rebuilt on a miss.
     fn resolve(&mut self, eng: &Engine, uid: &str) -> Result<NodeId, DocError> {
         if let Some(&id) = self.ids.get(uid) {
-            if eng.contains(id) && eng.uid(id).ok() == Some(uid) {
+            if eng.contains(id) && eng.node(id).map(|n| n.uid()).ok() == Some(uid) {
                 return Ok(id);
             }
         }
-        self.ids =
-            eng.node_ids().into_iter().filter_map(|id| Some((eng.uid(id).ok()?.to_string(), id))).collect();
+        self.ids = eng
+            .graph()
+            .node_ids()
+            .into_iter()
+            .filter_map(|id| Some((eng.node(id).map(|n| n.uid()).ok()?.to_string(), id)))
+            .collect();
         self.ids.get(uid).copied().ok_or_else(|| DocError::NoNode(uid.to_string()))
     }
 
@@ -89,20 +93,21 @@ impl DocState {
     fn snapshot(&mut self, eng: &Engine, uid: &str) -> Result<NodeSnapshot, DocError> {
         let id = self.resolve(eng, uid)?;
         let params = eng
-            .params(id)?
+            .node(id)?
+            .params()
             .iter()
             .filter(|(_, p)| !matches!(p.role, Role::Display | Role::Output | Role::Action))
             .map(|(n, p)| (n.clone(), p.value.clone()))
             .collect();
         Ok(NodeSnapshot {
             uid: uid.to_string(),
-            class_name: eng.class_name(id)?.to_string(),
-            title: eng.title(id)?.to_string(),
+            class_name: eng.node(id)?.class_name().to_string(),
+            title: eng.node(id)?.title().to_string(),
             params,
-            kernel_state: eng.kernel_state(id)?,
-            state: eng.state(id)?,
+            kernel_state: eng.node(id)?.kernel_state(),
+            state: eng.node(id)?.state(),
             meta: self.meta(uid),
-            facts: eng.facts(id)?.clone(),
+            facts: eng.node(id)?.facts().clone(),
         })
     }
 }
@@ -329,7 +334,7 @@ impl Document {
         now: u64,
     ) -> Result<Option<Pushed>, DocError> {
         let id = self.resolve(eng, uid)?;
-        if eng.param(id, name)? == value {
+        if eng.node(id).and_then(|n| n.param(name))? == value {
             return Ok(None);
         }
         let kind = Kind::Value { node: uid.into(), name: name.into(), coalesce };
@@ -424,16 +429,16 @@ impl Document {
         now: u64,
     ) -> Result<Option<Pushed>, DocError> {
         let id = self.resolve(eng, uid)?;
-        let text = match eng.param(id, name)? {
+        let text = match eng.node(id).and_then(|n| n.param(name))? {
             Value::Str(s) if !s.is_empty() => s.to_string(),
             _ => name.to_string(),
         };
-        let (effects, error) = eng.run_action(id, name)?;
+        let (effects, error) = eng.node(id).and_then(|n| n.run_action(name))?;
         let (mut forward, mut inverses) = (Vec::new(), Vec::new());
         for effect in effects {
             match effect {
                 UiEffect::Set(param, value) => {
-                    if eng.param(id, &param)? == value {
+                    if eng.node(id).and_then(|n| n.param(&param))? == value {
                         continue;
                     }
                     let op = Op::SetParam { uid: uid.into(), name: param, value };
@@ -643,9 +648,9 @@ mod tests {
         let mut t = T::new();
         let (a, m) = t.graph();
         let (eng, now) = (&mut t.eng, t.now);
-        eng.record_events(true);
+        eng.events().record_events(true);
         let g = t.doc.group_nodes(eng, spec("g1", &[&a, &m]), now).unwrap();
-        assert!(eng.take_events().contains(&Event::Group(g.clone())), "a host follows it");
+        assert!(eng.events().take_events().contains(&Event::Group(g.clone())), "a host follows it");
         assert_eq!(t.doc.group_of(&m).map(|g| g.uid.as_str()), Some("g1"));
         // A node is in one group at most, and a group needs live members.
         let err = t.doc.group_nodes(eng, spec("g2", &[&a, &m]), now).unwrap_err();
@@ -717,7 +722,7 @@ mod tests {
         );
         t.doc.apply_native(&mut t.eng, &ops[1]).unwrap();
         let aid = t.id(&a);
-        assert_eq!(t.eng.param(aid, "value").unwrap(), Value::Float(21.0));
+        assert_eq!(t.eng.node(aid).and_then(|n| n.param("value")).unwrap(), Value::Float(21.0));
     }
 
     #[test]
@@ -730,12 +735,16 @@ mod tests {
         t.doc.edit(eng, "Remove port", Kind::Structure, vec![op], now).unwrap();
         t.settle();
         let mid = t.id(&m);
-        assert!(!t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "A"));
+        assert!(!t.eng.node(mid).unwrap().inputs().iter().any(|(n, _)| n == "A"));
         t.doc.undo(&mut t.eng, t.now).unwrap();
         t.settle();
         let aid = t.id(&a);
-        assert_eq!(t.eng.inputs(mid).unwrap().last().unwrap().0, "A", "back, at the end");
-        assert_eq!(t.eng.source_of(mid, "A"), Some((aid, "out".to_string())), "with its wire");
+        assert_eq!(t.eng.node(mid).unwrap().inputs().last().unwrap().0, "A", "back, at the end");
+        assert_eq!(
+            t.eng.node(mid).ok().and_then(|n| n.source_of("A")),
+            Some((aid, "out".to_string())),
+            "with its wire"
+        );
         assert_eq!(t.value(&m), Value::Float(42.0));
         // And adding one is undone by removing it.
         let (eng, now) = (&mut t.eng, t.now);
@@ -748,27 +757,27 @@ mod tests {
         };
         t.doc.edit(eng, "Add port", Kind::Structure, vec![add], now).unwrap();
         t.settle();
-        assert!(t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "extra"));
+        assert!(t.eng.node(mid).unwrap().inputs().iter().any(|(n, _)| n == "extra"));
         t.doc.undo(&mut t.eng, t.now).unwrap();
-        assert!(!t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "extra"));
+        assert!(!t.eng.node(mid).unwrap().inputs().iter().any(|(n, _)| n == "extra"));
     }
 
     #[test]
     fn node_ops_announce_the_node_first_and_name_a_removed_one_by_uid() {
         let mut t = T::new();
         let (a, _m) = t.graph();
-        t.eng.record_events(true);
-        t.eng.set_event_kinds(Some(vec!["node_added", "node_removed", "title"]));
+        t.eng.events().record_events(true);
+        t.eng.events().set_event_kinds(Some(vec!["node_added", "node_removed", "title"]));
         let (eng, now) = (&mut t.eng, t.now);
         t.doc.remove_nodes(eng, std::slice::from_ref(&a), now).unwrap();
         t.settle();
-        assert_eq!(t.eng.take_events(), vec![Event::NodeRemoved(a.clone())]);
+        assert_eq!(t.eng.events().take_events(), vec![Event::NodeRemoved(a.clone())]);
         t.doc.undo(&mut t.eng, t.now).unwrap();
         let aid = t.id(&a);
-        let events = t.eng.take_events();
+        let events = t.eng.events().take_events();
         assert_eq!(events.first(), Some(&Event::NodeAdded(aid)), "before its title: {events:?}");
         assert!(events.contains(&Event::Title(aid)));
-        assert_eq!(t.eng.find_uid(&a), Some(aid));
+        assert_eq!(t.eng.graph().find_uid(&a), Some(aid));
     }
 
     #[test]
@@ -785,7 +794,7 @@ mod tests {
         assert_eq!(t.value(&m), Value::Float(42.0));
         assert_eq!(t.doc.history().undo_len(), 1, "one macro for the whole build");
         assert!(t.doc.undo(&mut t.eng, t.now).unwrap());
-        assert!(t.eng.node_ids().is_empty());
+        assert!(t.eng.graph().node_ids().is_empty());
         t.settle();
         assert!(t.doc.redo(&mut t.eng, t.now).unwrap());
         assert_eq!(t.value(&m), Value::Float(42.0), "redo rebuilds nodes, values and wires");
@@ -800,13 +809,13 @@ mod tests {
         t.doc.remove_nodes(&mut t.eng, std::slice::from_ref(&a), t.now).unwrap();
         t.settle();
         let mid = t.id(&m);
-        assert_eq!(t.eng.source_of(mid, "A"), None);
+        assert_eq!(t.eng.node(mid).ok().and_then(|n| n.source_of("A")), None);
         t.doc.undo(&mut t.eng, t.now).unwrap();
         t.settle();
         assert_eq!(t.value(&m), Value::Float(42.0));
         assert_eq!(t.doc.meta(&a).pos, (10.0, 20.0));
         let aid = t.id(&a);
-        assert_eq!(t.eng.param(aid, "value").unwrap(), Value::Float(21.0));
+        assert_eq!(t.eng.node(aid).and_then(|n| n.param("value")).unwrap(), Value::Float(21.0));
     }
 
     #[test]
@@ -815,10 +824,10 @@ mod tests {
         let (a, m) = t.graph();
         t.doc.remove_nodes(&mut t.eng, &[a.clone(), m.clone()], t.now).unwrap();
         t.settle();
-        assert!(t.eng.node_ids().is_empty());
+        assert!(t.eng.graph().node_ids().is_empty());
         t.doc.undo(&mut t.eng, t.now).unwrap();
         assert_eq!(t.value(&m), Value::Float(42.0));
-        assert_eq!(t.eng.connections().len(), 1);
+        assert_eq!(t.eng.graph().connections().len(), 1);
     }
 
     #[test]
@@ -910,7 +919,7 @@ mod tests {
         let upstream = t.eng.prepare(aid).unwrap().expect("job");
         t.eng.set_dirty(mid);
         // m is dirty and needs a's output: an edit of m waits for a's job.
-        assert!(t.eng.cascade_of([m.as_str()]).contains(&a));
+        assert!(t.eng.graph().cascade_of([m.as_str()]).contains(&a));
         t.doc.set_title(&mut t.eng, &m, "Doubler", t.now).unwrap();
         t.settle();
         assert!(t.doc.history().in_macro());
@@ -944,11 +953,14 @@ mod tests {
         t.doc.set_state(&mut t.eng, &a, NodeState::Disabled, t.now).unwrap();
         t.settle();
         let aid = t.id(&a);
-        assert_eq!((t.eng.title(aid).unwrap(), t.eng.state(aid).unwrap()), ("Answer", NodeState::Disabled));
+        assert_eq!(
+            (t.eng.node(aid).unwrap().title(), t.eng.node(aid).unwrap().state()),
+            ("Answer", NodeState::Disabled)
+        );
         t.doc.undo(&mut t.eng, t.now).unwrap();
         let aid = t.id(&a);
-        assert_eq!(t.eng.title(aid).unwrap(), "Constant");
-        assert_eq!(t.eng.state(aid).unwrap(), NodeState::Normal);
+        assert_eq!(t.eng.node(aid).unwrap().title(), "Constant");
+        assert_eq!(t.eng.node(aid).unwrap().state(), NodeState::Normal);
         assert_eq!(
             t.doc.meta(&a),
             NodeMeta { pos: (0.0, 0.0), size: None, minimized: false, ports_collapsed: false, color: None }
@@ -1000,7 +1012,7 @@ mod tests {
             err.to_string(),
             "cannot create legacy class \"RetiredV6Node\": retired in v7: no kind replaces it"
         );
-        assert!(eng.node_ids().is_empty(), "the engine is untouched");
+        assert!(eng.graph().node_ids().is_empty(), "the engine is untouched");
         assert!(!doc.history().can_undo() && !doc.history().in_macro(), "no edit was opened");
 
         // A snapshot of a retired class, handed straight to `apply`.
@@ -1010,7 +1022,7 @@ mod tests {
             doc.apply(&mut eng, &Op::AddNode(Box::new(snap))),
             Err(DocError::RejectedClass { .. })
         ));
-        assert!(eng.node_ids().is_empty());
+        assert!(eng.graph().node_ids().is_empty());
 
         // A class nobody refuses still goes in as it always did.
         let fresh = doc.add_node(&mut eng, "Constant", (1.0, 2.0), 0).unwrap();

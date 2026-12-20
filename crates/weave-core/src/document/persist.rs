@@ -282,12 +282,13 @@ impl Document {
         }
         let mut nodes = Vec::new();
         let mut uid_of = std::collections::HashMap::new();
-        for id in eng.node_ids() {
-            let Ok(uid) = eng.uid(id).map(str::to_string) else { continue };
+        for id in eng.graph().node_ids() {
+            let Ok(uid) = eng.node(id).map(|n| n.uid()).map(str::to_string) else { continue };
             uid_of.insert(id, uid.clone());
             nodes.push(self.save_node(eng, id, &uid)?);
         }
         let mut wires: Vec<(String, String, String, String)> = eng
+            .graph()
             .connections()
             .into_iter()
             .filter_map(|(s, out, d, input)| {
@@ -312,7 +313,7 @@ impl Document {
     }
 
     fn save_node(&mut self, eng: &Engine, id: NodeId, uid: &str) -> Result<J, PersistError> {
-        let record = eng.kernel_state(id)?;
+        let record = eng.node(id)?.kernel_state();
         let record = if record.is_none() {
             None
         } else {
@@ -320,7 +321,9 @@ impl Document {
         };
         // A placeholder: its saved entry, with the current position and record.
         if let Some(saved) = self.placeholders.get(uid) {
-            if entry_of(saved).is_ok_and(|e| e.class_name == eng.class_name(id).unwrap_or("")) {
+            if entry_of(saved)
+                .is_ok_and(|e| e.class_name == eng.node(id).map(|n| n.class_name()).unwrap_or(""))
+            {
                 let mut entry = match &record {
                     Some(J::Object(rec)) => rec.clone(),
                     _ => saved.as_object().cloned().unwrap_or_default(),
@@ -336,7 +339,7 @@ impl Document {
             }
         }
         let mut params = Map::new();
-        for (name, p) in eng.params(id)? {
+        for (name, p) in eng.node(id)?.params() {
             if matches!(p.role, Role::Display | Role::Output | Role::Action) {
                 continue;
             }
@@ -349,23 +352,23 @@ impl Document {
                 None => return Err(PersistError::Opaque(uid.into(), format!("parameter {name:?}"))),
             }
         }
-        let class_name = eng.class_name(id)?.to_string();
+        let class_name = eng.node(id)?.class_name().to_string();
         let mut doc = Map::new();
         doc.insert("uid".into(), J::String(uid.into()));
         doc.insert("class".into(), J::String(class_name.clone()));
-        doc.insert("title".into(), J::String(eng.title(id)?.to_string()));
-        doc.insert("state".into(), J::String(eng.state(id)?.name().into()));
+        doc.insert("title".into(), J::String(eng.node(id)?.title().to_string()));
+        doc.insert("state".into(), J::String(eng.node(id)?.state().name().into()));
         doc.insert("recorded".into(), J::Bool(record.is_some()));
         doc.insert("meta".into(), meta_json(&self.meta(uid)));
-        doc.insert("inputs".into(), ports_json(eng.inputs(id)?));
-        doc.insert("outputs".into(), ports_json(eng.outputs(id)?));
+        doc.insert("inputs".into(), ports_json(eng.node(id)?.inputs()));
+        doc.insert("outputs".into(), ports_json(eng.node(id)?.outputs()));
         doc.insert("params".into(), J::Object(params));
         if let Some(recent) = crate::serial::path_history_json(eng, id) {
             doc.insert("path_history".into(), recent);
         }
         // A dynamic node's facts (R6): a load rebuilds its shape from them
         // before its values are put back. A static node writes none.
-        let facts = eng.facts(id)?;
+        let facts = eng.node(id)?.facts();
         if !facts.is_none() {
             let facts = json_of(facts).ok_or_else(|| PersistError::Opaque(uid.into(), "its facts".into()))?;
             doc.insert("facts".into(), facts);
@@ -485,7 +488,7 @@ impl Document {
             .filter_map(|u| self.state.ids.get(u).map(|id| (*id, u.clone())))
             .collect();
         uids.sort();
-        uids.into_iter().map(|(_, u)| u).filter(|u| eng.find_uid(u).is_some()).collect()
+        uids.into_iter().map(|(_, u)| u).filter(|u| eng.graph().find_uid(u).is_some()).collect()
     }
 
     /// Bind every placeholder whose class the factory can build now (P2,
@@ -513,23 +516,23 @@ impl Document {
                 out.missing.push(uid);
                 continue;
             };
-            let Some(id) = eng.find_uid(&uid) else { continue };
+            let Some(id) = eng.graph().find_uid(&uid) else { continue };
             // Keep every port the ghost has (its saved ports, which carry
             // its wires) that the kind does not declare: a canvas node gets
             // such ports from its view, as a load adds them.
-            for (name, datatype) in eng.inputs(id)? {
+            for (name, datatype) in eng.node(id)?.inputs() {
                 if !spec.inputs.iter().any(|p| p.name == name) {
                     spec.inputs.push(PortSpec { name, datatype });
                 }
             }
-            for (name, datatype) in eng.outputs(id)? {
+            for (name, datatype) in eng.node(id)?.outputs() {
                 if !spec.outputs.iter().any(|p| p.name == name) {
                     spec.outputs.push(PortSpec { name, datatype });
                 }
             }
             let values: Vec<(String, Value)> =
-                eng.params(id)?.iter().map(|(n, p)| (n.clone(), p.value.clone())).collect();
-            let record = eng.kernel_state(id)?;
+                eng.node(id)?.params().iter().map(|(n, p)| (n.clone(), p.value.clone())).collect();
+            let record = eng.node(id)?.kernel_state();
             if let Err(e) = eng.rebind(id, &spec, kernel) {
                 out.failed.push(format!("{uid}: {e}"));
                 continue;
@@ -538,10 +541,10 @@ impl Document {
                 eng.restore_shape(id, Value::from_json(facts))?;
             }
             for (name, value) in values {
-                eng.set_param_quiet(id, &name, value).ok();
+                eng.node_mut(id).and_then(|mut n| n.set_param_quiet(&name, value)).ok();
             }
             if !record.is_none() {
-                eng.set_kernel_state(id, &record)?;
+                eng.node_mut(id)?.set_kernel_state(&record)?;
             }
             self.placeholders.remove(&uid);
             out.bound.push(uid);
@@ -601,18 +604,18 @@ impl Document {
                 }
             };
             added.push(id);
-            eng.set_uid(id, &uid)?;
+            eng.node_mut(id)?.set_uid(&uid)?;
             if let Some(facts) = doc.get("facts").filter(|_| !placeholder) {
                 // The saved shape first, so the saved ports and values land.
                 eng.restore_shape(id, Value::from_json(facts))?;
             }
             if placeholder {
-                eng.set_opaque(id, true)?;
+                eng.node_mut(id)?.set_opaque(true)?;
             } else {
                 // Saved ports the built node does not declare (a canvas
                 // node gets its ports from its view): the wires need them.
-                let have_in: Vec<String> = eng.inputs(id)?.into_iter().map(|(n, _)| n).collect();
-                let have_out: Vec<String> = eng.outputs(id)?.into_iter().map(|(n, _)| n).collect();
+                let have_in: Vec<String> = eng.node(id)?.inputs().into_iter().map(|(n, _)| n).collect();
+                let have_out: Vec<String> = eng.node(id)?.outputs().into_iter().map(|(n, _)| n).collect();
                 for (name, datatype) in &inputs {
                     if !have_in.contains(name) {
                         eng.add_port(id, name, datatype, false)?;
@@ -624,15 +627,15 @@ impl Document {
                     }
                 }
             }
-            eng.announce(Event::NodeAdded(id));
+            eng.events().announce(Event::NodeAdded(id));
             eng.set_title(id, &title)?;
             if let Some(params) = doc.get("params").and_then(J::as_object) {
                 for (name, value) in params {
-                    eng.set_param_quiet(id, name, Value::from_json(value)).ok();
+                    eng.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value))).ok();
                 }
             }
             if !record.is_none() {
-                eng.set_kernel_state(id, &record)?;
+                eng.node_mut(id)?.set_kernel_state(&record)?;
             }
             // The document's own copy; else the one in a Qt canvas node's
             // record (its widgets keep the list there).
@@ -706,7 +709,7 @@ mod tests {
         assert_eq!(first, second, "save, load, save gives the same bytes");
 
         let id = d2.resolve(&eng2, &m).unwrap();
-        assert_eq!(eng2.title(id).unwrap(), "Times");
+        assert_eq!(eng2.node(id).unwrap().title(), "Times");
         assert_eq!(d2.meta(&m).color, Some(3));
         assert_eq!(d2.meta(&m).size, Some((180.0, 90.0)));
         assert_eq!(eng2.request(id, "result").unwrap(), Value::Float(42.0), "it evaluates as saved");
@@ -779,7 +782,7 @@ mod tests {
         assert!(loaded.dropped_wires.is_empty(), "the saved ports keep the wire: {:?}", loaded.dropped_wires);
         let uid = &loaded.nodes[1].uid;
         let id = d2.resolve(&eng2, uid).unwrap();
-        assert!(eng2.is_opaque(id).unwrap());
+        assert!(eng2.node(id).unwrap().is_opaque());
         assert_eq!(to_text(&d2.save(&eng2, J::Null).unwrap()), text, "written back unchanged");
         // A view binding the node retitles it: the saved entry is still
         // what is written; a move is kept.
@@ -828,7 +831,7 @@ mod tests {
         assert_eq!(to_text(&d2.save(&eng2, J::Null).unwrap()), text, "a ghost saves back unchanged");
         let id = d2.resolve(&eng2, &m).unwrap();
         assert!(
-            eng2.evaluate(id).is_err() || eng2.last_error(id).unwrap().is_some(),
+            eng2.evaluate(id).is_err() || eng2.node(id).unwrap().last_error().is_some(),
             "a ghost computes nothing"
         );
         // The user moves the ghost and edits B meanwhile.
@@ -842,19 +845,19 @@ mod tests {
 
         // The plugin loads: bound in place, by uid.
         gated.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
-        eng2.record_events(true);
+        eng2.events().record_events(true);
         let done = d2.reconcile(&mut eng2).unwrap();
         assert_eq!(done.bound, std::slice::from_ref(&m));
         assert!(d2.placeholders(&eng2).is_empty());
         assert_eq!(d2.resolve(&eng2, &m).unwrap(), id, "the same node");
-        assert!(!eng2.is_opaque(id).unwrap());
-        assert!(eng2.take_events().contains(&Event::Rebound(id)));
-        assert_eq!(eng2.connections().len(), 1, "its wire is kept");
+        assert!(!eng2.node(id).unwrap().is_opaque());
+        assert!(eng2.events().take_events().contains(&Event::Rebound(id)));
+        assert_eq!(eng2.graph().connections().len(), 1, "its wire is kept");
         assert_eq!(d2.history().generation(), depth, "not an undo step");
         let src = d2.resolve(&eng2, &a).unwrap();
         eng2.evaluate(src).unwrap();
         eng2.evaluate(id).unwrap();
-        assert_eq!(eng2.cached(id, "result").unwrap(), Value::Float(63.0), "21 x the edited B");
+        assert_eq!(eng2.node(id).unwrap().cached("result"), Value::Float(63.0), "21 x the edited B");
 
         // It saves as a node loaded with its plugin would.
         let after = d2.save(&eng2, J::Null).unwrap();
@@ -865,7 +868,7 @@ mod tests {
         assert_eq!(to_text(&d3.save(&eng3, J::Null).unwrap()), to_text(&after));
         // And undo goes on working across the bind.
         d2.undo(&mut eng2, 0).unwrap();
-        assert_eq!(eng2.param(id, "B").unwrap(), Value::Float(2.0));
+        assert_eq!(eng2.node(id).and_then(|n| n.param("B")).unwrap(), Value::Float(2.0));
     }
 
     #[test]
@@ -873,9 +876,9 @@ mod tests {
         let (mut eng, mut d) = doc();
         let (a, _m) = build(&mut eng, &mut d);
         let session = d.save(&eng, J::Null).unwrap();
-        let before = eng.node_ids().len();
+        let before = eng.graph().node_ids().len();
         assert!(matches!(d.load(&mut eng, &session), Err(PersistError::Duplicate(u)) if u == a));
-        assert_eq!(eng.node_ids().len(), before);
+        assert_eq!(eng.graph().node_ids().len(), before);
         assert!(matches!(
             d.load(&mut eng, &json!({"format": "weave-headless-1.0"})),
             Err(PersistError::Format(_))
@@ -921,7 +924,7 @@ mod tests {
             err.to_string(),
             "unsupported legacy node class \"RetiredV6Node\": the V6 node has no v7 kind"
         );
-        assert!(eng2.node_ids().is_empty(), "no node of the refused session landed");
+        assert!(eng2.graph().node_ids().is_empty(), "no node of the refused session landed");
         assert!(!d2.history().can_undo() && !d2.history().is_dirty(), "no history, still clean");
 
         // Mixed with the wanted V6 classes it saved: refused all the same,
@@ -938,10 +941,10 @@ mod tests {
             d3.tick(&eng3, now);
         }
         assert!(d3.history().can_undo(), "the graph it holds has an undo");
-        let (nodes, depth) = (eng3.node_ids(), d3.history().undo_len());
+        let (nodes, depth) = (eng3.graph().node_ids(), d3.history().undo_len());
         let err = d3.load(&mut eng3, &mixed).unwrap_err();
         assert!(err.to_string().starts_with("unsupported legacy node class \"RetiredV6Node\": "));
-        assert_eq!(eng3.node_ids(), nodes, "the engine is exactly as it was");
+        assert_eq!(eng3.graph().node_ids(), nodes, "the engine is exactly as it was");
         assert_eq!(d3.history().undo_len(), depth, "and so is its history");
         assert!(d3.history().can_undo(), "the undo it had is still there");
         assert!(d3.resolve(&eng3, &b).is_ok() && d3.resolve(&eng3, &m).is_ok());
@@ -969,7 +972,7 @@ mod tests {
             "unsupported legacy node classes \"OldRetiredNode\", \"OlderRetiredNode\": \
              retired in v7: no kind replaces them"
         );
-        assert!(eng.node_ids().is_empty());
+        assert!(eng.graph().node_ids().is_empty());
 
         // A reason each: every class beside its own, in file order.
         let catalog = refusing(&[

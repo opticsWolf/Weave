@@ -1164,7 +1164,7 @@ fn streaming_kernel_emits_live_display_progress_and_ordered_streams_at_20hz() {
     use weave_control::Session;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        let eng_streams = eng.take_streams(id)?;
+        let eng_streams = eng.node_mut(id)?.take_streams()?;
         assert_eq!(eng_streams.len(), 30, "Engine::finish must not duplicate live-applied streams");
         Ok(())
     })

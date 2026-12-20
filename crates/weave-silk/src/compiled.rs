@@ -660,7 +660,7 @@ pub fn drive_graph<F>(
 where
     F: FnMut(&str, &str, &Value),
 {
-    engine.record_events(true);
+    engine.events().record_events(true);
     engine.set_host_driven(true);
     let timeout = opts.timeout.unwrap_or(DEFAULT_TIMEOUT);
     let deadline = Instant::now() + timeout;
@@ -680,7 +680,9 @@ where
         if deferred.contains(&id) || after_deferred.contains(&id) {
             continue;
         }
-        if !engine.is_dirty(id).unwrap_or(false) || engine.is_manual(id).unwrap_or(true) {
+        if !engine.node(id).map(|n| n.is_dirty()).unwrap_or(false)
+            || engine.node(id).map(|n| n.is_manual()).unwrap_or(true)
+        {
             continue;
         }
         run_once(engine, id, &tx, &mut detached, &mut executed)?;
@@ -745,9 +747,16 @@ where
 /// The nodes that run elsewhere (an Agent, an Orchestrator).
 fn deferred_nodes(engine: &Engine) -> HashSet<NodeId> {
     engine
+        .graph()
         .node_ids()
         .into_iter()
-        .filter(|&id| engine.class_name(id).map(|class| DEFERRED_CLASSES.contains(&class)).unwrap_or(false))
+        .filter(|&id| {
+            engine
+                .node(id)
+                .map(|n| n.class_name())
+                .map(|class| DEFERRED_CLASSES.contains(&class))
+                .unwrap_or(false)
+        })
         .collect()
 }
 
@@ -757,7 +766,7 @@ fn downstream_of(engine: &Engine, roots: &HashSet<NodeId>) -> HashSet<NodeId> {
     let mut found: HashSet<NodeId> = HashSet::new();
     let mut stack: Vec<NodeId> = roots.iter().copied().collect();
     while let Some(id) = stack.pop() {
-        for next in engine.successors(id) {
+        for next in engine.graph().successors(id) {
             if found.insert(next) {
                 stack.push(next);
             }
@@ -775,7 +784,8 @@ fn downstream_of(engine: &Engine, roots: &HashSet<NodeId>) -> HashSet<NodeId> {
 fn topological(engine: &Engine) -> Vec<NodeId> {
     let mut order: Vec<NodeId> = Vec::new();
     let mut seen: HashSet<NodeId> = HashSet::new();
-    let mut stack: Vec<(NodeId, bool)> = engine.node_ids().into_iter().map(|id| (id, false)).collect();
+    let mut stack: Vec<(NodeId, bool)> =
+        engine.graph().node_ids().into_iter().map(|id| (id, false)).collect();
     while let Some((id, expanded)) = stack.pop() {
         if expanded {
             order.push(id);
@@ -785,7 +795,7 @@ fn topological(engine: &Engine) -> Vec<NodeId> {
             continue;
         }
         stack.push((id, true));
-        for pred in engine.predecessors(id) {
+        for pred in engine.graph().predecessors(id) {
             if !seen.contains(&pred) {
                 stack.push((pred, false));
             }
@@ -796,11 +806,10 @@ fn topological(engine: &Engine) -> Vec<NodeId> {
 
 /// Non-empty saved text on the graph's `silk.prompt` node, if any.
 fn saved_prompt_text(engine: &Engine) -> Option<String> {
-    let id = engine
-        .node_ids()
-        .into_iter()
-        .find(|&id| engine.class_name(id).map(|class| class == "silk.prompt").unwrap_or(false))?;
-    let val = engine.param(id, "prompt").ok()?;
+    let id = engine.graph().node_ids().into_iter().find(|&id| {
+        engine.node(id).map(|n| n.class_name()).map(|class| class == "silk.prompt").unwrap_or(false)
+    })?;
+    let val = engine.node(id).and_then(|n| n.param("prompt")).ok()?;
     let text = val.as_str()?.trim();
     (!text.is_empty()).then(|| text.to_string())
 }
@@ -813,10 +822,9 @@ fn pulse_prompt(
     text: &str,
     queued: &mut VecDeque<NodeId>,
 ) -> Result<(), String> {
-    let prompt = engine
-        .node_ids()
-        .into_iter()
-        .find(|&id| engine.class_name(id).map(|class| class == "silk.prompt").unwrap_or(false));
+    let prompt = engine.graph().node_ids().into_iter().find(|&id| {
+        engine.node(id).map(|n| n.class_name()).map(|class| class == "silk.prompt").unwrap_or(false)
+    });
     if let Some(id) = prompt {
         // A Prompt that carries the text as a control as well as a message: the
         // pulse is what runs the agent, and the control is what a saved wire --
@@ -837,7 +845,7 @@ fn pulse_prompt(
 /// Take every `Event::Execute` the engine has recorded into *queued*: what a
 /// hook asked the host to run (`ui.execute()`, a pulse, a `done` chain).
 fn collect_executes(engine: &mut Engine, queued: &mut VecDeque<NodeId>) {
-    for event in engine.take_events() {
+    for event in engine.events().take_events() {
         if let Event::Execute(id) = event {
             queued.push_back(id);
         }
@@ -858,7 +866,9 @@ fn run_once(
     detached: &mut HashMap<NodeId, u64>,
     executed: &mut HashSet<NodeId>,
 ) -> Result<bool, String> {
-    if engine.is_computing(id).unwrap_or(false) || engine.is_detached(id).unwrap_or(false) {
+    if engine.node(id).map(|n| n.is_computing()).unwrap_or(false)
+        || engine.node(id).map(|n| n.is_detached()).unwrap_or(false)
+    {
         return Ok(false);
     }
     let Some(mut job) = engine
@@ -869,7 +879,7 @@ fn run_once(
     };
     job.run();
     engine.finish(job);
-    if let Ok(Some(run)) = engine.detached(id) {
+    if let Ok(Some(run)) = engine.node(id).map(|n| n.detached()) {
         detached.insert(id, run.run_gen);
     }
     executed.insert(id);
@@ -934,7 +944,7 @@ where
     // checks the generation and forwards a stream to the sinks wired here.
     let applied = engine.apply_live(&frame).unwrap_or(false);
     if let (true, LiveEffect::Stream { port, value }) = (applied, &frame.effect) {
-        let uid = engine.uid(node).unwrap_or_default().to_string();
+        let uid = engine.node(node).map(|n| n.uid()).unwrap_or_default().to_string();
         on_stream(&uid, port, value);
     }
     Ok(())
@@ -944,7 +954,7 @@ where
 /// never coming, and waiting for it would only cost the timeout.
 fn forget_ended(engine: &Engine, detached: &mut HashMap<NodeId, u64>) {
     detached.retain(|&node, run_gen| {
-        engine.detached(node).ok().flatten().is_some_and(|run| run.run_gen == *run_gen)
+        engine.node(node).map(|n| n.detached()).ok().flatten().is_some_and(|run| run.run_gen == *run_gen)
     });
 }
 
@@ -954,26 +964,31 @@ fn forget_ended(engine: &Engine, detached: &mut HashMap<NodeId, u64>) {
 /// Manual nodes are excluded on purpose — an Agent is `threaded_manual`, and a
 /// headless run of one is a *pulse* (step 3), not a tick.
 fn ready_nodes(engine: &Engine, detached: &HashMap<NodeId, u64>) -> Vec<NodeId> {
-    let ids = engine.node_ids();
+    let ids = engine.graph().node_ids();
     let to_run = |id: NodeId| {
-        engine.is_dirty(id).unwrap_or(false)
-            && engine.state(id).ok() != Some(NodeState::Disabled)
-            && !engine.is_manual(id).unwrap_or(true)
+        engine.node(id).map(|n| n.is_dirty()).unwrap_or(false)
+            && engine.node(id).map(|n| n.state()).ok() != Some(NodeState::Disabled)
+            && !engine.node(id).map(|n| n.is_manual()).unwrap_or(true)
     };
     let mut waiting: HashSet<NodeId> = HashSet::new();
     let mut stack: Vec<NodeId> = Vec::new();
     for &id in &ids {
-        if to_run(id) || engine.is_computing(id).unwrap_or(false) || detached.contains_key(&id) {
-            stack.extend(engine.successors(id));
+        if to_run(id)
+            || engine.node(id).map(|n| n.is_computing()).unwrap_or(false)
+            || detached.contains_key(&id)
+        {
+            stack.extend(engine.graph().successors(id));
         }
     }
     while let Some(id) = stack.pop() {
         if waiting.insert(id) {
-            stack.extend(engine.successors(id));
+            stack.extend(engine.graph().successors(id));
         }
     }
     ids.into_iter()
-        .filter(|&id| to_run(id) && !engine.is_computing(id).unwrap_or(true) && !waiting.contains(&id))
+        .filter(|&id| {
+            to_run(id) && !engine.node(id).map(|n| n.is_computing()).unwrap_or(true) && !waiting.contains(&id)
+        })
         .collect()
 }
 
@@ -986,8 +1001,8 @@ fn stop_runs(engine: &mut Engine, runtime: &Arc<SilkRuntime>) {
 
 /// One node's name for a message: its title, else its class and id.
 fn name_of(engine: &Engine, id: NodeId) -> String {
-    let class = engine.class_name(id).unwrap_or("node").to_string();
-    match engine.title(id) {
+    let class = engine.node(id).map(|n| n.class_name()).unwrap_or("node").to_string();
+    match engine.node(id).map(|n| n.title()) {
         Ok(title) if !title.is_empty() => format!("{title} ({class})"),
         _ => format!("{class} #{}", id.0),
     }
@@ -1000,7 +1015,7 @@ fn verdict(engine: &Engine, executed: &HashSet<NodeId>) -> Result<(), String> {
     let mut ids: Vec<NodeId> = executed.iter().copied().collect();
     ids.sort_by_key(|id| id.0);
     for id in ids {
-        let Ok(Some(error)) = engine.last_error(id) else { continue };
+        let Ok(Some(error)) = engine.node(id).map(|n| n.last_error()) else { continue };
         failures.push(format!("{}: {}", name_of(engine, id), error.message));
     }
     if failures.is_empty() { Ok(()) } else { Err(format!("the graph failed — {}", failures.join("; "))) }

@@ -67,9 +67,9 @@ fn live_stream_on_data_updates_display_mid_run() {
     );
     let display = display_node(&mut eng);
     eng.connect(up, "out", display, "data", true).unwrap();
-    let waiting = eng.displays(display).unwrap()["display"].clone();
+    let waiting = eng.node(display).unwrap().displays()["display"].clone();
     assert_ne!(waiting, Value::str(convert(&streamed[0])), "the display starts on its V6 default");
-    eng.record_events(true);
+    eng.events().record_events(true);
 
     let (tx, rx) = mpsc::channel();
     let mut job = eng.prepare_live(up, tx).unwrap().expect("a job for the upstream");
@@ -86,19 +86,19 @@ fn live_stream_on_data_updates_display_mid_run() {
         assert_eq!(frame.node, up);
         assert_eq!(frame.effect, LiveEffect::Stream { port: "out".into(), value: chunk.clone() });
         assert!(eng.apply_live(&frame).unwrap(), "a live frame of the running job applies: {frame:?}");
-        assert!(eng.is_computing(up).unwrap(), "the upstream is still computing");
+        assert!(eng.node(up).unwrap().is_computing(), "the upstream is still computing");
         assert_eq!(
-            eng.displays(display).unwrap()["display"],
+            eng.node(display).unwrap().displays()["display"],
             Value::str(convert(chunk)),
             "the display shows {chunk:?} mid-run"
         );
     }
     assert_eq!(
-        eng.take_events(),
+        eng.events().take_events(),
         vec![Event::Display(display, "display".into()); streamed.len()],
         "the host is told the display changed for every chunk"
     );
-    let preview = eng.displays(display).unwrap()["display"].clone();
+    let preview = eng.node(display).unwrap().displays()["display"].clone();
 
     // The upstream ends: nothing else streams, and the preview stands until
     // the display itself runs.
@@ -106,9 +106,9 @@ fn live_stream_on_data_updates_display_mid_run() {
     let job = running.join().unwrap();
     assert!(rx.try_recv().is_err(), "the ending is not a stream chunk");
     eng.finish(job);
-    assert!(!eng.is_computing(up).unwrap());
+    assert!(!eng.node(up).unwrap().is_computing());
     assert_eq!(
-        eng.displays(display).unwrap()["display"],
+        eng.node(display).unwrap().displays()["display"],
         preview,
         "the last chunk stands until compute runs"
     );
@@ -116,7 +116,7 @@ fn live_stream_on_data_updates_display_mid_run() {
     // The completion: `compute` shows the final value.
     eng.run(None);
     assert_eq!(
-        eng.displays(display).unwrap()["display"],
+        eng.node(display).unwrap().displays()["display"],
         Value::str(convert(&ended)),
         "the finished run's value replaces the preview"
     );
@@ -179,11 +179,14 @@ fn existing_v6_session_unaffected() {
         eng.set_dirty(display);
         eng.run(None);
         assert_eq!(
-            eng.displays(display).unwrap()["display"],
+            eng.node(display).unwrap().displays()["display"],
             Value::str(convert(&Value::from_json(&json!({"a": [1, 2, 3]})))),
             "compute's text"
         );
-        assert!(eng.take_streams(display).unwrap().is_empty(), "the hooks stream nothing");
+        assert!(
+            eng.node_mut(display).and_then(|mut n| n.take_streams()).unwrap().is_empty(),
+            "the hooks stream nothing"
+        );
     }
 
     // The `TypeAdapter` still types its input from the value, unchanged.
@@ -192,5 +195,5 @@ fn existing_v6_session_unaffected() {
         Box::new(weave_stdlib::display::TypeAdapter),
     );
     eng.evaluate(adapter).unwrap();
-    assert_eq!(eng.displays(adapter).unwrap()["type"], Value::str("any"));
+    assert_eq!(eng.node(adapter).unwrap().displays()["type"], Value::str("any"));
 }

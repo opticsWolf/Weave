@@ -171,7 +171,7 @@ impl Doc {
         let factory: Arc<dyn NodeFactory> =
             Arc::new(Factories(vec![Arc::new(Catalog::builtin()), Arc::new(registry.clone())]));
         let mut eng = Engine::new();
-        eng.record_events(true);
+        eng.events().record_events(true);
         Doc { engine: Arc::new(Mutex::new(eng)), doc: Document::new(factory), now: 0 }
     }
 
@@ -240,7 +240,7 @@ impl Doc {
 
     pub fn error(&mut self, uid: &str) -> Option<String> {
         let id = self.id(uid);
-        self.engine.lock().unwrap().last_error(id).unwrap().map(|e| e.message.clone())
+        self.engine.lock().unwrap().node(id).unwrap().last_error().map(|e| e.message.clone())
     }
 }
 

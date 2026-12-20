@@ -68,7 +68,9 @@ pub mod value;
 
 pub use bindings::{BindingError, BindingEvent, Bindings, ParamView, SurfaceId, SurfaceKind};
 pub use document::{DocError, Document, Factories, NodeFactory, NodeMeta, NodeSnapshot, Op};
-pub use engine::{DetachedRun, Engine, EngineError, Event, Job, NodeId, Pulled, Swap, SwapError};
+pub use engine::{
+    DetachedRun, Engine, EngineError, Event, Job, NodeId, NodeMut, NodeRef, Pulled, Swap, SwapError,
+};
 pub use fence::{Fence, FenceToken};
 pub use history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 pub use node::{

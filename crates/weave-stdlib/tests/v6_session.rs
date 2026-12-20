@@ -39,7 +39,7 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
 
     // The dynamic node is built from its saved facts.
     let path = doc.resolve(&eng, &uid_of(&session, "AdvancedPathNode")).unwrap();
-    let outs: Vec<_> = eng.outputs(path).unwrap().into_iter().map(|(n, _)| n).collect();
+    let outs: Vec<_> = eng.node(path).unwrap().outputs().into_iter().map(|(n, _)| n).collect();
     assert_eq!(outs, ["folder_out", "filename_out"]);
 
     // The edited values evaluate down the wires: floor(2.5) into the display.

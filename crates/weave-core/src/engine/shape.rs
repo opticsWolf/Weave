@@ -369,7 +369,7 @@ impl<'a> ShapeSession<'a> {
 /// upstream value, or its control's value until one has been seen. An
 /// input with no control and no gathered value makes the answer
 /// unknown (`None`): a node keeps its shape until real data arrives.
-fn effective_values(node: &NodeData) -> Option<ValueMap> {
+fn effective_values(node: &Node) -> Option<ValueMap> {
     let mut values = ValueMap::new();
     for key in &node.structure_keys {
         let control = node.store.params.get(key).filter(|p| !matches!(p.role, Role::Output | Role::Action));
