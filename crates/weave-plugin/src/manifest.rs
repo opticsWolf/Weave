@@ -75,6 +75,10 @@ pub struct Requirement {
 pub struct Component {
     pub id: String,
     pub provider: ProviderKind,
+    /// One process shared by the set for its lifetime.
+    pub service: bool,
+    /// Literal arguments appended to the process command.
+    pub args: Vec<String>,
     /// `native`: the kernel crate compiled in.
     pub crate_name: Option<String>,
     /// `wasm`, `process`, a native library: the artefact, relative to the set.
@@ -169,6 +173,7 @@ impl Manifest {
             "components": self.components.iter().map(|c| json!({
                 "id": c.id, "provider": c.provider.as_str(), "crate": c.crate_name, "path": c.path,
                 "module": c.module, "contract": c.contract.to_string(), "nodes": c.nodes, "sha256": c.sha256,
+                "mode": c.service.then_some("service"), "args": c.args,
             })).collect::<Vec<_>>(),
             "types": self.types.iter().map(|t| json!({
                 "name": t.name, "schema": t.schema, "arrow": t.arrow, "base": t.base, "description": t.description,
@@ -412,6 +417,10 @@ struct RawComponent {
     id: Raw<String>,
     #[serde(default)]
     provider: Raw<String>,
+    #[serde(default)]
+    mode: Raw<String>,
+    #[serde(default)]
+    args: Raw<Vec<Raw<String>>>,
     #[serde(default, rename = "crate")]
     crate_name: Raw<String>,
     #[serde(default)]
@@ -684,7 +693,7 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     let format = read_format(&mut read, raw, policy);
     let plugin = read_plugin(&mut read, raw, &format);
     let capabilities = read_capabilities(&mut read, raw);
-    let components = read_components(&mut read, raw, &plugin.id);
+    let components = read_components(&mut read, raw, &plugin.id, format.minor >= 2);
     let types = read_types(&mut read, raw);
     let static_build = read_build(&mut read, raw);
     let state_manifest = read_lint(&mut read, raw);
@@ -844,7 +853,7 @@ fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
 
 /// `[[component]]`: a set has at least one, each with a provider and the
 /// artefact that provider runs.
-fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str) -> Vec<Component> {
+fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str, m5: bool) -> Vec<Component> {
     let none = Vec::new();
     let items = match &raw.component {
         Raw::Value(items) if !items.is_empty() => items,
@@ -865,9 +874,12 @@ fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str) -> Vec<Com
             read.error("WL302", &location, "a component is a table");
             continue;
         };
-        if let Some(component) = read_component(read, component, set, &location, &mut seen) {
+        if let Some(component) = read_component(read, component, set, &location, &mut seen, m5) {
             components.push(component);
         }
+    }
+    if components.iter().filter(|component| component.service).count() > 1 {
+        read.error("WL310", "component", "a plugin set can declare only one service component");
     }
     components
 }
@@ -879,8 +891,13 @@ fn read_component(
     set: &str,
     location: &str,
     seen: &mut BTreeSet<String>,
+    m5: bool,
 ) -> Option<Component> {
-    read.unknown(location, COMPONENT_KEYS);
+    let mut keys = COMPONENT_KEYS.to_vec();
+    if m5 {
+        keys.extend(["mode", "args"]);
+    }
+    read.unknown(location, &keys);
     let id = read.str(&component.id, "id", location, true).unwrap_or_default();
     if !id.is_empty() {
         let inside = id.strip_prefix(set).and_then(|rest| rest.strip_prefix('.')).is_some_and(is_id);
@@ -934,7 +951,46 @@ fn read_component(
     // finding above is the caller's either way.
     let provider = provider?;
     let contract = contract?;
-    Some(Component { id, provider, crate_name, path, module, contract, nodes, sha256 })
+    let (service, args) = if m5 {
+        read_process_options(read, component, location, provider, &contract)
+    } else {
+        (false, Vec::new())
+    };
+    Some(Component { id, provider, service, args, crate_name, path, module, contract, nodes, sha256 })
+}
+
+fn read_process_options(
+    read: &mut Read<'_>,
+    raw: &RawComponent,
+    location: &str,
+    provider: ProviderKind,
+    contract: &ContractRef,
+) -> (bool, Vec<String>) {
+    let mode = read.str(&raw.mode, "mode", location, false);
+    let args = read.strings(&raw.args, "args", location);
+    let service = match mode.as_deref() {
+        Some("service")
+            if provider == ProviderKind::Process && contract.major == 1 && contract.minor >= 4 =>
+        {
+            true
+        }
+        Some(_) => {
+            read.error(
+                "WL310",
+                &format!("{location}.mode"),
+                "service mode requires a weave-node 1.4 process",
+            );
+            false
+        }
+        None => false,
+    };
+    if !matches!(raw.args, Raw::Missing) && provider != ProviderKind::Process {
+        read.error("WL310", &format!("{location}.args"), "args are only supported on process components");
+    }
+    if args.iter().any(|arg| arg.contains('\0')) {
+        read.error("WL302", &format!("{location}.args"), "process arguments must not contain NUL");
+    }
+    (service, args)
 }
 
 /// The key a component's provider cannot do without: `crate or path` for a

@@ -147,6 +147,8 @@ fn describe(
     for rev in revisions {
         let contract: ContractRef = rev.name().parse().map_err(|e: weave_contracts::Refused| e.message)?;
         let component = Component {
+            service: false,
+            args: Vec::new(),
             id: id.to_string(),
             provider,
             crate_name: None,

@@ -20,6 +20,12 @@ pub struct HookOutcome {
 /// One loaded artefact (a component, a library, an executable): its
 /// declarations, and the calls the contract has.
 pub trait Backend: Send + Sync {
+    /// End a set's service even when open nodes retain its backend.
+    fn stop_service(&self) {}
+
+    /// Pause a service while staging its replacement, or resume on rollback.
+    fn pause_service(&self, _pause: bool) {}
+
     /// `"library libdemo_kernels-3.so"`: for messages.
     fn describe(&self) -> String;
     /// The contract revision it was bound under (`"weave-node 1.1"`).

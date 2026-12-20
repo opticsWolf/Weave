@@ -343,7 +343,13 @@ pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<
     let revision = component.contract.to_string();
     let backend: Arc<dyn Backend> = match component.provider {
         ProviderKind::Native => Arc::new(library::LibraryBackend::open(&path, &revision, threads)?),
-        ProviderKind::Process => Arc::new(process::ProcessBackend::open(&path, &revision, threads)?),
+        ProviderKind::Process => Arc::new(process::ProcessBackend::open_component(
+            &path,
+            &revision,
+            threads,
+            &component.args,
+            component.service.then_some(place.set_id.as_str()),
+        )?),
         #[cfg(feature = "wasm")]
         ProviderKind::Wasm => {
             let data =
@@ -422,6 +428,7 @@ struct Running {
     digest: String,
     modified: Option<SystemTime>,
     entries: Vec<Arc<KindEntry>>,
+    backend: Arc<dyn Backend>,
 }
 
 impl Running {
@@ -436,7 +443,7 @@ impl Running {
         let modified = source_modified(&artefact);
         let place = Place {
             set_dir: set.dir.clone(),
-            set_id: set.manifest.id.clone(),
+            set_id: if component.service { set.manifest.full_id() } else { set.manifest.id.clone() },
             capabilities: set.manifest.capabilities.clone(),
             project: project.map(Path::to_path_buf),
         };
@@ -453,7 +460,7 @@ impl Running {
                 Arc::new(KindEntry::new(d, backend.clone()))
             })
             .collect();
-        Ok(Running { artefact, digest, modified, entries })
+        Ok(Running { artefact, digest, modified, entries, backend })
     }
 
     fn started(&self) -> Started {
@@ -527,6 +534,7 @@ impl Components {
         let mut kinds = Vec::new();
         for id in ids {
             if let Some((_, r)) = self.running.remove(&id) {
+                r.backend.stop_service();
                 kinds.extend(r.kinds());
             }
             self.staged.remove(&id);
@@ -603,7 +611,7 @@ impl Components {
 
     /// The backend a started component's kinds run on.
     pub fn backend(&self, component: &str) -> Option<Arc<dyn Backend>> {
-        self.running.get(component).and_then(|(_, r)| r.entries.first()).map(|e| e.backend.clone())
+        self.running.get(component).map(|(_, r)| r.backend.clone())
     }
 }
 
@@ -638,12 +646,25 @@ impl Provider for Components {
     fn discard(&mut self, _set: &Planned, component: &Component) {
         self.pending.remove(&component.id);
         if let Some((_, r)) = self.running.remove(&component.id) {
+            r.backend.stop_service();
             self.registry.remove(&r.kinds());
         }
     }
 
     fn stage(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
-        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
+        let old = self.backend(&component.id);
+        if let Some(old) = &old {
+            old.pause_service(true);
+        }
+        let r = match Running::start(set, component, self.threads, self.project.as_deref()) {
+            Ok(running) => running,
+            Err(error) => {
+                if let Some(old) = old {
+                    old.pause_service(false);
+                }
+                return Err(error);
+            }
+        };
         let started = r.started();
         self.staged.insert(component.id.clone(), r);
         Ok(started)
@@ -658,13 +679,19 @@ impl Provider for Components {
         if let Some(r) = self.staged.remove(&component.id) {
             self.registry.insert(&r.entries);
             if let Some((_, running)) = self.running.get_mut(&component.id) {
+                running.backend.stop_service();
                 *running = r;
             }
         }
     }
 
     fn abandon(&mut self, _set: &Planned, component: &Component) {
-        self.staged.remove(&component.id);
+        if let Some(staged) = self.staged.remove(&component.id) {
+            staged.backend.stop_service();
+        }
+        if let Some(old) = self.backend(&component.id) {
+            old.pause_service(false);
+        }
     }
 }
 
