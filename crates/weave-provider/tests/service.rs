@@ -217,6 +217,46 @@ fn a_second_rpc_namespace_claim_is_refused() {
     assert!(duplicate.findings.iter().any(|finding| finding.rule == "WL326"));
 }
 
+#[test]
+fn unknown_ui_kinds_keep_namespace_bound_fallbacks_and_majors_are_checked() {
+    use weave_plugin::ui::UiFallback;
+
+    let root = scratch("m5-ui");
+    fixture(&root);
+    let file = root.join("m5/weave-plugin.toml");
+    let ui = format!(
+        "{}\n[ui]\ncontract = \"weave-agent-ui/1\"\nsurfaces = [\"composer\", \"new_panel\", \"agent_body\"]\ncontrols = [\"new_picker\"]\n",
+        manifest()
+    );
+    std::fs::write(&file, &ui).unwrap();
+    let mut plugin_host = host();
+    plugin_host.native_ui.surfaces.insert("composer".into());
+    let (components, report) = load(&mut plugin_host, std::slice::from_ref(&root));
+    let line = report.get("fixture/m5").unwrap();
+    assert_eq!(line.outcome, Outcome::Loaded, "{report:?}");
+    for kind in ["new_panel", "agent_body", "new_picker"] {
+        assert!(line
+            .findings
+            .iter()
+            .any(|finding| finding.rule == "WL328" && finding.message.contains(kind)));
+    }
+    let binding = plugin_host.loaded["fixture/m5"].ui.as_ref().unwrap();
+    assert_eq!(binding.namespace, "m5");
+    assert_eq!(binding.surfaces[0].fallback, None);
+    assert_eq!(binding.surfaces[1].fallback, Some(UiFallback::UnknownDock));
+    assert_eq!(binding.surfaces[2].fallback, Some(UiFallback::UnknownBody));
+    assert_eq!(binding.controls[0].fallback, Some(UiFallback::OpaqueControl));
+    drop(components);
+
+    std::fs::write(file, ui.replace("weave-agent-ui/1", "weave-agent-ui/2")).unwrap();
+    let (_, refused) = load(&mut host(), &[root]);
+    let line = refused.sets.first().unwrap();
+    assert_eq!(line.outcome, Outcome::Refused, "{refused:?}");
+    assert!(line.findings.iter().any(|finding| finding.rule == "WL329"
+        && finding.message.contains("weave-agent-ui/1")
+        && finding.message.contains("weave-agent-ui/2")));
+}
+
 #[cfg(windows)]
 #[test]
 fn hard_killing_the_host_ends_its_service_process() {

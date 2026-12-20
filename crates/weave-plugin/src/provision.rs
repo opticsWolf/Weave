@@ -227,6 +227,11 @@ impl Release {
                     .or_else(|| manifest.components.first())
                     .map(|component| format!("{}.{}", component.contract.major, component.contract.minor)),
                 "weave-control" => Some("1.0".to_string()),
+                "weave-agent-ui" => manifest
+                    .ui
+                    .as_ref()
+                    .and_then(|ui| ui.contract.split_once('/'))
+                    .map(|(_, revision)| revision.to_string()),
                 _ => continue,
             };
             if !have.as_deref().is_some_and(|have| compatible_revision(want, have)) {

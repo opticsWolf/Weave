@@ -34,6 +34,7 @@ pub mod manifest;
 pub mod namespace;
 pub mod provision;
 pub mod resolve;
+pub mod ui;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -182,6 +183,7 @@ pub struct LoadedComponent {
 #[derive(Clone, Debug)]
 pub struct LoadedSet {
     pub manifest: Manifest,
+    pub ui: Option<ui::UiBinding>,
     pub dir: PathBuf,
     pub components: Vec<LoadedComponent>,
     /// Components the host skipped (no provider or crate yet), with why.
@@ -369,6 +371,7 @@ pub struct Host {
     pub loaded: BTreeMap<String, LoadedSet>,
     pub reserved_rpc: HashSet<String>,
     pub catalog: provision::Catalog,
+    pub native_ui: ui::UiRegistry,
     /// Port types the host's registry knows, for the declaration lint
     /// (`None` skips the type check).
     pub known_types: Option<HashSet<String>>,
@@ -383,6 +386,7 @@ impl Host {
             loaded: BTreeMap::new(),
             reserved_rpc: HashSet::new(),
             catalog: provision::Catalog::bundled(),
+            native_ui: ui::UiRegistry::default(),
             known_types: None,
         }
     }
@@ -557,6 +561,7 @@ impl Host {
             )),
         }
 
+        let ui = self.native_ui.bind(&planned.manifest, &mut findings);
         line.outcome = Outcome::Loaded;
         line.kinds = all;
         line.findings = findings.clone();
@@ -565,6 +570,7 @@ impl Host {
             id,
             LoadedSet {
                 manifest: planned.manifest,
+                ui,
                 dir: planned.dir,
                 components: registered,
                 skipped,
@@ -1070,6 +1076,7 @@ impl Host {
                 })).collect::<Vec<_>>(),
                 "skipped": s.skipped.iter().map(|(c, why)| json!({"id": c.id, "why": why})).collect::<Vec<_>>(),
                 "granted": s.granted.to_json(),
+                "ui": s.ui,
                 "badge": s.findings.iter().filter(|f| f.severity != Severity::Info).count(),
                 "unreviewed": is_scratch(&s.manifest.id),
             })).collect::<Vec<_>>(),

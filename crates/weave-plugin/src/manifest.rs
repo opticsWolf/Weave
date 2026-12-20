@@ -25,6 +25,7 @@ use weave_contracts::{ContractRef, Policy};
 use weave_lint::{Finding, Severity};
 
 use crate::capability::Capabilities;
+use crate::ui::{UiDeclaration, CONTRACT as UI_CONTRACT};
 
 /// The file a plugin set has at its root.
 pub const FILE_NAME: &str = "weave-plugin.toml";
@@ -136,6 +137,7 @@ pub struct Manifest {
     pub license: Option<String>,
     pub rpc: Option<String>,
     pub calls: Vec<String>,
+    pub ui: Option<UiDeclaration>,
     pub requires: Vec<Requirement>,
     pub capabilities: Capabilities,
     pub components: Vec<Component>,
@@ -171,6 +173,7 @@ impl Manifest {
             "license": self.license,
             "rpc": self.rpc,
             "calls": self.calls,
+            "ui": self.ui,
             "requires": self.requires.iter().map(|r| json!({"id": r.id, "versions": r.versions.to_string()}))
                 .collect::<Vec<_>>(),
             "capabilities": self.capabilities.to_json(),
@@ -235,6 +238,8 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL325", Severity::Error, "a short set id that names more than one loaded set"),
     ("WL326", Severity::Error, "an invalid, reserved, or duplicate RPC namespace"),
     ("WL327", Severity::Error, "the release catalog pairing is incompatible"),
+    ("WL328", Severity::Warning, "a native UI surface or control uses its fallback"),
+    ("WL329", Severity::Error, "an unsupported UI contract or missing RPC binding"),
 ];
 
 /// `"acme/tools"`.
@@ -369,6 +374,8 @@ struct RawManifest {
     #[serde(default)]
     capabilities: Raw<toml::Table>,
     #[serde(default)]
+    ui: Raw<RawUi>,
+    #[serde(default)]
     component: Raw<Vec<Raw<RawComponent>>>,
     #[serde(default)]
     types: Raw<BTreeMap<String, Raw<RawType>>>,
@@ -418,6 +425,16 @@ struct RawPlugin {
     calls: Raw<Vec<Raw<String>>>,
     #[serde(default)]
     requires: Raw<Vec<Raw<String>>>,
+}
+
+#[derive(Deserialize)]
+struct RawUi {
+    #[serde(default)]
+    contract: Raw<String>,
+    #[serde(default)]
+    surfaces: Raw<Vec<Raw<String>>>,
+    #[serde(default)]
+    controls: Raw<Vec<Raw<String>>>,
 }
 
 /// One `[[component]]`.
@@ -699,13 +716,17 @@ struct PluginIr {
 /// error refused it, and the findings either way.
 fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
     let mut read = Read::new(&raw.written, &raw.plugin);
-    // The keys of the root table are named for the format 1.0 writes: the
-    // `format` key itself has not been read yet.
-    read.unknown("", ROOT_KEYS);
     let format = read_format(&mut read, raw, policy);
+    let m5 = format.minor >= 2;
+    let mut keys = ROOT_KEYS.to_vec();
+    if m5 {
+        keys.push("ui");
+    }
+    read.unknown("", &keys);
     let plugin = read_plugin(&mut read, raw, &format);
-    let capabilities = read_capabilities(&mut read, raw, format.minor >= 2);
-    let components = read_components(&mut read, raw, &plugin.id, format.minor >= 2);
+    let capabilities = read_capabilities(&mut read, raw, m5);
+    let components = read_components(&mut read, raw, &plugin.id, m5);
+    let ui = if m5 { read_ui(&mut read, &raw.ui, plugin.rpc.is_some()) } else { None };
     if plugin.rpc.is_some() && !components.iter().any(|component| component.service) {
         read.error("WL326", "plugin.rpc", "an RPC namespace needs a service component");
     }
@@ -730,6 +751,7 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
         license: plugin.license,
         rpc: plugin.rpc,
         calls: plugin.calls,
+        ui,
         requires: plugin.requires,
         capabilities,
         components,
@@ -741,6 +763,39 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     (Some(manifest), read.findings)
 }
 
+fn read_ui(read: &mut Read<'_>, raw: &Raw<RawUi>, has_namespace: bool) -> Option<UiDeclaration> {
+    let ui = match raw {
+        Raw::Missing => return None,
+        Raw::Value(ui) if read.is_table("ui") => ui,
+        _ => {
+            read.error("WL302", "ui", "[ui] is a table");
+            return None;
+        }
+    };
+    read.unknown("ui", &["contract", "surfaces", "controls"]);
+    let contract = read.str(&ui.contract, "contract", "ui", true)?;
+    if contract != UI_CONTRACT {
+        read.error(
+            "WL329",
+            "ui.contract",
+            format!("UI contract {contract:?} is unsupported; this Weave binds {UI_CONTRACT}"),
+        );
+    }
+    if !has_namespace {
+        read.error("WL329", "ui.contract", "a UI declaration requires the set's plugin.rpc namespace");
+    }
+    let surfaces = read.strings(&ui.surfaces, "surfaces", "ui");
+    let controls = read.strings(&ui.controls, "controls", "ui");
+    for (key, values) in [("surfaces", &surfaces), ("controls", &controls)] {
+        let mut seen = BTreeSet::new();
+        for value in values {
+            if value.is_empty() || !seen.insert(value) {
+                read.error("WL302", &format!("ui.{key}"), format!("invalid or repeated kind {value:?}"));
+            }
+        }
+    }
+    Some(UiDeclaration { contract, surfaces, controls })
+}
 /// The format the document claims: reading it first is what tells the 1.1
 /// keys from the 1.0 ones.
 fn read_format(read: &mut Read<'_>, raw: &RawManifest, policy: Policy) -> ContractRef {
