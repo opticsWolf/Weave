@@ -26,10 +26,12 @@ import io
 import json
 import math
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -381,6 +383,34 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(progress, [0.5])
         self.assertEqual(streamed, [("y", 1.0)])
         worker.stop()
+
+    def test_stdin_eof_exits_while_a_compute_is_waiting(self):
+        worker = self.start('''\
+import threading
+from weave_node import Display, node
+
+@node(outputs={"y": "float"}, category="Test", description="waits", controls=(Display("status"),))
+def Wait(ctx=None) -> float:
+    ctx.display("status", "running")
+    threading.Event().wait()
+    return 0.0
+''')
+        started = queue.Queue()
+
+        def read_display():
+            worker.read()
+            worker.send({"op": "compute", "kind": "Wait", "inputs": [], "params": {}})
+            started.put(worker.read_until("display", "error")[0])
+
+        threading.Thread(target=read_display, daemon=True).start()
+        try:
+            self.assertEqual(started.get(timeout=8)["op"], "display")
+            worker.proc.stdin.close()
+            self.assertEqual(worker.proc.wait(timeout=8), 0)
+        finally:
+            if worker.proc.poll() is None:
+                worker.proc.kill()
+                worker.proc.wait(timeout=8)
 
     def test_a_failing_compute_reports_an_error_and_the_worker_carries_on(self):
         worker = self.start()

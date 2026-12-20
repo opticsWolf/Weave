@@ -153,10 +153,14 @@ pub fn serve(plugin: &'static Plugin) -> ! {
         let cancel = cancel.clone();
         std::thread::spawn(move || {
             let mut input = BufReader::new(io::stdin());
-            while let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) {
+            loop {
+                let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) else {
+                    std::process::exit(0);
+                };
+                let bye = header["op"] == "bye";
                 if header["op"] == "cancel" {
                     cancel.store(true, Ordering::Relaxed);
-                } else if tx.send((header, payload)).is_err() {
+                } else if tx.send((header, payload)).is_err() || bye {
                     break;
                 }
             }

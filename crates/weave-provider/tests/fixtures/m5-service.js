@@ -89,5 +89,10 @@ process.stdin.on("data", chunk => {
         handle(request);
     }
 });
-process.stdin.on("end", () => process.exit(0));
+if (process.env.WEAVE_M5_TEST_ORPHAN_HOST) {
+    // The test isolates OS supervision from the normal EOF shutdown path.
+    setInterval(() => {}, 60000);
+} else {
+    process.stdin.on("end", () => process.exit(0));
+}
 frame({op: "hello", revision: "weave-node 1.4", pid: process.pid});

@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -450,7 +450,7 @@ fn speaks(hello: &Json, bound: &str) -> Option<u32> {
 }
 
 struct Worker {
-    child: Child,
+    child: lifetime::ManagedChild,
     stdin: BufWriter<ChildStdin>,
     frames: Receiver<Frame>,
     /// The tail of what a Python worker said on stderr: where a
@@ -626,6 +626,7 @@ pub struct ProcessBackend {
 }
 
 mod detached;
+mod lifetime;
 mod service;
 
 impl ProcessBackend {
@@ -772,19 +773,18 @@ impl Launch {
 
     fn spawn_once(&self) -> Result<Worker, StartFailure> {
         let python = is_python(&self.exe);
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        command
             .env("WEAVE_NODE_THREADS", self.threads.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // A kernel shows its own stderr; a Python worker's is read here
             // (and forwarded) so a failed start can name its missing module.
-            .stderr(if python { Stdio::piped() } else { Stdio::inherit() })
-            .spawn()
-            .map_err(|e| StartFailure {
-                message: format!("{}: {e}", self.source.display()),
-                stderr: String::new(),
-            })?;
+            .stderr(if python { Stdio::piped() } else { Stdio::inherit() });
+        let mut child = lifetime::spawn(command).map_err(|e| StartFailure {
+            message: format!("{}: {e}", self.source.display()),
+            stderr: String::new(),
+        })?;
         let pid = child.id();
         // A kernel shows its own stderr, so only a Python worker's is piped,
         // and only a worker has a tail to read and an end to wait for.
@@ -792,17 +792,19 @@ impl Launch {
         let stdin = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let stdout = child.stdout.take().expect("piped stdout");
         let (tx, frames) = mpsc::channel();
-        std::thread::Builder::new()
-            .name(format!("weave-process-{pid}"))
-            .spawn(move || {
-                let mut r = BufReader::new(stdout);
-                while let Ok(Some(frame)) = wire::read_frame(&mut r) {
-                    if tx.send(frame).is_err() {
-                        break;
-                    }
+        let reader = std::thread::Builder::new().name(format!("weave-process-{pid}")).spawn(move || {
+            let mut r = BufReader::new(stdout);
+            while let Ok(Some(frame)) = wire::read_frame(&mut r) {
+                if tx.send(frame).is_err() {
+                    break;
                 }
-            })
-            .map_err(|e| StartFailure { message: e.to_string(), stderr: String::new() })?;
+            }
+        });
+        if let Err(error) = reader {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(StartFailure { message: error.to_string(), stderr: String::new() });
+        }
         let mut w = Worker { child, stdin, frames, stderr, pid, minor: 0 };
         let hello = match w.recv(Duration::from_secs(30)) {
             Ok(Some(h)) => h.0,

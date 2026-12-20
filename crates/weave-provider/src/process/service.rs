@@ -3,10 +3,11 @@
 
 //! One child, supervised for the life of a loaded set.
 
-use super::{detached::Detached, io_result, Declaration, Frame, Host, Launch, Worker};
+use super::{
+    detached::Detached, io_result, lifetime::ManagedChild, Declaration, Frame, Host, Launch, Worker,
+};
 use serde_json::json;
 use std::collections::HashMap;
-use std::process::Child;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
@@ -120,7 +121,7 @@ impl Drop for Service {
 }
 
 struct Running {
-    child: Child,
+    child: ManagedChild,
     frames: Receiver<Frame>,
     writer: Sender<Frame>,
     active: Option<Active>,

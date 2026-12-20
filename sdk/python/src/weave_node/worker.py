@@ -178,10 +178,11 @@ class _WorkerUI:
 class _Channel:
     """The protocol's pipes: frames out under a lock, frames in off a reader thread."""
 
-    def __init__(self, wire: Any, inp: BinaryIO, out: BinaryIO) -> None:
+    def __init__(self, wire: Any, inp: BinaryIO, out: BinaryIO, exit_on_eof: bool) -> None:
         self.wire = wire
         self.inp = getattr(inp, "raw", inp)
         self.out = out
+        self.exit_on_eof = exit_on_eof
         self.frames: "queue.Queue[Optional[Any]]" = queue.Queue()
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
@@ -208,8 +209,12 @@ class _Channel:
                     self.cancelled.set()
                     continue
                 self.frames.put(frame)
+                if frame[0].get("op") == "bye":
+                    return
         except Exception as exc:  # noqa: BLE001 - a broken pipe ends the worker
             print(f"weave_node.worker: {exc}", file=sys.stderr)
+        if self.exit_on_eof:
+            os._exit(0)
         self.frames.put(None)
 
 
@@ -503,14 +508,14 @@ class Worker:
     ``instances``, ``lock`` or ``frames``: a worker keeps nothing else.
     """
 
-    def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO) -> None:
+    def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO, *, exit_on_eof: bool = False) -> None:
         from weave_node import wire
         self.wire = wire
         # Pre-warm NumPy before starting the stdin reader thread so Windows
         # DLL/CRT initialization never contends with the blocked reader.
         wire._numpy()
         self.defs = {d.__name__: d for d in defs}
-        self.channel = _Channel(wire, inp, out)
+        self.channel = _Channel(wire, inp, out, exit_on_eof)
         self.threads = 1
         self.residents = _Residents()
 
@@ -572,7 +577,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception:  # noqa: BLE001 - the host reads why from stderr
         traceback.print_exc()
         return 1
-    return Worker(defs, inp, out).run()
+    return Worker(defs, inp, out, exit_on_eof=True).run()
 
 
 if __name__ == "__main__":
