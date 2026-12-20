@@ -376,7 +376,9 @@ fn a_completion_wakes_the_downstream_node_on_the_next_step_and_clears_detached()
 #[test]
 fn a_completion_from_a_run_the_node_no_longer_owns_is_dropped() {
     let mut eng = Engine::new();
-    let (det, record) = Detacher::new(2, Duration::from_millis(2));
+    // Long enough that the detached window cannot close before the loop sees it
+    // even when a shared runner delays the pool job by several milliseconds.
+    let (det, record) = Detacher::new(4, Duration::from_millis(100));
     let d = eng.add_node(&detacher_spec(true), Box::new(det));
     let mut flight = Flight::default();
     // A manual node runs once, on the tick its flight was asked for it.
@@ -394,7 +396,7 @@ fn a_completion_from_a_run_the_node_no_longer_owns_is_dropped() {
     assert!(!flight.is_detached(d));
     assert!(flight.detached_running().is_empty());
 
-    let settle = Instant::now() + Duration::from_millis(250);
+    let settle = Instant::now() + Duration::from_millis(600);
     while Instant::now() < settle {
         flight.step(&mut eng);
         std::thread::sleep(Duration::from_millis(2));
@@ -420,8 +422,6 @@ fn graph_start_reports_a_detached_run_and_an_unrelated_evaluation_never_waits_fo
         .as_str()
         .unwrap()
         .to_string();
-    let other =
-        ok(&mut c, &mut s, "node.add", json!({"kind": "Doubler"}))["uid"].as_str().unwrap().to_string();
 
     let started = ok(&mut c, &mut s, "graph.start", json!({}));
     assert!(
@@ -438,8 +438,12 @@ fn graph_start_reports_a_detached_run_and_an_unrelated_evaluation_never_waits_fo
     assert_eq!(described["inputs_changed"], json!(false));
 
     // No background job is out, so a blocking evaluation of another node
-    // returns at once instead of waiting for the run.
+    // returns at once instead of waiting for the run. Add that node after the
+    // detached one started so it is not itself a background job racing the
+    // tick that reports the detach.
     assert!(!c.evaluating(), "a detached run holds no background job");
+    let other =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "Doubler"}))["uid"].as_str().unwrap().to_string();
     let t0 = Instant::now();
     let evaluated = ok(&mut c, &mut s, "graph.evaluate", json!({"roots": [other]}));
     assert!(t0.elapsed() < Duration::from_millis(80), "graph.evaluate waited on the detached run");

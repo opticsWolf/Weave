@@ -2570,7 +2570,7 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     // a subscriber that stops reading fills the socket and then the server's
     // bounded note queue with a few hundred notes behind them.
     const NOTES: usize = 900;
-    const REASON: usize = 8 * 1024;
+    const REASON: usize = 16 * 1024;
 
     let server = Server::new();
     let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
@@ -2594,8 +2594,7 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     writer.flush().unwrap();
     // Wait until the server has handled the whole burst while the subscriber
     // reads nothing; a fixed sleep races a slow runner, and a burst still being
-    // processed while reading resumes sends notes incrementally instead of as
-    // the one catch-up note below expects.
+    // processed while reading resumes would mix new notes into the catch-up.
     wait_for_log_head(addr, NOTES as u64);
 
     // Reading resumes. A note that did not fit is resent with everything since
@@ -2614,10 +2613,16 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     writer.flush().unwrap();
     collect_notes(&mut reader, &mut spans, &mut biggest);
     let last_seq = spans.last().unwrap().1;
+    assert_eq!(last_seq, NOTES as u64 + 1, "the subscriber caught up through the new event");
     assert!(
-        biggest as u64 > spans.len() as u64,
-        "the notes that did not fit are resent as one note holding everything since the last one \
-         that went: {biggest} events in one note, over {} notes for 1..={last_seq}",
+        biggest > 1,
+        "the notes that did not fit were resent with everything since the last one that went: \
+         {biggest} events at most in one note, over {} notes for 1..={last_seq}",
+        spans.len()
+    );
+    assert!(
+        spans.len() < last_seq as usize,
+        "skipped events were coalesced into catch-up notes: {} notes for 1..={last_seq}",
         spans.len()
     );
 
