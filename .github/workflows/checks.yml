@@ -37,6 +37,10 @@
 # are exempt and both are the record rather than a guide: `docs/archive/**` is
 # the retired Qt/Python tree, and `docs/analysis/**` is the audit that named this
 # drift and quotes the old paths on purpose.
+#
+# `structural-gates` is the fifth job: it runs the CodeRadar structural audit
+# helpers' self-tests and the `WeaveWindow` coupling gate on
+# `apps/weave-gpui/src`, so schema drift or new window coupling fails CI.
 
 name: checks
 
@@ -265,3 +269,22 @@ jobs:
             "$(grep -rEn --include='*.rs' 'weave\.sdk' $dirs \
                | grep -Ev '^crates/weave-provider/src/process\.rs:' || true)"
           [ "$status" -eq 0 ]
+
+  structural-gates:
+    name: structural-gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: spaghetti self-test
+        run: python tools/coderadar/spaghetti.py --self-test
+
+      - name: win_coupling self-test
+        run: python tools/coderadar/win_coupling.py --self-test
+
+      - name: win_coupling gate
+        run: python tools/coderadar/win_coupling.py apps/weave-gpui/src --gate
