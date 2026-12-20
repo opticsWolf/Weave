@@ -188,7 +188,7 @@ The tables mirror the three Macrame designs, which are documented at the top of 
 
 **Indexes:** full-text indexes on `Entry.text` and `Turn.text`.
 
-### 4.3 Ops (about 30 new; 48 → about 78)
+### 4.3 Ops (about 30 new; 48 → about 78; as built 37, 48 → 85, see §4.5)
 
 | Group | Ops | Notes |
 |---|---|---|
@@ -220,6 +220,21 @@ The tables mirror the three Macrame designs, which are documented at the top of 
 - **Crash:** with `okf serve` killed hard while it holds the write lock, the next open starts a new server at once, with no manual cleanup.
 - **Large content:** a 1 MiB tool result stored as a blob reads back exactly. If Ladybug `BLOB` columns prove slow at that size, blobs move to content-addressed files under `<db>.blobs/` with the same hash contract. That is an OKFgraph-internal change.
 - Released as **OKFgraph 0.20.0** on crates.io and PyPI.
+
+### 4.5 As built (M1, OKFgraph `dev_weave`, 2026-12-20)
+
+Where the build differs from §4.2–4.4:
+
+- **37 ops, not about 30** (48 → 85). The additions over §4.3 are `transcript_redact`, `transcript_path`, `history_run`, `history_turns`, `history_compactions`, `history_touched` and `history_used`.
+- **Plan conflicts are data, not errors.** A plan or task write with a stale `expected_revision`, on a closed task, on a task another agent has claimed, or a second `plan_start`, returns `outcome: "conflict"` with `reason` (`stale_revision` \| `task_closed` \| `claimed` \| `plan_exists`) and the current state; nothing is written. `REVISION_CONFLICT` is kept for a stale `expected_seq` on `transcript_append`. This changes the `task_claim` race in §4.4: the loser gets a `claimed` conflict, not an error. Silk's M2 port must branch on `outcome`.
+- **Versioned rows instead of relationships for plans and heads.** The current row keeps the plain key (`conv_id`, `plan_id`, `plan|task`); older versions get a suffixed key (`conv|v<N>`, `plan|r<rev>`, `plan|task|v<N>`) and a `valid_to`. `as_of` reads pick the version that was valid then. So `HEAD_OF`, `HAS_TASK`, `HAS_REVISION`, `CLAIMED_BY`, `DONE_BY` and the new `SUPERSEDES` endpoints are not built; the keys and columns carry the same links.
+- **Deferred:** `TOUCHED` (needs CodeRadar's `CodeEntity` anchors; `history_touched` reads the turn's `files` column for now) and `SUBTASK_OF` (`Task.parent` is a column). Both can be added later without changing an op.
+- **Relationships built:** `PARENT`, `IN_CONV`, `FORKED_FROM`, `REPLACES`, `HAS_BLOB`, `IN_RUN`, `BY_AGENT`, `COMPACTS`. FTS covers `Entry.text`, `Turn.text` and `Run.goal`.
+- **Blobs:** an offloaded entry keeps `content: ""` (text) or `null` (structured) and the hash, not a 4 KiB `preview`. Readers that list entries show the size and fetch with `blob_get` (range read, default 1 MiB, max 4 MiB). **Carry forward to M7:** the §9.3 contract (`{preview, size, mime, blob}`) stays unchanged; Silk builds `preview` itself (see §9.3).
+- **Carry forward to M2:** Silk's `TaskLedger` port branches on `outcome` (`applied` \| `conflict` \| `no_plan`) and maps each conflict `reason` to its own result type. A conflict is never treated as an RPC or database failure.
+- **New error codes:** `REVISION_CONFLICT`, `UNKNOWN_CONVERSATION`, `UNKNOWN_ENTRY`, `UNKNOWN_BLOB`, `UNKNOWN_RUN`.
+- **Checkpoint policy (the latency finding).** Ladybug keeps a version of a row per `SET` until a checkpoint. The head row is updated on every append, so latency grew linearly (3.5 → 6 ms over 5,000 appends) and the automatic checkpoint stalled for about 6 s. An explicit `CHECKPOINT` costs about 150 ms at any interval, so the store now runs one every 1,000 session writes. Measured through the Router over 10,000 appends: p50 3.74 ms, p95 4.19 ms, p99 5.16 ms, max 239 ms (a checkpoint). The bar in §4.4 is met. Later option: an idle-time checkpoint in `okf serve`, which would take the 239 ms off the write path.
+- **Tests:** `tests/session_ops.rs` (append/path/head versions, blobs, compact/rewind/fork/context, plan conflicts and `as_of`, an 8-thread claim race, history and reap, export/import round trip), an HTTP round trip in `server`, the v11 → v12 migration test, and an ignored latency bench (`append_latency_bench`, asserts p95 < 5 ms).
 
 ## 5. Silk session store on OKFgraph
 
@@ -475,6 +490,7 @@ The methods are in the declaring set's namespace (for Silk, `silk.prompt.submit`
 **Large content never rides the RPC by default:**
 - `history.page` returns a bounded page: at most 50 entries and 256 KiB per response.
 - A tool result or message over 4 KiB arrives as `{preview, size, mime, blob}`, where `preview` is the first 4 KiB as text and `blob` is the BLAKE3 hash (§4.3).
+  - OKFgraph stores no preview (§4.5). A helper in `silk-ledger` builds it with `blob_get {hash, offset: 0, len: 4096}`, cuts the text back to the last whole UTF-8 character, and caches it by hash, since blobs never change. One `history.page` makes at most one such call per offloaded entry the first time; after that the cache answers.
 - Folded tool calls show the preview. Expanding one calls `blob.get {hash, offset, len}` in chunks of at most 256 KiB, and the view loads more chunks as the user scrolls.
 - Live `detached` deltas follow the same rule. A tool result in a live run is sent as a preview plus its hash once stored, not as the full text.
 - The view caches fetched chunks per hash and drops them when it scrolls far away.
