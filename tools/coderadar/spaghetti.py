@@ -307,6 +307,21 @@ def check_functions_schema() -> int:
     return failures
 
 
+def check_group_by_type() -> int:
+    """Generic type names like `NodeRef<'a>` group under their bare name (N32)."""
+    sample = [
+        {"file_path": "crates/weave-core/src/engine/node_ref.rs", "parent_class": "NodeRef<'a>"},
+        {"file_path": "crates/weave-view/src/canvas.rs", "parent_class": "canvas::CanvasView<C>"},
+    ]
+    grouped = group_by_type(sample)
+    failures = 0
+    for name in ("NodeRef", "CanvasView"):
+        if len(grouped.get(name, [])) != 1:
+            failures += 1
+            print(f"self-test: group_by_type missed generic type {name!r}: {list(grouped.keys())!r}")
+    return failures
+
+
 def self_test() -> int:
     """Check the smell filter and schema guards against recorded rows.
 
@@ -314,13 +329,19 @@ def self_test() -> int:
     or returns an empty payload for either query, turns the counts into silent
     zeroes.
     """
-    failures = check_smell_filter() + check_smell_schema() + check_functions_schema()
+    failures = (
+        check_smell_filter()
+        + check_smell_schema()
+        + check_functions_schema()
+        + check_group_by_type()
+    )
     if failures:
         print(f"self-test: FAILED ({failures} check(s))")
         return 1
     print("self-test: filter_smells matches the recorded smell rows")
     print("self-test: validate_smell_schema refuses empty and malformed payloads")
     print("self-test: validate_functions_schema refuses empty and malformed payloads")
+    print("self-test: group_by_type strips generic parameters for --types lookup")
     return 0
 
 
@@ -332,13 +353,14 @@ def load_prod_functions(repo: Path) -> List[dict]:
 
 
 def group_by_type(funcs: List[dict]) -> Dict[str, List[dict]]:
-    """Each type's methods, keyed by the type's bare name."""
+    """Each type's methods, keyed by the type's bare name (without `<...>`)."""
     by_type: Dict[str, List[dict]] = collections.defaultdict(list)
     for f in funcs:
         parent = f.get("parent_class") or ""
         if not parent:
             continue
-        by_type[parent.split("::")[-1]].append(f)
+        bare = parent.split("::")[-1].split("<", 1)[0]
+        by_type[bare].append(f)
     return by_type
 
 

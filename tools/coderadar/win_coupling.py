@@ -104,12 +104,16 @@ def count_file(lines: list[str], carriers: set[str]) -> dict[str, int]:
 def analyze(src_dir: str) -> dict:
     """Analyze `src_dir`, returning carriers, per-file counts, totals and sum."""
     texts = read_rs_files(src_dir)
+    if not texts:
+        raise RuntimeError(f"no .rs files found in {src_dir!r}; check the source directory path")
     carriers = find_carriers(texts)
     counts = {name: count_file(lines, carriers) for name, lines in texts.items()}
     total = {kind: 0 for kind in KINDS}
     for file_counts in counts.values():
         for kind in KINDS:
             total[kind] += file_counts[kind]
+    if sum(total.values()) == 0:
+        raise RuntimeError(f"no functions found in {src_dir!r}; check the source directory path")
     coupled = total["method"] + total["param"] + total["carrier"]
     return {
         "carriers": sorted(carriers),
@@ -244,6 +248,25 @@ def check_gate_cases(mixed: dict, clean: dict) -> int:
     return failures
 
 
+def rejects_snippet(files: dict[str, str]) -> bool:
+    """Whether `analyze` refuses a directory with these synthetic files."""
+    try:
+        analyze_snippet(files)
+    except RuntimeError:
+        return True
+    return False
+
+
+def check_empty_cases() -> int:
+    """Empty or function-less directories must fail rather than pass (N31)."""
+    failures = 0
+    for label, files in (("empty-dir", {}), ("no-functions", {"empty.rs": "pub struct Empty;\n"})):
+        if not rejects_snippet(files):
+            failures += 1
+            print(f"self-test: {label} accepted instead of rejected")
+    return failures
+
+
 def self_test() -> int:
     """Check `analyze` and `--gate` against synthetic Rust snippets."""
     failures = 0
@@ -255,12 +278,12 @@ def self_test() -> int:
     if clean != EXPECTED_CLEAN:
         failures += 1
         print(f"self-test: clean snippet: expected {EXPECTED_CLEAN!r}, got {clean!r}")
-    failures += check_gate_cases(mixed, clean)
+    failures += check_gate_cases(mixed, clean) + check_empty_cases()
     if failures:
         print(f"self-test: FAILED ({failures} check(s))")
         return 1
     print("self-test: analyze counts carrier structs, methods, params and clean helpers")
-    print("self-test: --gate rejects carriers and over-limit counts")
+    print("self-test: --gate rejects carriers, over-limit counts and empty directories")
     return 0
 
 
@@ -296,7 +319,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.self_test:
         return self_test()
-    report = analyze(args.src)
+    try:
+        report = analyze(args.src)
+    except RuntimeError as err:
+        print(f"win_coupling: {err}", file=sys.stderr)
+        return 2
     print_report(report)
     if not args.gate:
         return 0
