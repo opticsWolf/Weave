@@ -224,7 +224,7 @@ pub const TABLE: &[Revision] = &[
         status: Status::Stable,
         binders: &[Binder::Process],
         files: files!("weave-node/1.4": "process.md"),
-        frozen: Some("7c10b170425567bb7daa89f344781ae524b4521aa674eea5280c150d7960f6b5"),
+        frozen: Some("5dc441abb27b44369fdaa9b7bed8c1ad97acb3ef16761e74ee4a43c8674fb904"),
         summary: "The service process binding with detached live computations, namespaced RPC, and scoped control.",
     },
     Revision {

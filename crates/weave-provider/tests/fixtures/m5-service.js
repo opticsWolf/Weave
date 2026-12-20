@@ -3,7 +3,8 @@
 
 const fs = require("node:fs");
 const args = process.argv.slice(2);
-const kinds = ["M5Counter", "M5Second"];
+const kinds = ["M5Counter", "M5Second", "M5Stream", "M5Wait"];
+const detached = new Set();
 
 function frame(header) {
     const text = Buffer.from(JSON.stringify(header));
@@ -35,6 +36,22 @@ function handle(request) {
             break;
         case "compute": {
             if (request.state === "crash") process.exit(17);
+            if (request.can_detach && request.kind === "M5Stream") {
+                frame({op: "detached", instance: request.instance});
+                for (let index = 0; index < 10000; index++) {
+                    frame({op: "stream", instance: request.instance, port: "arg", value: {text: `Δ${index}\r\n`}});
+                }
+                frame({op: "pulse", instance: request.instance, port: "done"});
+                frame({op: "progress", instance: request.instance, done: 1});
+                frame({op: "finished", instance: request.instance, outputs: [["count", {int: 10000}]]});
+                break;
+            }
+            if (request.can_detach && request.kind === "M5Wait") {
+                detached.add(request.instance);
+                frame({op: "detached", instance: request.instance});
+                frame({op: "display", instance: request.instance, name: "status", value: {text: "waiting"}});
+                break;
+            }
             const count = Number(request.state ?? 0) + 1;
             frame({op: "set_state", state: String(count)});
             frame({op: "result", outputs: [
@@ -49,6 +66,12 @@ function handle(request) {
             break;
         case "on_finished":
             frame({op: "hook_result", effects: []});
+            break;
+        case "cancel":
+            if (detached.delete(request.instance)) {
+                frame({op: "finished", instance: request.instance,
+                    error: {code: "cancelled", message: "fixture received cancel"}});
+            }
             break;
     }
 }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use weave_core::declaration::Declaration;
+use weave_core::node::LiveHandle;
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
 /// Effects and optional state delta returned by a 1.3 `on_action` or `on_finished` hook.
@@ -15,6 +16,20 @@ use weave_protocol::{HookKind, Host, UiEffect, Value};
 pub struct HookOutcome {
     pub effects: Vec<UiEffect>,
     pub state: Option<String>,
+}
+
+pub struct LiveCompute<'a> {
+    pub instance: u64,
+    pub kind: &'a str,
+    pub inputs: Vec<(String, Value)>,
+    pub params: serde_json::Map<String, Json>,
+    pub state: Option<String>,
+    pub live: Option<LiveHandle>,
+}
+
+pub enum ComputeReply {
+    Outputs(Vec<(String, Value)>),
+    Detached,
 }
 
 /// One loaded artefact (a component, a library, an executable): its
@@ -59,6 +74,13 @@ pub trait Backend: Send + Sync {
         let _ = instance;
         self.compute(kind, inputs, params, state, host)
     }
+    fn compute_live(&self, call: LiveCompute<'_>, host: &mut dyn Host) -> Result<ComputeReply, String> {
+        self.compute_for(call.instance, call.kind, call.inputs, call.params, call.state, host)
+            .map(ComputeReply::Outputs)
+    }
+
+    fn cancel_detached(&self, _instance: u64) {}
+
     /// Node *instance* is gone: drop whatever live instance is kept for it.
     fn release(&self, instance: u64) {
         let _ = instance;

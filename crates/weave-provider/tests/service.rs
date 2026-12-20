@@ -5,7 +5,10 @@ mod common;
 
 use common::{host, load, scratch, Doc};
 use std::path::Path;
-use weave_core::Value;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+use weave_core::node::{DetachedOutcome, LiveEffect, LiveFrame};
+use weave_core::{NodeId, Value};
 use weave_plugin::{Always, Outcome};
 
 fn manifest() -> &'static str {
@@ -23,7 +26,7 @@ path = "service.js"
 contract = "weave-node 1.4"
 mode = "service"
 args = ['--literal $HOME "with spaces"']
-nodes = ["M5Counter", "M5Second"]
+nodes = ["M5Counter", "M5Second", "M5Stream", "M5Wait"]
 "#
 }
 
@@ -37,6 +40,30 @@ fn fixture(root: &Path) {
 fn set_dirty(doc: &mut Doc, uid: &str) {
     let id = doc.id(uid);
     doc.engine.lock().unwrap().set_dirty(id);
+}
+
+fn start_detached(doc: &mut Doc, uid: &str) -> (NodeId, Receiver<LiveFrame>) {
+    let node = doc.id(uid);
+    let (tx, rx) = mpsc::channel();
+    let mut job = doc.engine.lock().unwrap().prepare_live(node, tx).unwrap().unwrap();
+    job.run();
+    let mut engine = doc.engine.lock().unwrap();
+    engine.finish(job);
+    assert!(engine.node(node).unwrap().is_detached());
+    (node, rx)
+}
+
+fn live_ending(rx: Receiver<LiveFrame>, mut update: impl FnMut(LiveEffect)) -> (u64, DetachedOutcome) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let frame = rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("detached frames before deadline");
+        match frame.effect {
+            LiveEffect::Complete(outcome) => return (frame.run_gen, *outcome),
+            other => update(other),
+        }
+    }
 }
 
 #[test]
@@ -86,4 +113,52 @@ fn service_restarts_and_unloaded_nodes_reattach_to_the_new_process() {
     let report = plugin_host.load(&[root], &mut components, &mut Always(true));
     assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
     assert_eq!(doc.request(&second, "count"), Value::Int(3), "load reattaches the existing node");
+}
+
+#[test]
+fn service_streams_ten_thousand_deltas_byte_for_byte_and_interrupts_lost_runs() {
+    let root = scratch("m5-detached");
+    fixture(&root);
+    let mut plugin_host = host();
+    let (mut components, report) = load(&mut plugin_host, &[root]);
+    assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
+    let mut doc = Doc::new(&components.registry);
+    components.attach(doc.engine.clone());
+    let stream = doc.add("M5Stream");
+    let (node, rx) = start_detached(&mut doc, &stream);
+    let mut bytes = String::new();
+    let mut frames = 0;
+    let (generation, done) = live_ending(rx, |effect| {
+        if let LiveEffect::Stream { value: Value::Str(delta), .. } = effect {
+            bytes.push_str(&delta);
+            frames += 1;
+        }
+    });
+    let want: String = (0..10000).map(|index| format!("Δ{index}\r\n")).collect();
+    assert_eq!(bytes.as_bytes(), want.as_bytes());
+    assert!(frames < 100, "received {frames} frames");
+    assert!(matches!(&done, DetachedOutcome::Complete { pulses, .. } if pulses.len() == 1));
+    let mut engine = doc.engine.lock().unwrap();
+    assert!(engine.finish_detached(node, generation, done).unwrap());
+    assert_eq!(engine.node(node).unwrap().cached("count"), Value::Int(10000));
+    drop(engine);
+
+    let pending = doc.add("M5Wait");
+    let (node, rx) = start_detached(&mut doc, &pending);
+    let crash = doc.add("M5Counter");
+    let crash_id = doc.id(&crash);
+    let state = Value::from_json(&serde_json::json!({"api":1,"state":"crash"}));
+    doc.engine.lock().unwrap().node_mut(crash_id).unwrap().set_kernel_state(&state);
+    doc.request(&crash, "pid");
+    let (generation, ending) = live_ending(rx, |_| {});
+    assert!(matches!(&ending, DetachedOutcome::Failed { message, .. } if message.contains("interrupted")));
+    let mut engine = doc.engine.lock().unwrap();
+    assert!(engine.finish_detached(node, generation, ending).unwrap());
+    assert!(!engine.node(node).unwrap().is_detached());
+    drop(engine);
+
+    let (node, rx) = start_detached(&mut doc, &pending);
+    assert!(doc.engine.lock().unwrap().cancel_detached(node).unwrap());
+    let (_, ending) = live_ending(rx, |_| {});
+    assert!(matches!(ending, DetachedOutcome::Failed { message, .. } if message.contains("received cancel")));
 }

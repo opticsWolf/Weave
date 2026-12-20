@@ -29,17 +29,20 @@ reattaches existing nodes. Pending detached runs finish as interrupted.
 
 ## Detached computes
 
-Each detachable `compute` has an integer `instance` in its header.
-The child responds with `{"op":"detached","instance":n}` in place of
+Each detachable `compute` has an integer `instance` and
+`"can_detach":true` in its header. A compute without a live result
+channel uses the ordinary terminal result. The child responds with
+`{"op":"detached","instance":n}` in place of
 the ordinary terminal response. The host can issue another ordinary
 request after receiving this frame. Only one detached run can be
 active for an instance at a time.
 
 After detaching, the child tags its `display`, `stream`, `progress`
 and `pulse` frames with `"instance":n`. The remaining fields and
-payload follow 1.3. The host may coalesce text per node, preserving
-each text stream's bytes and order. The child ends the run with one
-of these frames:
+payload follow 1.3. The host coalesces text per node to at most 30 flushes
+per second, preserving each text target's bytes and order. The host
+applies queued pulses with a successful completion. The child ends the
+run with one of these frames:
 
     {"op":"finished","instance":n,"outputs":[[name,value],...]}
     {"op":"finished","instance":n,"error":{"code":"interrupted","message":"..."}}

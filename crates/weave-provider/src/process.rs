@@ -64,7 +64,7 @@ use weave_core::declaration::Declaration;
 use weave_protocol::wire::{self, Outgoing};
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
-use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
+use crate::backend::{read_declarations, versioned_copy, Backend, ComputeReply, HookOutcome, LiveCompute};
 
 type Frame = (Json, Vec<u8>);
 
@@ -625,6 +625,7 @@ pub struct ProcessBackend {
     service: Option<service::Service>,
 }
 
+mod detached;
 mod service;
 
 impl ProcessBackend {
@@ -870,7 +871,7 @@ impl ProcessBackend {
 
     fn request(&self, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> Result<Frame, String> {
         if let Some(service) = &self.service {
-            return service.request((header.clone(), payload.to_vec()), host);
+            return service.request((header.clone(), payload.to_vec()), host, None);
         }
         let w = self.take()?;
         let (frame, w) = Self::exchange(w, header, payload, host);
@@ -1108,6 +1109,34 @@ impl Backend for ProcessBackend {
         let reply = self.request_for(Some(instance), kind, &header, &out.payload, Some(host));
         out.discard();
         Self::outputs(reply?)
+    }
+
+    fn compute_live(&self, call: LiveCompute<'_>, host: &mut dyn Host) -> Result<ComputeReply, String> {
+        let Some(service) = &self.service else {
+            return self
+                .compute_for(call.instance, call.kind, call.inputs, call.params, call.state, host)
+                .map(ComputeReply::Outputs);
+        };
+        let mut out = Outgoing::new();
+        let values = out.values(&call.inputs).inspect_err(|_| out.discard())?;
+        let header = json!({
+            "op": "compute", "kind": call.kind, "instance": call.instance, "inputs": values,
+            "params": call.params, "state": call.state, "can_detach": call.live.is_some(),
+        });
+        let reply = service.request((header, std::mem::take(&mut out.payload)), Some(host), call.live);
+        out.discard();
+        let reply = reply?;
+        if reply.0["op"] == "detached" {
+            Ok(ComputeReply::Detached)
+        } else {
+            Self::outputs(reply).map(ComputeReply::Outputs)
+        }
+    }
+
+    fn cancel_detached(&self, instance: u64) {
+        if let Some(service) = &self.service {
+            service.write((json!({"op":"cancel","instance":instance}), Vec::new()));
+        }
     }
 
     fn release(&self, instance: u64) {

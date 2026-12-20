@@ -3,23 +3,31 @@
 
 //! One child, supervised for the life of a loaded set.
 
-use super::{io_result, Declaration, Frame, Host, Launch, Worker};
+use super::{detached::Detached, io_result, Declaration, Frame, Host, Launch, Worker};
 use serde_json::json;
+use std::collections::HashMap;
 use std::process::Child;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use weave_core::node::LiveHandle;
 
 const TICK: Duration = Duration::from_millis(5);
 const MIN_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 
 enum Command {
-    Exchange(Frame, Sender<Frame>),
+    Exchange(Frame, Active),
     Write(Frame),
     Pause(bool, mpsc::SyncSender<()>),
     Stop,
+}
+
+struct Active {
+    reply: Sender<Frame>,
+    instance: Option<u64>,
+    live: Option<LiveHandle>,
 }
 
 pub(super) struct Service {
@@ -50,11 +58,17 @@ impl Service {
         ))
     }
 
-    pub(super) fn request(&self, frame: Frame, mut host: Option<&mut dyn Host>) -> Result<Frame, String> {
+    pub(super) fn request(
+        &self,
+        frame: Frame,
+        mut host: Option<&mut dyn Host>,
+        live: Option<LiveHandle>,
+    ) -> Result<Frame, String> {
         let _ordinary = self.ordinary.lock().unwrap_or_else(|error| error.into_inner());
         let (reply, replies) = mpsc::channel();
-        let instance = frame.0.get("instance").cloned();
-        self.commands.send(Command::Exchange(frame, reply)).map_err(|_| self.unloaded())?;
+        let instance = frame.0["instance"].as_u64();
+        let active = Active { reply, instance, live };
+        self.commands.send(Command::Exchange(frame, active)).map_err(|_| self.unloaded())?;
         let mut cancelled = false;
         loop {
             match replies.recv_timeout(TICK) {
@@ -67,8 +81,8 @@ impl Service {
             }
             if !cancelled && host.as_deref().is_some_and(Host::cancelled) {
                 let mut header = json!({"op":"cancel"});
-                if let Some(instance) = &instance {
-                    header["instance"] = instance.clone();
+                if let Some(instance) = instance {
+                    header["instance"] = json!(instance);
                 }
                 self.write((header, Vec::new()));
                 cancelled = true;
@@ -109,7 +123,8 @@ struct Running {
     child: Child,
     frames: Receiver<Frame>,
     writer: Sender<Frame>,
-    active: Option<Sender<Frame>>,
+    active: Option<Active>,
+    detached: HashMap<u64, Detached>,
     born: Instant,
 }
 
@@ -124,7 +139,7 @@ impl Running {
                 }
             }
         });
-        Self { child, frames, writer, active: None, born: Instant::now() }
+        Self { child, frames, writer, active: None, detached: HashMap::new(), born: Instant::now() }
     }
 
     fn write(&self, frame: Frame) {
@@ -132,24 +147,63 @@ impl Running {
     }
 
     fn drain(&mut self) -> bool {
+        let now = Instant::now();
+        self.detached.retain(|_, run| run.tick(now));
         for _ in 0..128 {
             let frame = match self.frames.try_recv() {
                 Ok(frame) => frame,
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             };
-            if let Some(reply) = &self.active {
-                let ordinary = matches!(
-                    frame.0["op"].as_str(),
-                    Some("status" | "progress" | "set_state" | "display" | "stream" | "pulse")
-                );
-                let _ = reply.send(frame);
-                if !ordinary {
-                    self.active = None;
+            if frame.0["op"] == "detached" {
+                self.detach(frame);
+            } else if let Some(instance) = frame.0["instance"].as_u64() {
+                if let Some(run) = self.detached.get_mut(&instance) {
+                    if let Err(error) = run.receive(frame) {
+                        run.fail(error);
+                    }
+                } else if self.active.as_ref().is_some_and(|active| active.instance == Some(instance)) {
+                    self.ordinary(frame);
                 }
+            } else {
+                self.ordinary(frame);
             }
         }
         true
+    }
+
+    fn detach(&mut self, frame: Frame) {
+        let Some(active) = self.active.take() else { return };
+        let instance = frame.0["instance"].as_u64();
+        match (active.instance, instance, active.live) {
+            (Some(expected), Some(instance), Some(live)) if expected == instance => {
+                self.detached.insert(instance, Detached::new(live, Instant::now()));
+                let _ = active.reply.send(frame);
+            }
+            _ => reject(active.reply, "unexpected detached response without a matching live compute"),
+        }
+    }
+
+    fn ordinary(&mut self, frame: Frame) {
+        if let Some(active) = &self.active {
+            let ordinary = matches!(
+                frame.0["op"].as_str(),
+                Some("status" | "progress" | "set_state" | "display" | "stream" | "pulse")
+            );
+            let _ = active.reply.send(frame);
+            if !ordinary {
+                self.active = None;
+            }
+        }
+    }
+
+    fn exchange(&mut self, frame: Frame, active: Active) {
+        if active.instance.is_some_and(|instance| self.detached.contains_key(&instance)) {
+            reject(active.reply, "the previous detached run is still finishing");
+            return;
+        }
+        self.active = Some(active);
+        self.write(frame);
     }
 
     fn stop(mut self, restarting: bool) {
@@ -158,7 +212,7 @@ impl Running {
             let deadline = Instant::now() + Duration::from_millis(250);
             while Instant::now() < deadline {
                 if self.child.try_wait().ok().flatten().is_some() {
-                    return;
+                    break;
                 }
                 thread::sleep(TICK);
             }
@@ -171,9 +225,22 @@ impl Running {
             } else {
                 "plugin service was unloaded; load its set again"
             };
-            let _ = active.send((json!({"op":"error","message":message}), Vec::new()));
+            reject(active.reply, message);
+        }
+        for run in self.detached.values_mut() {
+            run.fail("interrupted: the plugin service stopped before the detached run finished");
+        }
+        while !self.detached.is_empty() {
+            self.detached.retain(|_, run| run.tick(Instant::now()));
+            if !self.detached.is_empty() {
+                thread::sleep(TICK);
+            }
         }
     }
+}
+
+fn reject(reply: Sender<Frame>, message: &str) {
+    let _ = reply.send((json!({"op":"error","message":message}), Vec::new()));
 }
 
 fn supervise(
@@ -213,9 +280,8 @@ fn supervise(
             match launch.describe() {
                 Ok((worker, _)) => {
                     let mut child = Running::new(worker);
-                    if let Some((frame, reply)) = pending.take() {
-                        child.active = Some(reply);
-                        child.write(frame);
+                    if let Some((frame, active)) = pending.take() {
+                        child.exchange(frame, active);
                     }
                     running = Some(child);
                 }
@@ -226,12 +292,9 @@ fn supervise(
             }
         }
         match inbox.recv_timeout(TICK) {
-            Ok(Command::Exchange(frame, reply)) => match &mut running {
-                Some(child) => {
-                    child.active = Some(reply);
-                    child.write(frame);
-                }
-                None if !paused => pending = Some((frame, reply)),
+            Ok(Command::Exchange(frame, active)) => match &mut running {
+                Some(child) => child.exchange(frame, active),
+                None if !paused => pending = Some((frame, active)),
                 None => {}
             },
             Ok(Command::Write(frame)) => {

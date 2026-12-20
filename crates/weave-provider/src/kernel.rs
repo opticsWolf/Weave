@@ -28,7 +28,7 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape,
 use weave_core::{Value, ValueMap};
 use weave_protocol::{HookKind, UiEffect as SdkUiEffect, Value as Sdk};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, ComputeReply, LiveCompute};
 use weave_core::budget;
 
 /// An engine value as the contract's value.
@@ -567,17 +567,32 @@ impl Kernel for PluginKernel {
         let initial_state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut state = initial_state.clone();
         let result = {
+            let live = ctx.live_handle();
             let mut host = EngineHost { ctx, state: &mut state, pulses: &self.compute_pulses };
-            self.backend.compute_for(self.instance, &self.kind, ports, params, initial_state, &mut host)
+            let call = LiveCompute {
+                instance: self.instance,
+                kind: &self.kind,
+                inputs: ports,
+                params,
+                state: initial_state,
+                live,
+            };
+            self.backend.compute_live(call, &mut host)
         };
         // State set before a failure is kept: the kernel said so.
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
-        let outputs = result.map_err(KernelError::new)?;
+        let ComputeReply::Outputs(outputs) = result.map_err(KernelError::new)? else {
+            return Ok(KernelOutput::Detached { token: self.instance.to_string() });
+        };
         let mut map: ValueMap = IndexMap::new();
         for (name, value) in outputs {
             map.insert(name, from_sdk(value));
         }
         Ok(KernelOutput::Map(map))
+    }
+
+    fn cancel_detached(&mut self, _token: &str) {
+        self.backend.cancel_detached(self.instance);
     }
 
     fn get_state(&self) -> Value {
