@@ -1037,7 +1037,11 @@ fn slow_task_emits_live_progress_and_status_text_mid_compute() {
     let entry = cat.get("weave.demo.slow").unwrap();
     let mut eng = Engine::new();
     let n = eng.add_node(&entry.spec, (entry.make)());
-    eng.set_param(n, "duration_s", Value::Float(0.12)).unwrap();
+    // A shared CI runner can coalesce the kernel's 15 ms sleeps into longer
+    // stalls, so a 0.12 s run may finish after one loop step. Give CI enough
+    // wall clock for several steps; locally keep the short run.
+    let duration = if std::env::var_os("CI").is_some() { 0.8 } else { 0.12 };
+    eng.set_param(n, "duration_s", Value::Float(duration)).unwrap();
 
     let (live_tx, live_rx) = mpsc::channel::<LiveFrame>();
     let mut job = eng.prepare_live(n, live_tx).unwrap().unwrap();
@@ -1045,8 +1049,29 @@ fn slow_task_emits_live_progress_and_status_text_mid_compute() {
         job.run();
         job
     });
+    // Wait for several live frames with a bounded deadline, then join and
+    // drain anything else the job sent.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut frames: Vec<LiveFrame> = Vec::new();
+    let mut progress_frames = 0usize;
+    while progress_frames < 4 && !handle.is_finished() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "SlowTask did not emit progress updates in time");
+        match live_rx.recv_timeout(left) {
+            Ok(frame) => {
+                if matches!(frame.effect, LiveEffect::Progress { .. }) {
+                    progress_frames += 1;
+                }
+                frames.push(frame);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                panic!("SlowTask did not emit progress updates in time");
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
     let job = handle.join().unwrap();
-    let frames: Vec<LiveFrame> = live_rx.try_iter().collect();
+    frames.extend(live_rx.try_iter());
     let progresses: Vec<i32> = frames
         .iter()
         .filter_map(|f| match f.effect {
