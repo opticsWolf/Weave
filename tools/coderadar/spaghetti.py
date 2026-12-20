@@ -6,8 +6,8 @@ Usage:
     python spaghetti.py --self-test
 
 `--gate` turns the audit into a verdict: a prod `god-class` smell or a
-file-level cycle makes it exit 1, so CI can fail on one. A plain audit still
-exits 0, however much it prints.
+file-level call cycle makes it exit 1, so CI can fail on one. A plain audit
+still exits 0, however much it prints.
 """
 from __future__ import annotations
 
@@ -117,15 +117,16 @@ def filter_smells(smells: List[dict], rule_id: str) -> List[Tuple[str, str, str]
 
 
 def validate_smell_schema(smells: List[dict]) -> None:
-    """Refuse a `get-smells` payload whose rows keep neither key we read (N23).
+    """Refuse a `get-smells` payload we cannot read (N23).
 
-    `filter_smells` needs `rule_id` and `entity_id`. A non-empty payload in
-    which not one row has both means CodeRadar's schema moved, and filtering
-    it would report 0 god classes -- indistinguishable from "no smells at
-    all". Raise instead, so the drift stops the run.
+    `filter_smells` needs `rule_id` and `entity_id`, and a real Weave or Silk
+    repository never has zero smells: `extract_json` returns `[]` when
+    CodeRadar prints no JSON. An empty payload, or a non-empty one in which
+    not one row has both keys, means CodeRadar's output or schema moved.
+    Raise instead of reporting 0 god classes, which reads as "no smells".
     """
     if not smells:
-        return
+        raise RuntimeError("get-smells returned 0 rows; CodeRadar output may be empty or broken")
     rows = [row for row in smells if isinstance(row, dict)]
     if any("rule_id" in row and "entity_id" in row for row in rows):
         return
@@ -133,6 +134,28 @@ def validate_smell_schema(smells: List[dict]) -> None:
     raise RuntimeError(
         f"get-smells rows carry neither 'rule_id' nor 'entity_id' ({len(smells)} row(s), "
         f"first row keys: {keys}); CodeRadar's smell schema changed"
+    )
+
+
+def validate_functions_schema(funcs: List[dict]) -> None:
+    """Refuse a `query functions` payload we cannot audit (N27).
+
+    `load_prod_functions` needs each row's `file_path`, and the reports read
+    `id`. An empty payload (CodeRadar printed no JSON) or one in which not one
+    row is a dict with both keys would silently print "0 cycles, 0 hubs" and
+    exit 0. Raise instead, so the drift stops the run.
+    """
+    if not funcs:
+        raise RuntimeError(
+            "query functions returned 0 rows; CodeRadar output may be empty or broken"
+        )
+    rows = [row for row in funcs if isinstance(row, dict)]
+    if any("file_path" in row and "id" in row for row in rows):
+        return
+    keys = sorted(rows[0])[:8] if rows else []
+    raise RuntimeError(
+        f"query functions rows carry neither 'file_path' nor 'id' ({len(funcs)} row(s), "
+        f"first row keys: {keys}); CodeRadar's function schema changed"
     )
 
 
@@ -192,13 +215,37 @@ SMELL_EXPECTED: Dict[str, List[Tuple[str, str, str]]] = {
     ],
 }
 
-# Payloads `get-smells` cannot have produced: a foreign schema, a row with no
-# `entity_id`, and a row with no `rule_id`. Each must fail validation, not
-# filter down to zero rows.
+# A recorded `query functions --format json` row, enough for the schema guard.
+FUNC_SAMPLE: List[dict] = [
+    {
+        "id": "crates/weave-core/src/document.rs::Document::parse",
+        "file_path": "crates/weave-core/src/document.rs",
+        "parent_class": "Document",
+        "complexity": 10,
+        "callee_count": 3,
+        "line_count": 90,
+        "callees": ["crates/weave-core/src/document.rs::Document::new"],
+    }
+]
+
+# Payloads `get-smells` cannot have produced: a zero-row payload, a foreign
+# schema, a row with no `entity_id`, and a row with no `rule_id`. Each must
+# fail validation, not filter down to zero rows.
 SMELL_DRIFT_SAMPLES: List[List[dict]] = [
+    [],
     [{"kind": "god-class", "file_path": "crates/weave-core/src/document.rs"}],
     [{"rule_id": "god-class", "entity_name": "Document", "message": "likely God Class"}],
     [{"entity_id": "crates/weave-core/src/document.rs::Document", "entity_name": "Document"}],
+]
+
+# Payloads `query functions` cannot have produced: an empty payload, a foreign
+# schema, and rows missing `file_path` or `id`. Each must fail validation.
+FUNC_DRIFT_SAMPLES: List[List[dict]] = [
+    [],
+    [{"kind": "function", "path": "crates/weave-core/src/document.rs"}],
+    [{"file_path": "crates/weave-core/src/document.rs", "complexity": 1}],
+    [{"id": "crates/weave-core/src/document.rs::Document::parse"}],
+    ["not-a-dict-row"],
 ]
 
 
@@ -206,6 +253,15 @@ def rejects_smells(smells: List[dict]) -> bool:
     """Whether `validate_smell_schema` refuses `smells`."""
     try:
         validate_smell_schema(smells)
+    except RuntimeError:
+        return True
+    return False
+
+
+def rejects_functions(funcs: List[dict]) -> bool:
+    """Whether `validate_functions_schema` refuses `funcs`."""
+    try:
+        validate_functions_schema(funcs)
     except RuntimeError:
         return True
     return False
@@ -232,31 +288,46 @@ def check_smell_schema() -> int:
         if not rejects_smells(smells):
             failures += 1
             print(f"self-test: schema drift accepted: {smells!r}")
-    for smells in ([], SMELL_SAMPLE):
-        if rejects_smells(smells):
+    if rejects_smells(SMELL_SAMPLE):
+        failures += 1
+        print("self-test: readable smell payload refused")
+    return failures
+
+
+def check_functions_schema() -> int:
+    """The failures of the function schema cases: drift refused, rows kept."""
+    failures = 0
+    for funcs in FUNC_DRIFT_SAMPLES:
+        if not rejects_functions(funcs):
             failures += 1
-            print(f"self-test: readable payload refused ({len(smells)} row(s))")
+            print(f"self-test: function schema drift accepted: {funcs!r}")
+    if rejects_functions(FUNC_SAMPLE):
+        failures += 1
+        print("self-test: readable function payload refused")
     return failures
 
 
 def self_test() -> int:
-    """Check the smell filter and its schema guard against recorded rows.
+    """Check the smell filter and schema guards against recorded rows.
 
-    Without this, a CodeRadar that renames `rule_id` or reshapes `entity_id`
-    turns the god-class and brain-method counts into silent zeroes.
+    Without this, a CodeRadar that renames `rule_id` or reshapes `entity_id`,
+    or returns an empty payload for either query, turns the counts into silent
+    zeroes.
     """
-    failures = check_smell_filter() + check_smell_schema()
+    failures = check_smell_filter() + check_smell_schema() + check_functions_schema()
     if failures:
         print(f"self-test: FAILED ({failures} check(s))")
         return 1
     print("self-test: filter_smells matches the recorded smell rows")
-    print("self-test: validate_smell_schema refuses rows without rule_id or entity_id")
+    print("self-test: validate_smell_schema refuses empty and malformed payloads")
+    print("self-test: validate_functions_schema refuses empty and malformed payloads")
     return 0
 
 
 def load_prod_functions(repo: Path) -> List[dict]:
     """The repository's prod functions, as `query functions` records them."""
     funcs = extract_json(run_coderadar(repo, ["query", "functions", "--format", "json"]))
+    validate_functions_schema(funcs)
     return [f for f in funcs if is_prod_file(f.get("file_path", ""))]
 
 
@@ -318,7 +389,7 @@ def print_hubs(funcs: List[dict]) -> None:
 
 
 def compute_sccs(funcs: List[dict]) -> List[List[str]]:
-    """The file-level import cycles among prod files."""
+    """The file-level call cycles among prod files."""
     adj: Dict[str, Set[str]] = collections.defaultdict(set)
     for f in funcs:
         src = f["file_path"].replace("\\", "/")
@@ -378,12 +449,23 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument(
         "--gate",
         action="store_true",
-        help="Exit 1 on a prod god-class smell or a file-level import cycle",
+        help="Exit 1 on a prod god-class smell or a file-level call cycle",
     )
     args = ap.parse_args(argv)
     if args.repo is None and not args.self_test:
         ap.error("repo is required unless --self-test is given")
     return args
+
+
+def report_drift(error: RuntimeError) -> int:
+    """Print a schema-drift error to stderr and return the drift exit code."""
+    print(f"spaghetti: {error}", file=sys.stderr)
+    return 2
+
+
+def gate_fails(found: Dict[str, List[Tuple[str, str, str]]], sccs: List[List[str]]) -> bool:
+    """Whether `--gate` should reject an audit with these findings."""
+    return bool(found.get("god-class") or sccs)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -394,7 +476,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     repo = args.repo.resolve()
     if not args.no_reindex:
         run_coderadar(repo, ["reindex"])
-    prod_funcs = load_prod_functions(repo)
+    try:
+        prod_funcs = load_prod_functions(repo)
+    except RuntimeError as drift:
+        return report_drift(drift)
     by_type = group_by_type(prod_funcs)
     print_type_summary(repo.name, by_type)
     print_type_breakdowns(parse_types(args.types), by_type)
@@ -404,11 +489,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         found = load_and_print_smells(repo)
     except RuntimeError as drift:
-        print(f"spaghetti: {drift}", file=sys.stderr)
-        return 2
+        return report_drift(drift)
     if not args.gate:
         return 0
-    return 1 if found.get("god-class") or sccs else 0
+    if gate_fails(found, sccs):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
