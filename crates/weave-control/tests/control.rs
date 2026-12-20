@@ -1252,9 +1252,10 @@ fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
             _ => {}
         }
     }
+    let min_ticks = min_live_ticks();
     assert!(
-        mid_progress.len() >= 5,
-        "expected >= 5 distinct mid-compute progress pushes < 100 before `evaluated`, got \
+        mid_progress.len() >= min_ticks,
+        "expected >= {min_ticks} distinct mid-compute progress pushes < 100 before `evaluated`, got \
          {mid_progress:?} in {} live events",
         live_events.len()
     );
@@ -2000,6 +2001,27 @@ fn assert_refused_then_closed(reader: &mut BufReader<TcpStream>, code: i64) {
     assert_closed(reader);
 }
 
+/// Poll the event log's head over a second connection until it reaches *target*.
+/// The stalled subscriber's connection is not read here, so none of the notes
+/// queued for it are consumed.
+fn wait_for_log_head(addr: std::net::SocketAddr, target: u64) {
+    let (mut reader, mut writer) = tcp_client(addr);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "events.take",
+                         "params": {"since": 1_000_000_000i64}});
+    loop {
+        writeln!(writer, "{request}").unwrap();
+        writer.flush().unwrap();
+        let reply = maybe_line(&mut reader).expect("the probe connection stays up");
+        let last = reply["result"]["last"].as_u64().unwrap_or(0);
+        if last >= target {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the event log only reached {last}, expected {target}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// The notification that logs one `app.relaunch_requested` event, whose reason
 /// is whatever it is given: one event of a known size per notification.
 fn relaunch_note(reason: &str) -> String {
@@ -2570,7 +2592,11 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     }
     writer.write_all(burst.as_bytes()).unwrap();
     writer.flush().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    // Wait until the server has handled the whole burst while the subscriber
+    // reads nothing; a fixed sleep races a slow runner, and a burst still being
+    // processed while reading resumes sends notes incrementally instead of as
+    // the one catch-up note below expects.
+    wait_for_log_head(addr, NOTES as u64);
 
     // Reading resumes. A note that did not fit is resent with everything since
     // the last one the subscriber got, so what arrives is contiguous -- and the
