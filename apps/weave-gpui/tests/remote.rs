@@ -68,7 +68,7 @@ fn click(s: &mut Shell, selector: String) {
 
 fn type_into(s: &mut Shell, selector: String, text: &str) {
     click(s, selector);
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input(text);
     s.vcx.simulate_keystrokes("enter");
     s.vcx.run_until_parked();

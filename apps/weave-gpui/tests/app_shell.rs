@@ -336,7 +336,7 @@ fn a_frame_commits_nothing_in_a_compiled_app_either(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirrored editor");
     // Type into it: the text goes live, and the edit stays open.
     click(&mut s, field);
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("typed");
     s.vcx.run_until_parked();
     // The server's copy changes under the open field (another client), and the

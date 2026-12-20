@@ -1060,7 +1060,7 @@ fn editable_markdown_textbox_is_always_visible_with_placeholder(cx: &mut TestApp
     assert!(s.vcx.debug_bounds(leak(hint.clone())).is_none(), "the hint made way");
 
     // Typing replaces it, live and on leaving.
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("researches the web");
     s.vcx.run_until_parked();
     assert_eq!(param(&mut s, &uid, "description"), json!("researches the web"), "sent while typing");

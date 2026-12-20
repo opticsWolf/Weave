@@ -231,8 +231,7 @@ fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
 
 fn type_into(s: &mut Shell, selector: String, text: &str) {
     click(s, selector);
-    s.vcx.simulate_keystrokes("cmd-a");
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input(text);
     s.vcx.simulate_keystrokes("enter");
     s.vcx.run_until_parked();
@@ -394,7 +393,7 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
         s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_some(),
         "the source to edit"
     );
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("Multiply (A * B)");
     s.vcx.run_until_parked();
     let (view_, m_) = (s.view.clone(), m.clone());
@@ -444,7 +443,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     assert_eq!(diff.map(|d| d.0), Some("-a\n+b".to_string()), "the diff's text");
     // Type into the editor; leaving it commits the text.
     click(&mut s, format!("node-field:{m}:op:code"));
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("fn main() {}");
     s.vcx.run_until_parked();
     let (view_, m_) = (s.view.clone(), m.clone());
@@ -476,7 +475,7 @@ fn a_multiline_text_field_takes_several_lines_and_commits_on_leaving(cx: &mut Te
     assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "the box on the node");
     // Enter starts a new line rather than committing.
     click(&mut s, input);
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("one");
     s.vcx.simulate_keystrokes("enter");
     s.vcx.simulate_input("two");
@@ -1403,18 +1402,18 @@ fn the_canvas_keys_select_duplicate_undo_and_delete(cx: &mut TestAppContext) {
     let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
     // The canvas took the focus on the last frame; draw once with it.
     refresh(&mut s);
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     let selected = s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clone());
     assert_eq!(selected, [a, b].into_iter().collect(), "Ctrl+A selects every node");
-    s.vcx.simulate_keystrokes("ctrl-d");
+    s.vcx.simulate_keystrokes("secondary-d");
     assert_eq!(nodes(&mut s), 4, "Ctrl+D duplicates the selection");
-    s.vcx.simulate_keystrokes("ctrl-z");
+    s.vcx.simulate_keystrokes("secondary-z");
     assert_eq!(nodes(&mut s), 2, "Ctrl+Z undoes it in one step");
-    s.vcx.simulate_keystrokes("ctrl-a delete");
+    s.vcx.simulate_keystrokes("secondary-a delete");
     assert_eq!(nodes(&mut s), 0, "Delete removes the selection");
-    s.vcx.simulate_keystrokes("ctrl-z");
+    s.vcx.simulate_keystrokes("secondary-z");
     assert_eq!(nodes(&mut s), 2);
-    s.vcx.simulate_keystrokes("ctrl-shift-z");
+    s.vcx.simulate_keystrokes("secondary-shift-z");
     assert_eq!(nodes(&mut s), 0, "Ctrl+Shift+Z redoes");
     assert!(menu_command(&mut s, MenuCommand::Action(weave_view::actions::RESET_ZOOM)));
     assert!(!menu_command(&mut s, MenuCommand::Action("weave.canvas.no-such")));
@@ -1748,7 +1747,7 @@ fn escape_closes_the_group_dialog_and_gives_the_canvas_its_keys_back(cx: &mut Te
         s.vcx.update(|window, cx| dialog.focus_handle(cx).contains_focused(window, cx)),
         "the dialog holds the keyboard"
     );
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     assert_eq!(selected(&mut s), 0, "the canvas's keys do not act under the dialog");
 
     s.vcx.simulate_keystrokes("escape");
@@ -1760,7 +1759,7 @@ fn escape_closes_the_group_dialog_and_gives_the_canvas_its_keys_back(cx: &mut Te
         "the dialog let the keyboard go"
     );
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.len()) == 1, "Escape sends nothing");
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     assert!(selected(&mut s) >= 2, "the canvas has its keys back");
 }
 
@@ -1783,7 +1782,7 @@ fn an_inspector_text_box_holds_the_keyboard_and_commits_on_enter(cx: &mut TestAp
     assert!(s.vcx.debug_bounds("field:op:input").is_some(), "the inspector shows the text box");
 
     click(&mut s, "field:op:input".into());
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     assert_eq!(selected(&mut s), 1, "Ctrl+A selects the box's text, not every node");
     s.vcx.simulate_input("Multiply (A * B)");
     s.vcx.simulate_keystrokes("enter");
@@ -1795,14 +1794,14 @@ fn an_inspector_text_box_holds_the_keyboard_and_commits_on_enter(cx: &mut TestAp
     s.vcx.simulate_keystrokes("enter");
     s.vcx.run_until_parked();
     assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)!"), "the box kept its focus");
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     assert_eq!(selected(&mut s), 1, "the canvas's keys still do not act in the box");
 
     let canvas = s.vcx.debug_bounds("canvas").expect("the canvas");
     let empty = gpui_kit::point(canvas.right() - gpui_kit::px(20.0), canvas.bottom() - gpui_kit::px(20.0));
     s.vcx.simulate_click(empty, Modifiers::none());
     s.vcx.run_until_parked();
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     assert_eq!(selected(&mut s), 2, "a click on the canvas gives it its keys back");
 }
 
@@ -1825,7 +1824,7 @@ fn a_layout_key_acts_from_the_canvas_and_not_from_a_docked_text_box(cx: &mut Tes
     assert!(!inspector(&mut s), "the inspector is closed");
 
     click(&mut s, format!("{mirror}/field:B:input"));
-    s.vcx.simulate_keystrokes("ctrl-1");
+    s.vcx.simulate_keystrokes("secondary-1");
     s.vcx.run_until_parked();
     assert!(!inspector(&mut s), "Ctrl+1 is not the canvas's while the mirror's box has the keyboard");
 
@@ -1833,7 +1832,7 @@ fn a_layout_key_acts_from_the_canvas_and_not_from_a_docked_text_box(cx: &mut Tes
     let empty = gpui_kit::point(canvas.right() - gpui_kit::px(20.0), canvas.bottom() - gpui_kit::px(20.0));
     s.vcx.simulate_click(empty, Modifiers::none());
     s.vcx.run_until_parked();
-    s.vcx.simulate_keystrokes("ctrl-1");
+    s.vcx.simulate_keystrokes("secondary-1");
     s.vcx.run_until_parked();
     assert!(inspector(&mut s), "from the canvas, Ctrl+1 brings Layout 1 back");
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)), "with the mirror in it");
@@ -2483,7 +2482,7 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     choose(&mut s, "menu:close-panels");
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.panels.is_empty()));
     assert!(s.vcx.debug_bounds("inspector").is_none() && s.vcx.debug_bounds(leak(field.clone())).is_none());
-    s.vcx.simulate_keystrokes("ctrl-1");
+    s.vcx.simulate_keystrokes("secondary-1");
     s.vcx.run_until_parked();
     let keys = |s: &mut Shell| {
         s.view.read_with(&s.vcx, |w, _| w.panels.panels.iter().map(|p| p.key.clone()).collect::<Vec<_>>())
@@ -4080,7 +4079,7 @@ fn typing_over_a_server_copy(s: &mut Shell, calls: &Calls) -> (String, usize) {
     refresh(s);
     // Type into the editor: the text goes live, and the edit stays open.
     click(s, format!("node-field:{uid}:op:code"));
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("kept text");
     s.vcx.run_until_parked();
     assert_eq!(code_text(s, &uid), Some(("kept text".to_string(), true)), "typed, with the keyboard");
@@ -4140,7 +4139,7 @@ fn escape_closes_a_markdown_source_and_commits_it(cx: &mut TestAppContext) {
         s.vcx.debug_bounds(leak(format!("node-field:{uid}:op:markdown:source"))).is_some(),
         "the source to edit"
     );
-    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_keystrokes("secondary-a");
     s.vcx.simulate_input("Escape keeps this");
     s.vcx.run_until_parked();
     let source = {
@@ -4283,8 +4282,7 @@ fn menu_keys_walk_the_menu_and_esc_gives_the_canvas_the_keyboard_back(cx: &mut T
     assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_none()), "then the menu");
     // The canvas holds the keyboard again: Select All reaches it.
     s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
-    key(&mut s, "cmd-a");
-    key(&mut s, "ctrl-a");
+    key(&mut s, "secondary-a");
     assert!(!s.view.read_with(&s.vcx, |w, _| w.selected_uids()).is_empty(), "Select All reached the canvas");
 }
 
