@@ -609,6 +609,7 @@ struct Launch {
     revision: String,
     threads: usize,
     args: Vec<String>,
+    service: bool,
 }
 
 pub struct ProcessBackend {
@@ -628,6 +629,7 @@ pub struct ProcessBackend {
 mod detached;
 mod lifetime;
 mod service;
+pub use service::ServiceEndpoint;
 
 impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
@@ -661,6 +663,7 @@ impl ProcessBackend {
                 revision: revision.to_string(),
                 threads: if py { 1 } else { threads.max(1) },
                 args: args.to_vec(),
+                service: service_set.is_some(),
             },
             minor: 0,
             declarations: Vec::new(),
@@ -701,6 +704,9 @@ impl Launch {
             Command::new(&self.exe)
         };
         cmd.args(&self.args);
+        if self.service {
+            cmd.env("WEAVE_NODE_SERVICE", "1");
+        }
         cmd
     }
 
@@ -1049,6 +1055,10 @@ impl Drop for ProcessBackend {
 }
 
 impl Backend for ProcessBackend {
+    fn service_endpoint(&self) -> Option<ServiceEndpoint> {
+        self.service.as_ref().map(service::Service::endpoint)
+    }
+
     fn stop_service(&self) {
         if let Some(service) = &self.service {
             service.stop();

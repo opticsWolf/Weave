@@ -15,6 +15,7 @@
 //! private descriptor and points descriptor 1 at standard error, so a
 //! kernel's `println!` goes to the log instead of corrupting a frame.
 
+use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -135,30 +136,100 @@ fn encode_hook_frame(ui: NodeUi) -> Result<(Json, Outgoing), String> {
 
 /// Serve *plugin* until the host says `bye` or closes the pipe.
 pub fn serve(plugin: &'static Plugin) -> ! {
+    serve_inner(plugin, None)
+}
+
+/// Options for a weave-node 1.4 service component.
+pub struct ServiceOptions {
+    pub contracts: serde_json::Map<String, Json>,
+    pub rpc: fn(&str, &Json, &RpcContext) -> Result<Json, Json>,
+}
+
+/// Per-call context. The reader updates cancellation independently of the handler.
+pub struct RpcContext {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl RpcContext {
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+pub fn serve_service(plugin: &'static Plugin, options: ServiceOptions) -> ! {
+    serve_inner(plugin, Some(options))
+}
+
+type PendingRpcs = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
+
+fn rpc_frame(header: &Json, options: &ServiceOptions, out: &Out, pending: &PendingRpcs) -> bool {
+    let Some(id) = header["id"].as_u64() else { return false };
+    match header["op"].as_str() {
+        Some("rpc_cancel") => {
+            if let Some(flag) = pending.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+        Some("rpc") => {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let mut active = pending.lock().unwrap_or_else(|e| e.into_inner());
+            if active.contains_key(&id) {
+                return true;
+            }
+            active.insert(id, cancelled.clone());
+            drop(active);
+            let out = out.clone();
+            let pending = pending.clone();
+            let method = header["method"].as_str().unwrap_or("").to_string();
+            let params = header["params"].clone();
+            let handler = options.rpc;
+            std::thread::spawn(move || {
+                let context = RpcContext { cancelled };
+                let result = std::panic::catch_unwind(|| handler(&method, &params, &context))
+                    .unwrap_or_else(|_| Err(json!({"code":-32603,"message":"plugin RPC handler panicked"})));
+                pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                let header = match result {
+                    Ok(value) => json!({"op":"rpc_result","id":id,"result":value}),
+                    Err(error) => json!({"op":"rpc_result","id":id,"error":error}),
+                };
+                send(&out, &header, &[]);
+            });
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
     let out: Out = Arc::new(Mutex::new(protocol_out()));
     if let Some(n) = std::env::var("WEAVE_NODE_THREADS").ok().and_then(|t| t.parse::<usize>().ok()) {
         crate::set_threads(n);
     }
-    send(
-        &out,
-        &json!({"op": "hello", "revision": crate::REVISION, "pid": std::process::id(),
-                       "crate": plugin.name, "version": plugin.version}),
-        &[],
-    );
+    let revision = if service.is_some() { "weave-node 1.4" } else { crate::REVISION };
+    let mut hello = json!({"op":"hello","revision":revision,"pid":std::process::id(),
+                           "crate":plugin.name,"version":plugin.version});
+    if let Some(service) = &service {
+        hello["contracts"] = Json::Object(service.contracts.clone());
+    }
+    send(&out, &hello, &[]);
 
     // A reader thread, so a cancel arrives while a compute runs.
     let cancel = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<(Json, Vec<u8>)>();
     {
         let cancel = cancel.clone();
+        let out = out.clone();
         std::thread::spawn(move || {
             let mut input = BufReader::new(io::stdin());
+            let pending = PendingRpcs::default();
             loop {
                 let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) else {
                     std::process::exit(0);
                 };
                 let bye = header["op"] == "bye";
-                if header["op"] == "cancel" {
+                if service.as_ref().is_some_and(|options| rpc_frame(&header, options, &out, &pending)) {
+                    continue;
+                } else if header["op"] == "cancel" {
                     cancel.store(true, Ordering::Relaxed);
                 } else if tx.send((header, payload)).is_err() || bye {
                     break;

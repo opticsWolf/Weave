@@ -35,6 +35,10 @@ pub enum ComputeReply {
 /// One loaded artefact (a component, a library, an executable): its
 /// declarations, and the calls the contract has.
 pub trait Backend: Send + Sync {
+    fn service_endpoint(&self) -> Option<crate::process::ServiceEndpoint> {
+        None
+    }
+
     /// End a set's service even when open nodes retain its backend.
     fn stop_service(&self) {}
 

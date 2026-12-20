@@ -134,6 +134,8 @@ pub struct Manifest {
     pub name: Option<String>,
     pub description: Option<String>,
     pub license: Option<String>,
+    pub rpc: Option<String>,
+    pub calls: Vec<String>,
     pub requires: Vec<Requirement>,
     pub capabilities: Capabilities,
     pub components: Vec<Component>,
@@ -167,6 +169,8 @@ impl Manifest {
             "name": self.name,
             "description": self.description,
             "license": self.license,
+            "rpc": self.rpc,
+            "calls": self.calls,
             "requires": self.requires.iter().map(|r| json!({"id": r.id, "versions": r.versions.to_string()}))
                 .collect::<Vec<_>>(),
             "capabilities": self.capabilities.to_json(),
@@ -229,6 +233,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL323", Severity::Error, "the publisher `weave` on a set outside Weave's first-party roots"),
     ("WL324", Severity::Info, "a weave-plugin 1.0 manifest names no publisher: the set loads as local/<id>"),
     ("WL325", Severity::Error, "a short set id that names more than one loaded set"),
+    ("WL326", Severity::Error, "an invalid, reserved, or duplicate RPC namespace"),
 ];
 
 /// `"acme/tools"`.
@@ -406,6 +411,10 @@ struct RawPlugin {
     description: Raw<String>,
     #[serde(default)]
     license: Raw<String>,
+    #[serde(default)]
+    rpc: Raw<String>,
+    #[serde(default)]
+    calls: Raw<Vec<Raw<String>>>,
     #[serde(default)]
     requires: Raw<Vec<Raw<String>>>,
 }
@@ -681,6 +690,8 @@ struct PluginIr {
     name: Option<String>,
     description: Option<String>,
     license: Option<String>,
+    rpc: Option<String>,
+    calls: Vec<String>,
 }
 
 /// Everything a manifest says, read from what it wrote: the manifest when no
@@ -694,6 +705,9 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     let plugin = read_plugin(&mut read, raw, &format);
     let capabilities = read_capabilities(&mut read, raw);
     let components = read_components(&mut read, raw, &plugin.id, format.minor >= 2);
+    if plugin.rpc.is_some() && !components.iter().any(|component| component.service) {
+        read.error("WL326", "plugin.rpc", "an RPC namespace needs a service component");
+    }
     let types = read_types(&mut read, raw);
     let static_build = read_build(&mut read, raw);
     let state_manifest = read_lint(&mut read, raw);
@@ -713,6 +727,8 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
         name: plugin.name,
         description: plugin.description,
         license: plugin.license,
+        rpc: plugin.rpc,
+        calls: plugin.calls,
         requires: plugin.requires,
         capabilities,
         components,
@@ -757,7 +773,12 @@ fn read_plugin(read: &mut Read<'_>, raw: &RawManifest, format: &ContractRef) -> 
             &empty
         }
     };
-    read.unknown("plugin", if names_publisher { PLUGIN_KEYS_V11 } else { PLUGIN_KEYS });
+    let m5 = format.minor >= 2;
+    let mut keys = if names_publisher { PLUGIN_KEYS_V11 } else { PLUGIN_KEYS }.to_vec();
+    if m5 {
+        keys.extend(["rpc", "calls"]);
+    }
+    read.unknown("plugin", &keys);
     let publisher = read_publisher(read, plugin, names_publisher);
     let id = read.str(&plugin.id, "id", "plugin", true).unwrap_or_default();
     if !id.is_empty() && !is_id(&id) {
@@ -783,16 +804,36 @@ fn read_plugin(read: &mut Read<'_>, raw: &RawManifest, format: &ContractRef) -> 
         }
     });
     let requires = read_requires(read, plugin, &publisher, &id);
+    let rpc = if m5 { read.str(&plugin.rpc, "rpc", "plugin", false) } else { None };
+    let calls = if m5 { read.strings(&plugin.calls, "calls", "plugin") } else { Vec::new() };
+    if let Some(namespace) = rpc.as_deref().filter(|namespace| !is_rpc_namespace(namespace)) {
+        read.error("WL326", "plugin.rpc", format!("invalid RPC namespace {namespace:?}"));
+    }
+    let mut seen = BTreeSet::new();
+    for namespace in &calls {
+        if !is_rpc_namespace(namespace) || !seen.insert(namespace) {
+            read.error("WL326", "plugin.calls", format!("invalid or repeated RPC namespace {namespace:?}"));
+        }
+    }
     PluginIr {
         publisher,
         id,
         version,
         weave,
         requires,
+        rpc,
+        calls,
         name: read.str(&plugin.name, "name", "plugin", false),
         description: read.str(&plugin.description, "description", "plugin", false),
         license: read.str(&plugin.license, "license", "plugin", false),
     }
+}
+
+pub fn is_rpc_namespace(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
 }
 
 /// `[plugin] publisher`: `weave-plugin 1.1` requires it, and a 1.0 set has

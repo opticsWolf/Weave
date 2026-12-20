@@ -6,6 +6,9 @@ new process binding is negotiated independently of the library and Wasm
 bindings. A host bound to an existing 1.3 component keeps the existing
 request and reply sequence when its child reports 1.3.
 
+Silk uses the `silk` namespace. Craie is the CodeRadar plugin and uses
+`craie` for its namespace and `craie-rpc` for its RPC contract.
+
 | Plan | Host boundary |
 |---|---|
 | §7.1 | Parse service mode in `weave-plugin/src/manifest.rs`. Start and stop the service with its set through `weave-provider/src/lib.rs`. Put the service supervisor beside `ProcessBackend` in `weave-provider/src/process.rs`. It owns the pipe, the restart backoff, and each child's generation. The next compute in a new generation rebuilds from the state supplied by the engine. |

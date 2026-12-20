@@ -5,7 +5,9 @@ mod common;
 
 use common::{host, load, scratch, Doc};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use weave_core::node::{DetachedOutcome, LiveEffect, LiveFrame};
 use weave_core::{NodeId, Value};
@@ -17,6 +19,7 @@ format = "weave-plugin 1.2"
 [plugin]
 publisher = "fixture"
 id = "m5"
+rpc = "m5"
 version = "1.0.0"
 weave = ">=0.1, <0.2"
 [[component]]
@@ -161,6 +164,57 @@ fn service_streams_ten_thousand_deltas_byte_for_byte_and_interrupts_lost_runs() 
     assert!(doc.engine.lock().unwrap().cancel_detached(node).unwrap());
     let (_, ending) = live_ending(rx, |_| {});
     assert!(matches!(ending, DetachedOutcome::Failed { message, .. } if message.contains("received cancel")));
+}
+
+#[test]
+fn service_rpc_replies_out_of_order_and_receives_cancellation() {
+    let root = scratch("m5-rpc");
+    fixture(&root);
+    let (components, report) = load(&mut host(), &[root]);
+    assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
+    let endpoint = components.backend("m5.kernels").unwrap().service_endpoint().unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let other = endpoint.clone();
+    let signal = cancelled.clone();
+    let worker = std::thread::spawn(move || {
+        other.call("m5.wait", &serde_json::Value::Null, &signal, Duration::from_secs(8))
+    });
+    let status = |key: &str| {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let result = endpoint
+                .call(
+                    "m5.status",
+                    &serde_json::json!({"ping": true}),
+                    &AtomicBool::new(false),
+                    deadline.saturating_duration_since(Instant::now()),
+                )
+                .unwrap();
+            if result[key] == 1 {
+                return result;
+            }
+            assert!(Instant::now() < deadline, "{key}: {result}");
+        }
+    };
+    assert_eq!(status("waiting")["params"]["ping"], true);
+    cancelled.store(true, Ordering::Release);
+    assert_eq!(worker.join().unwrap().unwrap_err()["code"], -32800);
+    assert_eq!(status("cancellations")["waiting"], 0);
+}
+
+#[test]
+fn a_second_rpc_namespace_claim_is_refused() {
+    let root = scratch("m5-duplicate");
+    fixture(&root);
+    let duplicate = root.join("m6");
+    std::fs::create_dir(&duplicate).unwrap();
+    std::fs::copy(root.join("m5/service.js"), duplicate.join("service.js")).unwrap();
+    let text = manifest().replace("id = \"m5\"", "id = \"m6\"").replace("m5.kernels", "m6.kernels");
+    std::fs::write(duplicate.join("weave-plugin.toml"), text).unwrap();
+    let (_, report) = load(&mut host(), &[root]);
+    let duplicate = report.get("fixture/m6").unwrap();
+    assert_eq!(duplicate.outcome, Outcome::Refused, "{report:?}");
+    assert!(duplicate.findings.iter().any(|finding| finding.rule == "WL326"));
 }
 
 #[cfg(windows)]

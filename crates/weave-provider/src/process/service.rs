@@ -6,8 +6,9 @@
 use super::{
     detached::Detached, io_result, lifetime::ManagedChild, Declaration, Frame, Host, Launch, Worker,
 };
-use serde_json::json;
+use serde_json::{json, Value as Json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
@@ -21,8 +22,61 @@ const MAX_BACKOFF: Duration = Duration::from_secs(5);
 enum Command {
     Exchange(Frame, Active),
     Write(Frame),
+    Rpc(u64, Frame, Sender<Result<Json, Json>>),
+    CancelRpc(u64),
     Pause(bool, mpsc::SyncSender<()>),
     Stop,
+}
+
+/// Thread-safe endpoint for requests to one loaded service.
+#[derive(Clone)]
+pub struct ServiceEndpoint {
+    commands: Sender<Command>,
+}
+
+impl ServiceEndpoint {
+    /// Call a service from a request task. Dropped connections and expired
+    /// deadlines retire the pending id and signal cancellation to the child.
+    pub fn call(
+        &self,
+        method: &str,
+        params: &Json,
+        cancelled: &AtomicBool,
+        timeout: Duration,
+    ) -> Result<Json, Json> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let (reply, replies) = mpsc::channel();
+        let header = json!({"op":"rpc","id":id,"method":method,"params":params});
+        let deadline = Instant::now() + timeout;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(rpc_error(-32800, "plugin RPC cancelled"));
+        }
+        self.commands
+            .send(Command::Rpc(id, (header, Vec::new()), reply))
+            .map_err(|_| rpc_error(-32004, "plugin service is unloaded"))?;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if cancelled.load(Ordering::Acquire) || remaining.is_zero() {
+                let _ = self.commands.send(Command::CancelRpc(id));
+                return Err(rpc_error(
+                    -32800,
+                    if remaining.is_zero() { "plugin RPC timed out" } else { "plugin RPC cancelled" },
+                ));
+            }
+            match replies.recv_timeout(remaining.min(Duration::from_millis(20))) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(rpc_error(-32004, "plugin service stopped"))
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+}
+
+fn rpc_error(code: i32, message: &str) -> Json {
+    json!({"code":code,"message":message})
 }
 
 struct Active {
@@ -39,6 +93,10 @@ pub(super) struct Service {
 }
 
 impl Service {
+    pub(super) fn endpoint(&self) -> ServiceEndpoint {
+        ServiceEndpoint { commands: self.commands.clone() }
+    }
+
     pub(super) fn start(set: &str, launch: Launch) -> Result<(Self, u32, Vec<Declaration>), String> {
         let (commands, inbox) = mpsc::channel();
         let (ready, greeting) = mpsc::sync_channel(0);
@@ -126,6 +184,7 @@ struct Running {
     writer: Sender<Frame>,
     active: Option<Active>,
     detached: HashMap<u64, Detached>,
+    rpcs: HashMap<u64, Sender<Result<Json, Json>>>,
     born: Instant,
 }
 
@@ -140,7 +199,15 @@ impl Running {
                 }
             }
         });
-        Self { child, frames, writer, active: None, detached: HashMap::new(), born: Instant::now() }
+        Self {
+            child,
+            frames,
+            writer,
+            active: None,
+            detached: HashMap::new(),
+            rpcs: HashMap::new(),
+            born: Instant::now(),
+        }
     }
 
     fn write(&self, frame: Frame) {
@@ -156,7 +223,18 @@ impl Running {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             };
-            if frame.0["op"] == "detached" {
+            if frame.0["op"] == "rpc_result" {
+                if let Some(reply) = frame.0["id"].as_u64().and_then(|id| self.rpcs.remove(&id)) {
+                    let result = if let Some(error) = frame.0.get("error") {
+                        Err(error.clone())
+                    } else if let Some(result) = frame.0.get("result") {
+                        Ok(result.clone())
+                    } else {
+                        Err(rpc_error(-32603, "plugin RPC returned neither result nor error"))
+                    };
+                    let _ = reply.send(result);
+                }
+            } else if frame.0["op"] == "detached" {
                 self.detach(frame);
             } else if let Some(instance) = frame.0["instance"].as_u64() {
                 if let Some(run) = self.detached.get_mut(&instance) {
@@ -301,6 +379,22 @@ fn supervise(
             Ok(Command::Write(frame)) => {
                 if let Some(child) = &running {
                     child.write(frame);
+                }
+            }
+            Ok(Command::Rpc(id, frame, reply)) => match &mut running {
+                Some(child) => {
+                    child.rpcs.insert(id, reply);
+                    child.write(frame);
+                }
+                None => {
+                    let _ = reply.send(Err(rpc_error(-32004, "plugin service is restarting")));
+                }
+            },
+            Ok(Command::CancelRpc(id)) => {
+                if let Some(child) = &mut running {
+                    if child.rpcs.remove(&id).is_some() {
+                        child.write((json!({"op":"rpc_cancel","id":id}), Vec::new()));
+                    }
                 }
             }
             Ok(Command::Pause(pause, ack)) => {

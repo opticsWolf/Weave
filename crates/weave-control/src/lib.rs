@@ -185,6 +185,9 @@ impl From<EngineError> for RpcError {
 /// Receives the sub-method after `<prefix>.` (e.g. `"decisions.list"` for
 /// `"silk.decisions.list"`) and the JSON `params` value.
 pub type NamespaceHandler = std::sync::Arc<dyn Fn(&str, &J) -> Result<J, RpcError> + Send + Sync>;
+/// A plugin namespace endpoint that can wait on a worker independent of the session.
+pub type PluginRpc =
+    std::sync::Arc<dyn Fn(&str, &J, &std::sync::atomic::AtomicBool) -> Result<J, RpcError> + Send + Sync>;
 
 /// Whether *prefix* is a valid custom namespace prefix (`[a-z][a-z0-9_-]*`).
 pub fn is_valid_namespace_prefix(prefix: &str) -> bool {
@@ -563,6 +566,10 @@ pub trait Session {
     /// Look up a registered custom namespace handler by its prefix.
     fn namespace_handler(&self, prefix: &str) -> Option<NamespaceHandler> {
         let _ = prefix;
+        None
+    }
+
+    fn plugin_rpc(&self, _prefix: &str) -> Option<PluginRpc> {
         None
     }
 
@@ -992,6 +999,13 @@ impl Control {
     /// does before it ([`Control::before`]).
     fn dispatch(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
         self.serves(method)?;
+        if let Some((prefix, name)) = method.split_once('.') {
+            if !name.is_empty() {
+                if let Some(call) = s.plugin_rpc(prefix) {
+                    return call(method, params, &std::sync::atomic::AtomicBool::new(false));
+                }
+            }
+        }
         if let Some(reply) = custom_namespace(s, method, params) {
             return reply;
         }

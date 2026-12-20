@@ -35,6 +35,15 @@ fn method_of(control: &Control, tool: &str) -> Option<&'static str> {
         .find(|name| tool_name(name) == tool)
 }
 
+pub(crate) fn tool_result(outcome: Result<J, RpcError>) -> J {
+    match outcome {
+        Ok(value) => json!({"content": [{"type": "text", "text": value.to_string()}],
+                            "structuredContent": value, "isError": false}),
+        Err(e) => json!({"content": [{"type": "text", "text": e.to_json().to_string()}],
+                        "isError": true}),
+    }
+}
+
 /// Handle one MCP message; `None` for a notification.
 pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Option<J> {
     let id = msg.get("id").cloned();
@@ -68,12 +77,7 @@ pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Opti
                 Some(method) => {
                     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                     let outcome = control.call(session, method, &args);
-                    Ok(match outcome {
-                        Ok(value) => json!({"content": [{"type": "text", "text": value.to_string()}],
-                                            "structuredContent": value, "isError": false}),
-                        Err(e) => json!({"content": [{"type": "text", "text": e.to_json().to_string()}],
-                                         "isError": true}),
-                    })
+                    Ok(tool_result(outcome))
                 }
             }
         }

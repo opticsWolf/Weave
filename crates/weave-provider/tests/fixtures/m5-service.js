@@ -5,6 +5,8 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const kinds = ["M5Counter", "M5Second", "M5Stream", "M5Wait"];
 const detached = new Set();
+const calls = new Set();
+let rpcCancellations = 0;
 
 function frame(header) {
     const text = Buffer.from(JSON.stringify(header));
@@ -72,6 +74,17 @@ function handle(request) {
                 frame({op: "finished", instance: request.instance,
                     error: {code: "cancelled", message: "fixture received cancel"}});
             }
+            break;
+        case "rpc":
+            if (request.method === "m5.wait") {
+                calls.add(request.id);
+            } else {
+                frame({op: "rpc_result", id: request.id, result: {params: request.params,
+                    waiting: calls.size, cancellations: rpcCancellations}});
+            }
+            break;
+        case "rpc_cancel":
+            if (calls.delete(request.id)) rpcCancellations++;
             break;
     }
 }

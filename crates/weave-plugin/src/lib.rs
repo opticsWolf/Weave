@@ -366,6 +366,7 @@ pub struct Host {
     pub grants: Grants,
     pub namespaces: Namespaces,
     pub loaded: BTreeMap<String, LoadedSet>,
+    pub reserved_rpc: HashSet<String>,
     /// Port types the host's registry knows, for the declaration lint
     /// (`None` skips the type check).
     pub known_types: Option<HashSet<String>>,
@@ -373,7 +374,14 @@ pub struct Host {
 
 impl Host {
     pub fn new(info: HostInfo, grants: Grants) -> Host {
-        Host { info, grants, namespaces: Namespaces::new(), loaded: BTreeMap::new(), known_types: None }
+        Host {
+            info,
+            grants,
+            namespaces: Namespaces::new(),
+            loaded: BTreeMap::new(),
+            reserved_rpc: HashSet::new(),
+            known_types: None,
+        }
     }
 
     /// Claim the host's own kinds (namespace `weave`), so no set can take
@@ -493,6 +501,19 @@ impl Host {
         self.adopt_short_grant(&planned, &id, grants_dirty);
         let skipped = skipped_components(&planned, &findings);
         let mut line = pending_line(&planned, &id, &skipped);
+        if let Some(namespace) = &planned.manifest.rpc {
+            let conflict = if self.reserved_rpc.contains(namespace) {
+                Some(format!("RPC namespace {namespace:?} is reserved by the host"))
+            } else {
+                self.rpc_owner(namespace)
+                    .map(|owner| format!("RPC namespace {namespace:?} of {id} is already owned by {owner}"))
+            };
+            if let Some(message) = conflict {
+                findings.push(finding("WL326", Severity::Error, &id, "plugin.rpc", message));
+                line.findings = findings;
+                return line;
+            }
+        }
         let staged = match self.grant(&planned, &id, asker, grants_dirty) {
             Some(refusal) => {
                 findings.push(refusal);
@@ -538,6 +559,12 @@ impl Host {
             },
         );
         line
+    }
+
+    pub fn rpc_owner(&self, namespace: &str) -> Option<&str> {
+        self.loaded.iter().find_map(|(id, loaded)| {
+            (loaded.manifest.rpc.as_deref() == Some(namespace)).then_some(id.as_str())
+        })
     }
 
     /// A grant recorded before sets had publishers was keyed by the short

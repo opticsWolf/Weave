@@ -19,7 +19,7 @@ use serde_json::{json, Value as J};
 use weave_core::engine::Engine;
 use weave_plugin::{Asker, Capabilities, Grants, Host, Manifest, ProviderKind};
 
-use crate::RpcError;
+use crate::{PluginRpc, RpcError};
 
 /// Says yes to new capabilities only when the server was started so.
 struct Answer(bool);
@@ -74,6 +74,8 @@ impl Plugins {
             None => Grants::in_memory(),
         };
         let mut host = Host::new(info, grants);
+        host.reserved_rpc.extend(crate::methods::builtin_namespaces().map(str::to_string));
+        host.reserved_rpc.extend(["events", "weave", "notifications"].map(str::to_string));
         host.claim_host_kinds(host_kinds).map_err(|t| format!("{t:?}"))?;
         let mut components = weave_provider::Components::new(registry);
         components.project = project;
@@ -110,7 +112,8 @@ impl Plugins {
                   "providers": state["providers"], "drafts": state["drafts"]}))
     }
 
-    pub(crate) fn load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
+    pub(crate) fn load(&mut self, roots: Option<Vec<String>>, namespaces: &[String]) -> Result<J, RpcError> {
+        self.host.reserved_rpc.extend(namespaces.iter().cloned());
         let roots: Vec<PathBuf> = match roots {
             Some(r) => r.into_iter().map(PathBuf::from).collect(),
             None => self.roots.clone(),
@@ -125,6 +128,23 @@ impl Plugins {
             }
         }
         Ok(report.to_json())
+    }
+
+    pub(crate) fn rpc_namespaces(&self) -> impl Iterator<Item = &str> {
+        self.host.loaded.values().filter_map(|set| set.manifest.rpc.as_deref())
+    }
+
+    pub(crate) fn rpc(&self, prefix: &str) -> Option<PluginRpc> {
+        let owner = self.host.rpc_owner(prefix)?;
+        let service = self.host.loaded[owner].components.iter().find(|c| c.component.service)?;
+        let endpoint = self.components.backend(&service.component.id)?.service_endpoint()?;
+        Some(Arc::new(move |method, params, cancelled| {
+            endpoint.call(method, params, cancelled, std::time::Duration::from_secs(30)).map_err(|error| {
+                let code = error["code"].as_i64().unwrap_or(RpcError::INTERNAL);
+                let message = error["message"].as_str().unwrap_or("plugin RPC failed");
+                RpcError { code, message: message.to_string(), data: error.get("data").cloned() }
+            })
+        }))
     }
 
     pub(crate) fn reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {

@@ -615,6 +615,11 @@ pub fn is_method_namespace(prefix: &str) -> bool {
     BUILTIN_NS.contains(prefix)
 }
 
+#[cfg(feature = "plugins")]
+pub(crate) fn builtin_namespaces() -> impl Iterator<Item = &'static str> {
+    BUILTIN_NS.iter().copied()
+}
+
 /// One control-plane event kind documented under `weave-control`.
 #[derive(Clone, Debug)]
 pub struct EventSpec {

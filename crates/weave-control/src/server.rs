@@ -73,7 +73,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value as J};
 
-use crate::{is_builtin_namespace, mcp, Control, RpcError, Session};
+use crate::{is_builtin_namespace, mcp, Control, PluginRpc, RpcError, Session};
 
 /// The longest line served when a [`TcpConfig`] names none: 16 MiB.
 pub const DEFAULT_MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -311,6 +311,24 @@ enum Incoming {
     Closed {
         conn: u64,
     },
+    Routed {
+        request: u64,
+        result: Result<J, RpcError>,
+    },
+}
+
+struct RoutedRequest {
+    connection: u64,
+    id: Option<J>,
+    cancelled: Arc<AtomicBool>,
+    mcp: bool,
+    batch: Option<(u64, usize)>,
+}
+
+struct RoutedBatch {
+    connection: u64,
+    remaining: usize,
+    replies: Vec<Option<J>>,
 }
 
 struct Conn {
@@ -439,6 +457,9 @@ pub struct Server {
     tx: SyncSender<Incoming>,
     rx: Receiver<Incoming>,
     conns: HashMap<u64, Conn>,
+    routed: HashMap<u64, RoutedRequest>,
+    batches: HashMap<u64, RoutedBatch>,
+    closed_input: std::collections::HashSet<u64>,
     next: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Whether a connection was ever opened (`serve` returns once all close).
     opened: bool,
@@ -453,7 +474,16 @@ impl Default for Server {
 impl Server {
     pub fn new() -> Self {
         let (tx, rx) = sync_channel(SERVER_QUEUE);
-        Server { tx, rx, conns: HashMap::new(), next: Default::default(), opened: false }
+        Server {
+            tx,
+            rx,
+            conns: HashMap::new(),
+            routed: HashMap::new(),
+            batches: HashMap::new(),
+            closed_input: Default::default(),
+            next: Default::default(),
+            opened: false,
+        }
     }
 
     fn conn_id(&self) -> u64 {
@@ -687,7 +717,13 @@ impl Server {
             Incoming::Closed { conn } => {
                 // The writer ends once its queue is dropped: let it write
                 // what is queued (the replies to the last requests) first.
-                self.end(conn);
+                if self.conns.get(&conn).is_some_and(|c| c.transport == Transport::Local)
+                    && self.routed.values().any(|r| r.connection == conn)
+                {
+                    self.closed_input.insert(conn);
+                } else {
+                    self.end(conn);
+                }
                 0
             }
             Incoming::Refused { conn, error } => {
@@ -699,6 +735,10 @@ impl Server {
             Incoming::Message { conn, text } => {
                 self.message(conn, &text, control, session);
                 self.notify(control);
+                1
+            }
+            Incoming::Routed { request, result } => {
+                self.routed_result(request, result);
                 1
             }
         }
@@ -729,6 +769,15 @@ impl Server {
     /// a writer that still has not is left detached rather than joined, to end
     /// by the shutdown or the backstop, so the server loop never freezes.
     fn end(&mut self, conn: u64) {
+        self.closed_input.remove(&conn);
+        self.batches.retain(|_, batch| batch.connection != conn);
+        self.routed.retain(|_, routed| {
+            if routed.connection != conn {
+                return true;
+            }
+            routed.cancelled.store(true, Ordering::Release);
+            false
+        });
         let Some(mut c) = self.conns.remove(&conn) else { return };
         let transport = c.transport;
         let writer = c.writer.take();
@@ -801,12 +850,135 @@ impl Server {
             self.reply(conn, reply, false);
             return;
         }
+        if protocol == Protocol::Control && self.route_batch(conn, &msg, control, session) {
+            return;
+        }
+        if self.route_call(conn, protocol, &msg, session, None) {
+            return;
+        }
         let reply = match protocol {
             Protocol::Mcp => mcp::handle(control, session, &msg),
             Protocol::Control => self.control_message(conn, &msg, control, session),
         };
         if let Some(reply) = reply {
             self.reply(conn, reply, false);
+        }
+    }
+
+    fn route_batch(&mut self, conn: u64, msg: &J, control: &mut Control, session: &mut dyn Session) -> bool {
+        let Some(parts) = msg.as_array() else { return false };
+        if !parts
+            .iter()
+            .any(|part| part["method"].as_str().and_then(|method| plugin_endpoint(session, method)).is_some())
+        {
+            return false;
+        }
+        let batch = self.conn_id();
+        self.batches.insert(
+            batch,
+            RoutedBatch { connection: conn, remaining: parts.len(), replies: vec![None; parts.len()] },
+        );
+        for (index, part) in parts.iter().enumerate() {
+            if !self.route_call(conn, Protocol::Control, part, session, Some((batch, index))) {
+                let reply = self.control_message(conn, part, control, session);
+                self.batch_result(batch, index, reply);
+            }
+        }
+        true
+    }
+
+    fn batch_result(&mut self, batch: u64, index: usize, reply: Option<J>) {
+        let Some(state) = self.batches.get_mut(&batch) else { return };
+        state.replies[index] = reply;
+        state.remaining -= 1;
+        if state.remaining == 0 {
+            let state = self.batches.remove(&batch).unwrap();
+            let replies = state.replies.into_iter().flatten().collect::<Vec<_>>();
+            if !replies.is_empty() {
+                self.reply(state.connection, J::Array(replies), false);
+            }
+        }
+    }
+
+    fn route_call(
+        &mut self,
+        conn: u64,
+        protocol: Protocol,
+        msg: &J,
+        session: &dyn Session,
+        batch: Option<(u64, usize)>,
+    ) -> bool {
+        if msg["jsonrpc"] != "2.0" {
+            return false;
+        }
+        let Some(method) = msg["method"].as_str() else { return false };
+        if matches!(method, "$/cancelRequest" | "notifications/cancelled") {
+            let id = msg["params"].get(if method == "$/cancelRequest" { "id" } else { "requestId" });
+            for routed in self.routed.values().filter(|r| r.connection == conn && r.id.as_ref() == id) {
+                routed.cancelled.store(true, Ordering::Release);
+            }
+            if let Some((batch, index)) = batch {
+                self.batch_result(batch, index, None);
+            }
+            return true;
+        }
+        let (method, params, endpoint, is_mcp) = match protocol {
+            Protocol::Control => {
+                let Some(endpoint) = plugin_endpoint(session, method) else { return false };
+                (method.to_string(), msg["params"].clone(), endpoint, false)
+            }
+            Protocol::Mcp if method == "tools/call" => {
+                let Some(name) = msg["params"]["name"].as_str() else { return false };
+                let Some((method, endpoint)) = plugin_tool(session, name) else { return false };
+                let prefix = method.split_once('.').unwrap().0;
+                let connection = &self.conns[&conn];
+                if connection.transport == Transport::Tcp
+                    && !connection.allow_namespaces.iter().any(|allowed| allowed == prefix)
+                {
+                    let error = RpcError::new(RpcError::TRANSPORT_FORBIDDEN, format!("{prefix}.* is not served over TCP: start the server with --allow-namespace {prefix}"));
+                    self.reply(conn, error_response(id_of(msg), error), false);
+                    return true;
+                }
+                (method, msg["params"]["arguments"].clone(), endpoint, true)
+            }
+            Protocol::Mcp => return false,
+        };
+        let params = if params.is_null() { json!({}) } else { params };
+        let request = self.conn_id();
+        let id = msg.get("id").cloned();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.routed.insert(
+            request,
+            RoutedRequest { connection: conn, id, cancelled: cancelled.clone(), mcp: is_mcp, batch },
+        );
+        let tx = self.tx.clone();
+        if let Err(error) = thread::Builder::new().name("weave-plugin-rpc".into()).spawn(move || {
+            let result = endpoint(&method, &params, &cancelled);
+            let _ = tx.send(Incoming::Routed { request, result });
+        }) {
+            self.routed_result(request, Err(RpcError::new(RpcError::INTERNAL, error.to_string())));
+        }
+        true
+    }
+
+    fn routed_result(&mut self, request: u64, result: Result<J, RpcError>) {
+        let Some(routed) = self.routed.remove(&request) else { return };
+        let reply = routed.id.map(|id| {
+            let result = if routed.mcp { Ok(mcp::tool_result(result)) } else { result };
+            match result {
+                Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+                Err(error) => error_response(id, error),
+            }
+        });
+        if let Some((batch, index)) = routed.batch {
+            self.batch_result(batch, index, reply);
+        } else if let Some(value) = reply {
+            self.reply(routed.connection, value, false);
+        }
+        if self.closed_input.contains(&routed.connection)
+            && !self.routed.values().any(|r| r.connection == routed.connection)
+        {
+            self.end(routed.connection);
         }
     }
 
@@ -1551,6 +1723,24 @@ fn id_of(msg: &J) -> J {
     msg.get("id").cloned().unwrap_or(J::Null)
 }
 
+fn plugin_endpoint(session: &dyn Session, method: &str) -> Option<PluginRpc> {
+    let (prefix, name) = method.split_once('.')?;
+    if name.is_empty() {
+        return None;
+    }
+    session.plugin_rpc(prefix)
+}
+
+fn plugin_tool(session: &dyn Session, name: &str) -> Option<(String, PluginRpc)> {
+    if let Some(endpoint) = plugin_endpoint(session, name) {
+        return Some((name.to_string(), endpoint));
+    }
+    name.rmatch_indices('_').find_map(|(index, _)| {
+        let prefix = &name[..index];
+        let endpoint = session.plugin_rpc(prefix)?;
+        Some((format!("{prefix}.{}", name[index + 1..].replace('_', ".")), endpoint))
+    })
+}
 fn error_response(id: J, e: RpcError) -> J {
     json!({"jsonrpc": "2.0", "id": id, "error": e.to_json()})
 }
