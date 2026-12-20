@@ -17,9 +17,10 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 
@@ -143,16 +144,23 @@ pub fn serve(plugin: &'static Plugin) -> ! {
 pub struct ServiceOptions {
     pub contracts: serde_json::Map<String, Json>,
     pub rpc: fn(&str, &Json, &RpcContext) -> Result<Json, Json>,
+    pub event: Option<fn(&Json)>,
 }
 
 /// Per-call context. The reader updates cancellation independently of the handler.
 pub struct RpcContext {
     cancelled: Arc<AtomicBool>,
+    control: ControlClient,
 }
 
 impl RpcContext {
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Call the host's document control channel or another plugin namespace.
+    pub fn control(&self, method: &str, params: &Json) -> Result<Json, Json> {
+        self.control.call(method, params, &self.cancelled)
     }
 }
 
@@ -162,7 +170,67 @@ pub fn serve_service(plugin: &'static Plugin, options: ServiceOptions) -> ! {
 
 type PendingRpcs = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
-fn rpc_frame(header: &Json, options: &ServiceOptions, out: &Out, pending: &PendingRpcs) -> bool {
+#[derive(Clone)]
+struct ControlClient {
+    out: Out,
+    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Json>>>>,
+}
+
+impl ControlClient {
+    fn call(&self, method: &str, params: &Json, cancelled: &AtomicBool) -> Result<Json, Json> {
+        static NEXT_CONTROL: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_CONTROL.fetch_add(1, Ordering::Relaxed);
+        let (reply, responses) = mpsc::channel();
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, reply);
+        send(
+            &self.out,
+            &json!({"op":"control","id":id,"request":{
+                "jsonrpc":"2.0","id":id,"method":method,"params":params
+            }}),
+            &[],
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !cancelled.load(Ordering::Acquire) && Instant::now() < deadline {
+            if let Ok(response) = responses.recv_timeout(Duration::from_millis(20)) {
+                return match response.get("error") {
+                    Some(error) => Err(error.clone()),
+                    None => Ok(response["result"].clone()),
+                };
+            }
+        }
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        send(&self.out, &json!({"op":"control_cancel","id":id}), &[]);
+        Err(json!({"code":-32800,"message":"plugin control call cancelled or timed out"}))
+    }
+
+    fn receive(&self, header: &Json, event: Option<fn(&Json)>) -> bool {
+        match header["op"].as_str() {
+            Some("control_result") => {
+                if let Some(id) = header["id"].as_u64() {
+                    if let Some(reply) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+                        let _ = reply.send(header["response"].clone());
+                    }
+                }
+            }
+            Some("control_event") => {
+                if let Some(event) = event {
+                    let value = header["event"].clone();
+                    std::thread::spawn(move || event(&value));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn rpc_frame(
+    header: &Json,
+    options: &ServiceOptions,
+    out: &Out,
+    pending: &PendingRpcs,
+    control: &ControlClient,
+) -> bool {
     let Some(id) = header["id"].as_u64() else { return false };
     match header["op"].as_str() {
         Some("rpc_cancel") => {
@@ -183,8 +251,9 @@ fn rpc_frame(header: &Json, options: &ServiceOptions, out: &Out, pending: &Pendi
             let method = header["method"].as_str().unwrap_or("").to_string();
             let params = header["params"].clone();
             let handler = options.rpc;
+            let control = control.clone();
             std::thread::spawn(move || {
-                let context = RpcContext { cancelled };
+                let context = RpcContext { cancelled, control };
                 let result = std::panic::catch_unwind(|| handler(&method, &params, &context))
                     .unwrap_or_else(|_| Err(json!({"code":-32603,"message":"plugin RPC handler panicked"})));
                 pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
@@ -222,12 +291,16 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
         std::thread::spawn(move || {
             let mut input = BufReader::new(io::stdin());
             let pending = PendingRpcs::default();
+            let control = ControlClient { out: out.clone(), pending: Default::default() };
             loop {
                 let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) else {
                     std::process::exit(0);
                 };
                 let bye = header["op"] == "bye";
-                if service.as_ref().is_some_and(|options| rpc_frame(&header, options, &out, &pending)) {
+                if service.as_ref().is_some_and(|options| {
+                    control.receive(&header, options.event)
+                        || rpc_frame(&header, options, &out, &pending, &control)
+                }) {
                     continue;
                 } else if header["op"] == "cancel" {
                     cancel.store(true, Ordering::Relaxed);

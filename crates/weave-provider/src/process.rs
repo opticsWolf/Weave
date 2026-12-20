@@ -629,7 +629,7 @@ pub struct ProcessBackend {
 mod detached;
 mod lifetime;
 mod service;
-pub use service::ServiceEndpoint;
+pub use service::{ControlMessage, ControlPeer, ServiceEndpoint};
 
 impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract

@@ -43,6 +43,10 @@ pub mod methods;
 pub mod native;
 #[cfg(feature = "plugins")]
 mod native_plugins;
+#[cfg(feature = "plugins")]
+mod plugin_control;
+#[cfg(feature = "plugins")]
+pub use plugin_control::PluginControlSource;
 
 /// Which interpreter the plugin host's Python workers run with: the app's
 /// bundled runtime, one named on the command line, or `$WEAVE_PYTHON`.
@@ -573,6 +577,11 @@ pub trait Session {
         None
     }
 
+    #[cfg(feature = "plugins")]
+    fn plugin_control_sources(&self) -> Vec<PluginControlSource> {
+        Vec::new()
+    }
+
     /// Names of custom namespaces registered on this session, sorted.
     fn namespaces(&self) -> Vec<String> {
         Vec::new()
@@ -680,6 +689,10 @@ impl Control {
     /// Whether `graph.start` has jobs computing now.
     pub fn evaluating(&self) -> bool {
         self.flight.busy()
+    }
+
+    pub(crate) fn has_live_work(&self) -> bool {
+        self.flight.has_live_work()
     }
 
     /// The uids whose kernel runs elsewhere now (`KernelOutput::Detached`):
@@ -826,7 +839,7 @@ impl Control {
     /// occurred. A detached run keeps the flight ticking while it lasts: its
     /// live frames and its ending arrive on the same channel.
     pub fn tick(&mut self, s: &mut dyn Session) -> bool {
-        if !self.flight.busy() && self.flight.detached_running().is_empty() {
+        if !self.has_live_work() {
             return false;
         }
         let mut step = flight::Step::default();

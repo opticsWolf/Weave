@@ -460,6 +460,8 @@ pub struct Server {
     routed: HashMap<u64, RoutedRequest>,
     batches: HashMap<u64, RoutedBatch>,
     closed_input: std::collections::HashSet<u64>,
+    #[cfg(feature = "plugins")]
+    plugin_control: crate::plugin_control::PluginControl,
     next: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Whether a connection was ever opened (`serve` returns once all close).
     opened: bool,
@@ -481,6 +483,8 @@ impl Server {
             routed: HashMap::new(),
             batches: HashMap::new(),
             closed_input: Default::default(),
+            #[cfg(feature = "plugins")]
+            plugin_control: Default::default(),
             next: Default::default(),
             opened: false,
         }
@@ -615,9 +619,7 @@ impl Server {
         while let Ok(incoming) = self.rx.try_recv() {
             handled += self.dispatch(incoming, control, session);
         }
-        if control.evaluating() && control.tick(session) {
-            self.notify(control);
-        }
+        self.tick(control, session);
         handled
     }
 
@@ -630,7 +632,12 @@ impl Server {
         let mut last_msg = std::time::Instant::now();
         let mut last_tick = std::time::Instant::now();
         loop {
-            let wait = if control.evaluating() {
+            #[cfg(feature = "plugins")]
+            let plugin_live = !session.plugin_control_sources().is_empty();
+            #[cfg(not(feature = "plugins"))]
+            let plugin_live = false;
+            let live = plugin_live || control.has_live_work();
+            let wait = if live {
                 let until_tick = LIVE_TICK.saturating_sub(last_tick.elapsed());
                 Some(match idle {
                     Some(limit) => until_tick.min(limit.saturating_sub(last_msg.elapsed())),
@@ -643,11 +650,9 @@ impl Server {
                 Some(timeout) => match self.rx.recv_timeout(timeout) {
                     Ok(i) => Some(i),
                     Err(RecvTimeoutError::Timeout) => {
-                        if control.evaluating() {
+                        if live {
                             last_tick = std::time::Instant::now();
-                            if control.tick(session) {
-                                self.notify(control);
-                            }
+                            self.tick(control, session);
                             if idle.is_some_and(|limit| last_msg.elapsed() >= limit) {
                                 return;
                             }
@@ -665,16 +670,24 @@ impl Server {
             if let Some(incoming) = incoming {
                 last_msg = std::time::Instant::now();
                 self.dispatch(incoming, control, session);
-                if control.evaluating() && last_tick.elapsed() >= LIVE_TICK {
+                if last_tick.elapsed() >= LIVE_TICK {
                     last_tick = std::time::Instant::now();
-                    if control.tick(session) {
-                        self.notify(control);
-                    }
+                    self.tick(control, session);
                 }
                 if self.opened && self.conns.is_empty() {
                     return;
                 }
             }
+        }
+    }
+
+    fn tick(&mut self, control: &mut Control, session: &mut dyn Session) {
+        let previous = control.last_seq();
+        let evaluated = control.tick(session);
+        #[cfg(feature = "plugins")]
+        self.plugin_control.poll(control, session);
+        if evaluated || control.last_seq() != previous {
+            self.notify(control);
         }
     }
 

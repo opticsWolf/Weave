@@ -590,7 +590,7 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
 }
 
 /// The spec called *name*, looking in the draft table only when `drafts`.
-fn spec_of(name: &str, drafts: bool) -> Option<&'static MethodSpec> {
+pub(crate) fn spec_of(name: &str, drafts: bool) -> Option<&'static MethodSpec> {
     match STABLE_INDEX.get(name) {
         Some(&i) => Some(&STABLE_SPECS[i]),
         None if drafts => DRAFT_INDEX.get(name).map(|&i| &DRAFT_SPECS[i]),

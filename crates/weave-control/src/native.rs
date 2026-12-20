@@ -270,6 +270,11 @@ impl Session for NativeSession {
         }
     }
 
+    #[cfg(feature = "plugins")]
+    fn plugin_control_sources(&self) -> Vec<crate::PluginControlSource> {
+        self.plugins.as_ref().map_or_else(Vec::new, crate::native_plugins::Plugins::control_sources)
+    }
+
     fn namespaces(&self) -> Vec<String> {
         let names = self.namespaces.prefixes();
         #[cfg(feature = "plugins")]

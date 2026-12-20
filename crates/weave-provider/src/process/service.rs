@@ -10,7 +10,7 @@ use serde_json::{json, Value as Json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use weave_core::node::LiveHandle;
@@ -32,9 +32,47 @@ enum Command {
 #[derive(Clone)]
 pub struct ServiceEndpoint {
     commands: Sender<Command>,
+    control: Arc<Mutex<Receiver<ControlMessage>>>,
+}
+
+pub enum ControlMessage {
+    Request(ControlPeer, u64, Json),
+    Cancel(ControlPeer, u64),
+}
+
+/// A control connection to one generation of a service process.
+#[derive(Clone)]
+pub struct ControlPeer {
+    pub generation: u64,
+    writer: Sender<Frame>,
+    live: Arc<AtomicBool>,
+}
+
+impl ControlPeer {
+    pub fn connected(&self) -> bool {
+        self.live.load(Ordering::Acquire)
+    }
+
+    pub fn reply(&self, id: u64, response: Json) {
+        self.write(json!({"op":"control_result","id":id,"response":response}));
+    }
+
+    pub fn event(&self, event: Json) {
+        self.write(json!({"op":"control_event","event":event}));
+    }
+
+    fn write(&self, value: Json) {
+        if self.connected() {
+            let _ = self.writer.send((value, Vec::new()));
+        }
+    }
 }
 
 impl ServiceEndpoint {
+    pub fn take_control(&self) -> Vec<ControlMessage> {
+        self.control.lock().unwrap_or_else(|e| e.into_inner()).try_iter().take(128).collect()
+    }
+
     /// Call a service from a request task. Dropped connections and expired
     /// deadlines retire the pending id and signal cancellation to the child.
     pub fn call(
@@ -90,19 +128,21 @@ pub(super) struct Service {
     commands: Sender<Command>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
     ordinary: Mutex<()>,
+    control: Arc<Mutex<Receiver<ControlMessage>>>,
 }
 
 impl Service {
     pub(super) fn endpoint(&self) -> ServiceEndpoint {
-        ServiceEndpoint { commands: self.commands.clone() }
+        ServiceEndpoint { commands: self.commands.clone(), control: self.control.clone() }
     }
 
     pub(super) fn start(set: &str, launch: Launch) -> Result<(Self, u32, Vec<Declaration>), String> {
         let (commands, inbox) = mpsc::channel();
+        let (control_out, control) = mpsc::sync_channel(256);
         let (ready, greeting) = mpsc::sync_channel(0);
         let supervisor = thread::Builder::new()
             .name(format!("weave-service-{set}"))
-            .spawn(move || supervise(launch, inbox, ready))
+            .spawn(move || supervise(launch, inbox, ready, control_out))
             .map_err(|error| error.to_string())?;
         let (minor, declarations) = greeting.recv().map_err(|error| error.to_string())??;
         Ok((
@@ -111,6 +151,7 @@ impl Service {
                 commands,
                 supervisor: Mutex::new(Some(supervisor)),
                 ordinary: Mutex::new(()),
+                control: Arc::new(Mutex::new(control)),
             },
             minor,
             declarations,
@@ -185,11 +226,13 @@ struct Running {
     active: Option<Active>,
     detached: HashMap<u64, Detached>,
     rpcs: HashMap<u64, Sender<Result<Json, Json>>>,
+    peer: ControlPeer,
     born: Instant,
 }
 
 impl Running {
     fn new(worker: Worker) -> Self {
+        static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
         let Worker { child, mut stdin, frames, .. } = worker;
         let (writer, writes) = mpsc::channel::<Frame>();
         thread::spawn(move || {
@@ -199,6 +242,11 @@ impl Running {
                 }
             }
         });
+        let peer = ControlPeer {
+            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+            writer: writer.clone(),
+            live: Arc::new(AtomicBool::new(true)),
+        };
         Self {
             child,
             frames,
@@ -206,6 +254,7 @@ impl Running {
             active: None,
             detached: HashMap::new(),
             rpcs: HashMap::new(),
+            peer,
             born: Instant::now(),
         }
     }
@@ -214,7 +263,7 @@ impl Running {
         let _ = self.writer.send(frame);
     }
 
-    fn drain(&mut self) -> bool {
+    fn drain(&mut self, control: &mpsc::SyncSender<ControlMessage>) -> bool {
         let now = Instant::now();
         self.detached.retain(|_, run| run.tick(now));
         for _ in 0..128 {
@@ -223,7 +272,23 @@ impl Running {
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             };
-            if frame.0["op"] == "rpc_result" {
+            if matches!(frame.0["op"].as_str(), Some("control" | "control_cancel")) {
+                if let Some(id) = frame.0["id"].as_u64() {
+                    if frame.0["op"] == "control_cancel" {
+                        let _ = control.try_send(ControlMessage::Cancel(self.peer.clone(), id));
+                    } else {
+                        let request = frame.0["request"].clone();
+                        let incoming = ControlMessage::Request(self.peer.clone(), id, request.clone());
+                        if control.try_send(incoming).is_err() {
+                            self.peer.reply(
+                                id,
+                                json!({"jsonrpc":"2.0","id":request["id"],
+                                "error":rpc_error(-32004, "plugin control queue is full")}),
+                            );
+                        }
+                    }
+                }
+            } else if frame.0["op"] == "rpc_result" {
                 if let Some(reply) = frame.0["id"].as_u64().and_then(|id| self.rpcs.remove(&id)) {
                     let result = if let Some(error) = frame.0.get("error") {
                         Err(error.clone())
@@ -286,6 +351,7 @@ impl Running {
     }
 
     fn stop(mut self, restarting: bool) {
+        self.peer.live.store(false, Ordering::Release);
         if !restarting {
             self.write((json!({"op":"bye"}), Vec::new()));
             let deadline = Instant::now() + Duration::from_millis(250);
@@ -326,6 +392,7 @@ fn supervise(
     launch: Launch,
     inbox: Receiver<Command>,
     ready: mpsc::SyncSender<Result<(u32, Vec<Declaration>), String>>,
+    control: mpsc::SyncSender<ControlMessage>,
 ) {
     let (worker, declarations) = match launch.describe() {
         Ok(opened) => opened,
@@ -346,7 +413,7 @@ fn supervise(
     }
     loop {
         if let Some(child) = running.as_mut() {
-            if !child.drain() {
+            if !child.drain(&control) {
                 let child = running.take().unwrap();
                 if child.born.elapsed() >= MAX_BACKOFF {
                     backoff = MIN_BACKOFF;

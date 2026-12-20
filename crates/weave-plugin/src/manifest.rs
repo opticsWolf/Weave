@@ -703,7 +703,7 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     read.unknown("", ROOT_KEYS);
     let format = read_format(&mut read, raw, policy);
     let plugin = read_plugin(&mut read, raw, &format);
-    let capabilities = read_capabilities(&mut read, raw);
+    let capabilities = read_capabilities(&mut read, raw, format.minor >= 2);
     let components = read_components(&mut read, raw, &plugin.id, format.minor >= 2);
     if plugin.rpc.is_some() && !components.iter().any(|component| component.service) {
         read.error("WL326", "plugin.rpc", "an RPC namespace needs a service component");
@@ -872,7 +872,7 @@ fn read_requires(read: &mut Read<'_>, plugin: &RawPlugin, publisher: &str, id: &
     requires
 }
 
-fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
+fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest, m5: bool) -> Capabilities {
     let table = match &raw.capabilities {
         Raw::Missing => return Capabilities::default(),
         Raw::Value(table) if read.is_table("capabilities") => table,
@@ -881,7 +881,11 @@ fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
             return Capabilities::default();
         }
     };
-    let (capabilities, problems) = Capabilities::from_json(&to_json(&toml::Value::Table(table.clone())));
+    let mut table = table.clone();
+    if !m5 && table.remove("control").is_some() {
+        read.warn("WL313", "capabilities.control", "scoped control requires weave-plugin 1.2");
+    }
+    let (capabilities, problems) = Capabilities::from_json(&to_json(&toml::Value::Table(table)));
     for (location, rule, message) in problems {
         if rule == "WL313" {
             read.warn(rule, &format!("capabilities.{location}"), message);

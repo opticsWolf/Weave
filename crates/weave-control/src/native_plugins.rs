@@ -19,7 +19,7 @@ use serde_json::{json, Value as J};
 use weave_core::engine::Engine;
 use weave_plugin::{Asker, Capabilities, Grants, Host, Manifest, ProviderKind};
 
-use crate::{PluginRpc, RpcError};
+use crate::{PluginControlSource, PluginRpc, RpcError};
 
 /// Says yes to new capabilities only when the server was started so.
 struct Answer(bool);
@@ -132,6 +132,23 @@ impl Plugins {
 
     pub(crate) fn rpc_namespaces(&self) -> impl Iterator<Item = &str> {
         self.host.loaded.values().filter_map(|set| set.manifest.rpc.as_deref())
+    }
+
+    pub(crate) fn control_sources(&self) -> Vec<PluginControlSource> {
+        self.host
+            .loaded
+            .iter()
+            .filter_map(|(id, loaded)| {
+                let component = loaded.components.iter().find(|c| c.component.service)?;
+                let endpoint = self.components.backend(&component.component.id)?.service_endpoint()?;
+                Some(PluginControlSource {
+                    set: id.clone(),
+                    scopes: loaded.granted.control.clone(),
+                    calls: loaded.manifest.calls.clone(),
+                    endpoint,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn rpc(&self, prefix: &str) -> Option<PluginRpc> {

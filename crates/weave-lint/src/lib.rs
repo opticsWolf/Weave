@@ -104,8 +104,8 @@ pub const RULES: &[(&str, Severity, &str)] = &[
 ];
 
 /// Capabilities a plugin may ask for (manifest rule 4).
-pub const CAPABILITIES: [&str; 8] =
-    ["fs", "net", "secrets", "threads", "gpu", "subprocess", "control-api", "ipc"];
+pub const CAPABILITIES: [&str; 9] =
+    ["fs", "net", "secrets", "threads", "gpu", "subprocess", "control-api", "control", "ipc"];
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {

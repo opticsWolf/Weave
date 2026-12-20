@@ -7,6 +7,10 @@ const kinds = ["M5Counter", "M5Second", "M5Stream", "M5Wait"];
 const detached = new Set();
 const calls = new Set();
 let rpcCancellations = 0;
+const controls = new Map();
+const outgoing = new Map();
+let nextControl = 1;
+const events = [];
 
 function frame(header) {
     const text = Buffer.from(JSON.stringify(header));
@@ -31,10 +35,21 @@ function describe(kind) {
     };
 }
 
+function control(method, params, receive) {
+    const id = nextControl++;
+    controls.set(id, receive);
+    frame({op: "control", id, request: {jsonrpc: "2.0", id, method, params}});
+    return id;
+}
+
+function rpcResult(id, result) {
+    frame({op: "rpc_result", id, result});
+}
+
 function handle(request) {
     switch (request.op) {
         case "describe":
-            frame({op: "declarations", declarations: kinds.map(describe)});
+            frame({op: "declarations", declarations: args.includes("--rpc-only") ? [] : kinds.map(describe)});
             break;
         case "compute": {
             if (request.state === "crash") process.exit(17);
@@ -78,13 +93,43 @@ function handle(request) {
         case "rpc":
             if (request.method === "m5.wait") {
                 calls.add(request.id);
+            } else if (request.method === "craie.slow") {
+                calls.add(request.id);
+                setTimeout(() => {
+                    if (calls.delete(request.id)) rpcResult(request.id, "wait complete");
+                }, 5000).unref();
+            } else if (request.method === "silk.slow") {
+                const id = control("craie.slow", {}, response => {
+                    outgoing.delete(request.id);
+                    rpcResult(request.id, response);
+                });
+                outgoing.set(request.id, id);
+            } else if (request.method === "silk.control") {
+                control(request.params.method, request.params.params, response => rpcResult(request.id, response));
+            } else if (request.method === "silk.events") {
+                rpcResult(request.id, events);
+            } else if (request.method === "silk.delta") {
+                for (const instance of detached) {
+                    frame({op: "stream", instance, port: "arg", value: {text: request.params.text}});
+                }
+                rpcResult(request.id, detached.size);
             } else {
-                frame({op: "rpc_result", id: request.id, result: {params: request.params,
-                    waiting: calls.size, cancellations: rpcCancellations}});
+                rpcResult(request.id, {params: request.params, waiting: calls.size, cancellations: rpcCancellations});
             }
             break;
         case "rpc_cancel":
             if (calls.delete(request.id)) rpcCancellations++;
+            if (outgoing.has(request.id)) {
+                frame({op: "control_cancel", id: outgoing.get(request.id)});
+                outgoing.delete(request.id);
+            }
+            break;
+        case "control_result":
+            controls.get(request.id)?.(request.response);
+            controls.delete(request.id);
+            break;
+        case "control_event":
+            events.push(...request.event.params.events);
             break;
     }
 }

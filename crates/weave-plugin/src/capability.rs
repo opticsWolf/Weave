@@ -45,6 +45,7 @@ pub struct Capabilities {
     pub gpu: bool,
     pub subprocess: bool,
     pub control_api: bool,
+    pub control: BTreeSet<String>,
     pub ipc: bool,
 }
 
@@ -63,6 +64,7 @@ impl Capabilities {
             gpu: self.gpu && !other.gpu,
             subprocess: self.subprocess && !other.subprocess,
             control_api: self.control_api && !other.control_api,
+            control: self.control.difference(&other.control).cloned().collect(),
             ipc: self.ipc && !other.ipc,
         }
     }
@@ -77,6 +79,7 @@ impl Capabilities {
             gpu: self.gpu || other.gpu,
             subprocess: self.subprocess || other.subprocess,
             control_api: self.control_api || other.control_api,
+            control: self.control.union(&other.control).cloned().collect(),
             ipc: self.ipc || other.ipc,
         }
     }
@@ -102,6 +105,7 @@ impl Capabilities {
             ("gpu", self.gpu),
             ("subprocess", self.subprocess),
             ("control-api", self.control_api),
+            ("control", !self.control.is_empty()),
             ("ipc", self.ipc),
         ] {
             if on {
@@ -140,6 +144,9 @@ impl Capabilities {
                 }
             ));
         }
+        if !self.control.is_empty() {
+            out.push(format!("use the document control channel ({})", list(&self.control, "")));
+        }
         for (on, text) in [
             (self.threads, "run threads of its own"),
             (self.gpu, "use the GPU"),
@@ -173,6 +180,9 @@ impl Capabilities {
                 "gpu" => c.gpu = true,
                 "subprocess" => c.subprocess = true,
                 "control-api" => c.control_api = true,
+                "control" => {
+                    c.control.insert("read".into());
+                }
                 "ipc" => c.ipc = true,
                 _ => {}
             }
@@ -189,7 +199,9 @@ impl Capabilities {
 
     pub fn to_json(&self) -> J {
         let mut out = Map::new();
-        for (key, set) in [("fs", &self.fs), ("net", &self.net), ("secrets", &self.secrets)] {
+        for (key, set) in
+            [("fs", &self.fs), ("net", &self.net), ("secrets", &self.secrets), ("control", &self.control)]
+        {
             if !set.is_empty() {
                 out.insert(key.into(), json!(set));
             }
@@ -256,6 +268,23 @@ impl Capabilities {
                 "gpu" => c.gpu = flag(&mut problems),
                 "subprocess" => c.subprocess = flag(&mut problems),
                 "control-api" => c.control_api = flag(&mut problems),
+                "control" => {
+                    c.control = list(&mut problems);
+                    if c.control.is_empty()
+                        || c.control
+                            .iter()
+                            .any(|scope| !matches!(scope.as_str(), "read" | "edit" | "node_dev"))
+                    {
+                        problems.push((
+                            "control".into(),
+                            "WL302",
+                            "control needs read, edit or node_dev scopes".into(),
+                        ));
+                    }
+                    if v.as_array().is_some_and(|scopes| scopes.len() != c.control.len()) {
+                        problems.push(("control".into(), "WL302", "control scopes must be unique".into()));
+                    }
+                }
                 "ipc" => c.ipc = flag(&mut problems),
                 other => problems.push((
                     other.to_string(),
