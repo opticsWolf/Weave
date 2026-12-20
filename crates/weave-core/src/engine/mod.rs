@@ -1,7 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The dataflow engine: `weave/engine/dataflow.py` + `headless.py`.
+//! The dataflow engine: a Rust port of the retired Python dataflow engine
+//! and its headless host.
 //!
 //! Semantics are those of `DataFlowCore`, rule for rule:
 //!

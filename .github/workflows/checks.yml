@@ -234,15 +234,12 @@ jobs:
           fi
           echo "docs/*.md: 0 hits for rust/Cargo.toml, rust/crates/ or python -m weave.control"
 
-      # The same rule for the Rust comments, plus the two names W3.3 retired.
-      # Two allow-list entries, both deliberate and both named here:
+      # The same rule for the Rust comments, plus the names W3.3 retired.
+      # One allow-list entry, deliberate and named here:
       #
       #   * `crates/weave-provider/src/process.rs` — `weave.sdk.worker` is *live*
       #     there: the one-minor-release 0.2 fallback a `weave-node-py` 0.2 user
       #     still launches through. It goes when that fallback goes, at 0.4.0.
-      #   * `crates/weave-core/src/engine.rs` — one provenance line in a module
-      #     header that W5.1 rewrites while it splits `engine.rs` into `engine/`.
-      #     W3.4 does not own that file, so the line stays until W5.1 lands.
       - name: Rust comments — no retired module paths, no retired Python SDK name
         run: |
           set -euo pipefail
@@ -263,9 +260,8 @@ jobs:
           done
           report "python -m weave.control" \
             "$(grep -rEn --include='*.rs' 'python -m weave\.control' $dirs || true)"
-          report "weave/engine/dataflow.py (allow: crates/weave-core/src/engine.rs)" \
-            "$(grep -rEn --include='*.rs' 'weave/engine/dataflow\.py' $dirs \
-               | grep -Ev '^crates/weave-core/src/engine\.rs:' || true)"
+          report "weave/engine/dataflow.py" \
+            "$(grep -rEn --include='*.rs' 'weave/engine/dataflow\.py' $dirs || true)"
           report "weave.sdk (allow: crates/weave-provider/src/process.rs)" \
             "$(grep -rEn --include='*.rs' 'weave\.sdk' $dirs \
                | grep -Ev '^crates/weave-provider/src/process\.rs:' || true)"
