@@ -227,6 +227,16 @@ impl Session for NativeSession {
     }
 
     #[cfg(feature = "plugins")]
+    fn plugins_install(&mut self, id: &str) -> Result<J, RpcError> {
+        self.plugins_mut()?.install(id)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_ensure(&mut self, set: &str) -> Result<J, RpcError> {
+        self.plugins_mut()?.ensure(set)
+    }
+
+    #[cfg(feature = "plugins")]
     fn plugins_pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {
         self.plugins_mut()?.pins(set)
     }
@@ -290,6 +300,14 @@ impl Session for NativeSession {
 
 #[cfg(feature = "plugins")]
 impl NativeSession {
+    pub fn set_plugin_provisioning(
+        &mut self,
+        provisioning: weave_plugin::provision::Provisioning,
+    ) -> Result<(), RpcError> {
+        self.plugins_mut()?.set_provisioning(provisioning);
+        Ok(())
+    }
+
     fn plugins_mut(&mut self) -> Result<&mut crate::native_plugins::Plugins, RpcError> {
         self.plugins.as_mut().ok_or_else(|| RpcError::unsupported("this host has no plugin host"))
     }

@@ -32,6 +32,7 @@
 pub mod capability;
 pub mod manifest;
 pub mod namespace;
+pub mod provision;
 pub mod resolve;
 
 use std::collections::{BTreeMap, HashSet};
@@ -367,6 +368,7 @@ pub struct Host {
     pub namespaces: Namespaces,
     pub loaded: BTreeMap<String, LoadedSet>,
     pub reserved_rpc: HashSet<String>,
+    pub catalog: provision::Catalog,
     /// Port types the host's registry knows, for the declaration lint
     /// (`None` skips the type check).
     pub known_types: Option<HashSet<String>>,
@@ -380,6 +382,7 @@ impl Host {
             namespaces: Namespaces::new(),
             loaded: BTreeMap::new(),
             reserved_rpc: HashSet::new(),
+            catalog: provision::Catalog::bundled(),
             known_types: None,
         }
     }
@@ -400,7 +403,7 @@ impl Host {
         resolve(found, &self.info, &self.loaded_versions())
     }
 
-    fn loaded_versions(&self) -> BTreeMap<String, Version> {
+    pub fn loaded_versions(&self) -> BTreeMap<String, Version> {
         self.loaded.iter().map(|(id, s)| (id.clone(), s.manifest.version.clone())).collect()
     }
 
@@ -456,7 +459,10 @@ impl Host {
                         Severity::Error,
                         &planned.manifest.id,
                         "plugin.requires",
-                        format!("it requires {id}, which does not load"),
+                        format!(
+                            "it requires {id}, which does not load. Run weave-control plugins.ensure {}",
+                            planned.manifest.full_id()
+                        ),
                     ));
                 }
                 refused.insert(
@@ -491,7 +497,7 @@ impl Host {
     /// Steps 3 to 6 for one resolved set.
     fn load_one(
         &mut self,
-        planned: Planned,
+        mut planned: Planned,
         provider: &mut dyn Provider,
         asker: &mut dyn Asker,
         grants_dirty: &mut bool,
@@ -501,6 +507,14 @@ impl Host {
         self.adopt_short_grant(&planned, &id, grants_dirty);
         let skipped = skipped_components(&planned, &findings);
         let mut line = pending_line(&planned, &id, &skipped);
+        if let Err(message) =
+            self.catalog.check_load(&planned.manifest, &self.info.weave, &self.loaded_versions())
+        {
+            findings.push(finding("WL327", Severity::Error, &id, "plugin.version", message));
+            line.findings = findings;
+            return line;
+        }
+        planned.pairing = self.catalog.pairing(&id, &planned.manifest.version).cloned();
         if let Some(namespace) = &planned.manifest.rpc {
             let conflict = if self.reserved_rpc.contains(namespace) {
                 Some(format!("RPC namespace {namespace:?} is reserved by the host"))
@@ -858,6 +872,7 @@ impl Host {
             dir: held.dir.clone(),
             components: vec![lc.component.clone()],
             findings: Vec::new(),
+            pairing: self.catalog.pairing(set, &held.manifest.version).cloned(),
         };
         let staged = match provider.stage(&planned, &lc.component) {
             Ok(s) => s,

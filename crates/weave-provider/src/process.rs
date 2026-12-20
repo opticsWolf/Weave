@@ -610,6 +610,7 @@ struct Launch {
     threads: usize,
     args: Vec<String>,
     service: bool,
+    contracts: std::collections::BTreeMap<String, String>,
 }
 
 pub struct ProcessBackend {
@@ -635,7 +636,7 @@ impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
     /// *revision*, with a thread allowance of *threads*, and read its kinds.
     pub fn open(path: &Path, revision: &str, threads: usize) -> Result<ProcessBackend, String> {
-        Self::open_component(path, revision, threads, &[], None)
+        Self::open_component(path, revision, threads, &[], None, Default::default())
     }
 
     pub(crate) fn open_component(
@@ -644,6 +645,7 @@ impl ProcessBackend {
         threads: usize,
         args: &[String],
         service_set: Option<&str>,
+        contracts: std::collections::BTreeMap<String, String>,
     ) -> Result<ProcessBackend, String> {
         let py = is_script(path);
         let exe = if py {
@@ -664,6 +666,7 @@ impl ProcessBackend {
                 threads: if py { 1 } else { threads.max(1) },
                 args: args.to_vec(),
                 service: service_set.is_some(),
+                contracts,
             },
             minor: 0,
             declarations: Vec::new(),
@@ -836,6 +839,22 @@ impl Launch {
                 ));
                 w.stop();
                 return Err(failure);
+            }
+        }
+        for (contract, expected) in &self.contracts {
+            let have = if contract == "weave-node" {
+                hello["revision"].as_str().and_then(|revision| revision.strip_prefix("weave-node "))
+            } else {
+                hello["contracts"][contract].as_str()
+            };
+            if !have.is_some_and(|have| weave_plugin::provision::compatible_revision(expected, have)) {
+                let message = format!(
+                    "{} requires {contract} {expected}, child declares {contract} {}",
+                    self.source.display(),
+                    have.unwrap_or("undeclared")
+                );
+                w.stop();
+                return Err(StartFailure { message, stderr: String::new() });
             }
         }
         Ok(w)

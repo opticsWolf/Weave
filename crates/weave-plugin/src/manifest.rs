@@ -234,6 +234,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL324", Severity::Info, "a weave-plugin 1.0 manifest names no publisher: the set loads as local/<id>"),
     ("WL325", Severity::Error, "a short set id that names more than one loaded set"),
     ("WL326", Severity::Error, "an invalid, reserved, or duplicate RPC namespace"),
+    ("WL327", Severity::Error, "the release catalog pairing is incompatible"),
 ];
 
 /// `"acme/tools"`.

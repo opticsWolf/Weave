@@ -18,6 +18,22 @@ weave-<platform>/
   README.txt                  quickstart + how to install the sidecars
 ```
 
+## Pinned plugin releases
+
+`plugins.json` holds first-party release pairings and SHA-256 digests for
+ZIP archives with `weave-plugin.toml` at the archive root. The catalog
+starts empty and gains entries as compatible releases ship. The schema is
+`plugins.schema.json`.
+
+Run `python packaging/check-plugins.py` from the repository root to
+validate the shipped catalog and print its pairing table. Pass fixture
+catalog paths as arguments to check them using the same rules.
+
+`weave-control plugins.install <publisher/id>` installs a pinned set in
+`~/.weave/plugins/<publisher>/<id>/`. Use
+`weave-control plugins.ensure <set> --plugins <root>` to install missing
+requirements of a set. The host checks a pinned pairing again when it loads.
+
 ## Zero bundled Python
 
 The standard bundle contains **no Python runtime, no interpreter DLL, no

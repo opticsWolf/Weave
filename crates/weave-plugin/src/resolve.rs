@@ -54,6 +54,7 @@ pub struct Planned {
     /// Components to instantiate (others were skipped, with a warning).
     pub components: Vec<Component>,
     pub findings: Vec<Finding>,
+    pub pairing: Option<crate::provision::Release>,
 }
 
 /// The outcome of resolution.
@@ -299,7 +300,7 @@ fn admit(
         res.refused.insert(full, (f.dir, Some(m), findings));
         return None;
     }
-    Some((full, Planned { manifest: m, dir: f.dir, components, findings }))
+    Some((full, Planned { manifest: m, dir: f.dir, components, findings, pairing: None }))
 }
 
 /// The requirement walk: a depth-first visit that orders each set after
@@ -339,7 +340,13 @@ impl Resolver<'_> {
         let Some(mut p) = self.candidates.remove(id) else { return false };
         if !problems.is_empty() {
             for msg in problems {
-                p.findings.push(finding("WL306", Severity::Error, id, "plugin.requires", msg));
+                p.findings.push(finding(
+                    "WL306",
+                    Severity::Error,
+                    id,
+                    "plugin.requires",
+                    format!("{msg}. Run weave-control plugins.ensure {id}"),
+                ));
             }
             self.res.refused.insert(id.to_string(), (p.dir, Some(p.manifest), p.findings));
             return false;

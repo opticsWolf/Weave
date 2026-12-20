@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Weave plugin release catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "plugins"],
+  "properties": {
+    "format": { "const": "weave-plugin-catalog-1" },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "weave", "contracts", "platforms"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*/[a-z][a-z0-9_.]*$" },
+          "version": { "type": "string" },
+          "weave": { "type": "string" },
+          "contracts": { "$ref": "#/$defs/revisions" },
+          "requires": { "$ref": "#/$defs/revisions" },
+          "calls": { "$ref": "#/$defs/revisions" },
+          "platforms": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url", "sha256"],
+              "properties": {
+                "url": { "type": "string", "pattern": "^(https://|file://)" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "revisions": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  }
+}

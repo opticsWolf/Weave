@@ -1,0 +1,139 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#![cfg(feature = "plugins")]
+
+use serde_json::{json, Value as J};
+use sha2::{Digest, Sha256};
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+use weave_control::native::NativeSession;
+use weave_control::Control;
+use weave_plugin::provision::{Catalog, Provisioning};
+use zip::write::SimpleFileOptions;
+
+const WORKER: &str = include_str!("../../weave-provider/tests/fixtures/m5-service.js");
+
+fn scratch(name: &str) -> PathBuf {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("weave-m5-catalog-{name}-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    root
+}
+
+fn manifest(id: &str, version: &str, extra: &str) -> String {
+    format!(
+        r#"
+format = "weave-plugin 1.2"
+[plugin]
+publisher = "fixture"
+id = "{id}"
+rpc = "{id}"
+version = "{version}"
+weave = ">=0.2,<0.3"
+{extra}
+[[component]]
+id = "{id}.kernel"
+provider = "process"
+mode = "service"
+contract = "weave-node 1.4"
+path = "worker.js"
+args = ["--rpc-only"]
+"#
+    )
+}
+
+fn entry(root: &Path, id: &str, version: &str, manifest: &str) -> J {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [("weave-plugin.toml", manifest), ("worker.js", WORKER)] {
+        writer.start_file(name, SimpleFileOptions::default()).unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    let contents = writer.finish().unwrap().into_inner();
+    let sha256 = format!("{:x}", Sha256::digest(&contents));
+    let archive = root.join(format!("{id}-{version}.zip"));
+    std::fs::write(&archive, contents).unwrap();
+    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let path = archive.to_string_lossy().replace('\\', "/");
+    let url = if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") };
+    json!({
+        "id":format!("fixture/{id}"),"version":version,"weave":">=0.2,<0.3",
+        "contracts":{"weave-node":"1.4"},
+        "platforms":{platform:{"url":url,"sha256":sha256}},
+    })
+}
+
+fn write_set(root: &Path, id: &str, text: &str) {
+    let set = root.join(id);
+    std::fs::create_dir_all(&set).unwrap();
+    std::fs::write(set.join("weave-plugin.toml"), text).unwrap();
+    std::fs::write(set.join("worker.js"), WORKER).unwrap();
+}
+
+fn session(root: &Path, entries: Vec<J>) -> (Control, NativeSession) {
+    let catalog =
+        Catalog::parse(&json!({"format":"weave-plugin-catalog-1","plugins":entries}).to_string()).unwrap();
+    catalog.check().unwrap();
+    let mut session = NativeSession::with_plugins(vec![root.join("sets")], None, true, None).unwrap();
+    session.set_plugin_provisioning(Provisioning { catalog, root: root.join("installed") }).unwrap();
+    (Control::new().with_drafts(true), session)
+}
+
+#[test]
+fn missing_requirement_reports_wl306_then_ensure_installs_a_verified_release() {
+    let root = scratch("ensure");
+    write_set(
+        &root.join("sets"),
+        "silk",
+        &manifest("silk", "0.6.0", "requires = [\"fixture/craie >=0.1,<0.2\"]"),
+    );
+    let old = entry(&root, "craie", "0.1.1", &manifest("craie", "0.1.1", ""));
+    let new = entry(&root, "craie", "0.1.2", &manifest("craie", "0.1.2", ""));
+    let (mut control, mut session) = session(&root, vec![old, new]);
+
+    let refused = control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    assert!(
+        refused.to_string().contains("WL306") && refused.to_string().contains("plugins.ensure fixture/silk"),
+        "{refused}"
+    );
+    let ensured = control.call(&mut session, "plugins.ensure", &json!({"set":"fixture/silk"})).unwrap();
+    assert_eq!(ensured["installed"].as_array().unwrap().len(), 1);
+    let path = root.join("installed/fixture/craie/weave-plugin.toml");
+    assert!(std::fs::read_to_string(path).unwrap().contains("\"0.1.2\""));
+    let loaded = control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    assert_eq!(loaded["loaded"], json!(["fixture/craie", "fixture/silk"]), "{loaded}");
+}
+
+#[test]
+fn digest_failure_leaves_no_installed_plugin() {
+    let root = scratch("digest");
+    let release = entry(&root, "craie", "0.1.1", &manifest("craie", "0.1.1", ""));
+    std::fs::write(root.join("craie-0.1.1.zip"), b"modified bytes").unwrap();
+    let (mut control, mut session) = session(&root, vec![release]);
+    let error = control.call(&mut session, "plugins.install", &json!({"id":"fixture/craie"})).unwrap_err();
+    assert!(error.message.contains("SHA-256 mismatch"), "{error}");
+    assert!(!root.join("installed/fixture/craie").exists());
+}
+
+#[test]
+fn load_refuses_a_mismatched_host_or_child_contract_and_names_both() {
+    let root = scratch("pairing");
+    let incompatible = manifest("craie", "0.1.1", "");
+    write_set(&root.join("sets"), "craie", &incompatible);
+    let mut release = entry(&root, "craie", "0.1.1", &incompatible);
+    release["weave"] = json!(">=8.0.0");
+    let (mut control, mut native) = session(&root, vec![release.clone()]);
+    let report = control.call(&mut native, "plugins.load", &json!({})).unwrap();
+    let text = report.to_string();
+    assert!(text.contains("WL327") && text.contains(">=8.0.0") && text.contains("0.2.6"), "{report}");
+
+    release["weave"] = json!(">=0.2,<0.3");
+    release["contracts"]["okf-ops"] = json!("1");
+    let (mut control, mut native) = session(&root, vec![release]);
+    let report = control.call(&mut native, "plugins.load", &json!({})).unwrap();
+    let text = report.to_string();
+    assert!(
+        text.contains("requires okf-ops 1") && text.contains("child declares okf-ops undeclared"),
+        "{report}"
+    );
+}

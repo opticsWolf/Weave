@@ -316,6 +316,15 @@ impl Place {
 /// Start *component*'s artefact in *place*, binding the revision its
 /// manifest entry names, with a thread allowance of *threads*.
 pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<dyn Backend>, String> {
+    open_paired(place, component, threads, None)
+}
+
+fn open_paired(
+    place: &Place,
+    component: &Component,
+    threads: usize,
+    pairing: Option<&weave_plugin::provision::Release>,
+) -> Result<Arc<dyn Backend>, String> {
     let path = artefact_of(&place.set_dir, component)?;
     if component.provider == ProviderKind::Python {
         // The worker speaks weave-node 1.1's process binding whatever
@@ -349,6 +358,7 @@ pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<
             threads,
             &component.args,
             component.service.then_some(place.set_id.as_str()),
+            pairing.map_or_else(Default::default, weave_plugin::provision::Release::hello_contracts),
         )?),
         #[cfg(feature = "wasm")]
         ProviderKind::Wasm => {
@@ -447,7 +457,7 @@ impl Running {
             capabilities: set.manifest.capabilities.clone(),
             project: project.map(Path::to_path_buf),
         };
-        let backend = open(&place, component, threads)?;
+        let backend = open_paired(&place, component, threads, set.pairing.as_ref())?;
         let scratch = weave_plugin::is_scratch(&set.manifest.id);
         let entries = backend
             .declarations()

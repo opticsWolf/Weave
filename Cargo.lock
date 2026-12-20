@@ -11017,6 +11017,7 @@ name = "weave-control"
 version = "0.2.6"
 dependencies = [
  "indexmap 2.14.2",
+ "semver",
  "serde_json",
  "sha2 0.10.9",
  "weave-contracts",
@@ -11027,6 +11028,7 @@ dependencies = [
  "weave-polars",
  "weave-provider",
  "weave-stdlib",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -11171,10 +11173,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "weave-contracts",
  "weave-core",
  "weave-lint",
+ "zip 9.9.0",
 ]
 
 [[package]]

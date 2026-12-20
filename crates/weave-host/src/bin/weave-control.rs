@@ -30,6 +30,8 @@ use weave_control::server::{Protocol, Server, TcpOptions};
 use weave_control::{Control, Session};
 
 const USAGE: &str = "usage: weave-control [--mcp] [--tcp ADDR [TCP OPTIONS]] [--session FILE] [--plugins ROOT ... [--project DIR] [--grant-new]]
+       weave-control plugins.install PUBLISHER/ID
+       weave-control plugins.ensure SET [--plugins ROOT ...]
 
   --tcp ADDR              serve ADDR (loopback only unless --allow-remote)
   --allow-remote          serve a non-loopback address: a decision, not a default
@@ -75,8 +77,13 @@ fn main() {
     let (mut protocol, mut tcp, mut session_file) = (Protocol::Control, None, None);
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     let mut tcp_options = TcpOptions::default();
+    let mut provision = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "plugins.install" | "plugins.ensure" if provision.is_none() => {
+                let id = args.next().unwrap_or_else(|| die(&format!("{arg} needs a plugin set id")));
+                provision = Some((arg, id));
+            }
             "--mcp" => protocol = Protocol::Mcp,
             "--tcp" => tcp = args.next(),
             "--session" => session_file = args.next(),
@@ -99,6 +106,19 @@ fn main() {
             }
             other => die(&format!("unknown argument {other}")),
         }
+    }
+    if let Some((method, id)) = provision {
+        if roots.is_empty() {
+            roots.push(std::env::current_dir().unwrap_or_else(|error| die(&error.to_string())));
+        }
+        let mut session = session(roots, project, grant_new);
+        let outcome = if method == "plugins.install" {
+            session.plugins_install(&id)
+        } else {
+            session.plugins_ensure(&id)
+        };
+        println!("{}", outcome.unwrap_or_else(|error| die(&error.to_string())));
+        return;
     }
     let plugins_on = !roots.is_empty();
     let mut session = session(roots, project, grant_new);
