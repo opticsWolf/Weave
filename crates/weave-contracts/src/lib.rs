@@ -218,6 +218,16 @@ pub const TABLE: &[Revision] = &[
                   and dynamic structure / action / finished lifecycle hooks across Component, Library, and Process.",
     },
     Revision {
+        contract: "weave-node",
+        major: 1,
+        minor: 4,
+        status: Status::Stable,
+        binders: &[Binder::Process],
+        files: files!("weave-node/1.4": "process.md"),
+        frozen: Some("7c10b170425567bb7daa89f344781ae524b4521aa674eea5280c150d7960f6b5"),
+        summary: "The service process binding with detached live computations, namespaced RPC, and scoped control.",
+    },
+    Revision {
         contract: "weave-fn",
         major: 1,
         minor: 0,
@@ -283,6 +293,16 @@ pub const TABLE: &[Revision] = &[
         frozen: Some("45f0ade0c9148d003d1a5dd21af43b4f8222913594faf1b48f59c792fd044f2a"),
         summary: "1.0, plus: [plugin] publisher, so a set's full id is publisher/id; the publisher weave is \
                   reserved for sets shipped with Weave.",
+    },
+    Revision {
+        contract: "weave-plugin",
+        major: 1,
+        minor: 2,
+        status: Status::Stable,
+        binders: &[Binder::Manifest],
+        files: files!("weave-plugin/1.2": "manifest.schema.json"),
+        frozen: Some("8f290ab85a992bf63fa6e93d1d97f437848ad4fc3be45b2cc3ed3bad6df2402c"),
+        summary: "Service components, process arguments, RPC namespace claims and calls, scoped control, +                  and native UI declarations.",
     },
     Revision {
         contract: "weave-declaration",

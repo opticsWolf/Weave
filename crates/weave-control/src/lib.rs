@@ -417,6 +417,18 @@ pub trait Session {
         Err(no_plugins())
     }
 
+    /// Install a pinned release of the set into the user plugin directory.
+    fn plugins_install(&mut self, id: &str) -> Result<J, RpcError> {
+        let _ = id;
+        Err(no_plugins())
+    }
+
+    /// Install the missing prerequisites of a candidate set.
+    fn plugins_ensure(&mut self, set: &str) -> Result<J, RpcError> {
+        let _ = set;
+        Err(no_plugins())
+    }
+
     /// The pinned builds (`plugins.pins`, 1.1-draft, D3): `{"pins": [{set,
     /// component, sha256, at}]}`, of *set* or of all.
     fn plugins_pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {

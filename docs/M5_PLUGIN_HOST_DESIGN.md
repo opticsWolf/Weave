@@ -33,11 +33,17 @@ detached instances, and each direction's RPC ids have distinct routing
 keys.
 
 The 1.2 manifest schema defines `[[component]] mode = "service"`,
+literal process `args`,
 `[plugin] rpc` and `calls`, the `control` capability with `read`,
 `edit` and `node_dev` scopes, and `[ui] contract/surfaces/controls`.
 A set can own one service child. RPC claims and UI bindings address
 that set's service. `plugins.install` and `plugins.ensure` are added
-to the weave-control draft methods.
+to the weave-control draft methods. A service unload stops the child
+and interrupts detached runs. Its open nodes keep their state and
+reattach when the set loads again.
+
+A 1.4 hello can supply an optional `contracts` map for catalog pairing
+checks. The shipping catalog starts empty until release pins exist.
 
 ## Concurrency and process lifetime
 

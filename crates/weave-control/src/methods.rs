@@ -379,10 +379,11 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
         ),
         m(
             "plugins.unload",
-            "Unload one plugin set: its kinds leave the palette and no new node of them can be made. Open \
-           nodes keep running the build they have; when a set that provides their kind loads again (the \
-           same set, rebuilt or with new kinds, or the set a kind was promoted to) they move to its build in \
-           place. Not an undo step. Returns the kinds released and how many open nodes still run them.",
+            "Unload one plugin set and remove its kinds from the palette. Open nodes keep their state. \
+           Service-backed nodes report that the service was unloaded until a set providing their kind loads \
+           again, and pending detached runs finish as interrupted. Other open nodes keep running their \
+           current build. On load, existing nodes move to the available build in place. This operation is \
+           outside document undo. Returns the kinds released and the number of open nodes using them.",
             false,
             &[("set", s(), true, "the set's id")],
         ),
@@ -411,6 +412,20 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
             false,
             &[("set", s(), true, "the set's id"), ("component", s(), false, "only this component's pins"),
               ("sha256", s(), false, "only this build's pins")],
+        ),
+        m(
+            "plugins.install",
+            "Install the newest compatible pinned release of a plugin set into the user plugin directory \
+           after verifying the release archive's SHA-256.",
+            false,
+            &[("id", s(), true, "the set's full publisher/id")],
+        ),
+        m(
+            "plugins.ensure",
+            "Install missing requirements of a candidate set using compatible releases from the pinned \
+           catalog. Names conflicting versions if a requirement cannot be satisfied.",
+            false,
+            &[("set", s(), true, "the set that requires other sets")],
         ),
         m(
             "document.reconcile",
