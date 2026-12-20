@@ -5,7 +5,8 @@
 # Weave is AGPL-3.0-only (`LICENSES/AGPL-3.0-only.txt`, `[workspace.package]`),
 # so every third-party crate in the graph has to be compatible with that, and
 # the bans below are the boundary `docs/archive/HEADLESS_CLI_PLAN.md` and the Silk plan
-# draw: the Rust tree has no Python, no ML runtime, and exactly one SQLite.
+# draw: the Rust tree has no Python, no ML runtime, and no SQLite (Silk's
+# session database is OKFgraph's `okf serve`).
 #
 # The distinction that matters when reading a failure: `cargo deny check` audits
 # the *whole* workspace graph, not `default-members`. That is deliberate — the
@@ -125,11 +126,12 @@ deny = [
   { crate = "ort", reason = "Weave has no ONNX Runtime host" },
   # LadybugDB is Silk's `okf serve` store, not Weave's.
   { crate = "lbug", reason = "LadybugDB stays in Silk's okf serve" },
-  # Silk's `macrame` (libsql) is the only SQLite in the Weave/Silk pair: a
-  # second statically linked SQLite in the same `weave-gpui.exe` clashes with
-  # it.
-  { crate = "rusqlite", reason = "macrame is the only task store" },
-  { crate = "libsqlite3-sys", reason = "macrame's libsql is the only SQLite" },
+  # No SQLite anywhere in Weave or Silk: the session database lives in
+  # OKFgraph's `okf serve` (D3), and a statically linked SQLite in
+  # `weave-gpui.exe` is refused outright.
+  { crate = "rusqlite", reason = "no SQLite in Weave or Silk; OKFgraph serves the session database" },
+  { crate = "libsqlite3-sys", reason = "no SQLite in Weave or Silk; OKFgraph serves the session database" },
+  { crate = "libsql", reason = "no libsql/SQLite in Weave or Silk; OKFgraph serves the session database" },
 ]
 
 [sources]
