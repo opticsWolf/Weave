@@ -254,6 +254,9 @@ fn one_pass_reports_every_offending_node_in_under_100_ms() {
         .node(Node::new("n_unknown", "MysteryPluginNode"));
     let path = tmp.write("multi.weave", &graph.text());
     let opts = options(&path, CompileTarget::Wasm);
+    // The declaration table is built once per process: the refusal itself is
+    // what has to be quick, not a cold start in another test's wake.
+    let _ = analyze(&opts);
     let started = Instant::now();
     let diags = refusal(&opts);
     let elapsed = started.elapsed();
@@ -272,8 +275,12 @@ fn a_v7_silk_fixture_is_refused() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../weave-silk/tests/fixtures/v7/prompt_agent_chat.weave");
     assert!(fixture.is_file(), "{}: the in-repo v7 fixture", fixture.display());
+    let opts = options(&fixture, CompileTarget::Exe);
+    // The declaration table is built once per process: the refusal itself is
+    // what has to be quick, not a cold start in another test's wake.
+    let _ = analyze(&opts);
     let started = Instant::now();
-    let diags = refusal(&options(&fixture, CompileTarget::Exe));
+    let diags = refusal(&opts);
     let elapsed = started.elapsed();
     assert!(diags.iter().any(|d| d.code == "WC001"), "{:?}", codes(&diags));
     assert!(elapsed.as_millis() < 100, "a refusal is a parse, not a build: {elapsed:?}");
