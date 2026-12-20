@@ -39,8 +39,9 @@
 # drift and quotes the old paths on purpose.
 #
 # `structural-gates` is the fifth job: it runs the CodeRadar structural audit
-# helpers' self-tests and the `WeaveWindow` coupling gate on
-# `apps/weave-gpui/src`, so schema drift or new window coupling fails CI.
+# helpers' self-tests, the audit against a pinned CodeRadar, and the
+# `WeaveWindow` coupling gate on `apps/weave-gpui/src`, so schema drift or new
+# window coupling fails CI.
 
 name: checks
 
@@ -282,6 +283,20 @@ jobs:
 
       - name: spaghetti self-test
         run: python tools/coderadar/spaghetti.py --self-test
+
+      # The audit against the real CodeRadar, pinned (report 22, N30). It fails
+      # with exit 2 when CodeRadar's row schema drifts, and with exit 1 on a god
+      # class or file cycle the baseline does not list, or on a listed one that
+      # is fixed: the baseline may only shrink. After a fix, rewrite it with
+      # `--write-baseline tools/coderadar/spaghetti_baseline.json`.
+      - name: install CodeRadar
+        run: python -m pip install "coderadar-rs==0.17.1"
+
+      - name: spaghetti gate
+        run: |
+          coderadar init .
+          python tools/coderadar/spaghetti.py . --no-reindex --gate \
+            --baseline tools/coderadar/spaghetti_baseline.json
 
       - name: win_coupling self-test
         run: python tools/coderadar/win_coupling.py --self-test

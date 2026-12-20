@@ -1,0 +1,26 @@
+{
+  "god_classes": [
+    "apps/weave-gpui/src/dock.rs::DockHost",
+    "apps/weave-gpui/src/inspector_pane.rs::InspectorPanel",
+    "apps/weave-gpui/src/lib.rs::WeaveWindow",
+    "crates/weave-array/src/array.rs::Array",
+    "crates/weave-control/src/server.rs::Server",
+    "crates/weave-core/src/bindings.rs::Bindings",
+    "crates/weave-core/src/document.rs::Document",
+    "crates/weave-core/src/engine/mod.rs::Engine",
+    "crates/weave-provider/src/wasm.rs::WasmBackend"
+  ],
+  "cycles": [
+    [
+      "apps/weave-gpui/src/app_shell.rs",
+      "apps/weave-gpui/src/edit_buffer.rs",
+      "apps/weave-gpui/src/file.rs",
+      "apps/weave-gpui/src/lib.rs",
+      "apps/weave-gpui/src/title.rs"
+    ],
+    [
+      "crates/weave-core/src/engine/effects.rs",
+      "crates/weave-core/src/engine/eval.rs"
+    ]
+  ]
+}

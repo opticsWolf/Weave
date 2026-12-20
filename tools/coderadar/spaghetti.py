@@ -2,12 +2,15 @@
 """Reproducible cross-file CodeRadar structural audit (Plan 17 AM-31).
 
 Usage:
-    python spaghetti.py <repo_path> [--no-reindex] [--types TypeA,TypeB] [--gate]
+    python spaghetti.py <repo_path> [--no-reindex] [--types TypeA,TypeB]
+                        [--gate [--baseline FILE]] [--write-baseline FILE]
     python spaghetti.py --self-test
 
 `--gate` turns the audit into a verdict: a prod `god-class` smell or a
-file-level call cycle makes it exit 1, so CI can fail on one. A plain audit
-still exits 0, however much it prints.
+file-level call cycle makes it exit 1, so CI can fail on one. With
+`--baseline`, only findings the file does not list fail, and so does a listed
+one that is gone: the baseline may only shrink. `--write-baseline` records the
+current findings. A plain audit still exits 0, however much it prints.
 """
 from __future__ import annotations
 
@@ -116,6 +119,22 @@ def filter_smells(smells: List[dict], rule_id: str) -> List[Tuple[str, str, str]
     return rows
 
 
+# The row schemas this audit reads. CodeRadar 0.17.1 stamps every JSON row
+# with `schema_version: 1`; older releases stamp nothing, which is accepted.
+SUPPORTED_SCHEMA_VERSIONS = (1,)
+
+
+def check_schema_version(rows: List[dict], query: str) -> None:
+    """Refuse rows stamped with a schema version this audit does not know (N30)."""
+    seen = {row["schema_version"] for row in rows if "schema_version" in row}
+    unknown = sorted(seen - set(SUPPORTED_SCHEMA_VERSIONS), key=repr)
+    if unknown:
+        raise RuntimeError(
+            f"{query} rows carry schema_version {unknown!r}; this audit reads "
+            f"{list(SUPPORTED_SCHEMA_VERSIONS)!r}, so CodeRadar's row schema changed"
+        )
+
+
 def validate_smell_schema(smells: List[dict]) -> None:
     """Refuse a `get-smells` payload we cannot read (N23).
 
@@ -129,6 +148,7 @@ def validate_smell_schema(smells: List[dict]) -> None:
         raise RuntimeError("get-smells returned 0 rows; CodeRadar output may be empty or broken")
     rows = [row for row in smells if isinstance(row, dict)]
     if any("rule_id" in row and "entity_id" in row for row in rows):
+        check_schema_version(rows, "get-smells")
         return
     keys = sorted(rows[0])[:8] if rows else []
     raise RuntimeError(
@@ -151,6 +171,7 @@ def validate_functions_schema(funcs: List[dict]) -> None:
         )
     rows = [row for row in funcs if isinstance(row, dict)]
     if any("file_path" in row and "id" in row for row in rows):
+        check_schema_version(rows, "query functions")
         return
     keys = sorted(rows[0])[:8] if rows else []
     raise RuntimeError(
@@ -236,6 +257,13 @@ SMELL_DRIFT_SAMPLES: List[List[dict]] = [
     [{"kind": "god-class", "file_path": "crates/weave-core/src/document.rs"}],
     [{"rule_id": "god-class", "entity_name": "Document", "message": "likely God Class"}],
     [{"entity_id": "crates/weave-core/src/document.rs::Document", "entity_name": "Document"}],
+    [
+        {
+            "rule_id": "god-class",
+            "entity_id": "crates/weave-core/src/document.rs::Document",
+            "schema_version": 2,
+        }
+    ],
 ]
 
 # Payloads `query functions` cannot have produced: an empty payload, a foreign
@@ -246,6 +274,13 @@ FUNC_DRIFT_SAMPLES: List[List[dict]] = [
     [{"file_path": "crates/weave-core/src/document.rs", "complexity": 1}],
     [{"id": "crates/weave-core/src/document.rs::Document::parse"}],
     ["not-a-dict-row"],
+    [
+        {
+            "file_path": "crates/weave-core/src/document.rs",
+            "id": "crates/weave-core/src/document.rs::Document::parse",
+            "schema_version": 2,
+        }
+    ],
 ]
 
 
@@ -334,6 +369,7 @@ def self_test() -> int:
         + check_smell_schema()
         + check_functions_schema()
         + check_group_by_type()
+        + check_baseline()
     )
     if failures:
         print(f"self-test: FAILED ({failures} check(s))")
@@ -342,6 +378,7 @@ def self_test() -> int:
     print("self-test: validate_smell_schema refuses empty and malformed payloads")
     print("self-test: validate_functions_schema refuses empty and malformed payloads")
     print("self-test: group_by_type strips generic parameters for --types lookup")
+    print("self-test: baseline_problems refuses new findings and stale entries")
     return 0
 
 
@@ -473,6 +510,16 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Exit 1 on a prod god-class smell or a file-level call cycle",
     )
+    ap.add_argument(
+        "--baseline",
+        type=Path,
+        help="With --gate: allow only the findings this file lists, and fail on fixed ones still listed",
+    )
+    ap.add_argument(
+        "--write-baseline",
+        type=Path,
+        help="Write the current god classes and cycles to this file and exit 0",
+    )
     args = ap.parse_args(argv)
     if args.repo is None and not args.self_test:
         ap.error("repo is required unless --self-test is given")
@@ -486,8 +533,56 @@ def report_drift(error: RuntimeError) -> int:
 
 
 def gate_fails(found: Dict[str, List[Tuple[str, str, str]]], sccs: List[List[str]]) -> bool:
-    """Whether `--gate` should reject an audit with these findings."""
+    """Whether `--gate` without a baseline should reject these findings."""
     return bool(found.get("god-class") or sccs)
+
+
+def baseline_of(found: Dict[str, List[Tuple[str, str, str]]], sccs: List[List[str]]) -> dict:
+    """The findings as a baseline document: god classes as `file::Type`, cycles as sorted files."""
+    return {
+        "god_classes": sorted({f"{path}::{entity}" for path, entity, _ in found.get("god-class", [])}),
+        "cycles": sorted(sorted(comp) for comp in sccs),
+    }
+
+
+def baseline_problems(current: dict, baseline: dict) -> List[str]:
+    """What breaks the ratchet: anything new, and anything fixed but still listed.
+
+    The baseline may only shrink. A new god class or a cycle the baseline does
+    not list fails. So does a listed entry that is gone or has changed, so the
+    file is tightened as soon as something is fixed (`--write-baseline`).
+    """
+    problems: List[str] = []
+    old_gods, new_gods = set(baseline.get("god_classes", [])), set(current["god_classes"])
+    old_cycles = {tuple(c) for c in baseline.get("cycles", [])}
+    new_cycles = {tuple(c) for c in current["cycles"]}
+    problems += [f"new god class: {g}" for g in sorted(new_gods - old_gods)]
+    problems += [f"new or grown cycle: {' <-> '.join(c)}" for c in sorted(new_cycles - old_cycles)]
+    problems += [f"fixed, remove from baseline: god class {g}" for g in sorted(old_gods - new_gods)]
+    problems += [
+        f"fixed or shrunk, remove from baseline: cycle {' <-> '.join(c)}"
+        for c in sorted(old_cycles - new_cycles)
+    ]
+    return problems
+
+
+def check_baseline() -> int:
+    """The failures of the ratchet cases: equal passes, new and fixed both fail."""
+    base = {"god_classes": ["a.rs::A"], "cycles": [["a.rs", "b.rs"]]}
+    cases = [
+        (base, 0),
+        ({"god_classes": ["a.rs::A", "c.rs::C"], "cycles": [["a.rs", "b.rs"]]}, 1),
+        ({"god_classes": ["a.rs::A"], "cycles": [["a.rs", "b.rs", "c.rs"]]}, 2),
+        ({"god_classes": [], "cycles": [["a.rs", "b.rs"]]}, 1),
+        ({"god_classes": ["a.rs::A"], "cycles": []}, 1),
+    ]
+    failures = 0
+    for current, expected in cases:
+        got = baseline_problems(current, base)
+        if len(got) != expected:
+            failures += 1
+            print(f"self-test: baseline {current!r}: expected {expected} problem(s), got {got!r}")
+    return failures
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -512,8 +607,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         found = load_and_print_smells(repo)
     except RuntimeError as drift:
         return report_drift(drift)
+    current = baseline_of(found, sccs)
+    if args.write_baseline:
+        args.write_baseline.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+        print(f"\nbaseline written: {args.write_baseline}")
+        return 0
     if not args.gate:
         return 0
+    if args.baseline:
+        try:
+            baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            print(f"spaghetti: cannot read baseline {args.baseline}: {err}", file=sys.stderr)
+            return 2
+        problems = baseline_problems(current, baseline)
+        print(f"\n=== Baseline {args.baseline}: {len(problems)} problem(s) ===")
+        for problem in problems:
+            print(f"  {problem}")
+        if problems:
+            print("  fix the new finding, or after a fix rerun with --write-baseline")
+        return 1 if problems else 0
     if gate_fails(found, sccs):
         return 1
     return 0
