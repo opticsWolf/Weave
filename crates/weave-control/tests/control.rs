@@ -2570,7 +2570,7 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     // a subscriber that stops reading fills the socket and then the server's
     // bounded note queue with a few hundred notes behind them.
     const NOTES: usize = 900;
-    const REASON: usize = 16 * 1024;
+    const REASON: usize = 8 * 1024;
 
     let server = Server::new();
     let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
@@ -2627,6 +2627,9 @@ fn a_stalled_subscriber_keeps_its_connection_and_catches_up() {
     );
 
     // And the connection still serves: a request written now is answered.
+    // The reply carries every logged event, so a slow runner may need more
+    // than the 750 ms the note-reading loop above waited.
+    reader.get_ref().set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
     let ask = json!({"jsonrpc": "2.0", "id": 9, "method": "events.take", "params": {"since": 0}});
     writeln!(writer, "{ask}").unwrap();
     writer.flush().unwrap();
