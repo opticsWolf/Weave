@@ -244,8 +244,8 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
     // 2. Dynamic structure() in initial "alpha" mode: dyn_in (float), dyn_out (float), scale (float).
     {
         let e = doc.engine.lock().unwrap();
-        let raw_ins = e.inputs(pid).unwrap();
-        let raw_outs = e.outputs(pid).unwrap();
+        let raw_ins = e.node(pid).unwrap().inputs();
+        let raw_outs = e.node(pid).unwrap().outputs();
         let ins: Vec<_> = raw_ins.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         let outs: Vec<_> = raw_outs.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         assert_eq!(ins, [("dyn_in", "float")], "{label}: alpha inputs");
@@ -254,7 +254,11 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
             [("on_saved", "exec"), ("summary", "json"), ("dyn_out", "float")],
             "{label}: alpha outputs"
         );
-        assert_eq!(e.param(pid, "scale").unwrap(), Value::Float(2.0), "{label}: alpha scale default");
+        assert_eq!(
+            e.node(pid).and_then(|n| n.param("scale")).unwrap(),
+            Value::Float(2.0),
+            "{label}: alpha scale default"
+        );
     }
 
     // 3. PermissionTree parameter round-trip + compute + 5 Display formats + ctx.pulse.
@@ -275,7 +279,7 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
     assert_eq!(summary["scale"], 4.0, "{label}");
     assert_eq!(summary["perms"], rules, "{label}");
 
-    let displays = doc.engine.lock().unwrap().displays(pid).unwrap().clone();
+    let displays = doc.engine.lock().unwrap().node(pid).unwrap().displays().clone();
     assert_eq!(
         displays.get("plot_out").and_then(|v| v.to_json()),
         Some(serde_json::json!({"x": [0.0, 1.0, 2.0], "ys": [[1.0, 2.0, 3.0]]})),
@@ -312,18 +316,26 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
     assert_eq!(sink_count.load(Ordering::SeqCst), 2, "{label}: ui.pulse fired manual sink on action");
     {
         let e = doc.engine.lock().unwrap();
-        let displays = e.displays(pid).unwrap();
+        let displays = e.node(pid).unwrap().displays();
         assert_eq!(displays.get("md_out"), Some(&Value::str("**Saved**")), "{label}: action display");
-        assert_eq!(e.param(pid, "save_btn").unwrap(), Value::str("Saved!"), "{label}: action label");
+        assert_eq!(
+            e.node(pid).and_then(|n| n.param("save_btn")).unwrap(),
+            Value::str("Saved!"),
+            "{label}: action label"
+        );
     }
 
     // 5. Dynamic structure() switch ("alpha" -> "beta") and compute with ndarray input & bias param.
     doc.set(&p, "mode", Value::str("beta"));
     {
         let e = doc.engine.lock().unwrap();
-        assert_eq!(e.param(pid, "mode").unwrap(), Value::str("beta"), "{label}: switched mode to beta");
-        let raw_ins = e.inputs(pid).unwrap();
-        let raw_outs = e.outputs(pid).unwrap();
+        assert_eq!(
+            e.node(pid).and_then(|n| n.param("mode")).unwrap(),
+            Value::str("beta"),
+            "{label}: switched mode to beta"
+        );
+        let raw_ins = e.node(pid).unwrap().inputs();
+        let raw_outs = e.node(pid).unwrap().outputs();
         let ins: Vec<_> = raw_ins.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         let outs: Vec<_> = raw_outs.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
         assert_eq!(ins, [("dyn_in", "ndarray")], "{label}: beta inputs");
@@ -332,7 +344,11 @@ fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider
             [("on_saved", "exec"), ("summary", "json"), ("dyn_out", "ndarray")],
             "{label}: beta outputs"
         );
-        assert_eq!(e.param(pid, "bias").unwrap(), Value::Int(10), "{label}: beta bias default");
+        assert_eq!(
+            e.node(pid).and_then(|n| n.param("bias")).unwrap(),
+            Value::Int(10),
+            "{label}: beta bias default"
+        );
     }
 
     // 5. Compute in reshaped "beta" mode with ndarray input & bias param.

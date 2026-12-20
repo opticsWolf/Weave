@@ -672,7 +672,7 @@ impl Evaluator {
 /// computing; else it computes from now on, under a new `run_gen`, with its
 /// cancel flag down. `clear_inputs_changed` for an engine pull, which starts
 /// over from the inputs as they are.
-fn start_run(node: &mut NodeData, clear_inputs_changed: bool) -> Option<u64> {
+fn start_run(node: &mut Node, clear_inputs_changed: bool) -> Option<u64> {
     if node.state == NodeState::Disabled || node.computing {
         return None;
     }
@@ -686,13 +686,13 @@ fn start_run(node: &mut NodeData, clear_inputs_changed: bool) -> Option<u64> {
     Some(node.run_gen)
 }
 
-fn cached_value(node: &NodeData, port: &str) -> Value {
+fn cached_value(node: &Node, port: &str) -> Value {
     node.cache.get(port).map(|e| e.value.clone()).unwrap_or_default()
 }
 
 /// Commit a compute's normalized outcome: its outputs into the cache, or
 /// its error onto the node.
-fn commit_result(node: &mut NodeData, normalized: Result<ValueMap, KernelError>) {
+fn commit_result(node: &mut Node, normalized: Result<ValueMap, KernelError>) {
     let results = match normalized {
         Ok(results) => results,
         Err(error) => return fail_node(node, error),
@@ -711,7 +711,7 @@ fn commit_result(node: &mut NodeData, normalized: Result<ValueMap, KernelError>)
 
 /// `_apply_passthrough`: name match, then index with a type check,
 /// then the first non-`None` input.
-fn apply_passthrough(node: &NodeData, gathered: &ValueMap) -> ValueMap {
+fn apply_passthrough(node: &Node, gathered: &ValueMap) -> ValueMap {
     let compatible =
         |a: &str, b: &str| a.eq_ignore_ascii_case("any") || b.eq_ignore_ascii_case("any") || a == b;
     let mut out = ValueMap::new();
@@ -735,7 +735,7 @@ fn apply_passthrough(node: &NodeData, gathered: &ValueMap) -> ValueMap {
 }
 
 /// Fail *node* with *error*: its cache goes invalid and it shows the error.
-fn fail_node(node: &mut NodeData, error: KernelError) {
+fn fail_node(node: &mut Node, error: KernelError) {
     for entry in node.cache.values_mut() {
         entry.valid = false;
     }

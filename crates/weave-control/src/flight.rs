@@ -216,7 +216,7 @@ impl Flight {
             if let Some(run) = self.detached.get(&node) {
                 names.push(run.uid.clone());
             } else {
-                stack.extend(eng.predecessors(node));
+                stack.extend(eng.graph().predecessors(node));
             }
         }
         names.sort();
@@ -269,14 +269,14 @@ impl Flight {
         let (finished, live) = self.collect_with_live(eng);
         let mut out = Step { finished, live, ..Step::default() };
         for &id in self.running.keys() {
-            if eng.wants_rerun(id).unwrap_or(false) {
-                let _ = eng.cancel(id);
+            if eng.node(id).map(|n| n.wants_rerun()).unwrap_or(false) {
+                let _ = eng.node(id).map(|n| n.cancel());
             }
         }
         // A node removed or disabled since it was asked to run never starts.
-        self.forced.retain(|&id| eng.state(id).is_ok_and(|s| s != NodeState::Disabled));
+        self.forced.retain(|&id| eng.node(id).map(|n| n.state()).is_ok_and(|s| s != NodeState::Disabled));
         for id in self.ready(eng) {
-            let Ok(uid) = eng.uid(id).map(str::to_string) else { continue };
+            let Ok(uid) = eng.node(id).map(|n| n.uid()).map(str::to_string) else { continue };
             let Ok(Some(mut job)) = eng.prepare_live(id, self.live.sender()) else { continue };
             self.forced.remove(&id);
             self.running.insert(id, RunningJob { uid: uid.clone(), run_gen: job.run_gen() });
@@ -388,7 +388,7 @@ impl Flight {
     /// (it was edited while it ran, so its result is stale).
     fn live_run(&self, eng: &Engine, node: NodeId, run_gen: u64) -> Option<String> {
         let (uid, active) = self.active(node)?;
-        if active != run_gen || eng.wants_rerun(node).unwrap_or(true) {
+        if active != run_gen || eng.node(node).map(|n| n.wants_rerun()).unwrap_or(true) {
             return None;
         }
         Some(uid)
@@ -403,7 +403,7 @@ impl Flight {
         let run = self.detached.get(&frame.node)?.clone();
         eng.finish_detached(frame.node, frame.run_gen, *outcome).ok()?;
         self.detached.remove(&frame.node);
-        if eng.state(frame.node).ok() == Some(NodeState::Error) {
+        if eng.node(frame.node).map(|n| n.state()).ok() == Some(NodeState::Error) {
             self.failed.insert(frame.node);
         }
         Some(run.uid)
@@ -450,7 +450,7 @@ impl Flight {
     /// deleted or stopped by an edit started nothing this flight waits for,
     /// and no ending is coming for it.
     pub fn forget_stopped(&mut self, eng: &Engine) {
-        self.detached.retain(|&id, _| eng.is_detached(id).unwrap_or(false));
+        self.detached.retain(|&id, _| eng.node(id).map(|n| n.is_detached()).unwrap_or(false));
     }
 
     fn apply(&mut self, eng: &mut Engine, job: Job) -> Option<String> {
@@ -458,18 +458,18 @@ impl Flight {
         let active = self.running.remove(&id)?;
         // Edited while it ran: its result is stale and it runs again, so a
         // failure (a cancelled kernel's, say) is not one to remember.
-        let stale = eng.wants_rerun(id).unwrap_or(false);
+        let stale = eng.node(id).map(|n| n.wants_rerun()).unwrap_or(false);
         eng.finish(job);
         // The kernel handed its work to a run elsewhere: no job holds the
         // node any more -- the pool is free -- but the node counts as
         // computing until that run's ending arrives.
-        if let Some(run) = eng.detached(id).ok().flatten() {
+        if let Some(run) = eng.node(id).map(|n| n.detached()).ok().flatten() {
             let token = run.token.clone();
             let run_gen = run.run_gen;
             self.detached.insert(id, DetachedJob { uid: active.uid.clone(), run_gen, token });
             return Some(active.uid);
         }
-        if !stale && eng.state(id).ok() == Some(NodeState::Error) {
+        if !stale && eng.node(id).map(|n| n.state()).ok() == Some(NodeState::Error) {
             self.failed.insert(id);
         }
         Some(active.uid)
@@ -480,12 +480,12 @@ impl Flight {
     /// them still to run or running. A cycle starts nothing
     /// (`graph.evaluate` runs it).
     fn ready(&self, eng: &Engine) -> Vec<NodeId> {
-        let ids = eng.node_ids();
+        let ids = eng.graph().node_ids();
         let to_run = |id: NodeId| {
-            eng.is_dirty(id).unwrap_or(false)
-                && eng.state(id).ok() != Some(NodeState::Disabled)
+            eng.node(id).map(|n| n.is_dirty()).unwrap_or(false)
+                && eng.node(id).map(|n| n.state()).ok() != Some(NodeState::Disabled)
                 && (self.forced.contains(&id)
-                    || (!eng.is_manual(id).unwrap_or(true) && !self.failed.contains(&id)))
+                    || (!eng.node(id).map(|n| n.is_manual()).unwrap_or(true) && !self.failed.contains(&id)))
         };
         // Everything below a node that is still to run, running, or running
         // detached, waits: a detached run's outputs are not there yet.
@@ -493,19 +493,19 @@ impl Flight {
         let mut stack: Vec<NodeId> = Vec::new();
         for &id in &ids {
             if to_run(id) || self.running.contains_key(&id) || self.detached.contains_key(&id) {
-                stack.extend(eng.successors(id));
+                stack.extend(eng.graph().successors(id));
             }
         }
         while let Some(id) = stack.pop() {
             if waiting.insert(id) {
-                stack.extend(eng.successors(id));
+                stack.extend(eng.graph().successors(id));
             }
         }
         ids.into_iter()
             .filter(|&id| {
                 to_run(id)
                     && !self.running.contains_key(&id)
-                    && !eng.is_computing(id).unwrap_or(true)
+                    && !eng.node(id).map(|n| n.is_computing()).unwrap_or(true)
                     && !waiting.contains(&id)
             })
             .collect()

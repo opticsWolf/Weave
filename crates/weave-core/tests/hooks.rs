@@ -107,22 +107,30 @@ fn countdown(eng: &mut Engine) -> (NodeId, Arc<Mutex<Shared>>) {
 #[test]
 fn a_press_runs_the_handler_and_applies_what_it_asked_in_order() {
     let mut eng = Engine::new();
-    eng.record_events(true);
+    eng.events().record_events(true);
     let (id, shared) = countdown(&mut eng);
-    assert_eq!(eng.actions(id).unwrap(), vec!["start", "stop"]);
-    assert!(!eng.is_enabled(id, "stop").unwrap(), "declared disabled");
-    eng.take_events();
+    assert_eq!(eng.node(id).unwrap().actions(), vec!["start", "stop"]);
+    assert!(!eng.node(id).and_then(|n| n.is_enabled("stop")).unwrap(), "declared disabled");
+    eng.events().take_events();
 
     eng.press(id, "start").unwrap();
-    assert!(eng.is_enabled(id, "stop").unwrap());
-    assert!(!eng.is_enabled(id, "duration").unwrap());
-    assert_eq!(eng.param(id, "start").unwrap(), Value::str("Pause"), "an action's value is its label");
-    assert_eq!(eng.displays(id).unwrap()["status"], Value::str("Finished"), "on_finished ran after execute");
-    assert!(eng.activity(id).unwrap());
+    assert!(eng.node(id).and_then(|n| n.is_enabled("stop")).unwrap());
+    assert!(!eng.node(id).and_then(|n| n.is_enabled("duration")).unwrap());
+    assert_eq!(
+        eng.node(id).and_then(|n| n.param("start")).unwrap(),
+        Value::str("Pause"),
+        "an action's value is its label"
+    );
+    assert_eq!(
+        eng.node(id).unwrap().displays()["status"],
+        Value::str("Finished"),
+        "on_finished ran after execute"
+    );
+    assert!(eng.node(id).unwrap().activity());
     // `execute` ran the manual node, and on_finished saw the new cache.
     assert_eq!(shared.lock().unwrap().runs, 1);
     assert_eq!(shared.lock().unwrap().finished_seen, vec![Value::Float(3.0)]);
-    let kinds: Vec<&str> = eng.take_events().iter().map(Event::kind).collect();
+    let kinds: Vec<&str> = eng.events().take_events().iter().map(Event::kind).collect();
     assert_eq!(
         &kinds[..5],
         ["ui", "ui", "ui", "display", "activity"],
@@ -144,9 +152,9 @@ fn a_disabled_or_unknown_action_is_refused_and_a_raising_handler_keeps_its_effec
     let err = eng.press(id, "stop").unwrap_err();
     assert!(matches!(err, EngineError::Hook { ref name, .. } if name == "stop"));
     // What it asked before raising stands, as in Python.
-    assert_eq!(eng.param(id, "duration").unwrap(), Value::Float(4.0));
-    assert_eq!(eng.param(id, "start").unwrap(), Value::str("Start"));
-    assert!(eng.is_dirty(id).unwrap(), "ui.set is an edit: the node goes dirty");
+    assert_eq!(eng.node(id).and_then(|n| n.param("duration")).unwrap(), Value::Float(4.0));
+    assert_eq!(eng.node(id).and_then(|n| n.param("start")).unwrap(), Value::str("Start"));
+    assert!(eng.node(id).unwrap().is_dirty(), "ui.set is an edit: the node goes dirty");
 }
 
 #[test]
@@ -159,14 +167,14 @@ fn a_button_works_while_a_job_holds_the_kernel() {
     eng.press(id, "start").unwrap();
     assert!(shared.lock().unwrap().running);
     // `execute` while the node computes only marks it dirty.
-    assert!(eng.is_dirty(id).unwrap());
+    assert!(eng.node(id).unwrap().is_dirty());
     job.run();
     eng.finish(job);
     assert_eq!(shared.lock().unwrap().runs, 2);
     // Made dirty while the job ran: its result is already stale.
-    assert!(eng.is_dirty(id).unwrap());
+    assert!(eng.node(id).unwrap().is_dirty());
     eng.trigger(id).unwrap();
-    assert!(!eng.is_dirty(id).unwrap());
+    assert!(!eng.node(id).unwrap().is_dirty());
 }
 
 #[test]
@@ -176,11 +184,11 @@ fn on_finished_runs_after_a_success_only() {
     shared.lock().unwrap().fail_compute = true;
     eng.trigger(id).unwrap();
     assert!(shared.lock().unwrap().finished_seen.is_empty(), "not after a failure");
-    assert_eq!(eng.displays(id).unwrap()["status"], Value::str("Idle"));
+    assert_eq!(eng.node(id).unwrap().displays()["status"], Value::str("Idle"));
     shared.lock().unwrap().fail_compute = false;
     eng.trigger(id).unwrap();
     assert_eq!(shared.lock().unwrap().finished_seen, vec![Value::Float(0.0)]);
-    assert!(!eng.is_dirty(id).unwrap());
+    assert!(!eng.node(id).unwrap().is_dirty());
 }
 
 #[test]
@@ -190,7 +198,7 @@ fn execute_from_on_finished_only_marks_the_node_dirty() {
     shared.lock().unwrap().execute_in_finished = true;
     eng.trigger(id).unwrap();
     assert_eq!(shared.lock().unwrap().runs, 1, "the nested run is turned away");
-    assert!(eng.is_dirty(id).unwrap());
+    assert!(eng.node(id).unwrap().is_dirty());
 }
 
 #[test]
@@ -199,22 +207,22 @@ fn a_raising_on_finished_fails_the_evaluation() {
     let (id, shared) = countdown(&mut eng);
     shared.lock().unwrap().raise_in_finished = true;
     eng.trigger(id).unwrap();
-    assert_eq!(eng.state(id).unwrap().name(), "ERROR");
-    assert_eq!(eng.last_error(id).unwrap().unwrap().message, "on_finished raised");
-    assert!(!eng.cache_entry(id, "remaining").unwrap().unwrap().valid, "kept, marked invalid");
+    assert_eq!(eng.node(id).unwrap().state().name(), "ERROR");
+    assert_eq!(eng.node(id).unwrap().last_error().unwrap().message, "on_finished raised");
+    assert!(!eng.node(id).unwrap().cache_entry("remaining").unwrap().valid, "kept, marked invalid");
     // What it asked before raising stands.
-    assert_eq!(eng.displays(id).unwrap()["status"], Value::str("Finished"));
+    assert_eq!(eng.node(id).unwrap().displays()["status"], Value::str("Finished"));
 }
 
 #[test]
 fn a_host_driven_engine_hands_execute_to_its_host() {
     let mut eng = Engine::new();
     eng.set_host_driven(true);
-    eng.record_events(true);
+    eng.events().record_events(true);
     let (id, shared) = countdown(&mut eng);
     eng.press(id, "start").unwrap();
     assert_eq!(shared.lock().unwrap().runs, 0);
-    assert!(eng.take_events().contains(&Event::Execute(id)));
+    assert!(eng.events().take_events().contains(&Event::Execute(id)));
 }
 
 /// Builds countdowns for a document (undo of a delete, loads).
@@ -247,7 +255,7 @@ fn a_document_press_records_the_handlers_edits_as_one_step() {
     assert!(doc.press(&mut eng, &uid, "start", now).unwrap().is_none());
     settle(&mut doc, &eng, &mut now);
     assert_eq!(doc.history().undo_len(), 1, "only the add");
-    assert!(eng.is_enabled(id, "stop").unwrap());
+    assert!(eng.node(id).and_then(|n| n.is_enabled("stop")).unwrap());
 
     // Stop edits the duration, then raises: the edit is recorded first.
     let err = doc.press(&mut eng, &uid, "stop", now).unwrap_err();
@@ -255,19 +263,19 @@ fn a_document_press_records_the_handlers_edits_as_one_step() {
     settle(&mut doc, &eng, &mut now);
     assert_eq!(doc.history().undo_len(), 2);
     assert_eq!(doc.history().next_undo_label(), Some("Press 'Stop'"), "named after the button's text");
-    assert_eq!(eng.param(id, "duration").unwrap(), Value::Float(4.0));
+    assert_eq!(eng.node(id).and_then(|n| n.param("duration")).unwrap(), Value::Float(4.0));
     doc.undo(&mut eng, now).unwrap();
     settle(&mut doc, &eng, &mut now);
-    assert_eq!(eng.param(id, "duration").unwrap(), Value::Float(3.0));
+    assert_eq!(eng.node(id).and_then(|n| n.param("duration")).unwrap(), Value::Float(3.0));
     // A label is not part of the document: it is the handler's.
-    assert_eq!(eng.param(id, "start").unwrap(), Value::str("Start"));
+    assert_eq!(eng.node(id).and_then(|n| n.param("start")).unwrap(), Value::str("Start"));
 }
 
 #[test]
 fn surfaces_press_through_the_engine_and_follow_its_flags() {
     let shared = Arc::new(Mutex::new(Shared::default()));
     let mut eng = Engine::new();
-    eng.record_events(true);
+    eng.events().record_events(true);
     let mut doc = Document::new(Arc::new(Factory(shared.clone())));
     let mut now = 0;
     let uid = doc.add_node(&mut eng, "Countdown", (0.0, 0.0), now).unwrap();
@@ -280,7 +288,7 @@ fn surfaces_press_through_the_engine_and_follow_its_flags() {
     assert!(matches!(b.admit(&mut doc, &eng, view, "start"), Err(BindingError::ReadOnly(_, "action"))));
 
     b.press(&mut doc, &mut eng, view, "start", now).unwrap();
-    let events = eng.take_events();
+    let events = eng.events().take_events();
     b.on_engine_events(&mut doc, &mut eng, &events);
     let got = b.take_events();
     assert!(got.contains(&BindingEvent::Ui {
@@ -347,12 +355,12 @@ fn a_pulse_runs_a_manual_node_downstream_and_dirties_any_other() {
     let auto = eng.add_node(&probe(false), Box::new(Probe(auto_runs.clone())));
     eng.connect(saver, "on_saved", manual, "go", true).unwrap();
     eng.connect(saver, "on_saved", auto, "go", true).unwrap();
-    eng.set_dirty_flag(auto, false).unwrap();
+    eng.node_mut(auto).unwrap().set_dirty_flag(false);
 
     eng.press(saver, "save").unwrap();
     assert_eq!(*manual_runs.lock().unwrap(), 1, "a manual node runs on a pulse");
     assert_eq!(*auto_runs.lock().unwrap(), 0, "any other node is only marked dirty");
-    assert!(eng.is_dirty(auto).unwrap());
+    assert!(eng.node(auto).unwrap().is_dirty());
 
     eng.press(saver, "nowhere").unwrap();
     assert_eq!(*manual_runs.lock().unwrap(), 1, "a port the node lacks pulses nothing");
@@ -362,7 +370,7 @@ fn a_pulse_runs_a_manual_node_downstream_and_dirties_any_other() {
 fn a_host_driven_engine_hands_a_pulsed_manual_node_to_its_host() {
     let mut eng = Engine::new();
     eng.set_host_driven(true);
-    eng.record_events(true);
+    eng.events().record_events(true);
     let saver = eng.add_node(
         &NodeSpec::new("Saver").output("on_saved", "exec").action("save", "Save", true),
         Box::new(Pulser),
@@ -373,10 +381,10 @@ fn a_host_driven_engine_hands_a_pulsed_manual_node_to_its_host() {
         Box::new(Probe(runs.clone())),
     );
     eng.connect(saver, "on_saved", manual, "go", true).unwrap();
-    eng.take_events();
+    eng.events().take_events();
     eng.press(saver, "save").unwrap();
     assert_eq!(*runs.lock().unwrap(), 0);
-    assert!(eng.take_events().contains(&Event::Execute(manual)));
+    assert!(eng.events().take_events().contains(&Event::Execute(manual)));
 }
 
 // ── exec pulses read by hooks (M-S9c: `silk.prompt` -> `silk.agent`) ──
@@ -482,7 +490,7 @@ fn a_pulse_carries_its_payload_and_input_port_to_a_downstream_on_pulse() {
     // never runs as well.
     eng.press(prompt, "cancel").unwrap();
     assert_eq!(log.lock().unwrap().runs, 1, "a clear pulse starts nothing");
-    assert!(!eng.is_dirty(reader).unwrap(), "the reader decides for itself");
+    assert!(!eng.node(reader).unwrap().is_dirty(), "the reader decides for itself");
     assert_eq!(log.lock().unwrap().pulses.last().cloned(), Some(("stop".to_string(), Value::str("clear"))));
 }
 
@@ -568,30 +576,38 @@ fn a_live_stream_reaches_a_downstream_reader_while_the_run_goes_on() {
     eng.connect(up, "tokens", down, "chunk", true).unwrap();
     eng.connect(up, "tokens", off, "chunk", true).unwrap();
     eng.set_state(off, NodeState::Disabled).unwrap();
-    eng.record_events(true);
+    eng.events().record_events(true);
 
     let (tx, rx) = std::sync::mpsc::channel();
     let mut job = eng.prepare_live(up, tx).unwrap().expect("a job");
     job.run();
-    eng.take_events();
+    eng.events().take_events();
     while let Ok(frame) = rx.try_recv() {
         assert!(eng.apply_live(&frame).unwrap(), "a live frame mid-run: {frame:?}");
     }
 
     // The upstream is not finished yet: its reader already shows both
     // chunks, and the host was told its display changed.
-    assert!(eng.is_computing(up).unwrap(), "the upstream is still computing");
+    assert!(eng.node(up).unwrap().is_computing(), "the upstream is still computing");
     assert_eq!(log.lock().unwrap().ports, vec!["chunk".to_string(), "chunk".to_string()]);
-    assert_eq!(eng.displays(down).unwrap()["text"], Value::str("Hello"), "the reader shows the stream");
+    assert_eq!(
+        eng.node(down).unwrap().displays()["text"],
+        Value::str("Hello"),
+        "the reader shows the stream"
+    );
     assert!(
-        eng.take_events().contains(&Event::Display(down, "text".to_string())),
+        eng.events().take_events().contains(&Event::Display(down, "text".to_string())),
         "the downstream display is an engine event the host reads"
     );
     assert!(off_log.lock().unwrap().chunks.is_empty(), "a disabled node reads nothing");
 
     eng.finish(job);
-    assert_eq!(eng.cached(up, "tokens").unwrap(), Value::str("Hello"));
-    assert_eq!(eng.displays(down).unwrap()["text"], Value::str("Hello"), "the reading stands after the run");
+    assert_eq!(eng.node(up).unwrap().cached("tokens"), Value::str("Hello"));
+    assert_eq!(
+        eng.node(down).unwrap().displays()["text"],
+        Value::str("Hello"),
+        "the reading stands after the run"
+    );
 }
 
 // ── a kind answers to the classes it supersedes (§15.1) ──────────────

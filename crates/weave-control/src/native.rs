@@ -97,7 +97,7 @@ impl NativeSession {
 
     pub fn new(factory: Arc<dyn NodeFactory>, declarations: Vec<Declaration>) -> Self {
         let mut engine = Engine::new();
-        engine.record_events(true);
+        engine.events().record_events(true);
         #[cfg(feature = "stdlib")]
         weave_stdlib::register_types(&mut engine.types);
         NativeSession {

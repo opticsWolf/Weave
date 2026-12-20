@@ -56,14 +56,15 @@ fn main() -> ExitCode {
     let mut out = Map::new();
     let mut failed = false;
     for id in ids {
-        let uid = engine.uid(id).unwrap_or_default().to_string();
+        let uid = engine.node(id).map(|n| n.uid()).unwrap_or_default().to_string();
         let mut ports = Map::new();
-        for (name, _) in engine.outputs(id).unwrap_or_default() {
-            let v = engine.cached(id, &name).unwrap_or_default();
+        for (name, _) in engine.node(id).map(|n| n.outputs()).unwrap_or_default() {
+            let v = engine.node(id).map(|n| n.cached(&name)).unwrap_or_default();
             ports.insert(name, v.to_json().unwrap_or(json!("<opaque>")));
         }
-        let mut entry = json!({"title": engine.title(id).unwrap_or_default(), "outputs": ports});
-        if let Ok(Some(err)) = engine.last_error(id) {
+        let mut entry =
+            json!({"title": engine.node(id).map(|n| n.title()).unwrap_or_default(), "outputs": ports});
+        if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
             entry["error"] = json!(err.message);
             failed = true;
         }

@@ -212,7 +212,7 @@ fn reference(graph: &Path, outputs: &[(&str, &str)]) -> BTreeMap<String, J> {
         .graph(&mut move |engine, _doc| {
             let mut found = BTreeMap::new();
             for (uid, port) in &wanted {
-                let id = engine.find_uid(uid).unwrap_or_else(|| panic!("no node {uid}"));
+                let id = engine.graph().find_uid(uid).unwrap_or_else(|| panic!("no node {uid}"));
                 let value = engine.request(id, port).expect("the graph evaluates");
                 found.insert(format!("{uid}.{port}"), value_to_json(&value));
             }

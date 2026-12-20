@@ -3,7 +3,7 @@
 
 //! Topology: the node table, the ports of a node and the wires between them.
 //!
-//! [`Topology`] keeps the nodes as `Vec<Option<NodeData>>`: a removed node
+//! [`Topology`] keeps the nodes as `Vec<Option<Node>>`: a removed node
 //! leaves a tombstone and its `NodeId` is never handed out again, so
 //! `Flight`'s tokens and `weave-silk`'s live wiring can never come to point at
 //! another node. Tombstones are compacted only where ids are rebuilt anyway (a
@@ -19,8 +19,8 @@ use crate::types::EXEC;
 
 /// The node table and its wiring.
 #[derive(Default)]
-pub(super) struct Topology {
-    nodes: Vec<Option<NodeData>>,
+pub struct Topology {
+    nodes: Vec<Option<Node>>,
 }
 
 impl Topology {
@@ -50,7 +50,8 @@ impl Topology {
             })
             .collect();
         let hooks = kernel.hooks();
-        self.nodes.push(Some(NodeData {
+        self.nodes.push(Some(Node {
+            id,
             uid: new_uid(),
             class_name: spec.class_name.clone(),
             title: spec.title.clone(),
@@ -86,32 +87,32 @@ impl Topology {
         self.nodes[id.0 as usize] = None;
     }
 
-    pub(super) fn ids(&self) -> Vec<NodeId> {
+    pub fn node_ids(&self) -> Vec<NodeId> {
         (0..self.nodes.len() as u32).map(NodeId).filter(|id| self.nodes[id.0 as usize].is_some()).collect()
     }
 
-    pub(super) fn contains(&self, id: NodeId) -> bool {
+    pub fn contains(&self, id: NodeId) -> bool {
         self.nodes.get(id.0 as usize).is_some_and(|n| n.is_some())
     }
 
-    pub(super) fn node(&self, id: NodeId) -> Result<&NodeData, EngineError> {
+    pub(super) fn node(&self, id: NodeId) -> Result<&Node, EngineError> {
         self.nodes.get(id.0 as usize).and_then(|n| n.as_ref()).ok_or(EngineError::NoNode(id))
     }
 
-    pub(super) fn node_mut(&mut self, id: NodeId) -> Result<&mut NodeData, EngineError> {
+    pub(super) fn node_mut(&mut self, id: NodeId) -> Result<&mut Node, EngineError> {
         self.nodes.get_mut(id.0 as usize).and_then(|n| n.as_mut()).ok_or(EngineError::NoNode(id))
     }
 
-    pub(super) fn n(&self, id: NodeId) -> &NodeData {
+    pub(super) fn n(&self, id: NodeId) -> &Node {
         self.nodes[id.0 as usize].as_ref().expect("live node")
     }
 
-    pub(super) fn n_mut(&mut self, id: NodeId) -> &mut NodeData {
+    pub(super) fn n_mut(&mut self, id: NodeId) -> &mut Node {
         self.nodes[id.0 as usize].as_mut().expect("live node")
     }
 
     /// The node with this uid, if any.
-    pub(super) fn find_uid(&self, uid: &str) -> Option<NodeId> {
+    pub fn find_uid(&self, uid: &str) -> Option<NodeId> {
         self.nodes.iter().enumerate().find_map(|(i, n)| match n {
             Some(n) if n.uid == uid => Some(NodeId(i as u32)),
             _ => None,
@@ -359,9 +360,9 @@ impl Topology {
     }
 
     /// Every wire, as `(src, output, dst, input)`, in node and port order.
-    pub(super) fn connections(&self) -> Vec<(NodeId, String, NodeId, String)> {
+    pub fn connections(&self) -> Vec<(NodeId, String, NodeId, String)> {
         let mut out = Vec::new();
-        for id in self.ids() {
+        for id in self.node_ids() {
             for port in &self.n(id).outputs {
                 for (dst, input) in &port.targets {
                     out.push((id, port.name.clone(), *dst, input.clone()));
@@ -374,7 +375,7 @@ impl Topology {
     // ── graph walks ──────────────────────────────────────────────
 
     /// Distinct downstream nodes, in port and wiring order.
-    pub(super) fn successors(&self, id: NodeId) -> Vec<NodeId> {
+    pub fn successors(&self, id: NodeId) -> Vec<NodeId> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         if let Ok(node) = self.node(id) {
@@ -391,7 +392,7 @@ impl Topology {
 
     /// Distinct upstream nodes, in input order, whatever the wire carries
     /// (an exec wire included: a pulse still comes from above).
-    pub(super) fn predecessors(&self, id: NodeId) -> Vec<NodeId> {
+    pub fn predecessors(&self, id: NodeId) -> Vec<NodeId> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         if let Ok(node) = self.node(id) {
@@ -428,10 +429,10 @@ impl Topology {
     /// nodes themselves, everything downstream of them, and whatever those
     /// wait on -- an upstream node that is computing while a dirty node of
     /// the cascade needs its output. Unknown uids are ignored.
-    pub(super) fn cascade_of<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+    pub fn cascade_of<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
         let wanted: HashSet<&str> = uids.into_iter().collect();
         let mut stack: Vec<NodeId> =
-            self.ids().into_iter().filter(|id| wanted.contains(self.n(*id).uid.as_str())).collect();
+            self.node_ids().into_iter().filter(|id| wanted.contains(self.n(*id).uid.as_str())).collect();
         let mut down: HashSet<NodeId> = HashSet::new();
         while let Some(id) = stack.pop() {
             if down.insert(id) {

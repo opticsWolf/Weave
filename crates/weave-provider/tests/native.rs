@@ -36,7 +36,7 @@ fn counter_case(doc: &mut Doc) {
         e.set_dirty(id);
         drop(e);
         assert_eq!(doc.request(&c, "total"), Value::Float(2.0), "the kernel read its saved state");
-        doc.engine.lock().unwrap().kernel_state(id).unwrap()
+        doc.engine.lock().unwrap().node(id).unwrap().kernel_state()
     };
     let text = state.to_json().unwrap();
     assert_eq!(text["api"], 2);
@@ -46,7 +46,7 @@ fn counter_case(doc: &mut Doc) {
     old.insert("api".to_string(), Value::Int(1));
     old.insert("state".to_string(), Value::str("40"));
     let mut e = doc.engine.lock().unwrap();
-    e.set_kernel_state(id, &Value::map(old)).unwrap();
+    e.node_mut(id).unwrap().set_kernel_state(&Value::map(old));
     e.set_dirty(id);
     drop(e);
     assert_eq!(doc.request(&c, "total"), Value::Float(41.0), "api 1's 40, migrated, plus one");
@@ -193,7 +193,7 @@ fn reload_waits_for_the_running_evaluation(provider: &str, artefact: std::path::
     // The old job's result was applied, and the swap left the node dirty
     // for the new build.
     let e = doc.engine.lock().unwrap();
-    assert!(e.is_dirty(id).unwrap());
+    assert!(e.node(id).unwrap().is_dirty());
     assert!(!e.is_held("DemoSpin"));
     drop(e);
     doc.set(&spin, "delay_ms", Value::Int(0));
@@ -365,7 +365,10 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
         "only the delay edit; the reload is not a step"
     );
     assert!(doc.undo());
-    assert_eq!(doc.engine.lock().unwrap().param(id, "delay_ms").unwrap(), Value::Int(1500));
+    assert_eq!(
+        doc.engine.lock().unwrap().node(id).and_then(|n| n.param("delay_ms")).unwrap(),
+        Value::Int(1500)
+    );
     assert!(doc.redo());
     assert_eq!(doc.request(&spin, "version"), Value::Int(101));
 }

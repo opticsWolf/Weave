@@ -30,8 +30,12 @@
 //! [`Engine::run_parallel`] runs every independent job of a graph level
 //! at the same time.
 //!
-//! The facade is [`Engine`]: every public method lives here and hands the
-//! work to the part that owns it.
+//! The facade is [`Engine`]: edits and evaluations that touch more than one
+//! part live here and hand the work to the part that owns it. The read-only
+//! questions about one node are [`NodeRef`] ([`Engine::node`]), its
+//! effect-free field edits are [`NodeMut`] ([`Engine::node_mut`]), the event
+//! queue is [`EventLog`] ([`Engine::events`]), and the read-only graph walks
+//! are [`Topology`] ([`Engine::graph`]).
 //!
 //! * `topology` -- [`Topology`]: the node table, ports and wires, and the
 //!   graph walks (`successors`, `cascade_of`);
@@ -70,6 +74,8 @@ mod effects;
 mod eval;
 mod events;
 mod graph;
+mod node_mut;
+mod node_ref;
 mod params;
 mod scheduler;
 mod shape;
@@ -79,7 +85,12 @@ use eval::{EvalCtx, Evaluator};
 use params::ParamStore;
 use scheduler::Scheduler;
 use shape::ShapeSession;
-use topology::{PortLists, Topology};
+use topology::PortLists;
+
+pub use events::EventLog;
+pub use node_mut::NodeMut;
+pub use node_ref::NodeRef;
+pub use topology::Topology;
 
 /// The `(node, port)` at the other end of a wire.
 type Wire = (NodeId, String);
@@ -234,7 +245,7 @@ pub struct Param {
     pub enabled: bool,
     /// How many recent paths a path control keeps (0: none).
     pub history: usize,
-    /// Those paths, newest first ([`Engine::remember`]); saved with the
+    /// Those paths, newest first ([`NodeMut::remember`]); saved with the
     /// node as `path_history`.
     pub recent: Vec<String>,
 }
@@ -275,7 +286,8 @@ impl Pulled {
     }
 }
 
-struct NodeData {
+struct Node {
+    id: NodeId,
     uid: String,
     class_name: String,
     title: String,
@@ -306,7 +318,7 @@ struct NodeData {
     /// The host computes the node outside any engine job (a Python
     /// evaluate or worker on its way): a pull leaves it alone.
     busy: bool,
-    /// How long its kernel's computes took ([`Engine::timing`]).
+    /// How long its kernel's computes took ([`NodeRef::timing`]).
     timing: Timing,
     /// The host evaluates and pulls this node itself (a node the engine
     /// only knows for its wires and dirty flag): a plan never enters it.
@@ -498,6 +510,28 @@ pub fn new_uid() -> String {
 }
 
 impl Engine {
+    // ── handles ──────────────────────────────────────────────────
+
+    /// A read-only handle to node `id`.
+    pub fn node(&self, id: NodeId) -> Result<NodeRef<'_>, EngineError> {
+        Ok(NodeRef::new(self.topo.node(id)?))
+    }
+
+    /// A mutable handle to node `id`, for effect-free field edits.
+    pub fn node_mut(&mut self, id: NodeId) -> Result<NodeMut<'_>, EngineError> {
+        Ok(NodeMut::new(self.topo.node_mut(id)?))
+    }
+
+    /// The event log: recording, filtering and draining [`Event`]s.
+    pub fn events(&mut self) -> &mut EventLog {
+        &mut self.sched.fx.log
+    }
+
+    /// The node table and its wiring, for read-only graph queries.
+    pub fn graph(&self) -> &Topology {
+        &self.topo
+    }
+
     /// An edit that may reshape a dynamic node, over this engine's parts.
     fn shape(&mut self) -> ShapeSession<'_> {
         ShapeSession::new(&mut self.topo, &self.types, &mut self.sched.fx)
@@ -524,28 +558,6 @@ impl Engine {
         self.sched.eval.casts.enabled = enabled;
     }
 
-    /// Start (or stop) recording [`Event`]s for [`Engine::take_events`].
-    pub fn record_events(&mut self, on: bool) {
-        self.sched.fx.log.record_events(on);
-    }
-
-    /// Record only events of these kinds (see [`Event::kind`]); `None`
-    /// records every kind. A host that drains some kinds and makes the
-    /// others happen itself keeps the queue short.
-    pub fn set_event_kinds(&mut self, kinds: Option<Vec<&'static str>>) {
-        self.sched.fx.log.set_event_kinds(kinds);
-    }
-
-    pub fn take_events(&mut self) -> Vec<Event> {
-        self.sched.fx.log.take_events()
-    }
-
-    /// Tell the host something a caller of the engine did (the document's
-    /// node ops, R5d-6).
-    pub fn announce(&mut self, event: Event) {
-        self.sched.fx.emit(event);
-    }
-
     // ── the node table ───────────────────────────────────────────
 
     pub fn add_node(&mut self, spec: &NodeSpec, kernel: Box<dyn Kernel>) -> NodeId {
@@ -556,64 +568,15 @@ impl Engine {
         self.shape().remove_node(id)
     }
 
-    pub fn node_ids(&self) -> Vec<NodeId> {
-        self.topo.ids()
-    }
-
     pub fn contains(&self, id: NodeId) -> bool {
         self.topo.contains(id)
     }
 
-    /// The node with this uid, if any.
-    pub fn find_uid(&self, uid: &str) -> Option<NodeId> {
-        self.topo.find_uid(uid)
-    }
-
     // ── identity and kernel ──────────────────────────────────────
-
-    pub fn uid(&self, id: NodeId) -> Result<&str, EngineError> {
-        Ok(&self.topo.node(id)?.uid)
-    }
-
-    pub fn set_uid(&mut self, id: NodeId, uid: &str) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.uid = uid.to_string();
-        Ok(())
-    }
-
-    pub fn class_name(&self, id: NodeId) -> Result<&str, EngineError> {
-        Ok(&self.topo.node(id)?.class_name)
-    }
-
-    pub fn title(&self, id: NodeId) -> Result<&str, EngineError> {
-        Ok(&self.topo.node(id)?.title)
-    }
 
     pub fn set_title(&mut self, id: NodeId, title: &str) -> Result<(), EngineError> {
         self.topo.node_mut(id)?.title = title.to_string();
         self.sched.fx.emit(Event::Title(id));
-        Ok(())
-    }
-
-    /// Give the node a new kernel (a host binding its view to a node the
-    /// document made, R5d-6). Refused while a job holds the old one.
-    pub fn set_kernel(&mut self, id: NodeId, kernel: Box<dyn Kernel>) -> Result<(), EngineError> {
-        let node = self.topo.node_mut(id)?;
-        if node.computing {
-            return Err(EngineError::NoNode(id));
-        }
-        node.hooks = kernel.hooks();
-        node.kernel = Some(kernel);
-        Ok(())
-    }
-
-    pub fn kernel_state(&self, id: NodeId) -> Result<Value, EngineError> {
-        Ok(self.topo.node(id)?.kernel.as_ref().map(|k| k.get_state()).unwrap_or_default())
-    }
-
-    pub fn set_kernel_state(&mut self, id: NodeId, state: &Value) -> Result<(), EngineError> {
-        if let Some(k) = self.topo.node_mut(id)?.kernel.as_mut() {
-            k.set_state(state);
-        }
         Ok(())
     }
 
@@ -634,20 +597,6 @@ impl Engine {
     }
 
     // ── ports ────────────────────────────────────────────────────
-
-    /// `(name, datatype)` of the inputs.
-    pub fn inputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
-        self.topo.inputs(id)
-    }
-
-    pub fn outputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
-        self.topo.outputs(id)
-    }
-
-    /// The inputs `output` of `id` feeds, in wire order.
-    pub fn targets_of(&self, id: NodeId, output: &str) -> Result<Vec<(NodeId, String)>, EngineError> {
-        self.topo.targets_of(id, output)
-    }
 
     /// Add one port at the end (an edit, R5d-5). The node's other ports
     /// and their wires stay.
@@ -703,36 +652,7 @@ impl Engine {
         self.shape().disconnect(dst, input, true)
     }
 
-    /// Where `dst.input` is fed from.
-    pub fn source_of(&self, dst: NodeId, input: &str) -> Option<(NodeId, String)> {
-        self.topo.source_of(dst, input)
-    }
-
-    /// Every wire, as `(src, output, dst, input)`, in node and port order.
-    pub fn connections(&self) -> Vec<(NodeId, String, NodeId, String)> {
-        self.topo.connections()
-    }
-
     // ── graph walks ──────────────────────────────────────────────
-
-    /// Distinct downstream nodes, in port and wiring order.
-    pub fn successors(&self, id: NodeId) -> Vec<NodeId> {
-        self.topo.successors(id)
-    }
-
-    /// Distinct upstream nodes, in input order, whatever the wire carries
-    /// (an exec wire included: a pulse still comes from above).
-    pub fn predecessors(&self, id: NodeId) -> Vec<NodeId> {
-        self.topo.predecessors(id)
-    }
-
-    /// What an edit of the nodes `uids` can set evaluating, as uids: the
-    /// nodes themselves, everything downstream of them, and whatever those
-    /// wait on -- an upstream node that is computing while a dirty node of
-    /// the cascade needs its output. Unknown uids are ignored.
-    pub fn cascade_of<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
-        self.topo.cascade_of(uids)
-    }
 
     /// Evaluations in flight that an edit of `uids` waits for: tokens of
     /// nodes in [`Engine::cascade_of`] and every token not tied to a node.
@@ -743,14 +663,6 @@ impl Engine {
     }
 
     // ── the parameter store ──────────────────────────────────────
-
-    pub fn param(&self, id: NodeId, name: &str) -> Result<Value, EngineError> {
-        self.topo.node(id)?.store.value(id, name)
-    }
-
-    pub fn params(&self, id: NodeId) -> Result<&IndexMap<String, Param>, EngineError> {
-        Ok(&self.topo.node(id)?.store.params)
-    }
 
     /// Set a parameter as a user edit: set it, say so (`Event::Param`), and
     /// dirty the node and its downstream -- unless the engine is
@@ -764,84 +676,9 @@ impl Engine {
         self.shape().set_param(id, name, value)
     }
 
-    /// Set a parameter without dirtying anything (restoring a saved node).
-    pub fn set_param_quiet(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.set_quiet(id, name, value)
-    }
-
-    /// Put `path` first among the recent paths of the path control `name`
-    /// (moved there if it was already in them), keeping as many as the
-    /// control keeps. A control without a history, or a blank path, keeps
-    /// nothing. Nothing goes dirty: the list is the node's, not an input.
-    pub fn remember(&mut self, id: NodeId, name: &str, path: &str) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.remember(id, name, path)
-    }
-
-    /// Replace the recent paths of `name` (a saved node's), cut to what
-    /// the control keeps.
-    pub fn set_recent(&mut self, id: NodeId, name: &str, paths: Vec<String>) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.set_recent(id, name, paths)
-    }
-
-    pub fn set_disabled_behavior(&mut self, id: NodeId, b: DisabledBehavior) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.disabled_behavior = b;
-        Ok(())
-    }
-
-    pub fn disabled_behavior(&self, id: NodeId) -> Result<DisabledBehavior, EngineError> {
-        Ok(self.topo.node(id)?.store.disabled_behavior)
-    }
-
-    pub fn set_port_default(&mut self, id: NodeId, port: &str, value: Value) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.port_defaults.insert(port.to_string(), value);
-        Ok(())
-    }
-
-    /// Replace a node's parameters: `(name, role, value)` (a host whose
-    /// controls come and go, and whose widgets hold the values).
-    pub fn set_params(&mut self, id: NodeId, params: Vec<(String, Role, Value)>) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.replace(params);
-        Ok(())
-    }
-
     // ── last-valid values and port defaults ──────────────────────
 
-    /// The last-valid values or port defaults, in insertion order.
-    pub fn values(&self, id: NodeId, which: NodeValues) -> Result<&ValueMap, EngineError> {
-        Ok(self.topo.node(id)?.store.values(which))
-    }
-
-    pub fn set_value(
-        &mut self,
-        id: NodeId,
-        which: NodeValues,
-        port: &str,
-        value: Value,
-    ) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.values_mut(which).insert(port.to_string(), value);
-        Ok(())
-    }
-
-    pub fn remove_value(
-        &mut self,
-        id: NodeId,
-        which: NodeValues,
-        port: &str,
-    ) -> Result<Option<Value>, EngineError> {
-        Ok(self.topo.node_mut(id)?.store.values_mut(which).shift_remove(port))
-    }
-
-    pub fn clear_values(&mut self, id: NodeId, which: NodeValues) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.store.values_mut(which).clear();
-        Ok(())
-    }
-
     // ── main-thread hooks: actions and on_finished (C2) ──────────
-
-    /// Whether the control `name` takes edits and presses.
-    pub fn is_enabled(&self, id: NodeId, name: &str) -> Result<bool, EngineError> {
-        self.topo.node(id)?.store.is_enabled(id, name)
-    }
 
     /// Enable or grey out the control `name` (`ui.set_enabled`).
     pub fn set_enabled(&mut self, id: NodeId, name: &str, enabled: bool) -> Result<(), EngineError> {
@@ -851,32 +688,9 @@ impl Engine {
         Ok(())
     }
 
-    /// The activity indicator a hook set (`ui.set_busy`).
-    pub fn activity(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.store.activity)
-    }
-
-    /// The action names of the node, in declaration order.
-    pub fn actions(&self, id: NodeId) -> Result<Vec<String>, EngineError> {
-        Ok(self.topo.node(id)?.store.actions())
-    }
-
-    /// Run the handler of action `name` and return what it asked, not yet
-    /// applied, with the error it raised, if any (what it asked before
-    /// raising stands, as in Python). Refused for a disabled action. The
-    /// hooks run while a job holds the kernel too.
-    pub fn run_action(
-        &mut self,
-        id: NodeId,
-        name: &str,
-    ) -> Result<(Vec<UiEffect>, Option<KernelError>), EngineError> {
-        let node = self.topo.node(id)?;
-        node.store.run_action(id, name, node.hooks.as_ref(), &node.cache)
-    }
-
     /// Press the action `name`: run its handler and apply what it asked.
     pub fn press(&mut self, id: NodeId, name: &str) -> Result<(), EngineError> {
-        let (effects, error) = self.run_action(id, name)?;
+        let (effects, error) = self.node(id)?.run_action(name)?;
         self.apply_ui(id, effects)?;
         match error {
             Some(error) => Err(EngineError::Hook { node: id, name: name.into(), error }),
@@ -904,36 +718,6 @@ impl Engine {
 
     // ── facts and parked wires (R6) ──────────────────────────────
 
-    /// The inputs and parameters that decide the node's shape (empty for
-    /// a static node).
-    pub fn structure_keys(&self, id: NodeId) -> Result<&[String], EngineError> {
-        Ok(&self.topo.node(id)?.structure_keys)
-    }
-
-    /// Whether the node changes shape with its structure keys.
-    pub fn is_dynamic(&self, id: NodeId) -> Result<bool, EngineError> {
-        let node = self.topo.node(id)?;
-        Ok(!node.structure_keys.is_empty() && node.hooks.is_some())
-    }
-
-    /// The facts the node's current shape was built for (`None`: static).
-    pub fn facts(&self, id: NodeId) -> Result<&Value, EngineError> {
-        Ok(&self.topo.node(id)?.facts)
-    }
-
-    /// Record the facts a host built the node's shape for itself (a canvas
-    /// node that reshapes its own widgets), so the document saves them.
-    pub fn set_facts_quiet(&mut self, id: NodeId, facts: Value) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.facts = facts;
-        Ok(())
-    }
-
-    /// Wires a shape change took away and keeps for a shape that brings
-    /// their port back.
-    pub fn parked_wires(&self, id: NodeId) -> Result<&[ParkedWire], EngineError> {
-        Ok(&self.topo.node(id)?.parked_wires)
-    }
-
     /// Re-derive a dynamic node's facts from its structure keys and, if
     /// they moved, make the node match the shape they call for. Returns
     /// whether it changed shape. A static node, or one whose keys are not
@@ -953,65 +737,6 @@ impl Engine {
 
     // ── flags and state ──────────────────────────────────────────
 
-    pub fn is_dirty(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.dirty)
-    }
-
-    pub fn is_manual(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.manual)
-    }
-
-    pub fn set_manual(&mut self, id: NodeId, manual: bool) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.manual = manual;
-        Ok(())
-    }
-
-    /// Whether a job of the node is out ([`Engine::prepare`]) and not
-    /// finished yet.
-    pub fn is_computing(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.computing)
-    }
-
-    /// Whether the node was made dirty while computing: the result of the
-    /// job out now is stale, and the node runs again after it.
-    pub fn wants_rerun(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.rerun)
-    }
-
-    /// Whether the node's kernel started a run elsewhere
-    /// ([`KernelOutput::Detached`]) that has not ended yet. The node counts
-    /// as computing ([`Engine::is_computing`]) meanwhile, but holds no job.
-    ///
-    /// [`NodeState`] keeps its five states: a detached run is `NORMAL` and
-    /// computing, which `weave-control` serves as `COMPUTING` plus
-    /// `detached: true` (the plan's *Running (detached)*), so no host's
-    /// saved state or wire string changes.
-    pub fn is_detached(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.detached.is_some())
-    }
-
-    /// The detached run out now, with the token that stops it.
-    pub fn detached(&self, id: NodeId) -> Result<Option<&DetachedRun>, EngineError> {
-        Ok(self.topo.node(id)?.detached.as_ref())
-    }
-
-    /// Whether the node's inputs changed while it ran detached: the run is
-    /// not stopped for it (as a job's would be, `rerun`), it is shown as
-    /// *inputs changed* and the node offers *stop and re-run*. Cleared when
-    /// the run ends or is stopped.
-    pub fn inputs_changed(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.inputs_changed)
-    }
-
-    /// Monotonic generation counter incremented each time a job starts for `id`.
-    pub fn run_gen(&self, id: NodeId) -> Result<u64, EngineError> {
-        Ok(self.topo.node(id)?.run_gen)
-    }
-
-    pub fn state(&self, id: NodeId) -> Result<NodeState, EngineError> {
-        Ok(self.topo.node(id)?.state)
-    }
-
     /// A user state change (`NORMAL` / `PASSTHROUGH` / `DISABLED`).
     ///
     /// Disabling snapshots the valid cache as "last valid".  The node
@@ -1023,90 +748,7 @@ impl Engine {
         self.sched.fx.set_state(&mut self.topo, id, state)
     }
 
-    /// Set the state alone ([`Engine::set_state`] also snapshots and
-    /// dirties).
-    pub fn set_state_quiet(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.state = state;
-        Ok(())
-    }
-
-    pub fn last_error(&self, id: NodeId) -> Result<Option<&KernelError>, EngineError> {
-        Ok(self.topo.node(id)?.last_error.as_ref())
-    }
-
-    pub fn displays(&self, id: NodeId) -> Result<&ValueMap, EngineError> {
-        Ok(&self.topo.node(id)?.store.displays)
-    }
-
-    pub fn progress(&self, id: NodeId) -> Result<i32, EngineError> {
-        Ok(self.topo.node(id)?.store.progress)
-    }
-
-    /// Streamed previews since the last call.
-    pub fn take_streams(&mut self, id: NodeId) -> Result<Vec<(String, Value)>, EngineError> {
-        Ok(std::mem::take(&mut self.topo.node_mut(id)?.store.streams))
-    }
-
     // ── cache and timing ─────────────────────────────────────────
-
-    /// The cached value of an output, without evaluating.
-    pub fn cached(&self, id: NodeId, port: &str) -> Result<Value, EngineError> {
-        Ok(self.topo.node(id)?.cache.get(port).map(|e| e.value.clone()).unwrap_or_default())
-    }
-
-    pub fn cache_entry(&self, id: NodeId, port: &str) -> Result<Option<&CacheEntry>, EngineError> {
-        Ok(self.topo.node(id)?.cache.get(port))
-    }
-
-    /// Every cache entry, in output order.
-    pub fn cache_entries(&self, id: NodeId) -> Result<Vec<(String, CacheEntry)>, EngineError> {
-        Ok(self.topo.node(id)?.cache.iter().map(|(k, e)| (k.clone(), e.clone())).collect())
-    }
-
-    /// Replace the cache wholesale (a host that applies results itself).
-    /// Dirty flag, last-valid values and errors are left alone.
-    pub fn replace_cache(
-        &mut self,
-        id: NodeId,
-        entries: Vec<(String, CacheEntry)>,
-    ) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.cache = entries.into_iter().collect();
-        Ok(())
-    }
-
-    pub fn set_cache_entry(&mut self, id: NodeId, port: &str, entry: CacheEntry) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.cache.insert(port.to_string(), entry);
-        Ok(())
-    }
-
-    pub fn remove_cache_entry(&mut self, id: NodeId, port: &str) -> Result<Option<CacheEntry>, EngineError> {
-        Ok(self.topo.node_mut(id)?.cache.shift_remove(port))
-    }
-
-    /// Mark one entry valid or not, keeping its value.
-    pub fn set_cache_valid(&mut self, id: NodeId, port: &str, valid: bool) -> Result<(), EngineError> {
-        if let Some(e) = self.topo.node_mut(id)?.cache.get_mut(port) {
-            e.valid = valid;
-        }
-        Ok(())
-    }
-
-    pub fn invalidate_cache(&mut self, id: NodeId, preserve_last_valid: bool) -> Result<(), EngineError> {
-        scheduler::invalidate(self.topo.node_mut(id)?, preserve_last_valid);
-        Ok(())
-    }
-
-    /// How long the node's kernel took to compute: the last time, and
-    /// every time since it was added or [`Engine::reset_timing`].
-    pub fn timing(&self, id: NodeId) -> Result<Timing, EngineError> {
-        Ok(self.topo.node(id)?.timing)
-    }
-
-    /// Start the node's [`Timing`] over (a benchmark's warm-up is done).
-    pub fn reset_timing(&mut self, id: NodeId) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.timing = Timing::default();
-        Ok(())
-    }
 
     // ── host-owned flags (R5c-3) ─────────────────────────────────
     //
@@ -1115,33 +757,7 @@ impl Engine {
     // events, no downstream dirtying, no snapshot -- the host has
     // already done whatever its own write implies.
 
-    /// The host is computing the node outside an engine job.
-    pub fn set_busy(&mut self, id: NodeId, busy: bool) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.busy = busy;
-        Ok(())
-    }
-
-    pub fn is_busy(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.busy)
-    }
-
-    /// The host pulls and evaluates the node itself: plans stop at it.
-    pub fn set_opaque(&mut self, id: NodeId, opaque: bool) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.opaque = opaque;
-        Ok(())
-    }
-
-    pub fn is_opaque(&self, id: NodeId) -> Result<bool, EngineError> {
-        Ok(self.topo.node(id)?.opaque)
-    }
-
     // ── dirty propagation ────────────────────────────────────────
-
-    /// Set the dirty flag alone.
-    pub fn set_dirty_flag(&mut self, id: NodeId, dirty: bool) -> Result<(), EngineError> {
-        self.topo.node_mut(id)?.dirty = dirty;
-        Ok(())
-    }
 
     /// Mark the node and its downstream closure dirty (stops at a node
     /// that is already dirty).
@@ -1371,18 +987,6 @@ impl Engine {
 
     // ── stopping runs ────────────────────────────────────────────
 
-    /// Request cancellation of the node's running compute (thread-safe
-    /// through the flag the job holds).
-    pub fn cancel(&self, id: NodeId) -> Result<(), EngineError> {
-        self.topo.node(id)?.cancel.store(true, Ordering::Relaxed);
-        Ok(())
-    }
-
-    /// The flag a host can set from another thread to cancel.
-    pub fn cancel_flag(&self, id: NodeId) -> Result<Arc<AtomicBool>, EngineError> {
-        Ok(self.topo.node(id)?.cancel.clone())
-    }
-
     /// Stop the node's detached run: [`Kernel::cancel_detached`] gets its
     /// token, the node's cancel flag is raised for a task that polls it, and
     /// the detached state goes (the run is no longer the node's current one,
@@ -1398,7 +1002,7 @@ impl Engine {
     /// [`Engine::cancel_detached`] on every node; how many runs it stopped.
     pub fn cancel_all_detached(&mut self) -> usize {
         let mut stopped = 0;
-        for id in self.node_ids() {
+        for id in self.topo.node_ids() {
             if self.cancel_detached(id).unwrap_or(false) {
                 stopped += 1;
             }

@@ -165,36 +165,40 @@ fn sink(eng: &mut Engine) -> NodeId {
 }
 
 fn outputs(eng: &Engine, id: NodeId) -> Vec<String> {
-    eng.outputs(id).unwrap().into_iter().map(|(n, _)| n).collect()
+    eng.node(id).unwrap().outputs().into_iter().map(|(n, _)| n).collect()
 }
 
 fn param_names(eng: &Engine, id: NodeId) -> Vec<String> {
-    eng.params(id).unwrap().keys().cloned().collect()
+    eng.node(id).unwrap().params().keys().cloned().collect()
 }
 
 #[test]
 fn an_edit_of_a_structure_key_reshapes_the_node() {
     let mut eng = Engine::new();
-    eng.record_events(true);
+    eng.events().record_events(true);
     let m = eng.add_node(&multi_spec(), Box::new(Multi));
-    assert!(eng.is_dynamic(m).unwrap());
-    assert_eq!(eng.facts(m).unwrap(), &facts(2));
-    eng.take_events();
+    assert!(eng.node(m).unwrap().is_dynamic());
+    assert_eq!(eng.node(m).unwrap().facts(), &facts(2));
+    eng.events().take_events();
 
     eng.set_param(m, "count", Value::Int(4)).unwrap();
     assert_eq!(outputs(&eng, m), ["o_0", "o_1", "o_2", "o_3"]);
     assert_eq!(param_names(&eng, m), ["count", "v_0", "v_1", "v_2", "v_3"]);
-    assert_eq!(eng.param(m, "v_3").unwrap(), Value::Int(3), "a new control starts at its default");
-    assert_eq!(eng.facts(m).unwrap(), &facts(4));
-    let events = eng.take_events();
+    assert_eq!(
+        eng.node(m).and_then(|n| n.param("v_3")).unwrap(),
+        Value::Int(3),
+        "a new control starts at its default"
+    );
+    assert_eq!(eng.node(m).unwrap().facts(), &facts(4));
+    let events = eng.events().take_events();
     assert!(events.contains(&Event::Shape(m)) && events.contains(&Event::Ports(m)));
     assert_eq!(eng.request(m, "o_3").unwrap(), Value::Int(3));
 
     // The same facts change nothing (9 clamps to 8, then 8 again).
     eng.set_param(m, "count", Value::Int(9)).unwrap();
-    eng.take_events();
+    eng.events().take_events();
     eng.set_param(m, "count", Value::Int(8)).unwrap();
-    assert!(!eng.take_events().contains(&Event::Shape(m)), "unchanged facts: no reshape");
+    assert!(!eng.events().take_events().contains(&Event::Shape(m)), "unchanged facts: no reshape");
 }
 
 #[test]
@@ -208,18 +212,22 @@ fn what_a_shape_takes_away_is_parked_and_comes_back() {
     assert_eq!(eng.request(s, "y").unwrap(), Value::Int(30));
 
     eng.set_param(m, "count", Value::Int(3)).unwrap();
-    assert_eq!(eng.source_of(s, "x"), None, "the wire went with its port");
-    assert!(eng.is_dirty(s).unwrap(), "the orphaned input re-evaluates");
+    assert_eq!(eng.node(s).ok().and_then(|n| n.source_of("x")), None, "the wire went with its port");
+    assert!(eng.node(s).unwrap().is_dirty(), "the orphaned input re-evaluates");
     assert_eq!(
-        eng.parked_wires(m).unwrap(),
+        eng.node(m).unwrap().parked_wires(),
         [ParkedWire { output: true, port: "o_3".into(), peer: s, peer_port: "x".into() }]
     );
-    assert!(eng.param(m, "v_3").is_err());
+    assert!(eng.node(m).and_then(|n| n.param("v_3")).is_err());
 
     eng.set_param(m, "count", Value::Int(4)).unwrap();
-    assert_eq!(eng.source_of(s, "x"), Some((m, "o_3".to_string())), "the parked wire is back");
-    assert_eq!(eng.param(m, "v_3").unwrap(), Value::Int(30), "and the parked value");
-    assert!(eng.parked_wires(m).unwrap().is_empty());
+    assert_eq!(
+        eng.node(s).ok().and_then(|n| n.source_of("x")),
+        Some((m, "o_3".to_string())),
+        "the parked wire is back"
+    );
+    assert_eq!(eng.node(m).and_then(|n| n.param("v_3")).unwrap(), Value::Int(30), "and the parked value");
+    assert!(eng.node(m).unwrap().parked_wires().is_empty());
     assert_eq!(eng.request(s, "y").unwrap(), Value::Int(30));
 
     // An input rewired meanwhile is left alone, and the parked wire dropped.
@@ -227,8 +235,8 @@ fn what_a_shape_takes_away_is_parked_and_comes_back() {
     let other = sink(&mut eng);
     eng.connect(other, "y", s, "x", false).unwrap();
     eng.set_param(m, "count", Value::Int(4)).unwrap();
-    assert_eq!(eng.source_of(s, "x"), Some((other, "y".to_string())));
-    assert!(eng.parked_wires(m).unwrap().is_empty());
+    assert_eq!(eng.node(s).ok().and_then(|n| n.source_of("x")), Some((other, "y".to_string())));
+    assert!(eng.node(m).unwrap().parked_wires().is_empty());
 }
 
 #[test]
@@ -245,14 +253,18 @@ fn upstream_drives_the_shape_and_unplugging_hands_it_back_to_the_control() {
     assert_eq!(outputs(&eng, m).len(), 2, "not known until a gather");
     eng.evaluate(m).unwrap();
     assert_eq!(outputs(&eng, m).len(), 5, "reshaped after the run");
-    assert_eq!(eng.param(m, "count").unwrap(), Value::Int(2), "the control is untouched");
+    assert_eq!(
+        eng.node(m).and_then(|n| n.param("count")).unwrap(),
+        Value::Int(2),
+        "the control is untouched"
+    );
     // The run's values fill the new ports (v_4 was not a control yet).
-    assert_eq!(eng.cached(m, "o_4").unwrap(), Value::Int(-1));
-    assert!(!eng.is_dirty(m).unwrap());
+    assert_eq!(eng.node(m).unwrap().cached("o_4"), Value::Int(-1));
+    assert!(!eng.node(m).unwrap().is_dirty());
 
     eng.disconnect(m, "count").unwrap();
-    assert_eq!(eng.facts(m).unwrap(), &facts(2), "back to the control at once");
-    let cached: Vec<String> = eng.cache_entries(m).unwrap().into_iter().map(|(k, _)| k).collect();
+    assert_eq!(eng.node(m).unwrap().facts(), &facts(2), "back to the control at once");
+    let cached: Vec<String> = eng.node(m).unwrap().cache_entries().into_iter().map(|(k, _)| k).collect();
     assert_eq!(cached, ["o_0", "o_1"], "values of ports that went are dropped");
 }
 
@@ -263,8 +275,8 @@ fn a_shape_that_cannot_be_built_keeps_the_node_as_it_was() {
     eng.set_param(m, "count", Value::Int(3)).unwrap();
     let err = eng.set_param(m, "count", Value::Int(13)).unwrap_err();
     assert!(matches!(err, EngineError::Hook { ref name, .. } if name == "structure()"), "{err}");
-    assert_eq!(eng.param(m, "count").unwrap(), Value::Int(3), "the edit is undone");
-    assert_eq!(eng.facts(m).unwrap(), &facts(3));
+    assert_eq!(eng.node(m).and_then(|n| n.param("count")).unwrap(), Value::Int(3), "the edit is undone");
+    assert_eq!(eng.node(m).unwrap().facts(), &facts(3));
     assert_eq!(outputs(&eng, m).len(), 3);
 }
 
@@ -285,21 +297,21 @@ fn a_retype_parks_a_wire_its_type_cannot_carry_and_brings_it_back() {
     );
     eng.connect(f, "out", a, "data_in", false).unwrap();
     eng.evaluate(a).unwrap();
-    assert_eq!(eng.outputs(a).unwrap(), [("data_out".to_string(), "float".to_string())]);
-    assert_eq!(eng.displays(a).unwrap()["type"], Value::str("float"));
+    assert_eq!(eng.node(a).unwrap().outputs(), [("data_out".to_string(), "float".to_string())]);
+    assert_eq!(eng.node(a).unwrap().displays()["type"], Value::str("float"));
     eng.connect(a, "data_out", target, "x", true).unwrap();
 
     // A string arrives: data_out becomes "str", which cannot feed a float.
     eng.set_param(f, "v", Value::str("hi")).unwrap();
     eng.evaluate(f).unwrap();
     eng.evaluate(a).unwrap();
-    assert_eq!(eng.outputs(a).unwrap()[0].1, "str", "retyped in place");
-    assert_eq!(eng.source_of(target, "x"), None, "the wire is parked");
+    assert_eq!(eng.node(a).unwrap().outputs()[0].1, "str", "retyped in place");
+    assert_eq!(eng.node(target).ok().and_then(|n| n.source_of("x")), None, "the wire is parked");
     // Back to a number: the wire returns.
     eng.set_param(f, "v", Value::Float(2.0)).unwrap();
     eng.evaluate(f).unwrap();
     eng.evaluate(a).unwrap();
-    assert_eq!(eng.source_of(target, "x"), Some((a, "data_out".to_string())));
+    assert_eq!(eng.node(target).ok().and_then(|n| n.source_of("x")), Some((a, "data_out".to_string())));
 }
 
 struct Factory;
@@ -352,13 +364,17 @@ fn undo_of_a_count_change_brings_back_ports_wires_and_values() {
     doc.set_param(&mut eng, &m, "count", Value::Int(2), Coalesce::Window, now).unwrap();
     settle(&mut doc, &eng, &mut now);
     assert_eq!(outputs(&eng, mid), ["o_0", "o_1"]);
-    assert_eq!(eng.source_of(sid, "x"), None);
+    assert_eq!(eng.node(sid).ok().and_then(|n| n.source_of("x")), None);
 
     doc.undo(&mut eng, now).unwrap();
     settle(&mut doc, &eng, &mut now);
     assert_eq!(outputs(&eng, mid).len(), 4);
-    assert_eq!(eng.source_of(sid, "x"), Some((mid, "o_3".to_string())), "the wire is back");
-    assert_eq!(eng.param(mid, "v_3").unwrap(), Value::Int(30), "the value is back");
+    assert_eq!(
+        eng.node(sid).ok().and_then(|n| n.source_of("x")),
+        Some((mid, "o_3".to_string())),
+        "the wire is back"
+    );
+    assert_eq!(eng.node(mid).and_then(|n| n.param("v_3")).unwrap(), Value::Int(30), "the value is back");
     assert_eq!(eng.request(sid, "y").unwrap(), Value::Int(30));
 }
 
@@ -372,8 +388,8 @@ fn an_undone_delete_and_a_saved_session_keep_the_shape() {
     let mid = doc.resolve(&eng, &m).unwrap();
     let sid = doc.resolve(&eng, &s).unwrap();
     assert_eq!(outputs(&eng, mid).len(), 4, "rebuilt in the shape it had");
-    assert_eq!(eng.param(mid, "v_3").unwrap(), Value::Int(30));
-    assert_eq!(eng.source_of(sid, "x"), Some((mid, "o_3".to_string())));
+    assert_eq!(eng.node(mid).and_then(|n| n.param("v_3")).unwrap(), Value::Int(30));
+    assert_eq!(eng.node(sid).ok().and_then(|n| n.source_of("x")), Some((mid, "o_3".to_string())));
 
     let saved = doc.save(&eng, serde_json::Value::Null).unwrap();
     let entry =
@@ -387,7 +403,7 @@ fn an_undone_delete_and_a_saved_session_keep_the_shape() {
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);
     let mid2 = doc2.resolve(&eng2, &m).unwrap();
     assert_eq!(outputs(&eng2, mid2).len(), 4);
-    assert_eq!(eng2.param(mid2, "v_3").unwrap(), Value::Int(30));
+    assert_eq!(eng2.node(mid2).and_then(|n| n.param("v_3")).unwrap(), Value::Int(30));
     let again = doc2.save(&eng2, serde_json::Value::Null).unwrap();
     assert_eq!(weave_core::document::persist::to_text(&again), text, "byte-stable");
 }
@@ -395,16 +411,16 @@ fn an_undone_delete_and_a_saved_session_keep_the_shape() {
 #[test]
 fn surfaces_rebuild_when_the_shape_changes() {
     let mut eng = Engine::new();
-    eng.record_events(true);
+    eng.events().record_events(true);
     let mut doc = Document::new(Arc::new(Factory));
     let now = 0;
     let m = doc.add_node(&mut eng, "Multi", (0.0, 0.0), now).unwrap();
     let mut b = Bindings::new();
     let (view, params) = b.open(&mut doc, &eng, &m, SurfaceKind::Mirror).unwrap();
     assert_eq!(params.len(), 3);
-    eng.take_events();
+    eng.events().take_events();
     b.write(&mut doc, &mut eng, view, "count", Value::Int(3), now).unwrap();
-    let events = eng.take_events();
+    let events = eng.events().take_events();
     b.on_engine_events(&mut doc, &mut eng, &events);
     let rebuilt = b.take_events().into_iter().find_map(|e| match e {
         BindingEvent::Rebuild { surface, params } if surface == view => Some(params),
@@ -423,12 +439,16 @@ fn a_shape_change_that_cuts_a_structure_key_reshapes_the_node_it_fed() {
     eng.set_param(feed, "v_3", Value::Int(5)).unwrap();
     eng.connect(feed, "o_3", fed, "count", false).unwrap();
     eng.evaluate(fed).unwrap();
-    assert_eq!(eng.facts(fed).unwrap(), &facts(5), "upstream drives it");
+    assert_eq!(eng.node(fed).unwrap().facts(), &facts(5), "upstream drives it");
 
     eng.set_param(feed, "count", Value::Int(3)).unwrap();
-    assert_eq!(eng.facts(fed).unwrap(), &facts(2), "unplugged by the reshape: back to its control");
+    assert_eq!(eng.node(fed).unwrap().facts(), &facts(2), "unplugged by the reshape: back to its control");
     eng.set_param(feed, "count", Value::Int(4)).unwrap();
-    assert_eq!(eng.source_of(fed, "count"), Some((feed, "o_3".to_string())), "rewired");
+    assert_eq!(
+        eng.node(fed).ok().and_then(|n| n.source_of("count")),
+        Some((feed, "o_3".to_string())),
+        "rewired"
+    );
     eng.evaluate(fed).unwrap();
-    assert_eq!(eng.facts(fed).unwrap(), &facts(5));
+    assert_eq!(eng.node(fed).unwrap().facts(), &facts(5));
 }

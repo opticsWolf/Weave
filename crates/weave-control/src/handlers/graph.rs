@@ -76,6 +76,7 @@ pub(crate) fn graph_describe(c: &mut Control, s: &mut dyn Session, _p: Fields<'_
     let (flight, drafts) = (&c.flight, c.drafts);
     s.graph(&mut |eng, doc| {
         let nodes = eng
+            .graph()
             .node_ids()
             .into_iter()
             .map(|id| {
@@ -85,9 +86,12 @@ pub(crate) fn graph_describe(c: &mut Control, s: &mut dyn Session, _p: Fields<'_
             })
             .collect::<Result<Vec<_>, RpcError>>()?;
         let wires: Vec<J> = eng
+            .graph()
             .connections()
             .into_iter()
-            .filter_map(|(s, o, d, i)| Some(json!([eng.uid(s).ok()?, o, eng.uid(d).ok()?, i])))
+            .filter_map(|(s, o, d, i)| {
+                Some(json!([eng.node(s).map(|n| n.uid()).ok()?, o, eng.node(d).map(|n| n.uid()).ok()?, i]))
+            })
             .collect();
         let groups: Vec<J> = doc.groups().map(|g| g.spec.clone()).collect();
         out = json!({"nodes": nodes, "wires": wires, "groups": groups, "history": history_state_json(doc)});
@@ -165,8 +169,8 @@ pub(crate) fn wire_connect(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>)
     let replace = p.bool_or("replace", true)?;
     s.graph(&mut |eng, doc| {
         let (sid, did) = (doc.resolve(eng, &src)?, doc.resolve(eng, &dst)?);
-        let out_ty = eng.outputs(sid)?.into_iter().find(|(n, _)| *n == output).map(|(_, t)| t);
-        let in_ty = eng.inputs(did)?.into_iter().find(|(n, _)| *n == input).map(|(_, t)| t);
+        let out_ty = eng.node(sid)?.outputs().into_iter().find(|(n, _)| *n == output).map(|(_, t)| t);
+        let in_ty = eng.node(did)?.inputs().into_iter().find(|(n, _)| *n == input).map(|(_, t)| t);
         let out_ty =
             out_ty.ok_or_else(|| EngineError::NoPort { node: sid, port: output.clone(), kind: "output" })?;
         let in_ty =
@@ -180,7 +184,7 @@ pub(crate) fn wire_connect(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>)
                 }));
             }
         }
-        if !replace && eng.source_of(did, &input).is_some() {
+        if !replace && eng.node(did).ok().and_then(|n| n.source_of(&input)).is_some() {
             return Err(RpcError::new(RpcError::REFUSED, format!("{dst}.{input} is already connected")));
         }
         Ok(())
@@ -203,15 +207,15 @@ pub(crate) fn wire_disconnect(_c: &mut Control, s: &mut dyn Session, p: Fields<'
     let mut source = J::Null;
     s.graph(&mut |eng, doc| {
         let did = doc.resolve(eng, &dst)?;
-        if !eng.inputs(did)?.iter().any(|(n, _)| *n == input) {
+        if !eng.node(did)?.inputs().iter().any(|(n, _)| *n == input) {
             return Err(RpcError::engine(EngineError::NoPort {
                 node: did,
                 port: input.clone(),
                 kind: "input",
             }));
         }
-        if let Some((src, port)) = eng.source_of(did, &input) {
-            source = json!([eng.uid(src)?, port]);
+        if let Some((src, port)) = eng.node(did).ok().and_then(|n| n.source_of(&input)) {
+            source = json!([eng.node(src)?.uid(), port]);
         }
         Ok(())
     })?;
@@ -234,8 +238,12 @@ pub(crate) fn param_set(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
     let mut same = false;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        let param =
-            eng.params(id)?.get(&name).cloned().ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
+        let param = eng
+            .node(id)?
+            .params()
+            .get(&name)
+            .cloned()
+            .ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
         if matches!(param.role, Role::Display | Role::Output | Role::Action) {
             return Err(RpcError::new(
                 RpcError::REFUSED,
@@ -261,7 +269,7 @@ pub(crate) fn param_set(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
     let mut now_value = Value::None;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        now_value = eng.param(id, &name)?;
+        now_value = eng.node(id).and_then(|n| n.param(&name))?;
         Ok(())
     })?;
     Ok(json!({"value": s.value_json(&now_value), "changed": !same}))
@@ -273,7 +281,8 @@ pub(crate) fn param_remember(_c: &mut Control, s: &mut dyn Session, p: Fields<'_
     let mut recent = Vec::new();
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        let param = eng.params(id)?.get(&name).ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
+        let param =
+            eng.node(id)?.params().get(&name).ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
         if param.history == 0 {
             return Err(RpcError::new(
                 RpcError::REFUSED,
@@ -285,8 +294,8 @@ pub(crate) fn param_remember(_c: &mut Control, s: &mut dyn Session, p: Fields<'_
             (None, Value::Str(v)) => v.to_string(),
             (None, _) => String::new(),
         };
-        eng.remember(id, &name, &picked)?;
-        recent = eng.params(id)?[name.as_str()].recent.clone();
+        eng.node_mut(id)?.remember(&name, &picked)?;
+        recent = eng.node(id)?.params()[name.as_str()].recent.clone();
         Ok(())
     })?;
     Ok(json!({"recent": recent}))
@@ -361,12 +370,12 @@ pub(crate) fn graph_evaluate(_c: &mut Control, s: &mut dyn Session, p: Fields<'_
     s.graph(&mut |eng, _doc| {
         let mut errors = Vec::new();
         let mut dirty = Vec::new();
-        for id in eng.node_ids() {
-            let uid = eng.uid(id)?.to_string();
-            if eng.state(id)? == NodeState::Error {
-                let message = eng.last_error(id)?.map(|e| e.message.clone()).unwrap_or_default();
+        for id in eng.graph().node_ids() {
+            let uid = eng.node(id)?.uid().to_string();
+            if eng.node(id)?.state() == NodeState::Error {
+                let message = eng.node(id)?.last_error().map(|e| e.message.clone()).unwrap_or_default();
                 errors.push(json!({"uid": uid, "message": message}));
-            } else if eng.is_dirty(id)? {
+            } else if eng.node(id)?.is_dirty() {
                 dirty.push(J::String(uid));
             }
         }

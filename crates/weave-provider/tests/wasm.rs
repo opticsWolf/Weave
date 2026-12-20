@@ -89,14 +89,14 @@ fn a_1_1_component_loads_computes_and_keeps_its_state() {
     let id = doc.id(&c);
     doc.engine.lock().unwrap().set_dirty(id);
     assert_eq!(doc.request(&c, "count"), Value::Int(2), "set-state came back as state");
-    let saved = doc.engine.lock().unwrap().kernel_state(id).unwrap().to_json().unwrap();
+    let saved = doc.engine.lock().unwrap().node(id).unwrap().kernel_state().to_json().unwrap();
     assert_eq!(saved, serde_json::json!({"api": 2, "state": "2"}));
     // api 1 state migrates through the component's own migrate.
     let mut old = indexmap::IndexMap::new();
     old.insert("api".to_string(), Value::Int(1));
     old.insert("state".to_string(), Value::str("count:41"));
     let mut e = doc.engine.lock().unwrap();
-    e.set_kernel_state(id, &Value::map(old)).unwrap();
+    e.node_mut(id).unwrap().set_kernel_state(&Value::map(old));
     e.set_dirty(id);
     drop(e);
     assert_eq!(doc.request(&c, "count"), Value::Int(42));
@@ -174,7 +174,7 @@ fn cancelling_stops_a_kernel_that_never_asks() {
     doc.set(&l, "spins", Value::Int(-1));
     let id = doc.id(&l);
     let job = doc.engine.lock().unwrap().prepare(id).unwrap().unwrap();
-    let flag = doc.engine.lock().unwrap().cancel_flag(id).unwrap();
+    let flag = doc.engine.lock().unwrap().node(id).unwrap().cancel_flag();
     let engine = doc.engine.clone();
     let t = Instant::now();
     let worker = std::thread::spawn(move || {
@@ -265,7 +265,7 @@ fn an_edit_reloads_a_running_component_and_undo_still_works() {
     assert_eq!(doc.request(&l, "done"), Value::Int(3), "undone to 3 spins, on the new build");
     assert_eq!(doc.request(&l, "version"), Value::Int(2));
     assert!(doc.redo());
-    assert_eq!(doc.engine.lock().unwrap().param(id, "spins").unwrap(), Value::Int(300));
+    assert_eq!(doc.engine.lock().unwrap().node(id).and_then(|n| n.param("spins")).unwrap(), Value::Int(300));
     // New nodes get the new build too.
     let fresh = doc.add("CLoop");
     assert_eq!(doc.request(&fresh, "version"), Value::Int(2));

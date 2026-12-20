@@ -464,7 +464,7 @@ fn add(
 }
 
 fn string_of(engine: &mut Engine, id: weave_core::engine::NodeId, port: &str) -> String {
-    match engine.cached(id, port) {
+    match engine.node(id).map(|n| n.cached(port)) {
         Ok(Value::Str(text)) => text.to_string(),
         Ok(other) => other.to_json().and_then(|json| json.as_str().map(str::to_string)).unwrap_or_default(),
         Err(_) => String::new(),
@@ -473,7 +473,8 @@ fn string_of(engine: &mut Engine, id: weave_core::engine::NodeId, port: &str) ->
 
 fn display_of(engine: &Engine, id: weave_core::engine::NodeId, name: &str) -> String {
     engine
-        .displays(id)
+        .node(id)
+        .map(|n| n.displays())
         .ok()
         .and_then(|displays| displays.get(name).cloned())
         .map(|value: Value| match value {

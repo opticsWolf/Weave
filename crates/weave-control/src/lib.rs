@@ -346,14 +346,14 @@ pub trait Session {
         let mut out = Value::None;
         self.graph(&mut |eng, doc| {
             let id = doc.resolve(eng, uid)?;
-            if !eng.outputs(id)?.iter().any(|(n, _)| n == port) {
+            if !eng.node(id)?.outputs().iter().any(|(n, _)| n == port) {
                 return Err(RpcError::engine(EngineError::NoPort {
                     node: id,
                     port: port.into(),
                     kind: "output",
                 }));
             }
-            out = if evaluate { eng.request(id, port)? } else { eng.cached(id, port)? };
+            out = if evaluate { eng.request(id, port)? } else { eng.node(id)?.cached(port) };
             Ok(())
         })?;
         Ok(out)
@@ -470,7 +470,7 @@ pub trait Session {
     fn take_events(&mut self) -> Result<Vec<J>, RpcError> {
         let mut out = Vec::new();
         self.graph(&mut |eng, doc| {
-            for event in eng.take_events() {
+            for event in eng.events().take_events() {
                 out.push(event_json(eng, &event));
             }
             for event in doc.take_events() {
@@ -524,8 +524,12 @@ pub trait Session {
             for uid in groups {
                 doc.apply(eng, &Op::RemoveGroup { uid })?;
             }
-            let uids: Vec<String> =
-                eng.node_ids().into_iter().filter_map(|id| eng.uid(id).ok().map(str::to_string)).collect();
+            let uids: Vec<String> = eng
+                .graph()
+                .node_ids()
+                .into_iter()
+                .filter_map(|id| eng.node(id).map(|n| n.uid()).ok().map(str::to_string))
+                .collect();
             for uid in &uids {
                 doc.apply(eng, &Op::RemoveNode { uid: uid.clone() })?;
             }
@@ -577,7 +581,7 @@ pub fn default_value_json(value: &Value) -> J {
 
 /// An engine event as JSON: `{"kind", "uid", "detail"}`.
 pub fn event_json(eng: &Engine, event: &Event) -> J {
-    let uid = |id: &NodeId| eng.uid(*id).map(str::to_string).ok();
+    let uid = |id: &NodeId| eng.node(*id).map(|n| n.uid()).map(str::to_string).ok();
     let (node, detail): (Option<String>, Option<String>) = match event {
         Event::Dirty(n) | Event::Evaluated(n) | Event::Failed(n) | Event::Title(n) | Event::Ports(n) => {
             (uid(n), None)

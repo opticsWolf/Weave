@@ -13,23 +13,23 @@ pub(crate) fn node_state(c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
     let flight = &c.flight;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        let state = eng.state(id)?;
-        let computing = eng.is_computing(id)?;
+        let state = eng.node(id)?.state();
+        let computing = eng.node(id)?.is_computing();
         // A job out, or a run computing elsewhere, is what an
         // agent waiting on this node is waiting for.
         let name =
             if state == NodeState::Normal && computing { NodeState::Computing.name() } else { state.name() };
-        let error = match eng.last_error(id)? {
+        let error = match eng.node(id)?.last_error() {
             Some(error) => json!({"message": &error.message, "traceback": &error.traceback}),
             None => J::Null,
         };
         out = json!({
-            "uid": eng.uid(id)?,
+            "uid": eng.node(id)?.uid(),
             "state": name,
-            "dirty": eng.is_dirty(id)?,
+            "dirty": eng.node(id)?.is_dirty(),
             "computing": computing,
-            "detached": eng.is_detached(id)?,
-            "inputs_changed": eng.inputs_changed(id)?,
+            "detached": eng.node(id)?.is_detached(),
+            "inputs_changed": eng.node(id)?.inputs_changed(),
             // Busy now, or failed in the background and waiting
             // for an edit before it runs again.
             "waiting": computing || flight.waits(id),
@@ -46,12 +46,12 @@ pub(crate) fn node_timing(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
     let mut out = J::Null;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        let t = eng.timing(id)?;
+        let t = eng.node(id)?.timing();
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
         out = json!({"uid": uid, "runs": t.runs, "last_ms": ms(t.last), "mean_ms": ms(t.mean()),
                      "min_ms": ms(t.min), "total_ms": ms(t.total)});
         if reset {
-            eng.reset_timing(id)?;
+            eng.node_mut(id)?.reset_timing();
         }
         Ok(())
     })?;
@@ -68,9 +68,9 @@ pub(crate) fn node_form(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
     if let Some(uid) = &uid {
         s.graph(&mut |eng, doc| {
             let id = doc.resolve(eng, uid)?;
-            kind_of = Some(eng.class_name(id)?.to_string());
-            dynamic = eng.is_dynamic(id)?;
-            for (name, param) in eng.params(id)? {
+            kind_of = Some(eng.node(id)?.class_name().to_string());
+            dynamic = eng.node(id)?.is_dynamic();
+            for (name, param) in eng.node(id)?.params() {
                 values.insert(name.clone(), pending.put(&param.value));
                 enabled.insert(name.clone(), json!(param.enabled));
             }
@@ -144,8 +144,8 @@ pub(crate) fn node_table(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -
     let mut kind = String::new();
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        kind = eng.class_name(id)?.to_string();
-        shown = eng.displays(id)?.get(&name).cloned();
+        kind = eng.node(id)?.class_name().to_string();
+        shown = eng.node(id)?.displays().get(&name).cloned();
         Ok(())
     })?;
     let Some(shown) = shown else {
@@ -338,8 +338,9 @@ pub(crate) fn node_request_or_cached(
     let mut status = J::Null;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
-        let error = eng.last_error(id)?.map(|e| e.message.clone());
-        status = json!({"state": eng.state(id)?.name(), "dirty": eng.is_dirty(id)?, "error": error});
+        let error = eng.node(id)?.last_error().map(|e| e.message.clone());
+        status =
+            json!({"state": eng.node(id)?.state().name(), "dirty": eng.node(id)?.is_dirty(), "error": error});
         Ok(())
     })?;
     let mut out = status;
@@ -388,40 +389,42 @@ fn mark_visible(controls: &mut J, values: &Map<String, J>) {
 }
 
 pub(crate) fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError> {
-    let uid = eng.uid(id)?.to_string();
+    let uid = eng.node(id)?.uid().to_string();
     let meta = doc.meta(&uid);
     let inputs: Vec<J> = eng
-        .inputs(id)?
+        .node(id)?
+        .inputs()
         .into_iter()
         .map(|(name, datatype)| {
-            let connected = eng.source_of(id, &name).is_some();
+            let connected = eng.node(id).ok().and_then(|n| n.source_of(&name)).is_some();
             json!({"name": name, "datatype": datatype, "connected": connected})
         })
         .collect();
     let outputs: Vec<J> = eng
-        .outputs(id)?
+        .node(id)?
+        .outputs()
         .into_iter()
         .map(|(name, datatype)| {
-            let connected = !eng.targets_of(id, &name).unwrap_or_default().is_empty();
+            let connected = !eng.node(id).map(|n| n.targets_of(&name)).unwrap_or_default().is_empty();
             json!({"name": name, "datatype": datatype, "connected": connected})
         })
         .collect();
     Ok(json!({
         "uid": uid,
-        "kind": eng.class_name(id)?,
-        "title": eng.title(id)?,
+        "kind": eng.node(id)?.class_name(),
+        "title": eng.node(id)?.title(),
         // A job out (`graph.start`) shows as computing, as a Qt worker does;
         // so does a run computing elsewhere (`KernelOutput::Detached`).
-        "state": match eng.state(id)? {
-            NodeState::Normal if eng.is_computing(id)? => NodeState::Computing.name(),
+        "state": match eng.node(id)?.state() {
+            NodeState::Normal if eng.node(id)?.is_computing() => NodeState::Computing.name(),
             state => state.name(),
         },
         // Computing elsewhere, so no compute thread is held; and *inputs
         // changed* when an edit came in while it runs (the node offers
         // *stop and re-run*, the run is not cancelled).
-        "detached": eng.is_detached(id)?,
-        "inputs_changed": eng.inputs_changed(id)?,
-        "dirty": eng.is_dirty(id)?,
+        "detached": eng.node(id)?.is_detached(),
+        "inputs_changed": eng.node(id)?.inputs_changed(),
+        "dirty": eng.node(id)?.is_dirty(),
         "pos": pair_json(meta.pos),
         "size": meta.size.map(pair_json),
         "minimized": meta.minimized,
@@ -492,25 +495,27 @@ fn node_detail(
     mut arrays: Option<&mut Vec<(String, Value)>>,
 ) -> Result<J, RpcError> {
     let mut out = node_summary(eng, doc, id)?;
-    let uid = eng.uid(id)?;
+    let uid = eng.node(id)?.uid();
     for input in out["inputs"].as_array_mut().into_iter().flatten() {
         let name = input["name"].as_str().unwrap_or("").to_string();
-        input["source"] = match eng.source_of(id, &name) {
-            Some((src, port)) => json!([eng.uid(src)?, port]),
+        input["source"] = match eng.node(id).ok().and_then(|n| n.source_of(&name)) {
+            Some((src, port)) => json!([eng.node(src)?.uid(), port]),
             None => J::Null,
         };
     }
     for output in out["outputs"].as_array_mut().into_iter().flatten() {
         let name = output["name"].as_str().unwrap_or("").to_string();
         let targets: Vec<J> = eng
-            .targets_of(id, &name)?
+            .node(id)?
+            .targets_of(&name)
             .into_iter()
-            .filter_map(|(dst, port)| Some(json!([eng.uid(dst).ok()?, port])))
+            .filter_map(|(dst, port)| Some(json!([eng.node(dst).map(|n| n.uid()).ok()?, port])))
             .collect();
         output["targets"] = J::Array(targets);
     }
     let params: Vec<J> = eng
-        .params(id)?
+        .node(id)?
+        .params()
         .iter()
         .map(|(name, p)| {
             let mut row = json!({"name": name, "role": p.role.name(), "value": pending.put(&p.value),
@@ -524,7 +529,7 @@ fn node_detail(
         })
         .collect();
     let mut displays = Map::new();
-    for (k, v) in eng.displays(id)? {
+    for (k, v) in eng.node(id)?.displays() {
         let shown = match (arrays.as_deref_mut(), table::table_array(v)) {
             // A native table (a DataFrame): by its size, read here.
             (Some(_), None) if table::native_table(v).is_some() => {
@@ -544,16 +549,16 @@ fn node_detail(
         };
         displays.insert(k.clone(), shown);
     }
-    let error = eng.last_error(id)?.map(|e| json!({"message": e.message, "traceback": e.traceback}));
+    let error = eng.node(id)?.last_error().map(|e| json!({"message": e.message, "traceback": e.traceback}));
     out["params"] = J::Array(params);
     out["displays"] = J::Object(displays);
     out["error"] = error.unwrap_or(J::Null);
-    out["manual"] = json!(eng.is_manual(id)?);
-    out["dynamic"] = json!(eng.is_dynamic(id)?);
-    out["facts"] = eng.facts(id)?.to_json().unwrap_or(J::Null);
-    out["progress"] = json!(eng.progress(id)?);
-    out["busy"] = json!(eng.activity(id)?);
-    out["actions"] = json!(eng.actions(id)?);
+    out["manual"] = json!(eng.node(id)?.is_manual());
+    out["dynamic"] = json!(eng.node(id)?.is_dynamic());
+    out["facts"] = eng.node(id)?.facts().to_json().unwrap_or(J::Null);
+    out["progress"] = json!(eng.node(id)?.progress());
+    out["busy"] = json!(eng.node(id)?.activity());
+    out["actions"] = json!(eng.node(id)?.actions());
     let _ = uid;
     Ok(out)
 }

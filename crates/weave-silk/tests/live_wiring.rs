@@ -33,14 +33,14 @@ fn engine(host: &SilkHost) -> (Engine, Catalog) {
     register_catalog(&mut catalog, host.runtime().clone());
     let mut engine = Engine::new();
     register_types(&mut engine.types);
-    engine.record_events(true);
+    engine.events().record_events(true);
     engine.set_host_driven(true);
     (engine, catalog)
 }
 
 /// Whether the engine asked its host to run *id* since the last call.
 fn asked_to_run(engine: &mut Engine, id: weave_core::engine::NodeId) -> bool {
-    engine.take_events().into_iter().any(|event| event == Event::Execute(id))
+    engine.events().take_events().into_iter().any(|event| event == Event::Execute(id))
 }
 
 #[test]
@@ -105,7 +105,8 @@ fn an_agents_events_reach_the_chat_display_while_it_runs() {
         .expect("the chunk is applied");
 
     let shown = engine
-        .displays(display_id)
+        .node(display_id)
+        .map(|n| n.displays())
         .expect("the display has displays")
         .get("display")
         .cloned()
@@ -116,7 +117,7 @@ fn an_agents_events_reach_the_chat_display_while_it_runs() {
     // ... and the node it came from kept the chunk it streamed (its host reads
     // `node.live`, which is where the canvas draws a run's text).
     assert_eq!(
-        engine.take_streams(agent_id).expect("the agent has streams").len(),
+        engine.node_mut(agent_id).expect("the agent has streams").take_streams().len(),
         1,
         "the agent kept its chunk"
     );
@@ -128,7 +129,8 @@ fn an_agents_events_reach_the_chat_display_while_it_runs() {
         .apply_ui(agent_id, vec![UiEffect::Stream("events".into(), Value::from_json(&second))])
         .expect("the chunk is applied");
     let grown = engine
-        .displays(display_id)
+        .node(display_id)
+        .map(|n| n.displays())
         .expect("the display has displays")
         .get("display")
         .cloned()
@@ -150,7 +152,7 @@ fn a_node_without_an_events_input_ignores_a_live_chunk() {
     let agent_id = engine.add_node(&agent.spec, (agent.make)());
     let task = catalog.get("silk.task").expect("silk.task is registered");
     let task_id = engine.add_node(&task.spec, (task.make)());
-    let before = engine.displays(task_id).expect("displays").clone();
+    let before = engine.node(task_id).expect("displays").displays().clone();
 
     engine
         .apply_ui(
@@ -158,5 +160,5 @@ fn a_node_without_an_events_input_ignores_a_live_chunk() {
             vec![UiEffect::Stream("events".into(), Value::from_json(&json!({"type": "chat.turn"})))],
         )
         .expect("the chunk is applied");
-    assert_eq!(engine.displays(task_id).expect("displays"), &before, "a task reads no stream");
+    assert_eq!(engine.node(task_id).expect("displays").displays(), &before, "a task reads no stream");
 }

@@ -33,7 +33,7 @@ impl GraphRunner {
         let roots = match roots {
             Some(r) => r,
             None => {
-                all = topo.ids();
+                all = topo.node_ids();
                 &all
             }
         };

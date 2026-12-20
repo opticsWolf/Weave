@@ -120,7 +120,7 @@ fn silk_model_fallback_reshapes_through_the_engines_hooks() {
 
     // The declaration's own shape: the two V6 members and one open slot.
     let ports: Vec<String> =
-        engine.inputs(id).expect("the node has inputs").into_iter().map(|(n, _)| n).collect();
+        engine.node(id).expect("the node has inputs").inputs().into_iter().map(|(n, _)| n).collect();
     assert_eq!(ports, ["primary", "fallback", "model_1"], "the members and the open slot a wire can land in");
 
     // Facts come from the kind's own `Hooks::facts`, for the members a run has
@@ -139,12 +139,12 @@ fn silk_model_fallback_reshapes_through_the_engines_hooks() {
     // ... and the engine applies the shape those facts call for, through
     // `Hooks::shape`, exactly as it does for any dynamic node (R6).
     engine.restore_shape(id, facts.clone()).expect("the engine applies the shape");
-    assert_eq!(engine.facts(id).expect("the node has facts"), &facts);
+    assert_eq!(engine.node(id).expect("the node has facts").facts(), &facts);
     let ports: Vec<String> =
-        engine.inputs(id).expect("the node has inputs").into_iter().map(|(n, _)| n).collect();
+        engine.node(id).expect("the node has inputs").inputs().into_iter().map(|(n, _)| n).collect();
     assert_eq!(ports, ["primary", "fallback", "model_1", "model_2"], "one more slot, {ports:?}");
     // The controls came with the shape (the same rows the declaration gives).
-    assert!(engine.outputs(id).expect("outputs").iter().any(|(name, _)| name == "model_obj"));
+    assert!(engine.node(id).expect("outputs").outputs().iter().any(|(name, _)| name == "model_obj"));
 }
 
 #[test]

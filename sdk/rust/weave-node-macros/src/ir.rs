@@ -68,6 +68,7 @@ pub enum Label {
 
 /// The JSON a control starts with.
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum DefaultIr {
     /// `default = <expr>`.
     Expr(Expr),
