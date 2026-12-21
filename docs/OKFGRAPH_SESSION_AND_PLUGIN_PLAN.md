@@ -644,7 +644,7 @@ Acceptance:
 
 | Item | State |
 |---|---|
-| Branches `dev_okfgraph` in Weave and Silk, from `dev_rustify` | created locally; no upstream, not pushed |
+| Branches `dev_okfgraph` in Weave and Silk, from `dev_rustify` | created and pushed |
 | Silk: `okfgraph` 0.18.1 → 0.19.0 (`client`) | in `Cargo.toml` and `Cargo.lock` |
 | Silk: `embroider` =0.16.1 → =0.17.1 | in `Cargo.toml` and `Cargo.lock` |
 | Silk: `bobine` 0.10 → 0.13 | in `Cargo.toml` and `Cargo.lock` |
@@ -664,7 +664,7 @@ Acceptance:
 | **M1** | OKFgraph | schema v12 and session ops, including ranged `blob_get` and `history_reap`; latency bar met; release 0.20.0 (§4) | — |
 | **M1b** | OKFgraph, Silk | Canette: the lean `canette` binary and `okf serve --mode session`; release 0.21.0; Silk's `SessionStore` prefers it (§4.6) | M1, M2 |
 | **M2** | Silk, Weave | session store on OKFgraph; Macrame removed (§5). Works with today's compiled-in Silk. | M1 |
-| **M3** | CodeRadar | features, library API, serde types, concurrency; release 0.18.0 (§6) | — |
+| **M3** | CodeRadar | features, library API, serde types, concurrency; released 0.18.0, then 0.19.0 with multi-project engines (on crates.io 2026-12-21) (§6) | — |
 | **M4a** | weave-plugins, Silk | create the general plugin repo (§10.1); split `silk-onnx-serve` into `embroider` (§10.6) and the bobine plugin (§10.7), both with service and standalone modes and discovery; Silk drops the binary; release both | M5 |
 | **M4** | weave-plugins (Craie) | Craie v0.1.0 in the general repo: service mode, `rpc = "craie"`, standalone `serve` mode, node kinds, embeddings over `embroider`; CodeRadar multi-project steps 5–6; no MCP (§10) | M3 (CodeRadar 0.19), M4a, M5 |
 | **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5) | — |

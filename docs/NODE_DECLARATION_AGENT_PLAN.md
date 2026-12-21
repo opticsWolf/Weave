@@ -1,0 +1,172 @@
+# Node declarations for agents: `weave-declaration-2` (draft 2)
+
+Status: draft 2, 2026-12-21. Goal: an agent (Silk first) can tell what a node is *for* and how to use it correctly, not only how to drive it.
+
+Principle: this is an early preview with no saved graphs to keep, so there is **one path and no shims**. There is one source per declaration, one representation per value, and derived fields are computed when read, never stored. Old readers fail loudly on the new format.
+
+## 1. Where we start
+
+Measured over the 75 bundled `weave-declaration-1` records (`crates/weave-numpy`, `crates/weave-stdlib`, `plugins/weave-polars`):
+
+| Field | State |
+|---|---|
+| `examples` | empty on all 75 |
+| port `description` | empty on all 212 ports |
+| control `description` | empty on 200 of 212 controls; empty on all 7 actions |
+| `meta.description` | under 80 characters on 64 of 75 |
+| `capabilities` | empty on all 75 (including file readers and writers) |
+| dynamic kinds | 23, declaring only `structure: {dynamic, keys}` |
+| choice options | 282 of 384 use the display label as the saved value (`"Add (A + B)"`) |
+| `graph.kinds` | 130 KB for 75 kinds (about 35k tokens), fetched whole by Silk (`silk-tools/src/graph.rs`) |
+
+Existing material to build on:
+- **`declarations/samples.json`**: 1,683 recorded input → output cases, held true by `tests/parity.rs`.
+- **`declarations/structures.json`**: facts → structure snapshots for every dynamic kind.
+- **The engine's pure `structure(kind, facts)`.**
+
+Where the format is wired in (all must move together):
+- `weave_core::declaration` (reader, state signature);
+- the `weave-declaration` schema in `weave-contracts`;
+- the **weave-node contract** (1.0–1.4 name `weave-declaration-1` in `node.wit`, `types.wit`, `process.md`, `weave_node.h`);
+- the Python, TS, C and Rust SDKs, with `weave-node-macros`;
+- `weave-dev` codegen and templates;
+- `weave-lint`;
+- `crates/weave-silk/src/kinds.rs`;
+- Silk's `silk-nodes` (`declaration.rs`, `contract.rs`, `kernel.rs`, kinds);
+- the weave-plugins skeletons.
+
+## 2. Decisions
+
+| # | Decision |
+|---|---|
+| A1 | Format `weave-declaration-2`: a clean break. Readers refuse `-1` with an error naming the format. |
+| A2 | Source of truth: the bundled `declarations/*.json`, edited directly. `export_declarations.py` (V6) is retired; `samples.json` and `structures.json` stay as test oracles. |
+| A3 | Choice `value` is the stable token (`"true_divide"`) and `label` is display only. No `key` field and no label matching. An invalid value is refused with the list of `{value, label}`. |
+| A4 | Derived fields are computed when read, not stored: `trigger` (from `execution`), `availability` (from the plugin host), and datatype notes for a kind's ports. |
+| A5 | `graph.kinds` defaults to the compact index. `detail: "full"` is for the GUI palette and excludes `examples`. |
+| A6 | `kind.describe`, `kind.preview` and `types.describe` go into the existing `weave-control 1.1` draft. |
+| A7 | The weave-node contract moves to **2.0** with `weave-declaration-2`. M5 just shipped 1.4. The plugins being written now (embroider, bobine, Craie) and Silk's plugin (M7) should target 2.0, so D1 lands before they declare node kinds in earnest. |
+
+## 3. Schema `weave-declaration-2`
+
+```jsonc
+{
+  "format": "weave-declaration-2",
+  "kind": "NumpyArithmeticNode",
+  "module": "weave.numpy.arithmetic", "language": "rust", "provider": "native",
+  "meta": {
+    "name": "Arithmetic", "class": "NumPy", "subclass": "Math",
+    "summary": "Element-wise binary arithmetic on two arrays or scalars.",
+    "description": "Applies the chosen operation element-wise with NumPy broadcasting. Use true_divide for floating-point division even on integer inputs.",
+    "tags": ["math", "broadcast"],
+    "aliases": ["add", "plus", "subtract", "minus", "multiply", "times", "divide"],
+    "version": 1, "supersedes": []
+  },
+  "execution": "threaded",
+  "resident": false,
+  "effects": {"reads": [], "writes": [], "destructive": false, "net": false, "gpu": false,
+              "deterministic": true, "cost": "cheap"},
+  "capabilities": [],
+  "ports": {
+    "inputs": [
+      {"name": "A", "type": "ndarray", "required": true, "fallback": null,
+       "shape_hint": "broadcastable with B", "description": "Left operand."},
+      {"name": "B", "type": "ndarray", "required": false, "fallback": "control:B",
+       "shape_hint": "broadcastable with A", "description": "Right operand; the B control when unconnected."}
+    ],
+    "outputs": [
+      {"name": "result", "type": "ndarray", "streams": false, "description": "Broadcast result."}
+    ]
+  },
+  "controls": [
+    {"kind": "choice", "name": "op", "label": "Op", "datatype": "string", "default": "add",
+     "description": "Operation to apply.",
+     "options": [
+       {"value": "add", "label": "Add (A + B)", "doc": "Element-wise sum."},
+       {"value": "true_divide", "label": "True Divide (A / B)", "doc": "Float division; float64 for integer inputs."}
+     ]},
+    {"kind": "separator"},
+    {"kind": "action", "name": "recompute", "label": "Recompute", "effect": "recompute",
+     "description": "Runs the node again with the current inputs."}
+  ],
+  "structure": {"dynamic": false, "keys": [], "facts": [], "shape_doc": null},
+  "examples": [
+    {"title": "Add a scalar to a 2x2 array", "facts": {},
+     "inputs": {"A": {"__array__": {"data": [1, 2, 3, 4], "dtype": "int64", "shape": [2, 2]}}},
+     "params": {"op": "add", "B": 2},
+     "outputs": {"result": {"__array__": {"data": [3, 4, 5, 6], "dtype": "int64", "shape": [2, 2]}}},
+     "tolerance": 1e-9}
+  ],
+  "native_kernel": "numpy.arithmetic",
+  "state": {"api": 1, "signature": "sha256:…"}
+}
+```
+
+Dynamic kinds fill `structure`:
+```jsonc
+"structure": {"dynamic": true, "keys": ["dims"],
+  "facts": [{"name": "dims", "type": "int", "from": "control:dims", "minimum": 1, "maximum": 8,
+             "default": 1, "doc": "Number of dimensions."}],
+  "shape_doc": "One int input and one int control dim_<d> per dimension."}
+```
+
+Choices made in this schema, against the proposal it came from:
+- **Actions stay in `controls`** (`kind: "action"`, plus `effect` and `description`), because the form is one ordered list. A separate `actions` array would lose where a button sits among the controls. `kind.describe` may also list them separately as a derived view.
+- **Controls keep `kind` (the widget kind) and `datatype`.** Ports use `type`. A control `type: "choice"` next to port `type: "ndarray"` would give one word two meanings.
+- **Kind names stay as they are** (`NumpyArithmeticNode`, not `numpy.math`). Renaming the 75 kinds is a separate decision (open question 1). `meta.aliases` gives search the short names without renaming.
+- **`execution` keeps its current members.** There is no `auto`.
+- **The stored file holds no defaults that equal the schema default.** The reader fills them in, and the wire leaves them out.
+- **Not part of the state signature:** `effects`, `examples`, descriptions, `aliases`, `facts` docs. Choice values are, because the saved value changes (no saved graphs exist, so the signature change is free; bump `state.api` everywhere once).
+
+## 4. Control API (`weave-control 1.1`)
+
+| Method | Params | Returns |
+|---|---|---|
+| `graph.kinds` | `query?, class?, only?, limit?, offset?, detail?: "index"\|"full"` | index rows: `kind, name, class, subclass, summary, ports ("name:type"), execution, dynamic, availability`; plus `total`. `query` matches name, summary, tags, aliases and port types. |
+| `kind.describe` | `kind` | the full declaration with examples, plus computed `trigger`, `availability`, and `types` (notes and casts for the port types it uses) |
+| `kind.preview` | `kind, facts` | the ports and controls for those facts, without placing a node; refuses facts outside the declared ranges |
+| `types.describe` | `only?` | per type: `description`, `encoding` with a literal example, `casts` (`lossless\|lossy\|elementwise` per target), `generic` |
+| `node.set`, `graph.apply` | unchanged | refuse an unknown choice value with the valid `{value, label}` list |
+
+**Silk:** `silk-tools/src/graph.rs` drops the eager full fetch and gains three tools:
+- `find_kinds(query, class?, only?)`;
+- `describe_kind(kind)`;
+- `preview_kind(kind, facts)`.
+
+Silk refuses unplaceable kinds from `availability`. It asks before running `destructive` nodes or nodes with `writes` set.
+
+## 5. Examples and verification
+
+- **Source.** A one-time script picks 1–3 cases per kind from `samples.json`. It prefers distinct choice values and arrays of 12 elements or fewer, and avoids NaN/Inf and precision-noisy floats. Dynamic kinds also get `facts`. The script is deleted after use: from then on the JSON is the source (A2).
+- **Tier 1, `weave-lint`:**
+  - examples match the ports, controls and choice values;
+  - `facts` lie within `structure.facts`;
+  - `effects` agree with `capabilities` (`writes: ["fs"]` needs `fs` for sandboxed providers);
+  - `--require-docs` ratchets the description coverage of bundled kinds (baseline file, may only shrink).
+- **Tier 2, `weave-lint --run-examples` (in CI):** applies `facts`, runs each example through the kernel, and compares within `tolerance`.
+- **SDKs:** Python, TS, C and Rust (with the macros) emit `-2` directly and read `examples` from the node definition.
+
+## 6. Phases
+
+| Phase | Scope | Hand work |
+|---|---|---|
+| **D0** | Baseline: a fixed headless task set run by Silk against Weave. It covers 2 dynamic kinds, 1 choice-heavy kind, 1 file-writing kind and 1 unavailable plugin kind. Record pass rate, tokens and invalid-parameter errors. Runs on today's in-tree `crates/weave-silk` toolbox. | none |
+| **D1** | Contract: `weave-declaration-2` schema and reader; weave-node 2.0; weave-control 1.1 methods; choice tokens (282 values renamed by script, reviewed, `samples.json` and `structures.json` rewritten to match); the index default; `kind.describe` and `kind.preview`; `availability`; SDKs and codegen; Silk's three tools; Silk's `silk-nodes` and the weave-plugins skeletons on `-2`. | low |
+| **D2** | Examples from samples, with Tier 1 and Tier 2 lint in CI. | none |
+| **D3** | `types.describe` in the engine type registry; `structure.facts` and `shape_doc` for the 23 dynamic kinds. | small |
+| **D4** | Summaries, descriptions, aliases, port, control, option and action docs; `effects` on the file readers and writers; the doc ratchet. | most (LLM draft, review per crate) |
+| **D5** | Re-run D0 after each phase and compare. | none |
+
+D1 is the one cross-repo step (Weave, Silk, weave-plugins). D2 and D3 can run in parallel after it.
+
+**Ordering with the main plan:** D1 before M4 (Craie's node kinds), the bobine convert node, and M7. Those all declare kinds, and should be written once, against `-2` and weave-node 2.0.
+
+## 7. Settled (2026-12-21)
+
+1. **Kind names stay** (`NumpyArithmeticNode`). `meta.aliases` with `find_kinds` covers short-name recall. Namespaced ids, if ever, come as a separate mechanical rename after weave-node 2.0 is green.
+2. **weave-node 2.0**, not 1.5: A1 refuses `-1`, so a minor would misstate compatibility.
+3. **D0 runs now**, on `weave-host`'s headless `weave-control` server and Silk's current graph tools, so the baseline predates D1.
+
+D1 notes:
+- **bobine's convert node** is finished on weave-node 1.4 and ported once, mechanically, after D1 lands. It is not rebased onto a moving 2.0 branch. The same applies to any other plugin kind written before D1.
+- **Choice-token script.** It asserts that every generated token matches `^[a-z0-9_]+$` and is unique within its control. It rewrites `declarations/*.json`, `samples.json` and `structures.json` in one pass, and fails if any old label is left in any of them.
