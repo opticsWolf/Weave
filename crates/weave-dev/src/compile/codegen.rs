@@ -305,6 +305,19 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
         }
     }
 
+    if plan.target == CompileTarget::App {
+        // A generated app is its own workspace, so it does not inherit
+        // Weave's `[patch.crates-io]`. The window still needs Lace 0.5's
+        // `patches/` from its own repository, reached by git tag:
+        // `gpui-fast-windows` carries longbridge/gpui-fast#268 and `gpui-base`
+        // carries Lace's inset scrollbar track and the `mordant` feature
+        // `lace-markdown-gpui` asks for. Not `gpui-fast-d3d11`: Weave does not
+        // use shared-texture.
+        out.push_str(
+            "\n[patch.crates-io]\ngpui-fast-windows = { git = \"https://github.com/opticsWolf/Lace-gpui\", tag = \"v0.5.0\" }\ngpui-base = { git = \"https://github.com/opticsWolf/Lace-gpui\", tag = \"v0.5.0\" }\n",
+        );
+    }
+
     out.push_str("\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n");
     if plan.target == CompileTarget::Wasm {
         out.push_str("opt-level = \"s\"\n");
