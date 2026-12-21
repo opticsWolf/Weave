@@ -560,8 +560,9 @@ fn transcript_list(runtime: &Arc<SilkRuntime>) -> Result<J, RpcError> {
     let handle = owned.handle().clone();
     let mut ledgers = wait(&handle, "the open ledgers", async move { owned.ledgers.paths().await })
         .map_err(|error| RpcError::new(RpcError::INTERNAL, error.to_string()))?;
-    // §4.2's registry holds every ledger kind; a transcript call lists the
-    // transcripts, which are the files `LedgerKind::Transcript` names.
+    // §4.2's registry holds every open session database; each is the
+    // workspace's one session.okf, which carries its transcript beside the
+    // plan and history.
     let name = silk_ledger::LedgerKind::Transcript.file_name();
     ledgers.retain(|path| path.ends_with(name));
     Ok(json!({"ledgers": ledgers}))

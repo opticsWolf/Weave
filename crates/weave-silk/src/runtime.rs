@@ -229,9 +229,9 @@ impl SilkHost {
     }
 
     /// §4.1's shutdown, in order and bounded: every run force-stopped, every
-    /// open decision denied, every MCP session and sidecar closed, every ledger
-    /// written. The second call returns the first call's report with
-    /// `repeated` set, and touches nothing.
+    /// open decision denied, every MCP session and sidecar closed, every open
+    /// session database's lease released. The second call returns the first
+    /// call's report with `repeated` set, and touches nothing.
     pub fn shutdown(&self) -> ShutdownReport {
         self.runtime
             .shutdown_blocking()

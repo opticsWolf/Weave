@@ -143,7 +143,7 @@ dependencies = [
  "futures",
  "futures-concurrency",
  "rustc-hash 2.1.3",
- "rustix 1.1.5",
+ "rustix",
  "serde",
  "serde_json",
  "shell-words",
@@ -199,7 +199,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "version_check",
- "zerocopy 0.8.63",
+ "zerocopy",
 ]
 
 [[package]]
@@ -594,7 +594,7 @@ dependencies = [
  "futures-lite",
  "parking",
  "polling",
- "rustix 1.1.5",
+ "rustix",
  "slab",
  "windows-sys 0.61.2",
 ]
@@ -636,7 +636,7 @@ dependencies = [
  "cfg-if",
  "event-listener",
  "futures-lite",
- "rustix 1.1.5",
+ "rustix",
 ]
 
 [[package]]
@@ -662,7 +662,7 @@ dependencies = [
  "cfg-if",
  "futures-core",
  "futures-io",
- "rustix 1.1.5",
+ "rustix",
  "signal-hook-registry",
  "slab",
  "windows-sys 0.61.2",
@@ -859,29 +859,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bindgen"
-version = "0.66.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2b84e06fc203107bfbad243f4aba2af864eb7db3b1cf46ea0a023b0b433d2a7"
-dependencies = [
- "bitflags 2.13.2",
- "cexpr",
- "clang-sys",
- "lazy_static",
- "lazycell",
- "log",
- "peeking_take_while",
- "prettyplease 0.2.37",
- "proc-macro2",
- "quote",
- "regex",
- "rustc-hash 1.1.0",
- "shlex 1.3.0",
- "syn 2.0.119",
- "which 4.4.2",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -973,6 +950,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b5d4d889834ee8ecfc0f8426ad30faf7cdcb10f741a8e6d7224d95325479f6f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
 ]
 
 [[package]]
@@ -1188,9 +1178,6 @@ name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "calamine"
@@ -1217,7 +1204,7 @@ checksum = "43b32313e937c8721c9d17ee9bf60699a6402b4b7c2cb6ac1bee0ffcaa4b4e5e"
 dependencies = [
  "bitflags 2.13.2",
  "polling",
- "rustix 1.1.5",
+ "rustix",
  "tracing",
 ]
 
@@ -1228,7 +1215,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "138efcf0940a02ebf0cc8d1eff41a1682a46b431630f4c52450d6265876021fa"
 dependencies = [
  "calloop",
- "rustix 1.1.5",
+ "rustix",
  "wayland-backend",
  "wayland-client",
 ]
@@ -1245,7 +1232,7 @@ dependencies = [
  "io-lifetimes 3.0.1",
  "ipnet",
  "maybe-owned",
- "rustix 1.1.5",
+ "rustix",
  "rustix-linux-procfs",
  "windows-sys 0.61.2",
  "winx",
@@ -1260,7 +1247,7 @@ dependencies = [
  "cap-primitives",
  "io-extras",
  "io-lifetimes 3.0.1",
- "rustix 1.1.5",
+ "rustix",
 ]
 
 [[package]]
@@ -1308,16 +1295,7 @@ dependencies = [
  "find-msvc-tools",
  "jobserver",
  "libc",
- "shlex 2.0.1",
-]
-
-[[package]]
-name = "cexpr"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766"
-dependencies = [
- "nom 7.1.3",
+ "shlex",
 ]
 
 [[package]]
@@ -1376,17 +1354,6 @@ checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
 dependencies = [
  "crypto-common 0.2.2",
  "inout 0.2.6",
-]
-
-[[package]]
-name = "clang-sys"
-version = "1.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
-dependencies = [
- "glob",
- "libc",
- "libloading",
 ]
 
 [[package]]
@@ -2374,9 +2341,9 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "embroider"
-version = "0.16.1"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2a79cedbe263782d438cf7174d2bda3d59c2a54b4d53fc770f67b7be3ad9761"
+checksum = "18acd9b6291d10380f04c92ffc2be252989cdc7e83f1227149249b394c1e8e8f"
 dependencies = [
  "anyhow",
  "serde",
@@ -2385,9 +2352,9 @@ dependencies = [
 
 [[package]]
 name = "emojis"
-version = "0.8.2"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a4d5d50b0b58df5173d8ff1192b4d1422ceae5d981b30d4b6f8ed1d673a2bc4"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
 dependencies = [
  "phf 0.13.1",
 ]
@@ -2848,7 +2815,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94e7099f6313ecacbe1256e8ff9d617b75d1bcb16a6fddef94866d225a01a14a"
 dependencies = [
  "io-lifetimes 2.0.4",
- "rustix 1.1.5",
+ "rustix",
  "windows-sys 0.59.0",
 ]
 
@@ -3007,7 +2974,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
- "rustix 1.1.5",
+ "rustix",
  "windows-link 0.2.1",
 ]
 
@@ -4072,7 +4039,7 @@ checksum = "a04ec9abd7a87ac05a221f4629403831c44c17123bc33cb5d271a6303259b340"
 dependencies = [
  "anyhow",
  "log",
- "which 8.0.6",
+ "which",
 ]
 
 [[package]]
@@ -4264,7 +4231,7 @@ dependencies = [
  "cfg-if",
  "crunchy",
  "num-traits",
- "zerocopy 0.8.63",
+ "zerocopy",
 ]
 
 [[package]]
@@ -4399,15 +4366,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest 0.10.7",
-]
-
-[[package]]
-name = "home"
-version = "0.5.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
-dependencies = [
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5167,9 +5125,9 @@ dependencies = [
 
 [[package]]
 name = "katex-rs"
-version = "0.3.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2258545b8307484c0eb4dbe70d476a2bbe1febfcfc9defd5e92a580e8afe20c7"
+checksum = "d82d52269e20c91e36c6422b0c616766746ea39fe2d4930f01aac0b6968df12f"
 dependencies = [
  "bon",
  "phf 0.14.0",
@@ -5268,12 +5226,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
-name = "lazycell"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
-
-[[package]]
 name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5336,47 +5288,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libsql"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6bca1704194048f0f0bbc8a8e05ba85c0c67628b03bd59346dd2fdd946a1588"
-dependencies = [
- "async-trait",
- "bitflags 2.13.2",
- "bytes",
- "futures",
- "libsql-sys",
- "parking_lot",
- "thiserror 1.0.69",
- "tracing",
-]
-
-[[package]]
-name = "libsql-ffi"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f232292810b6298d17466b59bf8077d075fb016d89c281ca9dc968ea4a3b9d03"
-dependencies = [
- "bindgen",
- "cc",
- "cmake",
- "glob",
-]
-
-[[package]]
-name = "libsql-sys"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf4a7f2d76f49442c273a892a574a272b8b35f4bf0b1b25a475f2cc95885fe0f"
-dependencies = [
- "bytes",
- "libsql-ffi",
- "once_cell",
- "tracing",
- "zerocopy 0.7.35",
-]
-
-[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5399,12 +5310,6 @@ name = "linktime-proc-macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e57c38c1e860fd37c604281cdfb1dd2216977fd76a50f85ba2f388ef3219616"
-
-[[package]]
-name = "linux-raw-sys"
-version = "0.4.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
 name = "linux-raw-sys"
@@ -5558,24 +5463,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
-name = "macrame-db"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e731e8786533b02e15e28381a417f5475f5673f930a1ee0e8a8f6beb09fafa7"
-dependencies = [
- "bincode",
- "libsql",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "ulid",
- "zstd",
-]
-
-[[package]]
 name = "malloc_buf"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5722,7 +5609,7 @@ version = "0.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
 dependencies = [
- "rustix 1.1.5",
+ "rustix",
 ]
 
 [[package]]
@@ -5840,9 +5727,9 @@ dependencies = [
 
 [[package]]
 name = "mordant"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c02943ecb1825d6aa96ef850c3018438b36ef9e339d4f6ea86eb6ade3bae6123"
+checksum = "d9c32f10d0f7fefbbc27db0d54441eb7937aad599e6a9de860b0344707485e65"
 dependencies = [
  "bitflags 2.13.2",
  "emojis",
@@ -5850,8 +5737,8 @@ dependencies = [
  "memchr",
  "memmap2",
  "mermaid-rs-renderer",
- "phf 0.13.1",
- "phf_codegen 0.13.1",
+ "phf 0.14.0",
+ "phf_codegen 0.14.0",
  "serde_json",
  "syntect",
  "yaml-peg",
@@ -6665,11 +6552,12 @@ dependencies = [
 
 [[package]]
 name = "okfgraph"
-version = "0.18.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6be6a4a8a080baae709242343b94b46161cf762ccf2487107988a32faa8b4b75"
+checksum = "59e1403b5bd12465b84c54c6eb8518024b996d098496f4a30755570cc043f5cc"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "embroider",
  "glob",
  "libloading",
@@ -6888,12 +6776,6 @@ dependencies = [
  "uuid",
  "weezl 0.2.1",
 ]
-
-[[package]]
-name = "peeking_take_while"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19b17cddbe7ec3f8bc800887bab5e717348c95ea2ca0b1bf0837fb964dc67099"
 
 [[package]]
 name = "percent-encoding"
@@ -7157,7 +7039,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.5",
+ "rustix",
  "windows-sys 0.61.2",
 ]
 
@@ -7245,7 +7127,7 @@ version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
- "zerocopy 0.8.63",
+ "zerocopy",
 ]
 
 [[package]]
@@ -8243,19 +8125,6 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "0.38.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
-dependencies = [
- "bitflags 2.13.2",
- "errno",
- "libc",
- "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "rustix"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
@@ -8263,7 +8132,7 @@ dependencies = [
  "bitflags 2.13.2",
  "errno",
  "libc",
- "linux-raw-sys 0.12.1",
+ "linux-raw-sys",
  "windows-sys 0.61.2",
 ]
 
@@ -8274,7 +8143,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fc84bf7e9aa16c4f2c758f27412dc9841341e16aa682d9c7ac308fe3ee12056"
 dependencies = [
  "once_cell",
- "rustix 1.1.5",
+ "rustix",
 ]
 
 [[package]]
@@ -8786,12 +8655,6 @@ dependencies = [
 
 [[package]]
 name = "shlex"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
-
-[[package]]
-name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
@@ -8808,8 +8671,8 @@ dependencies = [
 
 [[package]]
 name = "silk-acp"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -8827,8 +8690,8 @@ dependencies = [
 
 [[package]]
 name = "silk-core"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "async-trait",
  "futures",
@@ -8842,8 +8705,8 @@ dependencies = [
 
 [[package]]
 name = "silk-gpui"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -8856,21 +8719,23 @@ dependencies = [
 
 [[package]]
 name = "silk-ledger"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
- "macrame-db",
+ "base64 0.22.1",
+ "chrono",
  "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "silk-okf",
  "tokio",
 ]
 
 [[package]]
 name = "silk-mcp"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "async-trait",
  "futures",
@@ -8887,8 +8752,8 @@ dependencies = [
 
 [[package]]
 name = "silk-models"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "async-trait",
  "bytes",
@@ -8910,8 +8775,8 @@ dependencies = [
 
 [[package]]
 name = "silk-nodes"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "serde",
  "serde_json",
@@ -8929,8 +8794,8 @@ dependencies = [
 
 [[package]]
 name = "silk-okf"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "libc",
  "okfgraph",
@@ -8943,8 +8808,8 @@ dependencies = [
 
 [[package]]
 name = "silk-runtime"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "async-trait",
  "reqwest 0.13.5",
@@ -8963,8 +8828,8 @@ dependencies = [
 
 [[package]]
 name = "silk-sandbox"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "cap-primitives",
  "cap-std",
@@ -8981,8 +8846,8 @@ dependencies = [
 
 [[package]]
 name = "silk-tools"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "async-trait",
  "chrono",
@@ -9006,8 +8871,8 @@ dependencies = [
 
 [[package]]
 name = "silk-wire"
-version = "0.5.6"
-source = "git+https://github.com/opticsWolf/Silk?tag=v0.5.6#09e956a3e58d52c6747186526e7972cdbca689fd"
+version = "0.6.0"
+source = "git+https://github.com/opticsWolf/Silk?tag=v0.6.0#b7b8013ad13805791f1a3964151036b46b0245cc"
 dependencies = [
  "serde",
  "serde_json",
@@ -9561,7 +9426,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.3",
  "once_cell",
- "rustix 1.1.5",
+ "rustix",
  "windows-sys 0.61.2",
 ]
 
@@ -10098,16 +9963,6 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "ulid"
-version = "1.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "470dbf6591da1b39d43c14523b2b469c86879a53e8b758c8e090a470fe7b1fbe"
-dependencies = [
- "rand 0.9.5",
- "web-time",
 ]
 
 [[package]]
@@ -10656,7 +10511,7 @@ dependencies = [
  "postcard",
  "pulley-interpreter",
  "rayon",
- "rustix 1.1.5",
+ "rustix",
  "semver",
  "serde",
  "serde_derive",
@@ -10718,7 +10573,7 @@ dependencies = [
  "directories-next",
  "log",
  "postcard",
- "rustix 1.1.5",
+ "rustix",
  "serde",
  "serde_derive",
  "sha2 0.10.9",
@@ -10795,7 +10650,7 @@ checksum = "c4d0e958516bdf283b83015283774e11c86b66f2f4bd7d2ea52e9799fa59cddb"
 dependencies = [
  "cc",
  "libc",
- "rustix 1.1.5",
+ "rustix",
  "wasmtime-environ",
  "wasmtime-internal-versioned-export-macros",
  "windows-sys 0.61.2",
@@ -10871,7 +10726,7 @@ dependencies = [
  "cap-primitives",
  "futures",
  "rand 0.10.3",
- "rustix 1.1.5",
+ "rustix",
  "rustix-linux-procfs",
  "thiserror 2.0.21",
  "tokio",
@@ -10905,7 +10760,7 @@ dependencies = [
  "cc",
  "downcast-rs",
  "log",
- "rustix 1.1.5",
+ "rustix",
  "scoped-tls",
  "smallvec",
  "wayland-sys",
@@ -10918,7 +10773,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
 dependencies = [
  "bitflags 2.13.2",
- "rustix 1.1.5",
+ "rustix",
  "wayland-backend",
  "wayland-scanner",
 ]
@@ -10929,7 +10784,7 @@ version = "0.31.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
 dependencies = [
- "rustix 1.1.5",
+ "rustix",
  "wayland-client",
  "xcursor",
 ]
@@ -11697,18 +11552,6 @@ dependencies = [
  "raw-window-handle",
  "static_assertions",
  "web-sys",
-]
-
-[[package]]
-name = "which"
-version = "4.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87ba24419a2078cd2b0f2ede2691b6c66d8e47836da3b6db8265ebad47afbfc7"
-dependencies = [
- "either",
- "home",
- "once_cell",
- "rustix 0.38.44",
 ]
 
 [[package]]
@@ -12586,7 +12429,7 @@ dependencies = [
  "as-raw-xcb-connection",
  "gethostname",
  "libc",
- "rustix 1.1.5",
+ "rustix",
  "x11rb-protocol",
  "xcursor",
 ]
@@ -12777,7 +12620,7 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix 1.1.5",
+ "rustix",
  "serde",
  "serde_repr",
  "tracing",
@@ -12803,7 +12646,7 @@ dependencies = [
  "hex",
  "libc",
  "ordered-stream",
- "rustix 1.1.5",
+ "rustix",
  "serde",
  "serde_repr",
  "socket2",
@@ -12982,32 +12825,11 @@ checksum = "6df3dc4292935e51816d896edcd52aa30bc297907c26167fec31e2b0c6a32524"
 
 [[package]]
 name = "zerocopy"
-version = "0.7.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b9b4fd18abc82b8136838da5d50bae7bdea537c574d8dc1a34ed098d6c166f0"
-dependencies = [
- "byteorder",
- "zerocopy-derive 0.7.35",
-]
-
-[[package]]
-name = "zerocopy"
 version = "0.8.63"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5fe1f8f1b06191a00962174c61aa5005e0bb391a6d80d07e24d115c01a92ed8"
 dependencies = [
- "zerocopy-derive 0.8.63",
-]
-
-[[package]]
-name = "zerocopy-derive"
-version = "0.7.35"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa4f8080344d4671fb4e831a13ad1e68092748387dfc4f55e356242fae12ce3e"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
+ "zerocopy-derive",
 ]
 
 [[package]]
@@ -13161,7 +12983,7 @@ checksum = "ac67096b97c00742108c4674db6bb6178adb78c4b66a506b0e4a7a9593aa5d9e"
 dependencies = [
  "futures-core",
  "futures-io",
- "rustix 1.1.5",
+ "rustix",
  "socket2",
  "windows-sys 0.61.2",
 ]

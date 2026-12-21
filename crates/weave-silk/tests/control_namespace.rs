@@ -271,10 +271,11 @@ fn transcripts_are_listed_and_a_missing_one_is_a_clean_refusal() {
     let listed = ok(&mut control, &mut session, "silk.transcript.list", json!({}));
     assert_eq!(listed, json!({"ledgers": []}), "nothing is open in a fresh runtime");
 
-    // A ledger path that cannot be opened is refused with the path in the
-    // message, not an internal error a person cannot read. Opening a transcript
-    // *creates* its file, so the path here is a directory: the one thing
-    // `TranscriptLedger::open_at` cannot make.
+    // A session database path that cannot be opened is refused with the path
+    // in the message, not an internal error a person cannot read. A transcript
+    // now rides on the workspace's one `.silk/session.okf` through `okf serve`
+    // (D4: no server is a typed refusal); the path here is a directory, which
+    // cannot be that database file.
     let missing = host.runtime().config.root.clone();
     let refused = err(
         &mut control,
