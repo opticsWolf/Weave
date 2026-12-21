@@ -344,7 +344,7 @@ mod tests {
     #[test]
     fn the_pre_dispatch_policy_is_the_one_the_dispatcher_replaced() {
         let names = served();
-        assert_eq!(names.len(), 58, "every built-in method has a row here");
+        assert_eq!(names.len(), 60, "every built-in method has a row here");
 
         let mut expected: HashMap<&'static str, &'static str> = names.iter().map(|n| (*n, "-")).collect();
         expected.insert("graph.evaluate", "wait:roots");
@@ -353,6 +353,11 @@ mod tests {
         }
         for name in ["session.load", "session.clear"] {
             expected.insert(name, "reload");
+        }
+        // Provisioning writes plugin artifacts to disk. It neither swaps a
+        // live component nor changes the session graph or its active flight.
+        for name in ["plugins.install", "plugins.ensure"] {
+            expected.insert(name, "-");
         }
 
         for name in &names {
