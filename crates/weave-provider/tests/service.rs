@@ -13,6 +13,9 @@ use weave_core::node::{DetachedOutcome, LiveEffect, LiveFrame};
 use weave_core::{NodeId, Value};
 use weave_plugin::{Always, Outcome};
 
+// The process launcher allows 30 seconds each for hello and describe.
+const SERVICE_START_DEADLINE: Duration = Duration::from_secs(65);
+
 fn manifest() -> &'static str {
     r#"
 format = "weave-plugin 1.2"
@@ -142,10 +145,12 @@ fn service_rejects_a_waiting_compute_when_the_relaunch_fails() {
         manifest().replace("args = ['--literal $HOME \"with spaces\"']", "args = [\"--fail-relaunch\"]"),
     )
     .unwrap();
+    let (ready, started) = mpsc::channel();
     let (result, completed) = mpsc::channel();
     let worker = std::thread::spawn(move || {
         let (components, report) = load(&mut host(), &[root]);
         assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
+        ready.send(()).unwrap();
         let mut doc = Doc::new(&components.registry);
         let crash = doc.add("M5Counter");
         let waiting = doc.add("M5Second");
@@ -157,7 +162,8 @@ fn service_rejects_a_waiting_compute_when_the_relaunch_fails() {
         doc.request(&waiting, "pid");
         result.send(doc.error(&waiting).unwrap()).unwrap();
     });
-    let message = completed.recv_timeout(Duration::from_secs(8)).expect("waiting compute never completed");
+    started.recv_timeout(SERVICE_START_DEADLINE).expect("initial service did not start");
+    let message = completed.recv_timeout(SERVICE_START_DEADLINE).expect("waiting compute never completed");
     assert!(
         message.contains("fixture/m5") && message.contains("fixture refused to start after crash"),
         "{message}"
@@ -382,11 +388,12 @@ fn hard_killing_the_host_ends_its_service_process() {
             }
         }
     });
-    let Ok((direct, grandchild)) = rx.recv_timeout(Duration::from_secs(8)) else {
+    let (direct, grandchild) = rx.recv_timeout(SERVICE_START_DEADLINE).unwrap_or_else(|error| {
+        let status = helper.try_wait();
         let _ = helper.kill();
         let _ = helper.wait();
-        panic!("service did not start before deadline");
-    };
+        panic!("service helper did not report process IDs: {error}; helper status: {status:?}");
+    });
     check_orphan_processes(&mut helper, direct, grandchild);
 }
 

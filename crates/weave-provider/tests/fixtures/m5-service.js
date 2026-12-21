@@ -20,7 +20,7 @@ if (failRelaunch && fs.existsSync(crashMarker)) {
 let grandchild;
 if (process.env.WEAVE_M5_TEST_ORPHAN_HOST) {
     const { spawn } = require("node:child_process");
-    grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], {stdio: "ignore", detached: true});
+    grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)"], {stdio: "ignore", detached: true});
     grandchild.unref();
 }
 
