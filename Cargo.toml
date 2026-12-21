@@ -59,7 +59,7 @@ version = "0.2.6"
 edition = "2021"
 license = "AGPL-3.0-only"
 authors = ["opticsWolf"]
-rust-version = "1.85"
+rust-version = "1.100"
 
 [workspace.dependencies]
 # Only dependencies that two or more manifests link live here; a pin with one

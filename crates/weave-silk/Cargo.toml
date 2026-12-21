@@ -2,10 +2,9 @@
 name = "weave-silk"
 description = "Silk's node kinds, live effects, its runtime and its `silk.*` control namespace, inside Weave (SILK_RUST_PLAN §17.1)."
 version.workspace = true
-# Silk's own workspace baseline: `silk-runtime`'s tree needs 1.88, and
-# `weave-silk` uses edition 2024.
+# Lace 0.5 / gpui-kit 1.0 need Rust 1.100; `weave-silk` uses edition 2024.
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.100"
 license.workspace = true
 authors.workspace = true
 publish = false

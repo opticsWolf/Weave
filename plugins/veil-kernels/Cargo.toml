@@ -6,7 +6,7 @@ edition = "2021"
 license = "AGPL-3.0-only"
 authors = ["opticsWolf"]
 # navette uses let-chains (Rust 1.88).
-rust-version = "1.88"
+rust-version = "1.100"
 
 [dependencies]
 weave-core = { path = "../../crates/weave-core" }
