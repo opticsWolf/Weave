@@ -171,14 +171,6 @@ impl Service {
         self.commands.send(Command::Exchange(frame, active)).map_err(|_| self.unloaded())?;
         let mut cancelled = false;
         loop {
-            match replies.recv_timeout(TICK) {
-                Ok(frame) => match io_result(frame, &mut host)? {
-                    Some(reply) => return Ok(reply),
-                    None => continue,
-                },
-                Err(RecvTimeoutError::Disconnected) => return Err(self.unloaded()),
-                Err(RecvTimeoutError::Timeout) => {}
-            }
             if !cancelled && host.as_deref().is_some_and(Host::cancelled) {
                 let mut header = json!({"op":"cancel"});
                 if let Some(instance) = instance {
@@ -186,6 +178,14 @@ impl Service {
                 }
                 self.write((header, Vec::new()));
                 cancelled = true;
+            }
+            match replies.recv_timeout(TICK) {
+                Ok(frame) => match io_result(frame, &mut host)? {
+                    Some(reply) => return Ok(reply),
+                    None => continue,
+                },
+                Err(RecvTimeoutError::Disconnected) => return Err(self.unloaded()),
+                Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }

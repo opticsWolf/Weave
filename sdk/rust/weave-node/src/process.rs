@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value as Json};
 
 use crate::wire::{self, Outgoing};
-use crate::{HookKind, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
+use crate::{HookKind, Host, Inputs, NodeUi, Outputs, Plugin, UiEffect, Value};
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
@@ -145,6 +145,55 @@ pub struct ServiceOptions {
     pub contracts: serde_json::Map<String, Json>,
     pub rpc: fn(&str, &Json, &RpcContext) -> Result<Json, Json>,
     pub event: Option<fn(&Json)>,
+    pub detached: Option<DetachedHandler>,
+}
+
+pub type DetachedJob = Box<dyn FnOnce(DetachedContext) -> Result<Outputs, String> + Send>;
+pub type DetachedHandler = fn(&str, &Inputs, Option<&str>) -> Option<DetachedJob>;
+
+/// Live effects and cooperative cancellation for a detached service run.
+pub struct DetachedContext {
+    out: Out,
+    instance: u64,
+    cancelled: Arc<AtomicBool>,
+    control: ControlClient,
+}
+
+impl DetachedContext {
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    pub fn display(&self, name: &str, value: &Value) -> Result<(), String> {
+        self.value(json!({"op":"display","instance":self.instance,"name":name}), value)
+    }
+
+    pub fn stream(&self, port: &str, value: &Value) -> Result<(), String> {
+        self.value(json!({"op":"stream","instance":self.instance,"port":port}), value)
+    }
+
+    pub fn progress(&self, done: f32, message: Option<&str>) {
+        send(
+            &self.out,
+            &json!({"op":"progress","instance":self.instance,"done":done,"message":message}),
+            &[],
+        );
+    }
+
+    pub fn pulse(&self, port: &str) {
+        send(&self.out, &json!({"op":"pulse","instance":self.instance,"port":port}), &[]);
+    }
+
+    pub fn control(&self, method: &str, params: &Json) -> Result<Json, Json> {
+        self.control.call(method, params, &self.cancelled)
+    }
+
+    fn value(&self, mut frame: Json, value: &Value) -> Result<(), String> {
+        let mut outgoing = Outgoing::new();
+        frame["value"] = outgoing.value(value).inspect_err(|_| outgoing.discard())?;
+        send(&self.out, &frame, &outgoing.payload);
+        Ok(())
+    }
 }
 
 /// Per-call context. The reader updates cancellation independently of the handler.
@@ -284,14 +333,20 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
 
     // A reader thread, so a cancel arrives while a compute runs.
     let cancel = Arc::new(AtomicBool::new(false));
+    let active_compute = Arc::new(AtomicU64::new(0));
+    let detached = PendingRpcs::default();
+    let control = ControlClient { out: out.clone(), pending: Default::default() };
+    let detach_handler = service.as_ref().and_then(|options| options.detached);
     let (tx, rx) = mpsc::channel::<(Json, Vec<u8>)>();
     {
         let cancel = cancel.clone();
         let out = out.clone();
+        let detached = detached.clone();
+        let active_compute = active_compute.clone();
+        let control = control.clone();
         std::thread::spawn(move || {
             let mut input = BufReader::new(io::stdin());
             let pending = PendingRpcs::default();
-            let control = ControlClient { out: out.clone(), pending: Default::default() };
             loop {
                 let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) else {
                     std::process::exit(0);
@@ -302,9 +357,23 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                         || rpc_frame(&header, options, &out, &pending, &control)
                 }) {
                     continue;
-                } else if header["op"] == "cancel" {
-                    cancel.store(true, Ordering::Relaxed);
-                } else if tx.send((header, payload)).is_err() || bye {
+                }
+                let instance = header["instance"].as_u64();
+                if header["op"] == "cancel" {
+                    if let Some(flag) = instance
+                        .and_then(|id| detached.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned())
+                    {
+                        flag.store(true, Ordering::Release);
+                    } else if instance.is_none_or(|id| id == active_compute.load(Ordering::Acquire)) {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    continue;
+                }
+                if header["op"] == "compute" {
+                    active_compute.store(instance.unwrap_or(0), Ordering::Release);
+                    cancel.store(false, Ordering::Release);
+                }
+                if tx.send((header, payload)).is_err() || bye {
                     break;
                 }
             }
@@ -322,27 +391,37 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                 }
             }
             "compute" => {
-                cancel.store(false, Ordering::Relaxed);
-                let run = || -> Result<(Json, Outgoing), String> {
+                let run = || -> Result<Option<(Json, Outgoing)>, String> {
                     let kind = header["kind"].as_str().ok_or("compute without a kind")?;
                     let ports = wire::read_values(&header["inputs"], &payload)?;
                     let params = header["params"].as_object().cloned().unwrap_or_default();
                     let state = header["state"].as_str().map(str::to_string);
                     let instance = header.get("instance").and_then(Json::as_u64).unwrap_or(0);
+                    let inputs = Inputs::new(ports, params);
+                    if header["can_detach"] == true {
+                        if let Some(job) =
+                            detach_handler.and_then(|handler| handler(kind, &inputs, state.as_deref()))
+                        {
+                            let cancelled = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
+                            let ctx = DetachedContext {
+                                out: out.clone(),
+                                instance,
+                                cancelled,
+                                control: control.clone(),
+                            };
+                            start_detached(job, ctx, detached.clone(), &cancel);
+                            return Ok(None);
+                        }
+                    }
                     let mut host = ProcHost { out: out.clone(), cancel: cancel.clone() };
-                    let outputs = plugin.compute_instance(
-                        instance,
-                        kind,
-                        &Inputs::new(ports, params),
-                        &mut host,
-                        state,
-                    )?;
+                    let outputs = plugin.compute_instance(instance, kind, &inputs, &mut host, state)?;
                     let mut outgoing = Outgoing::new();
                     let values = outgoing.values(&outputs.0).inspect_err(|_| outgoing.discard())?;
-                    Ok((values, outgoing))
+                    Ok(Some((values, outgoing)))
                 };
                 match run() {
-                    Ok((values, outgoing)) => {
+                    Ok(None) => {}
+                    Ok(Some((values, outgoing))) => {
                         send(&out, &json!({"op": "result", "outputs": values}), &outgoing.payload)
                     }
                     Err(message) => error(&out, &message),
@@ -425,4 +504,73 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
     }
     let _ = out.lock().map(|mut w| w.flush());
     std::process::exit(0)
+}
+
+fn start_detached(job: DetachedJob, ctx: DetachedContext, active: PendingRpcs, ordinary_cancel: &AtomicBool) {
+    let instance = ctx.instance;
+    let out = ctx.out.clone();
+    active.lock().unwrap_or_else(|e| e.into_inner()).insert(instance, ctx.cancelled.clone());
+    if ordinary_cancel.load(Ordering::Acquire) {
+        ctx.cancelled.store(true, Ordering::Release);
+    }
+    send(&out, &json!({"op":"detached","instance":instance}), &[]);
+    std::thread::spawn(move || {
+        let cancelled = ctx.cancelled.clone();
+        let mut outgoing = Outgoing::new();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(ctx)))
+            .unwrap_or_else(|_| Err("detached handler panicked".into()))
+            .and_then(|outputs| outgoing.values(&outputs.0).inspect_err(|_| outgoing.discard()));
+        active.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance);
+        let header = match result {
+            Ok(outputs) => json!({"op":"finished","instance":instance,"outputs":outputs}),
+            Err(message) => {
+                let code = if cancelled.load(Ordering::Acquire) { "cancelled" } else { "failed" };
+                json!({"op":"finished","instance":instance,"error":{"code":code,"message":message}})
+            }
+        };
+        send(&out, &header, &outgoing.payload);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FramePipe(mpsc::Sender<Vec<u8>>, Vec<u8>);
+
+    impl Write for FramePipe {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.1.extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.send(std::mem::take(&mut self.1)).map_err(io::Error::other)
+        }
+    }
+
+    #[test]
+    fn a_detached_handler_tags_live_frames_and_finishes() {
+        let (tx, rx) = mpsc::channel();
+        let out: Out = Arc::new(Mutex::new(Box::new(FramePipe(tx, Vec::new()))));
+        let ctx = DetachedContext {
+            out: out.clone(),
+            instance: 42,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            control: ControlClient { out, pending: Default::default() },
+        };
+        let job = |ctx: DetachedContext| {
+            assert!(ctx.cancelled());
+            ctx.stream("reply", &Value::Text("Δ".into()))?;
+            ctx.pulse("done");
+            Ok(Outputs(vec![("answer".into(), Value::Int(7))]))
+        };
+        start_detached(Box::new(job), ctx, PendingRpcs::default(), &AtomicBool::new(true));
+        for expected in ["detached", "stream", "pulse", "finished"] {
+            let frame = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            let (header, _) = wire::read_frame(&mut frame.as_slice()).unwrap().unwrap();
+            assert_eq!(header["op"], expected);
+            assert_eq!(header["instance"], 42);
+        }
+    }
 }

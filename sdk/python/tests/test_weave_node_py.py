@@ -270,10 +270,13 @@ def PyBoom(x: float) -> float:
 class Worker:
     """``python -m weave_node.worker`` on *nodes*, spoken to over its pipes."""
 
-    def __init__(self, nodes: Path) -> None:
+    def __init__(self, nodes: Path, service: bool = False) -> None:
+        env = child_env()
+        if service:
+            env["WEAVE_NODE_SERVICE"] = "1"
         self.proc = subprocess.Popen([sys.executable, "-m", "weave_node.worker", str(nodes)],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, env=child_env())
+                                     stderr=subprocess.PIPE, env=env)
         self.written = ""
         self.closed = False
 
@@ -322,12 +325,12 @@ class Worker:
 class WorkerTest(unittest.TestCase):
     """A node file served as a child process, end to end."""
 
-    def start(self, text: str = NODES, name: str = "nodes.py") -> Worker:
+    def start(self, text: str = NODES, name: str = "nodes.py", service: bool = False) -> Worker:
         folder = Path(tempfile.mkdtemp(prefix="weave-node-py-"))
         self.addCleanup(_remove, folder)
         target = folder / name
         target.write_text(text, encoding="utf-8")
-        worker = Worker(target)
+        worker = Worker(target, service)
         self.addCleanup(worker.stop)
         return worker
 
@@ -411,6 +414,35 @@ def Wait(ctx=None) -> float:
             if worker.proc.poll() is None:
                 worker.proc.kill()
                 worker.proc.wait(timeout=8)
+
+    def test_service_reader_accepts_another_rpc_during_a_control_call(self):
+        worker = self.start('''\
+def weave_rpc(method, params, cancelled, control):
+    if method == "silk.wait":
+        return control("craie.slow", params)
+    return params
+''', service=True)
+        frames = queue.Queue()
+
+        def listen():
+            while True:
+                frame = wire.read_frame(worker.proc.stdout)
+                if frame is None:
+                    return
+                frames.put(frame[0])
+
+        threading.Thread(target=listen, daemon=True).start()
+        self.assertEqual(frames.get(timeout=8)["revision"], "weave-node 1.4")
+        worker.send({"op": "rpc", "id": 1, "method": "silk.wait", "params": {}})
+        request = frames.get(timeout=8)
+        self.assertEqual(request["request"]["method"], "craie.slow")
+        worker.send({"op": "rpc", "id": 2, "method": "silk.echo", "params": {"ok": True}})
+        self.assertEqual(frames.get(timeout=8), {"op": "rpc_result", "id": 2, "result": {"ok": True}})
+        worker.send({"op": "rpc_cancel", "id": 1})
+        self.assertEqual(frames.get(timeout=8), {"op": "control_cancel", "id": request["id"]})
+        cancelled = frames.get(timeout=8)
+        self.assertEqual(cancelled["id"], 1)
+        self.assertIn("cancelled", cancelled["error"]["message"])
 
     def test_a_failing_compute_reports_an_error_and_the_worker_carries_on(self):
         worker = self.start()
