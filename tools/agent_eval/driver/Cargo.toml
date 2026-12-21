@@ -1,0 +1,17 @@
+[package]
+name = "agent-eval-driver"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "D0 harness driver: one Silk agent run with the graph toolbox against a headless weave-control server."
+
+[dependencies]
+async-trait = "0.1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+silk-core = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
+silk-models = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
+silk-tools = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
+silk-wire = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time"] }

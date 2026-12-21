@@ -1,0 +1,46 @@
+{
+  "weave_control": "C:\\Users\\Main\\orca\\workspaces\\Weave\\d0-agent-eval\\target\\debug\\weave-control.exe",
+  "driver": "C:\\Users\\Main\\orca\\workspaces\\Weave\\d0-agent-eval\\target\\debug\\agent-eval-driver.exe",
+  "runs_per_task": 3,
+  "max_rounds": 32,
+  "temperature": 0.2,
+  "model": {
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "base_url": null,
+    "api_key_env": null,
+    "detected": {
+      "provider": "opencode",
+      "model": "nemotron-3.5-super-vl-free",
+      "source": "C:\\Users\\Main\\.weave\\silk\\model_endpoints\\opencode.json",
+      "model_meta": {
+        "name": "Nemotron 3.5 Super VL Free",
+        "context_max": 1048576,
+        "output_max": 131072,
+        "api": "chat",
+        "tool_call": true
+      },
+      "catalog_cost_per_million": {
+        "input": 0.0,
+        "output": 0.0
+      },
+      "all_candidates": [
+        {
+          "provider": "opencode",
+          "model": "nemotron-3.5-super-vl-free",
+          "source": "C:\\Users\\Main\\.weave\\silk\\model_endpoints\\opencode.json"
+        }
+      ]
+    }
+  },
+  "tasks_file": "C:\\Users\\Main\\orca\\workspaces\\Weave\\d0-agent-eval\\tools\\agent_eval\\tasks.json",
+  "weave_commit": {
+    "commit": "aa408cb489b9c97d77baa37cedeb1a862a44ca22",
+    "branch": "d0-agent-eval"
+  },
+  "silk_commit": {
+    "commit": "b7b8013ad13805791f1a3964151036b46b0245cc",
+    "branch": "dev_okfgraph"
+  },
+  "started_at": "2026-12-21T13:34:57"
+}

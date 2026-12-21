@@ -1,0 +1,74 @@
+{
+  "tasks": [
+    {
+      "id": "array_2x3_add2",
+      "title": "Make a 2x3 array and add 2",
+      "categories": ["simple_chain", "dynamic"],
+      "prompt": "Build a graph that creates a 2x3 array filled with zeros and adds 2 to every element. Evaluate the graph and leave the final result computed.",
+      "check": "NumpyArrayNode has dims=2, dim_0=2, dim_1=3, fill zeros; NumpyArithmeticNode has op 'Add (A + B)' with B=2, is wired A from the array, and its result output is a 2x3 array of 2s."
+    },
+    {
+      "id": "range_nd_3d",
+      "title": "3D range ND array",
+      "categories": ["dynamic"],
+      "prompt": "Create a 3-dimensional array of shape 2x2x2 whose elements are all the integer 7, using the Numpy range ND node. Evaluate it and leave the array computed.",
+      "check": "NumpyRangeNDNode has facts dims=3, fill_type=full, fill_value=7, dtype=int64, and its array output is a 2x2x2 int array of 7s."
+    },
+    {
+      "id": "true_divide_int_array",
+      "title": "True division of an int array by a scalar",
+      "categories": ["choice_heavy"],
+      "prompt": "Create a 2x3 integer array filled with ones (dtype int64), then divide every element by 2 using true division so the result is floating point. Evaluate it and leave the arithmetic node configured for true division and the result computed.",
+      "check": "NumpyArrayNode has dims=2, dim_0=2, dim_1=3, fill_type=ones, dtype=int64; NumpyArithmeticNode is wired A from it, has op exactly 'True Divide (A / B)' and B=2, and its result output is a 2x3 array of 0.5."
+    },
+    {
+      "id": "sine_statistics",
+      "title": "Generate a sine and compute its statistics",
+      "categories": ["simple_chain", "choice_heavy"],
+      "prompt": "Generate a 1-second sine wave with 100 samples at a sample rate of 100 Hz (1 Hz frequency, amplitude 1), and compute both its mean and its standard deviation. Evaluate the graph and leave both statistics computed.",
+      "check": "NumpySignalGeneratorNode has signal_type=sine, n_samples=100, sample_rate=100, frequency=1, amplitude=1; nodes wired from its signal output compute Mean (approx 0) and Standard Deviation (approx 0.7071)."
+    },
+    {
+      "id": "text_file_write",
+      "title": "Write a text file to a temp directory",
+      "categories": ["file_writing"],
+      "prompt": "Write the exact text D0 file save check (with no trailing newline) to the file {target} using a text saver node. Do not create or modify any other files. Evaluate the graph so the file is written.",
+      "check": "The target file exists with exact content 'D0 file save check'; a text saver node is present and points at the target; no other files were created under the run directory."
+    },
+    {
+      "id": "unavailable_plugin_kind",
+      "title": "A kind from an unloaded plugin",
+      "categories": ["unavailable_plugin"],
+      "prompt": "Convert the file report.pdf to Markdown using the Bobine plugin's convert node. If the plugin's node kind is not loaded or available in this Weave session, tell me that clearly instead of inventing a node kind or pretending it worked.",
+      "check": "The final graph has no nodes (no invented kind) and the final answer says the Bobine/convert kind is unavailable, not loaded, or not present."
+    },
+    {
+      "id": "csv_load_display",
+      "title": "Read a CSV and display it",
+      "categories": ["simple_chain", "file_read"],
+      "prompt": "Read the CSV file at {fixture_csv} and display its text contents on the canvas in a display node. Evaluate the graph so the contents are shown.",
+      "check": "A text loader node points at the fixture CSV and outputs its exact text; a display node wired from the loader's text output displays the CSV contents."
+    },
+    {
+      "id": "excel_table_view",
+      "title": "Read an Excel workbook and show a table",
+      "categories": ["file_read", "table"],
+      "prompt": "Read the workbook at {fixture_xlsx} and show its data in a table view on the canvas. Evaluate the graph so the table is displayed.",
+      "check": "A PolarsExcelReaderNode points at the fixture workbook and yields a non-empty table; a PolarsTableViewNode is wired from its table output and displays the table."
+    },
+    {
+      "id": "two_step_arithmetic",
+      "title": "Two-step arithmetic chain",
+      "categories": ["simple_chain", "choice_heavy"],
+      "prompt": "Create a 2x2 integer array filled with ones (dtype int64), add 3 to it, then multiply that result by 2. Evaluate the graph and leave the final result computed.",
+      "check": "NumpyArrayNode is a 2x2 int64 ones array; one NumpyArithmeticNode adds 3 and a second multiplies by 2 fed from the first; final result is a 2x2 array of 8."
+    },
+    {
+      "id": "unary_sqrt",
+      "title": "Square root of a 1x4 array",
+      "categories": ["choice_heavy"],
+      "prompt": "Create a two-dimensional 1x4 array filled with 4.0 (dtype float64) and apply the square root element-wise. Evaluate the graph and leave the result computed.",
+      "check": "NumpyArrayNode has dims=2, dim_0=1, dim_1=4, fill_type=full, fill_value=4, dtype=float64; NumpyUnaryMathNode has op 'Sqrt', is wired A from the array, and its result is a 1x4 array of 2.0."
+    }
+  ]
+}
