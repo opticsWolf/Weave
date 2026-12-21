@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use weave_dev::compile::{
-    analyze, format_diagnostics_json, format_diagnostics_text, AnalyzeError, CompileOptions, CompilePlan,
-    CompileTarget, DecisionPolicy, DiagSeverity, KernelClass, Suite, EX_UNSUPPORTED,
+    AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DecisionPolicy, DiagSeverity, EX_UNSUPPORTED,
+    KernelClass, Suite, analyze, format_diagnostics_json, format_diagnostics_text,
 };
 
 // --- a `.weave` file on disk ------------------------------------------------

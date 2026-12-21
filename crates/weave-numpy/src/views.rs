@@ -5,14 +5,14 @@
 //! `facts` / `structure` of `array.py`, `range_nd.py` and `slicer.py`),
 //! and the view nodes: the array slicer and the table view.
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
 use crate::math::{empty, input, shape_status};
-use crate::nd::{strides, Nd};
-use crate::{entry, get, out, DynamicHooks};
+use crate::nd::{Nd, strides};
+use crate::{DynamicHooks, entry, get, out};
 
 /// One row of [`AXIS`]: the class, the `axis` control's label, whether -1
 /// (flat) is allowed, and the control and value the label is shown for.
@@ -242,11 +242,7 @@ fn index(a: &Nd, ix: &[Ix]) -> Result<Nd, String> {
 
 /// `int(v or default)`.
 fn int_or(v: &Value, default: i64) -> Result<i64, String> {
-    if weave_stdlib::py::truthy(v) {
-        weave_stdlib::py::int(v)
-    } else {
-        Ok(default)
-    }
+    if weave_stdlib::py::truthy(v) { weave_stdlib::py::int(v) } else { Ok(default) }
 }
 
 /// `NumpyArraySlicerNode`: an index or a slice per dimension.
@@ -307,10 +303,10 @@ impl Kernel for Slicer {
 pub struct TableView;
 impl Kernel for TableView {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        if !ctx.is_cancelled() {
-            if let Ok(Some(a)) = input(inputs, "A") {
-                ctx.display("table_data", a.to_value());
-            }
+        if !ctx.is_cancelled()
+            && let Ok(Some(a)) = input(inputs, "A")
+        {
+            ctx.display("table_data", a.to_value());
         }
         Ok(KernelOutput::Map(ValueMap::new()))
     }

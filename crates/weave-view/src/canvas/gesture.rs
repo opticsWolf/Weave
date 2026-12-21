@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use crate::client::{Client, ViewError};
 use crate::geometry::{GroupBox, Hit, Layout, Point, Rect};
@@ -15,7 +15,7 @@ use crate::graph::{GraphModel, WireView};
 
 use super::hit::HitTester;
 use super::measure::relayout;
-use super::{Button, CanvasView, Gesture, Guide, Modifiers, Outcome, Shake, SNAP_PX};
+use super::{Button, CanvasView, Gesture, Guide, Modifiers, Outcome, SNAP_PX, Shake};
 
 /// The layout while the pointer moves: in the view's wire style, the
 /// router's included (a few milliseconds for a hundred wires), so routed
@@ -406,12 +406,11 @@ impl<'v, C: Client> GestureController<'v, C> {
         };
         match released.outcome {
             Ok(outcome) => {
-                if released.changed
-                    || !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. })
+                if (released.changed
+                    || !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. }))
+                    && let Err(e) = self.view.sync()
                 {
-                    if let Err(e) = self.view.sync() {
-                        return Outcome::Refused(e);
-                    }
+                    return Outcome::Refused(e);
                 }
                 outcome
             }
@@ -650,11 +649,7 @@ fn snap_candidates(layout: &Layout, from: &BTreeMap<String, (f64, f64)>) -> Vec<
 /// A box's three snap lines along one axis: its near edge, centre and far
 /// edge (x for *vertical* guides, y otherwise).
 fn snap_lines(r: &Rect, vertical: bool) -> [f64; 3] {
-    if vertical {
-        [r.x, r.x + r.w / 2.0, r.x + r.w]
-    } else {
-        [r.y, r.y + r.h / 2.0, r.y + r.h]
-    }
+    if vertical { [r.x, r.x + r.w / 2.0, r.x + r.w] } else { [r.y, r.y + r.h / 2.0, r.y + r.h] }
 }
 
 /// The smallest shift within *tol* that puts one of *mine*'s lines on one of

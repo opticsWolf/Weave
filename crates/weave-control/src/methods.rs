@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 
 /// One method of `weave-control`.
 #[derive(Clone, Debug)]
@@ -367,7 +367,12 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
            not granted loads only if the host asks its person and they say yes; otherwise it is refused \
            (WL314) with what it asks.",
             false,
-            &[("roots", uids(), false, "folders that hold plugin sets (each a folder with weave-plugin.toml)")],
+            &[(
+                "roots",
+                uids(),
+                false,
+                "folders that hold plugin sets (each a folder with weave-plugin.toml)",
+            )],
         ),
         m(
             "plugins.reload",
@@ -402,16 +407,22 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
            components are refused: they run with Weave's authority and are asked about every time. The caller \
            is the one that asked the person (such as Silk's node-dev floor); the pin grants no capability.",
             false,
-            &[("set", s(), true, "the set's id"), ("component", s(), true, "the component's id"),
-              ("sha256", s(), true, "the build's SHA-256, lower-case hex")],
+            &[
+                ("set", s(), true, "the set's id"),
+                ("component", s(), true, "the component's id"),
+                ("sha256", s(), true, "the build's SHA-256, lower-case hex"),
+            ],
         ),
         m(
             "plugins.unpin",
             "Take back pinned builds of a set: of one component, of one build (`sha256`), or all of the set's. \
            The next load of such a build is asked about again. Returns how many went.",
             false,
-            &[("set", s(), true, "the set's id"), ("component", s(), false, "only this component's pins"),
-              ("sha256", s(), false, "only this build's pins")],
+            &[
+                ("set", s(), true, "the set's id"),
+                ("component", s(), false, "only this component's pins"),
+                ("sha256", s(), false, "only this build's pins"),
+            ],
         ),
         m(
             "plugins.install",
@@ -636,47 +647,62 @@ impl EventSpec {
 
 /// The control-plane event kinds added in `weave-control 1.1-draft`.
 pub fn draft_event_specs() -> Vec<EventSpec> {
-    vec![EventSpec {
-        kind: "node.live",
-        summary: "Coalesced mid-compute display, progress, and stream updates emitted while a background job is running.",
-        payload: schema(&[
-            ("uid", s(), true, "the computing node"),
-            ("run_gen", i(), true, "monotonic run generation for stale-frame filtering"),
-            ("displays", json!({"type": "object"}), true, "coalesced display updates keyed by control name"),
-            ("progress", json!({"type": ["integer", "null"]}), true, "latest progress percentage, if updated"),
-            (
-                "streams",
-                json!({
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "port": {"type": "string"},
-                            "value": {}
-                        },
-                        "required": ["port", "value"]
-                    }
-                }),
-                true,
-                "ordered stream chunks emitted since the last tick",
-            ),
-        ]),
-    }, EventSpec {
-        kind: "view.select",
-        summary: "`view.select` asked the shell's view to select these nodes. The view highlights them; \
+    vec![
+        EventSpec {
+            kind: "node.live",
+            summary: "Coalesced mid-compute display, progress, and stream updates emitted while a background job is running.",
+            payload: schema(&[
+                ("uid", s(), true, "the computing node"),
+                ("run_gen", i(), true, "monotonic run generation for stale-frame filtering"),
+                (
+                    "displays",
+                    json!({"type": "object"}),
+                    true,
+                    "coalesced display updates keyed by control name",
+                ),
+                (
+                    "progress",
+                    json!({"type": ["integer", "null"]}),
+                    true,
+                    "latest progress percentage, if updated",
+                ),
+                (
+                    "streams",
+                    json!({
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "port": {"type": "string"},
+                                "value": {}
+                            },
+                            "required": ["port", "value"]
+                        }
+                    }),
+                    true,
+                    "ordered stream chunks emitted since the last tick",
+                ),
+            ]),
+        },
+        EventSpec {
+            kind: "view.select",
+            summary: "`view.select` asked the shell's view to select these nodes. The view highlights them; \
                   nothing in the document changed.",
-        payload: schema(&[("uids", uids(), true, "the nodes asked for")]),
-    }, EventSpec {
-        kind: "view.focus",
-        summary: "`view.focus` asked the shell's view to show this node (centred, selected). The view \
+            payload: schema(&[("uids", uids(), true, "the nodes asked for")]),
+        },
+        EventSpec {
+            kind: "view.focus",
+            summary: "`view.focus` asked the shell's view to show this node (centred, selected). The view \
                   brings it into sight; nothing in the document changed.",
-        payload: schema(&[("uid", s(), true, "the node asked for")]),
-    }, EventSpec {
-        kind: "app.relaunch_requested",
-        summary: "`app.request_relaunch` asked the person to restart Weave, saying why. The shell shows a \
+            payload: schema(&[("uid", s(), true, "the node asked for")]),
+        },
+        EventSpec {
+            kind: "app.relaunch_requested",
+            summary: "`app.request_relaunch` asked the person to restart Weave, saying why. The shell shows a \
                   banner (Restart / Not now); nothing restarts by itself (D79).",
-        payload: schema(&[("reason", s(), true, "why a restart is asked for")]),
-    }]
+            payload: schema(&[("reason", s(), true, "why a restart is asked for")]),
+        },
+    ]
 }
 
 #[cfg(test)]

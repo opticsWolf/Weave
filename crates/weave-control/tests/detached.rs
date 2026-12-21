@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use weave_control::flight::Flight;
 use weave_control::native::NativeSession;

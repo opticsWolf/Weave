@@ -31,7 +31,7 @@ use weave_protocol::Value;
 
 use crate::backend::Backend;
 use crate::conform::{
-    distance, example_inputs, finding, numbers, open_set, run_once, shaped_for, short, Options, Ran,
+    Options, Ran, distance, example_inputs, finding, numbers, open_set, run_once, shaped_for, short,
 };
 
 /// What scaled variants multiply an example's numbers by.

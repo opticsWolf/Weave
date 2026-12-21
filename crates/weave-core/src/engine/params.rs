@@ -235,7 +235,7 @@ impl ParamStore {
             DisabledBehavior::UseNone => Value::None,
             DisabledBehavior::UseDefault => self.port_defaults.get(port).cloned().unwrap_or_default(),
             DisabledBehavior::PropagateDisabled => {
-                return Pulled::Disabled { node: id, port: port.to_string() }
+                return Pulled::Disabled { node: id, port: port.to_string() };
             }
         })
     }

@@ -169,15 +169,14 @@ impl Evaluator {
             if *next < inputs.len() {
                 let source = inputs[*next].source.as_ref().map(|(src, _)| *src);
                 *next += 1;
-                if let Some(src) = source {
-                    if topo.contains(src)
-                        && !visited.contains(&src)
-                        && !entered.contains(&src)
-                        && self.pullable(topo, src)
-                    {
-                        entered.insert(src);
-                        stack.push((src, 0));
-                    }
+                if let Some(src) = source
+                    && topo.contains(src)
+                    && !visited.contains(&src)
+                    && !entered.contains(&src)
+                    && self.pullable(topo, src)
+                {
+                    entered.insert(src);
+                    stack.push((src, 0));
                 }
             } else {
                 order.push(node);
@@ -564,10 +563,10 @@ impl Evaluator {
             }
             node.last_error = None;
             node.dirty = false;
-            if let Some(state) = state {
-                if let Some(k) = node.kernel.as_mut() {
-                    k.set_state(&state);
-                }
+            if let Some(state) = state
+                && let Some(k) = node.kernel.as_mut()
+            {
+                k.set_state(&state);
             }
         }
         // `on_finished`, while the node still counts as computing (a nested
@@ -630,10 +629,10 @@ impl Evaluator {
                 Some(v) => v.clone(),
                 None => self.resolve_port_input(ctx, fx, source, ty, visited.as_deref_mut())?,
             };
-            if value.is_none() {
-                if let Some(backing) = ctx.topo.n(id).store.backing(&name) {
-                    value = backing.clone();
-                }
+            if value.is_none()
+                && let Some(backing) = ctx.topo.n(id).store.backing(&name)
+            {
+                value = backing.clone();
             }
             gathered.insert(name, value);
         }
@@ -719,15 +718,15 @@ fn apply_passthrough(node: &Node, gathered: &ValueMap) -> ValueMap {
         let mut value = Value::None;
         if node.inputs.iter().any(|p| p.name == port.name) {
             value = gathered.get(&port.name).cloned().unwrap_or_default();
-        } else if let Some(input) = node.inputs.get(i) {
-            if compatible(&input.datatype, &port.datatype) {
-                value = gathered.get(&input.name).cloned().unwrap_or_default();
-            }
+        } else if let Some(input) = node.inputs.get(i)
+            && compatible(&input.datatype, &port.datatype)
+        {
+            value = gathered.get(&input.name).cloned().unwrap_or_default();
         }
-        if value.is_none() {
-            if let Some(first) = gathered.values().find(|v| !v.is_none()) {
-                value = first.clone();
-            }
+        if value.is_none()
+            && let Some(first) = gathered.values().find(|v| !v.is_none())
+        {
+            value = first.clone();
         }
         out.insert(port.name.clone(), value);
     }

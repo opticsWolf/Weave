@@ -3,15 +3,15 @@
 
 #![cfg(feature = "plugins")]
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
+use weave_control::Control;
 use weave_control::native::NativeSession;
 use weave_control::server::{Protocol, Server, TcpConfig};
-use weave_control::Control;
 
 const SCRIPT: &str = include_str!("../../weave-provider/tests/fixtures/m5-service.js");
 

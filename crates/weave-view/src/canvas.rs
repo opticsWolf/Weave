@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use crate::client::{Client, ViewError};
 use crate::form::{Field, Form};
@@ -784,7 +784,7 @@ impl<C: Client> CanvasView<C> {
     /// ports those not wired among them, in one `graph.apply` that first
     /// dissolves any group a selected node was in.
     pub fn group_selected(&mut self) -> Result<Option<String>, ViewError> {
-        use crate::group::{build_spec, Bounds, Member};
+        use crate::group::{Bounds, Member, build_spec};
         let uids: Vec<String> =
             self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
         if uids.len() < 2 {

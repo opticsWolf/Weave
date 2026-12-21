@@ -26,7 +26,7 @@
 //! * booleans are bytes here (NumPy's layout) and bits in Arrow, so they
 //!   are the one dtype that is packed or unpacked on the way.
 
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
@@ -368,7 +368,7 @@ impl Array {
                 buffer.len().saturating_sub(start)
             ));
         }
-        if (buffer.as_ptr() as usize + start) % dtype.real().size().max(1) != 0 {
+        if !(buffer.as_ptr() as usize + start).is_multiple_of(dtype.real().size().max(1)) {
             return err(format!(
                 "{} elements must be aligned to {} bytes",
                 dtype.name(),

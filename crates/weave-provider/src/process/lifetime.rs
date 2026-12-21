@@ -7,7 +7,7 @@ use std::{io, process::Command};
 #[cfg(not(windows))]
 pub(super) use std::process::{Child as ManagedChild, ChildStdin as ChildInput};
 #[cfg(windows)]
-pub(super) use windows::{spawn, ChildInput, ManagedChild};
+pub(super) use windows::{ChildInput, ManagedChild, spawn};
 #[cfg(windows)]
 mod windows;
 
@@ -19,7 +19,7 @@ pub(super) fn spawn(mut command: Command, _pipe_stderr: bool) -> io::Result<Mana
 #[cfg(target_os = "linux")]
 pub(super) fn spawn(mut command: Command, _pipe_stderr: bool) -> io::Result<ManagedChild> {
     use std::os::unix::process::CommandExt;
-    use std::sync::{mpsc, OnceLock};
+    use std::sync::{OnceLock, mpsc};
 
     // Linux monitors the thread that forks, so launch from a thread whose life
     // spans the host, even when the caller belongs to a short-lived job.

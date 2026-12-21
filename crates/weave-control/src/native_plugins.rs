@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_core::engine::Engine;
 use weave_plugin::provision::Provisioning;
 use weave_plugin::{Asker, Capabilities, Grants, Host, Manifest, ProviderKind};

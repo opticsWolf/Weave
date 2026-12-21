@@ -8,13 +8,13 @@
 //! the Polars Table by its display.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use serde_json::Value as Json;
 use weave_core::node::{Context, KernelOutput, Ui};
 use weave_core::value::{Value, ValueMap};
-use weave_lint::{check_manifest, Options, Severity};
+use weave_lint::{Options, Severity, check_manifest};
 use weave_polars::frame::{Column, Frame};
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");

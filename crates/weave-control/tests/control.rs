@@ -8,10 +8,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_control::native::NativeSession;
 use weave_control::server::{Protocol, Server, TcpConfig};
-use weave_control::{mcp, method_specs, Control, RpcError};
+use weave_control::{Control, RpcError, mcp, method_specs};
 
 fn call(c: &mut Control, s: &mut NativeSession, method: &str, params: J) -> Result<J, RpcError> {
     c.call(s, method, &params)
@@ -54,8 +54,10 @@ fn a_client_builds_evaluates_and_reads_a_graph() {
         (hello["contract"].as_str(), hello["revision"].as_str()),
         (Some("weave-control"), Some("1.0"))
     );
-    assert!(call(&mut c, &mut s, "weave.handshake", json!({"revision": "2.0"}))
-        .is_err_and(|e| e.code == RpcError::REVISION));
+    assert!(
+        call(&mut c, &mut s, "weave.handshake", json!({"revision": "2.0"}))
+            .is_err_and(|e| e.code == RpcError::REVISION)
+    );
 
     let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
     assert!(kinds["kinds"].as_array().unwrap().iter().any(|d| d["kind"] == "PythonArithmeticNode"));
@@ -133,10 +135,14 @@ fn the_op_schema_round_trips_and_applies_as_one_step() {
     ok(&mut c, &mut s, "history.undo", json!({}));
     assert_eq!(ok(&mut c, &mut s, "graph.describe", json!({}))["nodes"], json!([]), "one step");
 
-    assert!(call(&mut c, &mut s, "graph.apply", json!({"ops": [{"op": "bogus"}]}))
-        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
-    assert!(call(&mut c, &mut s, "graph.apply", json!({"ops": [{"op": "remove_node", "uid": "nope"}]}))
-        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(
+        call(&mut c, &mut s, "graph.apply", json!({"ops": [{"op": "bogus"}]}))
+            .is_err_and(|e| e.code == RpcError::INVALID_PARAMS)
+    );
+    assert!(
+        call(&mut c, &mut s, "graph.apply", json!({"ops": [{"op": "remove_node", "uid": "nope"}]}))
+            .is_err_and(|e| e.code == RpcError::DOCUMENT)
+    );
 }
 
 #[test]
@@ -236,8 +242,10 @@ fn mcp_lists_every_method_as_a_tool() {
     )
     .unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "weave");
-    assert!(mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
-        .is_none());
+    assert!(
+        mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .is_none()
+    );
     let tools =
         mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
     let tools = tools["result"]["tools"].as_array().unwrap().clone();
@@ -311,8 +319,10 @@ fn the_draft_methods_are_served_only_with_drafts_on() {
     let refused = call(&mut c, &mut s, "node.form", json!({"kind": "weave.core.constant"})).unwrap_err();
     assert_eq!(refused.code, RpcError::METHOD_NOT_FOUND);
     assert!(refused.message.contains("1.1-draft"), "{}", refused.message);
-    assert!(call(&mut c, &mut s, "weave.handshake", json!({"revision": "1.1-draft"}))
-        .is_err_and(|e| e.code == RpcError::REVISION));
+    assert!(
+        call(&mut c, &mut s, "weave.handshake", json!({"revision": "1.1-draft"}))
+            .is_err_and(|e| e.code == RpcError::REVISION)
+    );
     let hello = ok(&mut c, &mut s, "weave.handshake", json!({"revision": "1.0"}));
     assert_eq!(hello["drafts"], json!([]));
     assert!(!hello["methods"].as_array().unwrap().contains(&json!("plugins.load")));
@@ -356,8 +366,10 @@ fn a_form_is_the_kinds_control_rows_with_the_nodes_values() {
     assert_eq!(at_defaults["controls"], form["controls"]);
     assert_ne!(at_defaults["values"]["B"], json!(2.0));
     assert!(call(&mut c, &mut s, "node.form", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
-    assert!(call(&mut c, &mut s, "node.form", json!({"kind": "NoSuchKind"}))
-        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(
+        call(&mut c, &mut s, "node.form", json!({"kind": "NoSuchKind"}))
+            .is_err_and(|e| e.code == RpcError::DOCUMENT)
+    );
 }
 
 #[test]
@@ -384,8 +396,10 @@ fn reconcile_binds_what_it_can_and_a_host_without_plugins_says_so() {
         let e = call(&mut c, &mut s, method, params).unwrap_err();
         assert_eq!(e.code, RpcError::UNSUPPORTED, "{method}");
     }
-    assert!(call(&mut c, &mut s, "plugins.reload", json!({"set": "x"}))
-        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(
+        call(&mut c, &mut s, "plugins.reload", json!({"set": "x"}))
+            .is_err_and(|e| e.code == RpcError::INVALID_PARAMS)
+    );
 }
 
 #[test]
@@ -561,10 +575,14 @@ fn an_array_table_display_is_described_by_its_size_and_read_by_window() {
     assert_eq!(rows["columns"], json!(["k", ""]));
     assert_eq!(rows["cells"], json!([["1", "true"], ["x", ""]]));
 
-    assert!(call(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "nope"}))
-        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
-    assert!(call(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "grid", "row": -1}))
-        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(
+        call(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "nope"}))
+            .is_err_and(|e| e.code == RpcError::INVALID_PARAMS)
+    );
+    assert!(
+        call(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "grid", "row": -1}))
+            .is_err_and(|e| e.code == RpcError::INVALID_PARAMS)
+    );
 
     // A 1.0 client reads every display whole, as before the draft.
     let whole = ok(&mut Control::new().with_drafts(false), &mut s, "node.describe", json!({"uid": uid}));
@@ -630,16 +648,20 @@ fn a_path_with_a_history_remembers_its_picks_and_describes_them() {
     assert_eq!(out["recent"], json!(["c.xlsx", "b.xlsx"]), "newest first, two kept");
     assert_eq!(recent(&mut c, &mut s).0, Some(json!(["c.xlsx", "b.xlsx"])));
 
-    assert!(call(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "plain", "path": "x"}))
-        .is_err_and(|e| e.code == RpcError::REFUSED && e.message.contains("keeps no history")));
+    assert!(
+        call(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "plain", "path": "x"}))
+            .is_err_and(|e| e.code == RpcError::REFUSED && e.message.contains("keeps no history"))
+    );
     // A 1.0 client has no such method.
-    assert!(call(
-        &mut Control::new().with_drafts(false),
-        &mut s,
-        "param.remember",
-        json!({"uid": uid, "name": "path"})
-    )
-    .is_err());
+    assert!(
+        call(
+            &mut Control::new().with_drafts(false),
+            &mut s,
+            "param.remember",
+            json!({"uid": uid, "name": "path"})
+        )
+        .is_err()
+    );
 }
 
 /// A kernel that shows its `root` parameter as its permission tree's scope.
@@ -891,11 +913,11 @@ fn a_failed_node_waits_for_an_edit_and_blocking_calls_land_the_jobs_first() {
 #[test]
 fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
     let (mut c, mut s) = slow_session();
-    let m = ok(&mut c, &mut s, "node.add", json!({"kind": slow::MANUAL, "params": {"a": 1.0, "ms": 10}}))
-        ["uid"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let m =
+        ok(&mut c, &mut s, "node.add", json!({"kind": slow::MANUAL, "params": {"a": 1.0, "ms": 10}}))["uid"]
+            .as_str()
+            .unwrap()
+            .to_string();
     let below = add_slow(&mut c, &mut s, json!({"ms": 10}));
     ok(&mut c, &mut s, "wire.connect", json!({"src": m, "output": "out", "dst": below, "input": "a"}));
     settle(&mut c, &mut s);
@@ -927,7 +949,7 @@ fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
 // ── R3.1: live mid-compute streaming (>= 20 Hz) ──────────────────────────
 
 mod live_streamer {
-    use std::sync::{mpsc, Arc, Mutex};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
     use weave_core::declaration::Declaration;
@@ -1013,19 +1035,11 @@ fn min_live_hz() -> f64 {
     // Shared CI VMs (especially macOS runners) coalesce short `thread::sleep`
     // intervals under load; keep the strict 20 Hz gate locally while verifying
     // live mid-compute delivery and ordering reliably in CI.
-    if std::env::var_os("CI").is_some() {
-        6.0
-    } else {
-        20.0
-    }
+    if std::env::var_os("CI").is_some() { 6.0 } else { 20.0 }
 }
 
 fn min_live_ticks() -> usize {
-    if std::env::var_os("CI").is_some() {
-        3
-    } else {
-        9
-    }
+    if std::env::var_os("CI").is_some() { 3 } else { 9 }
 }
 
 #[test]
@@ -1254,13 +1268,13 @@ fn server_serve_pushes_node_live_events_without_polling_graph_start() {
         if msg.get("method") == Some(&json!("weave.events")) {
             for ev in msg["params"]["events"].as_array().unwrap() {
                 if ev["kind"] == "node.live" && ev["uid"] == uid {
-                    if let Some(value) = ev["progress"].as_i64() {
-                        if progress.last() != Some(&value) {
-                            progress.push(value);
-                            // Only the subscription receiving this push can advance the kernel.
-                            if value < 100 {
-                                ack.send(()).unwrap();
-                            }
+                    if let Some(value) = ev["progress"].as_i64()
+                        && progress.last() != Some(&value)
+                    {
+                        progress.push(value);
+                        // Only the subscription receiving this push can advance the kernel.
+                        if value < 100 {
+                            ack.send(()).unwrap();
                         }
                     }
                 } else if ev["kind"] == "evaluated" && ev["uid"] == uid {
@@ -1656,11 +1670,11 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
 
     // A dynamic node describes the rows its shape has now, not the marker.
     let (mut c3, mut s3) = (Control::new().with_drafts(true), NativeSession::with_catalog());
-    let arr = ok(&mut c3, &mut s3, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))
-        ["uid"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let arr =
+        ok(&mut c3, &mut s3, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))["uid"]
+            .as_str()
+            .unwrap()
+            .to_string();
     let rows = ok(&mut c3, &mut s3, "node.describe", json!({"uid": arr}))["controls"].clone();
     let names: Vec<&str> = rows.as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert!(names.contains(&"dim_0") && names.contains(&"dim_1") && !names.contains(&"dim_2"), "{names:?}");
@@ -1724,8 +1738,10 @@ fn node_state_reports_what_an_agent_waiting_on_a_node_needs() {
     assert_eq!((state["dirty"].clone(), state["waiting"].clone()), (json!(true), json!(false)));
     assert_eq!(state["error"], J::Null);
 
-    assert!(call(&mut c, &mut s, "node.state", json!({"uid": "nope"}))
-        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(
+        call(&mut c, &mut s, "node.state", json!({"uid": "nope"}))
+            .is_err_and(|e| e.code == RpcError::DOCUMENT)
+    );
     assert!(call(&mut c, &mut s, "node.state", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
 }
 
@@ -1780,13 +1796,19 @@ fn view_select_and_view_focus_log_what_the_shell_shows() {
 
     // A uid that names no node is refused, and nothing is logged.
     let head = log_head(&mut c, &mut s);
-    assert!(call(&mut c, &mut s, "view.select", json!({"uids": [m.clone(), "nope"]}))
-        .is_err_and(|e| e.code == RpcError::DOCUMENT));
-    assert!(call(&mut c, &mut s, "view.focus", json!({"uid": "nope"}))
-        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(
+        call(&mut c, &mut s, "view.select", json!({"uids": [m.clone(), "nope"]}))
+            .is_err_and(|e| e.code == RpcError::DOCUMENT)
+    );
+    assert!(
+        call(&mut c, &mut s, "view.focus", json!({"uid": "nope"}))
+            .is_err_and(|e| e.code == RpcError::DOCUMENT)
+    );
     assert!(call(&mut c, &mut s, "view.focus", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
-    assert!(call(&mut c, &mut s, "view.select", json!({"uids": "nope"}))
-        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(
+        call(&mut c, &mut s, "view.select", json!({"uids": "nope"}))
+            .is_err_and(|e| e.code == RpcError::INVALID_PARAMS)
+    );
     assert!(since(&mut c, &mut s, &head).is_empty(), "a refused ask logs nothing");
 }
 
@@ -2709,11 +2731,11 @@ fn a_burst_of_pipelined_requests_after_a_stall_still_gets_its_replies() {
         if msg.get("method") == Some(&json!("weave.events")) {
             notes += 1;
         }
-        if let Some(id) = msg["id"].as_u64() {
-            if (100..100 + BURST).contains(&id) {
-                assert!(msg.get("error").is_none(), "a reply, not a refusal: {msg}");
-                answered.insert(id);
-            }
+        if let Some(id) = msg["id"].as_u64()
+            && (100..100 + BURST).contains(&id)
+        {
+            assert!(msg.get("error").is_none(), "a reply, not a refusal: {msg}");
+            answered.insert(id);
         }
         assert!(std::time::Instant::now() < deadline, "the burst was answered: {answered:?}");
     }

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::value::{Value, ValueMap};

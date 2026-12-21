@@ -87,14 +87,13 @@ impl KindEntry {
                     (key.clone(), weave_protocol::Value::from_json(json))
                 })
                 .collect();
-            if let Ok(facts_json) = backend.facts(&declaration.kind, key_vals, None) {
-                if let Ok(struct_json) = backend.structure(&declaration.kind, &facts_json, None) {
-                    if let Ok(merged) = kernel::splice_structure(&declaration, &struct_json) {
-                        spec = merged.to_spec();
-                        spec.facts = weave_core::Value::from_json(&facts_json);
-                        initial = Some(merged);
-                    }
-                }
+            if let Ok(facts_json) = backend.facts(&declaration.kind, key_vals, None)
+                && let Ok(struct_json) = backend.structure(&declaration.kind, &facts_json, None)
+                && let Ok(merged) = kernel::splice_structure(&declaration, &struct_json)
+            {
+                spec = merged.to_spec();
+                spec.facts = weave_core::Value::from_json(&facts_json);
+                initial = Some(merged);
             }
         }
         KindEntry { declaration, spec, backend, initial }
@@ -419,7 +418,7 @@ pub fn swap_engine(target: &dyn SwapTarget, swaps: &[Swap<'_>], wait: Duration) 
                     "{} node(s) were still computing after {:.1} s",
                     ids.len(),
                     wait.as_secs_f64()
-                ))
+                ));
             }
             Err(e) => break Err(e.to_string()),
         }

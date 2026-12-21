@@ -12,8 +12,8 @@ use weave_contracts::Policy;
 use weave_core::declaration::Declaration;
 use weave_lint::Severity;
 use weave_plugin::{
-    host_info, Always, Asker, Capabilities, Component, Grants, Host, Manifest, Outcome, Planned, Provider,
-    ProviderKind, Started,
+    Always, Asker, Capabilities, Component, Grants, Host, Manifest, Outcome, Planned, Provider, ProviderKind,
+    Started, host_info,
 };
 
 struct Tmp(PathBuf);
@@ -104,7 +104,9 @@ fn set(id: &str, extra: &str, components: &str) -> String {
 }
 
 fn python(id: &str, module: &str) -> String {
-    format!("[[component]]\nid = \"{id}\"\nprovider = \"python\"\nmodule = \"{module}\"\ncontract = \"weave-node 1.0\"\n")
+    format!(
+        "[[component]]\nid = \"{id}\"\nprovider = \"python\"\nmodule = \"{module}\"\ncontract = \"weave-node 1.0\"\n"
+    )
 }
 
 #[test]
@@ -239,15 +241,17 @@ fn capabilities_are_asked_once_and_a_refusal_holds() {
     let report = h2.load(&roots, &mut p, &mut never);
     assert!(never.0.is_empty(), "{:?}", never.0);
     assert_eq!(report.loaded(), ["local/veil"]);
-    assert!(report
-        .get("silk")
-        .unwrap()
-        .findings
-        .iter()
-        .find(|f| f.severity != Severity::Info)
-        .unwrap()
-        .message
-        .contains("refused"));
+    assert!(
+        report
+            .get("silk")
+            .unwrap()
+            .findings
+            .iter()
+            .find(|f| f.severity != Severity::Info)
+            .unwrap()
+            .message
+            .contains("refused")
+    );
     assert_eq!(h2.loaded["local/veil"].granted.names(), ["net", "threads"]);
 
     // A new version that asks for more is asked about the difference only.
@@ -307,26 +311,30 @@ fn contract_revisions_gate_the_components() {
         report.get(id).unwrap().findings.iter().find(|f| f.severity != Severity::Info).unwrap().rule.clone()
     };
     assert_eq!(rule("next"), "WL401", "1.1 is stable now, so its draft no longer binds");
-    assert!(report
-        .get("next")
-        .unwrap()
-        .findings
-        .iter()
-        .find(|f| f.severity != Severity::Info)
-        .unwrap()
-        .message
-        .contains("stable"));
+    assert!(
+        report
+            .get("next")
+            .unwrap()
+            .findings
+            .iter()
+            .find(|f| f.severity != Severity::Info)
+            .unwrap()
+            .message
+            .contains("stable")
+    );
     assert_eq!(rule("later"), "WL401", "1.9 is not in this Weave's table");
     assert_eq!(rule("old"), "WL401");
-    assert!(report
-        .get("old")
-        .unwrap()
-        .findings
-        .iter()
-        .find(|f| f.severity != Severity::Info)
-        .unwrap()
-        .message
-        .contains("binds weave-node 1.0"));
+    assert!(
+        report
+            .get("old")
+            .unwrap()
+            .findings
+            .iter()
+            .find(|f| f.severity != Severity::Info)
+            .unwrap()
+            .message
+            .contains("binds weave-node 1.0")
+    );
     assert_eq!(rule("future"), "WL305");
     assert!(p.log.is_empty(), "nothing starts: {:?}", p.log);
 }
@@ -355,8 +363,10 @@ fn python_packages_are_found_beside_or_inside_the_set() {
 }
 
 fn set11(publisher: &str, id: &str, extra: &str, components: &str) -> String {
-    format!("format = \"weave-plugin 1.1\"\n[plugin]\npublisher = \"{publisher}\"\nid = \"{id}\"\nversion = \"1.2.0\"\n\
-             weave = \">=0.1, <0.2\"\n{extra}\n{components}")
+    format!(
+        "format = \"weave-plugin 1.1\"\n[plugin]\npublisher = \"{publisher}\"\nid = \"{id}\"\nversion = \"1.2.0\"\n\
+             weave = \">=0.1, <0.2\"\n{extra}\n{components}"
+    )
 }
 
 fn drafts_host(first_party: &[PathBuf]) -> Host {
@@ -484,15 +494,17 @@ fn only_a_loaded_wasm_build_that_is_on_disk_can_be_pinned() {
     // Not another digest than the build on disk, not native or Python code,
     // not a component the set does not have.
     let two = digest(b"\0asm build two");
-    assert!(h
-        .pin("scratch_wasm", "scratch_wasm.gain", &two, "t")
-        .unwrap_err()
-        .contains("only the build approved"));
+    assert!(
+        h.pin("scratch_wasm", "scratch_wasm.gain", &two, "t")
+            .unwrap_err()
+            .contains("only the build approved")
+    );
     assert!(h.pin("tools", "tools.ui", &one, "t").unwrap_err().contains("only a WASM build"));
-    assert!(h
-        .pin("scratch_wasm", "scratch_wasm.nothing", &one, "t")
-        .unwrap_err()
-        .contains("no started component"));
+    assert!(
+        h.pin("scratch_wasm", "scratch_wasm.nothing", &one, "t")
+            .unwrap_err()
+            .contains("no started component")
+    );
     assert!(h.pin("scratch_wasm", "scratch_wasm.gain", "ABC", "t").unwrap_err().contains("not a SHA-256"));
 
     // A rebuild is another digest: the pin does not cover it.

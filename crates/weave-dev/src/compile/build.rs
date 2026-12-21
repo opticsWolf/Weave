@@ -20,7 +20,7 @@ use std::process::Command;
 
 use sha2::Digest;
 
-use super::codegen::{emit_project, lib_ident_of, EmittedProject};
+use super::codegen::{EmittedProject, emit_project, lib_ident_of};
 use super::{CompileError, CompileOptions, CompilePlan, CompileResult, CompileTarget, Suite, WitContract};
 
 /// The shared build cache: `--target-dir`, else `CARGO_TARGET_DIR`, else

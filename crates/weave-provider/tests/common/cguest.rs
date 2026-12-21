@@ -13,11 +13,7 @@ use std::process::Command;
 pub fn wit_dir(minor: u32) -> PathBuf {
     let base = super::workspace().join("crates/weave-contracts/contracts/weave-node");
     let exact = base.join(format!("1.{minor}"));
-    if exact.is_dir() {
-        exact
-    } else {
-        base.join(format!("1.{minor}-draft"))
-    }
+    if exact.is_dir() { exact } else { base.join(format!("1.{minor}-draft")) }
 }
 
 /// Write the C bindings of the `node` world of *wit* into *out*.
@@ -77,8 +73,8 @@ pub fn net_world(dir: &Path) -> PathBuf {
 pub fn build_c_guest_in(source: &Path, wit: &Path, out: &Path) -> std::time::Duration {
     let t = std::time::Instant::now();
     let zig = zig().expect("zig (pip install ziglang)");
-    let gen = out.with_extension("bindings");
-    c_bindings(wit, &gen);
+    let bindings = out.with_extension("bindings");
+    c_bindings(wit, &bindings);
     let module = out.with_extension("core.wasm");
     let mut cmd = Command::new(&zig[0]);
     cmd.args(&zig[1..])
@@ -92,10 +88,10 @@ pub fn build_c_guest_in(source: &Path, wit: &Path, out: &Path) -> std::time::Dur
             "-Wno-unused-function",
         ])
         .arg("-I")
-        .arg(&gen)
+        .arg(&bindings)
         .arg(source)
-        .arg(gen.join("node.c"))
-        .arg(gen.join("node_component_type.o"))
+        .arg(bindings.join("node.c"))
+        .arg(bindings.join("node_component_type.o"))
         .arg("-o")
         .arg(&module);
     let o = cmd.output().unwrap();

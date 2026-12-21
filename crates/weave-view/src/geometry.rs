@@ -423,11 +423,7 @@ impl WireCurve {
 
     /// Where a label sits: the curve's middle, or the route's middle corner.
     pub fn middle(&self) -> Point {
-        if self.route.is_empty() {
-            self.at(0.5)
-        } else {
-            self.route[self.route.len() / 2]
-        }
+        if self.route.is_empty() { self.at(0.5) } else { self.route[self.route.len() / 2] }
     }
 }
 
@@ -544,11 +540,7 @@ impl Metrics {
             return 0.0;
         }
         let h: f64 = rows.into_iter().map(|r| self.row_height(r)).sum();
-        if h > 0.0 {
-            h + self.form_gap
-        } else {
-            0.0
-        }
+        if h > 0.0 { h + self.form_gap } else { 0.0 }
     }
 }
 
@@ -675,7 +667,7 @@ pub fn group_box(
     graph: &GraphModel,
     m: &Metrics,
 ) -> Option<(GroupBox, Vec<PortSpot>)> {
-    use crate::group::{height, least_width, natural, place, Fit};
+    use crate::group::{Fit, height, least_width, natural, place};
     let lead = graph.nodes.get(spec.members.first()?)?;
     if spec.members.iter().any(|u| !graph.nodes.contains_key(u)) {
         return None;
@@ -864,10 +856,10 @@ impl Layout {
             .iter()
             .filter_map(|w| {
                 // A wire between two members of one group is inside it.
-                if let (Some(a), Some(b)) = (owner.get(w.src.as_str()), owner.get(w.dst.as_str())) {
-                    if a == b {
-                        return None;
-                    }
+                if let (Some(a), Some(b)) = (owner.get(w.src.as_str()), owner.get(w.dst.as_str()))
+                    && a == b
+                {
+                    return None;
                 }
                 let (from, to) = (find(&w.src, &w.output, true), find(&w.dst, &w.input, false));
                 // A minimized group's ports meet at its header: not gone.

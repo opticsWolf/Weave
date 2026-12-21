@@ -13,9 +13,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use weave_contracts::Policy;
 
-use crate::manifest::{is_id, split_id, FoundSet, FILE_NAME};
-use crate::resolve::requirement_target;
 use crate::Manifest;
+use crate::manifest::{FILE_NAME, FoundSet, is_id, split_id};
+use crate::resolve::requirement_target;
 
 const FORMAT: &str = "weave-plugin-catalog-1";
 const BUNDLED: &str = include_str!("../../../packaging/plugins.json");
@@ -166,13 +166,13 @@ impl Catalog {
         let Some(release) = self.pairing(&manifest.full_id(), &manifest.version) else { return Ok(()) };
         release.check_manifest(manifest, weave)?;
         for (id, range) in &release.requires {
-            if let Some(have) = loaded.get(id) {
-                if !range.matches(have) {
-                    return Err(format!(
-                        "{} {} requires {id} {range}, but {id} {have} is loaded",
-                        release.id, release.version
-                    ));
-                }
+            if let Some(have) = loaded.get(id)
+                && !range.matches(have)
+            {
+                return Err(format!(
+                    "{} {} requires {id} {range}, but {id} {have} is loaded",
+                    release.id, release.version
+                ));
             }
         }
         for (contract, expected) in &release.calls {
@@ -200,7 +200,7 @@ impl Catalog {
                     return Err(format!(
                         "{} {} calls {contract} {expected}, but no loaded requirement provides that revision",
                         release.id, release.version
-                    ))
+                    ));
                 }
             }
         }
@@ -259,10 +259,13 @@ impl Release {
             }
         }
         for contract in self.calls.keys() {
-            if let Some(namespace) = contract.strip_suffix("-rpc") {
-                if !manifest.calls.iter().any(|allowed| allowed == namespace) {
-                    return Err(format!("{} {} pairing calls {contract}, manifest does not declare {namespace:?} in plugin.calls", self.id, self.version));
-                }
+            if let Some(namespace) = contract.strip_suffix("-rpc")
+                && !manifest.calls.iter().any(|allowed| allowed == namespace)
+            {
+                return Err(format!(
+                    "{} {} pairing calls {contract}, manifest does not declare {namespace:?} in plugin.calls",
+                    self.id, self.version
+                ));
             }
         }
         Ok(())

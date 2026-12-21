@@ -14,11 +14,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use crate::geometry::RowSize;
 use crate::graph::ParamView;
-use crate::permissions::{entries_of, modes_of, Scope};
+use crate::permissions::{Scope, entries_of, modes_of};
 
 /// What the Qt renderer counts a progress bar in (``PROGRESS_STEPS``).
 pub const PROGRESS_STEPS: i64 = 1000;
@@ -311,11 +311,7 @@ impl Field {
                     s.get("tall").and_then(J::as_bool) == Some(true)
                         || s.get("size").and_then(J::as_str) == Some("tall")
                 });
-                if tall {
-                    RowSize::Tall
-                } else {
-                    RowSize::Field
-                }
+                if tall { RowSize::Tall } else { RowSize::Field }
             }
             _ => RowSize::Field,
         }
@@ -376,11 +372,7 @@ impl Field {
             Widget::Tree { items, checkable: false } => {
                 let mut all = Vec::new();
                 TreeItem::walk(items, &mut all);
-                if all.iter().any(|i| &i.value == value) {
-                    value.clone()
-                } else {
-                    J::Null
-                }
+                if all.iter().any(|i| &i.value == value) { value.clone() } else { J::Null }
             }
             Widget::Table { columns, .. } => {
                 J::Array(table_parts(value, columns).1.into_iter().map(J::Array).collect())

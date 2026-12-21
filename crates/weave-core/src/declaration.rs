@@ -43,7 +43,7 @@
 //! (sorted keys, no spaces; the shape holds only strings and lists).
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use crate::node::{NodeSpec, Role};
 use crate::value::Value;
@@ -467,11 +467,7 @@ impl Declaration {
                 errors.push(format!("controls[{i}]: control {} must have a name", c.kind));
             }
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        if errors.is_empty() { Ok(()) } else { Err(errors) }
     }
 
     /// The engine's spec for a node of this kind: what a kernel that

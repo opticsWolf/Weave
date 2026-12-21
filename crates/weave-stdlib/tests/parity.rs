@@ -5,13 +5,13 @@
 //! manifest), the registered kinds, and the dynamic nodes' facts and
 //! structures (`declarations/structures.json`, recorded from V6).
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use serde_json::Value as Json;
 use weave_core::node::{Context, KernelOutput};
 use weave_core::value::{Value, ValueMap};
-use weave_lint::{check_manifest, Options, Severity};
+use weave_lint::{Options, Severity, check_manifest};
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");
 

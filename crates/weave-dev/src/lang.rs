@@ -31,7 +31,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value as Json;
 use weave_lint::{Finding, Severity};
 
-use crate::{note, Built, Scaffolded};
+use crate::{Built, Scaffolded, note};
 
 /// `(rule, severity, summary)` of the rules this module adds.
 pub const RULES: &[(&str, &str, &str)] = &[
@@ -607,10 +607,10 @@ fn check_ts(dir: &Path, plugin: &str) -> Vec<Finding> {
     let node = weave_provider::process::nodejs();
     for src in files_with(&dir.join("src"), &["ts", "mts", "js", "mjs"]) {
         let name = rel(dir, &src);
-        if !name.ends_with("weave_node.ts") {
-            if let Ok(text) = std::fs::read_to_string(&src) {
-                out.extend(lint_ts(&text, &name, plugin));
-            }
+        if !name.ends_with("weave_node.ts")
+            && let Ok(text) = std::fs::read_to_string(&src)
+        {
+            out.extend(lint_ts(&text, &name, plugin));
         }
         if !node_check(&node, &src, name, plugin, &mut out) {
             break;

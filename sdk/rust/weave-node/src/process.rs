@@ -22,7 +22,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 use crate::wire::{self, Outgoing};
 use crate::{HookKind, Host, Inputs, NodeUi, Outputs, Plugin, UiEffect, Value};
@@ -255,10 +255,10 @@ impl ControlClient {
     fn receive(&self, header: &Json, event: Option<fn(&Json)>) -> bool {
         match header["op"].as_str() {
             Some("control_result") => {
-                if let Some(id) = header["id"].as_u64() {
-                    if let Some(reply) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
-                        let _ = reply.send(header["response"].clone());
-                    }
+                if let Some(id) = header["id"].as_u64()
+                    && let Some(reply) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id)
+                {
+                    let _ = reply.send(header["response"].clone());
                 }
             }
             Some("control_event") => {
@@ -398,20 +398,19 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                     let state = header["state"].as_str().map(str::to_string);
                     let instance = header.get("instance").and_then(Json::as_u64).unwrap_or(0);
                     let inputs = Inputs::new(ports, params);
-                    if header["can_detach"] == true {
-                        if let Some(job) =
+                    if header["can_detach"] == true
+                        && let Some(job) =
                             detach_handler.and_then(|handler| handler(kind, &inputs, state.as_deref()))
-                        {
-                            let cancelled = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
-                            let ctx = DetachedContext {
-                                out: out.clone(),
-                                instance,
-                                cancelled,
-                                control: control.clone(),
-                            };
-                            start_detached(job, ctx, detached.clone(), &cancel);
-                            return Ok(None);
-                        }
+                    {
+                        let cancelled = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
+                        let ctx = DetachedContext {
+                            out: out.clone(),
+                            instance,
+                            cancelled,
+                            control: control.clone(),
+                        };
+                        start_detached(job, ctx, detached.clone(), &cancel);
+                        return Ok(None);
                     }
                     let mut host = ProcHost { out: out.clone(), cancel: cancel.clone() };
                     let outputs = plugin.compute_instance(instance, kind, &inputs, &mut host, state)?;

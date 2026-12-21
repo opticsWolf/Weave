@@ -14,10 +14,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_array::{Array, Buffer, DType};
 
 use crate::value::Value;
@@ -29,11 +29,7 @@ pub const INLINE_LIMIT: usize = 4096;
 /// disk), else the temporary directory.
 pub fn shm_dir() -> PathBuf {
     let dev = PathBuf::from("/dev/shm");
-    if dev.is_dir() {
-        dev
-    } else {
-        std::env::temp_dir()
-    }
+    if dev.is_dir() { dev } else { std::env::temp_dir() }
 }
 
 /// The prefix of every shared-memory file a process with id *pid* makes.

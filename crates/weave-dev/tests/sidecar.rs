@@ -25,13 +25,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use weave_dev::sidecar::{
-    current_platform, default_backend, default_install_root, discover_status, install_sidecar,
-    parse_manifest, sha256_file, verify_manifest, ArchiveFormat, InstallOptions, InstallReceipt,
-    SidecarEntry, SidecarError, SidecarManifest, DEFAULT_MANIFEST_JSON, MANIFEST_FORMAT, PENDING_PIN,
-    RECEIPT_FILE,
+    ArchiveFormat, DEFAULT_MANIFEST_JSON, InstallOptions, InstallReceipt, MANIFEST_FORMAT, PENDING_PIN,
+    RECEIPT_FILE, SidecarEntry, SidecarError, SidecarManifest, current_platform, default_backend,
+    default_install_root, discover_status, install_sidecar, parse_manifest, sha256_file, verify_manifest,
 };
 
 /// A stand-in `llama-server`, and its SHA-256 as `printf … | sha256sum` gives it.
@@ -329,9 +328,11 @@ fn strict_verification_flags_unpinned_rows_and_a_pinned_manifest_passes() {
     .to_string();
     let error = parse_manifest(&unknown_format).unwrap_err();
     assert!(error.contains("unknown variant"), "{error}");
-    assert!(parse_manifest(r#"{"format": "weave-sidecar-manifest-0", "updated": "x", "sidecars": []}"#)
-        .unwrap_err()
-        .contains("this build reads"));
+    assert!(
+        parse_manifest(r#"{"format": "weave-sidecar-manifest-0", "updated": "x", "sidecars": []}"#)
+            .unwrap_err()
+            .contains("this build reads")
+    );
 }
 
 // ── 3. a raw install, and running it again ───────────────────────────────
@@ -603,7 +604,10 @@ fn an_unpinned_row_is_refused_before_anything_is_fetched() {
     let message = error.to_string();
     assert!(message.contains(PENDING_PIN), "{message}");
     assert!(message.contains("supply a pinned manifest via --manifest"), "{message}");
-    assert_eq!(message, "sidecar checksum is unpinned (PENDING_PIN); supply a pinned manifest via --manifest or update packaging/sidecars.json");
+    assert_eq!(
+        message,
+        "sidecar checksum is unpinned (PENDING_PIN); supply a pinned manifest via --manifest or update packaging/sidecars.json"
+    );
     assert!(!install_root.exists(), "a refusal makes no folders");
 
     // `all` refuses too, and refuses before installing the rows that are pinned.

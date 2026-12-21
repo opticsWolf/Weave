@@ -13,11 +13,11 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::engine::{Engine, Event, NodeId};
 use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, LiveEffect, NodeSpec, Ui, UiEffect};
 use weave_core::value::{Value, ValueMap};
-use weave_stdlib::display::{convert, GenericDisplay};
+use weave_stdlib::display::{GenericDisplay, convert};
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");
 

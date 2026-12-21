@@ -14,7 +14,7 @@
 use num_complex::Complex64 as C;
 use weave_array::DType;
 
-use crate::nd::{lanes, reduced_shape, round_f, wrap, Data, Fam, Nd};
+use crate::nd::{Data, Fam, Nd, lanes, reduced_shape, round_f, wrap};
 
 /// An axis argument: `None` reduces over the flattened array.
 pub type Axis = Option<usize>;
@@ -437,11 +437,7 @@ fn lane_values(a: &Nd, axis: Axis) -> Vec<Vec<f64>> {
 /// dtype); `t` itself stays `float64`.
 fn lerp_in(a: f64, b: f64, t: f64, r: impl Fn(f64) -> f64) -> f64 {
     let diff = r(b - a);
-    if t >= 0.5 {
-        r(b - r(diff * (1.0 - t)))
-    } else {
-        r(a + r(diff * t))
-    }
+    if t >= 0.5 { r(b - r(diff * (1.0 - t))) } else { r(a + r(diff * t)) }
 }
 
 /// NumPy's `_lerp(a, b, t)` in `float64`.
@@ -528,10 +524,6 @@ pub fn median(a: &Nd, axis: Axis, keepdims: bool, skip_nan: bool) -> Nd {
         if n == 0 || l[n - 1].is_nan() {
             return f64::NAN;
         }
-        if n % 2 == 1 {
-            l[n / 2]
-        } else {
-            (l[n / 2 - 1] + l[n / 2]) / 2.0
-        }
+        if n % 2 == 1 { l[n / 2] } else { (l[n / 2 - 1] + l[n / 2]) / 2.0 }
     })
 }

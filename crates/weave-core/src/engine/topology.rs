@@ -136,11 +136,7 @@ impl Topology {
     /// The name a job's fence token carries for the node.
     pub(super) fn owner_label(&self, id: NodeId) -> String {
         let n = self.n(id);
-        if n.title.is_empty() {
-            n.uid.clone()
-        } else {
-            format!("{} ({})", n.title, n.uid)
-        }
+        if n.title.is_empty() { n.uid.clone() } else { format!("{} ({})", n.title, n.uid) }
     }
 
     // ── ports ────────────────────────────────────────────────────
@@ -236,10 +232,10 @@ impl Topology {
             .filter_map(|p| p.source.clone().map(|(src, out)| (src, out, p.name.clone())))
             .collect();
         for (src, out, name) in gone_in {
-            if let Some(Some(s)) = self.nodes.get_mut(src.0 as usize) {
-                if let Some(port) = s.outputs.iter_mut().find(|p| p.name == out) {
-                    port.targets.retain(|(d, i)| !(*d == id && *i == name));
-                }
+            if let Some(Some(s)) = self.nodes.get_mut(src.0 as usize)
+                && let Some(port) = s.outputs.iter_mut().find(|p| p.name == out)
+            {
+                port.targets.retain(|(d, i)| !(*d == id && *i == name));
             }
         }
         // Outputs going away: their targets lose their source.
@@ -251,10 +247,10 @@ impl Topology {
             .flat_map(|p| p.targets.clone())
             .collect();
         for (dst, input) in gone_out {
-            if let Some(Some(d)) = self.nodes.get_mut(dst.0 as usize) {
-                if let Some(port) = d.inputs.iter_mut().find(|p| p.name == input) {
-                    port.source = None;
-                }
+            if let Some(Some(d)) = self.nodes.get_mut(dst.0 as usize)
+                && let Some(port) = d.inputs.iter_mut().find(|p| p.name == input)
+            {
+                port.source = None;
             }
         }
         let old_in: HashMap<String, Option<Wire>> =
@@ -343,10 +339,10 @@ impl Topology {
             self.n_mut(dst).inputs.iter_mut().find(|p| p.name == input).and_then(|p| p.source.take());
         match source {
             Some((src, output)) => {
-                if let Some(Some(node)) = self.nodes.get_mut(src.0 as usize) {
-                    if let Some(out) = node.outputs.iter_mut().find(|p| p.name == output) {
-                        out.targets.retain(|(n, p)| !(*n == dst && p == input));
-                    }
+                if let Some(Some(node)) = self.nodes.get_mut(src.0 as usize)
+                    && let Some(out) = node.outputs.iter_mut().find(|p| p.name == output)
+                {
+                    out.targets.retain(|(n, p)| !(*n == dst && p == input));
                 }
                 true
             }
@@ -397,10 +393,10 @@ impl Topology {
         let mut out = Vec::new();
         if let Ok(node) = self.node(id) {
             for port in &node.inputs {
-                if let Some((src, _)) = &port.source {
-                    if seen.insert(*src) {
-                        out.push(*src);
-                    }
+                if let Some((src, _)) = &port.source
+                    && seen.insert(*src)
+                {
+                    out.push(*src);
                 }
             }
         }

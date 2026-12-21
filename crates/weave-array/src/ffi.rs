@@ -13,7 +13,7 @@
 //!
 //! See [`crate::array`] for which Arrow type each array is written as.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr;
 use std::sync::Arc;
 
@@ -133,24 +133,26 @@ pub fn encode_metadata(pairs: &[(&str, String)]) -> Vec<u8> {
 /// # Safety
 /// `p` is null or points to metadata in Arrow's encoding.
 pub unsafe fn decode_metadata(p: *const c_char) -> Vec<(String, String)> {
-    if p.is_null() {
-        return Vec::new();
+    unsafe {
+        if p.is_null() {
+            return Vec::new();
+        }
+        let mut at = p as *const u8;
+        let read_i32 = |at: &mut *const u8| {
+            let mut b = [0u8; 4];
+            ptr::copy_nonoverlapping(*at, b.as_mut_ptr(), 4);
+            *at = at.add(4);
+            i32::from_ne_bytes(b).max(0) as usize
+        };
+        let read_str = |at: &mut *const u8| {
+            let n = read_i32(at);
+            let s = String::from_utf8_lossy(std::slice::from_raw_parts(*at, n)).into_owned();
+            *at = at.add(n);
+            s
+        };
+        let n = read_i32(&mut at);
+        (0..n).map(|_| (read_str(&mut at), read_str(&mut at))).collect()
     }
-    let mut at = p as *const u8;
-    let read_i32 = |at: &mut *const u8| {
-        let mut b = [0u8; 4];
-        ptr::copy_nonoverlapping(*at, b.as_mut_ptr(), 4);
-        *at = at.add(4);
-        i32::from_ne_bytes(b).max(0) as usize
-    };
-    let read_str = |at: &mut *const u8| {
-        let n = read_i32(at);
-        let s = String::from_utf8_lossy(std::slice::from_raw_parts(*at, n)).into_owned();
-        *at = at.add(n);
-        s
-    };
-    let n = read_i32(&mut at);
-    (0..n).map(|_| (read_str(&mut at), read_str(&mut at))).collect()
 }
 
 // -- export -----------------------------------------------------------------
@@ -203,15 +205,17 @@ struct SchemaPrivate {
 macro_rules! release_private {
     ($name:ident, $ffi:ty, $private:ty) => {
         unsafe extern "C" fn $name(ptr: *mut $ffi) {
-            if ptr.is_null() || (*ptr).release.is_none() {
-                return;
+            unsafe {
+                if ptr.is_null() || (*ptr).release.is_none() {
+                    return;
+                }
+                let private = Box::from_raw((*ptr).private_data as *mut $private);
+                for child in &private.children {
+                    drop(Box::from_raw(*child)); // its Drop releases it
+                }
+                drop(private);
+                (*ptr).release = None;
             }
-            let private = Box::from_raw((*ptr).private_data as *mut $private);
-            for child in &private.children {
-                drop(Box::from_raw(*child)); // its Drop releases it
-            }
-            drop(private);
-            (*ptr).release = None;
         }
     };
 }
@@ -372,18 +376,16 @@ impl Drop for Imported {
 }
 
 unsafe fn cstr(p: *const c_char) -> String {
-    if p.is_null() {
-        String::new()
-    } else {
-        CStr::from_ptr(p).to_string_lossy().into_owned()
-    }
+    unsafe { if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() } }
 }
 
 unsafe fn buffer_ptr(a: &FfiArray, i: usize) -> *const u8 {
-    if i as i64 >= a.n_buffers || a.buffers.is_null() {
-        return ptr::null();
+    unsafe {
+        if i as i64 >= a.n_buffers || a.buffers.is_null() {
+            return ptr::null();
+        }
+        *a.buffers.add(i) as *const u8
     }
-    *a.buffers.add(i) as *const u8
 }
 
 fn ierr<T>(msg: impl Into<String>) -> Result<T, ArrayError> {
@@ -397,116 +399,120 @@ fn ierr<T>(msg: impl Into<String>) -> Result<T, ArrayError> {
 /// `array` and `schema` are a valid C Data Interface pair from one
 /// producer.
 pub unsafe fn import(array: FfiArray, schema: &FfiSchema) -> Result<Array, ArrayError> {
-    let mut array = array;
-    let owner = Arc::new(Imported(Box::into_raw(Box::new(std::mem::replace(&mut array, FfiArray::empty())))));
-    let a: &FfiArray = &*owner.0;
-    let format = cstr(schema.format);
-    let meta = decode_metadata(schema.metadata);
-    let get = |k: &str| meta.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-    let complex = get(WEAVE_DTYPE).and_then(|n| DType::from_name(&n)).filter(|d| d.is_complex());
-    let zero_d = get(WEAVE_SHAPE).as_deref() == Some("[]");
-    let rows = a.length.max(0) as usize;
-    let offset = a.offset.max(0) as usize;
-    let validity = {
-        let p = buffer_ptr(a, 0);
-        if a.null_count != 0 && !p.is_null() {
-            let bytes = (offset + rows).div_ceil(8);
-            let keep = owner.clone();
-            let buf = Arc::new(Buffer::foreign(p, bytes, Box::new(keep)));
-            let mut v = Validity { buffer: buf, offset, null_count: 0 };
-            let nulls = if a.null_count > 0 {
-                a.null_count as usize
+    unsafe {
+        let mut array = array;
+        let owner =
+            Arc::new(Imported(Box::into_raw(Box::new(std::mem::replace(&mut array, FfiArray::empty())))));
+        let a: &FfiArray = &*owner.0;
+        let format = cstr(schema.format);
+        let meta = decode_metadata(schema.metadata);
+        let get = |k: &str| meta.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+        let complex = get(WEAVE_DTYPE).and_then(|n| DType::from_name(&n)).filter(|d| d.is_complex());
+        let zero_d = get(WEAVE_SHAPE).as_deref() == Some("[]");
+        let rows = a.length.max(0) as usize;
+        let offset = a.offset.max(0) as usize;
+        let validity = {
+            let p = buffer_ptr(a, 0);
+            if a.null_count != 0 && !p.is_null() {
+                let bytes = (offset + rows).div_ceil(8);
+                let keep = owner.clone();
+                let buf = Arc::new(Buffer::foreign(p, bytes, Box::new(keep)));
+                let mut v = Validity { buffer: buf, offset, null_count: 0 };
+                let nulls = if a.null_count > 0 {
+                    a.null_count as usize
+                } else {
+                    (0..rows).filter(|i| !v.is_valid(*i)).count()
+                };
+                v.null_count = nulls;
+                Some(v)
             } else {
-                (0..rows).filter(|i| !v.is_valid(*i)).count()
-            };
-            v.null_count = nulls;
-            Some(v)
-        } else {
-            None
-        }
-    };
-
-    let (elem, mut shape, data_array, elem_offset) = if let Some(d) = format_dtype(&format) {
-        (d, vec![rows], a, offset)
-    } else if let Some(n) = format.strip_prefix("+w:") {
-        let per_row: usize = n.parse().map_err(|_| ArrayError(format!("format {format:?}")))?;
-        if a.n_children != 1 || schema.n_children != 1 {
-            return ierr("a fixed-size list has one child");
-        }
-        let child: &FfiArray = &**a.children;
-        let child_schema: &FfiSchema = &**schema.children;
-        let child_format = cstr(child_schema.format);
-        let elem = format_dtype(&child_format)
-            .ok_or_else(|| ArrayError(format!("a list of {child_format:?} is not an array Weave reads")))?;
-        if child.null_count != 0 && !buffer_ptr(child, 0).is_null() {
-            return ierr("nulls inside a tensor's elements are not an array Weave reads");
-        }
-        let inner: Vec<usize> = match get("ARROW:extension:name").as_deref() {
-            Some(TENSOR) => {
-                let m: serde_json::Value =
-                    serde_json::from_str(&get("ARROW:extension:metadata").unwrap_or_default())
-                        .map_err(|e| ArrayError(format!("tensor metadata: {e}")))?;
-                // pyarrow writes the identity ([0, 1, ...]); any other
-                // order is a strided view, not C-contiguous.
-                if let Some(p) = m.get("permutation").filter(|p| !p.is_null()) {
-                    let p: Vec<usize> = serde_json::from_value(p.clone())
-                        .map_err(|e| ArrayError(format!("tensor permutation: {e}")))?;
-                    if p.iter().enumerate().any(|(i, x)| i != *x) {
-                        return ierr(format!("a tensor permuted {p:?} is not C-contiguous"));
-                    }
-                }
-                serde_json::from_value(m["shape"].clone())
-                    .map_err(|e| ArrayError(format!("tensor shape: {e}")))?
+                None
             }
-            _ => vec![per_row],
         };
-        if inner.iter().product::<usize>() != per_row {
-            return ierr(format!("tensor shape {inner:?} does not hold {per_row} elements"));
-        }
-        let mut shape = vec![rows];
-        shape.extend(inner);
-        (elem, shape, child, offset * per_row + child.offset.max(0) as usize)
-    } else {
-        return ierr(format!("Arrow format {format:?} is not an array Weave reads"));
-    };
 
-    let count: usize = shape.iter().product();
-    let data = buffer_ptr(data_array, 1);
-    let buffer = if elem == DType::Bool {
-        // Bits to bytes: the one copy.
-        let mut bytes = vec![0u8; count];
-        if count > 0 {
+        let (elem, mut shape, data_array, elem_offset) = if let Some(d) = format_dtype(&format) {
+            (d, vec![rows], a, offset)
+        } else if let Some(n) = format.strip_prefix("+w:") {
+            let per_row: usize = n.parse().map_err(|_| ArrayError(format!("format {format:?}")))?;
+            if a.n_children != 1 || schema.n_children != 1 {
+                return ierr("a fixed-size list has one child");
+            }
+            let child: &FfiArray = &**a.children;
+            let child_schema: &FfiSchema = &**schema.children;
+            let child_format = cstr(child_schema.format);
+            let elem = format_dtype(&child_format).ok_or_else(|| {
+                ArrayError(format!("a list of {child_format:?} is not an array Weave reads"))
+            })?;
+            if child.null_count != 0 && !buffer_ptr(child, 0).is_null() {
+                return ierr("nulls inside a tensor's elements are not an array Weave reads");
+            }
+            let inner: Vec<usize> = match get("ARROW:extension:name").as_deref() {
+                Some(TENSOR) => {
+                    let m: serde_json::Value =
+                        serde_json::from_str(&get("ARROW:extension:metadata").unwrap_or_default())
+                            .map_err(|e| ArrayError(format!("tensor metadata: {e}")))?;
+                    // pyarrow writes the identity ([0, 1, ...]); any other
+                    // order is a strided view, not C-contiguous.
+                    if let Some(p) = m.get("permutation").filter(|p| !p.is_null()) {
+                        let p: Vec<usize> = serde_json::from_value(p.clone())
+                            .map_err(|e| ArrayError(format!("tensor permutation: {e}")))?;
+                        if p.iter().enumerate().any(|(i, x)| i != *x) {
+                            return ierr(format!("a tensor permuted {p:?} is not C-contiguous"));
+                        }
+                    }
+                    serde_json::from_value(m["shape"].clone())
+                        .map_err(|e| ArrayError(format!("tensor shape: {e}")))?
+                }
+                _ => vec![per_row],
+            };
+            if inner.iter().product::<usize>() != per_row {
+                return ierr(format!("tensor shape {inner:?} does not hold {per_row} elements"));
+            }
+            let mut shape = vec![rows];
+            shape.extend(inner);
+            (elem, shape, child, offset * per_row + child.offset.max(0) as usize)
+        } else {
+            return ierr(format!("Arrow format {format:?} is not an array Weave reads"));
+        };
+
+        let count: usize = shape.iter().product();
+        let data = buffer_ptr(data_array, 1);
+        let buffer = if elem == DType::Bool {
+            // Bits to bytes: the one copy.
+            let mut bytes = vec![0u8; count];
+            if count > 0 {
+                if data.is_null() {
+                    return ierr("an array without its data buffer");
+                }
+                for (i, b) in bytes.iter_mut().enumerate() {
+                    let bit = elem_offset + i;
+                    *b = (*data.add(bit / 8) >> (bit % 8)) & 1;
+                }
+            }
+            Arc::new(Buffer::copy_of(&bytes))
+        } else if count == 0 {
+            Arc::new(Buffer::zeroed(0))
+        } else {
             if data.is_null() {
                 return ierr("an array without its data buffer");
             }
-            for (i, b) in bytes.iter_mut().enumerate() {
-                let bit = elem_offset + i;
-                *b = (*data.add(bit / 8) >> (bit % 8)) & 1;
-            }
-        }
-        Arc::new(Buffer::copy_of(&bytes))
-    } else if count == 0 {
-        Arc::new(Buffer::zeroed(0))
-    } else {
-        if data.is_null() {
-            return ierr("an array without its data buffer");
-        }
-        let start = data.add(elem_offset * elem.size());
-        Arc::new(Buffer::foreign(start, count * elem.size(), Box::new(owner.clone())))
-    };
+            let start = data.add(elem_offset * elem.size());
+            Arc::new(Buffer::foreign(start, count * elem.size(), Box::new(owner.clone())))
+        };
 
-    let mut dtype = elem;
-    if let Some(c) = complex {
-        if shape.last() != Some(&2) || c.real() != elem {
-            return ierr(format!("a {} array's last axis is (re, im) of {}", c.name(), c.real().name()));
+        let mut dtype = elem;
+        if let Some(c) = complex {
+            if shape.last() != Some(&2) || c.real() != elem {
+                return ierr(format!("a {} array's last axis is (re, im) of {}", c.name(), c.real().name()));
+            }
+            shape.pop();
+            dtype = c;
         }
-        shape.pop();
-        dtype = c;
+        if zero_d && shape == [1] {
+            shape.clear();
+        }
+        Array::new(dtype, shape, buffer, 0)?.with_validity(validity)
     }
-    if zero_d && shape == [1] {
-        shape.clear();
-    }
-    Array::new(dtype, shape, buffer, 0)?.with_validity(validity)
 }
 
 #[cfg(test)]

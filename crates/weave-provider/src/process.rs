@@ -59,12 +59,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::declaration::Declaration;
 use weave_protocol::wire::{self, Outgoing};
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
-use crate::backend::{read_declarations, versioned_copy, Backend, ComputeReply, HookOutcome, LiveCompute};
+use crate::backend::{Backend, ComputeReply, HookOutcome, LiveCompute, read_declarations, versioned_copy};
 
 type Frame = (Json, Vec<u8>);
 
@@ -926,11 +926,12 @@ impl WorkerPool {
         loop {
             match w.recv(Duration::from_millis(10))? {
                 None => {
-                    if let Some(h) = host.as_deref_mut() {
-                        if !cancel_sent && h.cancelled() {
-                            w.send(&json!({"op": "cancel"}), &[])?;
-                            cancel_sent = true;
-                        }
+                    if let Some(h) = host.as_deref_mut()
+                        && !cancel_sent
+                        && h.cancelled()
+                    {
+                        w.send(&json!({"op": "cancel"}), &[])?;
+                        cancel_sent = true;
                     }
                 }
                 Some(frame) => {
@@ -992,10 +993,10 @@ impl WorkerPool {
             None => self.take(launch)?,
         };
         let (reply, w) = Self::exchange(w, header, payload, host);
-        if let Some(w) = w {
-            if let Some(other) = self.pinned.lock().unwrap().insert(inst, w) {
-                std::thread::spawn(move || other.stop());
-            }
+        if let Some(w) = w
+            && let Some(other) = self.pinned.lock().unwrap().insert(inst, w)
+        {
+            std::thread::spawn(move || other.stop());
         }
         reply
     }

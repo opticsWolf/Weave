@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_control::native::NativeSession;
 use weave_control::{Control, RpcError};
 
@@ -176,9 +176,10 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
         c.call(&mut s, "node.add", &json!({"kind": "DemoGain"})).is_err(),
         "no new node of an unloaded kind"
     );
-    assert!(c
-        .call(&mut s, "plugins.unload", &json!({"set": "scratch"}))
-        .is_err_and(|e| e.code == RpcError::REFUSED));
+    assert!(
+        c.call(&mut s, "plugins.unload", &json!({"set": "scratch"}))
+            .is_err_and(|e| e.code == RpcError::REFUSED)
+    );
     ok(&mut c, &mut s, "param.set", json!({"uid": g, "name": "k", "value": 4.0}));
     assert_eq!(
         ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"],

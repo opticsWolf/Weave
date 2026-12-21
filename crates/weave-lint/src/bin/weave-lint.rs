@@ -24,7 +24,7 @@ use std::process::ExitCode;
 use weave_core::declaration::Declaration;
 use weave_core::kernels::Catalog;
 use weave_lint::{
-    check_manifest, lint_all, parse_declarations, to_sarif, to_text, update_manifest, Options, Severity,
+    Options, Severity, check_manifest, lint_all, parse_declarations, to_sarif, to_text, update_manifest,
 };
 
 fn read(path: &str) -> Result<String, String> {

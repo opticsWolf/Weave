@@ -53,11 +53,12 @@ where
     for (i, &node) in nodes.iter().enumerate() {
         let mut targets = HashSet::new();
         for succ in successors(node) {
-            if let Some(&j) = index.get(&succ) {
-                if j != i && targets.insert(j) {
-                    out_edges[i].push(j);
-                    in_degree[j] += 1;
-                }
+            if let Some(&j) = index.get(&succ)
+                && j != i
+                && targets.insert(j)
+            {
+                out_edges[i].push(j);
+                in_degree[j] += 1;
             }
         }
     }

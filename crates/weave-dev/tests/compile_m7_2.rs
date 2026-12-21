@@ -25,13 +25,13 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
-use weave_dev::compile::{analyze, CompileOptions, CompileTarget};
+use weave_dev::compile::{CompileOptions, CompileTarget, analyze};
 
 mod common;
 
-use common::{build_cache, cargo_tree, crates, Graph, Node, TempDir};
+use common::{Graph, Node, TempDir, build_cache, cargo_tree, crates};
 
 // --- a `.weave` file on disk ------------------------------------------------
 

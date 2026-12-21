@@ -8,7 +8,7 @@
 //! implementation via `PARITY_PLUGIN`.
 
 use weave_node::prelude::*;
-use weave_node::{json, serde_json, FromValue, Inputs, Kind, NodeUi, Outputs, Plugin};
+use weave_node::{FromValue, Inputs, Kind, NodeUi, Outputs, Plugin, json, serde_json};
 
 #[derive(Default, Node)]
 #[allow(dead_code)]
@@ -100,14 +100,12 @@ pub struct ParityNode {
 
 impl Compute for ParityNode {
     fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> {
-        if self.calls == 0 {
-            if let Some(s) = ctx.state() {
-                if let Ok(j) = serde_json::from_str::<Json>(s) {
-                    if let Some(c) = j.get("calls").and_then(Json::as_u64) {
-                        self.calls = c as usize;
-                    }
-                }
-            }
+        if self.calls == 0
+            && let Some(s) = ctx.state()
+            && let Ok(j) = serde_json::from_str::<Json>(s)
+            && let Some(c) = j.get("calls").and_then(Json::as_u64)
+        {
+            self.calls = c as usize;
         }
         self.calls += 1;
 

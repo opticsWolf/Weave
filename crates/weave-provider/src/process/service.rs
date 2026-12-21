@@ -4,9 +4,9 @@
 //! One child, supervised for the life of a loaded set.
 
 use super::{
-    detached::Detached, io_result, lifetime::ManagedChild, Declaration, Frame, Host, Launch, Worker,
+    Declaration, Frame, Host, Launch, Worker, detached::Detached, io_result, lifetime::ManagedChild,
 };
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -105,7 +105,7 @@ impl ServiceEndpoint {
             match replies.recv_timeout(remaining.min(Duration::from_millis(20))) {
                 Ok(result) => return result,
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(rpc_error(-32004, "plugin service stopped"))
+                    return Err(rpc_error(-32004, "plugin service stopped"));
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -463,10 +463,10 @@ fn supervise(
                 }
             },
             Ok(Command::CancelRpc(id)) => {
-                if let Some(child) = &mut running {
-                    if child.rpcs.remove(&id).is_some() {
-                        child.write((json!({"op":"rpc_cancel","id":id}), Vec::new()));
-                    }
+                if let Some(child) = &mut running
+                    && child.rpcs.remove(&id).is_some()
+                {
+                    child.write((json!({"op":"rpc_cancel","id":id}), Vec::new()));
                 }
             }
             Ok(Command::Pause(pause, ack)) => {

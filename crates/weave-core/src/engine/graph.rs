@@ -94,10 +94,11 @@ impl GraphRunner {
             let mut jobs: Vec<Job> = Vec::with_capacity(level.len());
             for id in level {
                 let n = ctx.topo.n(id);
-                if n.dirty && !n.manual {
-                    if let Some(job) = eval.prepare_in(ctx, fx, id, None) {
-                        jobs.push(job);
-                    }
+                if n.dirty
+                    && !n.manual
+                    && let Some(job) = eval.prepare_in(ctx, fx, id, None)
+                {
+                    jobs.push(job);
                 }
             }
             // In the budget's pool (or the one asked for), a single job too:

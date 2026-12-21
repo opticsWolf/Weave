@@ -21,7 +21,7 @@ use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
 use crate::math::{empty, input};
-use crate::nd::{self, fam, Fam, Nd};
+use crate::nd::{self, Fam, Nd, fam};
 use crate::{entry, get_str, out};
 
 // --- distributions ----------------------------------------------------------
@@ -225,11 +225,7 @@ fn corrcoef(m: &Nd, y: Option<&Nd>, rowvar: bool) -> Result<Nd, String> {
     let c = cov(m, y, rowvar, false)?;
     let complex = c.fam() == Fam::Complex;
     let pack = |shape: Vec<usize>, v: Vec<C>| {
-        if complex {
-            Nd::complex(shape, v)
-        } else {
-            Nd::floats(shape, v.into_iter().map(|z| z.re).collect())
-        }
+        if complex { Nd::complex(shape, v) } else { Nd::floats(shape, v.into_iter().map(|z| z.re).collect()) }
     };
     let mut v = c.to_c();
     if c.ndim() == 0 {
@@ -346,17 +342,9 @@ fn kendall_p_exact(n: usize, c: usize) -> f64 {
     let prob = if n <= 2 {
         1.0
     } else if c == 0 {
-        if n < 171 {
-            2.0 / fact(n)
-        } else {
-            0.0
-        }
+        if n < 171 { 2.0 / fact(n) } else { 0.0 }
     } else if c == 1 {
-        if n < 172 {
-            2.0 / fact(n - 1)
-        } else {
-            0.0
-        }
+        if n < 172 { 2.0 / fact(n - 1) } else { 0.0 }
     } else if 4 * c == n * (n - 1) {
         1.0
     } else {
@@ -378,11 +366,7 @@ fn kendall_p_exact(n: usize, c: usize) -> f64 {
             }
         }
         let s: f64 = new.iter().sum();
-        if big {
-            s
-        } else {
-            2.0 * s / fact(n)
-        }
+        if big { s } else { 2.0 * s / fact(n) }
     };
     prob.clamp(0.0, 1.0)
 }
@@ -516,7 +500,7 @@ impl Correlation {
                     rows.extend(more);
                 }
                 None if a.ndim() < 2 => {
-                    return Err("`spearmanr` needs at least 2 variables to compare".into())
+                    return Err("`spearmanr` needs at least 2 variables to compare".into());
                 }
                 None => {}
             }
@@ -580,18 +564,17 @@ fn correlation_lags(n1: usize, n2: usize, mode: &str) -> Vec<i64> {
             let len = full.len() as i64;
             let mid = len / 2;
             let bound = n1i / 2;
-            let (lo, hi) =
-                if n1 % 2 == 0 { (mid - bound, mid + bound) } else { (mid - bound, mid + bound + 1) };
+            let (lo, hi) = if n1.is_multiple_of(2) {
+                (mid - bound, mid + bound)
+            } else {
+                (mid - bound, mid + bound + 1)
+            };
             let (lo, hi) = (lo.clamp(0, len) as usize, hi.clamp(0, len) as usize);
             full[lo..hi.max(lo)].to_vec()
         }
         "valid" => {
             let bound = n1i - n2i;
-            if bound >= 0 {
-                (0..=bound).collect()
-            } else {
-                (bound..1).collect()
-            }
+            if bound >= 0 { (0..=bound).collect() } else { (bound..1).collect() }
         }
         _ => full,
     }

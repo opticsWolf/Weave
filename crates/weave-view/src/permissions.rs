@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 /// Access modes, least access first.
 pub const MODE_ORDER: [&str; 3] = ["blocked", "read", "read_write"];
@@ -34,11 +34,7 @@ fn index(mode: &str) -> usize {
 pub fn posix(path: &str) -> String {
     let p = path.trim().replace('\\', "/");
     let trimmed = p.trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.ends_with(':') {
-        format!("{trimmed}/")
-    } else {
-        trimmed.to_string()
-    }
+    if trimmed.is_empty() || trimmed.ends_with(':') { format!("{trimmed}/") } else { trimmed.to_string() }
 }
 
 fn parts(path: &str) -> Vec<&str> {
@@ -54,11 +50,7 @@ pub fn is_under(path: &str, root: &str) -> bool {
 
 /// The lower of two modes.
 pub fn min_mode<'a>(a: &'a str, b: &'a str) -> &'a str {
-    if index(a) <= index(b) {
-        a
-    } else {
-        b
-    }
+    if index(a) <= index(b) { a } else { b }
 }
 
 /// The mode of the longest rule covering *path*, if any covers it.

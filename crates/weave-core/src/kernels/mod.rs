@@ -15,7 +15,7 @@ pub mod math;
 
 use std::collections::HashMap;
 
-use crate::declaration::{ControlDecl, Declaration, Meta, PortDecl, FORMAT};
+use crate::declaration::{ControlDecl, Declaration, FORMAT, Meta, PortDecl};
 use crate::node::{Kernel, NodeSpec};
 
 pub type Make = fn() -> Box<dyn Kernel>;

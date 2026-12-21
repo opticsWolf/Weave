@@ -35,7 +35,7 @@ pub(crate) mod view;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_core::document::Document;
 use weave_core::value::Value;
 
@@ -244,11 +244,11 @@ impl Pending {
         fn walk(j: &mut J, values: &[J]) {
             match j {
                 J::Object(map) => {
-                    if map.len() == 1 {
-                        if let Some(i) = map.get("$pending").and_then(J::as_u64) {
-                            *j = values[i as usize].clone();
-                            return;
-                        }
+                    if map.len() == 1
+                        && let Some(i) = map.get("$pending").and_then(J::as_u64)
+                    {
+                        *j = values[i as usize].clone();
+                        return;
                     }
                     map.values_mut().for_each(|v| walk(v, values));
                 }

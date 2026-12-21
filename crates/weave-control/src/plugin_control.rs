@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_provider::process::{ControlMessage, ControlPeer, ServiceEndpoint};
 
-use crate::{is_builtin_namespace, methods, Control, PluginRpc, RpcError, Session};
+use crate::{Control, PluginRpc, RpcError, Session, is_builtin_namespace, methods};
 
 pub struct PluginControlSource {
     pub set: String,
@@ -105,31 +105,31 @@ impl PluginControl {
             peer.reply(id, success(json_id, json!({"since":since})));
             return;
         }
-        if let Some((prefix, method_name)) = method.split_once('.') {
-            if !is_builtin_namespace(prefix) {
-                let endpoint = if prefix == "node_dev" {
-                    session.namespace_handler(prefix).map(|call| {
-                        let method_name = method_name.to_string();
-                        Arc::new(move |_: &str, params: &J, _: &AtomicBool| call(&method_name, params))
-                            as PluginRpc
-                    })
-                } else if source.calls.iter().any(|allowed| allowed == prefix) {
-                    session.plugin_rpc(prefix)
-                } else {
-                    return peer.reply(id, refusal(&source.set, json_id, method));
-                };
-                let Some(endpoint) = endpoint else {
-                    return peer.reply(
-                        id,
-                        failure(
-                            json_id,
-                            RpcError::new(RpcError::METHOD_NOT_FOUND, format!("no method {method:?}")),
-                        ),
-                    );
-                };
-                self.forward(peer, id, json_id, method.to_string(), params, endpoint);
-                return;
-            }
+        if let Some((prefix, method_name)) = method.split_once('.')
+            && !is_builtin_namespace(prefix)
+        {
+            let endpoint = if prefix == "node_dev" {
+                session.namespace_handler(prefix).map(|call| {
+                    let method_name = method_name.to_string();
+                    Arc::new(move |_: &str, params: &J, _: &AtomicBool| call(&method_name, params))
+                        as PluginRpc
+                })
+            } else if source.calls.iter().any(|allowed| allowed == prefix) {
+                session.plugin_rpc(prefix)
+            } else {
+                return peer.reply(id, refusal(&source.set, json_id, method));
+            };
+            let Some(endpoint) = endpoint else {
+                return peer.reply(
+                    id,
+                    failure(
+                        json_id,
+                        RpcError::new(RpcError::METHOD_NOT_FOUND, format!("no method {method:?}")),
+                    ),
+                );
+            };
+            self.forward(peer, id, json_id, method.to_string(), params, endpoint);
+            return;
         }
         let result = control.call(session, method, &params);
         peer.reply(

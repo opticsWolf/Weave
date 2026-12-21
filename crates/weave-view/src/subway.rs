@@ -1334,11 +1334,7 @@ trait SignumOrZero {
 impl SignumOrZero for f32 {
     /// `f32::signum` returns ±1 for zero; lane nesting needs a true zero.
     fn signum_or_zero(self) -> f32 {
-        if self == 0.0 {
-            0.0
-        } else {
-            self.signum()
-        }
+        if self == 0.0 { 0.0 } else { self.signum() }
     }
 }
 
@@ -1707,11 +1703,7 @@ fn upper_bound(arr: &[f32], v: f32) -> usize {
 /// Index of v in the deduped sorted array (within EPS).
 fn index_of(arr: &[f32], v: f32) -> Option<usize> {
     let i = lower_bound(arr, v - EPS);
-    if i < arr.len() && (arr[i] - v).abs() <= EPS {
-        Some(i)
-    } else {
-        None
-    }
+    if i < arr.len() && (arr[i] - v).abs() <= EPS { Some(i) } else { None }
 }
 
 /// Binary min-heap keyed by f-score. Ties break on the state index so a solve

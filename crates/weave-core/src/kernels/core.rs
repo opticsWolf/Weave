@@ -6,7 +6,7 @@
 use serde_json::json;
 
 use crate::declaration::{ControlDecl, Meta, PortDecl};
-use crate::kernels::{native_decl, Entry};
+use crate::kernels::{Entry, native_decl};
 use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 

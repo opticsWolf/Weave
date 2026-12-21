@@ -89,7 +89,8 @@ fn every_call_runs_in_a_fresh_sandboxed_instance() {
         assert_eq!(c.call("calls", "{}", None).unwrap(), "1", "no call sees an earlier one's memory");
     }
     assert_eq!(c.made.load(Ordering::Relaxed) - before, 3);
-    std::env::set_var("WEAVE_FN_TEST_SECRET", "x");
+    // The host has an environment; the guest must see none of it.
+    assert!(std::env::vars_os().next().is_some(), "the test host has an environment");
     assert_eq!(c.call("env", "{}", None).unwrap(), r#"{"vars":0}"#, "no ambient environment");
     assert_eq!(c.call("files", "{}", None).unwrap(), r#"{"root":false}"#, "no files without a grant");
 }

@@ -12,8 +12,8 @@ use quote::{format_ident, quote};
 use syn::{Expr, Ident, LitStr, Type};
 
 use crate::ir::{
-    is_unit, ActionControl, ControlIr, DefaultIr, DisplayControl, FieldIr, FieldRole, HookTarget,
-    JsonLiteral, Label, LayoutIr, NodeIr, ProgressControl, ShowWhen, ValueControl,
+    ActionControl, ControlIr, DefaultIr, DisplayControl, FieldIr, FieldRole, HookTarget, JsonLiteral, Label,
+    LayoutIr, NodeIr, ProgressControl, ShowWhen, ValueControl, is_unit,
 };
 
 /// The `impl Node` a struct's IR describes.

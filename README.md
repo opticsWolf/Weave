@@ -19,9 +19,9 @@ optional **Silk** agent suite is Rust too.
 
 ## Requirements
 
-- [Rust](https://rustup.rs/) — the workspace MSRV is **1.100**. `weave-gpui` and
-  `weave-silk` use edition 2024, and Silk's runtime needs **1.88**. Stable
-  current is what CI builds with.
+- [Rust](https://rustup.rs/) — the workspace MSRV is **1.100** and it uses
+  edition 2024; Silk's runtime needs **1.88**. Stable current is what CI builds
+  with.
 - A GPU-capable desktop for the window (GPUI renders through Metal on macOS,
   Vulkan/DX12 on Windows, Vulkan on Linux). Everything headless — `weave-dev`,
   `weave-control`, the engine — builds and runs without GUI system libraries.

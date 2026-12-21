@@ -43,11 +43,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use semver::Version;
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
 
-pub use capability::{is_sha256, utc_now, Capabilities, Grant, Grants, Pin};
+pub use capability::{Capabilities, Grant, Grants, Pin, is_sha256, utc_now};
 
 /// The id of a project's scratch set: where kinds nobody has reviewed yet
 /// load (Silk's node-dev puts agent-built kernels there). Its kinds carry
@@ -68,11 +68,11 @@ pub fn is_scratch(id: &str) -> bool {
 /// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
 pub const UNREVIEWED: &str = "unreviewed";
 pub use manifest::{
-    discover, full_id, parse, split_id, Component, FoundSet, Manifest, ProviderKind, StaticBuild, FILE_NAME,
-    FIRST_PARTY, LOCAL_PUBLISHER,
+    Component, FILE_NAME, FIRST_PARTY, FoundSet, LOCAL_PUBLISHER, Manifest, ProviderKind, StaticBuild,
+    discover, full_id, parse, split_id,
 };
 pub use namespace::Namespaces;
-pub use resolve::{resolve, HostInfo, Planned, Resolution};
+pub use resolve::{HostInfo, Planned, Resolution, resolve};
 
 use manifest::finding;
 
@@ -447,10 +447,8 @@ impl Host {
                 findings,
             });
         }
-        if grants_dirty {
-            if let Err(e) = self.grants.save() {
-                report.grants_error = Some(e);
-            }
+        if grants_dirty && let Err(e) = self.grants.save() {
+            report.grants_error = Some(e);
         }
         report
     }
@@ -548,17 +546,18 @@ impl Host {
             ));
         }
         let added: Vec<String> = now.iter().filter(|k| !lc.kinds.contains(k)).cloned().collect();
-        if !has_error(&findings) && !added.is_empty() {
-            if let Err(taken) = self.namespaces.claim(set, &added) {
-                for t in taken {
-                    findings.push(finding(
-                        "WL316",
-                        Severity::Error,
-                        set,
-                        &t.name,
-                        format!("{} is registered by {} already", t.name, t.owner),
-                    ));
-                }
+        if !has_error(&findings)
+            && !added.is_empty()
+            && let Err(taken) = self.namespaces.claim(set, &added)
+        {
+            for t in taken {
+                findings.push(finding(
+                    "WL316",
+                    Severity::Error,
+                    set,
+                    &t.name,
+                    format!("{} is registered by {} already", t.name, t.owner),
+                ));
             }
         }
         if has_error(&findings) {
@@ -748,9 +747,5 @@ pub fn host_info(
 /// else `<set>/<module>`.
 pub fn python_package_dir(set_dir: &Path, module: &str) -> PathBuf {
     let top = module.split('.').next().unwrap_or(module);
-    if set_dir.file_name().is_some_and(|n| n == top) {
-        set_dir.to_path_buf()
-    } else {
-        set_dir.join(top)
-    }
+    if set_dir.file_name().is_some_and(|n| n == top) { set_dir.to_path_buf() } else { set_dir.join(top) }
 }

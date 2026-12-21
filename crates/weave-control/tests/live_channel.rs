@@ -21,10 +21,10 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value as J};
-use weave_control::flight::{report, Flight};
+use serde_json::{Value as J, json};
+use weave_control::flight::{Flight, report};
 use weave_control::live_channel::{
-    Batch, LiveChannel, Stats, StreamTruncation, DEFAULT_STREAM_CAP, MIN_CHUNK_BYTES,
+    Batch, DEFAULT_STREAM_CAP, LiveChannel, MIN_CHUNK_BYTES, Stats, StreamTruncation,
 };
 use weave_core::engine::{Engine, NodeId};
 use weave_core::node::{Context, DetachedOutcome, FnKernel, KernelOutput, LiveEffect, LiveFrame, NodeSpec};

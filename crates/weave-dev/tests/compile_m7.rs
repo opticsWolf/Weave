@@ -18,20 +18,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use indexmap::IndexMap;
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use weave_control::native::NativeSession;
 use weave_control::{Control, Session};
 use weave_core::value::Value;
 use weave_dev::compile::codegen::{value_to_json, workspace_root};
-use weave_dev::compile::{CompileOptions, CompilePlan, CompileTarget, WitContract, EX_UNSUPPORTED};
-use weave_provider::conform::{conform_set, Options};
+use weave_dev::compile::{CompileOptions, CompilePlan, CompileTarget, EX_UNSUPPORTED, WitContract};
+use weave_provider::conform::{Options, conform_set};
 use weave_provider::function::{FnLimits, FunctionComponent};
 use weave_provider::wasm::Sandbox;
 
 mod common;
 
-use common::{build_cache, Graph, Node, TempDir};
+use common::{Graph, Node, TempDir, build_cache};
 
 // --- the graphs ------------------------------------------------------------
 

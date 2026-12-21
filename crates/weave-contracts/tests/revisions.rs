@@ -4,7 +4,7 @@
 //! The revision table holds: frozen revisions are what they were frozen
 //! as, the WIT parses, and references bind by the six rules.
 
-use weave_contracts::{bind, bind_str, current, revisions, ContractRef, Policy, Status, TABLE};
+use weave_contracts::{ContractRef, Policy, Status, TABLE, bind, bind_str, current, revisions};
 
 #[test]
 fn a_frozen_revision_is_what_it_was_frozen_as() {

@@ -13,7 +13,7 @@
 //! binds; arrays cross through the Arrow C Data Interface without a copy.
 //! Not sandboxed: only signed-off code is loaded this way.
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value as Json;
@@ -23,7 +23,7 @@ use weave_protocol::abi::{
 };
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
-use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
+use crate::backend::{Backend, HookOutcome, read_declarations, versioned_copy};
 
 type RevisionFn = unsafe extern "C" fn() -> *const c_char;
 type DeclarationsFn = unsafe extern "C" fn(*mut WeaveResult);
@@ -122,11 +122,7 @@ impl Filled {
     }
     fn into_result(self) -> Result<String, String> {
         let text = self.text()?;
-        if self.result.ok == 1 {
-            Ok(text)
-        } else {
-            Err(text)
-        }
+        if self.result.ok == 1 { Ok(text) } else { Err(text) }
     }
 }
 
@@ -142,10 +138,12 @@ impl LibraryBackend {
         // Never unloaded (see the module's notes).
         let lib: &'static libloading::Library = Box::leak(Box::new(lib));
         unsafe fn sym<T: Copy>(lib: &'static libloading::Library, name: &str) -> Result<T, String> {
-            let s: libloading::Symbol<T> = lib
-                .get(name.as_bytes())
-                .map_err(|_| format!("it does not export {name}, which weave_node.h declares"))?;
-            Ok(*s)
+            unsafe {
+                let s: libloading::Symbol<T> = lib
+                    .get(name.as_bytes())
+                    .map_err(|_| format!("it does not export {name}, which weave_node.h declares"))?;
+                Ok(*s)
+            }
         }
         let (rev_fn, calls, threads_fn) = unsafe {
             let rev_fn: RevisionFn = sym(lib, "weave_node_revision")?;
@@ -279,26 +277,34 @@ struct Callbacks<'a> {
 }
 
 unsafe extern "C" fn cb_status(ctx: *mut c_void, text: WeaveBytes) {
-    let c = &mut *(ctx as *mut Callbacks);
-    if let Ok(t) = text.text() {
-        c.host.status(&t);
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        if let Ok(t) = text.text() {
+            c.host.status(&t);
+        }
     }
 }
 
 unsafe extern "C" fn cb_progress(ctx: *mut c_void, done: f32) {
-    let c = &mut *(ctx as *mut Callbacks);
-    c.host.progress(done);
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        c.host.progress(done);
+    }
 }
 
 unsafe extern "C" fn cb_cancelled(ctx: *mut c_void) -> bool {
-    let c = &*(ctx as *const Callbacks);
-    c.host.cancelled()
+    unsafe {
+        let c = &*(ctx as *const Callbacks);
+        c.host.cancelled()
+    }
 }
 
 unsafe extern "C" fn cb_set_state(ctx: *mut c_void, state: WeaveBytes) {
-    let c = &mut *(ctx as *mut Callbacks);
-    if let Ok(t) = state.text() {
-        c.host.set_state(&t);
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        if let Ok(t) = state.text() {
+            c.host.set_state(&t);
+        }
     }
 }
 
@@ -306,37 +312,47 @@ unsafe extern "C" fn cb_set_state(ctx: *mut c_void, state: WeaveBytes) {
 /// the value is there (the array, when it is one, is moved out of the
 /// library's slot).
 unsafe fn named_value(name: WeaveBytes, value: *mut WeaveValue) -> Option<(String, Value)> {
-    let name = name.text().ok()?;
-    if value.is_null() {
-        return None;
+    unsafe {
+        let name = name.text().ok()?;
+        if value.is_null() {
+            return None;
+        }
+        Some((name, abi::take(&mut *value).ok()?))
     }
-    Some((name, abi::take(&mut *value).ok()?))
 }
 
 unsafe extern "C" fn cb_display(ctx: *mut c_void, name: WeaveBytes, value: *mut WeaveValue) {
-    let c = &mut *(ctx as *mut Callbacks);
-    if let Some((name, v)) = named_value(name, value) {
-        c.host.display(&name, &v);
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        if let Some((name, v)) = named_value(name, value) {
+            c.host.display(&name, &v);
+        }
     }
 }
 
 unsafe extern "C" fn cb_progress_labeled(ctx: *mut c_void, done: f32, message: WeaveBytes) {
-    let c = &mut *(ctx as *mut Callbacks);
-    let msg = message.text().ok();
-    c.host.progress_labeled(done, msg.as_deref().filter(|s| !s.is_empty()));
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        let msg = message.text().ok();
+        c.host.progress_labeled(done, msg.as_deref().filter(|s| !s.is_empty()));
+    }
 }
 
 unsafe extern "C" fn cb_stream(ctx: *mut c_void, port: WeaveBytes, value: *mut WeaveValue) {
-    let c = &mut *(ctx as *mut Callbacks);
-    if let Some((port, v)) = named_value(port, value) {
-        c.host.stream(&port, &v);
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        if let Some((port, v)) = named_value(port, value) {
+            c.host.stream(&port, &v);
+        }
     }
 }
 
 unsafe extern "C" fn cb_pulse(ctx: *mut c_void, port: WeaveBytes) {
-    let c = &mut *(ctx as *mut Callbacks);
-    if let Ok(p) = port.text() {
-        c.host.pulse(&p);
+    unsafe {
+        let c = &mut *(ctx as *mut Callbacks);
+        if let Ok(p) = port.text() {
+            c.host.pulse(&p);
+        }
     }
 }
 
@@ -435,10 +451,10 @@ impl Backend for LibraryBackend {
     }
 
     fn release(&self, instance: u64) {
-        if let Some(c13) = self.calls13 {
-            if instance != 0 {
-                unsafe { (c13.release_instance)(instance) };
-            }
+        if let Some(c13) = self.calls13
+            && instance != 0
+        {
+            unsafe { (c13.release_instance)(instance) };
         }
     }
 

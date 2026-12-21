@@ -3,11 +3,11 @@
 
 mod common;
 
-use common::{host, load, scratch, Doc};
+use common::{Doc, host, load, scratch};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use weave_core::node::{DetachedOutcome, LiveEffect, LiveFrame};
 use weave_core::{NodeId, Value};
@@ -322,10 +322,9 @@ fn unknown_ui_kinds_keep_namespace_bound_fallbacks_and_majors_are_checked() {
     let line = report.get("fixture/m5").unwrap();
     assert_eq!(line.outcome, Outcome::Loaded, "{report:?}");
     for kind in ["new_panel", "agent_body", "new_picker"] {
-        assert!(line
-            .findings
-            .iter()
-            .any(|finding| finding.rule == "WL328" && finding.message.contains(kind)));
+        assert!(
+            line.findings.iter().any(|finding| finding.rule == "WL328" && finding.message.contains(kind))
+        );
     }
     let binding = plugin_host.loaded["fixture/m5"].ui.as_ref().unwrap();
     assert_eq!(binding.namespace, "m5");
@@ -402,7 +401,7 @@ fn check_orphan_processes(helper: &mut std::process::Child, direct: u32, grandch
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE,
+        OpenProcess, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
     };
 
     const SYNCHRONIZE: u32 = 0x0010_0000;

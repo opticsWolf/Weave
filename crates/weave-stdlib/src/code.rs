@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::value::{Value, ValueMap};
@@ -105,10 +105,10 @@ pub fn resolve_language(hint: &str, default: &str) -> String {
         return default.to_string();
     }
     let lower = hint.to_lowercase();
-    if hint.contains('.') {
-        if let Some((_, lang)) = EXTENSIONS.iter().find(|(ext, _)| lower.ends_with(ext)) {
-            return lang.to_string();
-        }
+    if hint.contains('.')
+        && let Some((_, lang)) = EXTENSIONS.iter().find(|(ext, _)| lower.ends_with(ext))
+    {
+        return lang.to_string();
     }
     match LANGUAGES.iter().find(|(name, _)| *name == lower) {
         Some((_, lang)) => lang.to_string(),
@@ -118,11 +118,7 @@ pub fn resolve_language(hint: &str, default: &str) -> String {
 
 /// `str(x or "")`.
 fn text_or_empty(v: &Value) -> String {
-    if py::truthy(v) {
-        py::str(v)
-    } else {
-        String::new()
-    }
+    if py::truthy(v) { py::str(v) } else { String::new() }
 }
 
 fn language_of(values: &ValueMap) -> String {

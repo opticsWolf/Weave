@@ -8,9 +8,9 @@
 //! hands back a [`WeaveResult`] the host frees with `weave_node_release`.
 
 use std::ffi::c_char;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 use crate::abi::{self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult};
 use crate::{Ctx, HookKind, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
@@ -23,7 +23,9 @@ pub fn revision() -> *const c_char {
 }
 
 unsafe fn fail(out: *mut WeaveResult, message: &str) {
-    abi::fill(out, false, Packed::default(), message);
+    unsafe {
+        abi::fill(out, false, Packed::default(), message);
+    }
 }
 
 fn guard(out: *mut WeaveResult, f: impl FnOnce() -> Result<(Packed, String), String>) {
@@ -210,27 +212,29 @@ pub unsafe fn compute(
     host: *const WeaveHost,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let ports = abi::take_all(inputs, count)?;
-        let params = parse_params(params)?;
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let mut no_host = crate::NoHost;
-        let mut chost;
-        let h: &mut dyn Host = if host.is_null() {
-            &mut no_host
-        } else {
-            chost = CHost(&*host);
-            &mut chost
-        };
-        let mut ctx = Ctx::new(h, state);
-        let outputs = plugin.compute(&kind, &Inputs::new(ports, params), &mut ctx)?;
-        let mut packed = Packed::default();
-        for (name, value) in &outputs.0 {
-            packed.push(name, value)?;
-        }
-        Ok((packed, String::new()))
-    });
+    unsafe {
+        guard(out, || {
+            let kind = kind.text()?;
+            let ports = abi::take_all(inputs, count)?;
+            let params = parse_params(params)?;
+            let state = if state.is_null() { None } else { Some((*state).text()?) };
+            let mut no_host = crate::NoHost;
+            let mut chost;
+            let h: &mut dyn Host = if host.is_null() {
+                &mut no_host
+            } else {
+                chost = CHost(&*host);
+                &mut chost
+            };
+            let mut ctx = Ctx::new(h, state);
+            let outputs = plugin.compute(&kind, &Inputs::new(ports, params), &mut ctx)?;
+            let mut packed = Packed::default();
+            for (name, value) in &outputs.0 {
+                packed.push(name, value)?;
+            }
+            Ok((packed, String::new()))
+        });
+    }
 }
 
 /// `weave_node_compute_13` (1.3 resident + extended host callbacks).
@@ -249,26 +253,28 @@ pub unsafe fn compute_13(
     host: *const WeaveHost13,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let ports = abi::take_all(inputs, count)?;
-        let params = parse_params(params)?;
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let mut no_host = crate::NoHost;
-        let mut chost;
-        let h: &mut dyn Host = if host.is_null() {
-            &mut no_host
-        } else {
-            chost = CHost13(&*host);
-            &mut chost
-        };
-        let outputs = plugin.compute_instance(instance, &kind, &Inputs::new(ports, params), h, state)?;
-        let mut packed = Packed::default();
-        for (name, value) in &outputs.0 {
-            packed.push(name, value)?;
-        }
-        Ok((packed, String::new()))
-    });
+    unsafe {
+        guard(out, || {
+            let kind = kind.text()?;
+            let ports = abi::take_all(inputs, count)?;
+            let params = parse_params(params)?;
+            let state = if state.is_null() { None } else { Some((*state).text()?) };
+            let mut no_host = crate::NoHost;
+            let mut chost;
+            let h: &mut dyn Host = if host.is_null() {
+                &mut no_host
+            } else {
+                chost = CHost13(&*host);
+                &mut chost
+            };
+            let outputs = plugin.compute_instance(instance, &kind, &Inputs::new(ports, params), h, state)?;
+            let mut packed = Packed::default();
+            for (name, value) in &outputs.0 {
+                packed.push(name, value)?;
+            }
+            Ok((packed, String::new()))
+        });
+    }
 }
 
 /// `weave_node_migrate`.
@@ -282,11 +288,13 @@ pub unsafe fn migrate(
     state: WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let state = state.text()?;
-        Ok((Packed::default(), plugin.migrate(&kind, from, &state)?))
-    });
+    unsafe {
+        guard(out, || {
+            let kind = kind.text()?;
+            let state = state.text()?;
+            Ok((Packed::default(), plugin.migrate(&kind, from, &state)?))
+        });
+    }
 }
 
 /// `weave_node_facts` (1.3).
@@ -301,13 +309,15 @@ pub unsafe fn facts(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let ports = abi::take_all(values, count)?;
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let res = plugin.facts(&kind, &Inputs::structure_values(ports), state.as_deref())?;
-        Ok((Packed::default(), res.to_string()))
-    });
+    unsafe {
+        guard(out, || {
+            let kind = kind.text()?;
+            let ports = abi::take_all(values, count)?;
+            let state = if state.is_null() { None } else { Some((*state).text()?) };
+            let res = plugin.facts(&kind, &Inputs::structure_values(ports), state.as_deref())?;
+            Ok((Packed::default(), res.to_string()))
+        });
+    }
 }
 
 /// `weave_node_structure` (1.3).
@@ -321,18 +331,20 @@ pub unsafe fn structure(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let facts_text = facts_json.text()?;
-        let facts: Json = if facts_text.trim().is_empty() {
-            json!({})
-        } else {
-            serde_json::from_str(&facts_text).map_err(|e| format!("facts: {e}"))?
-        };
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let s = plugin.structure(&kind, &facts, state.as_deref())?;
-        Ok((Packed::default(), s.to_json().to_string()))
-    });
+    unsafe {
+        guard(out, || {
+            let kind = kind.text()?;
+            let facts_text = facts_json.text()?;
+            let facts: Json = if facts_text.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&facts_text).map_err(|e| format!("facts: {e}"))?
+            };
+            let state = if state.is_null() { None } else { Some((*state).text()?) };
+            let s = plugin.structure(&kind, &facts, state.as_deref())?;
+            Ok((Packed::default(), s.to_json().to_string()))
+        });
+    }
 }
 
 /// The body of `weave_node_on_action` and `weave_node_on_finished` (1.3):
@@ -352,17 +364,19 @@ pub unsafe fn hook(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    guard(out, || {
-        let kind = kind.text()?;
-        let params = parse_params(params)?;
-        let ports = abi::take_all(cached, cached_count)?;
-        let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let inst = (instance != 0).then_some(instance);
-        let action = action.map(|a| a.text()).transpose()?;
-        let hook = action.as_deref().map_or(HookKind::Finished, HookKind::Action);
-        let ui = plugin.hook(hook, &kind, inst, &Inputs::new(ports, params), state.as_deref())?;
-        encode_hook_outcome(ui)
-    });
+    unsafe {
+        guard(out, || {
+            let kind = kind.text()?;
+            let params = parse_params(params)?;
+            let ports = abi::take_all(cached, cached_count)?;
+            let state = if state.is_null() { None } else { Some((*state).text()?) };
+            let inst = (instance != 0).then_some(instance);
+            let action = action.map(|a| a.text()).transpose()?;
+            let hook = action.as_deref().map_or(HookKind::Finished, HookKind::Action);
+            let ui = plugin.hook(hook, &kind, inst, &Inputs::new(ports, params), state.as_deref())?;
+            encode_hook_outcome(ui)
+        });
+    }
 }
 
 /// `weave_node_on_action` (1.3).
@@ -381,7 +395,9 @@ pub unsafe fn on_action(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    hook(plugin, Some(action), kind, instance, params, cached, cached_count, state, out);
+    unsafe {
+        hook(plugin, Some(action), kind, instance, params, cached, cached_count, state, out);
+    }
 }
 
 /// `weave_node_on_finished` (1.3).
@@ -399,5 +415,7 @@ pub unsafe fn on_finished(
     state: *const WeaveBytes,
     out: *mut WeaveResult,
 ) {
-    hook(plugin, None, kind, instance, params, cached, cached_count, state, out);
+    unsafe {
+        hook(plugin, None, kind, instance, params, cached, cached_count, state, out);
+    }
 }

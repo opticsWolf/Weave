@@ -42,7 +42,7 @@ pub fn to_sdk(v: &Value) -> Result<Sdk, String> {
         Value::Array(a) => Sdk::Array((**a).clone()),
         Value::Opaque(_) => match v.native() {
             Value::Opaque(o) => {
-                return Err(format!("a host object ({}) cannot go to a plugin kernel", o.type_name()))
+                return Err(format!("a host object ({}) cannot go to a plugin kernel", o.type_name()));
             }
             native => return to_sdk(&native),
         },

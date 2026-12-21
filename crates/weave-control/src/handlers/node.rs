@@ -4,7 +4,7 @@
 //! `node.*`: one node's form, its table, its state and its ports' values,
 //! and the node descriptions every front end draws.
 
-use super::{mark_waiting, uid_list, Pending};
+use super::{Pending, mark_waiting, uid_list};
 use crate::*;
 
 pub(crate) fn node_state(c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
@@ -172,7 +172,7 @@ pub(crate) fn node_add(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> 
         None => Vec::new(),
         Some(J::Object(m)) => m.iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect(),
         Some(other) => {
-            return Err(RpcError::params(format!("node.add: \"params\" must be an object, got {other}")))
+            return Err(RpcError::params(format!("node.add: \"params\" must be an object, got {other}")));
         }
     };
     let mut snap: Option<NodeSnapshot> = None;
@@ -379,10 +379,9 @@ fn mark_visible(controls: &mut J, values: &Map<String, J>) {
         let mut visible = true;
         if let (Some(trigger), Some(vals)) =
             (row["show_when"]["control"].as_str(), row["show_when"]["values"].as_array())
+            && let Some(current) = values.get(trigger).or_else(|| defaults.get(trigger))
         {
-            if let Some(current) = values.get(trigger).or_else(|| defaults.get(trigger)) {
-                visible = vals.contains(current);
-            }
+            visible = vals.contains(current);
         }
         row["visible"] = json!(visible);
     }

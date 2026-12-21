@@ -11,7 +11,7 @@ use num_complex::Complex64 as C;
 use weave_array::DType;
 
 use crate::nd::{
-    broadcast_index, broadcast_shapes, fam, is_unsigned, not_supported, pick_loop, wrap, Data, Fam, Nd, LOOPS,
+    Data, Fam, LOOPS, Nd, broadcast_index, broadcast_shapes, fam, is_unsigned, not_supported, pick_loop, wrap,
 };
 
 /// Every loop (`?` to `D`).
@@ -230,11 +230,7 @@ fn int_loop(op: Bin, l: DType, x: &[i64], y: &[i64], ia: &[usize], ib: &[usize])
                     return i64::MIN;
                 }
                 let d = p / q;
-                if (p % q != 0) && ((p < 0) != (q < 0)) {
-                    d - 1
-                } else {
-                    d
-                }
+                if (p % q != 0) && ((p < 0) != (q < 0)) { d - 1 } else { d }
             }
             Bin::Mod if q == 0 => 0,
             Bin::Mod if unsigned => ((p as u64) % (q as u64)) as i64,
@@ -243,11 +239,7 @@ fn int_loop(op: Bin, l: DType, x: &[i64], y: &[i64], ia: &[usize], ib: &[usize])
                     return 0;
                 }
                 let r = p % q;
-                if r != 0 && ((r < 0) != (q < 0)) {
-                    r + q
-                } else {
-                    r
-                }
+                if r != 0 && ((r < 0) != (q < 0)) { r + q } else { r }
             }
             Bin::Fmod if q == 0 => 0,
             Bin::Fmod if unsigned => ((p as u64) % (q as u64)) as i64,
@@ -289,11 +281,7 @@ fn int_loop(op: Bin, l: DType, x: &[i64], y: &[i64], ia: &[usize], ib: &[usize])
             }
             Bin::Shr => {
                 if q < 0 || q >= bits {
-                    if !is_unsigned(l) && p < 0 {
-                        -1
-                    } else {
-                        0
-                    }
+                    if !is_unsigned(l) && p < 0 { -1 } else { 0 }
                 } else if is_unsigned(l) {
                     ((p as u64) >> q) as i64
                 } else {
@@ -348,19 +336,11 @@ pub fn divmod(a: f64, b: f64) -> (f64, f64) {
 }
 
 fn fmin(p: f64, q: f64) -> f64 {
-    if p.is_nan() || p <= q {
-        p
-    } else {
-        q
-    }
+    if p.is_nan() || p <= q { p } else { q }
 }
 
 fn fmax(p: f64, q: f64) -> f64 {
-    if p.is_nan() || p >= q {
-        p
-    } else {
-        q
-    }
+    if p.is_nan() || p >= q { p } else { q }
 }
 
 fn float_loop(op: Bin, x: &[f64], y: &[f64], ia: &[usize], ib: &[usize]) -> Data {

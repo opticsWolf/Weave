@@ -78,11 +78,7 @@ pub fn wrap(d: DType, v: i64) -> i64 {
 
 /// *x* as dtype *d* holds it (`float32` rounds).
 pub fn round_f(d: DType, x: f64) -> f64 {
-    if matches!(d, DType::F32 | DType::C64) {
-        x as f32 as f64
-    } else {
-        x
-    }
+    if matches!(d, DType::F32 | DType::C64) { x as f32 as f64 } else { x }
 }
 
 /// `np.can_cast(a, b, "safe")`.
@@ -417,11 +413,7 @@ pub fn shape_compact(shape: &[usize]) -> String {
 }
 
 fn int_to_f64(d: DType, i: i64) -> f64 {
-    if d == DType::U64 {
-        i as u64 as f64
-    } else {
-        i as f64
-    }
+    if d == DType::U64 { i as u64 as f64 } else { i as f64 }
 }
 
 /// `2^63` and `2^64` as `f64`: the bounds of `i64`'s and `u64`'s ranges, and
@@ -433,11 +425,7 @@ const U64_LIMIT: f64 = I64_LIMIT * 2.0;
 /// A float cast to an integer as NumPy does on x86 (truncation; NaN and
 /// out-of-range values give the minimum).
 pub fn f64_to_i64(x: f64) -> i64 {
-    if x.is_nan() || !(-I64_LIMIT..I64_LIMIT).contains(&x) {
-        i64::MIN
-    } else {
-        x as i64
-    }
+    if x.is_nan() || !(-I64_LIMIT..I64_LIMIT).contains(&x) { i64::MIN } else { x as i64 }
 }
 
 /// A float cast to a 32-bit or narrower integer (as C's conversion on x86:

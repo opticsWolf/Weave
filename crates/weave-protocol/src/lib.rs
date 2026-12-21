@@ -37,7 +37,7 @@ pub mod wire;
 
 pub use declaration::{canonical_json, is_extension_control_kind};
 pub use host::{HookKind, Host, UiEffect};
-pub use value::{to_json, FromValue, IntoValue, Value};
+pub use value::{FromValue, IntoValue, Value, to_json};
 
 /// The contract revision these types implement. The build tool writes it
 /// into a component's `contract` entry; each binding carries it (the

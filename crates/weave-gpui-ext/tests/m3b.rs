@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, hsla, prelude::*, px, AnyElement, App, ElementId, Entity, Render, TestAppContext, VisualTestContext,
-    Window, WindowHandle,
+    AnyElement, App, ElementId, Entity, Render, TestAppContext, VisualTestContext, Window, WindowHandle, div,
+    hsla, prelude::*, px,
 };
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_gpui_ext::{
-    render_opaque_fallback, render_unknown_body_fallback, render_unknown_dock_fallback, BodyCtx, BodyPlace,
-    BodyPlacement, BodyRenderer, ControlRenderer, DockCtx, DockExtension, DockSide, ExtensionHost,
-    ExtensionRegistry, FieldCtx, NoopHost, OpaqueFallback,
+    BodyCtx, BodyPlace, BodyPlacement, BodyRenderer, ControlRenderer, DockCtx, DockExtension, DockSide,
+    ExtensionHost, ExtensionRegistry, FieldCtx, NoopHost, OpaqueFallback, render_opaque_fallback,
+    render_unknown_body_fallback, render_unknown_dock_fallback,
 };
 use weave_view::form::field;
 use weave_view::geometry::RowSize;

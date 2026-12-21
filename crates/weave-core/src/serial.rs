@@ -21,10 +21,10 @@
 
 use std::collections::HashMap;
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 
 use crate::engine::{Engine, NodeId};
-use crate::kernels::{core::Source, Catalog};
+use crate::kernels::{Catalog, core::Source};
 use crate::node::{NodeSpec, PortSpec};
 use crate::value::Value;
 
@@ -91,10 +91,10 @@ pub fn save(engine: &Engine, nodes: Option<&[NodeId]>) -> Result<J, SerialError>
         let mut state = Map::new();
         let kernel_state = engine.node(id).map(|n| n.kernel_state()).unwrap_or_default();
         if class == PLAIN {
-            if let Value::Map(m) = &kernel_state {
-                if !m.is_empty() {
-                    state.insert("source_values".into(), kernel_state.to_json().unwrap_or(J::Null));
-                }
+            if let Value::Map(m) = &kernel_state
+                && !m.is_empty()
+            {
+                state.insert("source_values".into(), kernel_state.to_json().unwrap_or(J::Null));
             }
         } else {
             let mut data = Map::new();
@@ -112,10 +112,10 @@ pub fn save(engine: &Engine, nodes: Option<&[NodeId]>) -> Result<J, SerialError>
             if let Some(recent) = path_history_json(engine, id) {
                 state.insert("path_history".into(), recent);
             }
-            if !kernel_state.is_none() {
-                if let Some(j) = kernel_state.to_json() {
-                    state.insert("logic_state".into(), j);
-                }
+            if !kernel_state.is_none()
+                && let Some(j) = kernel_state.to_json()
+            {
+                state.insert("logic_state".into(), j);
             }
         }
         entries.push(json!({

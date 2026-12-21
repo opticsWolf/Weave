@@ -22,19 +22,15 @@ use weave_core::value::{Value, ValueMap};
 
 use crate::create::linspace_f64;
 use crate::math::{empty, input};
-use crate::nd::{self, fam, round_f, Data, Fam, Nd};
+use crate::nd::{self, Data, Fam, Nd, fam, round_f};
 use crate::reduce::{self, Axis};
-use crate::{entry, get_f64, get_i64, get_str, out, DynamicHooks};
+use crate::{DynamicHooks, entry, get_f64, get_i64, get_str, out};
 
 const BOOL_SUBTRACT: &str = "numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.";
 
 /// A float copy of *a* (`_as_float`): floats keep their dtype.
 fn as_float(a: &Nd) -> Nd {
-    if a.fam() == Fam::Float {
-        a.clone()
-    } else {
-        a.astype(DType::F64)
-    }
+    if a.fam() == Fam::Float { a.clone() } else { a.astype(DType::F64) }
 }
 
 /// An axis value checked against *ndim* (negative ones count from the end).
@@ -286,11 +282,7 @@ fn rule_width(rule: &str, s: &Sample, range: (f64, f64)) -> Result<f64, String> 
         "auto" => {
             let fd_bw = fd(s);
             let st = sturges(s)?;
-            if fd_bw != 0.0 {
-                fd_bw.min(st)
-            } else {
-                st
-            }
+            if fd_bw != 0.0 { fd_bw.min(st) } else { st }
         }
         "doane" => {
             if s.x.len() > 2 {
@@ -327,7 +319,7 @@ fn rule_width(rule: &str, s: &Sample, range: (f64, f64)) -> Result<f64, String> 
             ptp / best.0 as f64
         }
         other => {
-            return Err(format!("{} is not a valid estimator for `bins`", weave_stdlib::py::str_repr(other)))
+            return Err(format!("{} is not a valid estimator for `bins`", weave_stdlib::py::str_repr(other)));
         }
     })
 }

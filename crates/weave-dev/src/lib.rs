@@ -333,12 +333,11 @@ fn package_name(crate_dir: &Path) -> Result<String, String> {
         let t = line.trim();
         if t.starts_with('[') {
             in_package = t == "[package]";
-        } else if in_package {
-            if let Some(rest) = t.strip_prefix("name") {
-                if let Some(v) = rest.trim_start().strip_prefix('=') {
-                    return Ok(v.trim().trim_matches('"').to_string());
-                }
-            }
+        } else if in_package
+            && let Some(rest) = t.strip_prefix("name")
+            && let Some(v) = rest.trim_start().strip_prefix('=')
+        {
+            return Ok(v.trim().trim_matches('"').to_string());
         }
     }
     Err(format!("{}: no [package] name", path.display()))

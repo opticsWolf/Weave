@@ -10,7 +10,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 /// A refusal or a transport failure, as the API reports it.
 #[derive(Clone, Debug, PartialEq)]

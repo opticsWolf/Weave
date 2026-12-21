@@ -11,10 +11,10 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_core::declaration::{
-    ControlDecl, Declaration, Meta, OptionDecl, PortDecl, ShowWhen, StateDecl, StructureDecl, CONTROL_KINDS,
-    EXECUTIONS, FORMAT,
+    CONTROL_KINDS, ControlDecl, Declaration, EXECUTIONS, FORMAT, Meta, OptionDecl, PortDecl, ShowWhen,
+    StateDecl, StructureDecl,
 };
 
 fn schema() -> J {

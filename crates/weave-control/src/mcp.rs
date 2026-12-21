@@ -13,9 +13,9 @@
 //! `plugins.pin` is not a tool: a pin records a person's "always approve
 //! this build", and an MCP client is a model (D3).
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
-use crate::{Control, RpcError, Session, CONTRACT, REVISION};
+use crate::{CONTRACT, Control, REVISION, RpcError, Session};
 
 /// The MCP protocol revision this adapter speaks.
 pub const MCP_PROTOCOL: &str = "2025-06-18";

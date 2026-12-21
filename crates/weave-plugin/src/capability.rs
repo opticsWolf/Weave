@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 
 /// The capability names, as `weave-lint` lists them.
 pub use weave_lint::CAPABILITIES as NAMES;
@@ -120,11 +120,7 @@ impl Capabilities {
         // `*` is "any": a set that talks to whatever endpoint its user
         // configures says so, and the person reads it as such.
         let list = |s: &BTreeSet<String>, any: &str| {
-            if s.contains("*") {
-                any.to_string()
-            } else {
-                s.iter().cloned().collect::<Vec<_>>().join(", ")
-            }
+            if s.contains("*") { any.to_string() } else { s.iter().cloned().collect::<Vec<_>>().join(", ") }
         };
         let mut out = Vec::new();
         if !self.fs.is_empty() {

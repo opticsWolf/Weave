@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use crate::engine::{new_uid, Engine, EngineError, NodeId};
+use crate::engine::{Engine, EngineError, NodeId, new_uid};
 use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 use crate::node::{NodeState, Role, UiEffect};
 use crate::value::Value;
@@ -65,10 +65,11 @@ impl DocState {
     /// The live handle of `uid`. Survives nodes added behind the
     /// document's back (a graph load): the map is rebuilt on a miss.
     fn resolve(&mut self, eng: &Engine, uid: &str) -> Result<NodeId, DocError> {
-        if let Some(&id) = self.ids.get(uid) {
-            if eng.contains(id) && eng.node(id).map(|n| n.uid()).ok() == Some(uid) {
-                return Ok(id);
-            }
+        if let Some(&id) = self.ids.get(uid)
+            && eng.contains(id)
+            && eng.node(id).map(|n| n.uid()).ok() == Some(uid)
+        {
+            return Ok(id);
         }
         self.ids = eng
             .graph()

@@ -24,13 +24,13 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use serde::Serialize;
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::engine::Engine;
 use weave_core::kernels::Catalog;
 use weave_core::node::NodeState;
 use weave_core::value::Value;
 
-use super::ir::{graph_digest, Suite};
+use super::ir::{Suite, graph_digest};
 use super::{CompileOptions, CompilePlan, CompileTarget, WitContract};
 
 /// A project written to disk, ready for `cargo build`.
@@ -2362,10 +2362,10 @@ pub fn evaluate_plan(
                 .map_err(|e| format!("{}: {e}", node.uid))?
                 .set_kernel_state(&Value::from_json(&node.kernel_state));
         }
-        if node.state != "NORMAL" {
-            if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.node_mut(id).map(|mut n| n.set_state_quiet(state));
-            }
+        if node.state != "NORMAL"
+            && let Some(state) = NodeState::parse(&node.state)
+        {
+            let _ = engine.node_mut(id).map(|mut n| n.set_state_quiet(state));
         }
         ids.insert(node.uid.clone(), id);
     }
@@ -2410,10 +2410,10 @@ pub fn evaluate_plan(
     }
     engine.run_parallel(None, None);
     for node in &plan.graph.nodes {
-        if let Some(&id) = ids.get(&node.uid) {
-            if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
-                return Err(format!("{}: {err}", node.title));
-            }
+        if let Some(&id) = ids.get(&node.uid)
+            && let Ok(Some(err)) = engine.node(id).map(|n| n.last_error())
+        {
+            return Err(format!("{}: {err}", node.title));
         }
     }
     for node in &plan.graph.nodes {

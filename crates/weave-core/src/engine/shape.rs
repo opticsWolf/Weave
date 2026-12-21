@@ -101,11 +101,11 @@ impl<'a> ShapeSession<'a> {
     pub(super) fn set_param(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
         let old = self.topo.node(id)?.store.value(id, name)?;
         self.topo.n_mut(id).store.set_quiet(id, name, value)?;
-        if self.topo.n(id).structure_keys.iter().any(|k| k == name) {
-            if let Err(e) = self.reshape(id) {
-                self.topo.n_mut(id).store.set_quiet(id, name, old)?;
-                return Err(e);
-            }
+        if self.topo.n(id).structure_keys.iter().any(|k| k == name)
+            && let Err(e) = self.reshape(id)
+        {
+            self.topo.n_mut(id).store.set_quiet(id, name, old)?;
+            return Err(e);
         }
         self.fx.emit(Event::Param(id, name.to_string()));
         if !self.fx.host_driven {

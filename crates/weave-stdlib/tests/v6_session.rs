@@ -10,8 +10,8 @@
 use std::sync::Arc;
 
 use serde_json::Value as J;
-use weave_core::document::persist::to_text;
 use weave_core::document::Document;
+use weave_core::document::persist::to_text;
 use weave_core::engine::Engine;
 use weave_core::value::Value;
 

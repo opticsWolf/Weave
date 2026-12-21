@@ -459,11 +459,12 @@ impl Inner {
         // one entry per port per interruption, in the order it was sent.
         if let Some(Item::Stream { node: held_node, run_gen: held_run, port: held_port, chunks }) =
             state.queue.back_mut()
+            && *held_node == node
+            && *held_run == run_gen
+            && *held_port == port
         {
-            if *held_node == node && *held_run == run_gen && *held_port == port {
-                chunks.push(value);
-                return;
-            }
+            chunks.push(value);
+            return;
         }
         state.queue.push_back(Item::Stream { node, run_gen, port, chunks: vec![value] });
     }

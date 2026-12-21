@@ -32,15 +32,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use wasmtime::component::{Component, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use weave_array::Array;
-use weave_core::declaration::{ControlDecl, Declaration, Meta, PortDecl, StateDecl, FORMAT};
+use weave_core::declaration::{ControlDecl, Declaration, FORMAT, Meta, PortDecl, StateDecl};
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
-use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
+use crate::backend::{Backend, HookOutcome, read_declarations, versioned_copy};
 use crate::net::{LookupError, Policy, Use};
 
 /// An array lent to or made by a guest (`weave:node/types.blob`).
@@ -62,7 +62,7 @@ impl Blob {
 /// The array as an Arrow IPC stream of one record batch with one column
 /// (`value`), as weave-node 1.0's `blob.read` gives it.
 pub fn ipc_stream(array: &Array) -> Result<Vec<u8>, String> {
-    use arrow_array::{make_array, RecordBatch};
+    use arrow_array::{RecordBatch, make_array};
     use arrow_schema::ffi::FFI_ArrowSchema;
     use arrow_schema::{Field, Schema};
     let (ours_schema, ours_array) = weave_array::ffi::export(array);
@@ -764,11 +764,13 @@ pub(crate) fn engine(fuel: bool) -> &'static Engine {
         let weak = engine.weak();
         std::thread::Builder::new()
             .name("weave-wasm-epoch".into())
-            .spawn(move || loop {
-                std::thread::sleep(TICK);
-                match weak.upgrade() {
-                    Some(e) => e.increment_epoch(),
-                    None => return,
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(TICK);
+                    match weak.upgrade() {
+                        Some(e) => e.increment_epoch(),
+                        None => return,
+                    }
                 }
             })
             .expect("the epoch thread");
@@ -846,7 +848,7 @@ impl WasmBackend {
             Some(m) if m != wanted.minor => {
                 return Err(format!(
                     "the component is built against weave-node 1.{m}; its manifest entry says {revision}"
-                ))
+                ));
             }
             _ => {}
         }

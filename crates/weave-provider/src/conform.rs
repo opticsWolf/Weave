@@ -35,10 +35,10 @@
 //! Every finding is the shared findings record, as tier 1's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
 use weave_plugin::Component;
@@ -265,13 +265,11 @@ pub(crate) fn distance(a: &Value, b: &Value) -> Option<f64> {
             if !shape_ok {
                 return None;
             }
-            Some(va.iter().zip(&vb).fold(0.0f64, |m, (x, y)| {
-                if x.is_nan() && y.is_nan() {
-                    m
-                } else {
-                    m.max((x - y).abs())
-                }
-            }))
+            Some(
+                va.iter().zip(&vb).fold(0.0f64, |m, (x, y)| {
+                    if x.is_nan() && y.is_nan() { m } else { m.max((x - y).abs()) }
+                }),
+            )
         }
         _ => (a.to_json() == b.to_json()).then_some(0.0),
     }
@@ -279,11 +277,7 @@ pub(crate) fn distance(a: &Value, b: &Value) -> Option<f64> {
 
 pub(crate) fn short(v: &Value) -> String {
     let t = v.to_json().to_string();
-    if t.len() > 80 {
-        format!("{}...", &t[..77])
-    } else {
-        t
-    }
+    if t.len() > 80 { format!("{}...", &t[..77]) } else { t }
 }
 
 fn trap_rule(message: &str) -> Option<&'static str> {
@@ -572,10 +566,10 @@ fn run_example(
             report_displays(run, checked, &displays);
             report_hooks(run, checked, &outputs);
         }
-    } else if let Some(first) = first {
-        if !report_determinism(run, checked, first, &outputs) {
-            return None;
-        }
+    } else if let Some(first) = first
+        && !report_determinism(run, checked, first, &outputs)
+    {
+        return None;
     }
     Some(outputs)
 }

@@ -60,15 +60,15 @@ pub mod table;
 
 use std::collections::{BTreeMap, VecDeque};
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 use weave_core::document::{DocError, Document, Group, NodeSnapshot, Op};
-use weave_core::engine::{new_uid, Engine, EngineError, Event, NodeId};
+use weave_core::engine::{Engine, EngineError, Event, NodeId, new_uid};
 use weave_core::history::{Coalesce, HistoryEvent, Kind};
 use weave_core::node::{NodeState, Role};
 use weave_core::value::Value;
 
-pub use methods::{draft_event_specs, draft_method_specs, method_specs, EventSpec, MethodSpec};
-use ops::{op_from_json, op_to_json, Fields, OP_KINDS};
+pub use methods::{EventSpec, MethodSpec, draft_event_specs, draft_method_specs, method_specs};
+use ops::{Fields, OP_KINDS, op_from_json, op_to_json};
 
 /// The contract this crate serves.
 pub const CONTRACT: &str = "weave-control";
@@ -1012,12 +1012,11 @@ impl Control {
     /// does before it ([`Control::before`]).
     fn dispatch(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
         self.serves(method)?;
-        if let Some((prefix, name)) = method.split_once('.') {
-            if !name.is_empty() {
-                if let Some(call) = s.plugin_rpc(prefix) {
-                    return call(method, params, &std::sync::atomic::AtomicBool::new(false));
-                }
-            }
+        if let Some((prefix, name)) = method.split_once('.')
+            && !name.is_empty()
+            && let Some(call) = s.plugin_rpc(prefix)
+        {
+            return call(method, params, &std::sync::atomic::AtomicBool::new(false));
         }
         if let Some(reply) = custom_namespace(s, method, params) {
             return reply;

@@ -13,18 +13,14 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 /// *path* with forward slashes and no trailing slash (a bare root such as
 /// `/` or `C:/` keeps its own).
 fn posix(path: &str) -> String {
     let p = path.trim().replace('\\', "/");
     let trimmed = p.trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.ends_with(':') {
-        format!("{trimmed}/")
-    } else {
-        trimmed.to_string()
-    }
+    if trimmed.is_empty() || trimmed.ends_with(':') { format!("{trimmed}/") } else { trimmed.to_string() }
 }
 
 /// *path* resolved on disk, without Windows' `\\?\` prefix.

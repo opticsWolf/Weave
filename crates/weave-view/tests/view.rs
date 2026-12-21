@@ -4,10 +4,10 @@
 //! The toolkit-free front end on a native document: what a GPUI shell
 //! does, without GPUI.
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_view::{
-    form::{DisplayFormat, Widget},
     Button, CanvasView, Client, Form, Hit, LineClient, Local, Modifiers, Outcome, Point, Rect, Viewport,
+    form::{DisplayFormat, Widget},
 };
 
 fn view() -> CanvasView<Local> {
@@ -15,12 +15,13 @@ fn view() -> CanvasView<Local> {
 }
 
 fn add(v: &mut CanvasView<Local>, kind: &str, pos: (f64, f64), params: J) -> String {
-    let uid =
-        v.client.call("node.add", json!({"kind": kind, "pos": [pos.0, pos.1], "params": params})).unwrap()
-            ["uid"]
-            .as_str()
-            .unwrap()
-            .to_string();
+    let uid = v
+        .client
+        .call("node.add", json!({"kind": kind, "pos": [pos.0, pos.1], "params": params}))
+        .unwrap()["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
     v.sync().unwrap();
     uid
 }
@@ -271,7 +272,7 @@ fn a_multiline_text_row_is_a_tall_box_and_a_one_line_row_is_not() {
 
 #[test]
 fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
-    use weave_view::geometry::{node_box, Metrics};
+    use weave_view::geometry::{Metrics, node_box};
     use weave_view::graph::{NodeView, PortView};
     let long = "A rather long option, longer than a node";
     let rows = vec![json!({"kind": "choice", "name": "op", "label": "Operation", "role": "INTERNAL",
@@ -309,7 +310,7 @@ fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
 #[test]
 fn a_node_keeps_room_for_its_port_labels_and_its_title() {
     use weave_view::geometry::{
-        labels_least_width, port_label, RowSize, HEADER_ACTIONS_ROOM, PORT_LABEL_MAX_WIDTH,
+        HEADER_ACTIONS_ROOM, PORT_LABEL_MAX_WIDTH, RowSize, labels_least_width, port_label,
     };
     use weave_view::graph::{NodeView, PortView};
     let port = |n: &str, t: &str| PortView { name: n.into(), datatype: t.into(), connected: false };
@@ -651,7 +652,7 @@ fn python_values_are_written_as_python_writes_them() {
 #[test]
 fn a_line_client_reaches_a_server_over_tcp_and_is_pushed_events() {
     use weave_control::server::{Protocol, Server, TcpConfig};
-    use weave_control::{native::NativeSession, Control};
+    use weave_control::{Control, native::NativeSession};
     let mut server = Server::new();
     let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
     let serving = std::thread::spawn(move || {
@@ -714,7 +715,7 @@ fn a_note_that_says_it_dropped_events_makes_the_view_read_the_graph_again() {
 #[test]
 fn a_line_client_presents_the_token_a_server_asks_for() {
     use weave_control::server::{Protocol, Server, TcpConfig};
-    use weave_control::{native::NativeSession, Control};
+    use weave_control::{Control, native::NativeSession};
     let mut server = Server::new();
     let config = TcpConfig { token: Some("v13w-s3cret".to_string()), ..TcpConfig::loopback("127.0.0.1:0") };
     let addr = server.listen_tcp(config, Protocol::Control).unwrap();
@@ -981,12 +982,13 @@ fn a_group_is_one_node_over_its_members_panes() {
     let gb = v.layout.group(&g).expect("drawn as a node").clone();
     assert_eq!(gb.panes.len(), 2);
     assert!(gb.panes.iter().all(|(_, r)| r.x >= gb.rect.x && r.x + r.w <= gb.rect.x + gb.rect.w + 1e-9));
-    assert!(v
-        .layout
-        .boxes
-        .iter()
-        .filter(|b| b.uid == c || b.uid == m)
-        .all(|b| b.pane.as_deref() == Some(g.as_str())));
+    assert!(
+        v.layout
+            .boxes
+            .iter()
+            .filter(|b| b.uid == c || b.uid == m)
+            .all(|b| b.pane.as_deref() == Some(g.as_str()))
+    );
     // The wire inside is hidden; the one from outside ends on the
     // group's alias port for m.B, labelled "member · port".
     assert_eq!(v.layout.wires.len(), 1);
@@ -1649,8 +1651,8 @@ fn node_live_truncations_are_recorded_per_port_and_summed() {
 fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
     use std::cell::RefCell;
     use std::collections::VecDeque;
-    use weave_view::form::PROGRESS_STEPS;
     use weave_view::ViewError;
+    use weave_view::form::PROGRESS_STEPS;
 
     struct ScriptedClient {
         events: RefCell<VecDeque<J>>,

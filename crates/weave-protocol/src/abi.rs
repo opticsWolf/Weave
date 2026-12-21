@@ -50,17 +50,19 @@ impl WeaveBytes {
     /// # Safety
     /// `ptr` must point to `len` readable bytes for the returned lifetime.
     pub unsafe fn bytes<'a>(self) -> &'a [u8] {
-        if self.ptr.is_null() || self.len == 0 {
-            &[]
-        } else {
-            std::slice::from_raw_parts(self.ptr, self.len)
+        unsafe {
+            if self.ptr.is_null() || self.len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(self.ptr, self.len)
+            }
         }
     }
 
     /// # Safety
     /// As [`WeaveBytes::bytes`].
     pub unsafe fn text(self) -> Result<String, String> {
-        String::from_utf8(self.bytes().to_vec()).map_err(|e| format!("not UTF-8: {e}"))
+        unsafe { String::from_utf8(self.bytes().to_vec()).map_err(|e| format!("not UTF-8: {e}")) }
     }
 }
 
@@ -226,24 +228,27 @@ pub fn with_weave_value<R>(value: &Value, f: impl FnOnce(&mut WeaveValue) -> R) 
 /// # Safety
 /// The value's spans and Arrow structs must be valid.
 pub unsafe fn take(v: &mut WeaveValue) -> Result<Value, String> {
-    Ok(match v.tag {
-        WEAVE_NONE => Value::None,
-        WEAVE_BOOL => Value::Bool(v.integer != 0),
-        WEAVE_INT => Value::Int(v.integer),
-        WEAVE_FLOAT => Value::Float(v.number),
-        WEAVE_TEXT => Value::Text(v.text.text()?),
-        WEAVE_JSON => {
-            let text = v.text.text()?;
-            Value::Json(
-                serde_json::from_str(&text).map_err(|e| format!("a JSON value that does not parse: {e}"))?,
-            )
-        }
-        WEAVE_ARRAY => {
-            let array = std::mem::replace(&mut v.array, FfiArray::empty());
-            Value::Array(ffi::import(array, &v.schema).map_err(|e| e.0)?)
-        }
-        other => return Err(format!("value tag {other} is not one weave-node 1.1 has")),
-    })
+    unsafe {
+        Ok(match v.tag {
+            WEAVE_NONE => Value::None,
+            WEAVE_BOOL => Value::Bool(v.integer != 0),
+            WEAVE_INT => Value::Int(v.integer),
+            WEAVE_FLOAT => Value::Float(v.number),
+            WEAVE_TEXT => Value::Text(v.text.text()?),
+            WEAVE_JSON => {
+                let text = v.text.text()?;
+                Value::Json(
+                    serde_json::from_str(&text)
+                        .map_err(|e| format!("a JSON value that does not parse: {e}"))?,
+                )
+            }
+            WEAVE_ARRAY => {
+                let array = std::mem::replace(&mut v.array, FfiArray::empty());
+                Value::Array(ffi::import(array, &v.schema).map_err(|e| e.0)?)
+            }
+            other => return Err(format!("value tag {other} is not one weave-node 1.1 has")),
+        })
+    }
 }
 
 /// Read *count* named values at *items*, moving arrays out.
@@ -251,11 +256,13 @@ pub unsafe fn take(v: &mut WeaveValue) -> Result<Value, String> {
 /// # Safety
 /// `items` must point to `count` valid [`WeaveNamed`].
 pub unsafe fn take_all(items: *mut WeaveNamed, count: usize) -> Result<Vec<(String, Value)>, String> {
-    if items.is_null() || count == 0 {
-        return Ok(Vec::new());
+    unsafe {
+        if items.is_null() || count == 0 {
+            return Ok(Vec::new());
+        }
+        let items = std::slice::from_raw_parts_mut(items, count);
+        items.iter_mut().map(|n| Ok((n.name.text()?, take(&mut n.value)?))).collect()
     }
-    let items = std::slice::from_raw_parts_mut(items, count);
-    items.iter_mut().map(|n| Ok((n.name.text()?, take(&mut n.value)?))).collect()
 }
 
 /// What a [`WeaveResult`]'s `owner` holds.
@@ -269,13 +276,15 @@ struct Owner {
 /// # Safety
 /// `out` must be valid for writes.
 pub unsafe fn fill(out: *mut WeaveResult, ok: bool, packed: Packed, text: &str) {
-    let mut owner = Box::new(Owner { packed, text: text.as_bytes().into() });
-    let r = &mut *out;
-    r.ok = ok as i32;
-    r.count = owner.packed.items.len();
-    r.outputs = if r.count == 0 { std::ptr::null_mut() } else { owner.packed.items.as_mut_ptr() };
-    r.text = WeaveBytes::of(&owner.text);
-    r.owner = Box::into_raw(owner) as *mut c_void;
+    unsafe {
+        let mut owner = Box::new(Owner { packed, text: text.as_bytes().into() });
+        let r = &mut *out;
+        r.ok = ok as i32;
+        r.count = owner.packed.items.len();
+        r.outputs = if r.count == 0 { std::ptr::null_mut() } else { owner.packed.items.as_mut_ptr() };
+        r.text = WeaveBytes::of(&owner.text);
+        r.owner = Box::into_raw(owner) as *mut c_void;
+    }
 }
 
 /// Free a result this side filled (`weave_node_release`), releasing any
@@ -284,12 +293,14 @@ pub unsafe fn fill(out: *mut WeaveResult, ok: bool, packed: Packed, text: &str) 
 /// # Safety
 /// `result` must have been filled by [`fill`] in this same library.
 pub unsafe fn release(result: *mut WeaveResult) {
-    if result.is_null() {
-        return;
+    unsafe {
+        if result.is_null() {
+            return;
+        }
+        let r = &mut *result;
+        if !r.owner.is_null() {
+            drop(Box::from_raw(r.owner as *mut Owner));
+        }
+        *r = WeaveResult::empty();
     }
-    let r = &mut *result;
-    if !r.owner.is_null() {
-        drop(Box::from_raw(r.owner as *mut Owner));
-    }
-    *r = WeaveResult::empty();
 }

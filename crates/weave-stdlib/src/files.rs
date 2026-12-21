@@ -8,8 +8,8 @@
 //! `weave.library.file_access` they emit.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
@@ -32,11 +32,7 @@ fn mode_index(mode: &str) -> usize {
 /// `posix(path)`: `Path(str(path)).as_posix()`.
 pub fn posix(path: &str) -> String {
     let p = PyPath::new(path).to_string();
-    if cfg!(windows) {
-        p.replace('\\', "/")
-    } else {
-        p
-    }
+    if cfg!(windows) { p.replace('\\', "/") } else { p }
 }
 
 /// `Path(p).parts` as compared by `relative_to` (case-blind on Windows).
@@ -46,11 +42,7 @@ fn parts(path: &str) -> Vec<String> {
     let mut rest = p.as_str();
     // The anchor (`C:/`, `//server/share/`, `/`) is one part.
     let anchor_len = if cfg!(windows) && p.len() >= 2 && p.as_bytes()[1] == b':' {
-        if p[2..].starts_with('/') {
-            3
-        } else {
-            2
-        }
+        if p[2..].starts_with('/') { 3 } else { 2 }
     } else if p.starts_with('/') {
         1
     } else {
@@ -174,20 +166,12 @@ fn coerce_path_list(v: &Value) -> Vec<String> {
                 _ => py::str(v),
             };
             let t = t.trim();
-            if t.is_empty() {
-                Vec::new()
-            } else {
-                vec![t.to_string()]
-            }
+            if t.is_empty() { Vec::new() } else { vec![t.to_string()] }
         }
         Value::List(l) => l.iter().map(|p| py::str(p).trim().to_string()).filter(|s| !s.is_empty()).collect(),
         other => {
             let t = py::str(other).trim().to_string();
-            if t.is_empty() {
-                Vec::new()
-            } else {
-                vec![t]
-            }
+            if t.is_empty() { Vec::new() } else { vec![t] }
         }
     }
 }
@@ -226,11 +210,7 @@ impl Kernel for FileSelector {
         } else {
             let single = get(inputs, "root_path");
             let single = if py::truthy(single) { py::str(single).trim().to_string() } else { String::new() };
-            if single.is_empty() {
-                Vec::new()
-            } else {
-                vec![single]
-            }
+            if single.is_empty() { Vec::new() } else { vec![single] }
         };
         self.upstream.store(!upstream.is_empty(), Ordering::SeqCst);
         ctx.display("path_modes", scope(&roots, None));
@@ -442,11 +422,11 @@ impl Kernel for FileKeywordSearch {
         let mut valid = Vec::new();
         for f in files {
             let path = PyPath::of(f).to_string();
-            if let Ok(meta) = std::fs::metadata(&path) {
-                if meta.is_file() {
-                    total_bytes += meta.len();
-                    valid.push(path);
-                }
+            if let Ok(meta) = std::fs::metadata(&path)
+                && meta.is_file()
+            {
+                total_bytes += meta.len();
+                valid.push(path);
             }
         }
         if valid.is_empty() || total_bytes == 0 {
@@ -467,17 +447,13 @@ impl Kernel for FileKeywordSearch {
             }
             let Ok(meta) = std::fs::metadata(path) else { continue };
             // A binary file is skipped, but its bytes count as done.
-            if is_text_file(path) {
-                if let Some(text) = read_any(path) {
-                    if text.to_lowercase().contains(&needle) {
-                        let contexts = extract_context(&text, &keyword, limit);
-                        if !contexts.is_empty() {
-                            results.insert(
-                                path.clone(),
-                                Value::list(contexts.into_iter().map(Value::str).collect()),
-                            );
-                        }
-                    }
+            if is_text_file(path)
+                && let Some(text) = read_any(path)
+                && text.to_lowercase().contains(&needle)
+            {
+                let contexts = extract_context(&text, &keyword, limit);
+                if !contexts.is_empty() {
+                    results.insert(path.clone(), Value::list(contexts.into_iter().map(Value::str).collect()));
                 }
             }
             processed += meta.len();

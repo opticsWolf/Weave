@@ -48,10 +48,10 @@
 //! [`LiveChannel::take`]).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use indexmap::IndexMap;
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_core::engine::{Engine, Job, NodeId};
 use weave_core::node::{LiveEffect, LiveFrame, NodeState};
 use weave_core::value::Value;

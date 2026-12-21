@@ -75,9 +75,5 @@ pub fn unreviewed(declaration: &serde_json::Value) -> bool {
 /// with "(unreviewed)" for a scratch set's kinds.
 pub fn kind_label(kind: &str, declaration: Option<&serde_json::Value>) -> String {
     let name = declaration.and_then(|d| d["meta"]["name"].as_str()).unwrap_or(kind);
-    if declaration.is_some_and(unreviewed) {
-        format!("{name} (unreviewed)")
-    } else {
-        name.to_string()
-    }
+    if declaration.is_some_and(unreviewed) { format!("{name} (unreviewed)") } else { name.to_string() }
 }

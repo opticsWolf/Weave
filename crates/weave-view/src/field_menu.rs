@@ -22,9 +22,9 @@
 //! ([`encode`], [`decode`]): a scalar as text, a list as one CSV row, a
 //! table as CSV rows, anything else as compact JSON.
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
-use crate::form::{py_float, py_str, Field, Widget};
+use crate::form::{Field, Widget, py_float, py_str};
 
 /// What a field menu entry does.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +50,7 @@ pub enum FieldCommand {
 /// The permission tree entries of *field*, for *row* (the selected row's
 /// path, if any); none for any other field, or a read-only one.
 pub fn access_entries(field: &Field, row: Option<&str>) -> Vec<FieldEntry> {
-    use crate::permissions::{ceiling_for, MODE_ORDER};
+    use crate::permissions::{MODE_ORDER, ceiling_for};
     let Widget::PermissionTree { scope } = &field.widget else { return Vec::new() };
     if !field.enabled {
         return row
@@ -207,10 +207,10 @@ pub fn apply(
         (FieldCommand::PasteValue, _) => {
             let value = decode(clipboard?);
             // A choice takes an option's text as well as its value.
-            if let (Widget::Choice { items }, Some(text)) = (&field.widget, value.as_str()) {
-                if let Some(i) = items.iter().position(|(t, _)| t == text) {
-                    return Some(json!(i));
-                }
+            if let (Widget::Choice { items }, Some(text)) = (&field.widget, value.as_str())
+                && let Some(i) = items.iter().position(|(t, _)| t == text)
+            {
+                return Some(json!(i));
             }
             if matches!(field.widget, Widget::Float { .. } | Widget::Int { .. }) && !value.is_number() {
                 return None;
@@ -238,11 +238,7 @@ fn cell(v: &J) -> String {
         J::Null => String::new(),
         other => scalar(other),
     };
-    if text.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", text.replace('"', "\"\""))
-    } else {
-        text
-    }
+    if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
 }
 
 fn scalar(v: &J) -> String {

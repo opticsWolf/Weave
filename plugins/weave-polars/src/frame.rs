@@ -117,16 +117,16 @@ impl Frame {
         if names.len() != columns.len() {
             return Err(format!("{} names for {} columns", names.len(), columns.len()));
         }
-        if let Some(first) = columns.first() {
-            if let Some(c) = columns.iter().position(|c| c.len() != first.len()) {
-                return Err(format!(
-                    "column {:?} has {} rows, column {:?} {}",
-                    names[c],
-                    columns[c].len(),
-                    names[0],
-                    first.len()
-                ));
-            }
+        if let Some(first) = columns.first()
+            && let Some(c) = columns.iter().position(|c| c.len() != first.len())
+        {
+            return Err(format!(
+                "column {:?} has {} rows, column {:?} {}",
+                names[c],
+                columns[c].len(),
+                names[0],
+                first.len()
+            ));
         }
         Ok(Frame { names, columns })
     }

@@ -25,10 +25,10 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
 use crate::math::{empty, shape_status};
-use crate::nd::{self, fam, Data, Fam, Nd};
+use crate::nd::{self, Data, Fam, Nd, fam};
 use crate::ufunc::divmod;
 use crate::views::clamp_dims;
-use crate::{entry, get, get_f64, get_i64, get_str, out, DynamicHooks};
+use crate::{DynamicHooks, entry, get, get_f64, get_i64, get_str, out};
 
 fn dtype_of(name: &str) -> Result<DType, String> {
     DType::from_name(name).ok_or_else(|| format!("data type '{name}' not understood"))
@@ -114,6 +114,9 @@ impl Kernel for ArrayNode {
 
 // --- constants --------------------------------------------------------------
 
+// NumPy's math constants are deliberate literals (several match std constants
+// the approx_constant lint wants named).
+#[allow(clippy::approx_constant)]
 const MATH: &[(&str, f64, &str)] = &[
     ("pi", PI, "Pi  ≈ 3.14159265…"),
     ("tau", 2.0 * PI, "Tau = 2π  ≈ 6.28318530…"),
@@ -835,10 +838,10 @@ fn pink_noise(rows: usize, n: usize) -> Vec<f64> {
         }
         // The first and (for an even length) the last term are real.
         spec[0].im = 0.0;
-        if n % 2 == 0 {
-            if let Some(last) = spec.last_mut() {
-                last.im = 0.0;
-            }
+        if n.is_multiple_of(2)
+            && let Some(last) = spec.last_mut()
+        {
+            last.im = 0.0;
         }
         let mut y = inv.make_output_vec();
         inv.process(&mut spec, &mut y).expect("the FFT sizes match");

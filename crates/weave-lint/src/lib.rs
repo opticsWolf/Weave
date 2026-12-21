@@ -24,10 +24,10 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 use weave_core::declaration::{
-    is_extension_control_kind, is_valid_control_kind, ControlDecl, Declaration, CONTROL_KINDS,
-    DISPLAY_FORMATS, EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
+    CONTROL_KINDS, ControlDecl, DISPLAY_FORMATS, Declaration, EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
+    is_extension_control_kind, is_valid_control_kind,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -221,16 +221,16 @@ fn ports_and_names(cx: &mut Ctx<'_>) {
                     &loc,
                     format!("port type {:?} is not a lower-case type name", p.datatype),
                 );
-            } else if let Some(known) = &cx.opts.known_types {
-                if !known.contains(&p.datatype) {
-                    cx.add(
-                        "WL130",
-                        Severity::Warning,
-                        &loc,
-                        format!("port type {:?} is not registered", p.datatype),
-                    );
-                    cx.fix("register it (a [types] schema in the plugin manifest, or PortRegistry)");
-                }
+            } else if let Some(known) = &cx.opts.known_types
+                && !known.contains(&p.datatype)
+            {
+                cx.add(
+                    "WL130",
+                    Severity::Warning,
+                    &loc,
+                    format!("port type {:?} is not registered", p.datatype),
+                );
+                cx.fix("register it (a [types] schema in the plugin manifest, or PortRegistry)");
             }
         }
     }
@@ -417,10 +417,10 @@ fn numbers(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
     if let (Some(lo), Some(hi)) = (c.minimum, c.maximum) {
         if lo > hi {
             cx.add("WL121", Severity::Error, &loc, format!("minimum {lo} is above maximum {hi}"));
-        } else if let Some(v) = c.default.as_ref().and_then(J::as_f64) {
-            if v < lo || v > hi {
-                cx.add("WL121", Severity::Error, &loc, format!("default {v} is outside {lo} .. {hi}"));
-            }
+        } else if let Some(v) = c.default.as_ref().and_then(J::as_f64)
+            && (v < lo || v > hi)
+        {
+            cx.add("WL121", Severity::Error, &loc, format!("default {v} is outside {lo} .. {hi}"));
         }
     }
     if c.step.is_some_and(|s| s <= 0.0) {
@@ -442,10 +442,10 @@ fn choice(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         return;
     }
     let values: Vec<&J> = options.iter().map(|o| &o.value).collect();
-    if let Some(default) = c.default.as_ref().filter(|d| !d.is_null()) {
-        if !values.contains(&default) {
-            cx.add("WL122", Severity::Error, &loc, format!("default {default} is not an option"));
-        }
+    if let Some(default) = c.default.as_ref().filter(|d| !d.is_null())
+        && !values.contains(&default)
+    {
+        cx.add("WL122", Severity::Error, &loc, format!("default {default} is not an option"));
     }
     for (j, v) in values.iter().enumerate() {
         if values[..j].contains(v) {
@@ -951,10 +951,12 @@ mod tests {
         let first = check_manifest(&manifest, std::slice::from_ref(&d), &Options::default()).unwrap();
         assert_eq!(rules(&first), ["WL504", "WL501"], "unrecorded, and a vanished class");
         let recorded = update_manifest(&manifest, std::slice::from_ref(&d)).unwrap();
-        assert!(check_manifest(&recorded, std::slice::from_ref(&d), &Options::default())
-            .unwrap()
-            .iter()
-            .all(|f| f.kind == "Gone"));
+        assert!(
+            check_manifest(&recorded, std::slice::from_ref(&d), &Options::default())
+                .unwrap()
+                .iter()
+                .all(|f| f.kind == "Gone")
+        );
 
         let mut changed = d.clone();
         changed.controls[3].name = Some("count".into()); // a saved value renamed

@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use weave_lint::{Finding, Severity};
 
-use crate::manifest::{finding, Manifest};
+use crate::manifest::{Manifest, finding};
 
 pub const CONTRACT: &str = "weave-agent-ui/1";
 

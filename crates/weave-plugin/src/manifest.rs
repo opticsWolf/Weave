@@ -20,12 +20,12 @@ use std::path::{Path, PathBuf};
 
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Deserializer};
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_contracts::{ContractRef, Policy};
 use weave_lint::{Finding, Severity};
 
 use crate::capability::Capabilities;
-use crate::ui::{UiDeclaration, CONTRACT as UI_CONTRACT};
+use crate::ui::{CONTRACT as UI_CONTRACT, UiDeclaration};
 
 /// The file a plugin set has at its root.
 pub const FILE_NAME: &str = "weave-plugin.toml";
@@ -554,11 +554,7 @@ impl Written {
 
 /// `plugin.publisher`: a path, or the key on its own at the root.
 fn join(at: &str, key: &str) -> String {
-    if at.is_empty() {
-        key.to_string()
-    } else {
-        format!("{at}.{key}")
-    }
+    if at.is_empty() { key.to_string() } else { format!("{at}.{key}") }
 }
 
 /// The keys each table of the format knows. Anything else is `WL301`.
@@ -1043,10 +1039,10 @@ fn read_component(
     });
     let nodes = read.strings(&component.nodes, "nodes", location);
     let sha256 = read.str(&component.sha256, "sha256", location, false);
-    if let Some(digest) = &sha256 {
-        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
-            read.error("WL312", &format!("{location}.sha256"), "a lower-case hex SHA-256");
-        }
+    if let Some(digest) = &sha256
+        && (digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    {
+        read.error("WL312", &format!("{location}.sha256"), "a lower-case hex SHA-256");
     }
     // A component missing its provider or contract is not loaded, but every
     // finding above is the caller's either way.

@@ -17,9 +17,9 @@ pub mod control;
 pub mod dock;
 pub mod registry;
 
-pub use body::{render_unknown_body_fallback, BodyCtx, BodyPlace, BodyPlacement, BodyRenderer};
-pub use control::{render_opaque_fallback, ControlRenderer, FieldCtx, OpaqueFallback};
-pub use dock::{render_unknown_dock_fallback, DockCtx, DockExtension, DockSide};
+pub use body::{BodyCtx, BodyPlace, BodyPlacement, BodyRenderer, render_unknown_body_fallback};
+pub use control::{ControlRenderer, FieldCtx, OpaqueFallback, render_opaque_fallback};
+pub use dock::{DockCtx, DockExtension, DockSide, render_unknown_dock_fallback};
 pub use registry::ExtensionRegistry;
 
 use gpui_kit::App;

@@ -17,7 +17,7 @@
 //! `weave_array::text` writes it, and a hand-built cell as Python's
 //! `str` (`true` / `false`, nothing empty).
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use std::sync::Arc;
 use weave_core::array::Array;
 use weave_core::value::{Opaque, Table, Value};

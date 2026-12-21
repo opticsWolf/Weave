@@ -422,11 +422,7 @@ fn loaded_node(entry: &Json) -> Option<LoadedNode> {
             for key in ["document", "id", "class", "uid", "kind"] {
                 record.remove(key);
             }
-            if record.is_empty() {
-                Json::Null
-            } else {
-                Json::Object(record)
-            }
+            if record.is_empty() { Json::Null } else { Json::Object(record) }
         }
         _ => Json::Null,
     };
@@ -922,10 +918,10 @@ fn datatype_for(node: &GraphNode, name: &str) -> String {
     if let Some(datatype) = node.input(name).or_else(|| node.output(name)) {
         return canonical_datatype(datatype);
     }
-    if let Some(control) = classes().get(&node.class_name).and_then(|info| info.control(name)) {
-        if let Some(datatype) = &control.datatype {
-            return canonical_datatype(datatype);
-        }
+    if let Some(control) = classes().get(&node.class_name).and_then(|info| info.control(name))
+        && let Some(datatype) = &control.datatype
+    {
+        return canonical_datatype(datatype);
     }
     match node.params.get(name) {
         Some(Json::Bool(_)) => "bool",

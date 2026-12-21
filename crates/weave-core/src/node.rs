@@ -17,8 +17,8 @@
 //! A kernel is `Send`: the engine may move it to a worker thread for one
 //! computation and back (see `Engine::prepare` / `Job::run`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::value::{Value, ValueMap};
 

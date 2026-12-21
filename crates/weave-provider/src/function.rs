@@ -30,7 +30,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::wasm::{classify_error, engine, wasi_linker, GuestState, HostAbort, Sandbox};
+use crate::wasm::{GuestState, HostAbort, Sandbox, classify_error, engine, wasi_linker};
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -183,11 +183,7 @@ impl FunctionComponent {
 }
 
 fn list_or_none(names: &[&str]) -> String {
-    if names.is_empty() {
-        "none".into()
-    } else {
-        names.join(", ")
-    }
+    if names.is_empty() { "none".into() } else { names.join(", ") }
 }
 
 // --- the canvas node ----------------------------------------------------------
@@ -205,10 +201,10 @@ fn loaded(path: &Path) -> Result<Arc<FunctionComponent>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let key = (meta.modified().ok(), meta.len());
     let cache = CACHE.get_or_init(Default::default);
-    if let Some((k, c)) = cache.lock().unwrap().get(path) {
-        if *k == key {
-            return Ok(c.clone());
-        }
+    if let Some((k, c)) = cache.lock().unwrap().get(path)
+        && *k == key
+    {
+        return Ok(c.clone());
     }
     let c = Arc::new(FunctionComponent::open(path, Sandbox::default(), FnLimits::default())?);
     cache.lock().unwrap().insert(path.to_path_buf(), (key, c.clone()));

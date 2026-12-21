@@ -65,15 +65,15 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
-use crate::{is_builtin_namespace, mcp, Control, PluginRpc, RpcError, Session};
+use crate::{Control, PluginRpc, RpcError, Session, is_builtin_namespace, mcp};
 
 /// The longest line served when a [`TcpConfig`] names none: 16 MiB.
 pub const DEFAULT_MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -551,17 +551,17 @@ impl Server {
                 format!("{}: no address", config.addr),
             ));
         }
-        if !config.allow_remote {
-            if let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback()) {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!(
-                        "{}: {} is not a loopback address: --allow-remote serves the network",
-                        config.addr,
-                        remote.ip()
-                    ),
-                ));
-            }
+        if !config.allow_remote
+            && let Some(remote) = addrs.iter().find(|a| !a.ip().is_loopback())
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{}: {} is not a loopback address: --allow-remote serves the network",
+                    config.addr,
+                    remote.ip()
+                ),
+            ));
         }
         let listener = TcpListener::bind(&addrs[..])?;
         let local = listener.local_addr()?;
@@ -813,10 +813,10 @@ impl Server {
             flushed = finished_writing(finished.as_ref(), WRITER_EXIT);
         }
         drop(socket);
-        if let Some(w) = writer {
-            if flushed {
-                let _ = w.join();
-            }
+        if let Some(w) = writer
+            && flushed
+        {
+            let _ = w.join();
         }
     }
 
@@ -948,7 +948,12 @@ impl Server {
                 if connection.transport == Transport::Tcp
                     && !connection.allow_namespaces.iter().any(|allowed| allowed == prefix)
                 {
-                    let error = RpcError::new(RpcError::TRANSPORT_FORBIDDEN, format!("{prefix}.* is not served over TCP: start the server with --allow-namespace {prefix}"));
+                    let error = RpcError::new(
+                        RpcError::TRANSPORT_FORBIDDEN,
+                        format!(
+                            "{prefix}.* is not served over TCP: start the server with --allow-namespace {prefix}"
+                        ),
+                    );
                     self.reply(conn, error_response(id_of(msg), error), false);
                     return true;
                 }
@@ -1238,7 +1243,7 @@ fn readable(stream: &TcpStream, wait: Duration) -> std::io::Result<bool> {
     type Nfds = core::ffi::c_ulong;
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     type Nfds = core::ffi::c_uint;
-    extern "C" {
+    unsafe extern "C" {
         fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
     }
     let mut fd = PollFd { fd: stream.as_raw_fd(), events: POLLIN, revents: 0 };
@@ -1265,7 +1270,7 @@ fn readable(stream: &TcpStream, wait: Duration) -> std::io::Result<bool> {
     /// Normal data readable (`POLLIN` is not accepted by every Winsock).
     const POLLRDNORM: i16 = 0x0100;
     #[link(name = "ws2_32")]
-    extern "system" {
+    unsafe extern "system" {
         fn WSAPoll(fds: *mut WsaPollFd, nfds: u32, timeout: i32) -> i32;
     }
     let mut fd = WsaPollFd { fd: stream.as_raw_socket() as usize, events: POLLRDNORM, revents: 0 };
@@ -1786,7 +1791,10 @@ impl TokenSource {
             ),
             TokenSource::Flag => format!("{program}: TCP connections authenticated (token from --token)"),
             TokenSource::FlagFile(path) => {
-                format!("{program}: TCP connections authenticated (token from --token-file {})", path.display())
+                format!(
+                    "{program}: TCP connections authenticated (token from --token-file {})",
+                    path.display()
+                )
             }
             TokenSource::Env => {
                 format!("{program}: TCP connections authenticated (token from WEAVE_CONTROL_TOKEN)")
@@ -2092,11 +2100,7 @@ fn host_label() -> String {
         .take(64)
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    if label.is_empty() {
-        "local".to_string()
-    } else {
-        label
-    }
+    if label.is_empty() { "local".to_string() } else { label }
 }
 
 /// This machine's name as the platform reports it, or empty when it cannot be
@@ -2106,7 +2110,7 @@ fn host_label() -> String {
 fn host_name() -> String {
     #[cfg(unix)]
     {
-        extern "C" {
+        unsafe extern "C" {
             fn gethostname(name: *mut core::ffi::c_char, len: usize) -> i32;
         }
         let mut buf = [0u8; 256];
@@ -2146,7 +2150,7 @@ fn host_name() -> String {
 fn process_alive(pid: u32) -> bool {
     /// No such process: the one answer that means "gone".
     const ESRCH: i32 = 3;
-    extern "C" {
+    unsafe extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
     // SAFETY: `kill` only reads its two integers; signal `0` sends nothing.
@@ -2169,7 +2173,7 @@ fn process_alive(pid: u32) -> bool {
     /// `OpenProcess` for a pid nobody has.
     const ERROR_INVALID_PARAMETER: i32 = 87;
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
         fn GetExitCodeProcess(process: *mut core::ffi::c_void, code: *mut u32) -> i32;
         fn CloseHandle(object: *mut core::ffi::c_void) -> i32;
@@ -2257,7 +2261,7 @@ fn random_bytes(buf: &mut [u8]) -> std::io::Result<()> {
 
 #[cfg(windows)]
 #[link(name = "bcrypt")]
-extern "system" {
+unsafe extern "system" {
     /// The system's cryptographically secure generator (`bcrypt.h`).
     fn BCryptGenRandom(algorithm: *mut core::ffi::c_void, buffer: *mut u8, len: u32, flags: u32) -> i32;
 }

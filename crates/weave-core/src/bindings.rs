@@ -187,10 +187,10 @@ impl Bindings {
     }
 
     pub fn close(&mut self, surface: SurfaceId) {
-        if let Some(s) = self.surfaces.remove(&surface) {
-            if self.surface_count(&s.uid) == 0 {
-                self.shown.retain(|(u, _), _| u != &s.uid);
-            }
+        if let Some(s) = self.surfaces.remove(&surface)
+            && self.surface_count(&s.uid) == 0
+        {
+            self.shown.retain(|(u, _), _| u != &s.uid);
         }
     }
 

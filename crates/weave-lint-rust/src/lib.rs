@@ -39,7 +39,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -258,20 +258,19 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
                 "return Err(...) with `?` so the node says why",
             );
         }
-        if matches!(method.as_str(), "lock" | "write" | "borrow_mut" | "set" | "get_or_init") {
-            if let syn::Expr::Path(p) = &*e.receiver {
-                if p.path.segments.len() == 1 {
-                    let name = p.path.segments[0].ident.to_string();
-                    if self.statics.all.contains(&name) && !self.statics.mutable.contains(&name) {
-                        self.push(
-                            "WL514",
-                            "warning",
-                            e.method.span(),
-                            format!("compute uses static {name} ({method})"),
-                            "keep state in the node's saved state (ctx.set_state)",
-                        );
-                    }
-                }
+        if matches!(method.as_str(), "lock" | "write" | "borrow_mut" | "set" | "get_or_init")
+            && let syn::Expr::Path(p) = &*e.receiver
+            && p.path.segments.len() == 1
+        {
+            let name = p.path.segments[0].ident.to_string();
+            if self.statics.all.contains(&name) && !self.statics.mutable.contains(&name) {
+                self.push(
+                    "WL514",
+                    "warning",
+                    e.method.span(),
+                    format!("compute uses static {name} ({method})"),
+                    "keep state in the node's saved state (ctx.set_state)",
+                );
             }
         }
         syn::visit::visit_expr_method_call(self, e);

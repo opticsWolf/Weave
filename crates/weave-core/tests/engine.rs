@@ -3,8 +3,8 @@
 
 //! Engine semantics, rule by rule against the V6 Python engine (`DataFlowCore`).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weave_core::engine::{CastHook, Engine, Event, NodeId, NodeValues, Pulled};
 use weave_core::kernels::Catalog;
@@ -147,8 +147,8 @@ fn passthrough_maps_by_name_then_index_then_first_value() {
     eng.connect(s, "out", p, "in", true).unwrap();
     eng.set_state(p, NodeState::Passthrough).unwrap();
     assert_eq!(eng.request(p, "in").unwrap(), Value::Float(7.0)); // by name
-                                                                  // index 1: "other" is a string, output is float -> incompatible ->
-                                                                  // falls to the first non-None input.
+    // index 1: "other" is a string, output is float -> incompatible ->
+    // falls to the first non-None input.
     assert_eq!(eng.request(p, "second").unwrap(), Value::Float(7.0));
     assert_eq!(eng.request(p, "third").unwrap(), Value::Float(7.0));
 }
@@ -1228,13 +1228,13 @@ mod detached {
         assert!(eng.prepare_live(n, tx.clone()).unwrap().is_none());
 
         // The frames the task sent carry the job's run_gen and apply.
-        let gen = eng.node(n).unwrap().run_gen();
+        let generation = eng.node(n).unwrap().run_gen();
         let mut ending = None;
         let deadline = Instant::now() + Duration::from_secs(10);
         while ending.is_none() {
             assert!(Instant::now() < deadline, "the run never ended");
             let Ok(frame) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no frame") };
-            assert_eq!((frame.node, frame.run_gen), (n, gen));
+            assert_eq!((frame.node, frame.run_gen), (n, generation));
             match frame.effect {
                 LiveEffect::Complete(outcome) => ending = Some(*outcome),
                 _ => assert!(eng.apply_live(&frame).unwrap(), "an active detached run applies"),
@@ -1245,7 +1245,7 @@ mod detached {
         assert_eq!(eng.node_mut(n).unwrap().take_streams().len(), 3);
 
         let ending = ending.expect("the run ended");
-        assert!(eng.finish_detached(n, gen, ending).unwrap(), "the ending applies");
+        assert!(eng.finish_detached(n, generation, ending).unwrap(), "the ending applies");
         assert!(!eng.node(n).unwrap().is_detached());
         assert!(!eng.node(n).unwrap().is_computing());
         assert!(!eng.node(n).unwrap().is_dirty(), "done: the node is clean");
@@ -1253,7 +1253,7 @@ mod detached {
         assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("chat:done"));
         assert_eq!(eng.node(n).unwrap().kernel_state(), Value::str("chat-state"), "the run's state is kept");
         // A second ending for the same generation has nothing to apply to.
-        assert!(!eng.finish_detached(n, gen, DetachedOutcome::done(ValueMap::new())).unwrap());
+        assert!(!eng.finish_detached(n, generation, DetachedOutcome::done(ValueMap::new())).unwrap());
     }
 
     #[test]
@@ -1264,10 +1264,10 @@ mod detached {
         let n = eng.add_node(&spec, Box::new(kernel));
         let (tx, rx) = std::sync::mpsc::channel();
         evaluate(&mut eng, n, &tx);
-        let gen = eng.node(n).unwrap().run_gen();
+        let generation = eng.node(n).unwrap().run_gen();
 
         // An ending from another generation of the node.
-        assert!(!eng.finish_detached(n, gen + 7, DetachedOutcome::done(ValueMap::new())).unwrap());
+        assert!(!eng.finish_detached(n, generation + 7, DetachedOutcome::done(ValueMap::new())).unwrap());
         assert!(eng.node(n).unwrap().is_detached(), "the run out is still the node's");
         assert_eq!(eng.node(n).unwrap().cached("out"), Value::None);
 
@@ -1310,8 +1310,8 @@ mod detached {
         assert!(cancelled.lock().unwrap().is_empty(), "no cancel hook was called");
 
         // The run's ending clears it.
-        let gen = eng.node(n).unwrap().run_gen();
-        assert!(eng.finish_detached(n, gen, DetachedOutcome::done(ValueMap::new())).unwrap());
+        let generation = eng.node(n).unwrap().run_gen();
+        assert!(eng.finish_detached(n, generation, DetachedOutcome::done(ValueMap::new())).unwrap());
         assert!(!eng.node(n).unwrap().inputs_changed());
     }
 
@@ -1379,14 +1379,14 @@ mod detached {
         evaluate(&mut eng, n, &tx);
         assert!(eng.node(below).unwrap().is_dirty());
 
-        let gen = eng.node(n).unwrap().run_gen();
+        let generation = eng.node(n).unwrap().run_gen();
         let outcome = DetachedOutcome::Complete {
             outputs: ValueMap::from([("out".to_string(), Value::str("hi"))]),
             pulses: vec![("done".to_string(), Value::str("go"))],
             displays: vec![("status".to_string(), Value::str("done"))],
             state: None,
         };
-        assert!(eng.finish_detached(n, gen, outcome).unwrap());
+        assert!(eng.finish_detached(n, generation, outcome).unwrap());
         assert_eq!(woken.load(Ordering::SeqCst), 1, "the pulse ran the manual node wired to it");
         assert_eq!(eng.node(manual).unwrap().cached("out"), Value::str("pulsed"));
         assert_eq!(eng.request(below, "out").unwrap(), Value::str("hi!"), "downstream reads the outputs");

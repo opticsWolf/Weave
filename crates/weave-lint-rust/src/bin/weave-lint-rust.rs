@@ -27,7 +27,9 @@ fn main() {
             "--no-clippy" => no_clippy = true,
             "--target-dir" => target = args.next().map(PathBuf::from),
             "-h" | "--help" => {
-                eprintln!("usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]");
+                eprintln!(
+                    "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]"
+                );
                 std::process::exit(0)
             }
             other => dir = Some(PathBuf::from(other)),

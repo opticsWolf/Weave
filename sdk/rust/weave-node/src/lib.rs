@@ -49,7 +49,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -57,7 +57,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 // one definition in `weave-protocol` rather than a copy here.
 use weave_protocol::{canonical_json, is_extension_control_kind};
 
-pub use serde_json::{self, json, Value as Json};
+pub use serde_json::{self, Value as Json, json};
 pub use weave_array::{self, Array, DType};
 pub use weave_node_macros::Node;
 
@@ -76,7 +76,7 @@ pub mod wasm;
 pub use weave_protocol::abi;
 #[cfg(not(target_arch = "wasm32"))]
 pub use weave_protocol::wire;
-pub use weave_protocol::{to_json, FromValue, HookKind, Host, IntoValue, UiEffect, Value};
+pub use weave_protocol::{FromValue, HookKind, Host, IntoValue, UiEffect, Value, to_json};
 
 /// The contract revision this SDK builds against. The build tool writes it
 /// into the component's `contract` entry; each binding carries it (the
@@ -682,13 +682,12 @@ impl Structure {
             .iter()
             .map(|c| {
                 let mut row = c.0.clone();
-                if let Some(name) = row.get("name").and_then(Json::as_str).map(str::to_string) {
-                    if row.get("role").and_then(Json::as_str) == Some("INTERNAL")
-                        && input_names.contains(&name.as_str())
-                        && row.get("persisted").and_then(Json::as_bool) != Some(false)
-                    {
-                        row["role"] = json!("BIDIRECTIONAL");
-                    }
+                if let Some(name) = row.get("name").and_then(Json::as_str).map(str::to_string)
+                    && row.get("role").and_then(Json::as_str) == Some("INTERNAL")
+                    && input_names.contains(&name.as_str())
+                    && row.get("persisted").and_then(Json::as_bool) != Some(false)
+                {
+                    row["role"] = json!("BIDIRECTIONAL");
                 }
                 row
             })
@@ -951,10 +950,10 @@ impl Plugin {
     ) -> Arc<Mutex<ResidentSlot>> {
         let mut map = instances().lock().unwrap_or_else(|e| e.into_inner());
         let key = (self.id(), instance);
-        if let Some(s) = map.get(&key) {
-            if s.lock().unwrap_or_else(|e| e.into_inner()).kind_name == k.kind {
-                return s.clone();
-            }
+        if let Some(s) = map.get(&key)
+            && s.lock().unwrap_or_else(|e| e.into_inner()).kind_name == k.kind
+        {
+            return s.clone();
         }
         let fresh = Arc::new(Mutex::new(ResidentSlot {
             kind_name: k.kind,
@@ -1074,19 +1073,19 @@ impl Plugin {
         state: Option<&str>,
     ) -> Result<NodeUi, String> {
         let k = self.find(kind).ok_or_else(|| format!("{} has no kind {kind:?}", self.name))?;
-        if let Some(id) = instance.filter(|&id| id != 0) {
-            if Self::is_kind_resident(k) {
-                let slot = self.get_or_insert_resident(id, k, state.map(str::to_string));
-                let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
-                let st = state.map(str::to_string).or_else(|| guard.last_state.clone());
-                let mut ui = NodeUi::new(st);
-                catch_unwind(AssertUnwindSafe(|| (k.hook_instance)(&mut *guard.node, hook, inputs, &mut ui)))
-                    .unwrap_or_else(|e| Err(panic_text(e)))?;
-                if let Some(new_st) = ui.changed_state() {
-                    guard.last_state = Some(new_st.to_string());
-                }
-                return Ok(ui);
+        if let Some(id) = instance.filter(|&id| id != 0)
+            && Self::is_kind_resident(k)
+        {
+            let slot = self.get_or_insert_resident(id, k, state.map(str::to_string));
+            let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let st = state.map(str::to_string).or_else(|| guard.last_state.clone());
+            let mut ui = NodeUi::new(st);
+            catch_unwind(AssertUnwindSafe(|| (k.hook_instance)(&mut *guard.node, hook, inputs, &mut ui)))
+                .unwrap_or_else(|e| Err(panic_text(e)))?;
+            if let Some(new_st) = ui.changed_state() {
+                guard.last_state = Some(new_st.to_string());
             }
+            return Ok(ui);
         }
         catch_unwind(AssertUnwindSafe(|| (k.hook)(hook, inputs, state)))
             .unwrap_or_else(|e| Err(panic_text(e)))
@@ -1196,13 +1195,13 @@ fn normalize_tree_item(item: &Json) -> Json {
             let mut obj = serde_json::Map::new();
             obj.insert("label".into(), Json::String(label));
             obj.insert("value".into(), value);
-            if let Some(Json::Array(children)) = arr.get(2) {
-                if !children.is_empty() {
-                    obj.insert(
-                        "children".into(),
-                        Json::Array(children.iter().map(normalize_tree_item).collect()),
-                    );
-                }
+            if let Some(Json::Array(children)) = arr.get(2)
+                && !children.is_empty()
+            {
+                obj.insert(
+                    "children".into(),
+                    Json::Array(children.iter().map(normalize_tree_item).collect()),
+                );
             }
             Json::Object(obj)
         }
@@ -1212,13 +1211,13 @@ fn normalize_tree_item(item: &Json) -> Json {
             let value = o.get("value").cloned().unwrap_or_else(|| label.clone());
             obj.insert("label".into(), label);
             obj.insert("value".into(), value);
-            if let Some(Json::Array(children)) = o.get("children") {
-                if !children.is_empty() {
-                    obj.insert(
-                        "children".into(),
-                        Json::Array(children.iter().map(normalize_tree_item).collect()),
-                    );
-                }
+            if let Some(Json::Array(children)) = o.get("children")
+                && !children.is_empty()
+            {
+                obj.insert(
+                    "children".into(),
+                    Json::Array(children.iter().map(normalize_tree_item).collect()),
+                );
             }
             Json::Object(obj)
         }
@@ -1305,16 +1304,15 @@ pub fn control(mut row: Json, choices: Json) -> Json {
                     }
                     _ => false,
                 };
-                if needs_default {
-                    if let Some(first_val) = m
+                if needs_default
+                    && let Some(first_val) = m
                         .get("options")
                         .and_then(Json::as_array)
                         .and_then(|opts| opts.first())
                         .and_then(|o| o.get("value"))
                         .cloned()
-                    {
-                        m.insert("default".into(), first_val);
-                    }
+                {
+                    m.insert("default".into(), first_val);
                 }
             }
             "action" => {

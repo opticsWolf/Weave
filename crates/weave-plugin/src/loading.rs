@@ -4,9 +4,9 @@
 //! Load one resolved set, handling admission, grants and provider registration.
 
 use super::{
-    finding, manifest, resolve, Asker, BTreeMap, Capabilities, Component, Declaration, Finding, Grants,
-    HashSet, Host, LoadedComponent, LoadedSet, Namespaces, Outcome, Planned, Provider, SetReport, Severity,
-    Version, FILE_NAME, J,
+    Asker, BTreeMap, Capabilities, Component, Declaration, FILE_NAME, Finding, Grants, HashSet, Host, J,
+    LoadedComponent, LoadedSet, Namespaces, Outcome, Planned, Provider, SetReport, Severity, Version,
+    finding, manifest, resolve,
 };
 
 pub(super) fn loaded_versions(loaded: &BTreeMap<String, LoadedSet>) -> BTreeMap<String, Version> {

@@ -406,10 +406,10 @@ impl<O: Clone> History<O> {
     /// window. `fence` is the number of evaluations in flight.
     pub fn tick(&mut self, now: u64, fence: usize) {
         self.now = self.now.max(now);
-        if let Some(deadline) = self.merge_deadline {
-            if self.now > deadline {
-                self.merge_deadline = None;
-            }
+        if let Some(deadline) = self.merge_deadline
+            && self.now > deadline
+        {
+            self.merge_deadline = None;
         }
         self.tick_macro(fence);
         self.tick_restore(fence);
@@ -775,10 +775,11 @@ impl<O: Clone> History<O> {
 
     fn commit_revision(&mut self, dropped_oldest: bool) {
         self.revision += 1;
-        if let Some(clean) = self.clean_revision {
-            if dropped_oldest && clean < self.revision - self.undo.len() as i64 {
-                self.clean_revision = None;
-            }
+        if let Some(clean) = self.clean_revision
+            && dropped_oldest
+            && clean < self.revision - self.undo.len() as i64
+        {
+            self.clean_revision = None;
         }
         self.changed();
     }

@@ -1,11 +1,11 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::{wire, Frame};
+use super::{Frame, wire};
 use crate::kernel::from_sdk;
 use std::time::{Duration, Instant};
-use weave_core::node::{DetachedOutcome, KernelError, LiveHandle};
 use weave_core::Value;
+use weave_core::node::{DetachedOutcome, KernelError, LiveHandle};
 use weave_protocol::Value as SdkValue;
 
 const TEXT_INTERVAL: Duration = Duration::from_nanos(33_333_334);
@@ -122,8 +122,8 @@ impl Detached {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use weave_core::node::LiveEffect;
     use weave_core::NodeId;
+    use weave_core::node::LiveEffect;
 
     #[test]
     fn text_flush_respects_the_interval_even_at_completion() {

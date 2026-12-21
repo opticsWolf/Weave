@@ -11,9 +11,9 @@ use gpui_kit::{AnyElement, Hsla, WindowId};
 use serde_json::Value as J;
 use weave_view::NodeView;
 
-use crate::body::{render_unknown_body_fallback, BodyRenderer};
+use crate::body::{BodyRenderer, render_unknown_body_fallback};
 use crate::control::{ControlRenderer, OpaqueFallback};
-use crate::dock::{render_unknown_dock_fallback, DockExtension};
+use crate::dock::{DockExtension, render_unknown_dock_fallback};
 
 /// What a [`ExtensionRegistry::register_window_closed`] hook is: told that a
 /// window closed, on the thread that owns the `App`, once the window is gone.

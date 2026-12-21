@@ -3,12 +3,12 @@
 
 #![cfg(feature = "plugins")]
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use weave_control::native::NativeSession;
 use weave_control::Control;
+use weave_control::native::NativeSession;
 use weave_plugin::provision::{Catalog, Provisioning};
 use zip::write::SimpleFileOptions;
 
@@ -158,9 +158,11 @@ fn ensure_refuses_to_replace_a_loaded_dependency_until_it_is_unloaded() {
             && error.message.contains("unload fixture/craie first"),
         "{error}"
     );
-    assert!(std::fs::read_to_string(root.join("installed/fixture/craie/weave-plugin.toml"))
-        .unwrap()
-        .contains("\"0.1.1\""));
+    assert!(
+        std::fs::read_to_string(root.join("installed/fixture/craie/weave-plugin.toml"))
+            .unwrap()
+            .contains("\"0.1.1\"")
+    );
     control.call(&mut session, "plugins.unload", &json!({"set":"fixture/craie"})).unwrap();
     assert_eq!(
         control.call(&mut session, "plugins.ensure", &json!({"set":"fixture/silk"})).unwrap()["installed"]

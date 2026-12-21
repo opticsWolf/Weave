@@ -56,7 +56,7 @@
 //! whole, before a node is added, so nothing of it loads as a ghost or as the
 //! kind that would alias it.
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 
 use super::{Document, Group, NodeMeta};
 use crate::engine::{Engine, EngineError, Event, NodeId};
@@ -320,23 +320,22 @@ impl Document {
             Some(json_of(&record).ok_or_else(|| PersistError::Opaque(uid.into(), "its record".into()))?)
         };
         // A placeholder: its saved entry, with the current position and record.
-        if let Some(saved) = self.placeholders.get(uid) {
-            if entry_of(saved)
+        if let Some(saved) = self.placeholders.get(uid)
+            && entry_of(saved)
                 .is_ok_and(|e| e.class_name == eng.node(id).map(|n| n.class_name()).unwrap_or(""))
-            {
-                let mut entry = match &record {
-                    Some(J::Object(rec)) => rec.clone(),
-                    _ => saved.as_object().cloned().unwrap_or_default(),
-                };
-                let mut doc = saved.get("document").cloned().unwrap_or_else(|| J::Object(Map::new()));
-                let pos = self.meta(uid).pos;
-                if let Some(J::Object(meta)) = doc.get_mut("meta") {
-                    meta.insert("pos".into(), json!([pos.0, pos.1]));
-                }
-                entry.remove("document");
-                entry.insert("document".into(), doc);
-                return Ok(J::Object(entry));
+        {
+            let mut entry = match &record {
+                Some(J::Object(rec)) => rec.clone(),
+                _ => saved.as_object().cloned().unwrap_or_default(),
+            };
+            let mut doc = saved.get("document").cloned().unwrap_or_else(|| J::Object(Map::new()));
+            let pos = self.meta(uid).pos;
+            if let Some(J::Object(meta)) = doc.get_mut("meta") {
+                meta.insert("pos".into(), json!([pos.0, pos.1]));
             }
+            entry.remove("document");
+            entry.insert("document".into(), doc);
+            return Ok(J::Object(entry));
         }
         let mut params = Map::new();
         for (name, p) in eng.node(id)?.params() {
@@ -378,7 +377,7 @@ impl Document {
             Some(other) => {
                 return Err(PersistError::Malformed(format!(
                     "node {uid:?}: a record must be an object, not {other}"
-                )))
+                )));
             }
             None => {
                 let mut bare = Map::new();
@@ -421,10 +420,10 @@ impl Document {
         let mut refused: Vec<(String, String)> = Vec::new();
         for entry in entries {
             let class_name = entry_of(entry)?.class_name.to_string();
-            if let Some(reason) = self.factory.reject_class(&class_name) {
-                if !refused.iter().any(|(class, _)| class == &class_name) {
-                    refused.push((class_name, reason));
-                }
+            if let Some(reason) = self.factory.reject_class(&class_name)
+                && !refused.iter().any(|(class, _)| class == &class_name)
+            {
+                refused.push((class_name, reason));
             }
         }
         if !refused.is_empty() {

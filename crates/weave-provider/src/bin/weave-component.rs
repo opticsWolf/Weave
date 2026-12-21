@@ -33,7 +33,9 @@ use weave_contracts::{ContractRef, Status};
 use weave_plugin::{Component, ProviderKind};
 
 fn usage() -> ! {
-    eprintln!("usage: weave-component ARTEFACT --provider native|process|wasm [--id ID] [--path REL] [--pin] [--write SET_DIR] [--declarations FILE]");
+    eprintln!(
+        "usage: weave-component ARTEFACT --provider native|process|wasm [--id ID] [--path REL] [--pin] [--write SET_DIR] [--declarations FILE]"
+    );
     std::process::exit(2)
 }
 
@@ -90,11 +92,7 @@ fn main() {
             .to_string(),
     });
     let rel = rel.unwrap_or_else(|| {
-        if write.is_some() {
-            format!("bin/{name}")
-        } else {
-            artefact.display().to_string()
-        }
+        if write.is_some() { format!("bin/{name}") } else { artefact.display().to_string() }
     });
 
     let (entry, kinds, decls) = describe(&artefact, provider, &id, &rel, pin).unwrap_or_else(|e| fail(e));
@@ -165,7 +163,10 @@ fn describe(
                     backend.declarations().iter().map(|d| format!("{:?}", d.kind)).collect();
                 let mut entry = format!(
                     "[[component]]\nid = {id:?}\nprovider = {:?}\npath = {rel:?}\ncontract = {:?}\nnodes = [{}]\n",
-                    provider.as_str(), rev.name(), kinds.join(", "));
+                    provider.as_str(),
+                    rev.name(),
+                    kinds.join(", ")
+                );
                 if pin {
                     entry.push_str(&format!(
                         "sha256 = {:?}\n",

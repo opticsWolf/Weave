@@ -208,11 +208,7 @@ pub fn current_platform() -> &'static str {
 /// The suffix an executable wears on *platform*: `.exe` on Windows, nothing
 /// elsewhere.
 pub fn exe_suffix(platform: &str) -> &'static str {
-    if platform.starts_with("windows") {
-        ".exe"
-    } else {
-        ""
-    }
+    if platform.starts_with("windows") { ".exe" } else { "" }
 }
 
 /// The backend [`install_sidecar`] picks when `--backend` is not given: what
@@ -481,21 +477,18 @@ impl SidecarError {
 impl std::fmt::Display for SidecarError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SidecarError::UnknownSidecar { name } => write!(
-                f,
-                "no sidecar {name:?}: available sidecars are {}",
-                SIDECARS.join(", ")
-            ),
+            SidecarError::UnknownSidecar { name } => {
+                write!(f, "no sidecar {name:?}: available sidecars are {}", SIDECARS.join(", "))
+            }
             SidecarError::UnknownBackend { name, backend } => {
                 write!(f, "no backend {backend:?} for {name}: the manifest pins what it pins")
             }
             SidecarError::NoEntry { name, platform } => {
                 write!(f, "no pinned {name} for platform {platform}")
             }
-            SidecarError::UnsafeEntry { name, field, value } => write!(
-                f,
-                "{name}: {field} {value:?} must be one plain name, not a path"
-            ),
+            SidecarError::UnsafeEntry { name, field, value } => {
+                write!(f, "{name}: {field} {value:?} must be one plain name, not a path")
+            }
             SidecarError::Unpinned { .. } => write!(
                 f,
                 "sidecar checksum is unpinned (PENDING_PIN); supply a pinned manifest via --manifest or update packaging/sidecars.json"
@@ -637,13 +630,13 @@ fn install_one(
     let target = target_dir.join(&entry.binary);
     let expected = entry.expected_sha256();
 
-    if !opts.force {
-        if let Some(receipt) = read_receipt(&target_dir) {
-            let untouched =
-                target.is_file() && sha256_file(&target).is_ok_and(|hash| hash == receipt.binary_sha256);
-            if receipt_matches(&receipt, entry, &expected) && untouched {
-                return Ok(receipt);
-            }
+    if !opts.force
+        && let Some(receipt) = read_receipt(&target_dir)
+    {
+        let untouched =
+            target.is_file() && sha256_file(&target).is_ok_and(|hash| hash == receipt.binary_sha256);
+        if receipt_matches(&receipt, entry, &expected) && untouched {
+            return Ok(receipt);
         }
     }
 
@@ -758,7 +751,7 @@ fn fetch(entry: &SidecarEntry, opts: &InstallOptions, dest: &Path) -> Result<(),
             return Err(SidecarError::Download {
                 url: entry.url.clone(),
                 message: "curl is not installed: install it, or pass --source <FILE>".into(),
-            })
+            });
         }
         Err(e) => return Err(SidecarError::Download { url: entry.url.clone(), message: e.to_string() }),
     };
@@ -1101,14 +1094,14 @@ fn discover_one(manifest: &SidecarManifest, name: &str, dir: Option<&Path>, plat
         .unwrap_or_else(|| format!("{name}{}", exe_suffix(platform)));
     let mut status = SidecarStatus::missing(name);
 
-    if let Some(variable) = env_var_for(name) {
-        if let Some(value) = std::env::var_os(variable) {
-            let path = PathBuf::from(&value);
-            if value.is_empty() || !path.is_file() {
-                status.notes.push(format!("{variable} points at nothing: {}", path.display()));
-            } else {
-                return found(status, path, "env", name);
-            }
+    if let Some(variable) = env_var_for(name)
+        && let Some(value) = std::env::var_os(variable)
+    {
+        let path = PathBuf::from(&value);
+        if value.is_empty() || !path.is_file() {
+            status.notes.push(format!("{variable} points at nothing: {}", path.display()));
+        } else {
+            return found(status, path, "env", name);
         }
     }
     if let Some(dir) = dir {

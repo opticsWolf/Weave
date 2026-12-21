@@ -57,8 +57,8 @@
 //!   level, in a pool.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
@@ -393,11 +393,7 @@ impl Timing {
 
     /// The mean compute time (zero before the first).
     pub fn mean(&self) -> std::time::Duration {
-        if self.runs == 0 {
-            std::time::Duration::ZERO
-        } else {
-            self.total / self.runs as u32
-        }
+        if self.runs == 0 { std::time::Duration::ZERO } else { self.total / self.runs as u32 }
     }
 }
 

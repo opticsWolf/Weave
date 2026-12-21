@@ -35,7 +35,7 @@ pub(crate) fn decode(bytes: &[u8], encoding: &str) -> Result<String, ReadError> 
             bytes.iter().map(|&b| b as char).collect()
         }
         "utf-16" | "utf16" => {
-            if bytes.len() % 2 != 0 {
+            if !bytes.len().is_multiple_of(2) {
                 return Err(ReadError::Decode);
             }
             let (big, body) = match bytes {
@@ -43,12 +43,8 @@ pub(crate) fn decode(bytes: &[u8], encoding: &str) -> Result<String, ReadError> 
                 [0xFF, 0xFE, rest @ ..] => (false, rest),
                 _ => (false, bytes),
             };
-            let units = body.chunks_exact(2).map(|c| {
-                if big {
-                    u16::from_be_bytes([c[0], c[1]])
-                } else {
-                    u16::from_le_bytes([c[0], c[1]])
-                }
+            let units = body.as_chunks::<2>().0.iter().map(|c| {
+                if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }
             });
             char::decode_utf16(units).collect::<Result<String, _>>().map_err(|_| ReadError::Decode)?
         }
@@ -126,7 +122,7 @@ pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

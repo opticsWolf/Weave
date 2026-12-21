@@ -12,7 +12,7 @@
 //! a draft (`weave-contracts` holds a stable revision's digest, so a
 //! blessed edit of a frozen one fails there).
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_contracts::revisions;
 use weave_control::{draft_event_specs, draft_method_specs, method_specs, ops::OP_KINDS};
 

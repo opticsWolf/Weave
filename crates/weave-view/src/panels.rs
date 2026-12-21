@@ -21,7 +21,7 @@
 //! section's layout keys: `{"layouts": [{"name", "panels"}], "active_layout"}`,
 //! with `panels` this module's own (`dynamic`, `static`, `layout`).
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 /// The most layouts there are; one per Ctrl+1...9.
 pub const MAX_LAYOUTS: usize = 9;
@@ -311,10 +311,10 @@ impl Panels {
         let before = self.panels.clone();
         self.panels.retain(|p| !matches!(&p.kind, PanelKind::Mirror { uid } if !exists(uid)));
         for p in &mut self.panels {
-            if let PanelKind::Inspector { pinned } = &mut p.kind {
-                if pinned.as_deref().is_some_and(|u| !exists(u)) {
-                    *pinned = None;
-                }
+            if let PanelKind::Inspector { pinned } = &mut p.kind
+                && pinned.as_deref().is_some_and(|u| !exists(u))
+            {
+                *pinned = None;
             }
         }
         self.panels != before

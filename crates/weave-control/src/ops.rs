@@ -27,7 +27,7 @@
 //! An op's inverse comes back in the same form. A host op (a command only
 //! its host can apply, R5d-1) has no JSON form: `{"op": "host"}`.
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 use weave_core::document::{Group, NodeMeta, NodeSnapshot, Op};
 use weave_core::node::NodeState;
 use weave_core::value::Value;
@@ -146,7 +146,7 @@ pub fn op_from_json(value: &J) -> Result<Op, RpcError> {
                 Some(other) => {
                     return Err(RpcError::params(format!(
                         "add_node: \"params\" must be an object, got {other}"
-                    )))
+                    )));
                 }
             };
             let class_name = f.str("kind")?;
@@ -213,7 +213,7 @@ pub fn op_from_json(value: &J) -> Result<Op, RpcError> {
         "remove_group" => Op::RemoveGroup { uid: f.str("uid")? },
         "host" => return Err(RpcError::params("a host op has no JSON form: only its host applies it")),
         other => {
-            return Err(RpcError::params(format!("unknown op {other:?} (one of {})", OP_KINDS.join(", "))))
+            return Err(RpcError::params(format!("unknown op {other:?} (one of {})", OP_KINDS.join(", "))));
         }
     })
 }

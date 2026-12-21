@@ -13,7 +13,7 @@ use std::time::Duration;
 use common::cguest::{build_c_guest, zig};
 use common::*;
 use weave_lint::Severity;
-use weave_provider::conform::{conform_set, Options};
+use weave_provider::conform::{Options, conform_set};
 
 /// The set `write_set` writes, but naming this build's Weave: conformance
 /// now refuses a set whose `weave` range does not name it before it starts
@@ -172,10 +172,10 @@ fn the_cli_reports_and_exits_by_severity() {
 }
 
 fn verify_parity_backend(label: &str, backend: std::sync::Arc<dyn weave_provider::Backend>, sandboxed: bool) {
-    use std::sync::atomic::{AtomicI64, Ordering};
     use std::sync::Arc;
-    use weave_core::node::{KernelOutput, NodeSpec};
+    use std::sync::atomic::{AtomicI64, Ordering};
     use weave_core::Value;
+    use weave_core::node::{KernelOutput, NodeSpec};
     use weave_provider::{KindEntry, Registry};
 
     assert!(backend.supports_hooks(), "{label}: backend must report supports_hooks()");
@@ -484,7 +484,7 @@ class DemoParity(NodeDef):
 #[test]
 fn conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213() {
     use std::sync::Arc;
-    use weave_core::declaration::{ControlDecl, Declaration, PortDecl, StructureDecl, FORMAT};
+    use weave_core::declaration::{ControlDecl, Declaration, FORMAT, PortDecl, StructureDecl};
     use weave_node::{Host, Value};
     use weave_provider::backend::{Backend, HookOutcome};
 

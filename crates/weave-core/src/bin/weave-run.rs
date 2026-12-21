@@ -9,8 +9,8 @@
 
 use std::process::ExitCode;
 
-use serde_json::{json, Map};
-use weave_core::{kernels::Catalog, serial, Engine};
+use serde_json::{Map, json};
+use weave_core::{Engine, kernels::Catalog, serial};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,9 +71,5 @@ fn main() -> ExitCode {
         out.insert(uid, entry);
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }

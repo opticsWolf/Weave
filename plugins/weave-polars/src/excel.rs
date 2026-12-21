@@ -24,12 +24,12 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use calamine::{open_workbook_auto, Data, Range, Reader};
+use calamine::{Data, Range, Reader, open_workbook_auto};
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Ui};
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::frame::{days_from_civil, Column, Frame};
+use crate::frame::{Column, Frame, days_from_civil};
 use crate::{as_frame, entry, out};
 
 pub const WRITERS: [&str; 3] = ["auto", "rustpy-xlsxwriter", "xlsxwriter"];
@@ -64,7 +64,7 @@ pub fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);

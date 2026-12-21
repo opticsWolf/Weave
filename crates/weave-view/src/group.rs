@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{json, Map, Value as J};
+use serde_json::{Map, Value as J, json};
 
 /// `GroupSpec`'s dict version.
 pub const SPEC_VERSION: i64 = 1;
@@ -32,11 +32,7 @@ pub struct Bounds {
 
 impl Bounds {
     fn span(&self, horizontal: bool) -> (f64, f64) {
-        if horizontal {
-            (self.x, self.x + self.w)
-        } else {
-            (self.y, self.y + self.h)
-        }
+        if horizontal { (self.x, self.x + self.w) } else { (self.y, self.y + self.h) }
     }
     fn centre(&self, horizontal: bool) -> f64 {
         let (a, b) = self.span(horizontal);
@@ -179,11 +175,7 @@ fn py_round(x: f64) -> i64 {
     let r = x.round();
     if (x - x.trunc()).abs() == 0.5 {
         let t = x.trunc();
-        if (t as i64) % 2 == 0 {
-            t as i64
-        } else {
-            r as i64
-        }
+        if (t as i64) % 2 == 0 { t as i64 } else { r as i64 }
     } else {
         r as i64
     }

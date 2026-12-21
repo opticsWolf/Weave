@@ -9,14 +9,14 @@
 //! same status texts. Random samples are held to dtype and shape.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use serde_json::Value as Json;
 use weave_array::{Array, DType};
 use weave_core::node::{Context, KernelOutput};
 use weave_core::value::{Value, ValueMap};
-use weave_lint::{check_manifest, Options, Severity};
+use weave_lint::{Options, Severity, check_manifest};
 use weave_numpy::nd::Nd;
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");

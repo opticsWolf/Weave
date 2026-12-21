@@ -14,9 +14,9 @@ use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Expr, Fields, Lit, LitBool, LitStr, Type};
 
 use crate::ir::{
-    is_unit, ActionControl, ControlIr, DefaultIr, DisplayControl, DisplayHints, FieldIr, FieldRole,
-    HookTarget, JsonLiteral, Label, LayoutIr, ListHints, NodeIr, NumberHints, PortIr, ProgressControl,
-    ShowWhen, TextHints, ValueControl,
+    ActionControl, ControlIr, DefaultIr, DisplayControl, DisplayHints, FieldIr, FieldRole, HookTarget,
+    JsonLiteral, Label, LayoutIr, ListHints, NodeIr, NumberHints, PortIr, ProgressControl, ShowWhen,
+    TextHints, ValueControl, is_unit,
 };
 
 /// Read one `#[derive(Node)]` struct.
@@ -98,11 +98,7 @@ fn expr(meta: &ParseNestedMeta) -> syn::Result<Expr> {
 
 /// A flag key: `multiline` is true, `multiline = false` is false.
 fn flag(meta: &ParseNestedMeta) -> syn::Result<bool> {
-    if meta.input.peek(syn::Token![=]) {
-        Ok(meta.value()?.parse::<LitBool>()?.value)
-    } else {
-        Ok(true)
-    }
+    if meta.input.peek(syn::Token![=]) { Ok(meta.value()?.parse::<LitBool>()?.value) } else { Ok(true) }
 }
 
 /// A hook key: bare (the field's or the trait's own method), a method name,
@@ -457,10 +453,10 @@ fn layout_attr(attr: &syn::Attribute) -> syn::Result<Option<LayoutIr>> {
 }
 
 fn heading_text(attr: &syn::Attribute) -> syn::Result<LitStr> {
-    if let syn::Meta::List(list) = &attr.meta {
-        if let Ok(text) = syn::parse2::<LitStr>(list.tokens.clone()) {
-            return Ok(text);
-        }
+    if let syn::Meta::List(list) = &attr.meta
+        && let Ok(text) = syn::parse2::<LitStr>(list.tokens.clone())
+    {
+        return Ok(text);
     }
     let mut text: Option<LitStr> = None;
     attr.parse_nested_meta(|meta| {
@@ -570,13 +566,10 @@ fn value_control(name: &str, ty: &Type, role: FieldRole, attrs: &FieldAttrs) -> 
         .map(|d| d.value())
         .unwrap_or_else(|| control_datatype_of(&kind, &type_name).to_string());
     let bidirectional = matches!(role, FieldRole::Bidirectional);
-    let role = attrs.role.as_ref().map(|r| r.value()).unwrap_or_else(|| {
-        if bidirectional {
-            "BIDIRECTIONAL".to_string()
-        } else {
-            "INTERNAL".to_string()
-        }
-    });
+    let role =
+        attrs.role.as_ref().map(|r| r.value()).unwrap_or_else(|| {
+            if bidirectional { "BIDIRECTIONAL".to_string() } else { "INTERNAL".to_string() }
+        });
     let persisted = !(matches!(kind.as_str(), "display" | "progress" | "action")
         || matches!(role.as_str(), "DISPLAY" | "ACTION"));
     ControlIr::Value(Box::new(ValueControl {
@@ -921,21 +914,20 @@ fn split_csv_respecting_quotes(text: &str) -> Vec<String> {
 
 /// The last path segment of a type, and whether it was wrapped in `Option`.
 fn type_name(ty: &Type) -> (String, bool) {
-    if let Type::Path(path) = ty {
-        if let Some(segment) = path.path.segments.last() {
-            let name = segment.ident.to_string();
-            if name == "Option" {
-                if let syn::PathArguments::AngleBracketed(args) = &segment.arguments {
-                    if let Some(syn::GenericArgument::Type(inner)) = args.args.first() {
-                        return (type_name(inner).0, true);
-                    }
-                }
-            }
-            if name == "Vec" {
-                return ("Vec".into(), false);
-            }
-            return (name, false);
+    if let Type::Path(path) = ty
+        && let Some(segment) = path.path.segments.last()
+    {
+        let name = segment.ident.to_string();
+        if name == "Option"
+            && let syn::PathArguments::AngleBracketed(args) = &segment.arguments
+            && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
+        {
+            return (type_name(inner).0, true);
         }
+        if name == "Vec" {
+            return ("Vec".into(), false);
+        }
+        return (name, false);
     }
     (String::new(), false)
 }
@@ -988,10 +980,10 @@ fn doc_comment(input: &DeriveInput) -> Option<String> {
         if !attr.path().is_ident("doc") {
             continue;
         }
-        if let syn::Meta::NameValue(nv) = &attr.meta {
-            if let Expr::Lit(syn::ExprLit { lit: Lit::Str(s), .. }) = &nv.value {
-                lines.push(s.value().trim().to_string());
-            }
+        if let syn::Meta::NameValue(nv) = &attr.meta
+            && let Expr::Lit(syn::ExprLit { lit: Lit::Str(s), .. }) = &nv.value
+        {
+            lines.push(s.value().trim().to_string());
         }
     }
     let text = lines.join(" ").trim().to_string();

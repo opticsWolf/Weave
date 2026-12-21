@@ -21,7 +21,7 @@
 use serde_json::json;
 
 use crate::declaration::{ControlDecl, Meta, OptionDecl, PortDecl};
-use crate::kernels::{native_decl, Entry};
+use crate::kernels::{Entry, native_decl};
 use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 
@@ -75,11 +75,7 @@ pub fn py_f6(x: f64) -> String {
     if x.is_nan() {
         "nan".into()
     } else if x.is_infinite() {
-        if x > 0.0 {
-            "inf".into()
-        } else {
-            "-inf".into()
-        }
+        if x > 0.0 { "inf".into() } else { "-inf".into() }
     } else {
         format!("{x:.6}")
     }
@@ -171,11 +167,7 @@ fn int_result(x: f64) -> Result<Value, String> {
     if x.is_infinite() {
         return Err("cannot convert float infinity to integer".into());
     }
-    if x.abs() < 9.223_372_036_854_776e18 {
-        Ok(Value::Int(x as i64))
-    } else {
-        Ok(Value::Float(x))
-    }
+    if x.abs() < 9.223_372_036_854_776e18 { Ok(Value::Int(x as i64)) } else { Ok(Value::Float(x)) }
 }
 
 fn is_odd_integer(x: f64) -> bool {
@@ -213,11 +205,7 @@ fn py_pow(iv: f64, iw: f64) -> Result<Pow, String> {
     if iv.is_infinite() {
         let odd = is_odd_integer(iw);
         return Ok(Pow::Real(if iw > 0.0 {
-            if odd {
-                iv
-            } else {
-                iv.abs()
-            }
+            if odd { iv } else { iv.abs() }
         } else if odd {
             0f64.copysign(iv)
         } else {
@@ -353,11 +341,7 @@ fn binary(op: &str, a: f64, b: f64) -> Result<Result<Value, String>, String> {
 fn unary(op: &str, x: f64) -> Result<Value, String> {
     let f = |v: f64| Ok(Value::Float(v));
     let finite_in = |r: f64, err: &str| -> Result<Value, String> {
-        if x.is_finite() && r.is_infinite() {
-            Err(err.into())
-        } else {
-            Ok(Value::Float(r))
-        }
+        if x.is_finite() && r.is_infinite() { Err(err.into()) } else { Ok(Value::Float(r)) }
     };
     match op {
         "Sin" | "Cos" | "Tan" => {

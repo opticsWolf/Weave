@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::{div, prelude::*, px, AnyElement, App, Hsla, SharedString, Window};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, Window, div, prelude::*, px};
 use serde_json::Value as J;
-use weave_view::{geometry::RowSize, Field, ViewError};
+use weave_view::{Field, ViewError, geometry::RowSize};
 
 use crate::ExtensionHost;
 

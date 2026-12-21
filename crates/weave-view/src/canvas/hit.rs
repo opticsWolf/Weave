@@ -59,11 +59,7 @@ impl<'a> HitTester<'a> {
     /// Whether a wire from a port of type *from* (an output when *output*)
     /// can end on a port of type *to*.
     fn reaches(&self, from: &str, to: &str, output: bool) -> bool {
-        if output {
-            self.types_connect(from, to)
-        } else {
-            self.types_connect(to, from)
-        }
+        if output { self.types_connect(from, to) } else { self.types_connect(to, from) }
     }
 
     /// The ports a wire drawn from (*node*, *port*, *output*) can end on.
@@ -164,9 +160,5 @@ impl<'a> HitTester<'a> {
 
 /// *dst* as the server names it: a type it does not list is generic.
 fn resolve_generic(dst: &str, c: &BTreeMap<String, BTreeSet<String>>) -> String {
-    if c.contains_key(dst) {
-        dst.to_string()
-    } else {
-        "generic".to_string()
-    }
+    if c.contains_key(dst) { dst.to_string() } else { "generic".to_string() }
 }

@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 
 use crate::client::{Client, ViewError};
 
@@ -558,12 +558,12 @@ impl GraphModel {
     /// spoke for it.
     fn apply_computing_event(&mut self, batch: &mut StaleBatch, uid: Option<String>) {
         let Some(uid) = uid else { return };
-        if !batch.live_in_batch.contains(&uid) {
-            if let Some(node) = self.nodes.get_mut(&uid) {
-                node.live_run_gen = None;
-                node.explicit_displays.clear();
-                node.progress = None;
-            }
+        if !batch.live_in_batch.contains(&uid)
+            && let Some(node) = self.nodes.get_mut(&uid)
+        {
+            node.live_run_gen = None;
+            node.explicit_displays.clear();
+            node.progress = None;
         }
         batch.out.nodes.insert(uid);
     }

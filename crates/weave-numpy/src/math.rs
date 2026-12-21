@@ -17,7 +17,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::nd::{self, broadcast_index, broadcast_shapes, lanes, result_type, shape_repr, Data, Fam, Nd};
+use crate::nd::{self, Data, Fam, Nd, broadcast_index, broadcast_shapes, lanes, result_type, shape_repr};
 use crate::reduce::{self, Axis};
 use crate::ufunc::{self, Bin, Un};
 use crate::{entry, get, get_str, out};

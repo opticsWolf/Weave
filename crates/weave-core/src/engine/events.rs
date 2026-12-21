@@ -41,10 +41,10 @@ impl EventLog {
     }
 
     pub(super) fn emit(&mut self, event: Event) {
-        if let Some(events) = self.events.as_mut() {
-            if self.kinds.as_ref().is_none_or(|kinds| kinds.contains(&event.kind())) {
-                events.push(event);
-            }
+        if let Some(events) = self.events.as_mut()
+            && self.kinds.as_ref().is_none_or(|kinds| kinds.contains(&event.kind()))
+        {
+            events.push(event);
         }
     }
 }

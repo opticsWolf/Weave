@@ -277,11 +277,7 @@ impl Minimap {
         let target = if self.minimized { 1.0 } else { 0.0 };
         let Some(start) = self.changed else { return target };
         let t = (now.saturating_duration_since(start).as_secs_f64() / ANIMATION.as_secs_f64()).min(1.0);
-        if self.minimized {
-            t
-        } else {
-            1.0 - t
-        }
+        if self.minimized { t } else { 1.0 - t }
     }
 
     /// Whether it is growing or shrinking at *now*.

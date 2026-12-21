@@ -4,9 +4,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use weave_core::declaration::Declaration;
-use weave_lint::{lint, Options, Severity};
+use weave_lint::{Options, Severity, lint};
 use weave_node::prelude::*;
-use weave_node::{json, Host, Inputs, Plugin};
+use weave_node::{Host, Inputs, Plugin, json};
 use weave_view::{Form, Widget};
 
 #[derive(Default)]

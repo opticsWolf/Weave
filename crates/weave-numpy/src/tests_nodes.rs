@@ -21,7 +21,7 @@ use crate::nd::{self, Nd};
 use crate::stats::{
     empties, f_sf, floats, lane_sets, mean, ndtri, norm_sf, omit_nan, shape_str, t_two_sided, var, waiting,
 };
-use crate::{entry, get_f64, get_i64, get_str, out, DynamicHooks};
+use crate::{DynamicHooks, entry, get_f64, get_i64, get_str, out};
 
 const OUTS: &[&str] = &["statistic", "p_value"];
 

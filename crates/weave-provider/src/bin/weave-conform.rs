@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use weave_provider::conform::{conform_set, lines, Options};
+use weave_provider::conform::{Options, conform_set, lines};
 
 fn main() {
     let mut args = std::env::args().skip(1);

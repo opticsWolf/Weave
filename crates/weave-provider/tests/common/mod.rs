@@ -20,7 +20,7 @@ use weave_node::{
     Value as SdkValue,
 };
 use weave_plugin::{Always, Grants, Host, ProviderKind};
-use weave_provider::backend::{read_declarations, Backend, HookOutcome};
+use weave_provider::backend::{Backend, HookOutcome, read_declarations};
 use weave_provider::{Components, Registry};
 
 /// The workspace root, as Windows spells it plainly: `canonicalize` answers

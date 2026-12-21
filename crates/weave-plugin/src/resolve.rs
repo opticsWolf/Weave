@@ -13,7 +13,7 @@ use weave_contracts::Policy;
 use weave_lint::{Finding, Severity};
 
 use crate::manifest::{
-    finding, split_id, Component, FoundSet, Manifest, ProviderKind, Requirement, FIRST_PARTY,
+    Component, FIRST_PARTY, FoundSet, Manifest, ProviderKind, Requirement, finding, split_id,
 };
 
 /// What the host is: its version, its contract policy, and the providers

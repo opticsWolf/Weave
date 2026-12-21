@@ -35,16 +35,16 @@ use weave_control::server::{Protocol, Server, TcpOptions};
 use weave_control::{Control, Session};
 use weave_dev::build_any;
 use weave_dev::compile::{
-    analyze, compile, format_diagnostics_json, format_diagnostics_text, CompileError, CompileOptions,
-    CompileTarget, WitContract,
+    CompileError, CompileOptions, CompileTarget, WitContract, analyze, compile, format_diagnostics_json,
+    format_diagnostics_text,
 };
 use weave_dev::sidecar::{
-    self, discover_status, install_sidecar, load_manifest, verify_manifest, InstallOptions, SidecarEntry,
+    self, InstallOptions, SidecarEntry, discover_status, install_sidecar, load_manifest, verify_manifest,
 };
-use weave_dev::{check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
+use weave_dev::{CheckOptions, Target, check, has_errors, policy, scaffold, sdk_dir};
 use weave_lint::Finding;
-use weave_provider::conform::{conform_set, lines, Options};
-use weave_provider::prove::{bench_set, prove_sets, ProveOptions};
+use weave_provider::conform::{Options, conform_set, lines};
+use weave_provider::prove::{ProveOptions, bench_set, prove_sets};
 
 const USAGE: &str = "usage: weave-dev <command> ...
 

@@ -9,10 +9,10 @@
 
 use std::sync::Arc;
 
-use serde_json::{json, Value as J};
+use serde_json::{Value as J, json};
 use weave_control::native::host_catalog;
-use weave_core::document::persist::to_text;
 use weave_core::document::Document;
+use weave_core::document::persist::to_text;
 use weave_core::engine::Engine;
 
 const SESSION: &str = include_str!("fixtures/v6_suites.weave");

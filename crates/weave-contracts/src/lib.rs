@@ -369,9 +369,11 @@ impl FromStr for ContractRef {
     fn from_str(text: &str) -> Result<Self, Refused> {
         let bad = || {
             Refused::new(
-            "WL405",
-            format!("{text:?} is not a contract reference (\"<contract> <major>.<minor>\", as \"weave-node 1.0\")"),
-        )
+                "WL405",
+                format!(
+                    "{text:?} is not a contract reference (\"<contract> <major>.<minor>\", as \"weave-node 1.0\")"
+                ),
+            )
         };
         let mut parts = text.split_whitespace();
         let (Some(contract), Some(rev), None) = (parts.next(), parts.next(), parts.next()) else {
@@ -450,11 +452,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
 
 fn served(contract: &str) -> String {
     let names: Vec<String> = revisions(contract).filter(|r| r.binds()).map(|r| r.revision()).collect();
-    if names.is_empty() {
-        "none".into()
-    } else {
-        names.join(", ")
-    }
+    if names.is_empty() { "none".into() } else { names.join(", ") }
 }
 
 /// The revision *wanted* binds to, under *policy*.
