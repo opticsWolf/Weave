@@ -1,4 +1,52 @@
 {
   "format": "weave-plugin-catalog-1",
-  "plugins": []
+  "plugins": [
+    {
+      "id": "opticswolf/embroider",
+      "version": "0.1.0",
+      "weave": ">=0.3,<0.4",
+      "contracts": {
+        "weave-node": "1.4"
+      },
+      "platforms": {
+        "windows-x86_64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.1.0/embroider-v0.1.0-windows-x86_64.zip",
+          "sha256": "e28d5b43b9c94c11ffdaa7a51abec2fb8709b78057ecc11e5da0afd4b132fcc1"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.1.0/embroider-v0.1.0-linux-x86_64.zip",
+          "sha256": "441a9167fc08e496d2667f37ae4af533f5fe174eef3bf14e2ad5379c224397af"
+        },
+        "macos-aarch64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.1.0/embroider-v0.1.0-macos-aarch64.zip",
+          "sha256": "4eee2c693accb9bdd1486e6c5f94501ecbeec6652108061db7601430ad760f07"
+        }
+      }
+    },
+    {
+      "id": "opticswolf/bobine",
+      "version": "0.1.0",
+      "weave": ">=0.3,<0.4",
+      "contracts": {
+        "weave-node": "1.4"
+      },
+      "requires": {
+        "opticswolf/embroider": ">=0.1,<0.2"
+      },
+      "platforms": {
+        "windows-x86_64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.1.0/bobine-v0.1.0-windows-x86_64.zip",
+          "sha256": "68db1058f479ccfd46fc06a5024b0bd3fc775baae3fd595e5dfecf419d8cf509"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.1.0/bobine-v0.1.0-linux-x86_64.zip",
+          "sha256": "7707218bc2cbc216ba588ff234069b1040dab1f58dc058f5bbc78d938995064b"
+        },
+        "macos-aarch64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.1.0/bobine-v0.1.0-macos-aarch64.zip",
+          "sha256": "3693a5578f041873c40042a3d9e55090bc46fcb1ec19f72180694e62bfe9b583"
+        }
+      }
+    }
+  ]
 }
