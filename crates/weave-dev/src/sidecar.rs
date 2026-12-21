@@ -51,10 +51,11 @@ pub const RECEIPT_FILE: &str = ".installed.json";
 pub const PLATFORMS: [&str; 6] =
     ["windows-x86_64", "windows-aarch64", "linux-x86_64", "linux-aarch64", "macos-aarch64", "macos-x86_64"];
 
-/// The sidecars `weave-dev` knows how to find: `llama-server`, `okf`, and the
+/// The sidecars `weave-dev` knows how to find: `llama-server`, `okf`, `canette`
+/// (OKFgraph's lean session server, from the same archive as `okf`), and the
 /// binary Weave builds itself (`silk-onnx-serve`, §11.2) — that one is only
 /// reported by [`discover_status`], never installed from a manifest.
-pub const SIDECARS: [&str; 3] = ["llama-server", "okf", "silk-onnx-serve"];
+pub const SIDECARS: [&str; 4] = ["llama-server", "okf", "canette", "silk-onnx-serve"];
 
 // ── the manifest ─────────────────────────────────────────────────────────
 
@@ -228,7 +229,7 @@ pub fn default_backend(name: &str, platform: &str) -> &'static str {
             p if p.starts_with("windows") || p.starts_with("linux") => "vulkan",
             _ => "cpu",
         },
-        // `okf` and `silk-onnx-serve` run on the CPU as ordinary programs.
+        // `okf`, `canette` and `silk-onnx-serve` run on the CPU as ordinary programs.
         _ => "cli",
     }
 }
@@ -304,7 +305,9 @@ pub fn verify_manifest(manifest: &SidecarManifest, strict: bool) -> VerifyReport
     for entry in &manifest.sidecars {
         let row = format!("{} {} {}", entry.name, entry.backend, entry.platform);
         if !SIDECARS.contains(&entry.name.as_str()) {
-            errors.push(format!("{row}: unknown sidecar (expected llama-server, okf or silk-onnx-serve)"));
+            errors.push(format!(
+                "{row}: unknown sidecar (expected llama-server, okf, canette or silk-onnx-serve)"
+            ));
         }
         if !PLATFORMS.contains(&entry.platform.as_str()) {
             errors.push(format!("{row}: unknown platform (expected one of {})", PLATFORMS.join(", ")));
@@ -1176,6 +1179,7 @@ pub fn env_var_for(name: &str) -> Option<&'static str> {
     match name {
         "llama-server" => Some("SILK_LLAMA_SERVER"),
         "okf" => Some("SILK_OKF"),
+        "canette" => Some("SILK_CANETTE"),
         "silk-onnx-serve" => Some("SILK_ONNX_SERVE"),
         _ => None,
     }

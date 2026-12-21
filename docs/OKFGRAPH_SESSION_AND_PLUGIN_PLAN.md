@@ -265,7 +265,7 @@ Acceptance:
 As built (2026-12-21):
 - **OKFgraph:** released in 0.21.0 (0.21.1 current). `canette` ships inside each platform archive next to `okf`; there is no separate asset. 23.8 MiB vs 44.7 MiB for `okf`; server cold start about the same (480 vs 486 ms).
 - **Silk** (`dev_okfgraph`, merge `c4d9f2e`): `OkfDaemonManager::ensure_session` resolves `canette` (explicit option, `SILK_CANETTE`, `~/.weave/silk/bin`, `PATH`) and falls back to `okf serve --mode session`; a session-mode refusal is the typed `SessionModeRefused`. CI runs the session tests against both. Canette is the default for the session database in code.
-- **Still open, packaging:** Weave's `packaging/sidecars.json` pins `okf` at OKFgraph 0.18.1 and has no `canette` entry, so an installed Weave does not have it yet. Bump the sidecar to 0.21.1, add `canette` from the same archive, and check that the installed paths match Silk's lookup (`~/.weave/silk/bin/canette[.exe]`; the sidecar installs under `install_subdir`). With M7 the binary moves into Silk's own plugin archive.
+- **Packaging** (done 2026-12-21): `packaging/sidecars.json` pins `okf` and `canette` from the OKFgraph 0.21.1 archive (`weave-dev sidecar install canette`), and Silk's lookup finds the installer's layout (`~/.weave/silk/bin/canette/canette[.exe]`, Silk `47a6a8c`; before that an installed `okf` was never found either). With M7 the binary moves into Silk's own plugin archive.
 - **To profile:** a full `SessionStore` open measured about 2.9 s with either server, against 0.5 s server start; the rest is Silk's open path (probe, version check, handshake).
 
 ## 5. Silk session store on OKFgraph
@@ -688,7 +688,7 @@ Acceptance:
 |---|---|---|---|
 | **M0** | Silk, Weave | dependency refresh (§11) | — |
 | **M1** | OKFgraph | schema v12 and session ops, including ranged `blob_get` and `history_reap`; latency bar met; release 0.20.0 (§4) | — |
-| **M1b** | OKFgraph, Silk | Canette: the lean `canette` binary and `okf serve --mode session`; release 0.21.0; Silk's `SessionStore` prefers it (§4.6). Done 2026-12-21, except the Weave sidecar entry for `canette` | M1, M2 |
+| **M1b** | OKFgraph, Silk | Canette: the lean `canette` binary and `okf serve --mode session`; release 0.21.0; Silk's `SessionStore` prefers it (§4.6). Done 2026-12-21 | M1, M2 |
 | **M2** | Silk, Weave | session store on OKFgraph; Macrame removed (§5). Works with today's compiled-in Silk. | M1 |
 | **M3** | CodeRadar | features, library API, serde types, concurrency; released 0.18.0, then 0.19.0 with multi-project engines (on crates.io 2026-12-21) (§6) | — |
 | **M4a** | weave-plugins, Silk | create the general plugin repo (§10.1); split `silk-onnx-serve` into `embroider` (§10.6) and the bobine plugin (§10.7), both with service and standalone modes and discovery; Silk drops the binary; release both. Repo, both plugins and the Silk side done 2026-12-21; releases wait on zip archives for every platform (Weave's installer unpacks zip only) | M5 |

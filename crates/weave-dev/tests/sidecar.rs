@@ -152,14 +152,15 @@ fn named_in_environment(name: &str) -> bool {
 fn the_embedded_manifest_verifies_and_covers_every_platform() {
     let manifest = parse_manifest(DEFAULT_MANIFEST_JSON).expect("the embedded manifest parses");
     assert_eq!(manifest.format, MANIFEST_FORMAT);
-    assert_eq!(manifest.updated, "2026-12-07");
+    assert_eq!(manifest.updated, "2026-12-21");
     let report = verify_manifest(&manifest, true);
     assert!(report.ok, "the embedded manifest verifies strictly: {:?}", report.errors);
-    assert_eq!(report.entries, 12, "9 llama-server rows and 3 okf rows");
-    assert_eq!((report.pinned, report.pending), (12, 0), "every row is pinned: {:?}", report.errors);
+    assert_eq!(report.entries, 15, "9 llama-server rows, 3 okf rows and 3 canette rows");
+    assert_eq!((report.pinned, report.pending), (15, 0), "every row is pinned: {:?}", report.errors);
 
-    // Every backend the plan ships for, on the platform it ships on. `okf` has
-    // no macOS x86_64 archive upstream, so it is pinned for three platforms.
+    // Every backend the plan ships for, on the platform it ships on. `okf` and
+    // `canette` come from one OKFgraph archive, which has no macOS x86_64
+    // build upstream, so they are pinned for three platforms.
     let expected: [(&str, &[(&str, &str)]); 4] = [
         (
             "windows-x86_64",
@@ -168,6 +169,7 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
                 ("llama-server", "vulkan"),
                 ("llama-server", "cpu"),
                 ("okf", "cli"),
+                ("canette", "cli"),
             ],
         ),
         (
@@ -177,9 +179,13 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
                 ("llama-server", "vulkan"),
                 ("llama-server", "cpu"),
                 ("okf", "cli"),
+                ("canette", "cli"),
             ],
         ),
-        ("macos-aarch64", &[("llama-server", "metal"), ("llama-server", "cpu"), ("okf", "cli")]),
+        (
+            "macos-aarch64",
+            &[("llama-server", "metal"), ("llama-server", "cpu"), ("okf", "cli"), ("canette", "cli")],
+        ),
         ("macos-x86_64", &[("llama-server", "cpu")]),
     ];
     for (platform, wanted) in expected {
@@ -217,12 +223,24 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
                 entry.archive_format
             );
         }
-        let okf_rows = manifest.entries_for(platform).iter().filter(|e| e.name == "okf").count();
-        assert_eq!(
-            okf_rows,
-            usize::from(platform != "macos-x86_64"),
-            "{platform}: one okf row where it ships"
-        );
+        for name in ["okf", "canette"] {
+            let rows = manifest.entries_for(platform).iter().filter(|e| e.name == name).count();
+            assert_eq!(
+                rows,
+                usize::from(platform != "macos-x86_64"),
+                "{platform}: one {name} row where it ships"
+            );
+        }
+        // `canette` is pinned to the very archive `okf` is: one OKFgraph release.
+        if let (Some(okf), Some(canette)) = (
+            manifest.entry("okf", default_backend("okf", platform), platform),
+            manifest.entry("canette", default_backend("canette", platform), platform),
+        ) {
+            assert_eq!(
+                (&okf.url, &okf.sha256, &okf.release_tag),
+                (&canette.url, &canette.sha256, &canette.release_tag)
+            );
+        }
     }
     // The default backend on each platform is a row that platform has, and no
     // row invents an `okf` for a platform upstream does not publish.
@@ -247,7 +265,7 @@ fn strict_verification_flags_unpinned_rows_and_a_pinned_manifest_passes() {
     let embedded = parse_manifest(DEFAULT_MANIFEST_JSON).unwrap();
     let strict = verify_manifest(&embedded, true);
     assert!(strict.ok, "the embedded manifest passes strict verification: {:?}", strict.errors);
-    assert_eq!((strict.entries, strict.pinned, strict.pending), (12, 12, 0));
+    assert_eq!((strict.entries, strict.pinned, strict.pending), (15, 15, 0));
     assert!(strict.errors.is_empty(), "{:?}", strict.errors);
 
     // The safety invariant keeps a manifest of its own, so it stays covered
@@ -678,7 +696,7 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
     assert_eq!(listed["platform"], "windows-x86_64");
     assert_eq!(listed["manifest"], "embedded");
     let entries = listed["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 4, "cuda12, vulkan, cpu and okf: {listed}");
+    assert_eq!(entries.len(), 5, "cuda12, vulkan, cpu, okf and canette: {listed}");
     assert!(entries.iter().all(|e| e["platform"] == "windows-x86_64"));
     // Every row is the released archive's digest, never a made-up hash.
     assert!(
@@ -693,8 +711,8 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
     assert_eq!(code, 0);
     let verified: J = serde_json::from_str(&stdout).unwrap();
     assert_eq!(verified["ok"], true);
-    assert_eq!(verified["entries"], 12);
-    assert_eq!(verified["pinned"], 12);
+    assert_eq!(verified["entries"], 15);
+    assert_eq!(verified["pinned"], 15);
     assert_eq!(verified["pending"], 0);
     assert_eq!(verified["strict"], false);
 
@@ -704,7 +722,7 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
     assert_eq!(code, 0, "{stderr}");
     let strict: J = serde_json::from_str(&stdout).unwrap();
     assert_eq!(strict["ok"], true);
-    assert_eq!(strict["pinned"], 12);
+    assert_eq!(strict["pinned"], 15);
     assert_eq!(strict["pending"], 0);
     assert_eq!(strict["strict"], true);
     assert_eq!(strict["errors"].as_array().unwrap().len(), 0, "{strict}");
@@ -982,7 +1000,7 @@ fn sidecar_entries_and_manifests_round_trip_through_json() {
     let entry: &SidecarEntry = &manifest.sidecars[0];
     let entry_text = serde_json::to_string(entry).unwrap();
     assert_eq!(serde_json::from_str::<SidecarEntry>(&entry_text).unwrap(), *entry);
-    assert_eq!(manifest.names(), vec!["llama-server", "okf"]);
+    assert_eq!(manifest.names(), vec!["llama-server", "okf", "canette"]);
 }
 
 // ── 8. a row that names a path ───────────────────────────────────────────
