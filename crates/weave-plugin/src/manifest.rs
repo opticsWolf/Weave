@@ -25,6 +25,7 @@ use weave_contracts::{ContractRef, Policy};
 use weave_lint::{Finding, Severity};
 
 use crate::capability::Capabilities;
+use crate::ui::{UiDeclaration, CONTRACT as UI_CONTRACT};
 
 /// The file a plugin set has at its root.
 pub const FILE_NAME: &str = "weave-plugin.toml";
@@ -75,6 +76,10 @@ pub struct Requirement {
 pub struct Component {
     pub id: String,
     pub provider: ProviderKind,
+    /// One process shared by the set for its lifetime.
+    pub service: bool,
+    /// Literal arguments appended to the process command.
+    pub args: Vec<String>,
     /// `native`: the kernel crate compiled in.
     pub crate_name: Option<String>,
     /// `wasm`, `process`, a native library: the artefact, relative to the set.
@@ -130,6 +135,9 @@ pub struct Manifest {
     pub name: Option<String>,
     pub description: Option<String>,
     pub license: Option<String>,
+    pub rpc: Option<String>,
+    pub calls: Vec<String>,
+    pub ui: Option<UiDeclaration>,
     pub requires: Vec<Requirement>,
     pub capabilities: Capabilities,
     pub components: Vec<Component>,
@@ -163,12 +171,16 @@ impl Manifest {
             "name": self.name,
             "description": self.description,
             "license": self.license,
+            "rpc": self.rpc,
+            "calls": self.calls,
+            "ui": self.ui,
             "requires": self.requires.iter().map(|r| json!({"id": r.id, "versions": r.versions.to_string()}))
                 .collect::<Vec<_>>(),
             "capabilities": self.capabilities.to_json(),
             "components": self.components.iter().map(|c| json!({
                 "id": c.id, "provider": c.provider.as_str(), "crate": c.crate_name, "path": c.path,
                 "module": c.module, "contract": c.contract.to_string(), "nodes": c.nodes, "sha256": c.sha256,
+                "mode": c.service.then_some("service"), "args": c.args,
             })).collect::<Vec<_>>(),
             "types": self.types.iter().map(|t| json!({
                 "name": t.name, "schema": t.schema, "arrow": t.arrow, "base": t.base, "description": t.description,
@@ -224,6 +236,10 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL323", Severity::Error, "the publisher `weave` on a set outside Weave's first-party roots"),
     ("WL324", Severity::Info, "a weave-plugin 1.0 manifest names no publisher: the set loads as local/<id>"),
     ("WL325", Severity::Error, "a short set id that names more than one loaded set"),
+    ("WL326", Severity::Error, "an invalid, reserved, or duplicate RPC namespace"),
+    ("WL327", Severity::Error, "the release catalog pairing is incompatible"),
+    ("WL328", Severity::Warning, "a native UI surface or control uses its fallback"),
+    ("WL329", Severity::Error, "an unsupported UI contract or missing RPC binding"),
 ];
 
 /// `"acme/tools"`.
@@ -358,6 +374,8 @@ struct RawManifest {
     #[serde(default)]
     capabilities: Raw<toml::Table>,
     #[serde(default)]
+    ui: Raw<RawUi>,
+    #[serde(default)]
     component: Raw<Vec<Raw<RawComponent>>>,
     #[serde(default)]
     types: Raw<BTreeMap<String, Raw<RawType>>>,
@@ -402,7 +420,21 @@ struct RawPlugin {
     #[serde(default)]
     license: Raw<String>,
     #[serde(default)]
+    rpc: Raw<String>,
+    #[serde(default)]
+    calls: Raw<Vec<Raw<String>>>,
+    #[serde(default)]
     requires: Raw<Vec<Raw<String>>>,
+}
+
+#[derive(Deserialize)]
+struct RawUi {
+    #[serde(default)]
+    contract: Raw<String>,
+    #[serde(default)]
+    surfaces: Raw<Vec<Raw<String>>>,
+    #[serde(default)]
+    controls: Raw<Vec<Raw<String>>>,
 }
 
 /// One `[[component]]`.
@@ -412,6 +444,10 @@ struct RawComponent {
     id: Raw<String>,
     #[serde(default)]
     provider: Raw<String>,
+    #[serde(default)]
+    mode: Raw<String>,
+    #[serde(default)]
+    args: Raw<Vec<Raw<String>>>,
     #[serde(default, rename = "crate")]
     crate_name: Raw<String>,
     #[serde(default)]
@@ -672,19 +708,28 @@ struct PluginIr {
     name: Option<String>,
     description: Option<String>,
     license: Option<String>,
+    rpc: Option<String>,
+    calls: Vec<String>,
 }
 
 /// Everything a manifest says, read from what it wrote: the manifest when no
 /// error refused it, and the findings either way.
 fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
     let mut read = Read::new(&raw.written, &raw.plugin);
-    // The keys of the root table are named for the format 1.0 writes: the
-    // `format` key itself has not been read yet.
-    read.unknown("", ROOT_KEYS);
     let format = read_format(&mut read, raw, policy);
+    let m5 = format.minor >= 2;
+    let mut keys = ROOT_KEYS.to_vec();
+    if m5 {
+        keys.push("ui");
+    }
+    read.unknown("", &keys);
     let plugin = read_plugin(&mut read, raw, &format);
-    let capabilities = read_capabilities(&mut read, raw);
-    let components = read_components(&mut read, raw, &plugin.id);
+    let capabilities = read_capabilities(&mut read, raw, m5);
+    let components = read_components(&mut read, raw, &plugin.id, m5);
+    let ui = if m5 { read_ui(&mut read, &raw.ui, plugin.rpc.is_some()) } else { None };
+    if plugin.rpc.is_some() && !components.iter().any(|component| component.service) {
+        read.error("WL326", "plugin.rpc", "an RPC namespace needs a service component");
+    }
     let types = read_types(&mut read, raw);
     let static_build = read_build(&mut read, raw);
     let state_manifest = read_lint(&mut read, raw);
@@ -704,6 +749,9 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
         name: plugin.name,
         description: plugin.description,
         license: plugin.license,
+        rpc: plugin.rpc,
+        calls: plugin.calls,
+        ui,
         requires: plugin.requires,
         capabilities,
         components,
@@ -715,6 +763,39 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     (Some(manifest), read.findings)
 }
 
+fn read_ui(read: &mut Read<'_>, raw: &Raw<RawUi>, has_namespace: bool) -> Option<UiDeclaration> {
+    let ui = match raw {
+        Raw::Missing => return None,
+        Raw::Value(ui) if read.is_table("ui") => ui,
+        _ => {
+            read.error("WL302", "ui", "[ui] is a table");
+            return None;
+        }
+    };
+    read.unknown("ui", &["contract", "surfaces", "controls"]);
+    let contract = read.str(&ui.contract, "contract", "ui", true)?;
+    if contract != UI_CONTRACT {
+        read.error(
+            "WL329",
+            "ui.contract",
+            format!("UI contract {contract:?} is unsupported; this Weave binds {UI_CONTRACT}"),
+        );
+    }
+    if !has_namespace {
+        read.error("WL329", "ui.contract", "a UI declaration requires the set's plugin.rpc namespace");
+    }
+    let surfaces = read.strings(&ui.surfaces, "surfaces", "ui");
+    let controls = read.strings(&ui.controls, "controls", "ui");
+    for (key, values) in [("surfaces", &surfaces), ("controls", &controls)] {
+        let mut seen = BTreeSet::new();
+        for value in values {
+            if value.is_empty() || !seen.insert(value) {
+                read.error("WL302", &format!("ui.{key}"), format!("invalid or repeated kind {value:?}"));
+            }
+        }
+    }
+    Some(UiDeclaration { contract, surfaces, controls })
+}
 /// The format the document claims: reading it first is what tells the 1.1
 /// keys from the 1.0 ones.
 fn read_format(read: &mut Read<'_>, raw: &RawManifest, policy: Policy) -> ContractRef {
@@ -748,7 +829,12 @@ fn read_plugin(read: &mut Read<'_>, raw: &RawManifest, format: &ContractRef) -> 
             &empty
         }
     };
-    read.unknown("plugin", if names_publisher { PLUGIN_KEYS_V11 } else { PLUGIN_KEYS });
+    let m5 = format.minor >= 2;
+    let mut keys = if names_publisher { PLUGIN_KEYS_V11 } else { PLUGIN_KEYS }.to_vec();
+    if m5 {
+        keys.extend(["rpc", "calls"]);
+    }
+    read.unknown("plugin", &keys);
     let publisher = read_publisher(read, plugin, names_publisher);
     let id = read.str(&plugin.id, "id", "plugin", true).unwrap_or_default();
     if !id.is_empty() && !is_id(&id) {
@@ -774,16 +860,36 @@ fn read_plugin(read: &mut Read<'_>, raw: &RawManifest, format: &ContractRef) -> 
         }
     });
     let requires = read_requires(read, plugin, &publisher, &id);
+    let rpc = if m5 { read.str(&plugin.rpc, "rpc", "plugin", false) } else { None };
+    let calls = if m5 { read.strings(&plugin.calls, "calls", "plugin") } else { Vec::new() };
+    if let Some(namespace) = rpc.as_deref().filter(|namespace| !is_rpc_namespace(namespace)) {
+        read.error("WL326", "plugin.rpc", format!("invalid RPC namespace {namespace:?}"));
+    }
+    let mut seen = BTreeSet::new();
+    for namespace in &calls {
+        if !is_rpc_namespace(namespace) || !seen.insert(namespace) {
+            read.error("WL326", "plugin.calls", format!("invalid or repeated RPC namespace {namespace:?}"));
+        }
+    }
     PluginIr {
         publisher,
         id,
         version,
         weave,
         requires,
+        rpc,
+        calls,
         name: read.str(&plugin.name, "name", "plugin", false),
         description: read.str(&plugin.description, "description", "plugin", false),
         license: read.str(&plugin.license, "license", "plugin", false),
     }
+}
+
+pub fn is_rpc_namespace(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
 }
 
 /// `[plugin] publisher`: `weave-plugin 1.1` requires it, and a 1.0 set has
@@ -822,7 +928,7 @@ fn read_requires(read: &mut Read<'_>, plugin: &RawPlugin, publisher: &str, id: &
     requires
 }
 
-fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
+fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest, m5: bool) -> Capabilities {
     let table = match &raw.capabilities {
         Raw::Missing => return Capabilities::default(),
         Raw::Value(table) if read.is_table("capabilities") => table,
@@ -831,7 +937,11 @@ fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
             return Capabilities::default();
         }
     };
-    let (capabilities, problems) = Capabilities::from_json(&to_json(&toml::Value::Table(table.clone())));
+    let mut table = table.clone();
+    if !m5 && table.remove("control").is_some() {
+        read.warn("WL313", "capabilities.control", "scoped control requires weave-plugin 1.2");
+    }
+    let (capabilities, problems) = Capabilities::from_json(&to_json(&toml::Value::Table(table)));
     for (location, rule, message) in problems {
         if rule == "WL313" {
             read.warn(rule, &format!("capabilities.{location}"), message);
@@ -844,7 +954,7 @@ fn read_capabilities(read: &mut Read<'_>, raw: &RawManifest) -> Capabilities {
 
 /// `[[component]]`: a set has at least one, each with a provider and the
 /// artefact that provider runs.
-fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str) -> Vec<Component> {
+fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str, m5: bool) -> Vec<Component> {
     let none = Vec::new();
     let items = match &raw.component {
         Raw::Value(items) if !items.is_empty() => items,
@@ -865,9 +975,12 @@ fn read_components(read: &mut Read<'_>, raw: &RawManifest, set: &str) -> Vec<Com
             read.error("WL302", &location, "a component is a table");
             continue;
         };
-        if let Some(component) = read_component(read, component, set, &location, &mut seen) {
+        if let Some(component) = read_component(read, component, set, &location, &mut seen, m5) {
             components.push(component);
         }
+    }
+    if components.iter().filter(|component| component.service).count() > 1 {
+        read.error("WL310", "component", "a plugin set can declare only one service component");
     }
     components
 }
@@ -879,8 +992,13 @@ fn read_component(
     set: &str,
     location: &str,
     seen: &mut BTreeSet<String>,
+    m5: bool,
 ) -> Option<Component> {
-    read.unknown(location, COMPONENT_KEYS);
+    let mut keys = COMPONENT_KEYS.to_vec();
+    if m5 {
+        keys.extend(["mode", "args"]);
+    }
+    read.unknown(location, &keys);
     let id = read.str(&component.id, "id", location, true).unwrap_or_default();
     if !id.is_empty() {
         let inside = id.strip_prefix(set).and_then(|rest| rest.strip_prefix('.')).is_some_and(is_id);
@@ -934,7 +1052,46 @@ fn read_component(
     // finding above is the caller's either way.
     let provider = provider?;
     let contract = contract?;
-    Some(Component { id, provider, crate_name, path, module, contract, nodes, sha256 })
+    let (service, args) = if m5 {
+        read_process_options(read, component, location, provider, &contract)
+    } else {
+        (false, Vec::new())
+    };
+    Some(Component { id, provider, service, args, crate_name, path, module, contract, nodes, sha256 })
+}
+
+fn read_process_options(
+    read: &mut Read<'_>,
+    raw: &RawComponent,
+    location: &str,
+    provider: ProviderKind,
+    contract: &ContractRef,
+) -> (bool, Vec<String>) {
+    let mode = read.str(&raw.mode, "mode", location, false);
+    let args = read.strings(&raw.args, "args", location);
+    let service = match mode.as_deref() {
+        Some("service")
+            if provider == ProviderKind::Process && contract.major == 1 && contract.minor >= 4 =>
+        {
+            true
+        }
+        Some(_) => {
+            read.error(
+                "WL310",
+                &format!("{location}.mode"),
+                "service mode requires a weave-node 1.4 process",
+            );
+            false
+        }
+        None => false,
+    };
+    if !matches!(raw.args, Raw::Missing) && provider != ProviderKind::Process {
+        read.error("WL310", &format!("{location}.args"), "args are only supported on process components");
+    }
+    if args.iter().any(|arg| arg.contains('\0')) {
+        read.error("WL302", &format!("{location}.args"), "process arguments must not contain NUL");
+    }
+    (service, args)
 }
 
 /// The key a component's provider cannot do without: `crate or path` for a

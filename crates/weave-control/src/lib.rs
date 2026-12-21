@@ -43,6 +43,10 @@ pub mod methods;
 pub mod native;
 #[cfg(feature = "plugins")]
 mod native_plugins;
+#[cfg(feature = "plugins")]
+mod plugin_control;
+#[cfg(feature = "plugins")]
+pub use plugin_control::PluginControlSource;
 
 /// Which interpreter the plugin host's Python workers run with: the app's
 /// bundled runtime, one named on the command line, or `$WEAVE_PYTHON`.
@@ -185,6 +189,9 @@ impl From<EngineError> for RpcError {
 /// Receives the sub-method after `<prefix>.` (e.g. `"decisions.list"` for
 /// `"silk.decisions.list"`) and the JSON `params` value.
 pub type NamespaceHandler = std::sync::Arc<dyn Fn(&str, &J) -> Result<J, RpcError> + Send + Sync>;
+/// A plugin namespace endpoint that can wait on a worker independent of the session.
+pub type PluginRpc =
+    std::sync::Arc<dyn Fn(&str, &J, &std::sync::atomic::AtomicBool) -> Result<J, RpcError> + Send + Sync>;
 
 /// Whether *prefix* is a valid custom namespace prefix (`[a-z][a-z0-9_-]*`).
 pub fn is_valid_namespace_prefix(prefix: &str) -> bool {
@@ -417,6 +424,18 @@ pub trait Session {
         Err(no_plugins())
     }
 
+    /// Install a pinned release of the set into the user plugin directory.
+    fn plugins_install(&mut self, id: &str) -> Result<J, RpcError> {
+        let _ = id;
+        Err(no_plugins())
+    }
+
+    /// Install the missing prerequisites of a candidate set.
+    fn plugins_ensure(&mut self, set: &str) -> Result<J, RpcError> {
+        let _ = set;
+        Err(no_plugins())
+    }
+
     /// The pinned builds (`plugins.pins`, 1.1-draft, D3): `{"pins": [{set,
     /// component, sha256, at}]}`, of *set* or of all.
     fn plugins_pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {
@@ -554,6 +573,15 @@ pub trait Session {
         None
     }
 
+    fn plugin_rpc(&self, _prefix: &str) -> Option<PluginRpc> {
+        None
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugin_control_sources(&self) -> Vec<PluginControlSource> {
+        Vec::new()
+    }
+
     /// Names of custom namespaces registered on this session, sorted.
     fn namespaces(&self) -> Vec<String> {
         Vec::new()
@@ -661,6 +689,10 @@ impl Control {
     /// Whether `graph.start` has jobs computing now.
     pub fn evaluating(&self) -> bool {
         self.flight.busy()
+    }
+
+    pub(crate) fn has_live_work(&self) -> bool {
+        self.flight.has_live_work()
     }
 
     /// The uids whose kernel runs elsewhere now (`KernelOutput::Detached`):
@@ -807,7 +839,7 @@ impl Control {
     /// occurred. A detached run keeps the flight ticking while it lasts: its
     /// live frames and its ending arrive on the same channel.
     pub fn tick(&mut self, s: &mut dyn Session) -> bool {
-        if !self.flight.busy() && self.flight.detached_running().is_empty() {
+        if !self.has_live_work() {
             return false;
         }
         let mut step = flight::Step::default();
@@ -980,6 +1012,13 @@ impl Control {
     /// does before it ([`Control::before`]).
     fn dispatch(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
         self.serves(method)?;
+        if let Some((prefix, name)) = method.split_once('.') {
+            if !name.is_empty() {
+                if let Some(call) = s.plugin_rpc(prefix) {
+                    return call(method, params, &std::sync::atomic::AtomicBool::new(false));
+                }
+            }
+        }
         if let Some(reply) = custom_namespace(s, method, params) {
             return reply;
         }

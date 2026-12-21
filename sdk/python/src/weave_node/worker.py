@@ -48,6 +48,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import traceback
 from typing import Any, BinaryIO, Dict, List, Optional
 
@@ -178,13 +179,20 @@ class _WorkerUI:
 class _Channel:
     """The protocol's pipes: frames out under a lock, frames in off a reader thread."""
 
-    def __init__(self, wire: Any, inp: BinaryIO, out: BinaryIO) -> None:
+    def __init__(self, wire: Any, inp: BinaryIO, out: BinaryIO, exit_on_eof: bool) -> None:
         self.wire = wire
         self.inp = getattr(inp, "raw", inp)
         self.out = out
+        self.exit_on_eof = exit_on_eof
         self.frames: "queue.Queue[Optional[Any]]" = queue.Queue()
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
+        self._rpc_lock = threading.Lock()
+        self._rpc: Dict[int, threading.Event] = {}
+        self.rpc_handler = None
+        self.event_handler = None
+        self._control_next = 0
+        self._control: Dict[int, "queue.Queue[Any]"] = {}
 
     def send(self, header: Dict[str, Any], payload: bytes = b"") -> None:
         with self._lock:
@@ -204,13 +212,93 @@ class _Channel:
                 frame = self.wire.read_frame(self.inp)
                 if frame is None:
                     break
+                if self._control_frame(frame[0]) or self._rpc_frame(frame[0]):
+                    continue
                 if frame[0].get("op") == "cancel":
                     self.cancelled.set()
                     continue
                 self.frames.put(frame)
+                if frame[0].get("op") == "bye":
+                    return
         except Exception as exc:  # noqa: BLE001 - a broken pipe ends the worker
             print(f"weave_node.worker: {exc}", file=sys.stderr)
+        if self.exit_on_eof:
+            os._exit(0)
         self.frames.put(None)
+
+    def _rpc_frame(self, header: Dict[str, Any]) -> bool:
+        op = header.get("op")
+        if op not in ("rpc", "rpc_cancel"):
+            return False
+        ident = header.get("id")
+        if not isinstance(ident, int):
+            return True
+        with self._rpc_lock:
+            if op == "rpc_cancel":
+                flag = self._rpc.get(ident)
+                if flag is not None:
+                    flag.set()
+                return True
+            if ident in self._rpc:
+                return True
+            flag = threading.Event()
+            self._rpc[ident] = flag
+        threading.Thread(target=self._serve_rpc, args=(ident, header, flag), daemon=True).start()
+        return True
+
+    def _serve_rpc(self, ident: int, header: Dict[str, Any], flag: threading.Event) -> None:
+        reply = {"op": "rpc_result", "id": ident}
+        try:
+            if self.rpc_handler is None:
+                reply["error"] = {"code": -32601, "message": f"no RPC handler for {header.get('method')!r}"}
+            else:
+                reply["result"] = self.rpc_handler(
+                    header["method"], header.get("params"), flag,
+                    lambda method, params: self._call_control(method, params, flag))
+        except Exception as exc:  # noqa: BLE001 - report the handler's error to the host
+            reply["error"] = {"code": -32603, "message": str(exc)}
+        finally:
+            with self._rpc_lock:
+                self._rpc.pop(ident, None)
+        self.send(reply)
+
+    def _control_frame(self, header: Dict[str, Any]) -> bool:
+        op = header.get("op")
+        if op == "control_result":
+            with self._rpc_lock:
+                reply = self._control.get(header.get("id"))
+                if reply is not None:
+                    reply.put_nowait(header["response"])
+            return True
+        if op == "control_event":
+            if self.event_handler is not None:
+                threading.Thread(target=self.event_handler, args=(header["event"],), daemon=True).start()
+            return True
+        return False
+
+    def _call_control(self, method: str, params: Any, flag: threading.Event) -> Any:
+        reply = queue.Queue()
+        with self._rpc_lock:
+            self._control_next += 1
+            ident = self._control_next
+            self._control[ident] = reply
+        try:
+            self.send({"op": "control", "id": ident, "request": {
+                "jsonrpc": "2.0", "id": ident, "method": method, "params": params}})
+            deadline = time.monotonic() + 30
+            while not flag.is_set() and time.monotonic() < deadline:
+                try:
+                    response = reply.get(timeout=0.02)
+                except queue.Empty:
+                    continue
+                if "error" in response:
+                    raise RuntimeError(response["error"]["message"])
+                return response["result"]
+            self.send({"op": "control_cancel", "id": ident})
+            raise TimeoutError("plugin control call cancelled or timed out")
+        finally:
+            with self._rpc_lock:
+                self._control.pop(ident, None)
 
 
 class _Resident:
@@ -503,14 +591,20 @@ class Worker:
     ``instances``, ``lock`` or ``frames``: a worker keeps nothing else.
     """
 
-    def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO) -> None:
+    def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO, *, exit_on_eof: bool = False,
+                 service: bool = False, rpc_handler: Any = None, contracts: Optional[Dict[str, str]] = None,
+                 event_handler: Any = None) -> None:
         from weave_node import wire
         self.wire = wire
         # Pre-warm NumPy before starting the stdin reader thread so Windows
         # DLL/CRT initialization never contends with the blocked reader.
         wire._numpy()
         self.defs = {d.__name__: d for d in defs}
-        self.channel = _Channel(wire, inp, out)
+        self.channel = _Channel(wire, inp, out, exit_on_eof)
+        self.channel.rpc_handler = rpc_handler
+        self.channel.event_handler = event_handler
+        self.service = service
+        self.contracts = contracts
         self.threads = 1
         self.residents = _Residents()
 
@@ -527,7 +621,10 @@ class Worker:
         return out
 
     def run(self) -> int:
-        self.send({"op": "hello", "revision": REVISION, "pid": os.getpid()})
+        hello = {"op": "hello", "revision": "weave-node 1.4" if self.service else REVISION, "pid": os.getpid()}
+        if self.service and self.contracts is not None:
+            hello["contracts"] = self.contracts
+        self.send(hello)
         self.channel.start()
         try:
             return self._serve()
@@ -548,9 +645,10 @@ class Worker:
 
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        print("usage: python -m weave_node.worker NODES.py", file=sys.stderr)
+    if not argv:
+        print("usage: python -m weave_node.worker NODES.py [args ...]", file=sys.stderr)
         return 2
+    sys.argv = argv
     os.environ["WEAVE_HEADLESS"] = "1"
     os.environ["WEAVE_SDK_WORKER"] = "1"
     out = sys.stdout.buffer
@@ -563,16 +661,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         target = Path(argv[0])
         # A package's __init__.py: a set's ``python`` component (its
         # ``module``) served in a worker, every module of it.
-        defs = (package_definitions(target.parent) if target.name == "__init__.py"
-                else definitions(load(target)))
-        if not defs:
+        service = os.environ.get("WEAVE_NODE_SERVICE") == "1"
+        module = None if target.name == "__init__.py" else load(target)
+        defs = package_definitions(target.parent) if module is None else definitions(module)
+        if not defs and not (service and callable(getattr(module, "weave_rpc", None))):
             print(f"{target}: defines no NodeDef or @node nodes (Qt node classes need the "
                   "Python host)", file=sys.stderr)
             return 1
     except Exception:  # noqa: BLE001 - the host reads why from stderr
         traceback.print_exc()
         return 1
-    return Worker(defs, inp, out).run()
+    return Worker(defs, inp, out, exit_on_eof=True, service=service,
+                  rpc_handler=getattr(module, "weave_rpc", None),
+                  contracts=getattr(module, "WEAVE_CONTRACTS", None),
+                  event_handler=getattr(module, "weave_event", None)).run()
 
 
 if __name__ == "__main__":

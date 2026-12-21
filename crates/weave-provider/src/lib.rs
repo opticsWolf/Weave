@@ -316,6 +316,15 @@ impl Place {
 /// Start *component*'s artefact in *place*, binding the revision its
 /// manifest entry names, with a thread allowance of *threads*.
 pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<dyn Backend>, String> {
+    open_paired(place, component, threads, None)
+}
+
+fn open_paired(
+    place: &Place,
+    component: &Component,
+    threads: usize,
+    pairing: Option<&weave_plugin::provision::Release>,
+) -> Result<Arc<dyn Backend>, String> {
     let path = artefact_of(&place.set_dir, component)?;
     if component.provider == ProviderKind::Python {
         // The worker speaks weave-node 1.1's process binding whatever
@@ -343,7 +352,14 @@ pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<
     let revision = component.contract.to_string();
     let backend: Arc<dyn Backend> = match component.provider {
         ProviderKind::Native => Arc::new(library::LibraryBackend::open(&path, &revision, threads)?),
-        ProviderKind::Process => Arc::new(process::ProcessBackend::open(&path, &revision, threads)?),
+        ProviderKind::Process => Arc::new(process::ProcessBackend::open_component(
+            &path,
+            &revision,
+            threads,
+            &component.args,
+            component.service.then_some(place.set_id.as_str()),
+            pairing.map_or_else(Default::default, weave_plugin::provision::Release::hello_contracts),
+        )?),
         #[cfg(feature = "wasm")]
         ProviderKind::Wasm => {
             let data =
@@ -422,6 +438,7 @@ struct Running {
     digest: String,
     modified: Option<SystemTime>,
     entries: Vec<Arc<KindEntry>>,
+    backend: Arc<dyn Backend>,
 }
 
 impl Running {
@@ -436,11 +453,11 @@ impl Running {
         let modified = source_modified(&artefact);
         let place = Place {
             set_dir: set.dir.clone(),
-            set_id: set.manifest.id.clone(),
+            set_id: if component.service { set.manifest.full_id() } else { set.manifest.id.clone() },
             capabilities: set.manifest.capabilities.clone(),
             project: project.map(Path::to_path_buf),
         };
-        let backend = open(&place, component, threads)?;
+        let backend = open_paired(&place, component, threads, set.pairing.as_ref())?;
         let scratch = weave_plugin::is_scratch(&set.manifest.id);
         let entries = backend
             .declarations()
@@ -453,7 +470,7 @@ impl Running {
                 Arc::new(KindEntry::new(d, backend.clone()))
             })
             .collect();
-        Ok(Running { artefact, digest, modified, entries })
+        Ok(Running { artefact, digest, modified, entries, backend })
     }
 
     fn started(&self) -> Started {
@@ -482,12 +499,12 @@ pub struct Components {
     /// Whether `python` components run here, in workers (a host with no
     /// Python provider of its own); else they are the Python host's.
     pub python_workers: bool,
-    /// Component id -> (set id, running build).
-    running: HashMap<String, (String, Running)>,
+    /// Full set id and component id -> running build.
+    running: HashMap<(String, String), Running>,
     /// Started, not yet registered (load step 4 to 5).
-    pending: HashMap<String, Running>,
+    pending: HashMap<(String, String), Running>,
     /// New builds staged by a reload.
-    staged: HashMap<String, Running>,
+    staged: HashMap<(String, String), Running>,
     targets: Vec<Arc<dyn SwapTarget>>,
     /// Kinds of sets forgotten ([`Components::forget`]) whose open nodes
     /// still run the old build: a set that provides one again swaps them.
@@ -522,11 +539,11 @@ impl Components {
     /// swaps them to its build (see [`Provider::register`]). Returns the
     /// kinds released.
     pub fn forget(&mut self, set: &str) -> Vec<String> {
-        let ids: Vec<String> =
-            self.running.iter().filter(|(_, (s, _))| s == set).map(|(c, _)| c.clone()).collect();
+        let ids: Vec<_> = self.running.keys().filter(|(owner, _)| owner == set).cloned().collect();
         let mut kinds = Vec::new();
         for id in ids {
-            if let Some((_, r)) = self.running.remove(&id) {
+            if let Some(r) = self.running.remove(&id) {
+                r.backend.stop_service();
                 kinds.extend(r.kinds());
             }
             self.staged.remove(&id);
@@ -576,7 +593,7 @@ impl Components {
     /// unchanged is not.
     pub fn changed(&mut self) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        for (cid, (set, r)) in self.running.iter_mut() {
+        for ((set, cid), r) in self.running.iter_mut() {
             let modified = source_modified(&r.artefact);
             if modified == r.modified {
                 continue;
@@ -593,17 +610,27 @@ impl Components {
 
     /// The kinds of every started component, as registered.
     pub fn entries(&self) -> Vec<Arc<KindEntry>> {
-        self.running.values().flat_map(|(_, r)| r.entries.iter().cloned()).collect()
+        self.running.values().flat_map(|r| r.entries.iter().cloned()).collect()
     }
 
     /// The artefact a started component runs from.
     pub fn artefact(&self, component: &str) -> Option<&Path> {
-        self.running.get(component).map(|(_, r)| r.artefact.as_path())
+        self.unique_component(component).map(|r| r.artefact.as_path())
     }
 
     /// The backend a started component's kinds run on.
     pub fn backend(&self, component: &str) -> Option<Arc<dyn Backend>> {
-        self.running.get(component).and_then(|(_, r)| r.entries.first()).map(|e| e.backend.clone())
+        self.unique_component(component).map(|r| r.backend.clone())
+    }
+
+    pub fn backend_for(&self, set: &str, component: &str) -> Option<Arc<dyn Backend>> {
+        self.running.get(&(set.to_string(), component.to_string())).map(|r| r.backend.clone())
+    }
+
+    fn unique_component(&self, component: &str) -> Option<&Running> {
+        let mut matches = self.running.iter().filter(|((_, id), _)| id == component);
+        let (_, found) = matches.next()?;
+        matches.next().is_none().then_some(found)
     }
 }
 
@@ -614,13 +641,13 @@ impl Provider for Components {
         }
         let r = Running::start(set, component, self.threads, self.project.as_deref())?;
         let started = r.started();
-        self.pending.insert(component.id.clone(), r);
+        self.pending.insert((set.manifest.full_id(), component.id.clone()), r);
         Ok(started)
     }
 
     fn register(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<(), String> {
-        let r =
-            self.pending.remove(&component.id).ok_or_else(|| format!("{} was not started", component.id))?;
+        let key = (set.manifest.full_id(), component.id.clone());
+        let r = self.pending.remove(&key).ok_or_else(|| format!("{} was not started", component.id))?;
         // Open nodes of a kind an unload left running move to this build.
         let back: Vec<Arc<KindEntry>> =
             r.entries.iter().filter(|e| self.forgotten.contains(&e.declaration.kind)).cloned().collect();
@@ -631,40 +658,64 @@ impl Provider for Components {
             }
         }
         self.registry.insert(&r.entries);
-        self.running.insert(component.id.clone(), (set.manifest.full_id(), r));
+        self.running.insert(key, r);
         Ok(())
     }
 
-    fn discard(&mut self, _set: &Planned, component: &Component) {
-        self.pending.remove(&component.id);
-        if let Some((_, r)) = self.running.remove(&component.id) {
+    fn discard(&mut self, set: &Planned, component: &Component) {
+        let key = (set.manifest.full_id(), component.id.clone());
+        self.pending.remove(&key);
+        if let Some(r) = self.running.remove(&key) {
+            r.backend.stop_service();
             self.registry.remove(&r.kinds());
         }
     }
 
     fn stage(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
-        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
+        let key = (set.manifest.full_id(), component.id.clone());
+        let old = self.running.get(&key).map(|component| component.backend.clone());
+        if let Some(old) = &old {
+            old.pause_service(true);
+        }
+        let r = match Running::start(set, component, self.threads, self.project.as_deref()) {
+            Ok(running) => running,
+            Err(error) => {
+                if let Some(old) = old {
+                    old.pause_service(false);
+                }
+                return Err(error);
+            }
+        };
         let started = r.started();
-        self.staged.insert(component.id.clone(), r);
+        self.staged.insert(key, r);
         Ok(started)
     }
 
-    fn swap(&mut self, _set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
-        let staged = self.staged.get(&component.id).ok_or("nothing is staged")?;
+    fn swap(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
+        let key = (set.manifest.full_id(), component.id.clone());
+        let staged = self.staged.get(&key).ok_or("nothing is staged")?;
         self.swap_to(&staged.entries)
     }
 
-    fn commit(&mut self, _set: &Planned, component: &Component) {
-        if let Some(r) = self.staged.remove(&component.id) {
+    fn commit(&mut self, set: &Planned, component: &Component) {
+        let key = (set.manifest.full_id(), component.id.clone());
+        if let Some(r) = self.staged.remove(&key) {
             self.registry.insert(&r.entries);
-            if let Some((_, running)) = self.running.get_mut(&component.id) {
+            if let Some(running) = self.running.get_mut(&key) {
+                running.backend.stop_service();
                 *running = r;
             }
         }
     }
 
-    fn abandon(&mut self, _set: &Planned, component: &Component) {
-        self.staged.remove(&component.id);
+    fn abandon(&mut self, set: &Planned, component: &Component) {
+        let key = (set.manifest.full_id(), component.id.clone());
+        if let Some(staged) = self.staged.remove(&key) {
+            staged.backend.stop_service();
+        }
+        if let Some(old) = self.running.get(&key) {
+            old.backend.pause_service(false);
+        }
     }
 }
 

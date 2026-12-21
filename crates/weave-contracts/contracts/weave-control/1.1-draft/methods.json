@@ -867,7 +867,7 @@
     },
     {
       "name": "plugins.unload",
-      "summary": "Unload one plugin set: its kinds leave the palette and no new node of them can be made. Open nodes keep running the build they have; when a set that provides their kind loads again (the same set, rebuilt or with new kinds, or the set a kind was promoted to) they move to its build in place. Not an undo step. Returns the kinds released and how many open nodes still run them.",
+      "summary": "Unload one plugin set and remove its kinds from the palette. Open nodes keep their state. Service-backed nodes report that the service was unloaded until a set providing their kind loads again, and pending detached runs finish as interrupted. Other open nodes keep running their current build. On load, existing nodes move to the available build in place. This operation is outside document undo. Returns the kinds released and the number of open nodes using them.",
       "read_only": false,
       "params": {
         "type": "object",
@@ -945,6 +945,42 @@
           "sha256": {
             "type": "string",
             "description": "only this build's pins"
+          }
+        },
+        "required": [
+          "set"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plugins.install",
+      "summary": "Install the newest compatible pinned release of a plugin set into the user plugin directory after verifying the release archive's SHA-256.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "the set's full publisher/id"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plugins.ensure",
+      "summary": "Install missing requirements of a candidate set using compatible releases from the pinned catalog. Names conflicting versions if a requirement cannot be satisfied.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "type": "string",
+            "description": "the set that requires other sets"
           }
         },
         "required": [

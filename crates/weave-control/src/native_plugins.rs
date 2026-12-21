@@ -17,9 +17,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value as J};
 use weave_core::engine::Engine;
+use weave_plugin::provision::Provisioning;
 use weave_plugin::{Asker, Capabilities, Grants, Host, Manifest, ProviderKind};
 
-use crate::RpcError;
+use crate::{PluginControlSource, PluginRpc, RpcError};
 
 /// Says yes to new capabilities only when the server was started so.
 struct Answer(bool);
@@ -34,6 +35,9 @@ pub(crate) struct Plugins {
     host: Host,
     components: weave_provider::Components,
     roots: Vec<PathBuf>,
+    seen_roots: Vec<PathBuf>,
+    provisioning: Option<Provisioning>,
+    auto_provision: bool,
     grant_new: bool,
     refused: BTreeMap<String, J>,
 }
@@ -74,12 +78,24 @@ impl Plugins {
             None => Grants::in_memory(),
         };
         let mut host = Host::new(info, grants);
+        host.reserved_rpc.extend(crate::methods::builtin_namespaces().map(str::to_string));
+        host.reserved_rpc.extend(["events", "weave", "notifications"].map(str::to_string));
         host.claim_host_kinds(host_kinds).map_err(|t| format!("{t:?}"))?;
         let mut components = weave_provider::Components::new(registry);
         components.project = project;
         components.python_workers = true;
         components.attach(engine);
-        Ok(Plugins { host, components, roots, grant_new, refused: BTreeMap::new() })
+        let provisioning = Provisioning::user();
+        Ok(Plugins {
+            host,
+            components,
+            roots,
+            seen_roots: Vec::new(),
+            provisioning,
+            auto_provision: true,
+            grant_new,
+            refused: BTreeMap::new(),
+        })
     }
 
     /// The declarations of the kinds plugin components serve now.
@@ -110,11 +126,35 @@ impl Plugins {
                   "providers": state["providers"], "drafts": state["drafts"]}))
     }
 
-    pub(crate) fn load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
-        let roots: Vec<PathBuf> = match roots {
+    pub(crate) fn load(&mut self, roots: Option<Vec<String>>, namespaces: &[String]) -> Result<J, RpcError> {
+        self.host.reserved_rpc.extend(namespaces.iter().cloned());
+        let mut roots: Vec<PathBuf> = match roots {
             Some(r) => r.into_iter().map(PathBuf::from).collect(),
             None => self.roots.clone(),
         };
+        if let Some(provisioning) = &self.provisioning {
+            roots.extend(provisioning.roots());
+        }
+        self.seen_roots.extend(roots.iter().cloned());
+        self.seen_roots.sort();
+        self.seen_roots.dedup();
+        if self.auto_provision && !self.host.catalog.is_empty() {
+            for candidate in weave_plugin::manifest::discover(&roots, self.host.info.policy)
+                .into_iter()
+                .filter_map(|set| set.manifest)
+            {
+                let id = candidate.full_id();
+                if self.host.catalog.pairing(&id, &candidate.version).is_some()
+                    && !candidate.requires.is_empty()
+                    && !self.host.loaded.contains_key(&id)
+                {
+                    let _ = self.ensure(&id);
+                }
+            }
+            if let Some(provisioning) = &self.provisioning {
+                roots.extend(provisioning.roots());
+            }
+        }
         let mut asker = Answer(self.grant_new);
         let report = self.host.load(&roots, &mut self.components, &mut asker);
         for s in &report.sets {
@@ -125,6 +165,112 @@ impl Plugins {
             }
         }
         Ok(report.to_json())
+    }
+
+    pub(crate) fn set_provisioning(&mut self, provisioning: Provisioning) {
+        self.host.catalog = provisioning.catalog.clone();
+        self.provisioning = Some(provisioning);
+        self.auto_provision = false;
+    }
+
+    pub(crate) fn install(&self, id: &str) -> Result<J, RpcError> {
+        let provisioning =
+            self.provisioning.as_ref().ok_or_else(|| RpcError::unsupported("no user plugin directory"))?;
+        let existing = self.provisioned_versions(provisioning);
+        let installed = provisioning
+            .install(
+                id,
+                &self.host.info.weave,
+                &existing,
+                &self.host.loaded_versions(),
+                self.host.info.policy,
+            )
+            .map_err(|error| RpcError::new(RpcError::REFUSED, error))?;
+        Ok(json!({"installed":installed}))
+    }
+
+    pub(crate) fn ensure(&self, id: &str) -> Result<J, RpcError> {
+        let provisioning =
+            self.provisioning.as_ref().ok_or_else(|| RpcError::unsupported("no user plugin directory"))?;
+        let roots = self
+            .roots
+            .iter()
+            .chain(&self.seen_roots)
+            .cloned()
+            .chain(provisioning.roots())
+            .collect::<Vec<_>>();
+        let manifests = weave_plugin::manifest::discover(&roots, self.host.info.policy)
+            .into_iter()
+            .filter_map(|set| set.manifest.map(|manifest| (manifest.full_id(), manifest)))
+            .collect::<BTreeMap<_, _>>();
+        let known = self.host.loaded.keys().chain(manifests.keys());
+        let full = weave_plugin::resolve::requirement_target(id, known)
+            .map_err(|choices| RpcError::params(format!("{id:?} names {}", choices.join(", "))))?
+            .ok_or_else(|| RpcError::params(format!("no plugin set {id:?}")))?;
+        let manifest = self
+            .host
+            .loaded
+            .get(&full)
+            .map(|set| &set.manifest)
+            .or_else(|| manifests.get(&full))
+            .ok_or_else(|| RpcError::params(format!("no plugin set {id:?}")))?;
+        let mut existing = manifests
+            .values()
+            .map(|manifest| (manifest.full_id(), manifest.version.clone()))
+            .collect::<BTreeMap<_, _>>();
+        existing.extend(self.provisioned_versions(provisioning));
+        let installed = provisioning
+            .ensure(
+                manifest,
+                &self.host.info.weave,
+                &existing,
+                &self.host.loaded_versions(),
+                self.host.info.policy,
+            )
+            .map_err(|error| RpcError::new(RpcError::REFUSED, error))?;
+        Ok(json!({"set":full,"installed":installed}))
+    }
+
+    fn provisioned_versions(&self, provisioning: &Provisioning) -> BTreeMap<String, semver::Version> {
+        weave_plugin::manifest::discover(&provisioning.roots(), self.host.info.policy)
+            .into_iter()
+            .filter_map(|set| set.manifest.map(|manifest| (manifest.full_id(), manifest.version)))
+            .collect()
+    }
+
+    pub(crate) fn rpc_namespaces(&self) -> impl Iterator<Item = &str> {
+        self.host.loaded.values().filter_map(|set| set.manifest.rpc.as_deref())
+    }
+
+    pub(crate) fn control_sources(&self) -> Vec<PluginControlSource> {
+        self.host
+            .loaded
+            .iter()
+            .filter_map(|(id, loaded)| {
+                let component = loaded.components.iter().find(|c| c.component.service)?;
+                let endpoint =
+                    self.components.backend_for(id, &component.component.id)?.service_endpoint()?;
+                Some(PluginControlSource {
+                    set: id.clone(),
+                    scopes: loaded.granted.control.clone(),
+                    calls: loaded.manifest.calls.clone(),
+                    endpoint,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn rpc(&self, prefix: &str) -> Option<PluginRpc> {
+        let owner = self.host.rpc_owner(prefix)?;
+        let service = self.host.loaded[owner].components.iter().find(|c| c.component.service)?;
+        let endpoint = self.components.backend_for(owner, &service.component.id)?.service_endpoint()?;
+        Some(Arc::new(move |method, params, cancelled| {
+            endpoint.call(method, params, cancelled, std::time::Duration::from_secs(30)).map_err(|error| {
+                let code = error["code"].as_i64().unwrap_or(RpcError::INTERNAL);
+                let message = error["message"].as_str().unwrap_or("plugin RPC failed");
+                RpcError { code, message: message.to_string(), data: error.get("data").cloned() }
+            })
+        }))
     }
 
     pub(crate) fn reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {

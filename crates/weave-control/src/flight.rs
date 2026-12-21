@@ -196,6 +196,10 @@ impl Flight {
         uids
     }
 
+    pub(crate) fn has_live_work(&self) -> bool {
+        self.busy() || !self.detached.is_empty()
+    }
+
     /// The detached run's token, for a host that shows it or logs it.
     pub fn detached_token(&self, id: NodeId) -> Option<&str> {
         self.detached.get(&id).map(|d| d.token.as_str())

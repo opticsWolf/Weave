@@ -656,9 +656,27 @@ function sendError(e: unknown): void {
  * wants. A kind that needs an instance belongs in the Rust SDK.
  */
 export function serve(...nodes: NodeDef[]): void {
+  serveNodes(nodes);
+}
+
+export interface ServiceOptions {
+  contracts?: Record<string, string>;
+  rpc(method: string, params: unknown, signal: AbortSignal,
+      control: (method: string, params: unknown) => Promise<unknown>): unknown | Promise<unknown>;
+  event?(value: unknown): void | Promise<void>;
+}
+
+export function serveService(nodes: NodeDef[], options: ServiceOptions): void {
+  serveNodes(nodes, options);
+}
+
+function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
   const byKind = new Map<string, NodeDef>(nodes.map((node) => [node.kind, node]));
   const queue: Frame[] = [];
   const reader = new FrameReader();
+  const pendingRpcs = new Map<number, AbortController>();
+  const pendingControl = new Map<number, (response: Record<string, any>) => void>();
+  let nextControl = 0;
   let cancelled = false;
   let busy = false;
 
@@ -802,15 +820,68 @@ export function serve(...nodes: NodeDef[]): void {
     busy = false;
   }
 
+  async function rpc(header: Record<string, any>): Promise<void> {
+    if (!service || !Number.isSafeInteger(header.id) || pendingRpcs.has(header.id)) return;
+    const id = header.id;
+    const abort = new AbortController();
+    pendingRpcs.set(id, abort);
+    try {
+      const result = await service.rpc(String(header.method), header.params, abort.signal,
+        (method, params) => control(method, params, abort.signal));
+      send({ op: "rpc_result", id, result: result ?? null });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      send({ op: "rpc_result", id, error: { code: -32603, message } });
+    } finally {
+      pendingRpcs.delete(id);
+    }
+  }
+
+  function control(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new Error("plugin control call cancelled"));
+        return;
+      }
+      const id = ++nextControl;
+      const finish = () => {
+        pendingControl.delete(id);
+        clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
+      };
+      const cancel = () => {
+        finish();
+        send({ op: "control_cancel", id });
+        reject(new Error("plugin control call cancelled or timed out"));
+      };
+      const timer = setTimeout(cancel, 30000);
+      signal.addEventListener("abort", cancel, { once: true });
+      pendingControl.set(id, response => {
+        finish();
+        if (response.error) reject(new Error(response.error.message));
+        else resolve(response.result);
+      });
+      send({ op: "control", id, request: { jsonrpc: "2.0", id, method, params } });
+    });
+  }
+
   process.stdin.on("data", (chunk: Buffer) => {
     for (const frame of reader.push(chunk)) {
       // A cancel arrives while a compute runs: it is noticed at once.
       if (frame.header.op === "cancel") cancelled = true;
+      else if (frame.header.op === "rpc" && service) void rpc(frame.header);
+      else if (frame.header.op === "rpc_cancel" && service) pendingRpcs.get(frame.header.id)?.abort();
+      else if (frame.header.op === "control_result" && service) pendingControl.get(frame.header.id)?.(frame.header.response);
+      else if (frame.header.op === "control_event" && service?.event) {
+        const event = service.event;
+        void Promise.resolve().then(() => event(frame.header.event)).catch(console.error);
+      }
       else queue.push(frame);
     }
     void pump();
   });
   process.stdin.on("end", () => process.exit(0));
 
-  send({ op: "hello", revision: REVISION, pid: process.pid });
+  send({ op: "hello", revision: service ? "weave-node 1.4" : REVISION, pid: process.pid,
+    contracts: service?.contracts });
 }

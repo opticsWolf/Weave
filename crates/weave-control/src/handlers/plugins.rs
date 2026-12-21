@@ -48,3 +48,13 @@ pub(crate) fn plugins_unpin(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>
     let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.unpin: \"set\" is required"))?;
     s.plugins_unpin(&set, p.opt_str("component")?.as_deref(), p.opt_str("sha256")?.as_deref())
 }
+
+pub(crate) fn plugins_install(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let id = p.opt_str("id")?.ok_or_else(|| RpcError::params("plugins.install: \"id\" is required"))?;
+    s.plugins_install(&id)
+}
+
+pub(crate) fn plugins_ensure(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.ensure: \"set\" is required"))?;
+    s.plugins_ensure(&set)
+}

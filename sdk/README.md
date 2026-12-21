@@ -2,9 +2,8 @@
 
 A node kind is **a declaration and a function**. The declaration says what the
 node is (its ports, controls, metadata, examples, saved state); the function is
-its compute. Weave reads the first and calls the second, and it does not care
-which language either is written in — every SDK in this folder speaks the same
-contract at the same revision.
+its compute. Weave reads the first and calls the second. Each SDK speaks the
+weave-node contract for the bindings and revisions it supports.
 
 ```text
 sdk/rust/weave-node/        a crate that builds to a WASM component, a native
@@ -266,3 +265,17 @@ Then the same three commands for any set you write: `weave-dev check .`,
 AGPL-3.0-only, for every SDK here and for the sets you build with them. See the
 repository's [`LICENSE`](../LICENSE); a set is free to carry its own, and
 `weave-plugin.toml` names it.
+
+## Service processes
+
+The Rust and TypeScript SDKs expose `process::serve_service` and
+`serveService` for weave-node 1.4. The Python worker negotiates 1.4 when
+Weave starts a manifest component in service mode. A Python service file
+may export `weave_rpc(method, params, cancelled, control)`,
+`weave_event(event)`, and `WEAVE_CONTRACTS`.
+
+Service RPC handlers receive cancellation and can call the host's granted
+control channel while other requests run. A Rust service can also supply
+a `DetachedHandler` that returns a job for selected node kinds. The SDK
+tags its stream, display, progress, pulse and terminal result with the
+instance, and the job can check cancellation through `DetachedContext`.

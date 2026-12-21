@@ -32,7 +32,9 @@
 pub mod capability;
 pub mod manifest;
 pub mod namespace;
+pub mod provision;
 pub mod resolve;
+pub mod ui;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -181,6 +183,7 @@ pub struct LoadedComponent {
 #[derive(Clone, Debug)]
 pub struct LoadedSet {
     pub manifest: Manifest,
+    pub ui: Option<ui::UiBinding>,
     pub dir: PathBuf,
     pub components: Vec<LoadedComponent>,
     /// Components the host skipped (no provider or crate yet), with why.
@@ -366,6 +369,9 @@ pub struct Host {
     pub grants: Grants,
     pub namespaces: Namespaces,
     pub loaded: BTreeMap<String, LoadedSet>,
+    pub reserved_rpc: HashSet<String>,
+    pub catalog: provision::Catalog,
+    pub native_ui: ui::UiRegistry,
     /// Port types the host's registry knows, for the declaration lint
     /// (`None` skips the type check).
     pub known_types: Option<HashSet<String>>,
@@ -373,7 +379,16 @@ pub struct Host {
 
 impl Host {
     pub fn new(info: HostInfo, grants: Grants) -> Host {
-        Host { info, grants, namespaces: Namespaces::new(), loaded: BTreeMap::new(), known_types: None }
+        Host {
+            info,
+            grants,
+            namespaces: Namespaces::new(),
+            loaded: BTreeMap::new(),
+            reserved_rpc: HashSet::new(),
+            catalog: provision::Catalog::bundled(),
+            native_ui: ui::UiRegistry::default(),
+            known_types: None,
+        }
     }
 
     /// Claim the host's own kinds (namespace `weave`), so no set can take
@@ -392,7 +407,7 @@ impl Host {
         resolve(found, &self.info, &self.loaded_versions())
     }
 
-    fn loaded_versions(&self) -> BTreeMap<String, Version> {
+    pub fn loaded_versions(&self) -> BTreeMap<String, Version> {
         self.loaded.iter().map(|(id, s)| (id.clone(), s.manifest.version.clone())).collect()
     }
 
@@ -448,7 +463,10 @@ impl Host {
                         Severity::Error,
                         &planned.manifest.id,
                         "plugin.requires",
-                        format!("it requires {id}, which does not load"),
+                        format!(
+                            "it requires {id}, which does not load. Run weave-control plugins.ensure {}",
+                            planned.manifest.full_id()
+                        ),
                     ));
                 }
                 refused.insert(
@@ -483,7 +501,7 @@ impl Host {
     /// Steps 3 to 6 for one resolved set.
     fn load_one(
         &mut self,
-        planned: Planned,
+        mut planned: Planned,
         provider: &mut dyn Provider,
         asker: &mut dyn Asker,
         grants_dirty: &mut bool,
@@ -493,6 +511,27 @@ impl Host {
         self.adopt_short_grant(&planned, &id, grants_dirty);
         let skipped = skipped_components(&planned, &findings);
         let mut line = pending_line(&planned, &id, &skipped);
+        if let Err(message) =
+            self.catalog.check_load(&planned.manifest, &self.info.weave, &self.loaded_versions())
+        {
+            findings.push(finding("WL327", Severity::Error, &id, "plugin.version", message));
+            line.findings = findings;
+            return line;
+        }
+        planned.pairing = self.catalog.pairing(&id, &planned.manifest.version).cloned();
+        if let Some(namespace) = &planned.manifest.rpc {
+            let conflict = if self.reserved_rpc.contains(namespace) {
+                Some(format!("RPC namespace {namespace:?} is reserved by the host"))
+            } else {
+                self.rpc_owner(namespace)
+                    .map(|owner| format!("RPC namespace {namespace:?} of {id} is already owned by {owner}"))
+            };
+            if let Some(message) = conflict {
+                findings.push(finding("WL326", Severity::Error, &id, "plugin.rpc", message));
+                line.findings = findings;
+                return line;
+            }
+        }
         let staged = match self.grant(&planned, &id, asker, grants_dirty) {
             Some(refusal) => {
                 findings.push(refusal);
@@ -522,6 +561,7 @@ impl Host {
             )),
         }
 
+        let ui = self.native_ui.bind(&planned.manifest, &mut findings);
         line.outcome = Outcome::Loaded;
         line.kinds = all;
         line.findings = findings.clone();
@@ -530,6 +570,7 @@ impl Host {
             id,
             LoadedSet {
                 manifest: planned.manifest,
+                ui,
                 dir: planned.dir,
                 components: registered,
                 skipped,
@@ -538,6 +579,12 @@ impl Host {
             },
         );
         line
+    }
+
+    pub fn rpc_owner(&self, namespace: &str) -> Option<&str> {
+        self.loaded.iter().find_map(|(id, loaded)| {
+            (loaded.manifest.rpc.as_deref() == Some(namespace)).then_some(id.as_str())
+        })
     }
 
     /// A grant recorded before sets had publishers was keyed by the short
@@ -831,6 +878,7 @@ impl Host {
             dir: held.dir.clone(),
             components: vec![lc.component.clone()],
             findings: Vec::new(),
+            pairing: self.catalog.pairing(set, &held.manifest.version).cloned(),
         };
         let staged = match provider.stage(&planned, &lc.component) {
             Ok(s) => s,
@@ -1028,6 +1076,7 @@ impl Host {
                 })).collect::<Vec<_>>(),
                 "skipped": s.skipped.iter().map(|(c, why)| json!({"id": c.id, "why": why})).collect::<Vec<_>>(),
                 "granted": s.granted.to_json(),
+                "ui": s.ui,
                 "badge": s.findings.iter().filter(|f| f.severity != Severity::Info).count(),
                 "unreviewed": is_scratch(&s.manifest.id),
             })).collect::<Vec<_>>(),

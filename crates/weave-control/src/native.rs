@@ -17,7 +17,7 @@ use weave_core::document::{Document, NodeFactory};
 use weave_core::engine::Engine;
 use weave_core::kernels::Catalog;
 
-use crate::{GraphFn, NamespaceHandler, NamespaceRegistry, RpcError, Session};
+use crate::{GraphFn, NamespaceHandler, NamespaceRegistry, PluginRpc, RpcError, Session};
 
 /// An engine and a document of its own, built by `factory`.
 pub struct NativeSession {
@@ -119,7 +119,7 @@ impl NativeSession {
     where
         F: Fn(&str, &J) -> Result<J, RpcError> + Send + Sync + 'static,
     {
-        self.namespaces.register(prefix, Arc::new(handler) as NamespaceHandler)
+        Session::register_namespace(self, prefix, Arc::new(handler) as NamespaceHandler)
     }
 
     /// Over the native catalog, with a plugin host: *roots* are the folders
@@ -208,7 +208,8 @@ impl Session for NativeSession {
 
     #[cfg(feature = "plugins")]
     fn plugins_load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
-        let report = self.plugins_mut()?.load(roots)?;
+        let namespaces = self.namespaces.prefixes();
+        let report = self.plugins_mut()?.load(roots, &namespaces)?;
         // Ghosts of the kinds that arrived bind in place.
         let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.document.reconcile(&mut engine);
@@ -223,6 +224,16 @@ impl Session for NativeSession {
     #[cfg(feature = "plugins")]
     fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
         self.plugins_mut()?.unload(set)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_install(&mut self, id: &str) -> Result<J, RpcError> {
+        self.plugins_mut()?.install(id)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_ensure(&mut self, set: &str) -> Result<J, RpcError> {
+        self.plugins_mut()?.ensure(set)
     }
 
     #[cfg(feature = "plugins")]
@@ -246,6 +257,12 @@ impl Session for NativeSession {
     }
 
     fn register_namespace(&mut self, prefix: &str, handler: NamespaceHandler) -> Result<(), RpcError> {
+        if self.plugin_rpc(prefix).is_some() {
+            return Err(RpcError::new(
+                RpcError::REFUSED,
+                format!("namespace {prefix:?} is already registered"),
+            ));
+        }
         self.namespaces.register(prefix, handler)
     }
 
@@ -253,13 +270,44 @@ impl Session for NativeSession {
         self.namespaces.get(prefix)
     }
 
+    fn plugin_rpc(&self, prefix: &str) -> Option<PluginRpc> {
+        #[cfg(feature = "plugins")]
+        return self.plugins.as_ref()?.rpc(prefix);
+        #[cfg(not(feature = "plugins"))]
+        {
+            let _ = prefix;
+            None
+        }
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugin_control_sources(&self) -> Vec<crate::PluginControlSource> {
+        self.plugins.as_ref().map_or_else(Vec::new, crate::native_plugins::Plugins::control_sources)
+    }
+
     fn namespaces(&self) -> Vec<String> {
-        self.namespaces.prefixes()
+        let names = self.namespaces.prefixes();
+        #[cfg(feature = "plugins")]
+        if let Some(plugins) = &self.plugins {
+            let mut names = names;
+            names.extend(plugins.rpc_namespaces().map(str::to_string));
+            names.sort();
+            return names;
+        }
+        names
     }
 }
 
 #[cfg(feature = "plugins")]
 impl NativeSession {
+    pub fn set_plugin_provisioning(
+        &mut self,
+        provisioning: weave_plugin::provision::Provisioning,
+    ) -> Result<(), RpcError> {
+        self.plugins_mut()?.set_provisioning(provisioning);
+        Ok(())
+    }
+
     fn plugins_mut(&mut self) -> Result<&mut crate::native_plugins::Plugins, RpcError> {
         self.plugins.as_mut().ok_or_else(|| RpcError::unsupported("this host has no plugin host"))
     }

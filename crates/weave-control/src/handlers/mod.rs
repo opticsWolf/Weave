@@ -197,6 +197,8 @@ fn build() -> HashMap<&'static str, BuiltinMethod> {
     add("plugins.pins", true, Pre::NONE, plugins::plugins_pins);
     add("plugins.pin", true, Pre::NONE, plugins::plugins_pin);
     add("plugins.unpin", true, Pre::NONE, plugins::plugins_unpin);
+    add("plugins.install", true, Pre::NONE, plugins::plugins_install);
+    add("plugins.ensure", true, Pre::NONE, plugins::plugins_ensure);
     add("document.reconcile", true, Pre::NONE, graph::document_reconcile);
     add("types.connects", true, Pre::NONE, graph::types_connects);
     add("node.timing", true, Pre::NONE, node::node_timing);

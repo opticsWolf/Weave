@@ -87,6 +87,24 @@ test("the worker says hello with the contract revision", async () => {
   assert.equal(await w.end(), 0);
 });
 
+test("service RPC and child control replies do not block the frame reader", async (t) => {
+  const w = worker(join(here, "service.ts"));
+  t.after(() => w.child.kill());
+  assert.equal((await w.next()).header.revision, "weave-node 1.4");
+  w.send({ op: "rpc", id: 1, method: "silk.wait", params: {} });
+  const request = (await w.next()).header;
+  assert.equal(request.op, "control");
+  assert.equal(request.request.method, "craie.slow");
+  w.send({ op: "rpc", id: 2, method: "silk.echo", params: { echo: true } });
+  assert.deepEqual((await w.next()).header, { op: "rpc_result", id: 2, result: { echo: true } });
+  w.send({ op: "rpc_cancel", id: 1 });
+  assert.deepEqual((await w.next()).header, { op: "control_cancel", id: request.id });
+  const cancelled = (await w.next()).header;
+  assert.equal(cancelled.id, 1);
+  assert.match(cancelled.error.message, /cancelled/);
+  assert.equal(await w.end(), 0);
+});
+
 test("describe answers the kind's declaration", async () => {
   const w = worker(example);
   await w.next(); // hello

@@ -29,7 +29,7 @@ fn a_frozen_revision_is_what_it_was_frozen_as() {
 
 #[test]
 fn every_revision_of_the_kernel_contract_is_a_wit_package() {
-    for rev in revisions("weave-node") {
+    for rev in revisions("weave-node").filter(|rev| rev.file("node.wit").is_some()) {
         // The folder is one package, read as wit-bindgen reads a directory.
         let mut resolve = wit_parser::Resolve::default();
         let dir = std::env::temp_dir().join(format!("weave-wit-{}-{}", rev.major, rev.minor));
@@ -174,7 +174,8 @@ fn a_minor_revision_only_adds() {
         if old.major != new.major {
             continue;
         }
-        let (a, b) = (surface(old), surface(new));
+        let a = surface(old);
+        let b = if new.file("node.wit").is_some() { surface(new) } else { a.clone() };
         for (name, shape) in &a {
             // Type ids differ between two resolves; the shape's text names
             // them by arena index, so compare what can be compared.
@@ -212,13 +213,38 @@ fn a_minor_revision_only_adds() {
 /// The messages a revision's `process.md` names (`"op": "<name>"`).
 fn process_ops(rev: &weave_contracts::Revision) -> std::collections::BTreeSet<String> {
     let Some(text) = rev.file("process.md") else { return Default::default() };
-    let mut out = std::collections::BTreeSet::new();
-    for part in text.split("\"op\": \"").skip(1) {
-        if let Some(name) = part.split('"').next() {
+    let mut out = if text.contains("../1.3/process.md") {
+        process_ops(bind_str("weave-node 1.3", Policy::default()).unwrap().revision)
+    } else {
+        std::collections::BTreeSet::new()
+    };
+    for part in text.split("\"op\":").skip(1) {
+        if let Some(name) = part.trim_start().strip_prefix('"').and_then(|part| part.split('"').next()) {
             out.insert(name.to_string());
         }
     }
     out
+}
+
+#[test]
+fn one_four_adds_only_a_process_binding() {
+    let revision = bind_str("weave-node 1.4", Policy::default()).unwrap().revision;
+    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.4");
+    assert_eq!(revision.binders, &[weave_contracts::Binder::Process]);
+    let ops = process_ops(revision);
+    for op in [
+        "detached",
+        "finished",
+        "rpc",
+        "rpc_cancel",
+        "rpc_result",
+        "control",
+        "control_result",
+        "control_cancel",
+        "control_event",
+    ] {
+        assert!(ops.contains(op), "{op}");
+    }
 }
 
 #[test]
@@ -233,7 +259,6 @@ fn one_one_was_promoted_and_carries_every_binding() {
     let stale = bind_str("weave-node 1.1-draft", Policy { drafts: true }).unwrap_err();
     assert_eq!(stale.rule, "WL401");
     assert!(stale.message.contains("stable"), "{}", stale.message);
-    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.3");
     // 1.0 still binds: a component built against it keeps working.
     assert_eq!(bind_str("weave-node 1.0", Policy::default()).unwrap().revision.minor, 0);
     // The C header names the revision the table gives it, as stable.
@@ -277,7 +302,6 @@ fn one_three_was_promoted_and_carries_every_binding() {
     let rev = bound.revision;
     assert_eq!(rev.status, Status::Stable);
     assert!(rev.frozen.is_some());
-    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.3");
     assert_eq!(bind_str("weave-node 1.2", Policy::default()).unwrap().revision.minor, 2);
     assert_eq!(bind_str("weave-node 1.2-draft", Policy { drafts: true }).unwrap_err().rule, "WL401");
     let header = rev.file("weave_node.h").unwrap();

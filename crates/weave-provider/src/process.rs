@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -64,7 +64,7 @@ use weave_core::declaration::Declaration;
 use weave_protocol::wire::{self, Outgoing};
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
-use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
+use crate::backend::{read_declarations, versioned_copy, Backend, ComputeReply, HookOutcome, LiveCompute};
 
 type Frame = (Json, Vec<u8>);
 
@@ -416,6 +416,20 @@ pub fn is_script(path: &Path) -> bool {
     is_python(path) || is_javascript(path)
 }
 
+fn script_path(path: &Path) -> std::io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    #[cfg(windows)]
+    if let Some(text) = path.to_str() {
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{unc}")));
+        }
+        if let Some(disk) = text.strip_prefix(r"\\?\") {
+            return Ok(PathBuf::from(disk));
+        }
+    }
+    Ok(path)
+}
+
 /// The Node.js that runs JavaScript node files: `$WEAVE_NODEJS`, else
 /// `node` on `PATH`.
 pub fn nodejs() -> PathBuf {
@@ -436,8 +450,8 @@ fn speaks(hello: &Json, bound: &str) -> Option<u32> {
 }
 
 struct Worker {
-    child: Child,
-    stdin: BufWriter<ChildStdin>,
+    child: lifetime::ManagedChild,
+    stdin: BufWriter<lifetime::ChildInput>,
     frames: Receiver<Frame>,
     /// The tail of what a Python worker said on stderr: where a
     /// `ModuleNotFoundError` names a module the cache has wrong (`D2`). A
@@ -588,12 +602,20 @@ fn read_stderr<R: std::io::Read>(stderr: R, kept: Arc<Mutex<Vec<u8>>>, _ended: m
     }
 }
 
-pub struct ProcessBackend {
+#[derive(Clone)]
+struct Launch {
     source: PathBuf,
     exe: PathBuf,
     revision: String,
-    minor: u32,
     threads: usize,
+    args: Vec<String>,
+    service: bool,
+    contracts: std::collections::BTreeMap<String, String>,
+}
+
+pub struct ProcessBackend {
+    launch: Launch,
+    minor: u32,
     declarations: Vec<Declaration>,
     idle: Mutex<Vec<Worker>>,
     /// The kinds whose instances live on (declared `resident`, and the
@@ -602,12 +624,29 @@ pub struct ProcessBackend {
     /// The process each resident node's instance lives in, by its number;
     /// taken out while it computes.
     pinned: Mutex<HashMap<u64, Worker>>,
+    service: Option<service::Service>,
 }
+
+mod detached;
+mod lifetime;
+mod service;
+pub use service::{ControlMessage, ControlPeer, ServiceEndpoint};
 
 impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
     /// *revision*, with a thread allowance of *threads*, and read its kinds.
     pub fn open(path: &Path, revision: &str, threads: usize) -> Result<ProcessBackend, String> {
+        Self::open_component(path, revision, threads, &[], None, Default::default())
+    }
+
+    pub(crate) fn open_component(
+        path: &Path,
+        revision: &str,
+        threads: usize,
+        args: &[String],
+        service_set: Option<&str>,
+        contracts: std::collections::BTreeMap<String, String>,
+    ) -> Result<ProcessBackend, String> {
         let py = is_script(path);
         let exe = if py {
             // Absolute, but not canonical: Windows' `\\?\C:\...` form is
@@ -615,47 +654,83 @@ impl ProcessBackend {
             if !path.is_file() {
                 return Err(format!("{}: no such script", path.display()));
             }
-            std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
+            script_path(path).map_err(|e| format!("{}: {e}", path.display()))?
         } else {
             versioned_copy(path)?
         };
         let mut b = ProcessBackend {
-            source: path.to_path_buf(),
-            exe,
-            revision: revision.to_string(),
+            launch: Launch {
+                source: path.to_path_buf(),
+                exe,
+                revision: revision.to_string(),
+                threads: if py { 1 } else { threads.max(1) },
+                args: args.to_vec(),
+                service: service_set.is_some(),
+                contracts,
+            },
             minor: 0,
-            threads: if py { 1 } else { threads.max(1) },
             declarations: Vec::new(),
             idle: Mutex::new(Vec::new()),
             resident: Vec::new(),
             pinned: Mutex::new(HashMap::new()),
+            service: None,
         };
-        let mut w = b.spawn()?;
-        b.minor = w.minor;
-        w.send(&json!({"op": "describe"}), &[])?;
-        let (header, _) = Self::wait(&mut w, None)?;
-        if header["op"] != "declarations" {
-            return Err(format!("describe: {header}"));
-        }
-        b.declarations = read_declarations(&header["declarations"].to_string(), "process")?;
-        if w.minor >= RESIDENT_MINOR {
+        let (minor, declarations) = if let Some(set) = service_set {
+            let (service, minor, declarations) = service::Service::start(set, b.launch.clone())?;
+            b.service = Some(service);
+            (minor, declarations)
+        } else {
+            let (worker, declarations) = b.launch.describe()?;
+            let minor = worker.minor;
+            b.idle.lock().unwrap().push(worker);
+            (minor, declarations)
+        };
+        b.minor = minor;
+        b.declarations = declarations;
+        if minor >= RESIDENT_MINOR {
             b.resident = b.declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect();
         }
-        b.idle.lock().unwrap().push(w);
         Ok(b)
     }
+}
 
+impl Launch {
     fn command(&self) -> Command {
-        if is_javascript(&self.exe) {
+        let mut cmd = if is_javascript(&self.exe) {
             let mut cmd = Command::new(nodejs());
             cmd.arg(&self.exe);
-            return cmd;
+            cmd
+        } else if is_python(&self.exe) {
+            let (python, path) = python();
+            worker_command(&python, path.as_ref(), &self.exe)
+        } else {
+            Command::new(&self.exe)
+        };
+        cmd.args(&self.args);
+        if self.service {
+            cmd.env("WEAVE_NODE_SERVICE", "1");
         }
-        if !is_python(&self.exe) {
-            return Command::new(&self.exe);
+        cmd
+    }
+
+    fn describe(&self) -> Result<(Worker, Vec<Declaration>), String> {
+        let mut worker = self.spawn()?;
+        let read = (|| {
+            worker.send(&json!({"op": "describe"}), &[])?;
+            let (header, _) =
+                worker.recv(Duration::from_secs(30))?.ok_or("timed out waiting for describe")?;
+            if header["op"] != "declarations" {
+                return Err(format!("describe: {header}"));
+            }
+            read_declarations(&header["declarations"].to_string(), "process")
+        })();
+        match read {
+            Ok(declarations) => Ok((worker, declarations)),
+            Err(error) => {
+                worker.stop();
+                Err(error)
+            }
         }
-        let (python, path) = python();
-        worker_command(&python, path.as_ref(), &self.exe)
     }
 
     /// Start a process. A Python worker whose start-up failed because a
@@ -707,19 +782,18 @@ impl ProcessBackend {
 
     fn spawn_once(&self) -> Result<Worker, StartFailure> {
         let python = is_python(&self.exe);
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        command
             .env("WEAVE_NODE_THREADS", self.threads.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // A kernel shows its own stderr; a Python worker's is read here
             // (and forwarded) so a failed start can name its missing module.
-            .stderr(if python { Stdio::piped() } else { Stdio::inherit() })
-            .spawn()
-            .map_err(|e| StartFailure {
-                message: format!("{}: {e}", self.source.display()),
-                stderr: String::new(),
-            })?;
+            .stderr(if python { Stdio::piped() } else { Stdio::inherit() });
+        let mut child = lifetime::spawn(command, python).map_err(|e| StartFailure {
+            message: format!("{}: {e}", self.source.display()),
+            stderr: String::new(),
+        })?;
         let pid = child.id();
         // A kernel shows its own stderr, so only a Python worker's is piped,
         // and only a worker has a tail to read and an end to wait for.
@@ -727,17 +801,19 @@ impl ProcessBackend {
         let stdin = BufWriter::new(child.stdin.take().expect("piped stdin"));
         let stdout = child.stdout.take().expect("piped stdout");
         let (tx, frames) = mpsc::channel();
-        std::thread::Builder::new()
-            .name(format!("weave-process-{pid}"))
-            .spawn(move || {
-                let mut r = BufReader::new(stdout);
-                while let Ok(Some(frame)) = wire::read_frame(&mut r) {
-                    if tx.send(frame).is_err() {
-                        break;
-                    }
+        let reader = std::thread::Builder::new().name(format!("weave-process-{pid}")).spawn(move || {
+            let mut r = BufReader::new(stdout);
+            while let Ok(Some(frame)) = wire::read_frame(&mut r) {
+                if tx.send(frame).is_err() {
+                    break;
                 }
-            })
-            .map_err(|e| StartFailure { message: e.to_string(), stderr: String::new() })?;
+            }
+        });
+        if let Err(error) = reader {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(StartFailure { message: error.to_string(), stderr: String::new() });
+        }
         let mut w = Worker { child, stdin, frames, stderr, pid, minor: 0 };
         let hello = match w.recv(Duration::from_secs(30)) {
             Ok(Some(h)) => h.0,
@@ -765,9 +841,27 @@ impl ProcessBackend {
                 return Err(failure);
             }
         }
+        for (contract, expected) in &self.contracts {
+            let have = if contract == "weave-node" {
+                hello["revision"].as_str().and_then(|revision| revision.strip_prefix("weave-node "))
+            } else {
+                hello["contracts"][contract].as_str()
+            };
+            if !have.is_some_and(|have| weave_plugin::provision::compatible_revision(expected, have)) {
+                let message = format!(
+                    "{} requires {contract} {expected}, child declares {contract} {}",
+                    self.source.display(),
+                    have.unwrap_or("undeclared")
+                );
+                w.stop();
+                return Err(StartFailure { message, stderr: String::new() });
+            }
+        }
         Ok(w)
     }
+}
 
+impl ProcessBackend {
     /// Wait for the reply to a request, passing progress to *host* and a
     /// cancellation from it to the process.
     fn wait(w: &mut Worker, mut host: Option<&mut dyn Host>) -> Result<Frame, String> {
@@ -782,36 +876,11 @@ impl ProcessBackend {
                         }
                     }
                 }
-                Some((header, payload)) => match (header["op"].as_str().unwrap_or(""), host.as_deref_mut()) {
-                    ("status", Some(h)) => h.status(header["text"].as_str().unwrap_or("")),
-                    ("progress", Some(h)) => {
-                        let done = header["done"].as_f64().unwrap_or(0.0) as f32;
-                        match header.get("message").and_then(Json::as_str) {
-                            Some(msg) => h.progress_labeled(done, Some(msg)),
-                            None => h.progress(done),
-                        }
+                Some(frame) => {
+                    if let Some(reply) = io_result(frame, &mut host)? {
+                        return Ok(reply);
                     }
-                    ("set_state", Some(h)) => h.set_state(header["state"].as_str().unwrap_or("")),
-                    ("display", Some(h)) => {
-                        let name = header["name"].as_str().unwrap_or("");
-                        let val = wire::read_value(&header["value"], &payload)?;
-                        h.display(name, &val);
-                    }
-                    ("stream", Some(h)) => {
-                        let port = header["port"].as_str().unwrap_or("");
-                        let val = wire::read_value(&header["value"], &payload)?;
-                        h.stream(port, &val);
-                    }
-                    ("pulse", Some(h)) => {
-                        let port = header["port"].as_str().unwrap_or("");
-                        h.pulse(port);
-                    }
-                    ("display" | "stream", None) => {
-                        let _ = wire::read_value(&header["value"], &payload);
-                    }
-                    ("status" | "progress" | "set_state" | "pulse", None) => {}
-                    _ => return Ok((header, payload)),
-                },
+                }
             }
         }
     }
@@ -820,7 +889,7 @@ impl ProcessBackend {
         if let Some(w) = self.idle.lock().unwrap().pop() {
             return Ok(w);
         }
-        self.spawn()
+        self.launch.spawn()
     }
 
     fn give_back(&self, w: Worker) {
@@ -828,6 +897,9 @@ impl ProcessBackend {
     }
 
     fn request(&self, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> Result<Frame, String> {
+        if let Some(service) = &self.service {
+            return service.request((header.clone(), payload.to_vec()), host, None);
+        }
         let w = self.take()?;
         let (frame, w) = Self::exchange(w, header, payload, host);
         if let Some(w) = w {
@@ -862,6 +934,9 @@ impl ProcessBackend {
         payload: &[u8],
         host: Option<&mut dyn Host>,
     ) -> Result<Frame, String> {
+        if self.service.is_some() {
+            return self.request(header, payload, host);
+        }
         let Some(inst) = instance.filter(|&id| id != 0 && self.is_resident(kind)) else {
             return self.request(header, payload, host);
         };
@@ -948,13 +1023,44 @@ impl ProcessBackend {
 
     /// The executable copy this backend runs (a Python node file itself).
     pub fn exe(&self) -> &Path {
-        &self.exe
+        &self.launch.exe
     }
 
     /// The pids of the processes kept idle.
     pub fn idle_pids(&self) -> Vec<u32> {
         self.idle.lock().unwrap().iter().map(|w| w.pid).collect()
     }
+}
+
+fn io_result((header, payload): Frame, host: &mut Option<&mut dyn Host>) -> Result<Option<Frame>, String> {
+    match (header["op"].as_str().unwrap_or(""), host.as_deref_mut()) {
+        ("status", Some(h)) => h.status(header["text"].as_str().unwrap_or("")),
+        ("progress", Some(h)) => {
+            let done = header["done"].as_f64().unwrap_or(0.0) as f32;
+            match header.get("message").and_then(Json::as_str) {
+                Some(msg) => h.progress_labeled(done, Some(msg)),
+                None => h.progress(done),
+            }
+        }
+        ("set_state", Some(h)) => h.set_state(header["state"].as_str().unwrap_or("")),
+        ("display", Some(h)) => {
+            let name = header["name"].as_str().unwrap_or("");
+            let val = wire::read_value(&header["value"], &payload)?;
+            h.display(name, &val);
+        }
+        ("stream", Some(h)) => {
+            let port = header["port"].as_str().unwrap_or("");
+            let val = wire::read_value(&header["value"], &payload)?;
+            h.stream(port, &val);
+        }
+        ("pulse", Some(h)) => h.pulse(header["port"].as_str().unwrap_or("")),
+        ("display" | "stream", None) => {
+            let _ = wire::read_value(&header["value"], &payload);
+        }
+        ("status" | "progress" | "set_state" | "pulse", None) => {}
+        _ => return Ok(Some((header, payload))),
+    }
+    Ok(None)
 }
 
 impl Drop for ProcessBackend {
@@ -968,12 +1074,28 @@ impl Drop for ProcessBackend {
 }
 
 impl Backend for ProcessBackend {
+    fn service_endpoint(&self) -> Option<ServiceEndpoint> {
+        self.service.as_ref().map(service::Service::endpoint)
+    }
+
+    fn stop_service(&self) {
+        if let Some(service) = &self.service {
+            service.stop();
+        }
+    }
+
+    fn pause_service(&self, pause: bool) {
+        if let Some(service) = &self.service {
+            service.pause(pause);
+        }
+    }
+
     fn describe(&self) -> String {
-        format!("process {} ({})", self.source.display(), self.revision)
+        format!("process {} ({})", self.launch.source.display(), self.launch.revision)
     }
 
     fn revision(&self) -> &str {
-        &self.revision
+        &self.launch.revision
     }
 
     fn declarations(&self) -> &[Declaration] {
@@ -1008,7 +1130,7 @@ impl Backend for ProcessBackend {
         state: Option<String>,
         host: &mut dyn Host,
     ) -> Result<Vec<(String, Value)>, String> {
-        if !self.is_resident(kind) {
+        if !self.is_resident(kind) && self.service.is_none() {
             return self.compute(kind, inputs, params, state, host);
         }
         let mut out = Outgoing::new();
@@ -1020,7 +1142,39 @@ impl Backend for ProcessBackend {
         Self::outputs(reply?)
     }
 
+    fn compute_live(&self, call: LiveCompute<'_>, host: &mut dyn Host) -> Result<ComputeReply, String> {
+        let Some(service) = &self.service else {
+            return self
+                .compute_for(call.instance, call.kind, call.inputs, call.params, call.state, host)
+                .map(ComputeReply::Outputs);
+        };
+        let mut out = Outgoing::new();
+        let values = out.values(&call.inputs).inspect_err(|_| out.discard())?;
+        let header = json!({
+            "op": "compute", "kind": call.kind, "instance": call.instance, "inputs": values,
+            "params": call.params, "state": call.state, "can_detach": call.live.is_some(),
+        });
+        let reply = service.request((header, std::mem::take(&mut out.payload)), Some(host), call.live);
+        out.discard();
+        let reply = reply?;
+        if reply.0["op"] == "detached" {
+            Ok(ComputeReply::Detached)
+        } else {
+            Self::outputs(reply).map(ComputeReply::Outputs)
+        }
+    }
+
+    fn cancel_detached(&self, instance: u64) {
+        if let Some(service) = &self.service {
+            service.write((json!({"op":"cancel","instance":instance}), Vec::new()));
+        }
+    }
+
     fn release(&self, instance: u64) {
+        if let Some(service) = &self.service {
+            service.write((json!({"op":"release","instance":instance}), Vec::new()));
+            return;
+        }
         let Some(mut w) = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance) else {
             return;
         };
@@ -1038,7 +1192,7 @@ impl Backend for ProcessBackend {
 
     fn facts(&self, kind: &str, values: Vec<(String, Value)>, state: Option<String>) -> Result<Json, String> {
         if self.minor < HOOKS_MINOR {
-            return Err(format!("{kind} ({}) does not support facts", self.revision));
+            return Err(format!("{kind} ({}) does not support facts", self.launch.revision));
         }
         let mut out = Outgoing::new();
         let encoded = out.values(&values).inspect_err(|_| out.discard())?;
@@ -1055,7 +1209,7 @@ impl Backend for ProcessBackend {
 
     fn structure(&self, kind: &str, facts: &Json, state: Option<String>) -> Result<Json, String> {
         if self.minor < HOOKS_MINOR {
-            return Err(format!("{kind} ({}) does not support structure", self.revision));
+            return Err(format!("{kind} ({}) does not support structure", self.launch.revision));
         }
         let header = json!({"op": "structure", "kind": kind, "facts": facts, "state": state});
         let (resp, _) = self.request(&header, &[], None)?;
@@ -1076,7 +1230,7 @@ impl Backend for ProcessBackend {
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
         if self.minor < HOOKS_MINOR {
-            return Err(format!("{kind} ({}) does not support {}", self.revision, hook.op()));
+            return Err(format!("{kind} ({}) does not support {}", self.launch.revision, hook.op()));
         }
         let mut out = Outgoing::new();
         let encoded = out.values(&cached).inspect_err(|_| out.discard())?;
@@ -1107,7 +1261,7 @@ impl Backend for ProcessBackend {
     }
 
     fn threads(&self) -> usize {
-        self.threads
+        self.launch.threads
     }
 }
 

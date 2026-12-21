@@ -32,6 +32,12 @@ arrow-ipc = { version = "60", optional = true }
 wasmtime = { version = "49", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std", "cache", "parallel-compilation", "anyhow", "pooling-allocator"] }
 wasmtime-wasi = { version = "49", optional = true, default-features = false, features = ["p2"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
+
 [dev-dependencies]
 demo-kernels = { path = "../../plugins/demo-kernels" }
 weave-view = { path = "../weave-view" }

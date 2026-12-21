@@ -29,7 +29,7 @@ polars = ["stdlib", "dep:weave-polars"]
 wasm-fn = ["dep:weave-provider", "weave-provider/wasm"]
 # NativeSession::with_plugins: plugin sets in a Rust-only Weave (native
 # libraries and child processes; WASM components with plugins-wasm).
-plugins = ["dep:weave-plugin", "dep:weave-provider"]
+plugins = ["dep:weave-plugin", "dep:weave-provider", "dep:semver"]
 plugins-wasm = ["plugins", "weave-provider/wasm"]
 
 [dependencies]
@@ -42,6 +42,7 @@ weave-plugin = { path = "../weave-plugin", optional = true }
 weave-provider = { path = "../weave-provider", optional = true, default-features = false }
 indexmap.workspace = true
 serde_json.workspace = true
+semver = { version = "1", optional = true }
 
 [dev-dependencies]
 # A package cannot depend on a crate that depends on it, so the tests that need
@@ -54,3 +55,4 @@ sha2.workspace = true
 weave-numpy = { path = "../weave-numpy" }
 weave-polars = { path = "../../plugins/weave-polars" }
 weave-stdlib = { path = "../weave-stdlib" }
+zip = { version = "9", default-features = false }
