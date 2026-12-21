@@ -54,7 +54,27 @@ Craie, `craie.*`, and `craie-rpc` for the CodeRadar plugin.
 
 ## Handoff
 
-- The Windows hard-kill test ran locally. Linux parent-death behavior was cross-compiled. A Linux runtime hard-kill test remains unverified.
+- The Windows hard-kill test ran locally. The same test now runs on Linux in Ubuntu CI and uses pidfds to observe direct-child exit and grandchild survival. The Linux test cross-compiled locally. Its runtime result is pending Ubuntu CI.
 - The shipping catalog contains no real release pins by agreement. Released Craie and Silk archives and their installer bundles belong to the release milestones.
 - M5 supplies namespace-bound UI declarations and fallback selection. M6 supplies the native renderers.
 - The new detached and child-control exchanges use the service transport. The Rust SDK exposes detached jobs. Python and TypeScript service APIs cover RPC, child control, and events.
+
+## Review follow-up
+
+| Commit | Review change |
+|---|---|
+| `00722b8` | A failed relaunch rejects the queued compute with the set id and launch error while the supervisor keeps its restart backoff. The hard-kill fixture now runs on Windows and Linux. |
+| `26c99a2` | Ensure can replace an unloaded dependency whose version falls outside the required range. It verifies the archive before moving the old install, preserves plugin data, and rolls back a failed publish. The loaded-set refusal names the installed version and required range and asks the caller to unload it. Bundled catalog validation requires HTTPS. Explicit fixture and development catalogs can still use local file URLs. |
+
+| Command | Review result |
+|---|---|
+| `cargo test -p weave-provider --test service` | 10 passed on Windows, including the failed-relaunch regression and hard-kill test |
+| `cargo test -p weave-control --features plugins --test provision` | 6 passed, including upgrade of an unloaded dependency and refusal while it is loaded |
+| `cargo test -p weave-plugin --lib provision::tests` | 2 passed, covering catalog URL policy and restoration after a failed publish |
+| `C:/Users/Main/AppData/Local/Python/developenv/Scripts/python.exe packaging/check-plugins.py` | Shipped catalog passed HTTPS-only validation |
+| `cargo clippy -p weave-plugin -p weave-provider -p weave-control --all-targets --features weave-control/plugins -- -D warnings` | Passed on Windows |
+| `cargo clippy -p weave-provider --no-default-features --target x86_64-unknown-linux-gnu --test service -- -D warnings -A unused-variables` | Linux integration test cross-check passed with the existing no-Wasm warning suppressed |
+| `cargo fmt --all -- --check` and `git diff --check` | Passed |
+
+The optional supervisor wake-up change remains open. Child frames still use
+the existing receive interval.
