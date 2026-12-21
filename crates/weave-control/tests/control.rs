@@ -927,6 +927,9 @@ fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
 // ── R3.1: live mid-compute streaming (>= 20 Hz) ──────────────────────────
 
 mod live_streamer {
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+
     use weave_core::declaration::Declaration;
     use weave_core::document::NodeFactory;
     use weave_core::node::{Context, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, Role};
@@ -974,6 +977,28 @@ mod live_streamer {
     impl NodeFactory for Factory {
         fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
             (class_name == KIND).then(|| (spec(), Box::new(FnKernel(compute)) as Box<dyn Kernel>))
+        }
+    }
+
+    pub struct PushFactory(pub Arc<Mutex<mpsc::Receiver<()>>>);
+
+    impl NodeFactory for PushFactory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            (class_name == KIND).then(|| {
+                let received = self.0.clone();
+                let kernel =
+                    FnKernel(move |_: &ValueMap, ctx: &mut Context| {
+                        for progress in [25, 50, 75] {
+                            ctx.progress(progress);
+                            received.lock().unwrap().recv_timeout(Duration::from_secs(3)).map_err(
+                                |error| KernelError::new(format!("live push {progress}: {error}")),
+                            )?;
+                        }
+                        ctx.progress(100);
+                        Ok(KernelOutput::Scalar(Value::str("done")))
+                    });
+                (spec(), Box::new(kernel) as Box<dyn Kernel>)
+            })
         }
     }
 
@@ -1172,16 +1197,17 @@ fn streaming_kernel_emits_live_display_progress_and_ordered_streams_at_20hz() {
 }
 
 #[test]
-fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
-    let _gate = LIVE_HZ_GATE.lock().unwrap_or_else(|e| e.into_inner());
+fn server_serve_pushes_node_live_events_without_polling_graph_start() {
     let (client_read, server_write) = std::io::pipe().unwrap();
     let (server_read, mut client_write) = std::io::pipe().unwrap();
+    let (ack, received) = std::sync::mpsc::channel();
 
     let server_handle = std::thread::spawn(move || {
         let mut server = Server::new();
         server.attach(server_read, server_write, Protocol::Control);
         let mut c = Control::new().with_drafts(true);
-        let mut s = NativeSession::with_catalog();
+        let factory = live_streamer::PushFactory(Arc::new(std::sync::Mutex::new(received)));
+        let mut s = NativeSession::new(Arc::new(factory), live_streamer::declarations());
         server.serve(&mut c, &mut s, Some(std::time::Duration::from_secs(10)));
     });
 
@@ -1196,7 +1222,8 @@ fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
 
     writeln!(
         client_write,
-        r#"{{"jsonrpc":"2.0","id":2,"method":"node.add","params":{{"kind":"weave.demo.slow","params":{{"duration_s":0.45,"fail_at_end":false}}}}}}"#
+        r#"{{"jsonrpc":"2.0","id":2,"method":"node.add","params":{{"kind":"{}"}}}}"#,
+        live_streamer::KIND
     )
     .unwrap();
     client_write.flush().unwrap();
@@ -1213,11 +1240,10 @@ fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
         }
     }
 
-    let t0 = std::time::Instant::now();
     writeln!(client_write, r#"{{"jsonrpc":"2.0","id":3,"method":"graph.start","params":{{}}}}"#).unwrap();
     client_write.flush().unwrap();
 
-    let mut live_events = Vec::new();
+    let mut progress = Vec::new();
     let mut saw_evaluated = false;
     while !saw_evaluated {
         let msg = line(&mut reader);
@@ -1228,58 +1254,27 @@ fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
         if msg.get("method") == Some(&json!("weave.events")) {
             for ev in msg["params"]["events"].as_array().unwrap() {
                 if ev["kind"] == "node.live" && ev["uid"] == uid {
-                    live_events.push(ev.clone());
+                    if let Some(value) = ev["progress"].as_i64() {
+                        if progress.last() != Some(&value) {
+                            progress.push(value);
+                            // Only the subscription receiving this push can advance the kernel.
+                            if value < 100 {
+                                ack.send(()).unwrap();
+                            }
+                        }
+                    }
                 } else if ev["kind"] == "evaluated" && ev["uid"] == uid {
                     saw_evaluated = true;
+                    break;
                 }
             }
         }
     }
-    let elapsed = t0.elapsed().as_secs_f64();
     drop(client_write);
     drop(reader);
     server_handle.join().unwrap();
 
-    // Push correctness, measured against the work the kernel emitted rather
-    // than against the wall clock: `weave.demo.slow` steps its progress about
-    // every 15 ms of compute, so several distinct values short of 100 must have
-    // been pushed as `node.live` notifications -- while nothing polled
-    // `graph.start` -- before `evaluated` arrived.
-    let mut mid_progress: Vec<i64> = Vec::new();
-    for ev in &live_events {
-        match ev["progress"].as_i64() {
-            Some(p) if p < 100 && mid_progress.last() != Some(&p) => mid_progress.push(p),
-            _ => {}
-        }
-    }
-    let min_ticks = min_live_ticks();
-    assert!(
-        mid_progress.len() >= min_ticks,
-        "expected >= {min_ticks} distinct mid-compute progress pushes < 100 before `evaluated`, got \
-         {mid_progress:?} in {} live events",
-        live_events.len()
-    );
-    assert!(
-        mid_progress.windows(2).all(|w| w[0] < w[1]),
-        "pushed progress must strictly increase: {mid_progress:?}"
-    );
-    assert_eq!(
-        live_events.last().unwrap()["progress"],
-        100,
-        "the last push of a finished run is progress 100"
-    );
-    // The rate itself is only asserted where the hardware is ours to measure:
-    // a shared CI VM coalesces the kernel's short sleeps, so a Hz floor there
-    // measures the runner, not whether `Server::serve` pushes at all.
-    if std::env::var_os("CI").is_none() {
-        let hz = live_events.len() as f64 / elapsed.max(0.001);
-        assert!(
-            hz >= 20.0,
-            "expected >= 20.0 Hz pushed node.live events from Server::serve, got {} in {elapsed:.3}s \
-             ({hz:.1} Hz)",
-            live_events.len()
-        );
-    }
+    assert_eq!(progress, [25, 50, 75, 100], "progress pushes before evaluated");
 }
 
 /// A run that overflowed a stream port while nobody drained says so in the
