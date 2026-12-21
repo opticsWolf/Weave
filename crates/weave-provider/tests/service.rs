@@ -263,8 +263,10 @@ fn hard_killing_the_host_ends_its_service_process() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::process::{Command, Stdio};
-    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE,
+    };
 
     const HELPER: &str = "WEAVE_M5_TEST_ORPHAN_HOST";
     const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -277,7 +279,8 @@ fn hard_killing_the_host_ends_its_service_process() {
         let mut doc = Doc::new(&components.registry);
         let uid = doc.add("M5Counter");
         let Value::Int(pid) = doc.request(&uid, "pid") else { panic!("no service pid") };
-        println!("M5_SERVICE_PID={pid}");
+        let Value::Str(grandchild) = doc.request(&uid, "arg") else { panic!("no grandchild pid") };
+        println!("M5_SERVICE_PID={pid}:{grandchild}");
         std::io::stdout().flush().unwrap();
         let _ = std::io::stdin().read(&mut [0]);
         return;
@@ -294,18 +297,29 @@ fn hard_killing_the_host_ends_its_service_process() {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if let Some(pid) = line.strip_prefix("M5_SERVICE_PID=").and_then(|pid| pid.parse::<u32>().ok()) {
-                let _ = tx.send(pid);
+            if let Some((direct, grandchild)) =
+                line.strip_prefix("M5_SERVICE_PID=").and_then(|ids| ids.split_once(':'))
+            {
+                if let (Ok(direct), Ok(grandchild)) = (direct.parse::<u32>(), grandchild.parse::<u32>()) {
+                    let _ = tx.send((direct, grandchild));
+                }
                 return;
             }
         }
     });
-    let pid = rx.recv_timeout(Duration::from_secs(8));
-    let process = pid.as_ref().map(|pid| unsafe { OpenProcess(SYNCHRONIZE, 0, *pid) });
+    let pids = rx.recv_timeout(Duration::from_secs(8));
+    let processes = pids.as_ref().map(|(direct, grandchild)| unsafe {
+        (OpenProcess(SYNCHRONIZE, 0, *direct), OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, 0, *grandchild))
+    });
     helper.kill().unwrap();
     helper.wait().unwrap();
-    let process = process.unwrap_or_else(|_| panic!("service did not start before deadline"));
-    assert!(!process.is_null());
+    let (process, grandchild) = processes.unwrap_or_else(|_| panic!("service did not start before deadline"));
+    assert!(!process.is_null() && !grandchild.is_null());
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
-    assert_eq!(unsafe { WaitForSingleObject(process.as_raw_handle(), 8000) }, WAIT_OBJECT_0);
+    let grandchild = unsafe { OwnedHandle::from_raw_handle(grandchild) };
+    let direct = unsafe { WaitForSingleObject(process.as_raw_handle(), 8000) };
+    let survived = unsafe { WaitForSingleObject(grandchild.as_raw_handle(), 0) };
+    unsafe { TerminateProcess(grandchild.as_raw_handle(), 1) };
+    assert_eq!(direct, WAIT_OBJECT_0);
+    assert_eq!(survived, WAIT_TIMEOUT, "the plugin's own child keeps running");
 }

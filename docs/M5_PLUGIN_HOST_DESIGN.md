@@ -60,8 +60,8 @@ and timeout retire the pending id once. Cancellation and timeout send
 reader can receive new RPCs and cancellation while earlier handlers
 run.
 
-SDKs exit on stdin EOF even when a handler is busy. Windows uses a
-non-inherited kill-on-close Job with silent breakaway for grandchildren.
+SDKs exit on stdin EOF even when a handler is busy. Windows creates the
+child inside a non-inherited kill-on-close Job with silent breakaway for grandchildren.
 Linux sets `PR_SET_PDEATHSIG` before exec with a parent-death race
 check; the spawning thread must stay alive for the lifetime of the
 child. The direct child is the unit of supervision. Grandchildren

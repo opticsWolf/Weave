@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -451,7 +451,7 @@ fn speaks(hello: &Json, bound: &str) -> Option<u32> {
 
 struct Worker {
     child: lifetime::ManagedChild,
-    stdin: BufWriter<ChildStdin>,
+    stdin: BufWriter<lifetime::ChildInput>,
     frames: Receiver<Frame>,
     /// The tail of what a Python worker said on stderr: where a
     /// `ModuleNotFoundError` names a module the cache has wrong (`D2`). A
@@ -790,7 +790,7 @@ impl Launch {
             // A kernel shows its own stderr; a Python worker's is read here
             // (and forwarded) so a failed start can name its missing module.
             .stderr(if python { Stdio::piped() } else { Stdio::inherit() });
-        let mut child = lifetime::spawn(command).map_err(|e| StartFailure {
+        let mut child = lifetime::spawn(command, python).map_err(|e| StartFailure {
             message: format!("{}: {e}", self.source.display()),
             stderr: String::new(),
         })?;

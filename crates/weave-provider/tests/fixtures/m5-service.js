@@ -11,6 +11,12 @@ const controls = new Map();
 const outgoing = new Map();
 let nextControl = 1;
 const events = [];
+let grandchild;
+if (process.env.WEAVE_M5_TEST_ORPHAN_HOST) {
+    const { spawn } = require("node:child_process");
+    grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], {stdio: "ignore", detached: true});
+    grandchild.unref();
+}
 
 function frame(header) {
     const text = Buffer.from(JSON.stringify(header));
@@ -74,7 +80,7 @@ function handle(request) {
             frame({op: "result", outputs: [
                 ["pid", {int: process.pid}],
                 ["count", {int: count}],
-                ["arg", {text: args[0]}],
+                ["arg", {text: grandchild ? String(grandchild.pid) : args[0]}],
             ]});
             break;
         }
