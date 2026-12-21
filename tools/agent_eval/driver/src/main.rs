@@ -34,10 +34,8 @@ use serde_json::{json, Map, Value as J};
 
 use silk_core::engine::{CancelToken, ModelError};
 use silk_core::{AgentLoop, ApprovalPolicy, RunIds, RunInput, RunOutcome, ToolBox};
-use silk_models::client::{
-    Capabilities, ChatClient, ChatRequest, ModelDelta, ToolSupport,
-};
-use silk_models::endpoint::{EndpointSpec, provider_for};
+use silk_models::client::{Capabilities, ChatClient, ChatRequest, ModelDelta, ToolSupport};
+use silk_models::endpoint::{provider_for, EndpointSpec};
 use silk_models::engine::{GraphEngine, ResolvedModel};
 use silk_models::ModelRegistry;
 use silk_tools::weave::{Transport, WeaveControlClient};
@@ -107,10 +105,8 @@ impl Meter {
     fn snapshot(&self) -> J {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let requests = st.requests.clone();
-        let with_usage = requests
-            .iter()
-            .filter(|r| r.input_tokens.is_some() || r.output_tokens.is_some())
-            .count();
+        let with_usage =
+            requests.iter().filter(|r| r.input_tokens.is_some() || r.output_tokens.is_some()).count();
         let input: u64 = requests.iter().filter_map(|r| r.input_tokens).sum();
         let output: u64 = requests.iter().filter_map(|r| r.output_tokens).sum();
         let cached: u64 = requests.iter().filter_map(|r| r.cached_tokens).sum();
@@ -205,13 +201,7 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn record(
-        &mut self,
-        method: &str,
-        params: &J,
-        bytes: usize,
-        error: Option<(i64, String)>,
-    ) {
+    fn record(&mut self, method: &str, params: &J, bytes: usize, error: Option<(i64, String)>) {
         self.next += 1;
         let seq = self.next;
         self.calls.push(CallRecord {
@@ -254,14 +244,16 @@ async fn run() -> Result<(), String> {
     let total_start = Instant::now();
     let args = parse_args()?;
     let weave_control = PathBuf::from(need(&args, "weave-control")?);
-    let prompt = std::fs::read_to_string(need(&args, "prompt-file")?)
-        .map_err(|e| format!("prompt file: {e}"))?;
+    let prompt =
+        std::fs::read_to_string(need(&args, "prompt-file")?).map_err(|e| format!("prompt file: {e}"))?;
     let out_path = PathBuf::from(need(&args, "out")?);
     let provider = need(&args, "provider")?;
     let model = need(&args, "model")?;
-    let max_rounds: u32 =
-        args.get("max-rounds").map(|s| s.parse().map_err(|_| "--max-rounds takes a number")).transpose()?
-            .unwrap_or(32);
+    let max_rounds: u32 = args
+        .get("max-rounds")
+        .map(|s| s.parse().map_err(|_| "--max-rounds takes a number"))
+        .transpose()?
+        .unwrap_or(32);
     let temperature: f64 = args
         .get("temperature")
         .map(|s| s.parse().map_err(|_| "--temperature takes a number"))
@@ -275,14 +267,13 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("spawn {}: {e}", weave_control.display()))?;
     let real = WeaveControlClient::connect(transport, "d0-agent-eval")
         .map_err(|e| format!("weave.handshake: {e}"))?;
-    let whitelist_names: Vec<String> = real
-        .call_blocking("graph.kinds", json!({}))
-        .map_err(|e| format!("graph.kinds: {e}"))?["kinds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| d["kind"].as_str().map(String::from))
-        .collect();
+    let whitelist_names: Vec<String> =
+        real.call_blocking("graph.kinds", json!({})).map_err(|e| format!("graph.kinds: {e}"))?["kinds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["kind"].as_str().map(String::from))
+            .collect();
     let whitelist = Whitelist::new(whitelist_names.clone());
     let setup_ms = setup_start.elapsed().as_millis() as u64;
 
@@ -299,10 +290,7 @@ async fn run() -> Result<(), String> {
             }
             Err(e) => (0, Some((e.code.unwrap_or(-32000), e.message.clone()))),
         };
-        rec_for_proxy
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .record(method, params, bytes, error);
+        rec_for_proxy.lock().unwrap_or_else(|e| e.into_inner()).record(method, params, bytes, error);
         result
     });
     let proxy = WeaveControlClient::connect(proxy_transport, "d0-agent-eval")
@@ -327,9 +315,8 @@ async fn run() -> Result<(), String> {
     if let Some(name) = args.get("api-key-env") {
         spec.credential = name.clone();
     }
-    let raw_client = registry
-        .endpoint_client(&spec, &model)
-        .map_err(|e| format!("model endpoint {}: {e}", spec.url()))?;
+    let raw_client =
+        registry.endpoint_client(&spec, &model).map_err(|e| format!("model endpoint {}: {e}", spec.url()))?;
     let meter = Meter::default();
     let metered = Arc::new(MeteredClient::new(raw_client, meter.clone()));
     let mut resolved = ResolvedModel::new(metered);
@@ -346,15 +333,12 @@ async fn run() -> Result<(), String> {
         gen.insert("stream_options".into(), json!({"include_usage": true}));
     }
 
-    let lp = AgentLoop::new(Box::new(engine))
-        .tools(Arc::new(toolbox))
-        .max_rounds(max_rounds)
-        .ids(RunIds {
-            run_id: RunId::new(format!("d0-{session}")),
-            agent: "d0-agent-eval".into(),
-            agent_id: "d0".into(),
-            worker: None,
-        });
+    let lp = AgentLoop::new(Box::new(engine)).tools(Arc::new(toolbox)).max_rounds(max_rounds).ids(RunIds {
+        run_id: RunId::new(format!("d0-{session}")),
+        agent: "d0-agent-eval".into(),
+        agent_id: "d0".into(),
+        worker: None,
+    });
 
     // 5. Run and collect events.
     let run_start = Instant::now();
@@ -395,7 +379,10 @@ async fn run() -> Result<(), String> {
                 let refused = error || parsed_ok == Some(false);
                 let preview: String = result.chars().take(600).collect();
                 let idx = call_index.get(&call_id).copied().or_else(|| {
-                    tool_calls.last().filter(|c| c["result_seen"].as_bool() != Some(true)).map(|_| tool_calls.len() - 1)
+                    tool_calls
+                        .last()
+                        .filter(|c| c["result_seen"].as_bool() != Some(true))
+                        .map(|_| tool_calls.len() - 1)
                 });
                 let entry = json!({
                     "seq": idx.map(|i| i + 1),
@@ -466,9 +453,8 @@ async fn run() -> Result<(), String> {
     let agent_ms = run_start.elapsed().as_millis() as u64;
 
     // 6. Final graph snapshot, using the real client (not counted as agent calls).
-    let describe = real
-        .call_blocking("graph.describe", json!({}))
-        .unwrap_or_else(|e| json!({"error": e.message}));
+    let describe =
+        real.call_blocking("graph.describe", json!({})).unwrap_or_else(|e| json!({"error": e.message}));
     let mut nodes: Vec<J> = Vec::new();
     for node in describe["nodes"].as_array().into_iter().flatten() {
         if let Some(uid) = node["uid"].as_str() {
@@ -477,9 +463,8 @@ async fn run() -> Result<(), String> {
             }
         }
     }
-    let evaluate = real
-        .call_blocking("graph.evaluate", json!({}))
-        .unwrap_or_else(|e| json!({"error": e.message}));
+    let evaluate =
+        real.call_blocking("graph.evaluate", json!({})).unwrap_or_else(|e| json!({"error": e.message}));
     let mut outputs = Map::new();
     for node in &nodes {
         let Some(uid) = node["uid"].as_str() else { continue };
@@ -523,9 +508,10 @@ async fn run() -> Result<(), String> {
             let entry = bytes_by.entry(c.method.clone()).or_insert((0, 0));
             entry.0 += 1;
             entry.1 += c.bytes as u64;
-            let err_json = c.error.as_ref().map(|(code, message)| {
-                json!({"code": code, "message": message, "params": c.params})
-            });
+            let err_json = c
+                .error
+                .as_ref()
+                .map(|(code, message)| json!({"code": code, "message": message, "params": c.params}));
             if let Some(e) = &err_json {
                 errors.push(json!({"seq": c.seq, "method": c.method, "error": e}));
                 if mutating.contains(&c.method.as_str()) {
@@ -546,13 +532,15 @@ async fn run() -> Result<(), String> {
         let refusals: Vec<J> = tool_calls
             .iter()
             .filter(|c| c["refused"].as_bool().unwrap_or(false))
-            .map(|c| json!({
-                "tool_name": c["tool_name"],
-                "args": c["args"],
-                "tool_message": c["tool_message"],
-                "error_message": c["error_message"],
-                "error": c["ok"] == false,
-            }))
+            .map(|c| {
+                json!({
+                    "tool_name": c["tool_name"],
+                    "args": c["args"],
+                    "tool_message": c["tool_message"],
+                    "error_message": c["error_message"],
+                    "error": c["ok"] == false,
+                })
+            })
             .collect();
         (calls, bytes_json, errors, invalid, refusals)
     };
