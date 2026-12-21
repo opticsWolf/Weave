@@ -2317,7 +2317,21 @@ impl CanvasScene {
     }
 
     /// Paint the grid's dots or lines.
+    ///
+    /// All of it goes into one scene layer. Outside a layer GPUI gives every
+    /// quad its own draw order by inserting it into the scene's bounds tree,
+    /// and a dot grid is up to [`weave_view::grid::MAX_DOTS`] quads a frame:
+    /// that per-quad insert (and the thousands of draw batches the orders
+    /// split into) is what made panning over dots stutter. Inside the layer
+    /// each quad takes the layer's order, so the insert happens once and the
+    /// dots draw as one instanced batch. The grid is painted first, so the
+    /// layer sits under the groups, wires and nodes exactly as the loose
+    /// quads did.
     fn paint_grid(&self, bounds: Bounds<Pixels>, sf: f32, window: &mut Window) {
+        window.paint_layer(bounds, |window| self.paint_grid_marks(bounds, sf, window));
+    }
+
+    fn paint_grid_marks(&self, bounds: Bounds<Pixels>, sf: f32, window: &mut Window) {
         let o = bounds.origin;
         let vp = self.vp;
         let at = move |p: Point| {

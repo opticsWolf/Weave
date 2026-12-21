@@ -4325,3 +4325,33 @@ fn a_poll_flushes_the_edit_before_it_reads_the_graph(cx: &mut TestAppContext) {
     let read = out.iter().position(|(m, _)| m == "graph.describe" || m == "events.take").expect("the read");
     assert!(set < read, "the edit goes before the graph is read: {out:?}");
 }
+
+/// Frame cost of the canvas grid while panning: each grid style at the
+/// zoom that puts the most dots on screen. Prints timings only:
+/// `cargo test -p weave-gpui --release --test shell grid_frame_cost -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore = "benchmark: prints timings"]
+fn grid_frame_cost(cx: &mut TestAppContext) {
+    use weave_view::grid::GridType;
+    let mut s = open(cx, Box::new(Local::native()));
+    let screen = s.vcx.update(|w, _| w.viewport_size());
+    let (sw, sh) = (f64::from(screen.width), f64::from(screen.height));
+    // The densest zoom the dot cap still draws at full detail.
+    let zoom = ((sw * sh) / (weave_view::grid::SPACING.powi(2) * weave_view::grid::MAX_DOTS as f64)).sqrt() * 1.02;
+    for style in [GridType::None, GridType::Lines, GridType::Dots, GridType::DotsAccent] {
+        s.view.update(&mut s.vcx, |w, _| {
+            w.canvas.grid_type = style;
+            w.canvas.viewport.zoom = zoom;
+        });
+        refresh(&mut s);
+        let frames = 60;
+        let started = std::time::Instant::now();
+        for i in 0..frames {
+            s.view.update(&mut s.vcx, |w, _| w.canvas.viewport.pan.x = i as f64 * 3.0);
+            s.vcx.update(|w, _| w.refresh());
+            s.vcx.run_until_parked();
+        }
+        let per = started.elapsed().as_secs_f64() * 1e3 / frames as f64;
+        println!("{:<12} {sw}x{sh} zoom {zoom:.3}: {per:.2} ms/frame", style.name());
+    }
+}
