@@ -617,14 +617,70 @@ pub struct ProcessBackend {
     launch: Launch,
     minor: u32,
     declarations: Vec<Declaration>,
-    idle: Mutex<Vec<Worker>>,
-    /// The kinds whose instances live on (declared `resident`, and the
-    /// processes speak 1.2 or later).
     resident: Vec<String>,
-    /// The process each resident node's instance lives in, by its number;
-    /// taken out while it computes.
-    pinned: Mutex<HashMap<u64, Worker>>,
+    transport: ProcessTransport,
+}
+
+/// Routes exchanges to either the set's service or its on-demand workers.
+struct ProcessTransport {
+    pool: WorkerPool,
     service: Option<service::Service>,
+}
+
+impl ProcessTransport {
+    fn open(launch: &Launch, service_set: Option<&str>) -> Result<(Self, u32, Vec<Declaration>), String> {
+        let pool = WorkerPool::default();
+        if let Some(set) = service_set {
+            let (service, minor, declarations) = service::Service::start(set, launch.clone())?;
+            Ok((Self { pool, service: Some(service) }, minor, declarations))
+        } else {
+            let (worker, declarations) = launch.describe()?;
+            let minor = worker.minor;
+            pool.give_back(worker);
+            Ok((Self { pool, service: None }, minor, declarations))
+        }
+    }
+
+    fn request(
+        &self,
+        launch: &Launch,
+        resident: Option<u64>,
+        header: &Json,
+        payload: &[u8],
+        host: Option<&mut dyn Host>,
+    ) -> Result<Frame, String> {
+        if let Some(service) = &self.service {
+            service.request((header.clone(), payload.to_vec()), host, None)
+        } else {
+            self.pool.request(resident, launch, header, payload, host)
+        }
+    }
+
+    fn release(&self, instance: u64) {
+        if let Some(service) = &self.service {
+            service.write((json!({"op":"release","instance":instance}), Vec::new()));
+        } else {
+            self.pool.release(instance);
+        }
+    }
+
+    fn stop_service(&self) {
+        if let Some(service) = &self.service {
+            service.stop();
+        }
+    }
+
+    fn pause_service(&self, pause: bool) {
+        if let Some(service) = &self.service {
+            service.pause(pause);
+        }
+    }
+
+    fn cancel_detached(&self, instance: u64) {
+        if let Some(service) = &self.service {
+            service.write((json!({"op":"cancel","instance":instance}), Vec::new()));
+        }
+    }
 }
 
 mod detached;
@@ -647,10 +703,29 @@ impl ProcessBackend {
         service_set: Option<&str>,
         contracts: std::collections::BTreeMap<String, String>,
     ) -> Result<ProcessBackend, String> {
-        let py = is_script(path);
-        let exe = if py {
-            // Absolute, but not canonical: Windows' `\\?\C:\...` form is
-            // one Node.js cannot open as its main module.
+        let launch = Launch::new(path, revision, threads, args, service_set.is_some(), contracts)?;
+        let (transport, minor, declarations) = ProcessTransport::open(&launch, service_set)?;
+        let resident = if minor >= RESIDENT_MINOR {
+            declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(ProcessBackend { launch, minor, declarations, resident, transport })
+    }
+}
+
+impl Launch {
+    fn new(
+        path: &Path,
+        revision: &str,
+        threads: usize,
+        args: &[String],
+        service: bool,
+        contracts: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let script = is_script(path);
+        let exe = if script {
+            // Node.js needs the ordinary Windows path spelling for its entry point.
             if !path.is_file() {
                 return Err(format!("{}: no such script", path.display()));
             }
@@ -658,43 +733,17 @@ impl ProcessBackend {
         } else {
             versioned_copy(path)?
         };
-        let mut b = ProcessBackend {
-            launch: Launch {
-                source: path.to_path_buf(),
-                exe,
-                revision: revision.to_string(),
-                threads: if py { 1 } else { threads.max(1) },
-                args: args.to_vec(),
-                service: service_set.is_some(),
-                contracts,
-            },
-            minor: 0,
-            declarations: Vec::new(),
-            idle: Mutex::new(Vec::new()),
-            resident: Vec::new(),
-            pinned: Mutex::new(HashMap::new()),
-            service: None,
-        };
-        let (minor, declarations) = if let Some(set) = service_set {
-            let (service, minor, declarations) = service::Service::start(set, b.launch.clone())?;
-            b.service = Some(service);
-            (minor, declarations)
-        } else {
-            let (worker, declarations) = b.launch.describe()?;
-            let minor = worker.minor;
-            b.idle.lock().unwrap().push(worker);
-            (minor, declarations)
-        };
-        b.minor = minor;
-        b.declarations = declarations;
-        if minor >= RESIDENT_MINOR {
-            b.resident = b.declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect();
-        }
-        Ok(b)
+        Ok(Self {
+            source: path.to_path_buf(),
+            exe,
+            revision: revision.to_string(),
+            threads: if script { 1 } else { threads.max(1) },
+            args: args.to_vec(),
+            service,
+            contracts,
+        })
     }
-}
 
-impl Launch {
     fn command(&self) -> Command {
         let mut cmd = if is_javascript(&self.exe) {
             let mut cmd = Command::new(nodejs());
@@ -861,7 +910,15 @@ impl Launch {
     }
 }
 
-impl ProcessBackend {
+/// Owns the on-demand children and their resident instance assignments.
+/// Service children have a separate lifetime and never enter this pool.
+#[derive(Default)]
+struct WorkerPool {
+    idle: Mutex<Vec<Worker>>,
+    pinned: Mutex<HashMap<u64, Worker>>,
+}
+
+impl WorkerPool {
     /// Wait for the reply to a request, passing progress to *host* and a
     /// cancellation from it to the process.
     fn wait(w: &mut Worker, mut host: Option<&mut dyn Host>) -> Result<Frame, String> {
@@ -885,27 +942,15 @@ impl ProcessBackend {
         }
     }
 
-    fn take(&self) -> Result<Worker, String> {
+    fn take(&self, launch: &Launch) -> Result<Worker, String> {
         if let Some(w) = self.idle.lock().unwrap().pop() {
             return Ok(w);
         }
-        self.launch.spawn()
+        launch.spawn()
     }
 
     fn give_back(&self, w: Worker) {
         self.idle.lock().unwrap().push(w);
-    }
-
-    fn request(&self, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> Result<Frame, String> {
-        if let Some(service) = &self.service {
-            return service.request((header.clone(), payload.to_vec()), host, None);
-        }
-        let w = self.take()?;
-        let (frame, w) = Self::exchange(w, header, payload, host);
-        if let Some(w) = w {
-            self.give_back(w);
-        }
-        frame
     }
 
     /// Send a request to *w* and wait for its reply. The process comes
@@ -926,24 +971,25 @@ impl ProcessBackend {
         }
     }
 
-    fn request_for(
+    fn request(
         &self,
         instance: Option<u64>,
-        kind: &str,
+        launch: &Launch,
         header: &Json,
         payload: &[u8],
         host: Option<&mut dyn Host>,
     ) -> Result<Frame, String> {
-        if self.service.is_some() {
-            return self.request(header, payload, host);
-        }
-        let Some(inst) = instance.filter(|&id| id != 0 && self.is_resident(kind)) else {
-            return self.request(header, payload, host);
+        let Some(inst) = instance else {
+            let (reply, worker) = Self::exchange(self.take(launch)?, header, payload, host);
+            if let Some(worker) = worker {
+                self.give_back(worker);
+            }
+            return reply;
         };
         let pinned = self.pinned.lock().unwrap().remove(&inst);
         let w = match pinned {
             Some(w) => w,
-            None => self.take()?,
+            None => self.take(launch)?,
         };
         let (reply, w) = Self::exchange(w, header, payload, host);
         if let Some(w) = w {
@@ -954,59 +1000,89 @@ impl ProcessBackend {
         reply
     }
 
-    fn decode_hook_frame((header, payload): Frame) -> Result<HookOutcome, String> {
-        match header["op"].as_str() {
-            Some("hook_result") => {
-                let state = header.get("state").and_then(Json::as_str).map(str::to_string);
-                let mut effects = Vec::new();
-                if let Some(items) = header.get("effects").and_then(Json::as_array) {
-                    for eff in items {
-                        let kind = eff.get("kind").and_then(Json::as_str).unwrap_or("");
-                        let mapped = match kind {
-                            "execute" => UiEffect::Execute,
-                            "display" => {
-                                let name = eff["name"].as_str().unwrap_or("").to_string();
-                                let val = wire::read_value(&eff["value"], &payload)?;
-                                UiEffect::Display(name, val)
-                            }
-                            "set" => {
-                                let name = eff["name"].as_str().unwrap_or("").to_string();
-                                let val = wire::read_value(&eff["value"], &payload)?;
-                                UiEffect::Set(name, val)
-                            }
-                            "enabled" => UiEffect::Enabled(
-                                eff["name"].as_str().unwrap_or("").to_string(),
-                                eff["enabled"].as_bool().unwrap_or(false),
-                            ),
-                            "label" => UiEffect::Label(
-                                eff["name"].as_str().unwrap_or("").to_string(),
-                                eff["text"].as_str().unwrap_or("").to_string(),
-                            ),
-                            "busy" => UiEffect::Busy(eff["busy"].as_bool().unwrap_or(false)),
-                            "pulse" => {
-                                let port = eff["port"].as_str().unwrap_or("").to_string();
-                                let val = wire::read_value(&eff["value"], &payload)?;
-                                UiEffect::Pulse(port, val)
-                            }
-                            other => return Err(format!("unknown hook effect kind {other:?}")),
-                        };
-                        effects.push(mapped);
-                    }
+    fn release(&self, instance: u64) {
+        let Some(mut w) = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance) else {
+            return;
+        };
+        // Off the caller's thread: a node's deletion does not wait for the
+        // instance's cleanup or the process's exit.
+        std::thread::spawn(move || {
+            let _ = w.send(&json!({"op": "release", "instance": instance}), &[]);
+            w.stop();
+        });
+    }
+}
+
+fn decode_hook_frame((header, payload): Frame) -> Result<HookOutcome, String> {
+    match header["op"].as_str() {
+        Some("hook_result") => {
+            let state = header.get("state").and_then(Json::as_str).map(str::to_string);
+            let mut effects = Vec::new();
+            if let Some(items) = header.get("effects").and_then(Json::as_array) {
+                for eff in items {
+                    let kind = eff.get("kind").and_then(Json::as_str).unwrap_or("");
+                    let mapped = match kind {
+                        "execute" => UiEffect::Execute,
+                        "display" => {
+                            let name = eff["name"].as_str().unwrap_or("").to_string();
+                            let val = wire::read_value(&eff["value"], &payload)?;
+                            UiEffect::Display(name, val)
+                        }
+                        "set" => {
+                            let name = eff["name"].as_str().unwrap_or("").to_string();
+                            let val = wire::read_value(&eff["value"], &payload)?;
+                            UiEffect::Set(name, val)
+                        }
+                        "enabled" => UiEffect::Enabled(
+                            eff["name"].as_str().unwrap_or("").to_string(),
+                            eff["enabled"].as_bool().unwrap_or(false),
+                        ),
+                        "label" => UiEffect::Label(
+                            eff["name"].as_str().unwrap_or("").to_string(),
+                            eff["text"].as_str().unwrap_or("").to_string(),
+                        ),
+                        "busy" => UiEffect::Busy(eff["busy"].as_bool().unwrap_or(false)),
+                        "pulse" => {
+                            let port = eff["port"].as_str().unwrap_or("").to_string();
+                            let val = wire::read_value(&eff["value"], &payload)?;
+                            UiEffect::Pulse(port, val)
+                        }
+                        other => return Err(format!("unknown hook effect kind {other:?}")),
+                    };
+                    effects.push(mapped);
                 }
-                Ok(HookOutcome { effects, state })
             }
-            Some("error") => Err(header["message"].as_str().unwrap_or("hook failed").to_string()),
-            _ => Err(format!("hook: {header}")),
+            Ok(HookOutcome { effects, state })
         }
+        Some("error") => Err(header["message"].as_str().unwrap_or("hook failed").to_string()),
+        _ => Err(format!("hook: {header}")),
+    }
+}
+
+/// The outputs a compute's reply carries.
+fn outputs((header, payload): Frame) -> Result<Vec<(String, Value)>, String> {
+    match header["op"].as_str() {
+        Some("result") => wire::read_values(&header["outputs"], &payload),
+        Some("error") => Err(header["message"].as_str().unwrap_or("the kernel failed").to_string()),
+        _ => Err(format!("compute: {header}")),
+    }
+}
+
+impl ProcessBackend {
+    fn request(&self, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> Result<Frame, String> {
+        self.request_for(None, "", header, payload, host)
     }
 
-    /// The outputs a compute's reply carries.
-    fn outputs((header, payload): Frame) -> Result<Vec<(String, Value)>, String> {
-        match header["op"].as_str() {
-            Some("result") => wire::read_values(&header["outputs"], &payload),
-            Some("error") => Err(header["message"].as_str().unwrap_or("the kernel failed").to_string()),
-            _ => Err(format!("compute: {header}")),
-        }
+    fn request_for(
+        &self,
+        instance: Option<u64>,
+        kind: &str,
+        header: &Json,
+        payload: &[u8],
+        host: Option<&mut dyn Host>,
+    ) -> Result<Frame, String> {
+        let resident = instance.filter(|&id| id != 0 && self.is_resident(kind));
+        self.transport.request(&self.launch, resident, header, payload, host)
     }
 
     /// Whether *kind*'s instances live on in their processes.
@@ -1016,7 +1092,8 @@ impl ProcessBackend {
 
     /// The pids of the processes resident instances live in, by node number.
     pub fn resident_pids(&self) -> Vec<(u64, u32)> {
-        let mut out: Vec<(u64, u32)> = self.pinned.lock().unwrap().iter().map(|(i, w)| (*i, w.pid)).collect();
+        let mut out: Vec<(u64, u32)> =
+            self.transport.pool.pinned.lock().unwrap().iter().map(|(i, w)| (*i, w.pid)).collect();
         out.sort();
         out
     }
@@ -1028,7 +1105,7 @@ impl ProcessBackend {
 
     /// The pids of the processes kept idle.
     pub fn idle_pids(&self) -> Vec<u32> {
-        self.idle.lock().unwrap().iter().map(|w| w.pid).collect()
+        self.transport.pool.idle.lock().unwrap().iter().map(|w| w.pid).collect()
     }
 }
 
@@ -1063,7 +1140,7 @@ fn io_result((header, payload): Frame, host: &mut Option<&mut dyn Host>) -> Resu
     Ok(None)
 }
 
-impl Drop for ProcessBackend {
+impl Drop for WorkerPool {
     fn drop(&mut self) {
         let idle = std::mem::take(&mut *self.idle.lock().unwrap_or_else(|e| e.into_inner()));
         let pinned = std::mem::take(&mut *self.pinned.lock().unwrap_or_else(|e| e.into_inner()));
@@ -1075,19 +1152,15 @@ impl Drop for ProcessBackend {
 
 impl Backend for ProcessBackend {
     fn service_endpoint(&self) -> Option<ServiceEndpoint> {
-        self.service.as_ref().map(service::Service::endpoint)
+        self.transport.service.as_ref().map(service::Service::endpoint)
     }
 
     fn stop_service(&self) {
-        if let Some(service) = &self.service {
-            service.stop();
-        }
+        self.transport.stop_service();
     }
 
     fn pause_service(&self, pause: bool) {
-        if let Some(service) = &self.service {
-            service.pause(pause);
-        }
+        self.transport.pause_service(pause);
     }
 
     fn describe(&self) -> String {
@@ -1118,7 +1191,7 @@ impl Backend for ProcessBackend {
         // The process mapped and unlinked what it read; a file left over is
         // one it never got to.
         out.discard();
-        Self::outputs(reply?)
+        outputs(reply?)
     }
 
     fn compute_for(
@@ -1130,7 +1203,7 @@ impl Backend for ProcessBackend {
         state: Option<String>,
         host: &mut dyn Host,
     ) -> Result<Vec<(String, Value)>, String> {
-        if !self.is_resident(kind) && self.service.is_none() {
+        if !self.is_resident(kind) && self.transport.service.is_none() {
             return self.compute(kind, inputs, params, state, host);
         }
         let mut out = Outgoing::new();
@@ -1139,11 +1212,11 @@ impl Backend for ProcessBackend {
                             "params": params, "state": state});
         let reply = self.request_for(Some(instance), kind, &header, &out.payload, Some(host));
         out.discard();
-        Self::outputs(reply?)
+        outputs(reply?)
     }
 
     fn compute_live(&self, call: LiveCompute<'_>, host: &mut dyn Host) -> Result<ComputeReply, String> {
-        let Some(service) = &self.service else {
+        let Some(service) = &self.transport.service else {
             return self
                 .compute_for(call.instance, call.kind, call.inputs, call.params, call.state, host)
                 .map(ComputeReply::Outputs);
@@ -1160,30 +1233,16 @@ impl Backend for ProcessBackend {
         if reply.0["op"] == "detached" {
             Ok(ComputeReply::Detached)
         } else {
-            Self::outputs(reply).map(ComputeReply::Outputs)
+            outputs(reply).map(ComputeReply::Outputs)
         }
     }
 
     fn cancel_detached(&self, instance: u64) {
-        if let Some(service) = &self.service {
-            service.write((json!({"op":"cancel","instance":instance}), Vec::new()));
-        }
+        self.transport.cancel_detached(instance);
     }
 
     fn release(&self, instance: u64) {
-        if let Some(service) = &self.service {
-            service.write((json!({"op":"release","instance":instance}), Vec::new()));
-            return;
-        }
-        let Some(mut w) = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance) else {
-            return;
-        };
-        // Off the caller's thread: a node's deletion does not wait for the
-        // instance's cleanup or the process's exit.
-        std::thread::spawn(move || {
-            let _ = w.send(&json!({"op": "release", "instance": instance}), &[]);
-            w.stop();
-        });
+        self.transport.release(instance);
     }
 
     fn supports_hooks(&self) -> bool {
@@ -1247,7 +1306,7 @@ impl Backend for ProcessBackend {
         }
         let reply = self.request_for(instance, kind, &header, &out.payload, None);
         out.discard();
-        Self::decode_hook_frame(reply?)
+        decode_hook_frame(reply?)
     }
 
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {
