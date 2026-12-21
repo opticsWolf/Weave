@@ -236,7 +236,7 @@ fn a_v6_silk_session_is_refused_naming_every_class_and_leaves_the_graph_as_it_wa
         &mut session,
         "node.add",
         json!({"kind": "weave.math.arithmetic", "pos": [200.0, 0.0],
-               "params": {"op": "Multiply (A * B)", "B": 2.0}}),
+               "params": {"op": "multiply", "B": 2.0}}),
     )["uid"]
         .as_str()
         .expect("a uid")

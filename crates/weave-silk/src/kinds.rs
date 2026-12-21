@@ -3,7 +3,7 @@
 
 //! Every `silk-nodes` kind as a Weave kind (SILK_RUST_PLAN §17.1 item 1).
 //!
-//! `silk-nodes` describes its 53 kinds as data — a `weave-declaration-1` JSON
+//! `silk-nodes` describes its 53 kinds as data — a `weave-declaration-2` JSON
 //! string, a constructor, `facts`/`shape` hooks — and knows nothing about
 //! Weave. This module is the whole adapter:
 //!
@@ -67,7 +67,7 @@ use crate::runtime_cell::attached;
 /// from 200 for custom types (§5.1), and the core's own stop at 145.
 pub const SILK_TYPE_BASE: TypeId = 200;
 
-/// One kind's declaration, parsed (`weave-declaration-1`).
+/// One kind's declaration, parsed (`weave-declaration-2`).
 pub fn declaration(kind: &str) -> Option<Declaration> {
     silk_nodes::kind(kind).and_then(|entry| parse_declaration(entry).ok())
 }

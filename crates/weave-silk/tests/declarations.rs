@@ -8,7 +8,7 @@
 //! The declarations are parsed here **from `silk-nodes`' own text**, not through
 //! `weave_silk::declarations`, so a helper that quietly rebuilt them could not
 //! hide a declaration Weave cannot read. And the vendored
-//! `weave-declaration-1` schema is held to Weave's own contract file, digest and
+//! `weave-declaration-2` schema is held to Weave's own contract file, digest and
 //! all: if Silk ever vendors a schema Weave does not serve, this fails before a
 //! graph does.
 
@@ -163,7 +163,7 @@ fn the_vendored_declaration_schema_is_weaves_own() {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(digest, silk_nodes::DECLARATION_SCHEMA_SHA256, "the digest Silk records");
-    assert_eq!(digest, "29f8152d10637399b8a0224a77e884e9b4a942cdf0dd603e15da1529ad669e18");
+    assert_eq!(digest, "6fff965bb69fdd794d58ef712b1a253cba461b00822f7e312dc56823d0e92c27");
 }
 
 #[test]

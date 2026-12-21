@@ -46,13 +46,13 @@ weave-control = { path = "../weave-control", features = ["full-catalog"] }
 # `rusqlite` or Qt, and `cargo xtask pins` holds that line for both.
 # Pinned by rev to Silk's `dev_okfgraph` head (Silk 0.7.0 brings a tag back):
 # Silk's GUI crates now link gpui-kit 1.0 / Lace 0.5, and Weave must hold one copy.
-silk-wire = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-core = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-ledger = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-sandbox = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-models = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-runtime = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-nodes = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
+silk-wire = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-core = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-ledger = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-sandbox = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-models = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-runtime = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-nodes = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -61,7 +61,7 @@ thiserror.workspace = true
 # receivers, time for the bounded waits.
 tokio = { version = "1.53", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"] }
 
-silk-gpui = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6", optional = true }
+silk-gpui = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c", optional = true }
 weave-gpui-ext = { path = "../weave-gpui-ext", optional = true }
 weave-view = { path = "../weave-view", optional = true }
 # Exactly the versions `weave-gpui` links, so a window holds one copy of each;

@@ -11,8 +11,8 @@ async-trait = "0.1"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-silk-core = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-models = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-tools = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
-silk-wire = { git = "https://github.com/opticsWolf/Silk", rev = "e10a003191c1fcc79f0e70da2430273d200cc3a6" }
+silk-core = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-models = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-tools = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
+silk-wire = { git = "https://github.com/opticsWolf/Silk", rev = "08f7cdb978eafcdf406375172c4d54e8bec3025c" }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time"] }
