@@ -1396,15 +1396,15 @@ macro_rules! export {
 #[macro_export]
 macro_rules! __library_exports {
     ($plugin:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn weave_node_revision() -> *const ::std::ffi::c_char {
             $crate::library::revision()
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_declarations(out: *mut $crate::abi::WeaveResult) {
             $crate::library::declarations(&$plugin, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_compute(
             kind: $crate::abi::WeaveBytes,
             inputs: *mut $crate::abi::WeaveNamed,
@@ -1416,7 +1416,7 @@ macro_rules! __library_exports {
         ) {
             $crate::library::compute(&$plugin, kind, inputs, count, params, state, host, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_migrate(
             kind: $crate::abi::WeaveBytes,
             from: u32,
@@ -1425,15 +1425,15 @@ macro_rules! __library_exports {
         ) {
             $crate::library::migrate(&$plugin, kind, from, state, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn weave_node_set_threads(threads: u32) {
             $crate::set_threads(threads as usize)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_release(result: *mut $crate::abi::WeaveResult) {
             $crate::abi::release(result)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_compute_13(
             instance: u64,
             kind: $crate::abi::WeaveBytes,
@@ -1446,7 +1446,7 @@ macro_rules! __library_exports {
         ) {
             $crate::library::compute_13(&$plugin, instance, kind, inputs, count, params, state, host, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_facts(
             kind: $crate::abi::WeaveBytes,
             values: *mut $crate::abi::WeaveNamed,
@@ -1456,7 +1456,7 @@ macro_rules! __library_exports {
         ) {
             $crate::library::facts(&$plugin, kind, values, count, state, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_structure(
             kind: $crate::abi::WeaveBytes,
             facts_json: $crate::abi::WeaveBytes,
@@ -1465,7 +1465,7 @@ macro_rules! __library_exports {
         ) {
             $crate::library::structure(&$plugin, kind, facts_json, state, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_on_action(
             kind: $crate::abi::WeaveBytes,
             instance: u64,
@@ -1488,7 +1488,7 @@ macro_rules! __library_exports {
                 out,
             )
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn weave_node_on_finished(
             kind: $crate::abi::WeaveBytes,
             instance: u64,
@@ -1500,7 +1500,7 @@ macro_rules! __library_exports {
         ) {
             $crate::library::on_finished(&$plugin, kind, instance, params, cached, cached_count, state, out)
         }
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub extern "C" fn weave_node_release_instance(instance: u64) {
             $plugin.release_instance(instance)
         }
