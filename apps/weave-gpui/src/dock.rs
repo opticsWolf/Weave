@@ -1704,7 +1704,7 @@ impl WeaveWindow {
                     CanvasController::new(this).on_canvas_middle_up(ev, window, cx)
                 }),
             )
-            .on_scroll_wheel(
+            .on_scroll(
                 cx.listener(|this, ev, window, cx| {
                     CanvasController::new(this).on_canvas_wheel(ev, window, cx)
                 }),
@@ -2122,12 +2122,12 @@ impl CanvasController<'_> {
         cx.notify();
     }
 
-    fn on_canvas_wheel(&mut self, ev: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
+    fn on_canvas_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<WeaveWindow>) {
         // Qt zooms one step a wheel event, in when the wheel turns up (a
         // positive delta); smooth scrolling adds up to steps.
         let notches = match ev.delta {
-            ScrollDelta::Lines(l) if l.y != 0.0 => l.y.signum() as i32,
-            ScrollDelta::Lines(_) => 0,
+            ScrollDelta::Lines(l) | ScrollDelta::Pages(l) if l.y != 0.0 => l.y.signum() as i32,
+            ScrollDelta::Lines(_) | ScrollDelta::Pages(_) => 0,
             ScrollDelta::Pixels(p) => {
                 self.cards.wheel_rest += f32::from(p.y);
                 let n = (self.cards.wheel_rest / WHEEL_NOTCH_PX).trunc();

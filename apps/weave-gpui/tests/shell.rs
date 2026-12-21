@@ -2601,6 +2601,9 @@ fn frames(s: &mut Shell) {
 #[gpui_kit::test]
 fn a_layout_applied_before_the_first_frame_waits_for_it_and_parks(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
+    // gpui-kit 1.0's init leaves one task pending; let it finish so the count
+    // below measures only what applying the layout starts.
+    cx.run_until_parked();
     // A view that has not drawn yet -- no window at all, which is the state
     // every handler that runs before `first_frame` is in.
     let view = cx.update(|cx| cx.new(|_cx| WeaveWindow::open(Box::new(Local::native())).expect("opens")));

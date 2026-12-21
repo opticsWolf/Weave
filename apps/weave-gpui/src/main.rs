@@ -35,6 +35,7 @@
 
 use std::time::Duration;
 
+use gpui_kit::prelude::*;
 use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use serde_json::json;
 use weave_gpui::WeaveWindow;
@@ -364,7 +365,7 @@ fn main() {
                 view
             },
         )
-        .expect("a window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
     // The window closed: §4.1's shutdown, in order and bounded, before the

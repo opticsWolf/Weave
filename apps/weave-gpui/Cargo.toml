@@ -30,10 +30,10 @@ silk = ["dep:weave-silk", "weave-silk/gpui"]
 
 [dependencies]
 # `syntect`: syntax highlighting in the code editors (the `code` kind).
-gpui-kit = { workspace = true, features = ["syntect"] }
+gpui-kit = { workspace = true, features = ["syntect", "gpui-fast"] }
 # Lace's OKLCH theme engine for gpui-kit: the palettes the node themes are
 # built on, and the skin that paints the kit widgets to match.
-lace-gpui = { workspace = true, features = ["gpui-kit"] }
+lace-gpui = { workspace = true, features = ["gpui-fast"] }
 # LaceStyle controls and the tree/table/list item views (RUST_APP_PLAN M3).
 lace-widgets.workspace = true
 # Line caps and joins for the strokes gpui tessellates (its own lyon).

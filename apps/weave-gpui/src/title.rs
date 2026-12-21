@@ -22,7 +22,7 @@ gpui_kit::actions!(weave_title, [TitleCancel]);
 
 pub fn bind_title_keys(cx: &mut gpui_kit::App) {
     let context = format!("{TITLE_CONTEXT} > Input");
-    cx.bind_keys([gpui_kit::KeyBinding::new("escape", TitleCancel, Some(context.as_str()))]);
+    cx.bind_keys([crate::key_binding(cx, "escape", TitleCancel, &context)]);
 }
 
 /// A title being edited: the node, its field, what the field reports.

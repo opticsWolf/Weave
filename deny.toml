@@ -140,7 +140,9 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 # Both are the author's own organization: Lace is the widget layer the GPUI
-# crates build on, Silk is the sibling workspace `weave-silk` pins by tag.
+# crates build on, and its repository also carries the `gpui-base` and
+# `gpui-fast-windows` patch crates under `patches/` at tag v0.5.0; Silk is the
+# sibling workspace `weave-silk` pins by rev.
 allow-git = [
   "https://github.com/opticsWolf/Lace-gpui",
   "https://github.com/opticsWolf/Silk",

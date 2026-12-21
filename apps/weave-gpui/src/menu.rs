@@ -54,13 +54,13 @@ gpui_kit::actions!(weave_menu, [MenuUp, MenuDown, MenuEnter, MenuClose, MenuLeft
 pub fn bind_menu_keys(cx: &mut gpui_kit::App) {
     let mut bindings = Vec::new();
     for context in [MENU_CONTEXT, "WeaveMenu > Input"] {
-        bindings.push(gpui_kit::KeyBinding::new("up", MenuUp, Some(context)));
-        bindings.push(gpui_kit::KeyBinding::new("down", MenuDown, Some(context)));
-        bindings.push(gpui_kit::KeyBinding::new("enter", MenuEnter, Some(context)));
-        bindings.push(gpui_kit::KeyBinding::new("escape", MenuClose, Some(context)));
+        bindings.push(crate::key_binding(cx, "up", MenuUp, context));
+        bindings.push(crate::key_binding(cx, "down", MenuDown, context));
+        bindings.push(crate::key_binding(cx, "enter", MenuEnter, context));
+        bindings.push(crate::key_binding(cx, "escape", MenuClose, context));
     }
-    bindings.push(gpui_kit::KeyBinding::new("left", MenuLeft, Some(MENU_CONTEXT)));
-    bindings.push(gpui_kit::KeyBinding::new("right", MenuRight, Some(MENU_CONTEXT)));
+    bindings.push(crate::key_binding(cx, "left", MenuLeft, MENU_CONTEXT));
+    bindings.push(crate::key_binding(cx, "right", MenuRight, MENU_CONTEXT));
     cx.bind_keys(bindings);
 }
 
@@ -1827,7 +1827,7 @@ impl MenuController {
         let (right, left, close) = (key(|| MenuOp::Right), key(|| MenuOp::Left), key(|| MenuOp::Escape));
         let el = place_menu(div().absolute(), s, screen, canvas_menu)
             // The wheel scrolls the list, not the canvas under it.
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .key_context(MENU_CONTEXT)
             .when_some(focus, |d, f| d.track_focus(&f))
             .debug_selector(sel(menu.selector().into()))

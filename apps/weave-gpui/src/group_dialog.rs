@@ -48,7 +48,7 @@ gpui_kit::actions!(weave_group_dialog, [DismissGroupDialog]);
 
 /// Bind the dialog's keys: Escape closes it.
 pub fn bind_group_dialog_keys(cx: &mut App) {
-    cx.bind_keys([gpui_kit::KeyBinding::new("escape", DismissGroupDialog, Some(GROUP_DIALOG_CONTEXT))]);
+    cx.bind_keys([crate::key_binding(cx, "escape", DismissGroupDialog, GROUP_DIALOG_CONTEXT)]);
 }
 
 /// The refusal OK shows when fewer than two members would be kept.

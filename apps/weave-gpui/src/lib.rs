@@ -71,7 +71,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, ElementId, Entity, Focusable as _, FontWeight,
     Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, Pixels,
-    ScrollDelta, ScrollWheelEvent, SharedString, StrokeOptions, Subscription, Window, canvas, div, fill,
+    ScrollDelta, ScrollEvent, SharedString, StrokeOptions, Subscription, Window, canvas, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use lace_widgets::controls::{
@@ -287,6 +287,23 @@ pub mod canvas_action {
     canvas_actions!(declare);
 }
 
+/// A key binding in a context, resolving `secondary-` for the running OS.
+///
+/// gpui-kit 1.0's `KeyBinding::new` parses without an OS and rejects the
+/// `secondary-` alias; `KeyBinding::load` resolves it (Cmd on macOS, Ctrl on
+/// Windows/Linux), which is what the action tables and Qt menus spell.
+pub(crate) fn key_binding(
+    cx: &gpui_kit::App,
+    key: &str,
+    action: impl gpui_kit::Action,
+    context: &str,
+) -> gpui_kit::KeyBinding {
+    let context =
+        std::rc::Rc::new(gpui_kit::KeyBindingContextPredicate::parse(context).expect("a valid key context"));
+    gpui_kit::KeyBinding::load(key, Box::new(action), Some(context), false, None, cx)
+        .unwrap_or_else(|error| panic!("invalid key binding {key:?}: {error}"))
+}
+
 /// Bind every canvas command's default keys (`weave_view::actions`) in
 /// [`KEY_CONTEXT`].
 pub fn bind_keys(cx: &mut gpui_kit::App) {
@@ -294,7 +311,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     macro_rules! bind {
         ($($t:ident => $id:ident,)*) => {$(
             for key in actions::action(actions::$id).map_or(&[][..], |a| a.keys) {
-                bindings.push(gpui_kit::KeyBinding::new(key, canvas_action::$t, Some(KEY_CONTEXT)));
+                bindings.push(crate::key_binding(cx, key, canvas_action::$t, KEY_CONTEXT));
             }
         )*};
     }
@@ -337,12 +354,12 @@ fn label_glyph(label: &str) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
 /// Qt's `PortLabel` text: the port and its type.
 /// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
 fn round_stroke(width: f32) -> PathBuilder {
-    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(
-        StrokeOptions::default()
-            .with_line_width(width)
-            .with_line_cap(LineCap::Round)
-            .with_line_join(LineJoin::Round),
-    ))
+    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..StrokeOptions::default()
+    }))
 }
 
 /// The extensions a window opens with: Silk's, in a build with `--features

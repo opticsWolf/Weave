@@ -276,7 +276,7 @@ pub fn run_app(
                 })
             },
         )
-        .expect("a window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
     // The window closed: §4.1's shutdown, in order and bounded, before the

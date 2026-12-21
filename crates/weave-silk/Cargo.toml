@@ -28,7 +28,9 @@ gpui = [
     "dep:weave-view",
     "dep:gpui-kit",
     "dep:lace-widgets",
+    "gpui-kit/gpui-fast",
     "gpui-kit?/test-support",
+    "lace-widgets/gpui-fast",
 ]
 # `native_plugins_session`: a session with a plugin host *and* Silk's kinds in
 # the same document (a shell built with both `plugins` and `silk`).
@@ -42,13 +44,15 @@ weave-control = { path = "../weave-control", features = ["full-catalog"] }
 # §17.1: what crosses the boundary is JSON, and these are the crates that
 # speak it. `silk-nodes` and `silk-runtime` reach none of `ort`, `lbug`, `pyo3`,
 # `rusqlite` or Qt, and `cargo xtask pins` holds that line for both.
-silk-wire = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
-silk-core = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
-silk-ledger = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
-silk-sandbox = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
-silk-models = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
-silk-runtime = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
-silk-nodes = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0" }
+# Pinned by rev to Silk's `lace-0.5` branch head (Silk 0.7.0 brings a tag back):
+# Silk's GUI crates now link gpui-kit 1.0 / Lace 0.5, and Weave must hold one copy.
+silk-wire = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
+silk-core = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
+silk-ledger = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
+silk-sandbox = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
+silk-models = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
+silk-runtime = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
+silk-nodes = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -57,7 +61,7 @@ thiserror.workspace = true
 # receivers, time for the bounded waits.
 tokio = { version = "1.53", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"] }
 
-silk-gpui = { git = "https://github.com/opticsWolf/Silk", tag = "v0.6.0", optional = true }
+silk-gpui = { git = "https://github.com/opticsWolf/Silk", rev = "7ef5e8f634cb16763e2ac87675f82a46283eac07", optional = true }
 weave-gpui-ext = { path = "../weave-gpui-ext", optional = true }
 weave-view = { path = "../weave-view", optional = true }
 # Exactly the versions `weave-gpui` links, so a window holds one copy of each;

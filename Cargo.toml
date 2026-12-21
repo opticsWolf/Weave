@@ -62,22 +62,31 @@ authors = ["opticsWolf"]
 rust-version = "1.100"
 
 [workspace.dependencies]
-# Only dependencies that two or more manifests link live here; a pin with one
-# owner stays in its own manifest. `gpui-kit` is the one that drifted:
+# Only dependencies that two or more manifests link live here. `gpui-kit` is
+# the one that drifted:
 # `weave-gpui` and `weave-gpui-ext` carried the caret range `0.8.0` while
 # `weave-silk` pinned `=0.8.0`, so a lock update could have put two GPUI copies
-# in one window. The exact pin is Silk's, adopted here for all three.
-gpui-kit = "=0.8.0"
+# in one window. The exact pin is Silk's, adopted here for all three. gpui-kit
+# 1.0 builds no backend by default: each GUI crate selects `gpui-fast`.
+gpui-kit = { version = "=1.0.0", default-features = false }
 # Lace's two crates are one workspace and move together, so the tag has one
 # home: a member cannot bump `lace-gpui` and forget `lace-widgets`.
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12" }
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12" }
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 sha2 = "0.10"
+
+# Lace 0.5's patches under `patches/` in its own repository, reached by git tag.
+# gpui-fast-windows 0.1.23 carries longbridge/gpui-fast#268 (a window stops
+# redrawing after its first frame without it); gpui-base 1.0.0 carries Lace's
+# inset scrollbar track. Not gpui-fast-d3d11: Weave does not use shared-texture.
+[patch.crates-io]
+gpui-fast-windows = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
+gpui-base = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
 
 [profile.release]
 lto = "thin"

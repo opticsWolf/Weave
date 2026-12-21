@@ -42,10 +42,10 @@ pub const KEYS: [(&str, &str); 4] = [
 /// holding the keyboard too).
 pub fn bind_file_keys(cx: &mut App) {
     cx.bind_keys([
-        gpui_kit::KeyBinding::new(KEYS[0].1, NewSession, Some(KEY_CONTEXT)),
-        gpui_kit::KeyBinding::new(KEYS[1].1, OpenSession, Some(KEY_CONTEXT)),
-        gpui_kit::KeyBinding::new(KEYS[2].1, SaveSession, Some(KEY_CONTEXT)),
-        gpui_kit::KeyBinding::new(KEYS[3].1, SaveSessionAs, Some(KEY_CONTEXT)),
+        crate::key_binding(cx, KEYS[0].1, NewSession, KEY_CONTEXT),
+        crate::key_binding(cx, KEYS[1].1, OpenSession, KEY_CONTEXT),
+        crate::key_binding(cx, KEYS[2].1, SaveSession, KEY_CONTEXT),
+        crate::key_binding(cx, KEYS[3].1, SaveSessionAs, KEY_CONTEXT),
     ]);
 }
 
