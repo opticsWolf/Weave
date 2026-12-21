@@ -3347,7 +3347,7 @@ dependencies = [
  "lsp-types",
  "markdown",
  "markup5ever_rcdom 0.3.0",
- "mordant 0.13.0",
+ "mordant",
  "num-traits",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -5336,7 +5336,7 @@ dependencies = [
  "gpui-kit",
  "katex-rs",
  "lace-markdown",
- "mordant 0.13.0",
+ "mordant",
  "roxmltree 0.21.2",
 ]
 
@@ -5875,9 +5875,9 @@ dependencies = [
 
 [[package]]
 name = "mordant"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c32f10d0f7fefbbc27db0d54441eb7937aad599e6a9de860b0344707485e65"
+checksum = "f1548404d2dd469fad0c1f54c85b8afb08f73a8899aac8bfb6ed853063a60e28"
 dependencies = [
  "bitflags 2.13.2",
  "emojis",
@@ -5889,21 +5889,6 @@ dependencies = [
  "phf_codegen 0.14.0",
  "serde_json",
  "syntect",
- "yaml-peg",
-]
-
-[[package]]
-name = "mordant"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1548404d2dd469fad0c1f54c85b8afb08f73a8899aac8bfb6ed853063a60e28"
-dependencies = [
- "bitflags 2.13.2",
- "emojis",
- "katex-rs",
- "memchr",
- "phf 0.14.0",
- "phf_codegen 0.14.0",
  "yaml-peg",
 ]
 
@@ -6664,16 +6649,16 @@ dependencies = [
 
 [[package]]
 name = "okfgraph"
-version = "0.20.0"
+version = "0.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59e1403b5bd12465b84c54c6eb8518024b996d098496f4a30755570cc043f5cc"
+checksum = "30d5c88eb4fb11a4f5c03422480c26e1399352b211a121cb0df15e1795684b04"
 dependencies = [
  "base64 0.22.1",
  "blake3",
  "embroider",
  "glob",
  "libloading",
- "mordant 0.12.0",
+ "mordant",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -8803,7 +8788,7 @@ dependencies = [
 [[package]]
 name = "silk-acp"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
@@ -8822,7 +8807,7 @@ dependencies = [
 [[package]]
 name = "silk-core"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "async-trait",
  "futures",
@@ -8837,7 +8822,7 @@ dependencies = [
 [[package]]
 name = "silk-gpui"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -8851,7 +8836,7 @@ dependencies = [
 [[package]]
 name = "silk-ledger"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8866,7 +8851,7 @@ dependencies = [
 [[package]]
 name = "silk-mcp"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "async-trait",
  "futures",
@@ -8884,7 +8869,7 @@ dependencies = [
 [[package]]
 name = "silk-models"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "async-trait",
  "bytes",
@@ -8907,7 +8892,7 @@ dependencies = [
 [[package]]
 name = "silk-nodes"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "serde",
  "serde_json",
@@ -8926,7 +8911,7 @@ dependencies = [
 [[package]]
 name = "silk-okf"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "libc",
  "okfgraph",
@@ -8940,7 +8925,7 @@ dependencies = [
 [[package]]
 name = "silk-runtime"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "async-trait",
  "reqwest 0.13.5",
@@ -8960,7 +8945,7 @@ dependencies = [
 [[package]]
 name = "silk-sandbox"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "cap-primitives",
  "cap-std",
@@ -8978,7 +8963,7 @@ dependencies = [
 [[package]]
 name = "silk-tools"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "async-trait",
  "chrono",
@@ -9003,7 +8988,7 @@ dependencies = [
 [[package]]
 name = "silk-wire"
 version = "0.6.0"
-source = "git+https://github.com/opticsWolf/Silk?rev=f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef#f24d7f1e2abf78ebffc71eaaea33211fe56fc6ef"
+source = "git+https://github.com/opticsWolf/Silk?rev=eb7915ee4ad5fa37505c5a176661e4b6e0d93846#eb7915ee4ad5fa37505c5a176661e4b6e0d93846"
 dependencies = [
  "serde",
  "serde_json",
