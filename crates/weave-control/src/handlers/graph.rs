@@ -5,6 +5,7 @@
 //! `group.*`, `types.*` and `document.*` -- the document read, edited and
 //! evaluated as one graph, and the op schema it is edited through.
 
+use super::kind;
 use super::node::node_summary;
 use super::{Pending, history_state_json, mark_waiting, uid_list, uid_list_key};
 use crate::*;
@@ -101,12 +102,57 @@ pub(crate) fn graph_describe(c: &mut Control, s: &mut dyn Session, _p: Fields<'_
 }
 
 pub(crate) fn graph_kinds(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let query = p.opt_str("query")?.unwrap_or_default();
+    let class = p.opt_str("class")?;
+    let detail = p.opt_str("detail")?.unwrap_or_else(|| "index".into());
+    if detail != "index" && detail != "full" {
+        return Err(RpcError::params(format!(
+            "graph.kinds: \"detail\" must be \"index\" or \"full\", got {detail:?}"
+        )));
+    }
+    let limit = p.int("limit")?;
+    let offset = p.int("offset")?;
+    if limit.is_some_and(|n| n < 0) {
+        return Err(RpcError::params("graph.kinds: \"limit\" must be ≥ 0"));
+    }
+    if offset.is_some_and(|n| n < 0) {
+        return Err(RpcError::params("graph.kinds: \"offset\" must be ≥ 0"));
+    }
     let mut kinds = s.kinds()?;
-    if let Some(J::Array(only)) = p.get("only") {
+    if let Some(v) = p.get("only")
+        && !v.is_null()
+    {
+        let only = v.as_array().ok_or_else(|| RpcError::params("graph.kinds: \"only\" must be a list"))?;
         let only: Vec<&str> = only.iter().filter_map(J::as_str).collect();
         kinds.retain(|d| d["kind"].as_str().is_some_and(|k| only.contains(&k)));
     }
-    Ok(json!({"kinds": kinds}))
+    if let Some(class) = class.filter(|c| !c.trim().is_empty()) {
+        let class = class.trim();
+        kinds.retain(|d| d["meta"]["class"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(class)));
+    }
+    if !query.trim().is_empty() {
+        kinds.retain(|d| kind::query_matches(d, &query));
+    }
+    let total = kinds.len();
+    let offset = offset.unwrap_or(0) as usize;
+    let limit = limit.map(|n| n as usize).unwrap_or(usize::MAX);
+    let mut page: Vec<J> = kinds.into_iter().skip(offset).take(limit).collect();
+    if detail == "full" {
+        // The GUI palette's declarations: everything but the examples.
+        for d in &mut page {
+            if let Some(obj) = d.as_object_mut() {
+                obj.remove("examples");
+            }
+        }
+        return Ok(json!({"kinds": page, "total": total}));
+    }
+    let mut rows = Vec::with_capacity(page.len());
+    for d in &page {
+        let kind = d["kind"].as_str().unwrap_or("").to_string();
+        let availability = s.kind_availability(&kind)?;
+        rows.push(kind::index_row(d, &availability));
+    }
+    Ok(json!({"kinds": rows, "total": total}))
 }
 
 pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {

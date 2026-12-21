@@ -454,6 +454,34 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
             &[],
         ),
         m(
+            "types.describe",
+            "Port type notes: for each registered type, its description, an encoding (a literal example of \
+           its JSON value), its casts to other types (lossless, lossy or elementwise) and whether it is \
+           generic. With `only`, just those types.",
+            true,
+            &[("only", uids(), false, "only these type names")],
+        ),
+        m(
+            "kind.describe",
+            "One kind's full declaration with its examples, plus derived fields: `trigger` (\
+           \"automatic\" or \"manual\"; a manual kind's `trigger_note` names the action `evaluate` leaves \
+           unrun, call it with node.press), `availability` (whether the kind can be placed now), `types` \
+           (notes and casts for the port types it uses), and `reads_as` (for a display-only kind, \
+           \"control:<name>\": where its result is read).",
+            true,
+            &[("kind", s(), true, "from graph.kinds")],
+        ),
+        m(
+            "kind.preview",
+            "A kind's ports and controls for some facts, without placing a node: a dynamic kind's shape \
+           for `facts`. Refuses facts outside the ranges its declaration declares.",
+            true,
+            &[
+                ("kind", s(), true, "from graph.kinds"),
+                ("facts", json!({"type": "object"}), true, "the facts (see structure.facts)"),
+            ],
+        ),
+        m(
             "node.timing",
             "How long a node's kernel took to compute: the last time, the mean, the fastest and the total, \
            in milliseconds, over `runs` computes (the kernel's compute alone, without gathering inputs). \
@@ -463,7 +491,7 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
         ),
         m(
             "node.form",
-            "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt \
+            "A node's form: its declaration's control rows (weave-declaration-2 `controls`, what the Qt \
            renderer and weave-view's Form build widgets from) with each parameter's value and whether it is \
            enabled. With `kind` and no `uid`, the kind's form at its defaults.",
             true,

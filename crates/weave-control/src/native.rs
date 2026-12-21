@@ -83,6 +83,36 @@ pub fn native_controls(kind: &str, facts: &J) -> Option<Vec<J>> {
     None
 }
 
+/// The spliced declaration of dynamic kind *kind* for *facts*: its ports
+/// and controls for those facts, as `kind.preview` returns them.
+#[allow(unused_variables)]
+pub fn native_preview(kind: &str, facts: &J) -> Option<J> {
+    #[cfg(feature = "stdlib")]
+    {
+        let spliced = |decl: &Declaration, structure: J| {
+            weave_stdlib::splice(decl, &structure).ok().and_then(|d| serde_json::to_value(d).ok())
+        };
+        #[cfg(feature = "numpy")]
+        if weave_numpy::kinds().contains(&kind) {
+            let decl = weave_numpy::declaration(kind);
+            return if decl.structure.dynamic {
+                spliced(&decl, weave_numpy::structure(kind, facts))
+            } else {
+                None
+            };
+        }
+        if weave_stdlib::kinds().contains(&kind) {
+            let decl = weave_stdlib::declaration(kind);
+            return if decl.structure.dynamic {
+                spliced(&decl, weave_stdlib::structure(kind, facts))
+            } else {
+                None
+            };
+        }
+    }
+    None
+}
+
 impl NativeSession {
     /// Over the native catalog ([`host_catalog`]).
     pub fn with_catalog() -> Self {
@@ -199,6 +229,19 @@ impl Session for NativeSession {
     /// standard library's and the NumPy suite's dynamic kinds).
     fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
         Ok(native_controls(kind, facts))
+    }
+
+    fn kind_availability(&mut self, kind: &str) -> Result<String, RpcError> {
+        #[cfg(feature = "plugins")]
+        if let Some(p) = &self.plugins {
+            return Ok(p.availability(kind));
+        }
+        let _ = kind;
+        Ok("available".into())
+    }
+
+    fn kind_preview(&mut self, kind: &str, facts: &J) -> Result<Option<J>, RpcError> {
+        Ok(native_preview(kind, facts))
     }
 
     #[cfg(feature = "plugins")]

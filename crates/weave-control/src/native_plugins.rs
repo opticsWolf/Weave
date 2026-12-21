@@ -40,6 +40,9 @@ pub(crate) struct Plugins {
     auto_provision: bool,
     grant_new: bool,
     refused: BTreeMap<String, J>,
+    /// Declarations of kinds a loaded set released on unload, kept so
+    /// `graph.kinds` and `kind.describe` can report them as unavailable.
+    unloaded: BTreeMap<String, weave_core::declaration::Declaration>,
 }
 
 fn providers() -> Vec<ProviderKind> {
@@ -95,17 +98,35 @@ impl Plugins {
             auto_provision: true,
             grant_new,
             refused: BTreeMap::new(),
+            unloaded: BTreeMap::new(),
         })
     }
 
-    /// The declarations of the kinds plugin components serve now.
+    /// The declarations of the kinds plugin components serve now, and of
+    /// the kinds a set left behind on unload (marked unavailable by
+    /// [`Plugins::availability`]).
     pub(crate) fn declarations(&self) -> Vec<J> {
-        self.components
-            .registry
-            .declarations()
-            .iter()
-            .map(|d| serde_json::to_value(d).unwrap_or(J::Null))
-            .collect()
+        let loaded = self.components.registry.declarations();
+        let current: std::collections::HashSet<&str> = loaded.iter().map(|d| d.kind.as_str()).collect();
+        let mut out: Vec<J> = loaded.iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect();
+        for (kind, d) in &self.unloaded {
+            if !current.contains(kind.as_str()) {
+                out.push(serde_json::to_value(d).unwrap_or(J::Null));
+            }
+        }
+        out.sort_by(|a, b| a["kind"].as_str().cmp(&b["kind"].as_str()));
+        out
+    }
+
+    /// Whether a kind can be placed now, or why it cannot.
+    pub(crate) fn availability(&self, kind: &str) -> String {
+        if self.components.registry.get(kind).is_some() {
+            "available".into()
+        } else if self.unloaded.contains_key(kind) {
+            "unavailable: its plugin set is unloaded; load the set again".into()
+        } else {
+            "available".into()
+        }
     }
 
     pub(crate) fn list(&mut self) -> Result<J, RpcError> {
@@ -331,10 +352,19 @@ impl Plugins {
             }
         };
         let set = set.as_str();
+        let by_kind: BTreeMap<String, weave_core::declaration::Declaration> =
+            self.components.registry.declarations().into_iter().map(|d| (d.kind.clone(), d)).collect();
         let mut kinds = self.host.unload(set);
-        for k in self.components.forget(set) {
+        let released = self.components.forget(set);
+        for k in released {
             if !kinds.contains(&k) {
                 kinds.push(k);
+            }
+        }
+        for k in &kinds {
+            let bare = k.rsplit(':').next().unwrap_or(k);
+            if let Some(d) = by_kind.get(bare) {
+                self.unloaded.insert(bare.to_string(), d.clone());
             }
         }
         let mut bare: Vec<String> =

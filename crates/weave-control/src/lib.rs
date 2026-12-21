@@ -373,7 +373,7 @@ pub trait Session {
     }
 
     /// The node kinds that can be placed: their declarations
-    /// (`weave-declaration-1`).
+    /// (`weave-declaration-2`).
     fn kinds(&mut self) -> Result<Vec<J>, RpcError> {
         Ok(Vec::new())
     }
@@ -384,6 +384,23 @@ pub trait Session {
     /// in the declaration's row format. `None`: this host cannot say, and
     /// a front end shows the declared rows.
     fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+        let _ = (kind, facts);
+        Ok(None)
+    }
+
+    /// Whether kind *kind* can be placed now (`kind.describe`'s derived
+    /// `availability`): `"available"` or `"unavailable: <why>"`. Native
+    /// kinds are always available.
+    fn kind_availability(&mut self, kind: &str) -> Result<String, RpcError> {
+        let _ = kind;
+        Ok("available".into())
+    }
+
+    /// A dynamic kind's spliced declaration for *facts* (`kind.preview`):
+    /// ports and controls for those facts, without placing a node. `None`:
+    /// this host cannot build the structure, and the declared ports and
+    /// controls stand.
+    fn kind_preview(&mut self, kind: &str, facts: &J) -> Result<Option<J>, RpcError> {
         let _ = (kind, facts);
         Ok(None)
     }

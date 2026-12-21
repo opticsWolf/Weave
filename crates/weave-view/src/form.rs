@@ -4,7 +4,7 @@
 //! Node forms from control-schema rows: the non-Qt half of R7.
 //!
 //! A node's body (and its dock mirror) is built from its declaration's
-//! control rows (`weave-declaration-1`, `controls`) -- the rows Python's
+//! control rows (`weave-declaration-2`, `controls`) -- the rows Python's
 //! `weave.widgetcore.spec_render` turns into Qt widgets. [`Form`] reads the
 //! same rows into toolkit-free fields with exactly what the Qt renderer
 //! gives each widget: range, step, decimals, items, caption, tooltip, the

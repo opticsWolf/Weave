@@ -1012,6 +1012,66 @@
       }
     },
     {
+      "name": "types.describe",
+      "summary": "Port type notes: for each registered type, its description, an encoding (a literal example of its JSON value), its casts to other types (lossless, lossy or elementwise) and whether it is generic. With `only`, just those types.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "only": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "only these type names"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kind.describe",
+      "summary": "One kind's full declaration with its examples, plus derived fields: `trigger` (\"automatic\" or \"manual\"; a manual kind's `trigger_note` names the action `evaluate` leaves unrun, call it with node.press), `availability` (whether the kind can be placed now), `types` (notes and casts for the port types it uses), and `reads_as` (for a display-only kind, \"control:<name>\": where its result is read).",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "from graph.kinds"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "kind.preview",
+      "summary": "A kind's ports and controls for some facts, without placing a node: a dynamic kind's shape for `facts`. Refuses facts outside the ranges its declaration declares.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "from graph.kinds"
+          },
+          "facts": {
+            "type": "object",
+            "description": "the facts (see structure.facts)"
+          }
+        },
+        "required": [
+          "kind",
+          "facts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "node.timing",
       "summary": "How long a node's kernel took to compute: the last time, the mean, the fastest and the total, in milliseconds, over `runs` computes (the kernel's compute alone, without gathering inputs). With `reset`, its count starts over after this answer (a benchmark's warm-up is done).",
       "read_only": false,
@@ -1035,7 +1095,7 @@
     },
     {
       "name": "node.form",
-      "summary": "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt renderer and weave-view's Form build widgets from) with each parameter's value and whether it is enabled. With `kind` and no `uid`, the kind's form at its defaults.",
+      "summary": "A node's form: its declaration's control rows (weave-declaration-2 `controls`, what the Qt renderer and weave-view's Form build widgets from) with each parameter's value and whether it is enabled. With `kind` and no `uid`, the kind's form at its defaults.",
       "read_only": true,
       "params": {
         "type": "object",

@@ -138,12 +138,7 @@ fn an_unknown_choice_value_is_refused_with_the_allowed_options() {
             {"op": "set_param", "uid": m, "name": "op", "value": "add"}
         ]}),
     );
-    ok(
-        &mut c,
-        &mut s,
-        "node.add",
-        json!({"kind": "weave.math.arithmetic", "params": {"op": "multiply"}}),
-    );
+    ok(&mut c, &mut s, "node.add", json!({"kind": "weave.math.arithmetic", "params": {"op": "multiply"}}));
 }
 
 #[test]
@@ -3254,7 +3249,7 @@ fn pre_dispatch_table() -> String {
     let mut out = String::new();
     let mut s = RecordingSession::new();
     let specs = method_specs().into_iter().chain(weave_control::draft_method_specs()).collect::<Vec<_>>();
-    assert_eq!(specs.len(), 60, "every built-in method is served, and every one has a row here");
+    assert_eq!(specs.len(), 63, "every built-in method is served, and every one has a row here");
 
     out.push_str("# drafts on: every built-in method, then the calls that name nodes\n");
     let mut c = Control::new().with_drafts(true);
@@ -3521,4 +3516,84 @@ fn a_tcp_peer_that_stops_reading_past_the_write_timeout_backstop_is_reaped() {
     drop((fresh_reader, fresh_writer, prod_reader, prod, sub_reader, sub_writer));
     stop.store(true, Ordering::Release);
     srv.join().unwrap();
+}
+
+#[test]
+fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let index = ok(&mut c, &mut s, "graph.kinds", json!({}));
+    let total = index["total"].as_u64().unwrap();
+    assert!(total > 50, "{total}");
+    let rows = index["kinds"].as_array().unwrap();
+    assert_eq!(rows.len(), total as usize);
+    let row = rows.iter().find(|r| r["kind"] == "NumpyArithmeticNode").expect("a numpy row");
+    assert_eq!(row["name"], "Array Arithmetic");
+    assert_eq!(row["class"], "NumPy");
+    assert_eq!(row["subclass"], "Math");
+    assert_eq!(row["ports"]["inputs"][0], "A:ndarray");
+    assert_eq!(row["ports"]["outputs"][0], "result:ndarray");
+    assert_eq!(row["execution"], "threaded");
+    assert_eq!(row["dynamic"], json!(false));
+    assert_eq!(row["availability"], "available");
+    assert!(row.get("controls").is_none() && row.get("examples").is_none(), "compact index row");
+
+    // query matches tags, aliases/names and port types; class filters; limit
+    // and offset page after total is counted.
+    let found = ok(&mut c, &mut s, "graph.kinds", json!({"query": "ndarray"}));
+    assert!(found["kinds"].as_array().unwrap().iter().any(|r| r["kind"] == "NumpyArithmeticNode"));
+    let none = ok(&mut c, &mut s, "graph.kinds", json!({"query": "zzz-no-such-kind"}));
+    assert_eq!((none["kinds"].as_array().unwrap().len(), none["total"].as_u64().unwrap()), (0, 0));
+    let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "numPy"}));
+    assert!(classed["total"].as_u64().unwrap() >= 33);
+    assert!(classed["kinds"].as_array().unwrap().iter().all(|r| r["class"] == "NumPy"));
+    let page = ok(&mut c, &mut s, "graph.kinds", json!({"limit": 3, "offset": 1}));
+    assert_eq!(page["kinds"].as_array().unwrap().len(), 3);
+    assert_eq!(page["total"].as_u64().unwrap(), total);
+    let bad = call(&mut c, &mut s, "graph.kinds", json!({"detail": "other"})).unwrap_err();
+    assert_eq!(bad.code, RpcError::INVALID_PARAMS);
+
+    let full = ok(&mut c, &mut s, "graph.kinds", json!({"detail": "full", "only": ["NumpyArithmeticNode"]}));
+    let decl = &full["kinds"][0];
+    assert!(decl.get("examples").is_none(), "detail full leaves examples out");
+    assert!(decl["controls"].as_array().is_some());
+
+    let desc = ok(&mut c, &mut s, "kind.describe", json!({"kind": "NumpyArithmeticNode"}));
+    assert_eq!(desc["trigger"], "automatic");
+    assert_eq!(desc["availability"], "available");
+    assert!(desc["examples"].is_array());
+    let ndarray = &desc["types"]["ndarray"];
+    assert!(ndarray["description"].as_str().unwrap().contains("array"));
+    assert!(ndarray["encoding"].is_string());
+    assert_eq!(ndarray["generic"], json!(false));
+    assert!(ndarray["casts"].is_object());
+
+    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "TextFileSaveNode"}));
+    assert_eq!(manual["trigger"], "manual");
+    assert_eq!(manual["trigger_action"], "btn_save");
+    assert_eq!(manual["trigger_actions"], json!(["btn_save"]));
+    assert!(manual["trigger_note"].as_str().unwrap().contains("node.press"));
+    assert!(manual["trigger_note"].as_str().unwrap().contains("btn_save"));
+
+    let display = ok(&mut c, &mut s, "kind.describe", json!({"kind": "GenericDisplayNode"}));
+    assert_eq!(display["reads_as"], "control:display");
+    assert_eq!(desc["reads_as"], J::Null);
+
+    let preview = ok(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 2}}));
+    assert_eq!(preview["facts"]["dims"], 2);
+    let names: Vec<&str> =
+        preview["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert!(names.contains(&"dim_0") && names.contains(&"dim_1") && !names.contains(&"dim_2"), "{names:?}");
+    let inputs: Vec<&str> =
+        preview["ports"]["inputs"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert_eq!(inputs, ["dims", "dim_0", "dim_1"]);
+    let err =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArithmeticNode", "facts": {"dimms": 2}}))
+            .unwrap_err();
+    assert_eq!(err.code, RpcError::INVALID_PARAMS);
+
+    let types = ok(&mut c, &mut s, "types.describe", json!({"only": ["ndarray"]}));
+    let keys: Vec<&str> = types["types"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["ndarray"]);
+    assert!(types["types"]["ndarray"]["casts"].is_object());
+    assert!(call(&mut c, &mut s, "types.describe", json!({"only": ["nope"]})).is_err());
 }

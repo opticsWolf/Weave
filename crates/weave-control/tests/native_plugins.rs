@@ -136,7 +136,7 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
         (set["id"].as_str(), set["short_id"].as_str(), set["unreviewed"].as_bool()),
         (Some("local/scratch"), Some("scratch"), Some(true))
     );
-    let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
+    let kinds = ok(&mut c, &mut s, "graph.kinds", json!({"detail": "full"}));
     let gain = kinds["kinds"].as_array().unwrap().iter().find(|d| d["kind"] == "DemoGain").expect("served");
     assert!(
         gain["meta"]["tags"].as_array().unwrap().iter().any(|t| t == "unreviewed"),
@@ -175,6 +175,12 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
     assert!(
         c.call(&mut s, "node.add", &json!({"kind": "DemoGain"})).is_err(),
         "no new node of an unloaded kind"
+    );
+    let after = ok(&mut c, &mut s, "graph.kinds", json!({"query": "DemoGain"}));
+    let row = after["kinds"].as_array().unwrap().iter().find(|r| r["kind"] == "DemoGain").expect("unloaded row");
+    assert!(
+        row["availability"].as_str().unwrap().starts_with("unavailable"),
+        "an unloaded kind is listed unavailable: {row}"
     );
     assert!(
         c.call(&mut s, "plugins.unload", &json!({"set": "scratch"}))

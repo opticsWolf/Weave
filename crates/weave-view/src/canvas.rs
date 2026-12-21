@@ -222,9 +222,10 @@ fn new_uid() -> String {
     format!("{}-{}-4{}-{}-{}", &x[0..8], &x[8..12], &x[13..16], &x[16..20], &x[20..32])
 }
 
-/// Every kind the server can build, by name (`graph.kinds`).
+/// Every kind the server can build, by name (`graph.kinds`, full declarations:
+/// the GUI palette's view, without examples).
 fn read_kinds<C: Client>(client: &mut C) -> Result<BTreeMap<String, J>, ViewError> {
-    Ok(client.call("graph.kinds", json!({}))?["kinds"]
+    Ok(client.call("graph.kinds", json!({"detail": "full"}))?["kinds"]
         .as_array()
         .into_iter()
         .flatten()
@@ -421,9 +422,9 @@ impl<C: Client> CanvasView<C> {
         let key = if output { "inputs" } else { "outputs" };
         let mut out = Vec::new();
         for (kind, decl) in &self.kinds {
-            let ports = decl[key].as_array().into_iter().flatten();
+            let ports = decl["ports"][key].as_array().into_iter().flatten();
             for p in ports {
-                let (name, dt) = (p["name"].as_str().unwrap_or(""), p["datatype"].as_str().unwrap_or("any"));
+                let (name, dt) = (p["name"].as_str().unwrap_or(""), p["type"].as_str().unwrap_or("any"));
                 let ok = if output { self.types_connect(&ty, dt) } else { self.types_connect(dt, &ty) };
                 if ok && !name.is_empty() {
                     out.push((kind.clone(), name.to_string()));
