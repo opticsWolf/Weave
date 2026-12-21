@@ -306,8 +306,12 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
     let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let work = scratch("lib-edit");
     let manifest = editable_demo(&work.join("crate"));
-    cargo_build(&manifest, &["--lib", "--features", "library"]);
-    let built = guest_target().join("debug").join(lib_name("demo_kernels"));
+    // Both builds write demo_kernels to the same output name as the other
+    // fixtures, but only these builds should see this test's source edit.
+    let target = work.join("build");
+    let args = ["--lib", "--features", "library", "--target-dir", target.to_str().unwrap()];
+    cargo_build(&manifest, &args);
+    let built = target.join("debug").join(lib_name("demo_kernels"));
     let root = work.join("sets");
     let set = write_set(&root, "demo", "native", &built, "weave-node 1.3", DEMO_KINDS);
     let artefact = set.join("bin").join(lib_name("demo_kernels"));
@@ -337,7 +341,7 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
         .unwrap()
         .replace("self.version = self.tag;", "self.version = self.tag + 100;");
     std::fs::write(&lib, text).unwrap();
-    let build = cargo_build(&manifest, &["--lib", "--features", "library"]);
+    let build = cargo_build(&manifest, &args);
     std::fs::copy(&built, &artefact).unwrap();
     assert_eq!(components.changed().len(), 1);
     let r = host.reload("demo", "demo.kernels", &mut components);
