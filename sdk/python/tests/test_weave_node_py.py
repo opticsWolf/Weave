@@ -120,19 +120,20 @@ class DeclarationsTest(unittest.TestCase):
 
     def test_a_function_node_declares_its_ports_and_controls(self):
         decl = declare(Gain)
-        self.assertEqual(decl["format"], "weave-declaration-1")
-        self.assertEqual((decl["kind"], decl["language"], decl["source"]), ("Gain", "python", "definition"))
+        self.assertEqual(decl["format"], "weave-declaration-2")
+        self.assertNotIn("source", decl)
+        self.assertEqual((decl["kind"], decl["language"]), ("Gain", "python"))
         self.assertEqual(decl["provider"], "python")
-        self.assertEqual([p["name"] for p in decl["inputs"]], ["x", "factor"])
-        self.assertEqual([p["datatype"] for p in decl["inputs"]], ["float", "float"])
-        self.assertEqual([(p["name"], p["datatype"]) for p in decl["outputs"]], [("y", "float")])
+        self.assertEqual([p["name"] for p in decl["ports"]["inputs"]], ["x", "factor"])
+        self.assertEqual([p["type"] for p in decl["ports"]["inputs"]], ["float", "float"])
+        self.assertEqual([(p["name"], p["type"]) for p in decl["ports"]["outputs"]], [("y", "float")])
         self.assertEqual(decl["execution"], "active")
         self.assertEqual(decl["meta"]["class"], "Test")
         self.assertEqual(decl["meta"]["description"], "multiply x by factor")
         self.assertEqual(len(decl["examples"]), 1)
         self.assertEqual(decl["structure"], {"keys": [], "dynamic": False})
         self.assertTrue(decl["state"]["signature"].startswith("sha256:"), decl["state"])
-        self.assertEqual(decl["state"]["api"], 1)
+        self.assertEqual(decl["state"]["api"], 2)
 
         (factor,) = decl["controls"]
         self.assertEqual((factor["kind"], factor["name"], factor["label"]), ("float", "factor", "Factor"))
@@ -145,7 +146,7 @@ class DeclarationsTest(unittest.TestCase):
         decl = declare(ScaleNode)
         self.assertEqual(decl["kind"], "ScaleNode")
         self.assertEqual(decl["execution"], "threaded")
-        self.assertEqual([p["name"] for p in decl["inputs"]], ["x", "factor"])
+        self.assertEqual([p["name"] for p in decl["ports"]["inputs"]], ["x", "factor"])
         self.assertEqual([c["kind"] for c in decl["controls"]], ["float", "separator", "display"])
         role = {c.get("name"): c.get("role") for c in decl["controls"]}
         self.assertEqual(role["factor"], "BIDIRECTIONAL")
@@ -157,7 +158,7 @@ class DeclarationsTest(unittest.TestCase):
     def test_a_dynamic_node_declares_its_keys_and_structure(self):
         decl = declare(RepeatNode)
         self.assertEqual(decl["structure"], {"keys": ["count"], "dynamic": True})
-        self.assertEqual([p["name"] for p in decl["inputs"]], ["x"])
+        self.assertEqual([p["name"] for p in decl["ports"]["inputs"]], ["x"])
         self.assertEqual(RepeatNode.static_layout().control("count").default, 2)
         shape = Layout(RepeatNode, RepeatNode().structure({"count": 3}))
         self.assertEqual(shape.output_names(), ["y_0", "y_1", "y_2"])
@@ -192,7 +193,7 @@ class DeclarationsTest(unittest.TestCase):
 # ── the wire ─────────────────────────────────────────────────────────────
 
 class WireTest(unittest.TestCase):
-    """`wire` frames and values, the bytes `weave-node 1.3` travels in."""
+    """`wire` frames and values, the bytes `weave-node 2.0` travels in."""
 
     def test_a_frame_round_trips(self):
         values = [("none", None), ("flag", True), ("count", 3), ("half", 0.5), ("text", "héllo ☃"),
@@ -338,7 +339,7 @@ class WorkerTest(unittest.TestCase):
         worker = self.start()
         hello, _ = worker.read()
         self.assertEqual(hello["op"], "hello")
-        self.assertEqual(hello["revision"], "weave-node 1.3")
+        self.assertEqual(hello["revision"], "weave-node 2.0")
         self.assertNotEqual(hello["pid"], os.getpid(), "a process of its own")
 
         worker.send({"op": "describe"})
@@ -346,9 +347,9 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(described["op"], "declarations")
         decls = {d["kind"]: d for d in described["declarations"]}
         self.assertEqual(sorted(decls), ["PyBoom", "PyGain", "PyLive"])
-        self.assertEqual(decls["PyGain"]["format"], "weave-declaration-1")
+        self.assertEqual(decls["PyGain"]["format"], "weave-declaration-2")
         self.assertEqual(decls["PyGain"]["provider"], "process")
-        self.assertEqual([p["name"] for p in decls["PyGain"]["outputs"]], ["y"])
+        self.assertEqual([p["name"] for p in decls["PyGain"]["ports"]["outputs"]], ["y"])
 
         out = wire.Outgoing()
         worker.send({"op": "compute", "kind": "PyGain", "params": {"k": 3.0},
@@ -432,7 +433,7 @@ def weave_rpc(method, params, cancelled, control):
                 frames.put(frame[0])
 
         threading.Thread(target=listen, daemon=True).start()
-        self.assertEqual(frames.get(timeout=8)["revision"], "weave-node 1.4")
+        self.assertEqual(frames.get(timeout=8)["revision"], "weave-node 2.0")
         worker.send({"op": "rpc", "id": 1, "method": "silk.wait", "params": {}})
         request = frames.get(timeout=8)
         self.assertEqual(request["request"]["method"], "craie.slow")

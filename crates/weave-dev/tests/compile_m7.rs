@@ -284,7 +284,7 @@ fn a_multi_suite_graph_compiles_to_all_four_headless_targets() {
     let manifest = fs::read_to_string(node_out.join("weave-plugin.toml")).expect("a manifest");
     assert!(manifest.contains("threads = true"), "{manifest}");
     assert!(manifest.contains("fs = [\"$PROJECT\"]"), "{manifest}");
-    assert!(manifest.contains("contract = \"weave-node 1.3\""), "{manifest}");
+    assert!(manifest.contains("contract = \"weave-node 2.0\""), "{manifest}");
     // The packaged set names the Weave that just built it, not a range that
     // went stale at the last release (N13).
     assert!(manifest.contains(&format!("weave = \"{}\"", weave_dev::weave_version_range())), "{manifest}");

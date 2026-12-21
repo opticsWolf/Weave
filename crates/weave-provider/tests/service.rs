@@ -29,7 +29,7 @@ weave = ">=0.1, <0.2"
 id = "m5.kernels"
 provider = "process"
 path = "service.js"
-contract = "weave-node 1.4"
+contract = "weave-node 2.0"
 mode = "service"
 args = ['--literal $HOME "with spaces"']
 nodes = ["M5Counter", "M5Second", "M5Stream", "M5Wait"]
@@ -114,7 +114,7 @@ fn service_restarts_and_unloaded_nodes_reattach_to_the_new_process() {
     assert_eq!(doc.request(&second, "count"), Value::Int(1));
 
     let id = doc.id(&first);
-    let state = Value::from_json(&serde_json::json!({"api":1,"state":"crash"}));
+    let state = Value::from_json(&serde_json::json!({"api":2,"state":"crash"}));
     doc.engine.lock().unwrap().node_mut(id).unwrap().set_kernel_state(&state);
     set_dirty(&mut doc, &first);
     doc.request(&first, "pid");
@@ -155,7 +155,7 @@ fn service_rejects_a_waiting_compute_when_the_relaunch_fails() {
         let crash = doc.add("M5Counter");
         let waiting = doc.add("M5Second");
         let id = doc.id(&crash);
-        let state = Value::from_json(&serde_json::json!({"api":1,"state":"crash"}));
+        let state = Value::from_json(&serde_json::json!({"api":2,"state":"crash"}));
         doc.engine.lock().unwrap().node_mut(id).unwrap().set_kernel_state(&state);
         doc.request(&crash, "pid");
         assert!(doc.error(&crash).unwrap().contains("restarting"));
@@ -203,7 +203,7 @@ fn service_streams_ten_thousand_deltas_byte_for_byte_and_interrupts_lost_runs() 
     let (node, rx) = start_detached(&mut doc, &pending);
     let crash = doc.add("M5Counter");
     let crash_id = doc.id(&crash);
-    let state = Value::from_json(&serde_json::json!({"api":1,"state":"crash"}));
+    let state = Value::from_json(&serde_json::json!({"api":2,"state":"crash"}));
     doc.engine.lock().unwrap().node_mut(crash_id).unwrap().set_kernel_state(&state);
     doc.request(&crash, "pid");
     let (generation, ending) = live_ending(rx, |_| {});

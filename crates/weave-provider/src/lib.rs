@@ -326,7 +326,7 @@ fn open_paired(
 ) -> Result<Arc<dyn Backend>, String> {
     let path = artefact_of(&place.set_dir, component)?;
     if component.provider == ProviderKind::Python {
-        // The worker speaks weave-node 1.1's process binding whatever
+        // The worker speaks weave-node 2.0's process binding whatever
         // revision the set's in-process kernels are written against.
         return Ok(Arc::new(process::ProcessBackend::open(&path, process::WORKER_REVISION, 1)?));
     }

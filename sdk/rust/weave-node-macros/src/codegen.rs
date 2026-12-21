@@ -22,7 +22,7 @@ pub fn emit(ir: &NodeIr) -> Tokens {
     let kind = &ir.kind;
     let state_api = match &ir.state_api {
         Some(e) => quote!(#e),
-        None => quote!(1),
+        None => quote!(2),
     };
     let resident = ir.resident;
     let dynamic = ir.dynamic;
@@ -128,20 +128,21 @@ fn declaration(ir: &NodeIr) -> Tokens {
         let controls: ::std::vec::Vec<::weave_node::Json> = ::std::vec![#(#controls),*];
         let examples: ::std::vec::Vec<::weave_node::Json> = ::std::vec![#(#examples),*];
         let mut decl = ::weave_node::json!({
-            "format": "weave-declaration-1",
+            "format": "weave-declaration-2",
             "kind": #kind,
             "module": env!("CARGO_PKG_NAME"),
             "language": "rust",
             "provider": "",
-            "source": "definition",
             "meta": {
                 "name": #name, "title": #title, "class": #class, "subclass": #subclass,
                 "description": #description, "tags": #tags, "icon": #icon, "version": #version,
                 "supersedes": #supersedes,
             },
             "execution": #execution,
-            "inputs": [#(#inputs),*],
-            "outputs": [#(#outputs),*],
+            "ports": {
+                "inputs": [#(#inputs),*],
+                "outputs": [#(#outputs),*],
+            },
             "controls": controls,
             "structure": {"keys": [#(#structure_keys),*], "dynamic": #dynamic},
             "capabilities": #capabilities,
@@ -290,11 +291,11 @@ fn port_json(field: &FieldIr, input: bool) -> Option<Tokens> {
     let required = port.required;
     Some(if input {
         quote!(::weave_node::json!({
-            "name": #name, "datatype": #datatype, "description": #description, "required": #required,
+            "name": #name, "type": #datatype, "description": #description, "required": #required,
         }))
     } else {
         quote!(::weave_node::json!({
-            "name": #name, "datatype": #datatype, "description": #description,
+            "name": #name, "type": #datatype, "description": #description,
         }))
     })
 }

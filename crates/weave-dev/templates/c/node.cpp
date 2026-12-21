@@ -1,7 +1,7 @@
 // __KIND__: a node kind to start from, as a native library (C++17).
 //
 // Scaffolded by `weave-dev scaffold cpp`. It implements weave_node.h
-// (weave-node 1.3, include/weave_node.h) with C linkage: Weave loads the
+// (weave-node 2.0, include/weave_node.h) with C linkage: Weave loads the
 // library and calls these functions from any thread. Change compute(),
 // then `weave-dev build .`, `weave-dev check .` and `weave-dev conform .`.
 //
@@ -33,19 +33,20 @@ namespace {
 
 constexpr std::string_view kKind = "__KIND__";
 
-const std::string kDeclarations = R"([{"format": "weave-declaration-1", "kind": "__KIND__", "module": "__KIND__",
-  "language": "cpp", "provider": "native", "source": "definition",
+const std::string kDeclarations = R"([{"format": "weave-declaration-2", "kind": "__KIND__", "module": "__KIND__",
+  "language": "cpp", "provider": "native",
   "meta": {"name": "__KIND__", "title": "__KIND__", "class": "Custom",
            "description": "Multiplies its input by a gain.", "tags": [], "supersedes": []},
   "execution": "active",
-  "inputs": [{"name": "x", "datatype": "float", "description": "The value to scale"}],
-  "outputs": [{"name": "y", "datatype": "float", "description": "x times the gain"}],
+  "ports": {
+    "inputs": [{"name": "x", "type": "float", "description": "The value to scale"}],
+    "outputs": [{"name": "y", "type": "float", "description": "x times the gain"}]},
   "controls": [{"kind": "float", "name": "k", "label": "Gain", "role": "INTERNAL", "datatype": "float",
                 "persisted": true, "default": 2.0, "minimum": -100.0, "maximum": 100.0, "step": 0.5,
                 "decimals": 3}],
   "structure": {"keys": [], "dynamic": false}, "capabilities": [],
   "examples": [{"inputs": {"x": 3.0}, "params": {"k": 2.0}, "outputs": {"y": 6.0}}],
-  "state": {"api": 1, "signature": ""}}])";
+  "state": {"api": 2, "signature": ""}}])";
 
 const std::string kNoEffects = R"({"effects": [], "state": null})";
 
@@ -149,7 +150,7 @@ WEAVE_EXPORT void weave_node_compute_13(uint64_t, WeaveBytes kind, WeaveNamed* i
 }
 
 WEAVE_EXPORT void weave_node_migrate(WeaveBytes, uint32_t, WeaveBytes, WeaveResult* out) {
-  guarded(out, [&] { text_result(out, "state api 1 is the only one", false); });
+  guarded(out, [&] { text_result(out, "state api 2 is the only one", false); });
 }
 
 WEAVE_EXPORT void weave_node_facts(WeaveBytes, WeaveNamed*, size_t, const WeaveBytes*, WeaveResult* out) {

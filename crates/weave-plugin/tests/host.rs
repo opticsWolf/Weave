@@ -41,11 +41,11 @@ impl Drop for Tmp {
 
 fn decl(kind: &str, capabilities: &[&str]) -> Declaration {
     serde_json::from_value(json!({
-        "format": "weave-declaration-1", "kind": kind, "module": "test", "language": "python",
-        "provider": "python", "source": "definition", "execution": "active",
+        "format": "weave-declaration-2", "kind": kind, "module": "test", "language": "python",
+        "provider": "python", "execution": "active",
         "meta": {"name": kind, "class": "Test", "description": "A test node."},
-        "outputs": [{"name": "out", "datatype": "float", "description": ""}],
-        "capabilities": capabilities, "state": {"api": 1},
+        "ports": {"inputs": [], "outputs": [{"name": "out", "type": "float", "description": ""}]},
+        "capabilities": capabilities, "state": {"api": 2},
     }))
     .unwrap()
 }

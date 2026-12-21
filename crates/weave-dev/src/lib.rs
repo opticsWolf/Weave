@@ -157,7 +157,7 @@ use weave_node::prelude::*;
 #[node(
     kind = "{kind}",
     class = "Custom",
-    state_api = 1,
+    state_api = 2,
     example = r#"{{"inputs": {{"x": 3.0}}, "params": {{"k": 2.0}}, "outputs": {{"y": 6.0}}}}"#
 )]
 pub struct {st} {{
@@ -218,7 +218,7 @@ nodes = ["{kind}"]
 }
 
 /// The contract a scaffolded crate's component names: the SDK's revision.
-const CONTRACT: &str = "weave-node 1.3";
+const CONTRACT: &str = "weave-node 2.0";
 
 /// Write a Rust kernel crate into *dest*: `Cargo.toml`, `src/lib.rs` with
 /// one kind, the process entry point, a set manifest and the workspace's

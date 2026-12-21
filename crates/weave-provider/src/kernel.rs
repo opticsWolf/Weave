@@ -657,7 +657,7 @@ mod tests {
             "none".into()
         }
         fn revision(&self) -> &str {
-            "weave-node 1.1"
+            "weave-node 2.0"
         }
         fn declarations(&self) -> &[weave_core::declaration::Declaration] {
             &[]

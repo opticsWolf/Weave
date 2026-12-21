@@ -17,7 +17,7 @@ use crate::{Ctx, HookKind, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 /// `weave_node_revision`: NUL-terminated, static.
 pub fn revision() -> *const c_char {
-    static REV: &[u8] = b"weave-node 1.3\0";
+    static REV: &[u8] = b"weave-node 2.0\0";
     debug_assert_eq!(&REV[..REV.len() - 1], crate::REVISION.as_bytes());
     REV.as_ptr() as *const c_char
 }

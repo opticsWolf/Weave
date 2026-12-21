@@ -4,7 +4,7 @@
 //! One child, supervised for the life of a loaded set.
 
 use super::{
-    Declaration, Frame, Host, Launch, Worker, detached::Detached, io_result, lifetime::ManagedChild,
+    Declaration, Frame, Host, Launch, Version, Worker, detached::Detached, io_result, lifetime::ManagedChild,
 };
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
@@ -136,7 +136,7 @@ impl Service {
         ServiceEndpoint { commands: self.commands.clone(), control: self.control.clone() }
     }
 
-    pub(super) fn start(set: &str, launch: Launch) -> Result<(Self, u32, Vec<Declaration>), String> {
+    pub(super) fn start(set: &str, launch: Launch) -> Result<(Self, Version, Vec<Declaration>), String> {
         let (commands, inbox) = mpsc::channel();
         let (control_out, control) = mpsc::sync_channel(256);
         let (ready, greeting) = mpsc::sync_channel(0);
@@ -145,7 +145,7 @@ impl Service {
             .name(format!("weave-service-{set}"))
             .spawn(move || supervise(&supervisor_set, launch, inbox, ready, control_out))
             .map_err(|error| error.to_string())?;
-        let (minor, declarations) = greeting.recv().map_err(|error| error.to_string())??;
+        let (version, declarations) = greeting.recv().map_err(|error| error.to_string())??;
         Ok((
             Self {
                 set: set.to_string(),
@@ -154,7 +154,7 @@ impl Service {
                 ordinary: Mutex::new(()),
                 control: Arc::new(Mutex::new(control)),
             },
-            minor,
+            version,
             declarations,
         ))
     }
@@ -393,7 +393,7 @@ fn supervise(
     set: &str,
     launch: Launch,
     inbox: Receiver<Command>,
-    ready: mpsc::SyncSender<Result<(u32, Vec<Declaration>), String>>,
+    ready: mpsc::SyncSender<Result<(Version, Vec<Declaration>), String>>,
     control: mpsc::SyncSender<ControlMessage>,
 ) {
     let (worker, declarations) = match launch.describe() {
@@ -403,13 +403,13 @@ fn supervise(
             return;
         }
     };
-    let minor = worker.minor;
+    let version = worker.version;
     let mut running = Some(Running::new(worker));
     let mut pending = None;
     let mut retry_at = Instant::now();
     let mut backoff = MIN_BACKOFF;
     let mut paused = false;
-    if ready.send(Ok((minor, declarations))).is_err() {
+    if ready.send(Ok((version, declarations))).is_err() {
         running.unwrap().stop(false);
         return;
     }

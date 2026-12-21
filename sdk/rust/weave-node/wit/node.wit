@@ -1,6 +1,6 @@
-package weave:node@1.3.0;
+package weave:node@2.0.0;
 
-/// A component that provides node kinds.
+/// A component that provides node kinds (weave-node 2.0, `weave-declaration-2`).
 world node {
   use types.{declaration, hook-outcome, value};
   import host;
@@ -15,7 +15,7 @@ world node {
                   -> result<list<tuple<string, value>>, string>;
 
   /// Every kind's full declaration (1.1): a JSON list of
-  /// `weave-declaration-1` objects, with the control schema, metadata,
+  /// `weave-declaration-2` objects, with the control schema, metadata,
   /// examples and state version that `describe` cannot carry.
   export declarations: func() -> string;
 

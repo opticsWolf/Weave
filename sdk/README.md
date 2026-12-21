@@ -19,7 +19,7 @@ sdk/ts/                     @opticswolf/weave-node: TypeScript over stdio
 | **WASM component** | `sdk/rust/weave-node` | Rust → `wasm32-wasip2` | wasmtime, WASI Preview 2 | `--features plugins-wasm`, a `wasm` component |
 | **Native library** | `sdk/rust/weave-node` (`--features library`), `sdk/c` | Rust, C, C++ | `dlopen`ed into Weave's process | a `native` component naming a `path` |
 | **Child process** | `sdk/rust/weave-node` (`--features process`), `sdk/python`, `sdk/ts` | Rust, Python, TypeScript | its own process, over pipes | a `process` component naming a `path` |
-| **WIT contracts** | `crates/weave-contracts/contracts/weave-node/1.3/` | WIT | — | the world your component exports |
+| **WIT contracts** | `crates/weave-contracts/contracts/weave-node/2.0/` | WIT | — | the world your component exports |
 
 Pick by what you already have and what the node needs:
 
@@ -42,8 +42,8 @@ single source of truth**. The SDKs copy from it, never the other way round:
 
 | Contract | Revision | What it is | Where the SDKs keep it |
 |---|---|---|---|
-| `weave-node` | **1.3** | what a kernel is: the WIT world, the C ABI, the process frames | `sdk/rust/weave-node/wit/`, `sdk/c/include/weave_node.h`, `sdk/ts/src/index.ts` |
-| `weave-declaration` | 1.0-draft | a node declaration (`weave-declaration-1`) as JSON Schema | the declaration builders in every SDK |
+| `weave-node` | **2.0** | what a kernel is: the WIT world, the C ABI, the process frames | `sdk/rust/weave-node/wit/`, `sdk/c/include/weave_node.h`, `sdk/ts/src/index.ts` |
+| `weave-declaration` | 2.0-draft | a node declaration (`weave-declaration-2`) as JSON Schema | the declaration builders in every SDK |
 | `weave-plugin` | 1.1 | `weave-plugin.toml`, a plugin set's manifest | every example set's manifest |
 
 The revision table lives in `crates/weave-contracts/src/lib.rs`: each revision's
@@ -54,12 +54,12 @@ those tests are worth knowing about:
 - a frozen revision is byte-for-byte what it was frozen as, so **editing a
   frozen contract fails the build** — a change is a new revision;
 - `sdk/c/include/weave_node.h` must equal
-  `crates/weave-contracts/contracts/weave-node/1.3/weave_node.h` byte for byte,
+  `crates/weave-contracts/contracts/weave-node/2.0/weave_node.h` byte for byte,
   so the header an SDK ships can never drift from the contract it claims.
 
 The rules a revision follows: it is a folder; a minor revision only adds; a
 component records the revision it was built against (`contract = "weave-node
-1.3"`); drafts bind only with `WEAVE_CONTRACT_DRAFTS=1`; retirement is announced
+2.0"`); drafts bind only with `WEAVE_CONTRACT_DRAFTS=1`; retirement is announced
 one release ahead; every provider carries its revision — in a manifest entry, a
 library symbol (`weave_node_revision`), a handshake (`hello`) or a WIT package
 version.
@@ -82,7 +82,7 @@ name = "Acme Audio"
 id = "acme.audio.workers"
 provider = "process"           # native, wasm, process, or python
 path = "nodes.ts"              # the artefact, relative to the set
-contract = "weave-node 1.3"    # the revision it was built against
+contract = "weave-node 2.0"    # the revision it was built against
 nodes = ["Gain", "Clip"]
 ```
 
@@ -124,7 +124,7 @@ One crate, four targets: `weave-dev build . --target wasm` (or `library`, or
 use weave_node::prelude::*;
 
 #[derive(Default, Node)]
-#[node(kind = "Gain", class = "Custom", state_api = 1,
+#[node(kind = "Gain", class = "Custom", state_api = 2,
        example = r#"{"inputs": {"x": 3.0}, "params": {"k": 2.0}, "outputs": {"y": 6.0}}"#)]
 pub struct Gain {
     #[input(description = "The value to scale")] x: f64,
@@ -155,7 +155,7 @@ def Gain(x: float, k: float = Float("k", "Gain", default=2.0)) -> float:
 
 ```bash
 pip install ./sdk/python
-python -m weave_node.worker nodes.py      # weave-node 1.3 over stdin/stdout
+python -m weave_node.worker nodes.py      # weave-node 2.0 over stdin/stdout
 ```
 
 ### C and C++: `sdk/c`
@@ -205,13 +205,13 @@ node nodes.ts             # Node 23.6 or later: no build, no install
 
 ### WASI Preview 2: the WIT world
 
-A component exports the `weave:node@1.3.0` world — `describe`, `compute`,
+A component exports the `weave:node@2.0.0` world — `describe`, `compute`,
 `declarations`, `migrate`, `facts`, `structure`, `on-action`, `on-finished`,
 `compute-instance`, `release-instance` — and imports `host` for `status`,
 `progress`, `display`, `stream`, `cancelled` and the rest. The files are
-[`types.wit`](../crates/weave-contracts/contracts/weave-node/1.3/types.wit),
-[`host.wit`](../crates/weave-contracts/contracts/weave-node/1.3/host.wit) and
-[`node.wit`](../crates/weave-contracts/contracts/weave-node/1.3/node.wit).
+[`types.wit`](../crates/weave-contracts/contracts/weave-node/2.0/types.wit),
+[`host.wit`](../crates/weave-contracts/contracts/weave-node/2.0/host.wit) and
+[`node.wit`](../crates/weave-contracts/contracts/weave-node/2.0/node.wit).
 
 ```bash
 rustup target add wasm32-wasip2
@@ -220,7 +220,7 @@ weave-dev build my-set --target wasm
 
 Building against WIT by hand works the same way with any language's
 `wit-bindgen`, since the world is the contract: nothing in the SDKs is
-privileged. A weaver that only adds functions stays a 1.3 minor; anything else
+privileged. A weaver that only adds functions stays a 2.0 minor; anything else
 is a new revision.
 
 ## What a node can say while it runs
@@ -238,7 +238,8 @@ goes through `Ctx` in Rust and Python, `ctx` in TypeScript, and `WeaveHost` in C
 | `cancelled()` | whether Weave asked this compute to stop |
 | `set_state(state)` | replace the state the node saves |
 
-Hooks — `facts`, `structure`, `on_action`, `on_finished` — are 1.3's dynamic
+Hooks — `facts`, `structure`, `on_action`, `on_finished` — are 1.3's (carried into
+2.0) dynamic
 shape and lifecycle: `facts` reads the values that reached the node, `structure`
 decides the ports and controls they imply, and the two action hooks return
 effects (`set`, `enabled`, `label`, `busy`, `pulse`, `execute`, `display`).
@@ -269,7 +270,7 @@ repository's [`LICENSE`](../LICENSE); a set is free to carry its own, and
 ## Service processes
 
 The Rust and TypeScript SDKs expose `process::serve_service` and
-`serveService` for weave-node 1.4. The Python worker negotiates 1.4 when
+`serveService` for weave-node 2.0. The Python worker negotiates 2.0 when
 Weave starts a manifest component in service mode. A Python service file
 may export `weave_rpc(method, params, cancelled, control)`,
 `weave_event(event)`, and `WEAVE_CONTRACTS`.

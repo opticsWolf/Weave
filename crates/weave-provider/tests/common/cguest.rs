@@ -10,10 +10,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The contract folder of a weave-node revision.
-pub fn wit_dir(minor: u32) -> PathBuf {
+pub fn wit_dir_major(major: u32, minor: u32) -> PathBuf {
     let base = super::workspace().join("crates/weave-contracts/contracts/weave-node");
-    let exact = base.join(format!("1.{minor}"));
-    if exact.is_dir() { exact } else { base.join(format!("1.{minor}-draft")) }
+    let exact = base.join(format!("{major}.{minor}"));
+    if exact.is_dir() { exact } else { base.join(format!("{major}.{minor}-draft")) }
+}
+
+/// The contract folder of weave-node 1.*minor*.
+pub fn wit_dir(minor: u32) -> PathBuf {
+    wit_dir_major(1, minor)
 }
 
 /// Write the C bindings of the `node` world of *wit* into *out*.
@@ -40,6 +45,11 @@ pub fn zig() -> Option<Vec<String>> {
 /// compile and the componentizing took.
 pub fn build_c_guest(source: &Path, minor: u32, out: &Path) -> std::time::Duration {
     build_c_guest_in(source, &wit_dir(minor), out)
+}
+
+/// Build *source* against one exact weave-node revision's `node` world.
+pub fn build_c_guest_major(source: &Path, major: u32, minor: u32, out: &Path) -> std::time::Duration {
+    build_c_guest_in(source, &wit_dir_major(major, minor), out)
 }
 
 /// A world of weave-node 1.1 that also imports the WASI sockets a client

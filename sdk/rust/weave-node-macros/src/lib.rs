@@ -1,12 +1,12 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `#[derive(Node)]`: a node kind from one struct (weave-node SDK, 1.3).
+//! `#[derive(Node)]`: a node kind from one struct (weave-node SDK, 2.0).
 //!
 //! ```ignore
 //! /// Multiplies a signal by a gain.
 //! #[derive(Default, Node)]
-//! #[node(kind = "demo.Gain", class = "Demo", state_api = 1)]
+//! #[node(kind = "demo.Gain", class = "Demo", state_api = 2)]
 //! struct Gain {
 //!     #[input] signal: Array,
 //!     #[param(default = 2.0, min = 0.0, max = 10.0, label = "Gain")] k: f64,

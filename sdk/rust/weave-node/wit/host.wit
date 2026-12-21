@@ -1,4 +1,4 @@
-package weave:node@1.3.0;
+package weave:node@2.0.0;
 
 /// What the host gives a running kernel.
 interface host {

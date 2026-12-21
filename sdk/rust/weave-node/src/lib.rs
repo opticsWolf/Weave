@@ -9,7 +9,7 @@
 //!
 //! | target | how | built with |
 //! |---|---|---|
-//! | a WASM component | the `weave:node@1.1` world ([`wasm`]) | `--target wasm32-wasip2` |
+//! | a WASM component | the `weave:node@2.0` world ([`wasm`]) | `--target wasm32-wasip2` |
 //! | a native library | the C ABI of `weave_node.h` ([`library`]) | `--features library`, `crate-type = ["cdylib"]` |
 //! | a child process | the framed protocol of `process.md` ([`process`]) | `--features process`, a bin calling [`process::serve`] |
 //! | compiled in | the host reads [`Plugin`] (the `WEAVE_NODES` static) | an ordinary dependency |
@@ -341,7 +341,7 @@ impl Port {
         self
     }
     pub fn to_json(&self) -> Json {
-        json!({"name": self.name, "datatype": self.datatype, "description": self.description})
+        json!({"name": self.name, "type": self.datatype, "description": self.description})
     }
 }
 
@@ -737,7 +737,7 @@ pub trait Node: Compute + Default + 'static {
     const DYNAMIC: bool = false;
     /// Whether this node handles `on_finished`.
     const WANTS_FINISHED: bool = false;
-    /// The kind's `weave-declaration-1`.
+    /// The kind's `weave-declaration-2`.
     fn declaration() -> Json;
     /// A node with its input and parameter fields set from *inputs*.
     fn read(inputs: &Inputs) -> Result<Self, String>;
@@ -1115,7 +1115,7 @@ impl Plugin {
     }
 }
 
-/// Compute `state.signature` on a `weave-declaration-1` object, matching
+/// Compute `state.signature` on a `weave-declaration-2` object, matching
 /// `weave_core::declaration::Declaration::signature()`.
 #[doc(hidden)]
 pub fn finalize_declaration(mut decl: Json) -> Json {
@@ -1136,9 +1136,10 @@ pub fn finalize_declaration(mut decl: Json) -> Json {
     ];
     let ports = |key: &str| -> Json {
         Json::Array(
-            decl.get(key)
+            decl.get("ports")
+                .and_then(|p| p.get(key))
                 .and_then(Json::as_array)
-                .map(|list| list.iter().map(|p| json!([p["name"], p["datatype"]])).collect())
+                .map(|list| list.iter().map(|p| json!([p["name"], p["type"]])).collect())
                 .unwrap_or_default(),
         )
     };
@@ -1159,7 +1160,15 @@ pub fn finalize_declaration(mut decl: Json) -> Json {
                         && c.get("name").is_some()
                 })
                 .map(|c| {
-                    json!([c["name"], c["kind"], c.get("datatype").and_then(Json::as_str).unwrap_or("")])
+                    let datatype = c.get("datatype").and_then(Json::as_str).unwrap_or("");
+                    if c["kind"] == "choice"
+                        && let Some(options) = c.get("options").and_then(Json::as_array)
+                    {
+                        let values: Vec<&Json> = options.iter().map(|o| &o["value"]).collect();
+                        json!([c["name"], c["kind"], datatype, values])
+                    } else {
+                        json!([c["name"], c["kind"], datatype])
+                    }
                 })
                 .collect()
         })
@@ -1267,29 +1276,22 @@ pub fn control(mut row: Json, choices: Json) -> Json {
                 let options: Vec<Json> = items.iter().map(normalize_tree_item).collect();
                 m.insert("options".into(), Json::Array(options));
             } else {
-                let mut pairs = Vec::with_capacity(items.len());
                 let mut options = Vec::with_capacity(items.len());
                 for c in &items {
                     match c {
-                        Json::Object(_) => {
-                            pairs.push(Json::Bool(true));
-                            options.push(c.clone());
-                        }
+                        Json::Object(_) => options.push(c.clone()),
                         Json::Array(arr) if arr.len() >= 2 => {
                             let label =
                                 arr[0].as_str().map(str::to_string).unwrap_or_else(|| arr[0].to_string());
-                            pairs.push(Json::Bool(true));
                             options.push(json!({"label": label, "value": arr[1]}));
                         }
                         other => {
                             let label =
                                 other.as_str().map(str::to_string).unwrap_or_else(|| other.to_string());
-                            pairs.push(Json::Bool(false));
                             options.push(json!({"label": label, "value": other}));
                         }
                     }
                 }
-                m.insert("option_pairs".into(), Json::Array(pairs));
                 m.insert("options".into(), Json::Array(options));
             }
         }
@@ -1507,7 +1509,7 @@ macro_rules! __library_exports {
     };
 }
 
-/// The component exports (`weave:node@1.3`), for [`export!`].
+/// The component exports (`weave:node@2.0`), for [`export!`].
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __wasm_exports {

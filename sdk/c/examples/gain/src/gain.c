@@ -1,5 +1,5 @@
 /*
- * Gain: one node kind as a native library (weave-node 1.3, weave_node.h).
+ * Gain: one node kind as a native library (weave-node 2.0, weave_node.h).
  *
  * Weave loads the shared library this file builds and calls the
  * weave_node_* functions from its own threads. The declaration below is what
@@ -33,17 +33,16 @@
 
 #define KIND "Gain"
 
-/* The kind's declaration: weave-declaration-1, the same JSON the Python and
+/* The kind's declaration: weave-declaration-2, the same JSON the Python and
    Rust SDKs emit. `execution` is active, so Weave pulls it when an output is
    wanted; `caps` are what the set's manifest grants, not this string. */
 static const char DECLARATIONS[] =
     "[{"
-    "\"format\": \"weave-declaration-1\","
+    "\"format\": \"weave-declaration-2\","
     "\"kind\": \"" KIND "\","
     "\"module\": \"" KIND "\","
     "\"language\": \"c\","
     "\"provider\": \"native\","
-    "\"source\": \"definition\","
     "\"meta\": {"
     "\"name\": \"" KIND "\","
     "\"title\": \"" KIND "\","
@@ -53,12 +52,13 @@ static const char DECLARATIONS[] =
     "\"supersedes\": []"
     "},"
     "\"execution\": \"active\","
+    "\"ports\": {"
     "\"inputs\": ["
-    "{\"name\": \"x\", \"datatype\": \"float\", \"description\": \"The value to scale\"}"
+    "{\"name\": \"x\", \"type\": \"float\", \"description\": \"The value to scale\"}"
     "],"
     "\"outputs\": ["
-    "{\"name\": \"y\", \"datatype\": \"float\", \"description\": \"x times the gain\"}"
-    "],"
+    "{\"name\": \"y\", \"type\": \"float\", \"description\": \"x times the gain\"}"
+    "]},""
     "\"controls\": [{"
     "\"kind\": \"float\", \"name\": \"k\", \"label\": \"Gain\", \"role\": \"INTERNAL\","
     " \"datatype\": \"float\", \"persisted\": true, \"default\": 2.0,"
@@ -69,7 +69,7 @@ static const char DECLARATIONS[] =
     "\"examples\": ["
     "{\"inputs\": {\"x\": 3.0}, \"params\": {\"k\": 2.0}, \"outputs\": {\"y\": 6.0}}"
     "],"
-    "\"state\": {\"api\": 1, \"signature\": \"\"}"
+    "\"state\": {\"api\": 2, \"signature\": \"\"}"
     "}]";
 
 /* A hook that changes nothing: the shape action and finish hooks return. */
@@ -220,13 +220,13 @@ WEAVE_EXPORT void weave_node_compute_13(uint64_t instance, WeaveBytes kind, Weav
     weave_node_compute(kind, inputs, count, params, state, host ? &host->base : NULL, out);
 }
 
-/* State api 1 is the only one: a graph saved by a version with another has
+/* State api 2 is the only one: a graph saved by a version with another has
    nothing to bring forward. */
 WEAVE_EXPORT void weave_node_migrate(WeaveBytes kind, uint32_t from, WeaveBytes state, WeaveResult *out) {
     (void)kind;
     (void)from;
     (void)state;
-    fail(out, "state api 1 is the only one");
+    fail(out, "state api 2 is the only one");
 }
 
 /* The kind's shape does not depend on values. */

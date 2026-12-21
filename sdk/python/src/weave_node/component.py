@@ -130,8 +130,8 @@ def _declaration(types: Any, decl: Dict[str, Any]) -> Any:
     """The ``types.Declaration`` of one ``declare()`` record."""
     return types.Declaration(
         kind=decl["kind"], version=str(decl["meta"].get("version") or "1"),
-        inputs=[types.Port(p["name"], p["datatype"], False) for p in decl["inputs"]],
-        outputs=[types.Port(p["name"], p["datatype"], False) for p in decl["outputs"]],
+        inputs=[types.Port(p["name"], p["type"], False) for p in decl["ports"]["inputs"]],
+        outputs=[types.Port(p["name"], p["type"], False) for p in decl["ports"]["outputs"]],
         params_schema=json.dumps(decl["controls"]), state_api=int(decl["state"]["api"]),
         capabilities=list(decl["capabilities"]))
 

@@ -81,7 +81,7 @@ impl CompileTarget {
 /// The contract a `--target wasm` component exports (§7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum WitContract {
-    /// `weave:node@1.3`, a node of the graph.
+    /// `weave:node@2.0`, a node of the graph.
     #[default]
     Node,
     /// `weave:fn@1.0`, a function.

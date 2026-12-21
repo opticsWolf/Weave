@@ -6,7 +6,7 @@
 //
 // `./weave_node.ts` is `@opticswolf/weave-node` vendored into the set, so the
 // builders below are the SDK's: `port(...)` gives a `PortDecl`, `float(...)`
-// a `ControlDecl`, and `serve` runs them over the weave-node 1.3 protocol.
+// a `ControlDecl`, and `serve` runs them over the weave-node 2.0 protocol.
 
 import { defineNode, float, port, serve } from "./weave_node.ts";
 

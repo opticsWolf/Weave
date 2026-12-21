@@ -98,7 +98,7 @@ fn a_native_kernel_that_ignores_cancellation_is_reported() {
         "demo",
         "native",
         &demo_library(),
-        "weave-node 1.3",
+        "weave-node 2.0",
         DEMO_KINDS,
     );
     let opts = Options {
@@ -370,13 +370,13 @@ fn parity_node_behaves_identically_across_all_backends() {
 
     // 2. Native library (cdylib)
     let lib: Arc<dyn weave_provider::Backend> = Arc::new(
-        weave_provider::library::LibraryBackend::open(&parity_library(), "weave-node 1.3", 1).unwrap(),
+        weave_provider::library::LibraryBackend::open(&parity_library(), "weave-node 2.0", 1).unwrap(),
     );
     verify_parity_backend("cdylib", lib, false);
 
     // 3. Child process (Rust executable)
     let proc_backend: Arc<dyn weave_provider::Backend> = Arc::new(
-        weave_provider::process::ProcessBackend::open(&parity_process(), "weave-node 1.3", 1).unwrap(),
+        weave_provider::process::ProcessBackend::open(&parity_process(), "weave-node 2.0", 1).unwrap(),
     );
     verify_parity_backend("process", proc_backend, false);
 
@@ -385,7 +385,7 @@ fn parity_node_behaves_identically_across_all_backends() {
         let wasm_backend: Arc<dyn weave_provider::Backend> = Arc::new(
             weave_provider::wasm::WasmBackend::open(
                 &wasm_path,
-                "weave-node 1.3",
+                "weave-node 2.0",
                 weave_provider::wasm::Sandbox::default(),
             )
             .unwrap(),
@@ -409,7 +409,7 @@ from weave.spec import Action, Choice, Display, Dynamic, Input, Int, Float, Node
 
 @register_node
 class DemoParity(NodeDef):
-    """Cross-backend weave-node 1.3 parity node."""
+    """Cross-backend weave-node 2.0 parity node."""
     node_class = "Demo"
     resident = True
     structure_keys = ("mode",)
@@ -476,7 +476,7 @@ class DemoParity(NodeDef):
         )
         .unwrap();
         let py_backend: Arc<dyn weave_provider::Backend> =
-            Arc::new(weave_provider::process::ProcessBackend::open(&py_file, "weave-node 1.3", 1).unwrap());
+            Arc::new(weave_provider::process::ProcessBackend::open(&py_file, "weave-node 2.0", 1).unwrap());
         verify_parity_backend("python-worker", py_backend, false);
     }
 }
@@ -497,7 +497,7 @@ fn conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213() 
             "faulty".into()
         }
         fn revision(&self) -> &str {
-            "weave-node 1.3"
+            "weave-node 2.0"
         }
         fn declarations(&self) -> &[Declaration] {
             &self.decls

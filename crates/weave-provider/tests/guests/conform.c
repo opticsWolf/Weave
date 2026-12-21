@@ -21,14 +21,14 @@
 #include "node.h"
 
 #define KIND(name, inputs, outputs, controls, examples)                                              \
-  "{\"format\":\"weave-declaration-1\",\"kind\":\"" name "\",\"module\":\"conform\",\"language\":\"c\"," \
-  "\"source\":\"definition\",\"meta\":{\"name\":\"" name "\",\"class\":\"Test\"},\"execution\":\"native\"," \
-  "\"inputs\":[" inputs "],\"outputs\":[" outputs "],\"controls\":[" controls "],"                       \
-  "\"structure\":{\"keys\":[],\"dynamic\":false},\"capabilities\":[],\"examples\":[" examples "],"       \
-  "\"state\":{\"api\":1,\"signature\":\"\"}}"
+  "{\"format\":\"weave-declaration-2\",\"kind\":\"" name "\",\"module\":\"conform\",\"language\":\"c\"," \
+  "\"meta\":{\"name\":\"" name "\",\"class\":\"Test\"},\"execution\":\"native\","                  \
+  "\"ports\":{\"inputs\":[" inputs "],\"outputs\":[" outputs "]},\"controls\":[" controls "],"       \
+  "\"structure\":{\"keys\":[],\"dynamic\":false},\"capabilities\":[],\"examples\":[" examples "],"   \
+  "\"state\":{\"api\":2,\"signature\":\"\"}}"
 
-#define X_IN "{\"name\":\"x\",\"datatype\":\"float\",\"description\":\"\"}"
-#define Y_OUT "{\"name\":\"y\",\"datatype\":\"float\",\"description\":\"\"}"
+#define X_IN "{\"name\":\"x\",\"type\":\"float\",\"description\":\"\"}"
+#define Y_OUT "{\"name\":\"y\",\"type\":\"float\",\"description\":\"\"}"
 #define INT_CONTROL(n, d) \
   "{\"kind\":\"int\",\"name\":\"" n "\",\"label\":\"" n "\",\"role\":\"INTERNAL\",\"datatype\":\"int\",\"persisted\":true,\"default\":" d "}"
 
@@ -41,7 +41,7 @@ static const char DECLARATIONS[] =
     KIND("CRandom", X_IN, Y_OUT, "", "{\"inputs\":{\"x\":1.0}}") ","
     KIND("CHog", "", Y_OUT, INT_CONTROL("mb", "1"), "{\"params\":{\"mb\":64}}") ","
     KIND("CBurn", "", Y_OUT, INT_CONTROL("n", "1"), "{\"params\":{\"n\":400}}") ","
-    KIND("CFile", "", "{\"name\":\"found\",\"datatype\":\"bool\",\"description\":\"\"}", "", "{}")
+    KIND("CFile", "", "{\"name\":\"found\",\"type\":\"bool\",\"description\":\"\"}", "", "{}")
     "]";
 
 static int eq(const node_string_t *s, const char *c) {

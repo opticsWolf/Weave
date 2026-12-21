@@ -13,7 +13,7 @@ read about a node without running its code: ports and types, the
 **control schema** (kinds, order, separators and headings, defaults,
 ranges, choices, visibility rules), the execution mode, what decides a
 dynamic shape, metadata, capabilities, examples and the saved-state
-version. The format, ``weave-declaration-1``, is the one
+version. The format, ``weave-declaration-2``, is the one
 ``weave_core::declaration`` reads, whatever language a node is written
 in, and ``weave-lint`` (tier 1) checks it.
 
@@ -47,7 +47,7 @@ from weave_node.spec.fields import (Action, Bool, Choice, Code, Control, Display
 __all__ = ["FORMAT", "declare", "control_schema", "item_from_schema", "form_schema",
            "current_controls", "state_signature", "lint"]
 
-FORMAT = "weave-declaration-1"
+FORMAT = "weave-declaration-2"
 
 Item = Union[Control, LayoutItem]
 
@@ -109,9 +109,6 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["text"] = c.text
     elif isinstance(c, Choice):
         out["options"] = [{"label": label, "value": _json(value)} for label, value in c.pairs()]
-        # How an option is spelled: a bare string is shown and stored as
-        # itself (a renderer then reads back text), a pair stores its value.
-        out["option_pairs"] = [not isinstance(o, str) for o in c.options]
     elif isinstance(c, Text):
         out["placeholder"] = c.placeholder
         if c.multiline:
@@ -239,7 +236,7 @@ def form_schema(layout: Any) -> List[Dict[str, Any]]:
 # ───────────────────────────── declarations ───────────────────────────────
 
 def _port(p: Any, datatype: Optional[str] = None) -> Dict[str, Any]:
-    return {"name": p.name, "datatype": datatype or getattr(p, "datatype", None) or "any",
+    return {"name": p.name, "type": datatype or getattr(p, "datatype", None) or "any",
             "description": getattr(p, "description", "") or ""}
 
 
@@ -259,14 +256,13 @@ def _meta(cls: type) -> Dict[str, Any]:
     }
 
 
-def _base(cls: type, source: str, execution: str) -> Dict[str, Any]:
+def _base(cls: type, execution: str) -> Dict[str, Any]:
     return {
         "format": FORMAT,
         "kind": cls.__name__,
         "module": cls.__module__,
         "language": "python",
         "provider": "python",
-        "source": source,
         "meta": _meta(cls),
         "execution": execution,
     }
@@ -277,7 +273,7 @@ def _finish(decl: Dict[str, Any], cls: type) -> Dict[str, Any]:
     decl["examples"] = [_json(e) for e in (getattr(cls, "node_examples", None) or ())]
     decl["native_kernel"] = getattr(cls, "rust_kernel", None)
     api = getattr(cls, "node_state_api", None)
-    decl["state"] = {"api": int(api) if isinstance(api, int) else 1, "signature": ""}
+    decl["state"] = {"api": int(api) if isinstance(api, int) else 2, "signature": ""}
     decl["state"]["signature"] = state_signature(decl)
     return decl
 
@@ -286,12 +282,14 @@ def declare(defn: Type[Any]) -> Dict[str, Any]:
     """The declaration of a ``NodeDef`` subclass: its static declaration
     (a dynamic node's ``Dynamic`` marker in place), with roles."""
     layout = defn.static_layout()
-    decl = _base(defn, "definition", defn.execution.value)
+    decl = _base(defn, defn.execution.value)
     if getattr(defn, "resident", False):
         # Written only when set, as weave-core writes it.
         decl["resident"] = True
-    decl["inputs"] = [_port(p) for p in defn.inputs]
-    decl["outputs"] = [_port(p) for p in defn.outputs]
+    decl["ports"] = {
+        "inputs": [_port(p) for p in defn.inputs],
+        "outputs": [_port(p) for p in defn.outputs],
+    }
     decl["controls"] = [control_schema(item, layout.role_of(item) if isinstance(item, Control) else None)
                         for item in defn.controls]
     decl["structure"] = {"keys": list(defn.structure_keys), "dynamic": defn.is_dynamic()}
@@ -317,15 +315,22 @@ def current_controls(cls: type, facts: Dict[str, Any]) -> Optional[List[Dict[str
 
 def state_signature(decl: Dict[str, Any]) -> str:
     """``"sha256:<hex>"`` of what *decl*'s node saves: ports, persisted
-    controls (name, kind, value type) and what decides its shape -- the
-    same bytes ``weave_core::declaration::Declaration::signature`` hashes."""
+    controls (name, kind, value type and, for a choice, its option values)
+    and what decides its shape -- the same bytes
+    ``weave_core::declaration::Declaration::signature`` hashes."""
+    ports_decl = decl.get("ports") or {}
     def ports(side: str) -> List[List[str]]:
-        return [[p["name"], p["datatype"]] for p in decl.get(side, [])]
+        return [[p["name"], p["type"]] for p in ports_decl.get(side, [])]
     state = []
     for c in decl.get("controls", []):
         value = c.get("kind") in VALUE_KINDS or (c.get("kind") == "widget" and c.get("persisted") is True)
         if value and c.get("persisted") is not False and c.get("name") is not None:
-            state.append([c["name"], c["kind"], c.get("datatype") or ""])
+            datatype = c.get("datatype") or ""
+            if c.get("kind") == "choice":
+                state.append([c["name"], c["kind"], datatype,
+                              [o["value"] for o in c.get("options") or []]])
+            else:
+                state.append([c["name"], c["kind"], datatype])
     structure = decl.get("structure") or {}
     shape = {"inputs": ports("inputs"), "outputs": ports("outputs"), "state": state,
              "structure": {"dynamic": bool(structure.get("dynamic", False)),

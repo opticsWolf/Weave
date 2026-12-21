@@ -11,7 +11,7 @@ Declarative node definitions — node logic without Qt, without Weave.
 A node written against this package declares its ports and controls as
 data and implements ``compute(self, inputs, ctx)``; it imports nothing
 from Qt and nothing from a host.  A host reads the declaration
-(``weave-declaration-1``) and runs the definition: ``weave_node.worker``
+(``weave-declaration-2``) and runs the definition: ``weave_node.worker``
 serves it as a child process, a canvas renders its controls, and a
 headless document runs it — all of them from the same declaration::
 

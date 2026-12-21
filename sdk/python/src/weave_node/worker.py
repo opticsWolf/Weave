@@ -10,7 +10,7 @@ A Python node file served as a child process (manifest P5).
 
     python -m weave_node.worker NODES.py
 
-speaks ``weave-node 1.2-draft``'s child-process binding (``process.md``) over
+speaks ``weave-node 2.0``'s child-process binding (``process.md``) over
 standard input and output for the nodes *NODES.py* defines (with
 :func:`weave_node.node` or as ``NodeDef`` subclasses). Weave starts it for
 a ``process`` component whose ``path`` is a ``.py`` file; a reload stops
@@ -53,7 +53,7 @@ import traceback
 from typing import Any, BinaryIO, Dict, List, Optional
 
 #: Revision spoken by this worker (backwards-compatible with 1.0–1.2 hosts).
-REVISION = "weave-node 1.3"
+REVISION = "weave-node 2.0"
 
 #: The 1.3 hooks a worker serves, each with whether it names the control
 #: that was pressed (``on_action`` does, ``on_finished`` does not).
@@ -621,7 +621,7 @@ class Worker:
         return out
 
     def run(self) -> int:
-        hello = {"op": "hello", "revision": "weave-node 1.4" if self.service else REVISION, "pid": os.getpid()}
+        hello = {"op": "hello", "revision": REVISION, "pid": os.getpid()}
         if self.service and self.contracts is not None:
             hello["contracts"] = self.contracts
         self.send(hello)

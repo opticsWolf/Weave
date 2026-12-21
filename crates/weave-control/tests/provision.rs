@@ -36,7 +36,7 @@ weave = ">=0.2,<0.3"
 id = "{id}.kernel"
 provider = "process"
 mode = "service"
-contract = "weave-node 1.4"
+contract = "weave-node 2.0"
 path = "worker.js"
 args = ["--rpc-only"]
 "#
@@ -58,7 +58,7 @@ fn entry(root: &Path, id: &str, version: &str, manifest: &str) -> J {
     let url = if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") };
     json!({
         "id":format!("fixture/{id}"),"version":version,"weave":">=0.2,<0.3",
-        "contracts":{"weave-node":"1.4"},
+        "contracts":{"weave-node":"2.0"},
         "platforms":{platform:{"url":url,"sha256":sha256}},
     })
 }

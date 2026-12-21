@@ -2,7 +2,7 @@
  * __KIND__: a node kind to start from, as a native library.
  *
  * Scaffolded by `weave-dev scaffold c`. It implements weave_node.h
- * (weave-node 1.3, include/weave_node.h): Weave loads the library and
+ * (weave-node 2.0, include/weave_node.h): Weave loads the library and
  * calls these functions from any thread. Change compute_gain, then
  * `weave-dev build .`, `weave-dev check .` and `weave-dev conform .`.
  *
@@ -27,19 +27,20 @@
 #define KIND "__KIND__"
 
 static const char DECLARATIONS[] =
-    "[{\"format\": \"weave-declaration-1\", \"kind\": \"" KIND "\", \"module\": \"" KIND "\","
-    " \"language\": \"c\", \"provider\": \"native\", \"source\": \"definition\","
+    "[{\"format\": \"weave-declaration-2\", \"kind\": \"" KIND "\", \"module\": \"" KIND "\","
+    " \"language\": \"c\", \"provider\": \"native\","
     " \"meta\": {\"name\": \"" KIND "\", \"title\": \"" KIND "\", \"class\": \"Custom\","
     "  \"description\": \"Multiplies its input by a gain.\", \"tags\": [], \"supersedes\": []},"
     " \"execution\": \"active\","
-    " \"inputs\": [{\"name\": \"x\", \"datatype\": \"float\", \"description\": \"The value to scale\"}],"
-    " \"outputs\": [{\"name\": \"y\", \"datatype\": \"float\", \"description\": \"x times the gain\"}],"
+    " \"ports\": {"
+    "  \"inputs\": [{\"name\": \"x\", \"type\": \"float\", \"description\": \"The value to scale\"}],"
+    "  \"outputs\": [{\"name\": \"y\", \"type\": \"float\", \"description\": \"x times the gain\"}]},"
     " \"controls\": [{\"kind\": \"float\", \"name\": \"k\", \"label\": \"Gain\", \"role\": \"INTERNAL\","
     "  \"datatype\": \"float\", \"persisted\": true, \"default\": 2.0, \"minimum\": -100.0,"
     "  \"maximum\": 100.0, \"step\": 0.5, \"decimals\": 3}],"
     " \"structure\": {\"keys\": [], \"dynamic\": false}, \"capabilities\": [],"
     " \"examples\": [{\"inputs\": {\"x\": 3.0}, \"params\": {\"k\": 2.0}, \"outputs\": {\"y\": 6.0}}],"
-    " \"state\": {\"api\": 1, \"signature\": \"\"}}]";
+    " \"state\": {\"api\": 2, \"signature\": \"\"}}]";
 
 static const char NO_EFFECTS[] = "{\"effects\": [], \"state\": null}";
 
@@ -157,7 +158,7 @@ WEAVE_EXPORT void weave_node_migrate(WeaveBytes kind, uint32_t from, WeaveBytes 
     (void)kind;
     (void)from;
     (void)state;
-    fail(out, "state api 1 is the only one");
+    fail(out, "state api 2 is the only one");
 }
 
 WEAVE_EXPORT void weave_node_facts(WeaveBytes kind, WeaveNamed *values, size_t count, const WeaveBytes *state,

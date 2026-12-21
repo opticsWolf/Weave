@@ -155,14 +155,14 @@ fs = ["$PROJECT"]
 id = "acme.kernels"
 provider = "native"
 crate = "acme-kernels"
-contract = "weave-node 1.3"
+contract = "weave-node 2.0"
 nodes = ["AcmeGainNode", "AcmeOffsetNode"]
 
 [[component]]
 id = "acme.ui"
 provider = "python"
 module = "acme"
-contract = "weave-node 1.3"
+contract = "weave-node 2.0"
 
 [build.static]
 path = "kernels"

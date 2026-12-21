@@ -33,7 +33,7 @@ weave = ">=0.2, <0.3"
 id = "{name}.kernels"
 provider = "process"
 path = "worker.js"
-contract = "weave-node 1.4"
+contract = "weave-node 2.0"
 mode = "service"
 args = ["{args}"]
 "#

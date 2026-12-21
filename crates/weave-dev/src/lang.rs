@@ -120,7 +120,7 @@ fn component_scripts(dir: &Path) -> Vec<PathBuf> {
 
 // ── scaffold ─────────────────────────────────────────────────────────────
 
-const HEADER: &str = include_str!("../../weave-contracts/contracts/weave-node/1.3/weave_node.h");
+const HEADER: &str = include_str!("../../weave-contracts/contracts/weave-node/2.0/weave_node.h");
 const C_NODE: &str = include_str!("../templates/c/node.c");
 const CPP_NODE: &str = include_str!("../templates/c/node.cpp");
 /// The TypeScript protocol, vendored from the SDK rather than copied: a
@@ -282,7 +282,7 @@ fn compiler(cpp: bool) -> Result<(Command, bool), String> {
     Ok((Command::new(if cpp { "c++" } else { "cc" }), false))
 }
 
-/// The functions a weave-node 1.3 library exports. `weave_node.h` declares
+/// The functions a weave-node 2.0 library exports. `weave_node.h` declares
 /// them without `__declspec(dllexport)`, so on MSVC the linker exports them.
 const EXPORTS: &[&str] = &[
     "weave_node_revision",

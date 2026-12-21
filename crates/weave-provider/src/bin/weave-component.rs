@@ -20,7 +20,7 @@
 //! copied) or the artefact as given.
 //!
 //! With `--declarations`, the build's declarations (`{"declarations":
-//! [...]}`, weave-declaration-1) go to *FILE* (`-`: standard output, in
+//! [...]}`, weave-declaration-2) go to *FILE* (`-`: standard output, in
 //! place of the entry unless `--write` is given), for tier 1 to lint what
 //! was built.
 //!

@@ -12,7 +12,7 @@ name = "weave-node-py"
 # The package's own version; `weave_node.SDK_VERSION` is the contract version
 # a node written against this SDK may rely on.
 version = "0.3.0"
-description = "Weave's Qt-free Python node SDK: declarative nodes, the weave-node 1.3 worker and the node linters, with no dependencies."
+description = "Weave's Qt-free Python node SDK: declarative nodes, the weave-node 2.0 worker and the node linters, with no dependencies."
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "opticsWolf" }]

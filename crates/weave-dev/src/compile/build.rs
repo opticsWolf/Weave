@@ -12,7 +12,7 @@
 //!
 //! What leaves here is the packaged target (`<out>/`): the artifact, the
 //! `weave-plugin.toml` a host reads for `node` and `wasm`, the
-//! `weave-declaration-1` JSON, the C header for `lib`, and the SHA-256 that
+//! `weave-declaration-2` JSON, the C header for `lib`, and the SHA-256 that
 //! pins a component.
 
 use std::path::{Path, PathBuf};
@@ -438,7 +438,7 @@ fn manifest_text(plan: &CompilePlan, lib_ident: &str, path: &str, sha256: Option
     text.push_str(&format!("id = \"{lib_ident}.graph\"\n"));
     text.push_str(&format!("provider = \"{provider}\"\n"));
     text.push_str(&format!("path = \"{path}\"\n"));
-    text.push_str("contract = \"weave-node 1.3\"\n");
+    text.push_str("contract = \"weave-node 2.0\"\n");
     text.push_str(&format!("nodes = [\"{}\"]\n", plan.kind_name));
     if let Some(hex) = sha256 {
         text.push_str(&format!("sha256 = \"{hex}\"\n"));

@@ -1,6 +1,6 @@
 // Gain: one node kind, served by the TypeScript SDK.
 //
-//   node nodes.ts                    # weave-node 1.3 over stdin/stdout
+//   node nodes.ts                    # weave-node 2.0 over stdin/stdout
 //   weave-dev check .                # the manifest, the declaration and this file
 //   weave-dev conform .              # its example, in the harness
 //

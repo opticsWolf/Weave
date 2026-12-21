@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * `@opticswolf/weave-node` — `weave-node 1.3`'s child-process binding, for
+ * `@opticswolf/weave-node` — `weave-node 2.0`'s child-process binding, for
  * TypeScript and JavaScript.
  *
  * A node file lists its kinds with {@link defineNode} and calls
  * {@link serve}. Weave starts the file with `node FILE` (Node 23.6 or later
  * runs `.ts` by stripping the types), reads its `hello`, then sends computes
  * and hooks one at a time. The protocol is
- * `crates/weave-contracts/contracts/weave-node/1.3/process.md`; this module is
+ * `crates/weave-contracts/contracts/weave-node/2.0/process.md`; this module is
  * that document in TypeScript, with no dependencies beyond Node's own
  * standard library.
  *
@@ -34,10 +34,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /** The contract revision this module speaks. */
-export const REVISION = "weave-node 1.3";
+export const REVISION = "weave-node 2.0";
 
 /** The contract revision a declaration names. */
-export const DECLARATION_FORMAT = "weave-declaration-1";
+export const DECLARATION_FORMAT = "weave-declaration-2";
 
 // Standard output is the wire: anything a node prints is its log instead.
 console.log = console.error;
@@ -77,7 +77,11 @@ export type Value = unknown;
 /** A port of the declaration. */
 export type PortDecl = {
   name: string;
-  datatype: string;
+  type: string;
+  /** Whether an input must be connected or backed by a control; absent is true. */
+  required?: boolean;
+  /** Where an unconnected input's value comes from (`control:<name>`). */
+  fallback?: string;
   description?: string;
 };
 
@@ -106,7 +110,7 @@ export type ControlKind =
 /** What a control's value does in the node. */
 export type ControlRole = "BIDIRECTIONAL" | "INTERNAL" | "DISPLAY" | "ACTION";
 
-/** One row of the control schema (`weave-declaration-1`'s `$defs/control`). */
+/** One row of the control schema (`weave-declaration-2`'s `$defs/control`). */
 export type ControlDecl = {
   kind: ControlKind;
   /** Absent for a layout row (a separator, a heading). */
@@ -125,8 +129,7 @@ export type ControlDecl = {
   decimals?: number;
   suffix?: string;
   text?: string;
-  options?: { label: string; value?: Value; children?: unknown[] }[];
-  option_pairs?: boolean[];
+  options?: { label: string; value?: Value; doc?: string; children?: unknown[] }[];
   placeholder?: string;
   multiline?: boolean;
   mode?: "file" | "folder" | "save_file";
@@ -140,6 +143,7 @@ export type ControlDecl = {
   editable?: boolean;
   checkable?: boolean;
   on_click?: string;
+  effect?: string;
   enabled?: boolean;
 };
 
@@ -231,19 +235,17 @@ export interface NodeDef {
   migrate?(from: number, state: string): string;
 }
 
-/** A `weave-declaration-1` object, as Weave reads it. */
+/** A `weave-declaration-2` object, as Weave reads it. */
 export type Declaration = {
   format: typeof DECLARATION_FORMAT;
   kind: string;
   module: string;
   language: string;
   provider: string;
-  source: string;
   meta: Record<string, unknown>;
   execution: string;
   resident?: boolean;
-  inputs: PortDecl[];
-  outputs: PortDecl[];
+  ports: { inputs: PortDecl[]; outputs: PortDecl[] };
   controls: ControlDecl[];
   structure: { keys: string[]; dynamic: boolean };
   capabilities: string[];
@@ -255,7 +257,7 @@ export type Declaration = {
 
 /** A port declaration: `port("x", "float", "The value to scale")`. */
 export function port(name: string, datatype: string, description?: string): PortDecl {
-  const decl: PortDecl = { name, datatype };
+  const decl: PortDecl = { name, type: datatype };
   if (description !== undefined) decl.description = description;
   return decl;
 }
@@ -374,7 +376,7 @@ export function defineNode(def: NodeDef): NodeDef {
   return def;
 }
 
-/** The `weave-declaration-1` object Weave reads for `def`. */
+/** The `weave-declaration-2` object Weave reads for `def`. */
 export function declarationOf(def: NodeDef, options: { provider?: string; language?: string } = {}): Declaration {
   const meta = { name: def.kind, class: "Custom", description: "", ...(def.meta ?? {}) };
   const decl: Declaration = {
@@ -383,16 +385,14 @@ export function declarationOf(def: NodeDef, options: { provider?: string; langua
     module: def.kind,
     language: options.language ?? "typescript",
     provider: options.provider ?? "process",
-    source: "definition",
     meta: { tags: [], supersedes: [], ...meta, title: meta.title ?? meta.name },
     execution: "active",
-    inputs: def.inputs ?? [],
-    outputs: def.outputs ?? [],
+    ports: { inputs: def.inputs ?? [], outputs: def.outputs ?? [] },
     controls: def.controls ?? [],
     structure: { keys: def.structureKeys ?? [], dynamic: Boolean(def.structure) },
     capabilities: def.capabilities ?? [],
     examples: def.examples ?? [],
-    state: { api: def.stateApi ?? 1, signature: "" },
+    state: { api: def.stateApi ?? 2, signature: "" },
   };
   if (def.resident) decl.resident = true;
   return decl;
@@ -693,7 +693,7 @@ function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
   };
 
   const datatypeOf = (def: NodeDef, portName: string): string | undefined =>
-    def.outputs?.find((p) => p.name === portName)?.datatype;
+    def.outputs?.find((p) => p.name === portName)?.type;
 
   async function compute(frame: Frame): Promise<void> {
     const header = frame.header;
@@ -882,6 +882,6 @@ function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
   });
   process.stdin.on("end", () => process.exit(0));
 
-  send({ op: "hello", revision: service ? "weave-node 1.4" : REVISION, pid: process.pid,
+  send({ op: "hello", revision: REVISION, pid: process.pid,
     contracts: service?.contracts });
 }

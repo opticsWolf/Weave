@@ -103,7 +103,7 @@ fn write_set(root: &Path, id: &str) -> PathBuf {
         format!(
             "[plugin]\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n\n[capabilities]\nthreads = true\n\n\
              [[component]]\nid = \"{id}.kernels\"\nprovider = \"native\"\npath = \"bin/{name}\"\n\
-             contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n"
+             contract = \"weave-node 2.0\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n"
         ),
     )
     .unwrap();
@@ -177,7 +177,8 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
         "no new node of an unloaded kind"
     );
     let after = ok(&mut c, &mut s, "graph.kinds", json!({"query": "DemoGain"}));
-    let row = after["kinds"].as_array().unwrap().iter().find(|r| r["kind"] == "DemoGain").expect("unloaded row");
+    let row =
+        after["kinds"].as_array().unwrap().iter().find(|r| r["kind"] == "DemoGain").expect("unloaded row");
     assert!(
         row["availability"].as_str().unwrap().starts_with("unavailable"),
         "an unloaded kind is listed unavailable: {row}"
@@ -364,7 +365,7 @@ fn a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants() {
     std::fs::write(dir.join("weave-plugin.toml"),
         "[plugin]\nid = \"scratch_wasm\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n\n\
          [[component]]\nid = \"scratch_wasm.demo\"\nprovider = \"wasm\"\npath = \"bin/demo.wasm\"\n\
-         contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n").unwrap();
+         contract = \"weave-node 2.0\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n").unwrap();
     write_set(&native_root, "scratch");
     let grants = root.join("project/.weave/grants.json");
     let mut c = Control::new().with_drafts(true);

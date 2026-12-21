@@ -89,7 +89,7 @@ pub trait Backend: Send + Sync {
     fn release(&self, instance: u64) {
         let _ = instance;
     }
-    /// Whether this backend supports `weave-node 1.3` interactive and dynamic hooks.
+    /// Whether this backend supports `weave-node` 1.3+ / 2.0 interactive and dynamic hooks.
     fn supports_hooks(&self) -> bool {
         false
     }
@@ -126,7 +126,7 @@ pub trait Backend: Send + Sync {
 }
 
 /// Declarations as a kernel's `declarations` call gives them: a JSON list
-/// of `weave-declaration-1` objects. The provider and language are set
+/// of `weave-declaration-2` objects. The provider and language are set
 /// here, and the state signature computed where the guest left it empty.
 pub fn read_declarations(text: &str, provider: &str) -> Result<Vec<Declaration>, String> {
     let mut decls = weave_lint::parse_declarations(text)?;

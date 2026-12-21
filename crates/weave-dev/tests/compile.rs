@@ -622,7 +622,7 @@ threads = true
 id = "acme.kernels"
 provider = "native"
 crate = "acme-kernels"
-contract = "weave-node 1.0"
+contract = "weave-node 2.0"
 nodes = ["AcmeGainNode"]
 
 [build.static]

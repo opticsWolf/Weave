@@ -1,8 +1,8 @@
 /*
- * weave_node.h -- weave-node 1.3, the native library binding.
+ * weave_node.h -- weave-node 2.0, the native library binding.
  *
  * A native library provides node kinds by exporting the 1.1 functions
- * (and optionally the additive 1.3 hooks/resident functions) with C
+ * (and the 1.3 hooks/resident functions and 2.0 declarations) with C
  * linkage. Only C types cross: pointers, lengths, numbers and the Arrow
  * C Data Interface structs. Five rules keep two builds made by different
  * compilers interoperable:
@@ -36,7 +36,7 @@
 extern "C" {
 #endif
 
-#define WEAVE_NODE_REVISION "weave-node 1.3"
+#define WEAVE_NODE_REVISION "weave-node 2.0"
 
 #ifndef ARROW_C_DATA_INTERFACE
 #define ARROW_C_DATA_INTERFACE
@@ -131,7 +131,7 @@ typedef struct WeaveResult {
   /* compute: the outputs. The host moves the arrays out. */
   WeaveNamed* outputs;
   size_t count;
-  /* declarations: a JSON list of weave-declaration-1 objects;
+  /* declarations: a JSON list of weave-declaration-2 objects;
      migrate: the migrated state;
      facts / structure / on_action / on_finished: JSON payload;
      failure: the message. */
@@ -140,7 +140,7 @@ typedef struct WeaveResult {
   void* owner;
 } WeaveResult;
 
-/* The revision this library was built against: "weave-node 1.3". */
+/* The revision this library was built against: "weave-node 2.0". */
 const char* weave_node_revision(void);
 
 /* Every kind's declaration, as text. */

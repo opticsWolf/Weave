@@ -82,7 +82,7 @@ test("the worker says hello with the contract revision", async () => {
   const { header } = await w.next();
   assert.equal(header.op, "hello");
   assert.equal(header.revision, REVISION);
-  assert.equal(header.revision, "weave-node 1.3");
+  assert.equal(header.revision, "weave-node 2.0");
   assert.equal(typeof header.pid, "number");
   assert.equal(await w.end(), 0);
 });
@@ -90,7 +90,7 @@ test("the worker says hello with the contract revision", async () => {
 test("service RPC and child control replies do not block the frame reader", async (t) => {
   const w = worker(join(here, "service.ts"));
   t.after(() => w.child.kill());
-  assert.equal((await w.next()).header.revision, "weave-node 1.4");
+  assert.equal((await w.next()).header.revision, "weave-node 2.0");
   w.send({ op: "rpc", id: 1, method: "silk.wait", params: {} });
   const request = (await w.next()).header;
   assert.equal(request.op, "control");
@@ -116,16 +116,16 @@ test("describe answers the kind's declaration", async () => {
   assert.equal(declaration.kind, "Gain");
   assert.equal(declaration.language, "typescript");
   assert.equal(declaration.provider, "process");
-  assert.equal(declaration.source, "definition");
+  assert.equal(declaration.source, undefined);
   assert.equal(declaration.execution, "active");
-  assert.deepEqual(declaration.inputs, [{ name: "x", datatype: "float", description: "The value to scale" }]);
-  assert.deepEqual(declaration.outputs, [{ name: "y", datatype: "float", description: "x times the gain" }]);
+  assert.deepEqual(declaration.ports.inputs, [{ name: "x", type: "float", description: "The value to scale" }]);
+  assert.deepEqual(declaration.ports.outputs, [{ name: "y", type: "float", description: "x times the gain" }]);
   assert.equal(declaration.controls[0].kind, "float");
   assert.equal(declaration.controls[0].name, "k");
   assert.equal(declaration.controls[0].default, 2);
   assert.equal(declaration.controls[1].kind, "display");
   assert.deepEqual(declaration.structure, { keys: [], dynamic: false });
-  assert.deepEqual(declaration.state, { api: 1, signature: "" });
+  assert.deepEqual(declaration.state, { api: 2, signature: "" });
   assert.deepEqual(declaration.examples, [{ inputs: { x: 3 }, params: { k: 2 }, outputs: { y: 6 } }]);
   assert.equal(await w.end(), 0);
 });
@@ -198,7 +198,7 @@ test("an op the protocol has no name for is an error, not a crash", async () => 
   assert.equal(await w.end(), 0);
 });
 
-test("the declaration builders fill weave-declaration-1 in", () => {
+test("the declaration builders fill weave-declaration-2 in", () => {
   const def = defineNode({
     kind: "Echo",
     meta: { description: "Echoes its input." },
@@ -208,8 +208,10 @@ test("the declaration builders fill weave-declaration-1 in", () => {
     compute: (inputs) => ({ y: inputs.x }),
   });
   const declaration = declarationOf(def);
-  assert.equal(declaration.format, "weave-declaration-1");
+  assert.equal(declaration.format, "weave-declaration-2");
   assert.equal(declaration.kind, "Echo");
+  assert.deepEqual(declaration.ports.inputs, [{ name: "x", type: "text" }]);
+  assert.deepEqual(declaration.ports.outputs, [{ name: "y", type: "text" }]);
   assert.equal(declaration.provider, "process");
   assert.equal(declaration.meta.description, "Echoes its input.");
   assert.equal(declaration.meta.class, "Custom");
@@ -226,7 +228,7 @@ test("the declaration builders fill weave-declaration-1 in", () => {
   assert.equal(declaration.controls[1].kind, "int");
   assert.equal(declaration.controls[2].datatype, "bool");
   assert.equal(declaration.controls[3].role, "DISPLAY");
-  assert.equal(declaration.state.api, 1);
+  assert.equal(declaration.state.api, 2);
   assert.throws(() => defineNode({ kind: "" }), /needs a kind/);
   assert.throws(() => defineNode({ kind: "Nope" }), /needs a compute/);
 });

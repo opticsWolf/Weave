@@ -1,7 +1,7 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The WASM component binding: the `weave:node@1.3` world.
+//! The WASM component binding: the `weave:node@2.0` world.
 //!
 //! [`crate::export!`] implements the world's exports on `wasm32` by
 //! calling [`describe`] and [`compute`] here. An input array is read from
@@ -67,7 +67,7 @@ fn ports(list: &Json, with_required: bool) -> Vec<Port> {
                 .iter()
                 .map(|p| Port {
                     name: p["name"].as_str().unwrap_or("").to_string(),
-                    datatype: p["datatype"].as_str().unwrap_or("any").to_string(),
+                    datatype: p["type"].as_str().unwrap_or("any").to_string(),
                     required: with_required && p["required"].as_bool().unwrap_or(true),
                 })
                 .collect()
@@ -83,10 +83,10 @@ pub fn describe(plugin: &Plugin) -> Vec<Declaration> {
         .map(|d| Declaration {
             kind: d["kind"].as_str().unwrap_or("").to_string(),
             version: d["meta"]["version"].as_str().unwrap_or(plugin.version).to_string(),
-            inputs: ports(&d["inputs"], true),
-            outputs: ports(&d["outputs"], false),
+            inputs: ports(&d["ports"]["inputs"], true),
+            outputs: ports(&d["ports"]["outputs"], false),
             params_schema: d["controls"].to_string(),
-            state_api: d["state"]["api"].as_u64().unwrap_or(1) as u32,
+            state_api: d["state"]["api"].as_u64().unwrap_or(2) as u32,
             capabilities: d["capabilities"]
                 .as_array()
                 .map(|c| c.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())

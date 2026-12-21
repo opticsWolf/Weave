@@ -10,7 +10,7 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use common::cguest::{build_c_guest, zig};
+use common::cguest::{build_c_guest, build_c_guest_major, zig};
 use common::*;
 
 fn tool() -> Command {
@@ -24,7 +24,7 @@ fn the_entry_for_a_library_names_its_revision_and_kinds() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("[[component]]\nid = \"demo.kernels\"\nprovider = \"native\"\n"), "{text}");
-    assert!(text.contains("contract = \"weave-node 1.3\""), "{text}");
+    assert!(text.contains("contract = \"weave-node 2.0\""), "{text}");
     assert!(
         text.contains(r#"nodes = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]"#)
             || ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]
@@ -46,7 +46,7 @@ fn its_declarations_are_what_the_build_declares_for_tier_one() {
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("only the declarations, as JSON");
     let decls = doc["declarations"].as_array().unwrap();
     let gain = decls.iter().find(|d| d["kind"] == "DemoGain").expect("DemoGain declared");
-    assert_eq!(gain["inputs"][0]["name"], "signal");
+    assert_eq!(gain["ports"]["inputs"][0]["name"], "signal");
     assert_eq!(gain["provider"], "native");
     let text = serde_json::to_string(&doc).unwrap();
     let parsed = weave_lint::parse_declarations(&text).unwrap();
@@ -67,7 +67,7 @@ fn written_into_a_set_it_replaces_the_stale_entry_and_the_set_loads() {
         "[plugin]\nid = \"demo\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n[capabilities]\nthreads = true\n\n\
          [[component]]\nid = \"demo.kernels\"\nprovider = \"native\"\npath = \"bin/old.so\"\ncontract = \"weave-node 1.0\"\n\
          nodes = [\"DemoGone\"]\n\n[[component]]\nid = \"demo.proc\"\nprovider = \"process\"\npath = \"bin/demo-kernels-process\"\n\
-         contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n",
+         contract = \"weave-node 2.0\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n",
     )
     .unwrap();
     let out =
@@ -99,10 +99,17 @@ fn a_component_gets_the_revision_it_was_built_against() {
     }
     let dir = scratch("component-tool-wasm");
     let guests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/guests");
-    for (source, minor, want) in [("kernels10.c", 0, "weave-node 1.0"), ("kernels11.c", 1, "weave-node 1.1")]
-    {
-        let wasm = dir.join(source).with_extension("wasm");
-        build_c_guest(&guests.join(source), minor, &wasm);
+    for (source, major, minor, want) in [
+        ("kernels10.c", 1, 0, "weave-node 1.0"),
+        ("kernels11.c", 1, 1, "weave-node 1.1"),
+        ("kernels11.c", 2, 0, "weave-node 2.0"),
+    ] {
+        let wasm = dir.join(format!("{minor}-{source}")).with_extension("wasm");
+        if major == 1 {
+            build_c_guest(&guests.join(source), minor, &wasm);
+        } else {
+            build_c_guest_major(&guests.join(source), major, minor, &wasm);
+        }
         let out = tool().arg(&wasm).args(["--provider", "wasm"]).output().unwrap();
         assert!(out.status.success(), "{source}: {}", String::from_utf8_lossy(&out.stderr));
         let text = String::from_utf8(out.stdout).unwrap();

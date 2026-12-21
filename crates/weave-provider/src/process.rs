@@ -125,9 +125,8 @@ pub fn bundled_python(app_dir: &Path) -> Option<(PathBuf, Option<std::ffi::OsStr
 }
 
 /// The revision a Python set's worker component is bound under.
-/// `weave_node.worker` says hello with 1.2 (its `REVISION`): a newer minor
-/// serves an older one, as a minor revision only adds.
-pub const WORKER_REVISION: &str = "weave-node 1.1";
+/// `weave_node.worker` says hello with its `REVISION` (`weave-node 2.0`).
+pub const WORKER_REVISION: &str = "weave-node 2.0";
 
 /// The module a worker process is started with (`-m`), from `weave-node-py`
 /// 0.3.0 on: a regular package of its own, so it shares no name with PyPI's
@@ -436,17 +435,31 @@ pub fn nodejs() -> PathBuf {
     std::env::var_os("WEAVE_NODEJS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node"))
 }
 
-/// The minor revision a process's *hello* says it speaks, when that serves
-/// *bound* (the revision its manifest entry names): the same contract and
-/// major, and the same minor or a newer one -- a minor revision only adds.
-fn speaks(hello: &Json, bound: &str) -> Option<u32> {
+/// A process contract revision: major and minor.
+pub(crate) type Version = (u32, u32);
+
+/// The process revision a process's *hello* says it speaks, when that
+/// serves *bound* (the revision its manifest entry names): the same
+/// contract and major, and the same minor or a newer one -- a minor
+/// revision only adds.
+fn speaks(hello: &Json, bound: &str) -> Option<Version> {
     if hello["op"] != "hello" {
         return None;
     }
     let said: weave_contracts::ContractRef = hello["revision"].as_str()?.parse().ok()?;
     let bound: weave_contracts::ContractRef = bound.parse().ok()?;
     (said.contract == bound.contract && said.major == bound.major && said.minor >= bound.minor)
-        .then_some(said.minor)
+        .then_some((said.major, said.minor))
+}
+
+/// Whether a process revision keeps resident instances and has the
+/// extended host ops, hooks and dynamic structure of 2.0 (and 1.3+).
+fn has_hooks(major: u32, minor: u32) -> bool {
+    major > 1 || (major == 1 && minor >= HOOKS_MINOR)
+}
+
+fn has_residents(major: u32, minor: u32) -> bool {
+    major > 1 || (major == 1 && minor >= RESIDENT_MINOR)
 }
 
 struct Worker {
@@ -458,8 +471,8 @@ struct Worker {
     /// kernel keeps Weave's own stderr and has none.
     stderr: Option<StderrTail>,
     pid: u32,
-    /// The minor revision of the contract the process said hello with.
-    minor: u32,
+    /// The contract revision (major, minor) the process said hello with.
+    version: Version,
 }
 
 impl Worker {
@@ -615,7 +628,7 @@ struct Launch {
 
 pub struct ProcessBackend {
     launch: Launch,
-    minor: u32,
+    version: Version,
     declarations: Vec<Declaration>,
     resident: Vec<String>,
     transport: ProcessTransport,
@@ -628,16 +641,16 @@ struct ProcessTransport {
 }
 
 impl ProcessTransport {
-    fn open(launch: &Launch, service_set: Option<&str>) -> Result<(Self, u32, Vec<Declaration>), String> {
+    fn open(launch: &Launch, service_set: Option<&str>) -> Result<(Self, Version, Vec<Declaration>), String> {
         let pool = WorkerPool::default();
         if let Some(set) = service_set {
-            let (service, minor, declarations) = service::Service::start(set, launch.clone())?;
-            Ok((Self { pool, service: Some(service) }, minor, declarations))
+            let (service, version, declarations) = service::Service::start(set, launch.clone())?;
+            Ok((Self { pool, service: Some(service) }, version, declarations))
         } else {
             let (worker, declarations) = launch.describe()?;
-            let minor = worker.minor;
+            let version = worker.version;
             pool.give_back(worker);
-            Ok((Self { pool, service: None }, minor, declarations))
+            Ok((Self { pool, service: None }, version, declarations))
         }
     }
 
@@ -704,13 +717,13 @@ impl ProcessBackend {
         contracts: std::collections::BTreeMap<String, String>,
     ) -> Result<ProcessBackend, String> {
         let launch = Launch::new(path, revision, threads, args, service_set.is_some(), contracts)?;
-        let (transport, minor, declarations) = ProcessTransport::open(&launch, service_set)?;
-        let resident = if minor >= RESIDENT_MINOR {
+        let (transport, version, declarations) = ProcessTransport::open(&launch, service_set)?;
+        let resident = if has_residents(version.0, version.1) {
             declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect()
         } else {
             Vec::new()
         };
-        Ok(ProcessBackend { launch, minor, declarations, resident, transport })
+        Ok(ProcessBackend { launch, version, declarations, resident, transport })
     }
 }
 
@@ -863,7 +876,7 @@ impl Launch {
             let _ = child.wait();
             return Err(StartFailure { message: error.to_string(), stderr: String::new() });
         }
-        let mut w = Worker { child, stdin, frames, stderr, pid, minor: 0 };
+        let mut w = Worker { child, stdin, frames, stderr, pid, version: (0, 0) };
         let hello = match w.recv(Duration::from_secs(30)) {
             Ok(Some(h)) => h.0,
             Ok(None) => {
@@ -880,7 +893,7 @@ impl Launch {
             }
         };
         match speaks(&hello, &self.revision) {
-            Some(minor) => w.minor = minor,
+            Some(version) => w.version = version,
             None => {
                 let failure = w.start_failure(format!(
                     "the process says {hello}; its manifest entry says {}",
@@ -1247,11 +1260,11 @@ impl Backend for ProcessBackend {
     }
 
     fn supports_hooks(&self) -> bool {
-        self.minor >= HOOKS_MINOR
+        has_hooks(self.version.0, self.version.1)
     }
 
     fn facts(&self, kind: &str, values: Vec<(String, Value)>, state: Option<String>) -> Result<Json, String> {
-        if self.minor < HOOKS_MINOR {
+        if !has_hooks(self.version.0, self.version.1) {
             return Err(format!("{kind} ({}) does not support facts", self.launch.revision));
         }
         let mut out = Outgoing::new();
@@ -1268,7 +1281,7 @@ impl Backend for ProcessBackend {
     }
 
     fn structure(&self, kind: &str, facts: &Json, state: Option<String>) -> Result<Json, String> {
-        if self.minor < HOOKS_MINOR {
+        if !has_hooks(self.version.0, self.version.1) {
             return Err(format!("{kind} ({}) does not support structure", self.launch.revision));
         }
         let header = json!({"op": "structure", "kind": kind, "facts": facts, "state": state});
@@ -1289,7 +1302,7 @@ impl Backend for ProcessBackend {
         cached: Vec<(String, Value)>,
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
-        if self.minor < HOOKS_MINOR {
+        if !has_hooks(self.version.0, self.version.1) {
             return Err(format!("{kind} ({}) does not support {}", self.launch.revision, hook.op()));
         }
         let mut out = Outgoing::new();
@@ -1601,11 +1614,14 @@ mod tests {
     #[test]
     fn a_hello_serves_its_own_revision_and_older_minors_only() {
         let hello = |rev: &str| json!({"op": "hello", "revision": rev, "pid": 1});
-        assert_eq!(speaks(&hello("weave-node 1.1"), "weave-node 1.1"), Some(1));
-        assert_eq!(speaks(&hello("weave-node 1.2"), "weave-node 1.1"), Some(2), "a minor only adds");
-        assert_eq!(speaks(&hello("weave-node 1.2"), "weave-node 1.2-draft"), Some(2));
+        assert_eq!(speaks(&hello("weave-node 1.1"), "weave-node 1.1"), Some((1, 1)));
+        assert_eq!(speaks(&hello("weave-node 1.2"), "weave-node 1.1"), Some((1, 2)), "a minor only adds");
+        assert_eq!(speaks(&hello("weave-node 1.2"), "weave-node 1.2-draft"), Some((1, 2)));
         assert_eq!(speaks(&hello("weave-node 1.1"), "weave-node 1.2-draft"), None, "too old");
+        assert_eq!(speaks(&hello("weave-node 2.0"), "weave-node 2.0"), Some((2, 0)));
+        assert_eq!(speaks(&hello("weave-node 2.1"), "weave-node 2.0"), Some((2, 1)), "a minor only adds");
         assert_eq!(speaks(&hello("weave-node 2.0"), "weave-node 1.1"), None, "another major");
+        assert_eq!(speaks(&hello("weave-node 1.1"), "weave-node 2.0"), None, "too old");
         assert_eq!(speaks(&hello("weave-control 1.1"), "weave-node 1.1"), None);
         assert_eq!(speaks(&json!({"op": "error"}), "weave-node 1.1"), None);
     }

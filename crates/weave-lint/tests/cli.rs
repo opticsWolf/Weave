@@ -20,12 +20,12 @@ fn temp(name: &str, text: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-const BAD: &str = r#"{"format": "weave-declaration-1", "kind": "Bad", "execution": "active",
-  "source": "definition", "meta": {"name": "Bad", "class": "Test", "description": "x"},
-  "inputs": [], "outputs": [],
+const BAD: &str = r#"{"format": "weave-declaration-2", "kind": "Bad", "execution": "active",
+  "meta": {"name": "Bad", "class": "Test", "description": "x"},
+  "ports": {"inputs": [], "outputs": []},
   "controls": [{"kind": "choice", "name": "mode", "role": "INTERNAL", "datatype": "string",
                 "default": "z", "options": [{"label": "A", "value": "a"}]}],
-  "state": {"api": 1, "signature": ""}}"#;
+  "state": {"api": 2, "signature": ""}}"#;
 
 #[test]
 fn findings_and_exit_status() {
@@ -47,7 +47,7 @@ fn findings_and_exit_status() {
 fn a_manifest_is_checked_and_updated() {
     let good = BAD.replace("\"z\"", "\"a\"");
     let decl = temp("good.json", &good);
-    let manifest = temp("manifest.json", r#"{"version": 2, "classes": {"Bad": {"state_api": 1}}}"#);
+    let manifest = temp("manifest.json", r#"{"version": 2, "classes": {"Bad": {"state_api": 2}}}"#);
     let (code, stdout, _) = weave_lint(&["--manifest", &manifest, &decl]);
     assert_eq!(code, 0);
     assert!(stdout.contains("WL504"), "{stdout}");

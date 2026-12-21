@@ -111,12 +111,12 @@ mod v11 {
     });
 }
 
-// 1.3's `facts`/`structure` give the generated component calls more
+// 2.0's `facts`/`structure` give the generated component calls more
 // parameters than clippy likes; the ABI's shape is the contract's, not ours.
 #[allow(clippy::too_many_arguments)]
-mod v13 {
+mod v20 {
     wasmtime::component::bindgen!({
-        path: "../weave-contracts/contracts/weave-node/1.3",
+        path: "../weave-contracts/contracts/weave-node/2.0",
         world: "node",
         imports: { default: trappable },
         with: { "weave:node/types.blob": super::Blob },
@@ -616,9 +616,9 @@ impl v11::weave::node::host::Host for GuestState {
     }
 }
 
-impl v13::weave::node::types::Host for GuestState {}
+impl v20::weave::node::types::Host for GuestState {}
 
-impl v13::weave::node::types::HostBlob for GuestState {
+impl v20::weave::node::types::HostBlob for GuestState {
     fn new(&mut self, dtype: String, shape: Vec<u64>, values: Vec<u8>) -> R<Resource<Blob>> {
         v11::weave::node::types::HostBlob::new(self, dtype, shape, values)
     }
@@ -642,7 +642,7 @@ impl v13::weave::node::types::HostBlob for GuestState {
     }
 }
 
-impl v13::weave::node::host::Host for GuestState {
+impl v20::weave::node::host::Host for GuestState {
     fn status(&mut self, text: String) -> R<()> {
         v10::weave::node::host::Host::status(self, text)
     }
@@ -655,7 +655,7 @@ impl v13::weave::node::host::Host for GuestState {
     fn set_state(&mut self, state: String) -> R<()> {
         v11::weave::node::host::Host::set_state(self, state)
     }
-    fn display(&mut self, name: String, val: v13::weave::node::types::Value) -> R<()> {
+    fn display(&mut self, name: String, val: v20::weave::node::types::Value) -> R<()> {
         let v = from_wit_13_table(&mut self.table, val).map_err(wasmtime::Error::msg)?;
         if let Some(h) = self.host() {
             h.display(&name, &v);
@@ -668,7 +668,7 @@ impl v13::weave::node::host::Host for GuestState {
         }
         Ok(())
     }
-    fn stream(&mut self, port: String, val: v13::weave::node::types::Value) -> R<()> {
+    fn stream(&mut self, port: String, val: v20::weave::node::types::Value) -> R<()> {
         let v = from_wit_13_table(&mut self.table, val).map_err(wasmtime::Error::msg)?;
         if let Some(h) = self.host() {
             h.stream(&port, &v);
@@ -781,13 +781,13 @@ pub(crate) fn engine(fuel: bool) -> &'static Engine {
 enum Pre {
     V10(v10::NodePre<GuestState>),
     V11(v11::NodePre<GuestState>),
-    V13(v13::NodePre<GuestState>),
+    V20(v20::NodePre<GuestState>),
 }
 
 enum Bound {
     V10(v10::Node),
     V11(v11::Node),
-    V13(v13::Node),
+    V20(v20::Node),
 }
 
 struct Instance {
@@ -801,6 +801,7 @@ pub struct WasmBackend {
     /// Network uses the sandbox refused (the conformance lint reports them).
     pub refused_net: Arc<std::sync::atomic::AtomicUsize>,
     revision: String,
+    major: u32,
     minor: u32,
     pre: Pre,
     limits: Limits,
@@ -814,13 +815,14 @@ pub struct WasmBackend {
 }
 
 /// The `weave:node` revision a component imports, if it imports one.
-fn imported_minor(component: &Component, engine: &Engine) -> Option<u32> {
+fn imported_version(component: &Component, engine: &Engine) -> Option<(u32, u32)> {
     component.component_type().imports(engine).find_map(|(name, _)| {
         let rest = name.strip_prefix("weave:node/")?;
         let version = rest.split('@').nth(1)?;
         let mut parts = version.split('.');
-        let (major, minor) = (parts.next()?, parts.next()?);
-        (major == "1").then(|| minor.parse().ok()).flatten()
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        Some((major, minor))
     })
 }
 
@@ -844,18 +846,18 @@ impl WasmBackend {
         let engine = engine(fuel);
         let component =
             Component::from_file(engine, &copy).map_err(|e| format!("{}: {e:#}", path.display()))?;
-        match imported_minor(&component, engine) {
-            Some(m) if m != wanted.minor => {
+        match imported_version(&component, engine) {
+            Some((major, minor)) if (major, minor) != (wanted.major, wanted.minor) => {
                 return Err(format!(
-                    "the component is built against weave-node 1.{m}; its manifest entry says {revision}"
+                    "the component is built against weave-node {major}.{minor}; its manifest entry says {revision}"
                 ));
             }
             _ => {}
         }
         // Weave answers name lookups itself (the `net` grant, by host name).
         let mut linker = wasi_linker(engine)?;
-        let pre = match wanted.minor {
-            0 => {
+        let pre = match (wanted.major, wanted.minor) {
+            (1, 0) => {
                 v10::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
                     .map_err(|e| format!("{e:#}"))?;
                 let ip =
@@ -865,7 +867,7 @@ impl WasmBackend {
                         .map_err(|e| format!("the component is not a weave-node 1.0 node: {e:#}"))?,
                 )
             }
-            1 => {
+            (1, 1) => {
                 v11::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
                     .map_err(|e| format!("{e:#}"))?;
                 let ip =
@@ -875,23 +877,28 @@ impl WasmBackend {
                         .map_err(|e| format!("the component is not a weave-node 1.1 node: {e:#}"))?,
                 )
             }
-            3 => {
-                v13::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
+            (2, 0) => {
+                v20::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
                     .map_err(|e| format!("{e:#}"))?;
                 let ip =
                     linker.instantiate_pre(&component).map_err(|e| format!("{}: {e:#}", path.display()))?;
-                Pre::V13(
-                    v13::NodePre::new(ip)
-                        .map_err(|e| format!("the component is not a weave-node 1.3 node: {e:#}"))?,
+                Pre::V20(
+                    v20::NodePre::new(ip)
+                        .map_err(|e| format!("the component is not a weave-node 2.0 node: {e:#}"))?,
                 )
             }
-            m => return Err(format!("this Weave binds weave-node 1.0, 1.1, and 1.3 components, not 1.{m}")),
+            (major, minor) => {
+                return Err(format!(
+                    "this Weave binds weave-node 1.0, 1.1 and 2.0 components, not {major}.{minor}"
+                ));
+            }
         };
         let mut b = WasmBackend {
             source: path.to_path_buf(),
             sandbox,
             refused_net: Default::default(),
             revision: revision.to_string(),
+            major: wanted.major,
             minor: wanted.minor,
             pre,
             limits,
@@ -904,7 +911,7 @@ impl WasmBackend {
         };
         let mut inst = b.instantiate()?;
         b.declarations = b.read_declarations(&mut inst)?;
-        if wanted.minor >= 3 {
+        if b.supports_hooks() {
             b.resident = b.declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect();
         }
         b.idle.lock().unwrap().push(inst);
@@ -930,7 +937,7 @@ impl WasmBackend {
         let bound = match &self.pre {
             Pre::V10(p) => Bound::V10(p.instantiate(&mut store).map_err(|e| format!("instantiate: {e:#}"))?),
             Pre::V11(p) => Bound::V11(p.instantiate(&mut store).map_err(|e| format!("instantiate: {e:#}"))?),
-            Pre::V13(p) => Bound::V13(p.instantiate(&mut store).map_err(|e| format!("instantiate: {e:#}"))?),
+            Pre::V20(p) => Bound::V20(p.instantiate(&mut store).map_err(|e| format!("instantiate: {e:#}"))?),
         };
         self.made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(Instance { store, bound })
@@ -938,7 +945,7 @@ impl WasmBackend {
 
     fn read_declarations(&self, inst: &mut Instance) -> Result<Vec<Declaration>, String> {
         match &inst.bound {
-            Bound::V13(n) => {
+            Bound::V20(n) => {
                 let text =
                     n.call_declarations(&mut inst.store).map_err(|e| format!("declarations: {e:#}"))?;
                 read_declarations(&text, "wasm")
@@ -1034,11 +1041,11 @@ macro_rules! wit_value {
 
 wit_value!(wit_value_10, v10);
 wit_value!(wit_value_11, v11);
-wit_value!(wit_value_13, v13);
+wit_value!(wit_value_13, v20);
 
 /// The reverse of [`wit_value!`]: one contract revision's `Value` as the
 /// host's. The array case is the only thing a revision spells differently —
-/// `v10` and `v11` hand back a resource the store's table owns, `v13` gives
+/// `v10` and `v11` hand back a resource the store's table owns, `v20` gives
 /// the caller the table itself — so the macro takes either the store or the
 /// table to read it from.
 macro_rules! from_wit {
@@ -1085,17 +1092,17 @@ macro_rules! from_wit {
 
 from_wit!(from_wit_10, v10);
 from_wit!(from_wit_11, v11);
-from_wit!(from_wit_13_table, v13, table);
+from_wit!(from_wit_13_table, v20, table);
 
-fn from_wit_13(store: &mut Store<GuestState>, v: v13::weave::node::types::Value) -> Result<Value, String> {
+fn from_wit_13(store: &mut Store<GuestState>, v: v20::weave::node::types::Value) -> Result<Value, String> {
     from_wit_13_table(&mut store.data_mut().table, v)
 }
 
 fn from_wit_outcome(
     store: &mut Store<GuestState>,
-    o: v13::weave::node::types::HookOutcome,
+    o: v20::weave::node::types::HookOutcome,
 ) -> Result<HookOutcome, String> {
-    use v13::weave::node::types::UiEffect as W;
+    use v20::weave::node::types::UiEffect as W;
     let mut effects = Vec::with_capacity(o.effects.len());
     for eff in o.effects {
         let mapped = match eff {
@@ -1162,8 +1169,11 @@ impl WasmBackend {
         host: Option<&mut dyn Host>,
         f: impl FnOnce(&mut Instance) -> Result<Result<T, String>, wasmtime::Error>,
     ) -> Result<T, String> {
-        let pinned_id =
-            if self.minor >= 3 && self.is_resident(kind) { instance.filter(|&id| id != 0) } else { None };
+        let pinned_id = if self.supports_hooks() && self.is_resident(kind) {
+            instance.filter(|&id| id != 0)
+        } else {
+            None
+        };
         let mut inst = match pinned_id {
             Some(id) => match self.pinned.lock().unwrap().remove(&id) {
                 Some(inst) => inst,
@@ -1193,7 +1203,7 @@ impl Drop for WasmBackend {
     fn drop(&mut self) {
         let pinned = std::mem::take(&mut *self.pinned.lock().unwrap_or_else(|e| e.into_inner()));
         for (id, mut inst) in pinned {
-            if let Bound::V13(n) = &inst.bound {
+            if let Bound::V20(n) = &inst.bound {
                 self.arm(&mut inst.store, None);
                 let _ = n.call_release_instance(&mut inst.store, id);
                 Self::disarm(&mut inst.store);
@@ -1227,7 +1237,7 @@ impl Backend for WasmBackend {
         self.with_instance(None, kind, Some(host), |inst| {
             let store = &mut inst.store;
             Ok(match &inst.bound {
-                Bound::V13(n) => {
+                Bound::V20(n) => {
                     let mut ins = Vec::with_capacity(inputs.len());
                     for (name, v) in inputs {
                         ins.push((name, wit_value_13(store, v).map_err(wasmtime::Error::msg)?));
@@ -1288,14 +1298,14 @@ impl Backend for WasmBackend {
         state: Option<String>,
         host: &mut dyn Host,
     ) -> Result<Vec<(String, Value)>, String> {
-        if self.minor < 3 || !self.is_resident(kind) || instance == 0 {
+        if !self.supports_hooks() || !self.is_resident(kind) || instance == 0 {
             return self.compute(kind, inputs, params, state, host);
         }
         let params = Json::Object(params).to_string();
         self.with_instance(Some(instance), kind, Some(host), |inst| {
             let store = &mut inst.store;
-            let Bound::V13(n) = &inst.bound else {
-                return Ok(Err("not a 1.3 component".into()));
+            let Bound::V20(n) = &inst.bound else {
+                return Ok(Err("not a weave-node 2.0 component".into()));
             };
             let mut ins = Vec::with_capacity(inputs.len());
             for (name, v) in inputs {
@@ -1323,7 +1333,7 @@ impl Backend for WasmBackend {
         let Some(mut inst) = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance) else {
             return;
         };
-        if let Bound::V13(n) = &inst.bound {
+        if let Bound::V20(n) = &inst.bound {
             self.arm(&mut inst.store, None);
             let ok = n.call_release_instance(&mut inst.store, instance).is_ok();
             Self::disarm(&mut inst.store);
@@ -1334,17 +1344,17 @@ impl Backend for WasmBackend {
     }
 
     fn supports_hooks(&self) -> bool {
-        self.minor >= 3
+        self.major > 1 || (self.major == 1 && self.minor >= 3)
     }
 
     fn facts(&self, kind: &str, values: Vec<(String, Value)>, state: Option<String>) -> Result<Json, String> {
-        if self.minor < 3 {
+        if !self.supports_hooks() {
             return Err(format!("{kind} ({}) does not support facts", self.revision));
         }
         let text = self.with_instance(None, kind, None, |inst| {
             let store = &mut inst.store;
-            let Bound::V13(n) = &inst.bound else {
-                return Ok(Err("not a 1.3 component".into()));
+            let Bound::V20(n) = &inst.bound else {
+                return Ok(Err("not a weave-node 2.0 component".into()));
             };
             let mut vals = Vec::with_capacity(values.len());
             for (name, v) in values {
@@ -1356,14 +1366,14 @@ impl Backend for WasmBackend {
     }
 
     fn structure(&self, kind: &str, facts: &Json, state: Option<String>) -> Result<Json, String> {
-        if self.minor < 3 {
+        if !self.supports_hooks() {
             return Err(format!("{kind} ({}) does not support structure", self.revision));
         }
         let facts_str = facts.to_string();
         let text = self.with_instance(None, kind, None, |inst| {
             let store = &mut inst.store;
-            let Bound::V13(n) = &inst.bound else {
-                return Ok(Err("not a 1.3 component".into()));
+            let Bound::V20(n) = &inst.bound else {
+                return Ok(Err("not a weave-node 2.0 component".into()));
             };
             n.call_structure(&mut *store, kind, &facts_str, state.as_deref())
         })?;
@@ -1379,14 +1389,14 @@ impl Backend for WasmBackend {
         cached: Vec<(String, Value)>,
         state: Option<String>,
     ) -> Result<HookOutcome, String> {
-        if self.minor < 3 {
+        if !self.supports_hooks() {
             return Err(format!("{kind} ({}) does not support {}", self.revision(), hook.op()));
         }
         let params = Json::Object(params).to_string();
         self.with_instance(instance, kind, None, |inst| {
             let store = &mut inst.store;
-            let Bound::V13(n) = &inst.bound else {
-                return Ok(Err("not a 1.3 component".into()));
+            let Bound::V20(n) = &inst.bound else {
+                return Ok(Err("not a weave-node 2.0 component".into()));
             };
             let mut c_vals = Vec::with_capacity(cached.len());
             for (name, v) in cached {
@@ -1410,7 +1420,7 @@ impl Backend for WasmBackend {
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {
         let mut inst = self.take()?;
         let r = match &inst.bound {
-            Bound::V13(n) => {
+            Bound::V20(n) => {
                 self.arm(&mut inst.store, None);
                 let r = n.call_migrate(&mut inst.store, kind, from, state);
                 Self::disarm(&mut inst.store);

@@ -1,6 +1,6 @@
 [package]
 name = "weave-node"
-description = "The Rust guest SDK for Weave nodes (weave-node 1.3): one crate builds to a WASM component, a native library, a child process or a compiled-in kernel."
+description = "The Rust guest SDK for Weave nodes (weave-node 2.0): one crate builds to a WASM component, a native library, a child process or a compiled-in kernel."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

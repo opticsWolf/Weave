@@ -357,7 +357,7 @@ fn dynamic_node_and_resident_lifecycle_work() {
     assert_eq!(facts["mode"], json!("vector"));
     let structure = WEAVE_NODES.structure("DynamicResident", &facts, None).unwrap();
     let sj = structure.to_json();
-    assert_eq!(sj["inputs"][0]["datatype"], json!("ndarray"));
+    assert_eq!(sj["inputs"][0]["type"], json!("ndarray"));
     assert_eq!(sj["controls"][0]["name"], json!("dims"));
 
     // Resident compute preserves state across computes & releases cleanly

@@ -161,7 +161,8 @@ impl LibraryBackend {
         if built != wanted {
             return Err(format!("the library was built against {built}; its manifest entry says {revision}"));
         }
-        let calls13 = if wanted_ref.minor >= 3 {
+        let compatibility = wanted_ref.major > 1 || wanted_ref.minor >= 3;
+        let calls13 = if compatibility {
             Some(unsafe {
                 Calls13 {
                     compute_13: sym(lib, "weave_node_compute_13")?,

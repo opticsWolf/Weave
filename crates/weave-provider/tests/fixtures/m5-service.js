@@ -33,17 +33,24 @@ function frame(header) {
 
 function describe(kind) {
     return {
-        format: "weave-declaration-1",
+        format: "weave-declaration-2",
         kind,
         resident: true,
         execution: "threaded",
         meta: {name: kind, class: "Test", description: "Service fixture."},
-        state: {api: 1},
-        outputs: [
-            {name: "pid", datatype: "int"},
-            {name: "count", datatype: "int"},
-            {name: "arg", datatype: "string"},
-        ],
+        ports: {
+            inputs: [],
+            outputs: [
+                {name: "pid", type: "int"},
+                {name: "count", type: "int"},
+                {name: "arg", type: "string"},
+            ],
+        },
+        controls: [],
+        capabilities: [],
+        examples: [],
+        structure: {keys: [], dynamic: false},
+        state: {api: 2},
     };
 }
 
@@ -172,4 +179,4 @@ if (process.env.WEAVE_M5_TEST_ORPHAN_HOST) {
 const contracts = {};
 const craieRpc = args.find(arg => arg.startsWith("--craie-rpc="));
 if (craieRpc) contracts["craie-rpc"] = craieRpc.slice("--craie-rpc=".length);
-frame({op: "hello", revision: "weave-node 1.4", pid: process.pid, contracts});
+frame({op: "hello", revision: "weave-node 2.0", pid: process.pid, contracts});

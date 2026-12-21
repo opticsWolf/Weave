@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use common::cguest::{build_c_guest, zig};
+use common::cguest::{build_c_guest, build_c_guest_major, zig};
 use common::*;
 use weave_core::Value;
 use weave_plugin::Outcome;
@@ -28,6 +28,17 @@ fn kernels11() -> Option<PathBuf> {
         zig()?;
         let out = scratch("c11").join("c_kernels.wasm");
         build_c_guest(&guests().join("kernels11.c"), 1, &out);
+        Some(out)
+    })
+    .clone()
+}
+
+fn kernels20() -> Option<PathBuf> {
+    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
+    P.get_or_init(|| {
+        zig()?;
+        let out = scratch("c20").join("c_kernels20.wasm");
+        build_c_guest_major(&guests().join("kernels11.c"), 2, 0, &out);
         Some(out)
     })
     .clone()
@@ -100,6 +111,31 @@ fn a_1_1_component_loads_computes_and_keeps_its_state() {
     e.set_dirty(id);
     drop(e);
     assert_eq!(doc.request(&c, "count"), Value::Int(42));
+}
+
+#[test]
+fn a_2_0_component_loads_computes_and_keeps_its_state() {
+    let wasm = need!(kernels20());
+    let root = scratch("wasm20");
+    write_set(&root, "ck", "wasm", &wasm, "weave-node 2.0", C_KINDS);
+    let mut host = host();
+    let (components, report) = load(&mut host, &[root]);
+    assert_eq!(report.get("ck").unwrap().outcome, Outcome::Loaded, "{:?}", report.summary());
+    assert_eq!(components.registry.classes(), C_KINDS);
+    let d = components.registry.get("CScale").unwrap().declaration.clone();
+    assert_eq!((d.provider.as_str(), d.language.as_str()), ("wasm", "c"));
+
+    let mut doc = Doc::new(&components.registry);
+    let src = doc.constant(Value::list(vec![Value::Float(1.0), Value::Float(-2.0), Value::Float(0.25)]));
+    let s = doc.add("CScale");
+    doc.wire(&src, "out", &s, "x");
+    assert_eq!(floats(&doc.request(&s, "y")), vec![2.0, -4.0, 0.5]);
+
+    let c = doc.add("CCount");
+    assert_eq!(doc.request(&c, "count"), Value::Int(1));
+    let id = doc.id(&c);
+    doc.engine.lock().unwrap().set_dirty(id);
+    assert_eq!(doc.request(&c, "count"), Value::Int(2));
 }
 
 #[test]

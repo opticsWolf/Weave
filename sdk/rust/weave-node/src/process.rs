@@ -140,7 +140,7 @@ pub fn serve(plugin: &'static Plugin) -> ! {
     serve_inner(plugin, None)
 }
 
-/// Options for a weave-node 1.4 service component.
+/// Options for a weave-node 2.0 service component.
 pub struct ServiceOptions {
     pub contracts: serde_json::Map<String, Json>,
     pub rpc: fn(&str, &Json, &RpcContext) -> Result<Json, Json>,
@@ -323,7 +323,7 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
     if let Some(n) = std::env::var("WEAVE_NODE_THREADS").ok().and_then(|t| t.parse::<usize>().ok()) {
         crate::set_threads(n);
     }
-    let revision = if service.is_some() { "weave-node 1.4" } else { crate::REVISION };
+    let revision = crate::REVISION;
     let mut hello = json!({"op":"hello","revision":revision,"pid":std::process::id(),
                            "crate":plugin.name,"version":plugin.version});
     if let Some(service) = &service {
@@ -498,7 +498,7 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                 plugin.release_all();
                 break;
             }
-            other => error(&out, &format!("{other:?} is not an op of weave-node 1.3")),
+            other => error(&out, &format!("{other:?} is not an op of weave-node 2.0")),
         }
     }
     let _ = out.lock().map(|mut w| w.flush());

@@ -5,9 +5,9 @@ nodes: it exports a handful of functions with C linkage, Weave `dlopen`s it into
 its own process and calls them. No runtime, no build step of ours, no
 serialisation beyond the values on the ports.
 
-The contract is **`weave-node 1.3`**, and `include/weave_node.h` is that
+The contract is **`weave-node 2.0`**, and `include/weave_node.h` is that
 contract's header. It is a copy, byte for byte, of
-[`crates/weave-contracts/contracts/weave-node/1.3/weave_node.h`](../../crates/weave-contracts/contracts/weave-node/1.3/weave_node.h)
+[`crates/weave-contracts/contracts/weave-node/2.0/weave_node.h`](../../crates/weave-contracts/contracts/weave-node/2.0/weave_node.h)
 and `cargo test -p weave-contracts` fails if the two ever differ: never edit the
 copy, edit the contract (which means a new revision) and copy it again.
 
@@ -25,12 +25,12 @@ weave-dev scaffold c my-set        # a set to start from (cpp for C++)
 ## What a library exports
 
 `weave_node.h` declares these; a library that leaves one out is refused at
-`weave_node_revision`, which must answer `"weave-node 1.3"`:
+`weave_node_revision`, which must answer `"weave-node 2.0"`,
 
 | Function | What it is |
 |---|---|
 | `weave_node_revision` | the revision the library was built against; the host binds that one or refuses it |
-| `weave_node_declarations` | every kind's `weave-declaration-1` object, as a JSON list in `out->text` |
+| `weave_node_declarations` | every kind's `weave-declaration-2` object, as a JSON list in `out->text` |
 | `weave_node_compute` | 1.1's evaluation: inputs, params JSON, state, host callbacks → outputs or a failure |
 | `weave_node_compute_13` | 1.3's resident evaluation, with `WeaveHost13` (display, labeled progress, stream, pulse) |
 | `weave_node_migrate` | bring state saved under an older state api forward |
@@ -55,7 +55,7 @@ them in the header's first comment:
 4. **The host never unloads a library**, so a library may keep threads and
    thread-locals between calls.
 5. **The revision is named by the library**, in `weave_node_revision`, and the
-   component's manifest says the same thing (`contract = "weave-node 1.3"`).
+   component's manifest says the same thing (`contract = "weave-node 2.0"`).
 
 Calls come from any host thread, one compute per thread at a time, several at
 once: a kernel must be thread-safe, or must not be shared.

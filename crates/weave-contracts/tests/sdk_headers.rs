@@ -43,7 +43,7 @@ fn first_difference(got: &[u8], want: &[u8]) -> Option<String> {
 
 #[test]
 fn the_c_sdks_header_is_the_contracts() {
-    let contract = root().join("crates/weave-contracts/contracts/weave-node/1.3/weave_node.h");
+    let contract = root().join("crates/weave-contracts/contracts/weave-node/2.0/weave_node.h");
     let sdk = root().join("sdk/c/include/weave_node.h");
     let want = std::fs::read(&contract).unwrap_or_else(|e| panic!("{}: {e}", contract.display()));
     let got = std::fs::read(&sdk).unwrap_or_else(|e| {
@@ -62,18 +62,18 @@ fn the_c_sdks_header_is_the_contracts() {
     );
     // The table embeds that same file, so the two copies answer to one contract.
     let rev = revisions("weave-node")
-        .find(|r| r.major == 1 && r.minor == 3)
-        .expect("weave-node 1.3 is in the table");
+        .find(|r| r.major == 2 && r.minor == 0)
+        .expect("weave-node 2.0 is in the table");
     assert_eq!(
         rev.file("weave_node.h").map(str::as_bytes),
         Some(want.as_slice()),
-        "weave-node 1.3's embedded weave_node.h is not the file in its folder"
+        "weave-node 2.0's embedded weave_node.h is not the file in its folder"
     );
 }
 
 /// The contract's header, as text.
 fn header_text() -> String {
-    let path = root().join("crates/weave-contracts/contracts/weave-node/1.3/weave_node.h");
+    let path = root().join("crates/weave-contracts/contracts/weave-node/2.0/weave_node.h");
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 

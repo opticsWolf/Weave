@@ -25,16 +25,16 @@
 #include "node.h"
 
 static const char DECLARATIONS[] =
-    "[{\"format\":\"weave-declaration-1\",\"kind\":\"CNet\",\"module\":\"net\",\"language\":\"c\","
-    "\"source\":\"definition\",\"meta\":{\"name\":\"CNet\",\"class\":\"Test\"},\"execution\":\"native\","
-    "\"inputs\":[],\"outputs\":[{\"name\":\"code\",\"datatype\":\"float\",\"description\":\"\"}],"
+    "[{\"format\":\"weave-declaration-2\",\"kind\":\"CNet\",\"module\":\"net\",\"language\":\"c\","
+    "\"meta\":{\"name\":\"CNet\",\"class\":\"Test\"},\"execution\":\"native\","
+    "\"ports\":{\"inputs\":[],\"outputs\":[{\"name\":\"code\",\"type\":\"float\",\"description\":\"\"}]},"
     "\"controls\":["
     "{\"kind\":\"text\",\"name\":\"host\",\"label\":\"host\",\"role\":\"INTERNAL\",\"datatype\":\"string\","
     "\"persisted\":true,\"default\":\"localhost\"},"
     "{\"kind\":\"int\",\"name\":\"port\",\"label\":\"port\",\"role\":\"INTERNAL\",\"datatype\":\"int\","
     "\"persisted\":true,\"default\":1}],"
     "\"structure\":{\"keys\":[],\"dynamic\":false},\"capabilities\":[],\"examples\":[],"
-    "\"state\":{\"api\":1,\"signature\":\"\"}}]";
+    "\"state\":{\"api\":2,\"signature\":\"\"}}]";
 
 static int eq(const node_string_t *s, const char *c) {
   size_t n = strlen(c);

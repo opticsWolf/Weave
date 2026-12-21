@@ -1067,7 +1067,8 @@ fn read_process_options(
     let args = read.strings(&raw.args, "args", location);
     let service = match mode.as_deref() {
         Some("service")
-            if provider == ProviderKind::Process && contract.major == 1 && contract.minor >= 4 =>
+            if provider == ProviderKind::Process
+                && (contract.major > 1 || (contract.major == 1 && contract.minor >= 4)) =>
         {
             true
         }
@@ -1075,7 +1076,7 @@ fn read_process_options(
             read.error(
                 "WL310",
                 &format!("{location}.mode"),
-                "service mode requires a weave-node 1.4 process",
+                "service mode requires a weave-node 1.4 or 2.0 process",
             );
             false
         }

@@ -957,7 +957,7 @@ threads = true
 id = "acme.kernels"
 provider = "native"
 path = "bin/acme.dll"
-contract = "weave-node 1.1"
+contract = "weave-node 2.0"
 nodes = ["AcmeGainNode"]
 "#
             ),

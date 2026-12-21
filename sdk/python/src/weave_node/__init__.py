@@ -12,9 +12,9 @@ A node written against this package is plain Python: no Qt, no host
 internals, no dependencies at all. The same file runs
 
 * **in a host's process** -- anything with a Python imports it and reads
-  its declaration (``weave-declaration-1``), as Weave's Python half does;
+  its declaration (``weave-declaration-2``), as Weave's Python half does;
 * **in a worker** -- ``python -m weave_node.worker NODES.py`` speaks
-  ``weave-node 1.3``'s child-process binding over standard input and
+  ``weave-node 2.0``'s child-process binding over standard input and
   output, so a host with no Python of its own (the Rust-only Weave)
   serves a node file, or every module of a plugin set's package, this
   way. A crash takes the worker down, not the host, and a reload starts
@@ -41,7 +41,7 @@ Two ways to write a node:
 ``examples`` are what the conformance lint (tier 2, ``weave-conform``)
 runs; ``capabilities`` what the node uses beyond compute (checked against
 its set's). :func:`declarations` gives a module's declarations
-(``weave-declaration-1``), :func:`check` lints them (tier 1, where the
+(``weave-declaration-2``), :func:`check` lints them (tier 1, where the
 Rust linter is installed) and the code (tier 3, :mod:`weave_node.lint`).
 ``python -m weave_node`` does both from a shell; ``weave-node-py`` is the
 installed command of the same thing.
@@ -136,7 +136,7 @@ def register(cls: type) -> type:
 def node(fn: Optional[Callable] = None, *, outputs: Union[None, str, Sequence[str], Mapping[str, str]] = None,
          name: Optional[str] = None, category: Union[None, str, Sequence[str]] = None, description: str = "",
          tags: Sequence[str] = (), examples: Sequence[Mapping[str, Any]] = (), capabilities: Sequence[str] = (),
-         state_api: int = 1, execution: Execution = Execution.ACTIVE,
+         state_api: int = 2, execution: Execution = Execution.ACTIVE,
          controls: Sequence[Any] = ()) -> Any:
     """Make a node of the function *fn* (see the module's docs): a
     :class:`NodeDef` subclass named after it, registered with Weave.
@@ -308,7 +308,7 @@ def package_definitions(folder: Union[str, os.PathLike]) -> List[type]:
 
 
 def declarations(module: Any, provider: str = "python") -> List[Dict[str, Any]]:
-    """The declarations (``weave-declaration-1``) of *module*'s nodes."""
+    """The declarations (``weave-declaration-2``) of *module*'s nodes."""
     from weave_node.spec.declaration import declare
     out = []
     for defn in definitions(module):

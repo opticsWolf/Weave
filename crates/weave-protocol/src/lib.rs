@@ -44,4 +44,4 @@ pub use value::{FromValue, IntoValue, Value, to_json};
 /// component's interface, `weave_node_revision`, the process's hello). It is
 /// `WEAVE_NODE_REVISION` in `weave_node.h`, and `weave-contracts`' header
 /// parity test holds the two together.
-pub const REVISION: &str = "weave-node 1.3";
+pub const REVISION: &str = "weave-node 2.0";

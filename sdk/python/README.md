@@ -1,9 +1,9 @@
 # weave-node-py
 
-Weave's Python node SDK, standalone: declarative nodes, the `weave-node 1.3`
+Weave's Python node SDK, standalone: declarative nodes, the `weave-node 2.0`
 worker and the node linters, in one package with **no dependencies** and no
 Qt. A node file written against it runs in any host that speaks
-`weave-declaration-1` / `weave-node 1.3` — the Weave app, `weave-control`, or
+`weave-declaration-2` / `weave-node 2.0` — the Weave app, `weave-control`, or
 a Python process of your own.
 
 ```sh
@@ -88,7 +88,7 @@ A definition is validated as its class is created, so a typo in `show_when` or
 ## Running a node file in a worker
 
 ```sh
-python -m weave_node.worker nodes.py     # weave-node 1.3 over stdin/stdout
+python -m weave_node.worker nodes.py     # weave-node 2.0 over stdin/stdout
 ```
 
 The worker serves every `@node` and `NodeDef` the file defines: `hello`,
@@ -125,7 +125,7 @@ from weave_node import load, definitions, declarations, check
 from weave_node.spec import declare, lint
 
 module = load("nodes.py")
-declarations(module)        # weave-declaration-1 for every node in it
+declarations(module)        # weave-declaration-2 for every node in it
 check("nodes.py")           # every tier's findings for the file
 declare(Gain)               # one definition's declaration
 lint(declarations(module))  # tier 1 (needs weave-lint)
@@ -136,7 +136,7 @@ lint(declarations(module))  # tier 1 (needs weave-lint)
 ```text
 src/weave_node/           @node, the worker, the linters, the WASM component builder
 src/weave_node/spec/      definitions: NodeDef, ports, controls, structure, declarations
-src/weave_node/worker.py  the weave-node 1.3 child-process binding
+src/weave_node/worker.py  the weave-node 2.0 child-process binding
 tests/                    unittest, runnable against src/ alone
 ```
 

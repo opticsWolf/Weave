@@ -1,6 +1,6 @@
 # Weave's TypeScript SDK
 
-`@opticswolf/weave-node` is `weave-node 1.3`'s child-process binding in
+`@opticswolf/weave-node` is `weave-node 2.0`'s child-process binding in
 TypeScript: a node file declares its kinds and calls `serve`, and Weave runs it
 as `node FILE` and talks to it over pipes. **No runtime dependencies** — only
 Node's own standard library — and no build step, because Node 23.6 or later
@@ -64,10 +64,10 @@ never re-scaffolded keeps its copy and keeps working as it did.
 
 ## The declaration
 
-`defineNode` keeps the defaults `weave-declaration-1` fills in, and
+`defineNode` keeps the defaults `weave-declaration-2` fills in, and
 `declarationOf(def)` gives the object Weave reads: `format`, `kind`, `module`,
-`language`, `provider` (`process`), `source` (`definition`), `meta`, `execution`,
-`inputs`, `outputs`, `controls`, `structure`, `capabilities`, `examples`,
+`language`, `provider` (`process`), `meta`, `execution`,
+`ports` (`inputs`, `outputs`), `controls`, `structure`, `capabilities`, `examples`,
 `state`. `meta.class` defaults to `Custom` and `meta.title` to the kind.
 
 The builders are typed against that contract's schema:
@@ -144,9 +144,9 @@ maps and unlinks — `/dev/shm` on Linux, the temporary directory elsewhere.
 | `on_finished` (`kind`, `params`, `cached`, `state`) | `hook_result` or `error` |
 | `threads`, `release`, `bye` | — (`bye` exits) |
 
-The child speaks first: `{"op": "hello", "revision": "weave-node 1.3", "pid":
+The child speaks first: `{"op": "hello", "revision": "weave-node 2.0", "pid":
 n}`. The full document is
-[`crates/weave-contracts/contracts/weave-node/1.3/process.md`](../../crates/weave-contracts/contracts/weave-node/1.3/process.md).
+[`crates/weave-contracts/contracts/weave-node/2.0/process.md`](../../crates/weave-contracts/contracts/weave-node/2.0/process.md).
 
 ## Running it elsewhere
 
