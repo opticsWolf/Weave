@@ -4337,7 +4337,8 @@ fn grid_frame_cost(cx: &mut TestAppContext) {
     let screen = s.vcx.update(|w, _| w.viewport_size());
     let (sw, sh) = (f64::from(screen.width), f64::from(screen.height));
     // The densest zoom the dot cap still draws at full detail.
-    let zoom = ((sw * sh) / (weave_view::grid::SPACING.powi(2) * weave_view::grid::MAX_DOTS as f64)).sqrt() * 1.02;
+    let zoom =
+        ((sw * sh) / (weave_view::grid::SPACING.powi(2) * weave_view::grid::MAX_DOTS as f64)).sqrt() * 1.02;
     for style in [GridType::None, GridType::Lines, GridType::Dots, GridType::DotsAccent] {
         s.view.update(&mut s.vcx, |w, _| {
             w.canvas.grid_type = style;
