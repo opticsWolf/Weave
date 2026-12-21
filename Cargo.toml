@@ -26,6 +26,9 @@ members = [
   "plugins/demo-kernels",
   "sdk/rust/weave-node",
   "sdk/rust/weave-node-macros",
+  # D0 agent-operability baseline harness (tools/agent_eval/run.py); kept out of
+  # default-members so the ordinary headless build does not pull Silk.
+  "tools/agent_eval/driver",
 ]
 # Headless default build: excludes `apps/weave-gpui` and `crates/weave-gpui-ext`
 # unless requested via `-p` / `--workspace`, so CI hosts without GUI system

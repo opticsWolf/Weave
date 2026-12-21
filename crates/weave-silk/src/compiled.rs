@@ -194,10 +194,14 @@ pub fn compiled_native_tools() -> ToolFactory {
 /// The sibling binaries a compiled app discovers, and the environment variable
 /// each one names (§8.4: they stay *external* — nothing embeds `onnxruntime`
 /// or `ggml` in-process).
-const SIDECARS: [(&str, &str); 3] =
-    [("SILK_LLAMA_SERVER", "llama-server"), ("SILK_ONNX_SERVE", "silk-onnx-serve"), ("SILK_OKF", "okf")];
+const SIDECARS: [(&str, &str); 4] = [
+    ("SILK_LLAMA_SERVER", "llama-server"),
+    ("SILK_ONNX_SERVE", "silk-onnx-serve"),
+    ("SILK_OKF", "okf"),
+    ("SILK_CANETTE", "canette"),
+];
 
-/// Look for `llama-server`, `silk-onnx-serve` and `okf` in `<exe_dir>/sidecars/`
+/// Look for `llama-server`, `silk-onnx-serve`, `okf` and `canette` in `<exe_dir>/sidecars/`
 /// and name each one found — for a variable that is not already set — so
 /// `SilkRuntime` discovers a bundled sidecar without the person setting
 /// anything (Standing Rule 3).

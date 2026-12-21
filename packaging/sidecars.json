@@ -1,6 +1,6 @@
 {
   "format": "weave-sidecar-manifest-1",
-  "updated": "2026-12-07",
+  "updated": "2026-12-21",
   "sidecars": [
     {
       "name": "llama-server",
@@ -121,42 +121,81 @@
     },
     {
       "name": "okf",
-      "release_tag": "v0.18.1",
+      "release_tag": "v0.21.1",
       "backend": "cli",
       "platform": "windows-x86_64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okfgraph-0.18.1-x86_64-pc-windows-msvc.zip",
-      "sha256": "00bb85fdc7f376578355a692127f0945141ec7b4eaac46b9bc7516925dfee228",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.21.1/okfgraph-0.21.1-x86_64-pc-windows-msvc.zip",
+      "sha256": "1cbf3c98babceb290799d494af3f21319da4c372700ace46027b7b4efc11429d",
       "archive_format": "zip",
       "binary": "okf.exe",
       "install_subdir": "okf",
       "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract)."
+      "notes": "OKFgraph release Silk pins (major.minor must match silk-okf's okfgraph, okf-ops/1 contract)."
     },
     {
       "name": "okf",
-      "release_tag": "v0.18.1",
+      "release_tag": "v0.21.1",
       "backend": "cli",
       "platform": "linux-x86_64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okfgraph-0.18.1-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "19d485a2f54d29e173929ef3a1422c1f70c7fb15c91c255fa6cf22c22067ba1e",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.21.1/okfgraph-0.21.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "d82b00597260843320f964e03f9f2c5e0f18e0af9888f8443cd3b1158cc7655d",
       "archive_format": "tar.gz",
       "binary": "okf",
       "install_subdir": "okf",
       "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract)."
+      "notes": "OKFgraph release Silk pins (major.minor must match silk-okf's okfgraph, okf-ops/1 contract)."
     },
     {
       "name": "okf",
-      "release_tag": "v0.18.1",
+      "release_tag": "v0.21.1",
       "backend": "cli",
       "platform": "macos-aarch64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okfgraph-0.18.1-aarch64-apple-darwin.tar.gz",
-      "sha256": "5510acce1f1b8f32df3dfde0deb375275cc2cca6106064aafbb2ce9d43d981a5",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.21.1/okfgraph-0.21.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "7c8b3dde3dc50cbe1e668f4b62d40aa17a494c6ca8cfa1e9b8fc8625e07121f1",
       "archive_format": "tar.gz",
       "binary": "okf",
       "install_subdir": "okf",
       "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract); upstream publishes no macOS x86_64 archive, so okf is pinned for the three platforms it ships for."
+      "notes": "OKFgraph release Silk pins (major.minor must match silk-okf's okfgraph, okf-ops/1 contract). Upstream publishes no macOS x86_64 archive."
+    },
+    {
+      "name": "canette",
+      "release_tag": "v0.21.1",
+      "backend": "cli",
+      "platform": "windows-x86_64",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.21.1/okfgraph-0.21.1-x86_64-pc-windows-msvc.zip",
+      "sha256": "1cbf3c98babceb290799d494af3f21319da4c372700ace46027b7b4efc11429d",
+      "archive_format": "zip",
+      "binary": "canette.exe",
+      "install_subdir": "canette",
+      "license": "AGPL-3.0-only",
+      "notes": "Canette, the lean session-only server (M1b), from the same OKFgraph archive as okf; Silk prefers it for the workspace session database."
+    },
+    {
+      "name": "canette",
+      "release_tag": "v0.21.1",
+      "backend": "cli",
+      "platform": "linux-x86_64",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.21.1/okfgraph-0.21.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "d82b00597260843320f964e03f9f2c5e0f18e0af9888f8443cd3b1158cc7655d",
+      "archive_format": "tar.gz",
+      "binary": "canette",
+      "install_subdir": "canette",
+      "license": "AGPL-3.0-only",
+      "notes": "Canette, the lean session-only server (M1b), from the same OKFgraph archive as okf; Silk prefers it for the workspace session database."
+    },
+    {
+      "name": "canette",
+      "release_tag": "v0.21.1",
+      "backend": "cli",
+      "platform": "macos-aarch64",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.21.1/okfgraph-0.21.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "7c8b3dde3dc50cbe1e668f4b62d40aa17a494c6ca8cfa1e9b8fc8625e07121f1",
+      "archive_format": "tar.gz",
+      "binary": "canette",
+      "install_subdir": "canette",
+      "license": "AGPL-3.0-only",
+      "notes": "Canette, the lean session-only server (M1b), from the same OKFgraph archive as okf; Silk prefers it for the workspace session database."
     }
   ]
 }

@@ -1,0 +1,195 @@
+{
+  "graph_kinds": {
+    "kinds": 81,
+    "bytes": 139613,
+    "chars": 139431,
+    "est_tokens": 34857,
+    "note": "entire graph.kinds {} result, compact JSON"
+  },
+  "kind_declarations": {
+    "NumpyArrayNode": {
+      "bytes": 2448,
+      "chars": 2448,
+      "est_tokens": 612
+    },
+    "NumpyRangeNDNode": {
+      "bytes": 2982,
+      "chars": 2982,
+      "est_tokens": 745
+    },
+    "NumpyArithmeticNode": {
+      "bytes": 2902,
+      "chars": 2892,
+      "est_tokens": 723
+    },
+    "NumpySignalGeneratorNode": {
+      "bytes": 5597,
+      "chars": 5597,
+      "est_tokens": 1399
+    },
+    "NumpyBasicStatisticsNode": {
+      "bytes": 2035,
+      "chars": 2035,
+      "est_tokens": 508
+    },
+    "NumpyReductionNode": {
+      "bytes": 2367,
+      "chars": 2367,
+      "est_tokens": 591
+    },
+    "NumpyUnaryMathNode": {
+      "bytes": 3541,
+      "chars": 3499,
+      "est_tokens": 874
+    },
+    "AdvancedTextSaverNode": {
+      "bytes": 1994,
+      "chars": 1994,
+      "est_tokens": 498
+    },
+    "TextFileSaveNode": {
+      "bytes": 1416,
+      "chars": 1416,
+      "est_tokens": 354
+    },
+    "StringInputNode": {
+      "bytes": 876,
+      "chars": 874,
+      "est_tokens": 218
+    },
+    "TextFileLoaderNode": {
+      "bytes": 1582,
+      "chars": 1582,
+      "est_tokens": 395
+    },
+    "AdvancedTextLoaderNode": {
+      "bytes": 1901,
+      "chars": 1901,
+      "est_tokens": 475
+    },
+    "GenericDisplayNode": {
+      "bytes": 983,
+      "chars": 981,
+      "est_tokens": 245
+    },
+    "MarkdownDisplayNode": {
+      "bytes": 968,
+      "chars": 968,
+      "est_tokens": 242
+    },
+    "CodeDisplayNode": {
+      "bytes": 887,
+      "chars": 887,
+      "est_tokens": 221
+    },
+    "PolarsExcelReaderNode": {
+      "bytes": 1925,
+      "chars": 1925,
+      "est_tokens": 481
+    },
+    "PolarsTableViewNode": {
+      "bytes": 1183,
+      "chars": 1181,
+      "est_tokens": 295
+    }
+  },
+  "node_describe": {
+    "NumpyArrayNode": {
+      "bytes": 1335,
+      "chars": 1335,
+      "est_tokens": 333
+    },
+    "NumpyRangeNDNode": {
+      "bytes": 2164,
+      "chars": 2164,
+      "est_tokens": 541
+    },
+    "NumpyArithmeticNode": {
+      "bytes": 1111,
+      "chars": 1111,
+      "est_tokens": 277
+    },
+    "NumpySignalGeneratorNode": {
+      "bytes": 2663,
+      "chars": 2663,
+      "est_tokens": 665
+    },
+    "NumpyBasicStatisticsNode": {
+      "bytes": 1038,
+      "chars": 1038,
+      "est_tokens": 259
+    },
+    "NumpyReductionNode": {
+      "bytes": 915,
+      "chars": 915,
+      "est_tokens": 228
+    },
+    "NumpyUnaryMathNode": {
+      "bytes": 915,
+      "chars": 915,
+      "est_tokens": 228
+    },
+    "AdvancedTextSaverNode": {
+      "bytes": 1334,
+      "chars": 1334,
+      "est_tokens": 333
+    },
+    "TextFileSaveNode": {
+      "bytes": 1010,
+      "chars": 1010,
+      "est_tokens": 252
+    },
+    "StringInputNode": {
+      "bytes": 591,
+      "chars": 591,
+      "est_tokens": 147
+    },
+    "TextFileLoaderNode": {
+      "bytes": 942,
+      "chars": 942,
+      "est_tokens": 235
+    },
+    "AdvancedTextLoaderNode": {
+      "bytes": 1233,
+      "chars": 1233,
+      "est_tokens": 308
+    },
+    "GenericDisplayNode": {
+      "bytes": 662,
+      "chars": 656,
+      "est_tokens": 164
+    },
+    "MarkdownDisplayNode": {
+      "bytes": 778,
+      "chars": 778,
+      "est_tokens": 194
+    },
+    "CodeDisplayNode": {
+      "bytes": 835,
+      "chars": 835,
+      "est_tokens": 208
+    },
+    "PolarsExcelReaderNode": {
+      "bytes": 1219,
+      "chars": 1219,
+      "est_tokens": 304
+    },
+    "PolarsTableViewNode": {
+      "bytes": 749,
+      "chars": 749,
+      "est_tokens": 187
+    }
+  },
+  "dynamic_node_describe": {
+    "NumpyArrayNode[dims=2]": {
+      "bytes": 1516,
+      "chars": 1516,
+      "est_tokens": 379
+    },
+    "NumpyRangeNDNode[dims=3]": {
+      "bytes": 3649,
+      "chars": 3649,
+      "est_tokens": 912
+    }
+  }
+}

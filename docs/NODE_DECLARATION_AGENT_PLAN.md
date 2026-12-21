@@ -168,5 +168,28 @@ D1 is the one cross-repo step (Weave, Silk, weave-plugins). D2 and D3 can run in
 3. **D0 runs now**, on `weave-host`'s headless `weave-control` server and Silk's current graph tools, so the baseline predates D1.
 
 D1 notes:
+- **Plugin kind names may be dotted** (`bobine.convert`, `craie.search`): `<plugin>.<name>`, each part an identifier. `weave-lint` WL101 accepts this form, and only for plugin providers. Bundled kinds keep their plain names (point 1).
 - **bobine's convert node** is finished on weave-node 1.4 and ported once, mechanically, after D1 lands. It is not rebased onto a moving 2.0 branch. The same applies to any other plugin kind written before D1.
 - **Choice-token script.** It asserts that every generated token matches `^[a-z0-9_]+$` and is unique within its control. It rewrites `declarations/*.json`, `samples.json` and `structures.json` in one pass, and fails if any old label is left in any of them.
+- **One concept, one token across sibling kinds.** The script takes a shared token table (`std`, `mean`, `true_divide`, …) and uses it in every kind that offers the concept. Labels may differ; tokens may not. D0: `NumpyReductionNode` saves `Std` while the two statistics kinds save `Standard Deviation`, and the model tried `Std` five times on the wrong kind.
+- **Choice refusal is the first D1 deliverable** (A3, §4): `node.set`, `param.set` and `graph.apply` refuse an unknown value with the `{value, label}` list. Silk's `list_node_settings` rows carry the options too. In D0, 13 out-of-option values were accepted with `ok=true`, and both failed runs started this way.
+- **Display nodes say where their content is.** A kind whose result is a display control, not an output port, says so in `kind.describe` (derived: `reads_as: "control:<name>"`), and Silk's `read_output` refusal names that control. D0: 3 refusals from `read_output` on display nodes.
+- **Manual kinds say that evaluation does not press their action.** The derived `trigger` (A4) is `manual` for `*_manual` execution. `kind.describe` and `list_node_settings` state that `evaluate` leaves the action unrun and name the action to call. D0: every `text_file_write` run first tried `TextFileSaveNode`, evaluated it, and wrote nothing.
+
+D4 note:
+- **Plugin `effects` are per kind, not per plugin.** bobine's convert node declares `reads: ["fs"]` and a `writes` entry only when its output goes to a file. embroider kinds declare `net: false` and `gpu` when they use it. Silk's approval prompt (§4) relies on this, so a broad plugin-level effect would ask on every call.
+
+## 8. D0 baseline (2026-12-21)
+
+Report: `docs/analysis/agent-eval-D0.md`; harness `tools/agent_eval/`; raw data `tools/agent_eval/results/D0/`. 10 tasks × 3 runs, Silk `v0.6.0` graph tools, `opencode-go` / `deepseek-v4.1-flash`.
+
+| Metric | D0 |
+|---|---:|
+| Pass rate | 28 / 30 |
+| Mean input / output tokens per run | 237k / 3.3k |
+| Mean tool calls / wall time per run | 23.7 / 40.6 s |
+| `graph.kinds` per run | 1 call, 140 KB (72% of all method bytes) |
+| Out-of-option choice values accepted | 13 |
+| Tool refusals | 4 |
+
+D5 re-runs the same tasks with the same model and compares these rows. The invalid-parameter count only becomes meaningful once D1's choice refusal exists; until then, count accepted out-of-option values from the traces.

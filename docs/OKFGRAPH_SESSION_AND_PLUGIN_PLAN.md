@@ -51,6 +51,7 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 | D9 | **Canette: a lean session-only server, built from the OKFgraph repo, not a fork.** The client half is already lean: Silk and Weave depend on `okfgraph` with `default-features = false, features = ["client"]` (no ONNX Runtime, no embeddings, no graph database). Canette slims the server half: a second binary from the same repo, built without `embed`, `vision` and `producer-sqlite`, plus `okf serve --mode session`, which serves only the session ops (§4.6). No repo split and no shared `okf-server-core` crate until a second server needs the lock, lease and blob code on its own. |
 | D10 | **One general repo for Weave's own plugins, `opticsWolf/weave-plugins` (public, created 2026-12-21).** It holds Craie, `embroider` and bobine, and later first-party plugins, under one roof (§10.1). Silk is not in it: Silk keeps its own repo and ships its own plugin set (§8). Decided 2026-12-21. |
 | D11 | **One inference host: `embroider`, a service plugin in the general repo** (§10.6). It replaces the model half of Silk's `silk-onnx-serve`; bobine's converter becomes its own plugin (O7). These two are the only components that use ONNX Runtime, and they share one copy of the library: both pin `ort =2.0.0-rc.13` with `load-dynamic`, the library ships inside `embroider`'s archive, and the bobine plugin requires that plugin and loads the library from its install directory. Craie and Silk both require `embroider` and reach it over the OpenAI-style `POST /v1/embeddings` (plus rerank and image embeddings) it already serves. Weave, Craie and Silk ban `ort` in their dependency checks. One process means one ONNX Runtime library on disk, one copy of each model in memory, and one embedding model for every vector written into Brocart. Decided 2026-12-21. |
+| D12 | **Brocart (the full OKFgraph server) becomes its own plugin, `opticswolf/brocart`, in `weave-plugins`** (§10.8). It owns the knowledge graphs the way Craie owns code databases: Silk, Craie, the `okf` CLI and IDEs attach to it, and the Brocart node kinds move out of Silk. Its embeddings come from `embroider` over `/v1/embeddings`, not from an ONNX Runtime linked into `okf` (D11). **Canette stays as it is:** a separate lean binary that Silk starts for the session database (transcripts, plans and tasks, run history), shipped next to Silk; it is not linked into Silk. Decided 2026-12-21. |
 
 **Open questions:**
 
@@ -72,7 +73,7 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 | Database | Location | Owner process | Holds | Written by |
 |---|---|---|---|---|
 | **Session** | `<workspace>/.silk/session.okf` | `okf serve`, started by Silk's `OkfDaemonManager` with `--idle-exit` | transcripts, plans and tasks, run history, recall index, large message blobs | the Silk plugin only |
-| **Knowledge graph(s)** (shown in Weave as Brocart graphs) | wherever the user puts them (default `.okfgraph/okfgraph.db`) | `okf serve` (unchanged) | concepts, chunks, images, embeddings | Silk's Brocart nodes and tools; the `okf` CLI; IDEs |
+| **Knowledge graph(s)** (shown in Weave as Brocart graphs) | wherever the user puts them (default `.okfgraph/okfgraph.db`) | `okf serve`; from M4b the Brocart plugin (D12, §10.8) | concepts, chunks, images, embeddings | the Brocart plugin's node kinds; Silk's tools; the `okf` CLI; IDEs |
 | **Code** | the repo's CodeRadar database | `okf serve`, started by CodeRadar | annotations, comments, edit history (provenance chain), optional code-entity vectors | the `craie` plugin |
 
 Plain files are listed in §3.3.
@@ -260,6 +261,12 @@ Acceptance:
 - The session op test suite (`tests/session_ops.rs`) passes against `canette`; a KG op against it is refused with the session-mode error.
 - Binary size and cold start are measured against `okf` and recorded in the release notes.
 - Silk's M2 tests pass with `SILK_CANETTE` set, and with only `okf` available.
+
+As built (2026-12-21):
+- **OKFgraph:** released in 0.21.0 (0.21.1 current). `canette` ships inside each platform archive next to `okf`; there is no separate asset. 23.8 MiB vs 44.7 MiB for `okf`; server cold start about the same (480 vs 486 ms).
+- **Silk** (`dev_okfgraph`, merge `c4d9f2e`): `OkfDaemonManager::ensure_session` resolves `canette` (explicit option, `SILK_CANETTE`, `~/.weave/silk/bin`, `PATH`) and falls back to `okf serve --mode session`; a session-mode refusal is the typed `SessionModeRefused`. CI runs the session tests against both. Canette is the default for the session database in code.
+- **Packaging** (done 2026-12-21): `packaging/sidecars.json` pins `okf` and `canette` from the OKFgraph 0.21.1 archive (`weave-dev sidecar install canette`), and Silk's lookup finds the installer's layout (`~/.weave/silk/bin/canette/canette[.exe]`, Silk `47a6a8c`; before that an installed `okf` was never found either). With M7 the binary moves into Silk's own plugin archive.
+- **To profile:** a full `SessionStore` open measured about 2.9 s with either server, against 0.5 s server start; the rest is Silk's open path (probe, version check, handshake).
 
 ## 5. Silk session store on OKFgraph
 
@@ -531,7 +538,11 @@ These map one for one onto what `silk-gpui`'s `SilkUiBackend` serves today (queu
 ### 9.4 Steps
 
 1. Write the `weave-agent-ui/1` contract and its types. Keep it small and generic.
-2. Build the generic widgets in `lace-widgets`, then release and pin Lace-gpui in Weave's workspace `Cargo.toml`.
+2. Build the generic widgets in `lace-widgets`, then release and pin Lace-gpui in Weave's workspace `Cargo.toml`. Reuse what Lace 0.5 already ships (Weave moves to it on the `lace-0.5` branch first) and build only what is still missing:
+   - transcript markdown and code rendering on `lace-markdown-gpui`'s `MarkdownView` (Mordant);
+   - Craie's tables and reports, and the run queue, on Lace's lazy item views;
+   - numeric displays (stream and metric plots) on `lace-viz`'s `LinePlot`;
+   - still to build: the append-only transcript with tool-call folding, the composer and the decision card.
 3. Build `crates/weave-agent-ui`. Test it against a fake agent plugin that serves the contract from fixtures; this replaces `FakeBackend`.
 4. Silk serves the contract from `silk-weave`. Port `silk-gpui`'s views surface by surface: agent body, prompt composer, decision strip, run queue, access menu, whitelist, stop escalation, docks, and the six `x-silk.*` controls.
 5. Compare each surface by hand against today's compiled-in Silk UI before `weave-silk` is deleted (§8.3 step 6).
@@ -640,6 +651,21 @@ Acceptance:
 - Weave with bobine and `embroider` installed has one ONNX Runtime library on disk.
 - Release `bobine-v0.1.0` (plugin tag; the `bobine` crate keeps its own versions) with Windows, Linux and macOS archives and SHA-256s.
 
+### 10.8 Brocart: the knowledge-graph plugin (milestone M4b, D12)
+
+The full OKFgraph server becomes a plugin set, `plugins/brocart/` (plugin id `opticswolf/brocart`, namespace `brocart.*`), on the Craie pattern (§10.2):
+- **Modes:** service mode under Weave, and `--listen <addr>` standalone with the same discovery file as the other plugins, so Silk, Craie, the `okf` CLI and IDEs find one running owner per graph. It owns one `okf serve`-equivalent server per open graph (locks, leases and `--idle-exit` as today).
+- **Embeddings through `embroider`:** the plugin builds `okfgraph` without its in-process ONNX Runtime and sends embedding, image-embedding and rerank requests to `embroider` (`requires opticswolf/embroider`). That needs an OKFgraph change: an embedding backend that calls an OpenAI-style HTTP endpoint, selected per graph, with the graph's embedding-space pin checked against the model `embroider` reports. Graphs keep their pinned model; a mismatch is refused, never re-embedded silently.
+- **Node kinds** (written on `weave-declaration-2`, after D1): the Brocart nodes that live in Silk today (search, ingest/import, concept and chunk views, re-embed), moved out of Silk with their kind names under `brocart.*`. Silk keeps its agent tools and calls the plugin over RPC (`brocart.*`), as it calls `craie.*`.
+- **Not in scope:** the session database. That stays with Silk and Canette (§4.6, D12).
+- **Silk** requires `opticswolf/brocart` for its knowledge tools; `crates/silk-okf` keeps only the client half.
+
+Acceptance:
+- One Brocart process per Weave session serves every open graph; Silk and Craie attach to it, and a second start finds the first.
+- `cargo tree` for the plugin shows no `ort`; embeddings for a graph come from `embroider`, and the vectors match OKFgraph's in-process embeddings for the same model within tolerance.
+- The moved node kinds pass their `-2` examples (D2) and Silk's knowledge tools pass against the plugin.
+- Release `brocart-v0.1.0` with Windows, Linux and macOS zip archives and SHA-256s.
+
 ## 11. Dependency refresh (milestone M0, started)
 
 | Item | State |
@@ -662,15 +688,16 @@ Acceptance:
 |---|---|---|---|
 | **M0** | Silk, Weave | dependency refresh (§11) | — |
 | **M1** | OKFgraph | schema v12 and session ops, including ranged `blob_get` and `history_reap`; latency bar met; release 0.20.0 (§4) | — |
-| **M1b** | OKFgraph, Silk | Canette: the lean `canette` binary and `okf serve --mode session`; release 0.21.0; Silk's `SessionStore` prefers it (§4.6) | M1, M2 |
+| **M1b** | OKFgraph, Silk | Canette: the lean `canette` binary and `okf serve --mode session`; release 0.21.0; Silk's `SessionStore` prefers it (§4.6). Done 2026-12-21 | M1, M2 |
 | **M2** | Silk, Weave | session store on OKFgraph; Macrame removed (§5). Works with today's compiled-in Silk. | M1 |
 | **M3** | CodeRadar | features, library API, serde types, concurrency; released 0.18.0, then 0.19.0 with multi-project engines (on crates.io 2026-12-21) (§6) | — |
-| **M4a** | weave-plugins, Silk | create the general plugin repo (§10.1); split `silk-onnx-serve` into `embroider` (§10.6) and the bobine plugin (§10.7), both with service and standalone modes and discovery; Silk drops the binary; release both | M5 |
+| **M4a** | weave-plugins, Silk | create the general plugin repo (§10.1); split `silk-onnx-serve` into `embroider` (§10.6) and the bobine plugin (§10.7), both with service and standalone modes and discovery; Silk drops the binary; release both. Repo, both plugins and the Silk side done 2026-12-21; releases wait on zip archives for every platform (Weave's installer unpacks zip only) | M5 |
 | **M4** | weave-plugins (Craie) | Craie v0.1.0 in the general repo: service mode, `rpc = "craie"`, standalone `serve` mode, node kinds, embeddings over `embroider`; CodeRadar multi-project steps 5–6; no MCP (§10) | M3 (CodeRadar 0.19), M4a, M5 |
+| **M4b** | weave-plugins (Brocart), OKFgraph, Silk | Brocart v0.1.0: the knowledge-graph plugin with embeddings over `embroider` (an HTTP embedding backend in OKFgraph), the Brocart node kinds moved out of Silk under `brocart.*`, Silk's knowledge tools over RPC (§10.8, D12) | M4a, M5, D1 |
 | **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5) | — |
 | **M6** | Weave, Lace-gpui | `weave-agent-ui/1` contract, generic Lace widgets, `crates/weave-agent-ui` with a fake-plugin test (§9.1–§9.4 steps 1–3) | M5 |
 | **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed (§8, §9.4 steps 4–5) | M1b, M2, M4, M4a, M5, M6 |
-| **M8** | all | releases: Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.1.x, with `packaging/plugins.json` pairing them and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
+| **M8** | all | releases: Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.1.x, bobine 0.1.x, brocart 0.1.x, with `packaging/plugins.json` pairing them and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
 
 Dropped from the first version of this plan: the stage-1 `silk-weave-ui` pack, the stage-2 `weave-ui 1` declarative protocol, and the old M8/M9.
 
