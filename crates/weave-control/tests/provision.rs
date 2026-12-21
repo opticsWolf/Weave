@@ -115,6 +115,62 @@ fn digest_failure_leaves_no_installed_plugin() {
     assert!(!root.join("installed/fixture/craie").exists());
 }
 
+fn upgrade_fixture(root: &Path) -> Vec<J> {
+    write_set(
+        &root.join("sets"),
+        "silk",
+        &manifest("silk", "0.6.0", "requires = [\"fixture/craie >=0.2,<0.3\"]"),
+    );
+    write_set(&root.join("installed/fixture"), "craie", &manifest("craie", "0.1.1", ""));
+    vec![entry(root, "craie", "0.2.1", &manifest("craie", "0.2.1", ""))]
+}
+
+#[test]
+fn ensure_upgrades_an_unloaded_dependency_and_preserves_its_data() {
+    let root = scratch("upgrade");
+    let entries = upgrade_fixture(&root);
+    let install = root.join("installed/fixture/craie");
+    std::fs::create_dir(install.join("data")).unwrap();
+    std::fs::write(install.join("data/settings"), "keep").unwrap();
+    std::fs::write(install.join("old-build-only"), "remove").unwrap();
+    let (mut control, mut session) = session(&root, entries);
+    let ensured = control.call(&mut session, "plugins.ensure", &json!({"set":"fixture/silk"})).unwrap();
+    assert_eq!(ensured["installed"].as_array().unwrap().len(), 1);
+    assert!(std::fs::read_to_string(install.join("weave-plugin.toml")).unwrap().contains("\"0.2.1\""));
+    assert_eq!(std::fs::read_to_string(install.join("data/settings")).unwrap(), "keep");
+    assert!(!install.join("old-build-only").exists());
+    assert_eq!(std::fs::read_dir(install.parent().unwrap()).unwrap().count(), 1);
+    let loaded = control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    assert_eq!(loaded["loaded"], json!(["fixture/craie", "fixture/silk"]), "{loaded}");
+}
+
+#[test]
+fn ensure_refuses_to_replace_a_loaded_dependency_until_it_is_unloaded() {
+    let root = scratch("loaded-upgrade");
+    let entries = upgrade_fixture(&root);
+    let (mut control, mut session) = session(&root, entries);
+    let loaded = control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    assert_eq!(loaded["loaded"], json!(["fixture/craie"]), "{loaded}");
+    let error = control.call(&mut session, "plugins.ensure", &json!({"set":"fixture/silk"})).unwrap_err();
+    assert!(
+        error.message.contains("fixture/craie 0.1.1")
+            && error.message.contains(">=0.2")
+            && error.message.contains("unload fixture/craie first"),
+        "{error}"
+    );
+    assert!(std::fs::read_to_string(root.join("installed/fixture/craie/weave-plugin.toml"))
+        .unwrap()
+        .contains("\"0.1.1\""));
+    control.call(&mut session, "plugins.unload", &json!({"set":"fixture/craie"})).unwrap();
+    assert_eq!(
+        control.call(&mut session, "plugins.ensure", &json!({"set":"fixture/silk"})).unwrap()["installed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 #[test]
 fn load_refuses_a_mismatched_host_or_child_contract_and_names_both() {
     let root = scratch("pairing");

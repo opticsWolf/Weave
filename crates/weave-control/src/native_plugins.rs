@@ -178,7 +178,13 @@ impl Plugins {
             self.provisioning.as_ref().ok_or_else(|| RpcError::unsupported("no user plugin directory"))?;
         let existing = self.provisioned_versions(provisioning);
         let installed = provisioning
-            .install(id, &self.host.info.weave, &existing, self.host.info.policy)
+            .install(
+                id,
+                &self.host.info.weave,
+                &existing,
+                &self.host.loaded_versions(),
+                self.host.info.policy,
+            )
             .map_err(|error| RpcError::new(RpcError::REFUSED, error))?;
         Ok(json!({"installed":installed}))
     }
@@ -214,18 +220,22 @@ impl Plugins {
             .collect::<BTreeMap<_, _>>();
         existing.extend(self.provisioned_versions(provisioning));
         let installed = provisioning
-            .ensure(manifest, &self.host.info.weave, &existing, self.host.info.policy)
+            .ensure(
+                manifest,
+                &self.host.info.weave,
+                &existing,
+                &self.host.loaded_versions(),
+                self.host.info.policy,
+            )
             .map_err(|error| RpcError::new(RpcError::REFUSED, error))?;
         Ok(json!({"set":full,"installed":installed}))
     }
 
     fn provisioned_versions(&self, provisioning: &Provisioning) -> BTreeMap<String, semver::Version> {
-        let mut installed = weave_plugin::manifest::discover(&provisioning.roots(), self.host.info.policy)
+        weave_plugin::manifest::discover(&provisioning.roots(), self.host.info.policy)
             .into_iter()
             .filter_map(|set| set.manifest.map(|manifest| (manifest.full_id(), manifest.version)))
-            .collect::<BTreeMap<_, _>>();
-        installed.extend(self.host.loaded_versions());
-        installed
+            .collect()
     }
 
     pub(crate) fn rpc_namespaces(&self) -> impl Iterator<Item = &str> {

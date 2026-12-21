@@ -54,10 +54,18 @@ impl Catalog {
     }
 
     pub fn bundled() -> Self {
-        Self::parse(BUNDLED).expect("the bundled plugin catalog is checked in CI")
+        Self::parse_shipped(BUNDLED).expect("the bundled plugin catalog is checked in CI")
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_with_local_archives(text, true)
+    }
+
+    pub fn parse_shipped(text: &str) -> Result<Self, String> {
+        Self::parse_with_local_archives(text, false)
+    }
+
+    fn parse_with_local_archives(text: &str, allow_local: bool) -> Result<Self, String> {
         let mut catalog: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
         if catalog.format != FORMAT {
             return Err(format!("unknown plugin catalog format {:?}; expected {FORMAT}", catalog.format));
@@ -73,7 +81,14 @@ impl Catalog {
                 return Err(format!("{} {} has no archive", release.id, release.version));
             }
             for archive in release.platforms.values() {
-                if !(archive.url.starts_with("https://") || archive.url.starts_with("file://"))
+                if archive.url.starts_with("file://") && !allow_local {
+                    return Err(format!(
+                        "{} {} uses file:// in the shipped catalog; use HTTPS",
+                        release.id, release.version
+                    ));
+                }
+                if !(archive.url.starts_with("https://")
+                    || (allow_local && archive.url.starts_with("file://")))
                     || archive.sha256.len() != 64
                     || !archive.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                 {
@@ -313,12 +328,13 @@ impl Provisioning {
         &self,
         id: &str,
         weave: &Version,
+        installed: &BTreeMap<String, Version>,
         loaded: &BTreeMap<String, Version>,
         policy: Policy,
     ) -> Result<Vec<PathBuf>, String> {
         split_full_id(id)?;
         let constraints = vec![(id.into(), VersionReq::STAR)];
-        self.install_required(constraints, weave, loaded, policy)
+        self.install_required(constraints, weave, installed, loaded, policy)
     }
 
     pub fn ensure(
@@ -326,12 +342,14 @@ impl Provisioning {
         manifest: &Manifest,
         weave: &Version,
         installed: &BTreeMap<String, Version>,
+        loaded: &BTreeMap<String, Version>,
         policy: Policy,
     ) -> Result<Vec<PathBuf>, String> {
         if let Some(release) = self.catalog.pairing(&manifest.full_id(), &manifest.version) {
             release.check_manifest(manifest, weave)?;
         }
         let mut known = installed.keys().cloned().collect::<BTreeSet<_>>();
+        known.extend(loaded.keys().cloned());
         known.extend(self.catalog.plugins.iter().map(|entry| entry.id.clone()));
         let constraints = manifest
             .requires
@@ -343,9 +361,9 @@ impl Provisioning {
                 Ok((id, require.versions.clone()))
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mut installed = installed.clone();
-        installed.insert(manifest.full_id(), manifest.version.clone());
-        self.install_required(constraints, weave, &installed, policy)
+        let mut pinned = loaded.clone();
+        pinned.insert(manifest.full_id(), manifest.version.clone());
+        self.install_required(constraints, weave, installed, &pinned, policy)
     }
 
     fn install_required(
@@ -353,14 +371,19 @@ impl Provisioning {
         mut constraints: Vec<(String, VersionReq)>,
         weave: &Version,
         installed: &BTreeMap<String, Version>,
+        loaded: &BTreeMap<String, Version>,
         policy: Policy,
     ) -> Result<Vec<PathBuf>, String> {
         let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-        for release in installed.iter().filter_map(|(id, version)| self.catalog.pairing(id, version)) {
+        for release in loaded.iter().filter_map(|(id, version)| self.catalog.pairing(id, version)) {
             constraints.extend(release.requires.iter().map(|(id, range)| (id.clone(), range.clone())));
         }
-        let selected = select(&self.catalog, weave, &platform, installed, constraints, BTreeMap::new())?;
-        selected.values().map(|release| self.unpack(release, weave, &platform, policy)).collect()
+        let selection = Selection { catalog: &self.catalog, weave, platform: &platform, installed, loaded };
+        let selected = selection.select(constraints, 0, BTreeMap::new())?;
+        selected
+            .values()
+            .map(|release| self.unpack(release, weave, &platform, policy, installed.get(&release.id)))
+            .collect()
     }
 
     fn unpack(
@@ -369,19 +392,12 @@ impl Provisioning {
         weave: &Version,
         platform: &str,
         policy: Policy,
+        installed_version: Option<&Version>,
     ) -> Result<PathBuf, String> {
         let (publisher, id) = split_full_id(&release.id)?;
         let parent = self.root.join(publisher);
         let install = parent.join(id);
         fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
-        if install.exists() {
-            return Err(format!(
-                "{} {} cannot be installed over {}",
-                release.id,
-                release.version,
-                install.display()
-            ));
-        }
         let stage = tempfile::tempdir_in(&parent).map_err(|error| error.to_string())?;
         let archive = &release.platforms[platform];
         let file = stage.path().join("archive.zip");
@@ -412,26 +428,143 @@ impl Provisioning {
             ));
         }
         release.check_manifest(&manifest, weave)?;
-        fs::rename(files, &install).map_err(|error| format!("{}: {error}", install.display()))?;
+        if let Some(version) = installed_version {
+            let is_directory = fs::symlink_metadata(&install).is_ok_and(|metadata| metadata.is_dir());
+            let previous = is_directory.then(|| FoundSet::read(&install, policy).manifest).flatten();
+            if !previous
+                .is_some_and(|manifest| manifest.full_id() == release.id && manifest.version == *version)
+            {
+                return Err(format!(
+                    "{} {version} cannot be replaced with {} because it is not installed at {}",
+                    release.id,
+                    release.version,
+                    install.display()
+                ));
+            }
+            replace_install(stage, &install, &parent)?;
+        } else {
+            if install.exists() {
+                return Err(format!("{} already exists", install.display()));
+            }
+            fs::rename(files, &install).map_err(|error| format!("{}: {error}", install.display()))?;
+        }
         Ok(install)
     }
 }
 
-fn select<'a>(
+fn replace_install(stage: tempfile::TempDir, install: &Path, parent: &Path) -> Result<(), String> {
+    let staged = stage.path().join("files");
+    let backup = tempfile::tempdir_in(parent).map_err(|error| error.to_string())?;
+    let previous = backup.path().join("previous");
+    let data = previous.join("data");
+    let staged_data = staged.join("data");
+    fs::rename(install, &previous).map_err(|error| format!("{}: {error}", install.display()))?;
+    let mut moved_data = false;
+    let publish = (|| {
+        if data.exists() {
+            if staged_data.exists() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "archive would overwrite plugin data",
+                ));
+            }
+            fs::rename(&data, &staged_data)?;
+            moved_data = true;
+        }
+        fs::rename(&staged, install)
+    })();
+    if let Err(error) = publish {
+        let restore_data = if moved_data { fs::rename(&staged_data, &data) } else { Ok(()) };
+        let restore_install = fs::rename(&previous, install);
+        if restore_data.is_err() {
+            return Err(format!(
+                "{}: {error}; rollback incomplete, staged data at {} and backup directory at {}",
+                install.display(),
+                stage.keep().display(),
+                backup.keep().display()
+            ));
+        }
+        if restore_install.is_err() {
+            return Err(format!(
+                "{}: {error}; rollback incomplete, backup at {}",
+                install.display(),
+                backup.keep().display()
+            ));
+        }
+        return Err(format!("{}: {error}; restored the previous installation", install.display()));
+    }
+    backup.close().map_err(|error| {
+        format!("{} installed, but could not remove the previous version: {error}", install.display())
+    })
+}
+
+struct Selection<'a> {
     catalog: &'a Catalog,
-    weave: &Version,
-    platform: &str,
-    installed: &BTreeMap<String, Version>,
-    mut constraints: Vec<(String, VersionReq)>,
-    selected: BTreeMap<String, &'a Release>,
-) -> Result<BTreeMap<String, &'a Release>, String> {
-    let Some((id, range)) = constraints.pop() else {
-        let existing = installed.iter().filter_map(|(id, version)| catalog.pairing(id, version));
+    weave: &'a Version,
+    platform: &'a str,
+    installed: &'a BTreeMap<String, Version>,
+    loaded: &'a BTreeMap<String, Version>,
+}
+
+impl<'a> Selection<'a> {
+    fn select(
+        &self,
+        constraints: Vec<(String, VersionReq)>,
+        at: usize,
+        selected: BTreeMap<String, &'a Release>,
+    ) -> Result<BTreeMap<String, &'a Release>, String> {
+        let Some((id, range)) = constraints.get(at) else {
+            self.check_calls(&selected)?;
+            return Ok(selected);
+        };
+        if let Some(have) = self.loaded.get(id) {
+            if !range.matches(have) {
+                return Err(format!(
+                    "{id} {have} is installed and loaded, but {id} {range} is required; unload {id} first"
+                ));
+            }
+            return self.select(constraints, at + 1, selected);
+        }
+        if let Some(have) = selected.get(id) {
+            if !range.matches(&have.version) {
+                return Err(format!(
+                    "{id} {range} is required, but {id} {} is already selected",
+                    have.version
+                ));
+            }
+            return self.select(constraints, at + 1, selected);
+        }
+        if self.installed.get(id).is_some_and(|have| range.matches(have)) {
+            return self.select(constraints, at + 1, selected);
+        }
+        let mut failure =
+            format!("no release of {id} {range} fits Weave {} on {}", self.weave, self.platform);
+        for release in self.catalog.plugins.iter().filter(|entry| {
+            entry.id == *id
+                && entry.weave.matches(self.weave)
+                && entry.platforms.contains_key(self.platform)
+                && constraints.iter().all(|(name, range)| name != id || range.matches(&entry.version))
+        }) {
+            let mut next = constraints.clone();
+            next.extend(release.requires.iter().map(|(id, range)| (id.clone(), range.clone())));
+            let mut chosen = selected.clone();
+            chosen.insert(id.clone(), release);
+            match self.select(next, at + 1, chosen) {
+                Ok(compatible) => return Ok(compatible),
+                Err(error) => failure = error,
+            }
+        }
+        Err(failure)
+    }
+
+    fn check_calls(&self, selected: &BTreeMap<String, &Release>) -> Result<(), String> {
+        let existing = self.loaded.iter().filter_map(|(id, version)| self.catalog.pairing(id, version));
         for entry in selected.values().copied().chain(existing) {
             for (contract, want) in &entry.calls {
                 let compatible = entry.requires.keys().any(|id| {
-                    let release =
-                        selected.get(id).copied().or_else(|| catalog.pairing(id, installed.get(id)?));
+                    let release = selected.get(id).copied().or_else(|| {
+                        self.catalog.pairing(id, self.loaded.get(id).or_else(|| self.installed.get(id))?)
+                    });
                     release
                         .and_then(|release| release.contracts.get(contract))
                         .is_some_and(|have| compatible_revision(want, have))
@@ -444,31 +577,8 @@ fn select<'a>(
                 }
             }
         }
-        return Ok(selected);
-    };
-    if let Some(have) = installed.get(&id).or_else(|| selected.get(&id).map(|entry| &entry.version)) {
-        if !range.matches(have) {
-            return Err(format!("{id} {range} is required, but {id} {have} is already selected"));
-        }
-        return select(catalog, weave, platform, installed, constraints, selected);
+        Ok(())
     }
-    let mut failure = format!("no release of {id} {range} fits Weave {weave} on {platform}");
-    for release in catalog.plugins.iter().filter(|entry| {
-        entry.id == id
-            && range.matches(&entry.version)
-            && entry.weave.matches(weave)
-            && entry.platforms.contains_key(platform)
-    }) {
-        let mut next = constraints.clone();
-        next.extend(release.requires.iter().map(|(id, range)| (id.clone(), range.clone())));
-        let mut chosen = selected.clone();
-        chosen.insert(id.clone(), release);
-        match select(catalog, weave, platform, installed, next, chosen) {
-            Ok(compatible) => return Ok(compatible),
-            Err(error) => failure = error,
-        }
-    }
-    Err(failure)
 }
 
 fn fetch(url: &str, file: &Path) -> Result<(), String> {
@@ -538,4 +648,37 @@ fn extract_zip(file: &Path, destination: &Path) -> Result<(), Box<dyn std::error
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_explicit_catalogs_accept_file_urls() {
+        let mut catalog = json!({"format":FORMAT,"plugins":[{
+            "id":"fixture/craie","version":"0.2.1","weave":">=0.2","contracts":{},
+            "platforms":{"linux-x86_64":{"url":"file:///tmp/craie.zip","sha256":"0".repeat(64)}},
+        }]});
+        assert!(Catalog::parse(&catalog.to_string()).is_ok());
+        let error = Catalog::parse_shipped(&catalog.to_string()).unwrap_err();
+        assert!(error.contains("file://") && error.contains("shipped"), "{error}");
+        catalog["plugins"][0]["platforms"]["linux-x86_64"]["url"] = json!("https://example.com/craie.zip");
+        assert!(Catalog::parse_shipped(&catalog.to_string()).is_ok());
+    }
+
+    #[test]
+    fn failed_publish_restores_the_previous_installation() {
+        let parent = tempfile::tempdir().unwrap();
+        let install = parent.path().join("craie");
+        fs::create_dir(&install).unwrap();
+        fs::write(install.join("old.txt"), "old install").unwrap();
+        let stage = tempfile::tempdir_in(parent.path()).unwrap();
+
+        let error = replace_install(stage, &install, parent.path()).unwrap_err();
+        assert!(error.contains("restored the previous installation"), "{error}");
+        assert_eq!(fs::read_to_string(install.join("old.txt")).unwrap(), "old install");
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
 }
