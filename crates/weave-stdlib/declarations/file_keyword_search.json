@@ -67,24 +67,7 @@
   ],
   "examples": [],
   "execution": "threaded_manual",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "files"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "keyword"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "char_limit"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "FileKeywordSearchNode",
   "language": "python",
   "meta": {
@@ -100,17 +83,41 @@
   },
   "module": "weave.library.file_keyword_search",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "dict",
-    "description": "",
-    "name": "results"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "files",
+     "required": true,
+     "type": "list"
+    },
+    {
+     "description": "",
+     "fallback": "control:keyword",
+     "name": "keyword",
+     "required": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "fallback": "control:char_limit",
+     "name": "char_limit",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "results",
+     "streams": false,
+     "type": "dict"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:3716108fe7d1203c70054d8cdc5b6413fbd4fd0a52937734901649c113383ea2"
   },
   "structure": {

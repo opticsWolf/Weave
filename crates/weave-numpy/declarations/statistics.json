@@ -10,17 +10,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Mean",
@@ -88,10 +77,6 @@
     "kind": "choice",
     "label": "Keep Dims",
     "name": "keepdims",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "False",
@@ -144,14 +129,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyAdvancedStatisticsNode",
   "language": "python",
   "meta": {
@@ -173,18 +151,28 @@
   },
   "module": "weave.plugins.numpy.nodes.statistics",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:87a5dbb39a062b70648127ca2dcc82dd814caf947796ed232b1dae286f49d7e8"
+   "api": 2,
+   "signature": "sha256:8455ed146c5ba9a57a142270d05b2bf7c46c6b2b13a8d0e85b288f95628507fc"
   },
   "structure": {
    "dynamic": true,
@@ -204,17 +192,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Mean",
@@ -310,14 +287,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyBasicStatisticsNode",
   "language": "python",
   "meta": {
@@ -339,18 +309,28 @@
   },
   "module": "weave.plugins.numpy.nodes.statistics",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:64e80479b26d689f0d47f3190fb78e8d16901b4aff8e56e97501758d129b9131"
+   "api": 2,
+   "signature": "sha256:f8d03dc7b4fcfb0ba7048d4861ff5a22187e2932956026930a41cfe7eed421b2"
   },
   "structure": {
    "dynamic": false,

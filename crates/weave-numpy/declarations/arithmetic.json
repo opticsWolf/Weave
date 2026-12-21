@@ -10,23 +10,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Add (A + B)",
@@ -100,15 +83,6 @@
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Auto",
@@ -178,19 +152,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyArithmeticNode",
   "language": "python",
   "meta": {
@@ -213,18 +175,35 @@
   },
   "module": "weave.plugins.numpy.nodes.arithmetic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "fallback": "control:B",
+     "name": "B",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:b82005ecb8bfff6348a2fe95a328cb85da78b25ee38b5f77612263b7278ae057"
+   "api": 2,
+   "signature": "sha256:757ca3900dee3359337eb161ca02d5aaa8943da022cb22eb83271e9a823cac9d"
   },
   "structure": {
    "dynamic": false,

@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value as J, json};
 use weave_core::declaration::{
-    CONTROL_KINDS, ControlDecl, Declaration, EXECUTIONS, FORMAT, Meta, OptionDecl, PortDecl, ShowWhen,
-    StateDecl, StructureDecl,
+    CONTROL_KINDS, ControlDecl, Declaration, EXECUTIONS, Effects, FORMAT, Meta, OptionDecl, PortDecl,
+    ShowWhen, StateDecl, StructureDecl, StructureFact,
 };
 
 fn schema() -> J {
@@ -42,8 +42,40 @@ fn full() -> Declaration {
         format: FORMAT.into(),
         kind: "K".into(),
         resident: true,
-        meta: Meta { name: Some("n".into()), supersedes: vec!["Old".into()], ..Default::default() },
-        inputs: vec![PortDecl { name: "x".into(), datatype: "float".into(), description: String::new() }],
+        effects: Effects {
+            reads: vec!["fs".into()],
+            writes: vec!["fs".into()],
+            destructive: true,
+            net: true,
+            gpu: true,
+            deterministic: false,
+            cost: "moderate".into(),
+        },
+        meta: Meta {
+            name: Some("n".into()),
+            summary: Some("s".into()),
+            aliases: vec!["alias".into()],
+            supersedes: vec!["Old".into()],
+            ..Default::default()
+        },
+        inputs: vec![PortDecl {
+            name: "x".into(),
+            datatype: "float".into(),
+            required: Some(true),
+            fallback: Some("control:x".into()),
+            shape_hint: Some("scalar".into()),
+            streams: Some(false),
+            description: String::new(),
+        }],
+        outputs: vec![PortDecl {
+            name: "y".into(),
+            datatype: "float".into(),
+            required: Some(false),
+            fallback: None,
+            shape_hint: None,
+            streams: Some(true),
+            description: String::new(),
+        }],
         controls: vec![ControlDecl {
             kind: "tree".into(),
             name: Some("c".into()),
@@ -63,9 +95,9 @@ fn full() -> Declaration {
             options: Some(vec![OptionDecl {
                 label: "a".into(),
                 value: json!("a"),
-                children: vec![OptionDecl { label: "b".into(), value: json!("b"), children: Vec::new() }],
+                doc: Some("the a option".into()),
+                children: vec![OptionDecl { label: "b".into(), value: json!("b"), ..Default::default() }],
             }]),
-            option_pairs: Some(vec![true]),
             placeholder: Some("p".into()),
             multiline: Some(true),
             mode: Some("file".into()),
@@ -79,12 +111,26 @@ fn full() -> Declaration {
             editable: Some(true),
             checkable: Some(true),
             on_click: Some("go".into()),
+            effect: Some("recompute".into()),
             enabled: Some(true),
             widget_class: Some("W".into()),
         }],
-        structure: StructureDecl { keys: vec!["c".into()], dynamic: true },
+        structure: StructureDecl {
+            keys: vec!["c".into()],
+            dynamic: true,
+            facts: vec![StructureFact {
+                name: "dims".into(),
+                datatype: "int".into(),
+                source: Some("control:dims".into()),
+                minimum: Some(1.0),
+                maximum: Some(8.0),
+                default: Some(json!(1)),
+                doc: Some("Number of dimensions.".into()),
+            }],
+            shape_doc: Some("One per dimension.".into()),
+        },
         native_kernel: Some("k".into()),
-        state: StateDecl { api: 1, signature: "sha256:0".into() },
+        state: StateDecl { api: 2, signature: "sha256:0".into() },
         ..Default::default()
     }
 }
@@ -96,11 +142,14 @@ fn the_schema_names_every_field_the_type_has() {
     assert_eq!(props(&s), keys(&d), "declaration fields");
     let defs = &s["$defs"];
     assert_eq!(props(&defs["meta"]), keys(&d["meta"]), "meta fields");
-    assert_eq!(props(&defs["port"]), keys(&d["inputs"][0]), "port fields");
+    assert_eq!(props(&defs["effects"]), keys(&d["effects"]), "effects fields");
+    assert_eq!(props(&defs["ports"]), keys(&d["ports"]), "ports fields");
+    assert_eq!(props(&defs["port"]), keys(&d["ports"]["inputs"][0]), "port fields");
     assert_eq!(props(&defs["control"]), keys(&d["controls"][0]), "control fields");
     assert_eq!(props(&defs["option"]), keys(&d["controls"][0]["options"][0]), "option fields");
     assert_eq!(props(&defs["control"]["properties"]["show_when"]), keys(&d["controls"][0]["show_when"]));
     assert_eq!(props(&defs["structure"]), keys(&d["structure"]), "structure fields");
+    assert_eq!(props(&defs["structure_fact"]), keys(&d["structure"]["facts"][0]), "structure fact fields");
     assert_eq!(props(&defs["state"]), keys(&d["state"]), "state fields");
 }
 

@@ -10,48 +10,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Sin",
@@ -225,15 +183,6 @@
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Auto",
@@ -284,14 +233,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyUnaryMathNode",
   "language": "python",
   "meta": {
@@ -316,18 +258,28 @@
   },
   "module": "weave.plugins.numpy.nodes.unary_math",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:1480588f56183a961204cd7979e49131ec488c8e4c748e79183d3187de09c082"
+   "api": 2,
+   "signature": "sha256:f4eed20d9ca9cfaa9a64d96abaa51526e8ddfd011cc6c45e23c8aa7c6f209125"
   },
   "structure": {
    "dynamic": false,

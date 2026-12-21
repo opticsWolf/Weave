@@ -50,24 +50,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "start"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "stop"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "step"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "IntRangeListNode",
   "language": "python",
   "meta": {
@@ -89,17 +72,42 @@
   },
   "module": "weave.library.list_generators",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "list"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:start",
+     "name": "start",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "",
+     "fallback": "control:stop",
+     "name": "stop",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "",
+     "fallback": "control:step",
+     "name": "step",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:a66628fe2a2f6239db96b977f22208f66708693756fba71cdca9025907f9466e"
   },
   "structure": {
@@ -161,24 +169,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "start"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "stop"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "step"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "FloatRangeListNode",
   "language": "python",
   "meta": {
@@ -200,17 +191,42 @@
   },
   "module": "weave.library.list_generators",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "list"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:start",
+     "name": "start",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:stop",
+     "name": "stop",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:step",
+     "name": "step",
+     "required": false,
+     "type": "float"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:1285bf17909521a44762d47503292b043ec1c7b7d29ebebe33192aa482cc8001"
   },
   "structure": {

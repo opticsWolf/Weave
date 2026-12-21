@@ -19,8 +19,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "FilePathInputNode",
   "language": "python",
   "meta": {
@@ -41,17 +40,20 @@
   },
   "module": "weave.library.paths",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "path"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:e37ee9d4d521b977de731870a914e370d6436ebb17b6e548a9fc2ca73b94ccd4"
   },
   "structure": {
@@ -79,8 +81,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "FolderPathInputNode",
   "language": "python",
   "meta": {
@@ -102,17 +103,20 @@
   },
   "module": "weave.library.paths",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "dirpath",
-    "description": "",
-    "name": "path"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "path",
+     "streams": false,
+     "type": "dirpath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:2df2bc7d3a1366ff084241eda27572fa4261714413b2fba818d1659d51cd68a2"
   },
   "structure": {
@@ -125,19 +129,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "pathbase",
-    "description": "",
-    "name": "folder"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "filename"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "PathJoinNode",
   "language": "python",
   "meta": {
@@ -159,17 +151,33 @@
   },
   "module": "weave.library.paths",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "path_out"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "folder",
+     "required": true,
+     "type": "pathbase"
+    },
+    {
+     "description": "",
+     "name": "filename",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "path_out",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:639ba1e9e68fc1b1d4b6ceea17586728593e5be97d6fc7c3a027cd3d8097b1e4"
   },
   "structure": {
@@ -182,14 +190,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "path_in"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "PathSplitNode",
   "language": "python",
   "meta": {
@@ -211,22 +212,33 @@
   },
   "module": "weave.library.paths",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "dirpath",
-    "description": "",
-    "name": "folder"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "filename"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "path_in",
+     "required": true,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "folder",
+     "streams": false,
+     "type": "dirpath"
+    },
+    {
+     "description": "",
+     "name": "filename",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:c5c9ac842bf1b5505dce866322184ca79acd7e9419e8fb0ee11655e8e0476917"
   },
   "structure": {
@@ -239,14 +251,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "path_in"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "FileNameResolverNode",
   "language": "python",
   "meta": {
@@ -268,27 +273,39 @@
   },
   "module": "weave.library.paths",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "filename"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "stem"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "extension"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "path_in",
+     "required": true,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "filename",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "stem",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "extension",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:7d8b871c900c3c42697150921f8e1ef73f44a826dc21f0d1502c869f712a7897"
   },
   "structure": {
@@ -301,14 +318,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "pathbase",
-    "description": "",
-    "name": "path_in"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "PathResolverNode",
   "language": "python",
   "meta": {
@@ -329,17 +339,27 @@
   },
   "module": "weave.library.paths",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "pathbase",
-    "description": "",
-    "name": "path_out"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "path_in",
+     "required": true,
+     "type": "pathbase"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "path_out",
+     "streams": false,
+     "type": "pathbase"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:f7a4b67afc0281956abcdaf7758797e1a40f6bf00792cdd044068823fa88535e"
   },
   "structure": {

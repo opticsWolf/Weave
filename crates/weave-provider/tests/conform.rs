@@ -562,9 +562,9 @@ fn conform_catches_invalid_dynamic_shapes_and_failed_hooks_as_wl212_and_wl213() 
         format: FORMAT.into(),
         kind: "Faulty".into(),
         execution: "native".into(),
-        outputs: vec![PortDecl { name: "out".into(), datatype: "float".into(), description: String::new() }],
+        outputs: vec![PortDecl { name: "out".into(), datatype: "float".into(), ..Default::default() }],
         controls: vec![ControlDecl { kind: "dynamic".into(), ..Default::default() }],
-        structure: StructureDecl { keys: vec!["mode".into()], dynamic: true },
+        structure: StructureDecl { keys: vec!["mode".into()], dynamic: true, ..Default::default() },
         examples: vec![serde_json::json!({"outputs": {"out": 1.0}, "action": "go", "on_finished": true})],
         ..Default::default()
     };

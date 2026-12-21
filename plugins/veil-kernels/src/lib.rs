@@ -400,7 +400,7 @@ pub fn entries() -> Vec<Entry> {
     let port = |name: &str, datatype: &str| PortDecl {
         name: name.into(),
         datatype: datatype.into(),
-        description: String::new(),
+        ..Default::default()
     };
     let choice = |name: &str, label: &str, opts: &[&str]| ControlDecl {
         kind: "choice".into(),
@@ -413,10 +413,9 @@ pub fn entries() -> Vec<Entry> {
         default: Some(json!(opts[0])),
         options: Some(
             opts.iter()
-                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), children: Vec::new() })
+                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), ..Default::default() })
                 .collect(),
         ),
-        option_pairs: Some(vec![false; opts.len()]),
         debounce_ms: Some(0),
         ..Default::default()
     };
@@ -427,7 +426,6 @@ pub fn entries() -> Vec<Entry> {
         module: "veil.solve".into(),
         language: "rust".into(),
         provider: "native".into(),
-        source: "native".into(),
         meta: Meta {
             name: Some("Solve".into()),
             title: Some("Solve".into()),

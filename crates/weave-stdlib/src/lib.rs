@@ -86,7 +86,6 @@ impl Suite {
                 // The node runs natively now; what it is and saves is V6's.
                 d.language = "rust".into();
                 d.provider = "native".into();
-                d.source = "native".into();
                 d.native_kernel = Some(d.kind.clone());
                 by_kind.insert(d.kind.clone(), Arc::new(d));
             }

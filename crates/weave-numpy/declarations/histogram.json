@@ -10,10 +10,6 @@
     "kind": "choice",
     "label": "Bin Mode",
     "name": "bin_mode",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Auto Rule",
@@ -35,16 +31,6 @@
     "kind": "choice",
     "label": "Rule",
     "name": "bin_rule",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "auto",
@@ -120,10 +106,6 @@
     "kind": "choice",
     "label": "Range Limit",
     "name": "use_range",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Data Extents (Auto)",
@@ -198,14 +180,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyHistogramNode",
   "language": "python",
   "meta": {
@@ -227,23 +202,34 @@
   },
   "module": "weave.plugins.numpy.nodes.histogram",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "counts"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "bin_edges"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "counts",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "bin_edges",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:bee565fe6ea561c7fbaeb3705b163284a7c3bf90982e3ff9639747ccd38b0095"
+   "api": 2,
+   "signature": "sha256:966c01a0101e045967743153040806a8365c7ed2e06c4a37c53194a52c560542"
   },
   "structure": {
    "dynamic": false,
@@ -261,10 +247,6 @@
     "kind": "choice",
     "label": "Mode",
     "name": "axis_mode",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Flattened Array",
@@ -298,14 +280,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyUniqueNode",
   "language": "python",
   "meta": {
@@ -327,28 +302,40 @@
   },
   "module": "weave.plugins.numpy.nodes.histogram",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "values"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "counts"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "inverse_indices"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "values",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "counts",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "inverse_indices",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:f421a3bc7d2902a336b5929753c07db6de14a72d653aedf1e3efadebb8775d8d"
+   "api": 2,
+   "signature": "sha256:bcd0f5a8e9685ed119f6213c8155c62c32712c38c3ebc750ddb071de24320efc"
   },
   "structure": {
    "dynamic": true,

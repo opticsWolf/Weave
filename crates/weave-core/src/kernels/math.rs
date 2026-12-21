@@ -478,7 +478,7 @@ impl Kernel for UnaryMath {
 }
 
 fn port(name: &str, datatype: &str) -> PortDecl {
-    PortDecl { name: name.into(), datatype: datatype.into(), description: String::new() }
+    PortDecl { name: name.into(), datatype: datatype.into(), ..Default::default() }
 }
 
 fn choice_control(name: &str, label: &str, ops: &[&str]) -> ControlDecl {
@@ -493,10 +493,9 @@ fn choice_control(name: &str, label: &str, ops: &[&str]) -> ControlDecl {
         default: Some(json!(ops[0])),
         options: Some(
             ops.iter()
-                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), children: Vec::new() })
+                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), ..Default::default() })
                 .collect(),
         ),
-        option_pairs: Some(vec![false; ops.len()]),
         debounce_ms: Some(0),
         ..Default::default()
     }

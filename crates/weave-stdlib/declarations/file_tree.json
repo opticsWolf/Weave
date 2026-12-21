@@ -31,14 +31,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "dirpath_list",
-    "description": "",
-    "name": "root_paths"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "FileSelectorNode",
   "language": "python",
   "meta": {
@@ -60,22 +53,33 @@
   },
   "module": "weave.library.file_tree",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "file_permissions",
-    "description": "",
-    "name": "permissions"
-   },
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "selected_files"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "root_paths",
+     "required": true,
+     "type": "dirpath_list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "permissions",
+     "streams": false,
+     "type": "file_permissions"
+    },
+    {
+     "description": "",
+     "name": "selected_files",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:0556ccc424d83156768d94930f8f46ec64ff2b0e1e9e1740d25a0f21d5ae7153"
   },
   "structure": {

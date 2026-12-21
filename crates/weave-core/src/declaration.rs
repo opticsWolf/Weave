@@ -18,29 +18,30 @@
 //! control schema alone (`spec_render` does it for Qt).
 //!
 //! ```json
-//! {"format": "weave-declaration-1", "kind": "MultiIntOutputNode",
+//! {"format": "weave-declaration-2", "kind": "MultiIntOutputNode",
 //!  "module": "weave.library.multi_output", "language": "python",
-//!  "provider": "python", "source": "definition",
+//!  "provider": "python",
 //!  "meta": {"name": "Multi Int", "class": "Basic", "subclass": "MultiOutput", ...},
 //!  "execution": "active",
-//!  "inputs": [{"name": "count", "datatype": "int", "description": ""}],
-//!  "outputs": [],
+//!  "ports": {"inputs": [{"name": "count", "type": "int", ...}], "outputs": []},
 //!  "controls": [{"kind": "int", "name": "count", "label": "Count", "role": "BIDIRECTIONAL",
 //!                "datatype": "int", "default": 2, "minimum": 1, "maximum": 32, ...},
 //!               {"kind": "separator"}, {"kind": "dynamic"}],
 //!  "structure": {"keys": ["count"], "dynamic": true},
+//!  "effects": {"reads": [], "writes": [], "deterministic": true, "cost": "cheap"},
 //!  "capabilities": [], "examples": [], "native_kernel": null,
-//!  "state": {"api": 1, "signature": "sha256:…"}}
+//!  "state": {"api": 2, "signature": "sha256:…"}}
 //! ```
 //!
 //! **The state signature** names the shape of what a node saves: its
-//! ports, its persisted controls (name, kind, value type) and what decides
-//! its dynamic shape. Defaults, ranges, labels and layout are not part of
-//! it: changing them does not change what a saved file holds. A change of
-//! the signature without a bump of `state.api` is what `weave-lint`
-//! reports against a state manifest. It is computed the same way in every
-//! language: SHA-256 over the canonical JSON of [`Declaration::state_shape`]
-//! (sorted keys, no spaces; the shape holds only strings and lists).
+//! ports, its persisted controls (name, kind, value type and, for a
+//! choice, its option values) and what decides its dynamic shape. Defaults,
+//! ranges, labels and layout are not part of it: changing them does not
+//! change what a saved file holds. A change of the signature without a bump
+//! of `state.api` is what `weave-lint` reports against a state manifest. It
+//! is computed the same way in every language: SHA-256 over the canonical
+//! JSON of [`Declaration::state_shape`] (sorted keys, no spaces; the shape
+//! holds only strings and lists).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as J, json};
@@ -49,7 +50,7 @@ use crate::node::{NodeSpec, Role};
 use crate::value::Value;
 
 /// The declaration format this module reads and writes.
-pub const FORMAT: &str = "weave-declaration-1";
+pub const FORMAT: &str = "weave-declaration-2";
 
 /// The control kinds a renderer must know (`weave.spec.fields`), plus
 /// `widget`: a control a probe of a hand-written node found and could not
@@ -131,8 +132,7 @@ pub fn is_valid_control_kind(kind: &str) -> bool {
 pub const EXECUTIONS: [&str; 7] =
     ["active", "manual", "threaded", "threaded_manual", "process", "process_manual", "native"];
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Declaration {
     pub format: String,
     /// The node kind: the class name graph files save.
@@ -143,18 +143,14 @@ pub struct Declaration {
     pub language: String,
     /// The provider that runs it (`python`, `native`, `wasm`, `process`).
     pub provider: String,
-    /// How this declaration was made: `definition` (a declarative
-    /// definition), `probe` (read from a live hand-written node) or
-    /// `native` (a native kernel's spec).
-    pub source: String,
     pub meta: Meta,
     pub execution: String,
     /// The node's instance lives on between computes where it runs in a
-    /// worker (a `NodeDef`'s `resident = True`; weave-node 1.2-draft):
-    /// for a node that loads a model or opens a file once. Written only
-    /// when true.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// worker (a `NodeDef`'s `resident = True`): for a node that loads a
+    /// model or opens a file once. Written only when true.
     pub resident: bool,
+    /// What the node does to the world outside its ports.
+    pub effects: Effects,
     pub inputs: Vec<PortDecl>,
     pub outputs: Vec<PortDecl>,
     /// The control schema, in form order.
@@ -170,28 +166,192 @@ pub struct Declaration {
     pub state: StateDecl,
 }
 
+/// What a node does beyond its ports. The defaults describe a pure,
+/// deterministic, cheap node.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    /// Capabilities the node reads through (`fs`, `net`, ...).
+    pub reads: Vec<String>,
+    /// Capabilities the node writes through.
+    pub writes: Vec<String>,
+    /// Whether a run can destroy data it did not create.
+    pub destructive: bool,
+    pub net: bool,
+    pub gpu: bool,
+    pub deterministic: bool,
+    /// `cheap`, `moderate` or `expensive`.
+    pub cost: String,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Effects {
+            reads: Vec::new(),
+            writes: Vec::new(),
+            destructive: false,
+            net: false,
+            gpu: false,
+            deterministic: true,
+            cost: "cheap".into(),
+        }
+    }
+}
+
+impl Effects {
+    pub fn is_default(&self) -> bool {
+        *self == Effects::default()
+    }
+}
+
+/// One input or output port. `type` is `datatype` in Rust for the engine's
+/// existing spelling; the wire calls it `type`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PortDecl {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub datatype: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub streams: Option<bool>,
+    pub description: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct PortsDecl {
+    inputs: Vec<PortDecl>,
+    outputs: Vec<PortDecl>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct DeclarationWire {
+    format: String,
+    kind: String,
+    module: String,
+    language: String,
+    provider: String,
+    meta: Meta,
+    execution: String,
+    resident: bool,
+    effects: Effects,
+    capabilities: Vec<String>,
+    ports: PortsDecl,
+    controls: Vec<ControlDecl>,
+    structure: StructureDecl,
+    examples: Vec<J>,
+    native_kernel: Option<String>,
+    state: StateDecl,
+}
+
+impl Serialize for Declaration {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DeclarationWireRef {
+            format: &self.format,
+            kind: &self.kind,
+            module: &self.module,
+            language: &self.language,
+            provider: &self.provider,
+            meta: &self.meta,
+            execution: &self.execution,
+            resident: self.resident,
+            effects: if self.effects.is_default() { None } else { Some(&self.effects) },
+            capabilities: &self.capabilities,
+            ports: PortsDeclRef { inputs: &self.inputs, outputs: &self.outputs },
+            controls: &self.controls,
+            structure: &self.structure,
+            examples: &self.examples,
+            native_kernel: &self.native_kernel,
+            state: &self.state,
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(Serialize)]
+struct PortsDeclRef<'a> {
+    inputs: &'a [PortDecl],
+    outputs: &'a [PortDecl],
+}
+
+#[derive(Serialize)]
+struct DeclarationWireRef<'a> {
+    format: &'a str,
+    kind: &'a str,
+    module: &'a str,
+    language: &'a str,
+    provider: &'a str,
+    meta: &'a Meta,
+    execution: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    resident: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effects: Option<&'a Effects>,
+    capabilities: &'a [String],
+    ports: PortsDeclRef<'a>,
+    controls: &'a [ControlDecl],
+    structure: &'a StructureDecl,
+    examples: &'a [J],
+    native_kernel: &'a Option<String>,
+    state: &'a StateDecl,
+}
+
+impl<'de> Deserialize<'de> for Declaration {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = DeclarationWire::deserialize(deserializer)?;
+        if wire.format != FORMAT {
+            return Err(serde::de::Error::custom(format!(
+                "unsupported declaration format {:?}: this reader reads {FORMAT:?}",
+                wire.format
+            )));
+        }
+        Ok(Declaration {
+            format: wire.format,
+            kind: wire.kind,
+            module: wire.module,
+            language: wire.language,
+            provider: wire.provider,
+            meta: wire.meta,
+            execution: wire.execution,
+            resident: wire.resident,
+            effects: wire.effects,
+            inputs: wire.ports.inputs,
+            outputs: wire.ports.outputs,
+            controls: wire.controls,
+            structure: wire.structure,
+            capabilities: wire.capabilities,
+            examples: wire.examples,
+            native_kernel: wire.native_kernel,
+            state: wire.state,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Meta {
     pub name: Option<String>,
     pub class: Option<String>,
     pub subclass: Option<String>,
+    /// One line, for an index row.
+    pub summary: Option<String>,
     pub description: Option<String>,
     pub tags: Vec<String>,
+    /// Short names search finds this kind by.
+    pub aliases: Vec<String>,
     pub icon: Option<String>,
     /// The title a fresh node gets.
     pub title: Option<String>,
     pub version: Option<J>,
     /// Class names this kind replaces (old saves load as it).
     pub supersedes: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PortDecl {
-    pub name: String,
-    pub datatype: String,
-    pub description: String,
 }
 
 /// One row of the control schema. `kind` says which fields apply.
@@ -234,10 +394,6 @@ pub struct ControlDecl {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<OptionDecl>>,
-    /// Per option: stored as its value (`true`) or shown and stored as its
-    /// label text (`false`, a bare string option).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub option_pairs: Option<Vec<bool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
     /// A `text` control edited in a box of several lines (Enter starts a
@@ -280,6 +436,9 @@ pub struct ControlDecl {
     pub checkable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_click: Option<String>,
+    /// What pressing an action does (`recompute`, `run`, ...); display only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// A probed control's widget class, when its kind is `widget`.
@@ -305,6 +464,9 @@ impl ControlDecl {
 pub struct OptionDecl {
     pub label: String,
     pub value: J,
+    /// What the option means, for an agent reading the control.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
     /// A `tree` item's children.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<OptionDecl>,
@@ -326,6 +488,32 @@ pub struct StructureDecl {
     /// Ports and controls beyond the declared ones come and go with the
     /// keys (R6).
     pub dynamic: bool,
+    /// What a dynamic node's facts are built from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<StructureFact>,
+    /// One paragraph describing the shape the facts produce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape_doc: Option<String>,
+}
+
+/// One fact a dynamic node's shape depends on.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StructureFact {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub datatype: String,
+    /// Where the fact comes from (`control:dims`, `input:A`).
+    #[serde(rename = "from", skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<J>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -349,7 +537,15 @@ impl Declaration {
             .filter(|c| c.is_value() && c.persisted != Some(false))
             .filter_map(|c| {
                 let name = c.name.as_ref()?;
-                Some(json!([name, c.kind, c.datatype.clone().unwrap_or_default()]))
+                let datatype = c.datatype.clone().unwrap_or_default();
+                if c.kind == "choice"
+                    && let Some(options) = &c.options
+                {
+                    let values: Vec<&J> = options.iter().map(|o| &o.value).collect();
+                    Some(json!([name, c.kind, datatype, values]))
+                } else {
+                    Some(json!([name, c.kind, datatype]))
+                }
             })
             .collect();
         json!({
@@ -402,10 +598,19 @@ impl Declaration {
                 }
             })
             .collect();
-        let port = |p: &crate::node::PortSpec| PortDecl {
-            name: p.name.clone(),
-            datatype: p.datatype.clone(),
-            description: String::new(),
+        let port = |p: &crate::node::PortSpec| {
+            let fallback = spec
+                .params
+                .iter()
+                .find(|q| q.name == p.name && q.role.backs_input())
+                .map(|_| format!("control:{}", p.name));
+            PortDecl {
+                name: p.name.clone(),
+                datatype: p.datatype.clone(),
+                required: Some(fallback.is_none()),
+                fallback,
+                ..Default::default()
+            }
         };
         let mut decl = Declaration {
             format: FORMAT.into(),
@@ -413,7 +618,6 @@ impl Declaration {
             module: kind.into(),
             language: "rust".into(),
             provider: "native".into(),
-            source: "native".into(),
             meta: Meta {
                 name: Some(spec.title.clone()),
                 title: Some(spec.title.clone()),
@@ -430,9 +634,10 @@ impl Declaration {
             structure: StructureDecl {
                 keys: spec.structure_keys.clone(),
                 dynamic: !spec.structure_keys.is_empty(),
+                ..Default::default()
             },
             native_kernel: Some(kind.into()),
-            state: StateDecl { api: 1, signature: String::new() },
+            state: StateDecl { api: 2, signature: String::new() },
             ..Default::default()
         };
         decl.state.signature = decl.signature();
@@ -619,7 +824,7 @@ mod tests {
             format: FORMAT.into(),
             kind: "ExtNode".into(),
             execution: "native".into(),
-            inputs: vec![PortDecl { name: "x".into(), datatype: "float".into(), description: String::new() }],
+            inputs: vec![PortDecl { name: "x".into(), datatype: "float".into(), ..Default::default() }],
             controls: vec![
                 ControlDecl {
                     kind: "x-acme.custom_slider".into(),
@@ -644,8 +849,8 @@ mod tests {
                     role: Some("INTERNAL".into()),
                     datatype: Some("string".into()),
                     options: Some(vec![
-                        OptionDecl { label: "First".into(), value: json!("first"), children: Vec::new() },
-                        OptionDecl { label: "Second".into(), value: json!("second"), children: Vec::new() },
+                        OptionDecl { label: "First".into(), value: json!("first"), ..Default::default() },
+                        OptionDecl { label: "Second".into(), value: json!("second"), ..Default::default() },
                     ]),
                     default: None,
                     ..Default::default()
@@ -721,6 +926,17 @@ mod tests {
         assert!(!spec.params[1].persist, "ACTION extension control must have persist=false");
         assert_eq!(spec.params[2].role, Role::Internal);
         assert!(spec.params[2].persist, "INTERNAL extension control must have persist=true");
+    }
+
+    #[test]
+    fn a_declaration_1_record_is_refused_naming_the_format() {
+        let err = serde_json::from_str::<Declaration>(
+            r#"{"format":"weave-declaration-1","kind":"Old","inputs":[]}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("weave-declaration-1"), "{err}");
+        assert!(err.contains(FORMAT), "{err}");
     }
 
     #[test]

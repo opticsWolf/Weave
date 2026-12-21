@@ -19,14 +19,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyArraySlicerNode",
   "language": "python",
   "meta": {
@@ -49,17 +42,27 @@
   },
   "module": "weave.plugins.numpy.nodes.slicer",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:0948cdb59e2fa148d314ad2702edb4e94f54642a00b763e5f2a37ddcc6e8980e"
   },
   "structure": {

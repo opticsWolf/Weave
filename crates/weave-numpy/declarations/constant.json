@@ -10,23 +10,6 @@
     "kind": "choice",
     "label": "Constant",
     "name": "constant",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "π",
@@ -109,8 +92,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "MathConstantNode",
   "language": "python",
   "meta": {
@@ -139,18 +121,21 @@
   },
   "module": "weave.plugins.numpy.nodes.constant",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "value"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "value",
+     "streams": false,
+     "type": "float"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:b7a22118197ff8d70d3c0bb5bb4bea306f8c2ef4641f1f319c34421c301409ab"
+   "api": 2,
+   "signature": "sha256:0a729ac4ddd2cc889f35f882371278471cacef1d6ec45f9a29725571070fe400"
   },
   "structure": {
    "dynamic": false,
@@ -168,29 +153,6 @@
     "kind": "choice",
     "label": "Constant",
     "name": "constant",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "c  — Speed of light",
@@ -297,8 +259,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "ScientificConstantNode",
   "language": "python",
   "meta": {
@@ -326,18 +287,21 @@
   },
   "module": "weave.plugins.numpy.nodes.constant",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "value"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "value",
+     "streams": false,
+     "type": "float"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:b7a22118197ff8d70d3c0bb5bb4bea306f8c2ef4641f1f319c34421c301409ab"
+   "api": 2,
+   "signature": "sha256:59943526d352bd66041c0c4b2a6f8e3c6e2e85cdd8ba82aab3d834238d2e2883"
   },
   "structure": {
    "dynamic": false,

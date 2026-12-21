@@ -20,8 +20,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "IntInputNode",
   "language": "python",
   "meta": {
@@ -43,17 +42,20 @@
   },
   "module": "weave.library.basic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "value"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "value",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:5eff99c6cc794c0c635d17b6eeddbbd015bee400e03c5915991b872e86cc7934"
   },
   "structure": {
@@ -83,8 +85,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "FloatInputNode",
   "language": "python",
   "meta": {
@@ -105,17 +106,20 @@
   },
   "module": "weave.library.basic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "value"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "value",
+     "streams": false,
+     "type": "float"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:01fbe4af9c514b38ce08e55c575f1993cd3bb453fc336e5c8063dcb074bc5145"
   },
   "structure": {
@@ -141,8 +145,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "StringInputNode",
   "language": "python",
   "meta": {
@@ -163,17 +166,20 @@
   },
   "module": "weave.library.basic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "text"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
   },
   "structure": {
@@ -200,8 +206,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "TextBoxInputNode",
   "language": "python",
   "meta": {
@@ -223,17 +228,20 @@
   },
   "module": "weave.library.basic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "text"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
   },
   "structure": {
@@ -252,10 +260,6 @@
     "kind": "choice",
     "label": "State",
     "name": "internal_value",
-    "option_pairs": [
-     true,
-     true
-    ],
     "options": [
      {
       "label": "True",
@@ -272,8 +276,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "BoolInputNode",
   "language": "python",
   "meta": {
@@ -294,18 +297,21 @@
   },
   "module": "weave.library.basic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "bool",
-    "description": "",
-    "name": "value"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "value",
+     "streams": false,
+     "type": "bool"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:0cfa353a4bed9ee8444aacda88274761800b7ba0b9a6b1c4bc818db3f628d9de"
+   "api": 2,
+   "signature": "sha256:0d692c1736d837eb54f14aaf8cd702dcc52f623649772f1697f40f5391cbc4a5"
   },
   "structure": {
    "dynamic": false,
@@ -331,8 +337,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "TextListNode",
   "language": "python",
   "meta": {
@@ -354,17 +359,20 @@
   },
   "module": "weave.library.basic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "list"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "list",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:ecc3ed7c62e76c74e88cf81c1cacdb400e28656497e53ae117826da7c4ca0109"
   },
   "structure": {

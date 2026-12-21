@@ -28,10 +28,6 @@
     "kind": "choice",
     "label": "Gen Mode",
     "name": "gen_mode",
-    "option_pairs": [
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Arange",
@@ -53,12 +49,6 @@
     "kind": "choice",
     "label": "Result Mode",
     "name": "result_mode",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Shape Fill",
@@ -88,12 +78,6 @@
     "kind": "choice",
     "label": "Fill",
     "name": "fill_type",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Zeros",
@@ -145,13 +129,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "float64",
@@ -197,14 +174,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "dims"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyRangeNDNode",
   "language": "python",
   "meta": {
@@ -227,18 +197,29 @@
   },
   "module": "weave.plugins.numpy.nodes.range_nd",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "array"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:dims",
+     "name": "dims",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:8dffa4d1621d115a95dd1020daf7b91cfa85ec8f6399d18b8ed80c5c462e51e6"
+   "api": 2,
+   "signature": "sha256:5e0117d51dd4dd18591e8339852dc677491bfa7ca3d67dfe91511d192afca24f"
   },
   "structure": {
    "dynamic": true,

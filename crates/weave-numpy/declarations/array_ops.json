@@ -10,21 +10,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Sort (axis=-1)",
@@ -90,15 +75,6 @@
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Auto",
@@ -149,14 +125,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyArrayOpsNode",
   "language": "python",
   "meta": {
@@ -180,18 +149,28 @@
   },
   "module": "weave.plugins.numpy.nodes.array_ops",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:1480588f56183a961204cd7979e49131ec488c8e4c748e79183d3187de09c082"
+   "api": 2,
+   "signature": "sha256:11042fa4bd134463eecd03d20959410b72301d079ff00eb8f67cd46f9878c3ab"
   },
   "structure": {
    "dynamic": false,

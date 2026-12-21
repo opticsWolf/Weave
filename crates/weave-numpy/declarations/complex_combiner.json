@@ -10,11 +10,6 @@
     "kind": "choice",
     "label": "Mismatch",
     "name": "mismatch_mode",
-    "option_pairs": [
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Truncate",
@@ -84,19 +79,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "real"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "imag"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyComplexCombinerNode",
   "language": "python",
   "meta": {
@@ -121,18 +104,36 @@
   },
   "module": "weave.plugins.numpy.nodes.complex_combiner",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "array"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:real",
+     "name": "real",
+     "required": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "fallback": "control:imag",
+     "name": "imag",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:8693e1e45051ca0b3f0b8c5ed2100a1eeb03e08bdf0e5ad4705ad15936f8a3d8"
+   "api": 2,
+   "signature": "sha256:5b91021487362c242e27cb7fbd0568434d7669768220ef6e7fbd4b5549d36d50"
   },
   "structure": {
    "dynamic": false,

@@ -29,14 +29,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "dataframe",
-    "description": "",
-    "name": "table"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "PolarsTableViewNode",
   "language": "python",
   "meta": {
@@ -60,11 +53,20 @@
   },
   "module": "weave.plugins.polars.nodes.tableview",
   "native_kernel": null,
-  "outputs": [],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "table",
+     "required": true,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": []
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:bb6d052ae8bc2c163a95a9a4e5c36c85cba33ddd593a525ac7328d1d8ed0b28b"
   },
   "structure": {

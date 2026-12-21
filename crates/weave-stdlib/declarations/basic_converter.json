@@ -10,12 +10,6 @@
     "kind": "choice",
     "label": "Method",
     "name": "method",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Floor (⌊x⌋)",
@@ -54,14 +48,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "val"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "FloatToIntConverterNode",
   "language": "python",
   "meta": {
@@ -84,18 +71,28 @@
   },
   "module": "weave.library.basic_converter",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "val",
+     "required": true,
+     "type": "float"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:bd8abfdc313fba2b796a3eb8b96cd46bae8c08dc64c69d45f5e3e587f2ab731f"
+   "api": 2,
+   "signature": "sha256:3515a349d68400317bca91484bf97f0f27aea591d3e59787ff57a8c6d660cd74"
   },
   "structure": {
    "dynamic": false,

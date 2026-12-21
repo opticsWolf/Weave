@@ -39,7 +39,6 @@ pub(crate) fn native_decl(
         module: catalog_kind.into(),
         language: "rust".into(),
         provider: "native".into(),
-        source: "native".into(),
         meta,
         execution: "native".into(),
         inputs,
@@ -63,7 +62,7 @@ impl Entry {
     /// via [`Declaration::to_spec`] and populating `state` if unset.
     pub fn new(kind: &'static str, mut declaration: Declaration, make: Make) -> Self {
         if declaration.state.api < 1 {
-            declaration.state.api = 1;
+            declaration.state.api = 2;
         }
         if declaration.state.signature.is_empty() {
             declaration.state.signature = declaration.signature();

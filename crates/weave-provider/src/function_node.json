@@ -6,7 +6,10 @@
    "debounce_ms": 300,
    "default": "",
    "description": "The function component to call (a weave:fn@1.0 WASM component).",
-   "filters": ["WASM components (*.wasm)", "All Files (*)"],
+   "filters": [
+    "WASM components (*.wasm)",
+    "All Files (*)"
+   ],
    "history": 12,
    "kind": "path",
    "label": "Component",
@@ -53,12 +56,7 @@
  ],
  "examples": [],
  "execution": "threaded",
- "format": "weave-declaration-1",
- "inputs": [
-  {"datatype": "filepath", "description": "", "name": "component"},
-  {"datatype": "string", "description": "", "name": "function"},
-  {"datatype": "dict", "description": "The function's arguments (a dict, or JSON text).", "name": "args"}
- ],
+ "format": "weave-declaration-2",
  "kind": "WasmFunctionNode",
  "language": "rust",
  "meta": {
@@ -68,17 +66,58 @@
   "name": "WASM Function",
   "subclass": "Function",
   "supersedes": [],
-  "tags": ["wasm", "function", "component", "tool", "sandbox", "weave:fn"],
+  "tags": [
+   "wasm",
+   "function",
+   "component",
+   "tool",
+   "sandbox",
+   "weave:fn"
+  ],
   "title": "WASM Function",
   "version": null
  },
  "module": "weave_provider.function",
  "native_kernel": "WasmFunctionNode",
- "outputs": [
-  {"datatype": "any", "description": "", "name": "result"}
- ],
+ "ports": {
+  "inputs": [
+   {
+    "description": "",
+    "fallback": "control:component",
+    "name": "component",
+    "required": false,
+    "type": "filepath"
+   },
+   {
+    "description": "",
+    "fallback": "control:function",
+    "name": "function",
+    "required": false,
+    "type": "string"
+   },
+   {
+    "description": "The function's arguments (a dict, or JSON text).",
+    "name": "args",
+    "required": true,
+    "type": "dict"
+   }
+  ],
+  "outputs": [
+   {
+    "description": "",
+    "name": "result",
+    "streams": false,
+    "type": "any"
+   }
+  ]
+ },
  "provider": "native",
- "source": "native",
- "state": {"api": 1, "signature": ""},
- "structure": {"dynamic": false, "keys": []}
+ "state": {
+  "api": 2,
+  "signature": "sha256:48ba1c2d3259f82f7aeddda44bc95c230790f22e92018ed93a78a7289e8f5140"
+ },
+ "structure": {
+  "dynamic": false,
+  "keys": []
+ }
 }

@@ -16,14 +16,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "file_permissions",
-    "description": "",
-    "name": "permissions"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "FilePermissionNode",
   "language": "python",
   "meta": {
@@ -44,22 +37,33 @@
   },
   "module": "weave.library.file_permission.nodes.file_permission",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "file_permissions",
-    "description": "",
-    "name": "permissions"
-   },
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "selected_paths"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "permissions",
+     "required": true,
+     "type": "file_permissions"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "permissions",
+     "streams": false,
+     "type": "file_permissions"
+    },
+    {
+     "description": "",
+     "name": "selected_paths",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:bc437865953577c52750e68f23a4da8bc8c89ee647658e89eda105083884e832"
   },
   "structure": {

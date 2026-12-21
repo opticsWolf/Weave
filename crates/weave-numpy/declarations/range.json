@@ -10,10 +10,6 @@
     "kind": "choice",
     "label": "Mode",
     "name": "mode",
-    "option_pairs": [
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Arange",
@@ -35,13 +31,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "float64",
@@ -162,29 +151,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "start"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "stop"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "step"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "num"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyRange1DNode",
   "language": "python",
   "meta": {
@@ -205,18 +172,50 @@
   },
   "module": "weave.plugins.numpy.nodes.range",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "array"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:start",
+     "name": "start",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:stop",
+     "name": "stop",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:step",
+     "name": "step",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:num",
+     "name": "num",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:2b0513b22da155db20649cefeb9e121c4858c2185ed784b86c1a7d4eaf53ec07"
+   "api": 2,
+   "signature": "sha256:2d3694212cb7ad70e43b64ad71a1daaf1c79e9124722933a6396d030da966a77"
   },
   "structure": {
    "dynamic": false,
@@ -234,10 +233,6 @@
     "kind": "choice",
     "label": "Mode",
     "name": "mode",
-    "option_pairs": [
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Arange",
@@ -259,13 +254,6 @@
     "kind": "choice",
     "label": "Result",
     "name": "result_mode",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Meshgrid X",
@@ -299,13 +287,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "float64",
@@ -512,49 +493,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "start_0"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "stop_0"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "step_0"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "num_0"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "start_1"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "stop_1"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "step_1"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "num_1"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyRange2DNode",
   "language": "python",
   "meta": {
@@ -575,18 +514,78 @@
   },
   "module": "weave.plugins.numpy.nodes.range",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "array"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:start_0",
+     "name": "start_0",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:stop_0",
+     "name": "stop_0",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:step_0",
+     "name": "step_0",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:num_0",
+     "name": "num_0",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "",
+     "fallback": "control:start_1",
+     "name": "start_1",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:stop_1",
+     "name": "stop_1",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:step_1",
+     "name": "step_1",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:num_1",
+     "name": "num_1",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:6f1d1bfc82ef53498db05e192e7692b1132bf1c0a0e2fec30f8fc15cbbcf6ee5"
+   "api": 2,
+   "signature": "sha256:52b06b0fd489acd9920cc6de0147b6405b5f98355d27eb35f7214c913bad43f7"
   },
   "structure": {
    "dynamic": false,

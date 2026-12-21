@@ -228,6 +228,19 @@ pub const TABLE: &[Revision] = &[
         summary: "The service process binding with detached live computations, namespaced RPC, and scoped control.",
     },
     Revision {
+        contract: "weave-node",
+        major: 2,
+        minor: 0,
+        status: Status::Stable,
+        binders: &[Binder::Component, Binder::Library, Binder::Process],
+        files: files!(
+            "weave-node/2.0": "types.wit", "host.wit", "node.wit", "weave_node.h", "process.md"
+        ),
+        frozen: Some("34a3d14dc767f03d726a56ca0ec180bd1dcb028232673f23f683eb4c00dbf663"),
+        summary: "1.3/1.4's bindings with `weave-declaration-2`: a clean break that refuses declaration-1. \
+                  All three providers bind it: WASM component, C library and child process.",
+    },
+    Revision {
         contract: "weave-fn",
         major: 1,
         minor: 0,
@@ -315,6 +328,19 @@ pub const TABLE: &[Revision] = &[
         summary: "A node declaration (format weave-declaration-1) as a JSON Schema: ports, control schema, \
                   execution, structure, metadata, capabilities, examples and state version. Silk vendors it \
                   to check its node kinds.",
+    },
+    Revision {
+        contract: "weave-declaration",
+        major: 2,
+        minor: 0,
+        status: Status::Draft,
+        binders: &[Binder::Declaration],
+        files: files!("weave-declaration/2.0-draft": "declaration.schema.json"),
+        frozen: None,
+        summary: "A node declaration (format weave-declaration-2) as a JSON Schema: nested ports with type and \
+                  fallback notes, choice values as stable tokens with display labels, effects, summaries, \
+                  aliases, dynamic structure facts and shape docs. A clean break: readers refuse \
+                  weave-declaration-1 naming the format.",
     },
 ];
 

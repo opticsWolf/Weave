@@ -311,7 +311,7 @@ pub fn detect_type(v: &Value) -> &'static str {
 
 pub(crate) fn adapter_structure(facts: &Json) -> Json {
     let t = facts.get("type").cloned().unwrap_or(json!("any"));
-    json!({"controls": [], "inputs": [], "outputs": [{"datatype": t, "description": "", "name": "data_out"}]})
+    json!({"controls": [], "inputs": [], "outputs": [{"type": t, "description": "", "name": "data_out"}]})
 }
 
 struct AdapterHooks;

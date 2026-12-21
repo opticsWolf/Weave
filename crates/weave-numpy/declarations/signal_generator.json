@@ -10,26 +10,6 @@
     "kind": "choice",
     "label": "Signal",
     "name": "signal_type",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Sine",
@@ -115,11 +95,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "float64",
@@ -404,64 +379,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "n_signals"
-   },
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "n_samples"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "phase_shift_row"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "sample_rate"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "frequency"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "amplitude"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "offset"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "phase"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "duty_cycle"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "width"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "f_end"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpySignalGenerator2DNode",
   "language": "python",
   "meta": {
@@ -477,23 +395,105 @@
   },
   "module": "weave.plugins.numpy.nodes.signal_generator",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "time"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "signal"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:n_signals",
+     "name": "n_signals",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "",
+     "fallback": "control:n_samples",
+     "name": "n_samples",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "",
+     "fallback": "control:phase_shift_row",
+     "name": "phase_shift_row",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:sample_rate",
+     "name": "sample_rate",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:frequency",
+     "name": "frequency",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:amplitude",
+     "name": "amplitude",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:offset",
+     "name": "offset",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:phase",
+     "name": "phase",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:duty_cycle",
+     "name": "duty_cycle",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:width",
+     "name": "width",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:f_end",
+     "name": "f_end",
+     "required": false,
+     "type": "float"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "time",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "signal",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:baceb80bd820ae3f6471852f32e67034737e2e6de2f4c2ba2b050046caec414e"
+   "api": 2,
+   "signature": "sha256:edcbf3b79ef7e5e2e79504a713e0df5cbcaa7f5f79f481651a68e16441ed9ad1"
   },
   "structure": {
    "dynamic": false,
@@ -511,26 +511,6 @@
     "kind": "choice",
     "label": "Signal",
     "name": "signal_type",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Sine",
@@ -616,11 +596,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "float64",
@@ -857,54 +832,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "n_samples"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "sample_rate"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "frequency"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "amplitude"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "offset"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "phase"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "duty_cycle"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "width"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "f_end"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpySignalGeneratorNode",
   "language": "python",
   "meta": {
@@ -920,23 +848,91 @@
   },
   "module": "weave.plugins.numpy.nodes.signal_generator",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "time"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "signal"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:n_samples",
+     "name": "n_samples",
+     "required": false,
+     "type": "int"
+    },
+    {
+     "description": "",
+     "fallback": "control:sample_rate",
+     "name": "sample_rate",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:frequency",
+     "name": "frequency",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:amplitude",
+     "name": "amplitude",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:offset",
+     "name": "offset",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:phase",
+     "name": "phase",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:duty_cycle",
+     "name": "duty_cycle",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:width",
+     "name": "width",
+     "required": false,
+     "type": "float"
+    },
+    {
+     "description": "",
+     "fallback": "control:f_end",
+     "name": "f_end",
+     "required": false,
+     "type": "float"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "time",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "signal",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:9706a2cda91494ff28e623003cb6b30df524c5fa5cbe77cfc0711b0f0be89975"
+   "api": 2,
+   "signature": "sha256:18fd743fa26920bfcec70e7e2c057f3054fc32ee83b656d9485413fd78cd21b9"
   },
   "structure": {
    "dynamic": false,

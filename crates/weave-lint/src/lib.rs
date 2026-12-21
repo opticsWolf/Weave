@@ -350,7 +350,7 @@ fn controls(cx: &mut Ctx<'_>) {
             cx.fix(format!("one of {}", DISPLAY_FORMATS.join(", ")));
         }
         if c.kind == "action"
-            && cx.decl.source == "definition"
+            && cx.decl.provider != "native"
             && c.on_click.as_deref().unwrap_or("").is_empty()
         {
             cx.add("WL124", Severity::Error, &loc, format!("action {name:?} has no on_click handler"));
@@ -805,7 +805,6 @@ mod tests {
             format: FORMAT.into(),
             kind: "Mixer".into(),
             module: "tests".into(),
-            source: "definition".into(),
             execution: "active".into(),
             inputs: vec![PortDecl { name: "a".into(), datatype: "float".into(), ..Default::default() }],
             outputs: vec![PortDecl { name: "out".into(), datatype: "float".into(), ..Default::default() }],
@@ -934,7 +933,7 @@ mod tests {
     #[test]
     fn structure_types_and_a_stale_signature_are_checked() {
         let mut d = clean();
-        d.structure = StructureDecl { keys: vec!["nope".into()], dynamic: true };
+        d.structure = StructureDecl { keys: vec!["nope".into()], dynamic: true, ..Default::default() };
         d.outputs[0].datatype = "Float".into();
         let opts = Options { known_types: Some(HashSet::from(["float".to_string()])), ..Default::default() };
         let got = rules(&lint(&d, &opts));

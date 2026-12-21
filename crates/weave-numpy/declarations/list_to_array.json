@@ -10,15 +10,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Auto",
@@ -69,14 +60,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "list"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "ListToArrayNode",
   "language": "python",
   "meta": {
@@ -97,18 +81,28 @@
   },
   "module": "weave.plugins.numpy.nodes.list_to_array",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "array"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "list",
+     "required": true,
+     "type": "list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:b182df85b126c49d3e47add9be4a46f18b21c5178dc7c15be03ec37aebf7c1bd"
+   "api": 2,
+   "signature": "sha256:61d04a88a157d5602ef147755deae715eae7c4aeda0d9982ef4052548c35da4f"
   },
   "structure": {
    "dynamic": false,

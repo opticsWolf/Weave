@@ -10,22 +10,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Equal (A == B)",
@@ -95,15 +79,6 @@
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Auto",
@@ -173,19 +148,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyLogicNode",
   "language": "python",
   "meta": {
@@ -207,18 +170,35 @@
   },
   "module": "weave.plugins.numpy.nodes.logic",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "fallback": "control:B",
+     "name": "B",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:b82005ecb8bfff6348a2fe95a328cb85da78b25ee38b5f77612263b7278ae057"
+   "api": 2,
+   "signature": "sha256:fbf2217fd81db049d19a8d871fca72c07e49943965c2f09eff7822e7e9c722e8"
   },
   "structure": {
    "dynamic": false,

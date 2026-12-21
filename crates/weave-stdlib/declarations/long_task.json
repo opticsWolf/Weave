@@ -69,14 +69,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "any",
-    "description": "",
-    "name": "in"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "LongRunningTaskNode",
   "language": "python",
   "meta": {
@@ -99,22 +92,33 @@
   },
   "module": "weave.library.long_task",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "any",
-    "description": "",
-    "name": "out"
-   },
-   {
-    "datatype": "float",
-    "description": "",
-    "name": "elapsed"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "in",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "out",
+     "streams": false,
+     "type": "any"
+    },
+    {
+     "description": "",
+     "name": "elapsed",
+     "streams": false,
+     "type": "float"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:639667a1b372288d8d93fedf055668657bdf2554ce3c1060e7ebf686c2fee807"
   },
   "structure": {

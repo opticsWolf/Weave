@@ -594,9 +594,9 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -659,19 +659,19 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_1"
+      "name": "dim_1",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_2"
+      "name": "dim_2",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -809,44 +809,44 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_1"
+      "name": "dim_1",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_2"
+      "name": "dim_2",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_3"
+      "name": "dim_3",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_4"
+      "name": "dim_4",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_5"
+      "name": "dim_5",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_6"
+      "name": "dim_6",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_7"
+      "name": "dim_7",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -984,44 +984,44 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_1"
+      "name": "dim_1",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_2"
+      "name": "dim_2",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_3"
+      "name": "dim_3",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_4"
+      "name": "dim_4",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_5"
+      "name": "dim_5",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_6"
+      "name": "dim_6",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_7"
+      "name": "dim_7",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -1054,9 +1054,9 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -1089,9 +1089,9 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -1124,9 +1124,9 @@
     ],
     "inputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "dim_0"
+      "name": "dim_0",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -1190,11 +1190,6 @@
       "kind": "choice",
       "label": "Dim 0 Mode",
       "name": "mode_0",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -1336,11 +1331,6 @@
       "kind": "choice",
       "label": "Dim 0 Mode",
       "name": "mode_0",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -1453,11 +1443,6 @@
       "kind": "choice",
       "label": "Dim 1 Mode",
       "name": "mode_1",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -1604,11 +1589,6 @@
       "kind": "choice",
       "label": "Dim 0 Mode",
       "name": "mode_0",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -1721,11 +1701,6 @@
       "kind": "choice",
       "label": "Dim 1 Mode",
       "name": "mode_1",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -1838,11 +1813,6 @@
       "kind": "choice",
       "label": "Dim 2 Mode",
       "name": "mode_2",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -2007,11 +1977,6 @@
       "kind": "choice",
       "label": "Dim 0 Mode",
       "name": "mode_0",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -2124,11 +2089,6 @@
       "kind": "choice",
       "label": "Dim 1 Mode",
       "name": "mode_1",
-      "option_pairs": [
-       false,
-       false,
-       false
-      ],
       "options": [
        {
         "label": "All (:)",
@@ -3531,24 +3491,24 @@
     ],
     "inputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 0"
+      "name": "Start 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 0"
+      "name": "Stop 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 0"
+      "name": "Step 0",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 0"
+      "name": "Num 0",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -3722,44 +3682,44 @@
     ],
     "inputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 0"
+      "name": "Start 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 0"
+      "name": "Stop 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 0"
+      "name": "Step 0",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 0"
+      "name": "Num 0",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 1"
+      "name": "Start 1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 1"
+      "name": "Stop 1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 1"
+      "name": "Step 1",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 1"
+      "name": "Num 1",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -4401,164 +4361,164 @@
     ],
     "inputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 0"
+      "name": "Start 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 0"
+      "name": "Stop 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 0"
+      "name": "Step 0",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 0"
+      "name": "Num 0",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 1"
+      "name": "Start 1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 1"
+      "name": "Stop 1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 1"
+      "name": "Step 1",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 1"
+      "name": "Num 1",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 2"
+      "name": "Start 2",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 2"
+      "name": "Stop 2",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 2"
+      "name": "Step 2",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 2"
+      "name": "Num 2",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 3"
+      "name": "Start 3",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 3"
+      "name": "Stop 3",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 3"
+      "name": "Step 3",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 3"
+      "name": "Num 3",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 4"
+      "name": "Start 4",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 4"
+      "name": "Stop 4",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 4"
+      "name": "Step 4",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 4"
+      "name": "Num 4",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 5"
+      "name": "Start 5",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 5"
+      "name": "Stop 5",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 5"
+      "name": "Step 5",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 5"
+      "name": "Num 5",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 6"
+      "name": "Start 6",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 6"
+      "name": "Stop 6",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 6"
+      "name": "Step 6",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 6"
+      "name": "Num 6",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 7"
+      "name": "Start 7",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 7"
+      "name": "Stop 7",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 7"
+      "name": "Step 7",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 7"
+      "name": "Num 7",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -5200,164 +5160,164 @@
     ],
     "inputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 0"
+      "name": "Start 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 0"
+      "name": "Stop 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 0"
+      "name": "Step 0",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 0"
+      "name": "Num 0",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 1"
+      "name": "Start 1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 1"
+      "name": "Stop 1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 1"
+      "name": "Step 1",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 1"
+      "name": "Num 1",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 2"
+      "name": "Start 2",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 2"
+      "name": "Stop 2",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 2"
+      "name": "Step 2",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 2"
+      "name": "Num 2",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 3"
+      "name": "Start 3",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 3"
+      "name": "Stop 3",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 3"
+      "name": "Step 3",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 3"
+      "name": "Num 3",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 4"
+      "name": "Start 4",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 4"
+      "name": "Stop 4",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 4"
+      "name": "Step 4",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 4"
+      "name": "Num 4",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 5"
+      "name": "Start 5",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 5"
+      "name": "Stop 5",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 5"
+      "name": "Step 5",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 5"
+      "name": "Num 5",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 6"
+      "name": "Start 6",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 6"
+      "name": "Stop 6",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 6"
+      "name": "Step 6",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 6"
+      "name": "Num 6",
+      "type": "int"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 7"
+      "name": "Start 7",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 7"
+      "name": "Stop 7",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 7"
+      "name": "Step 7",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 7"
+      "name": "Num 7",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -5453,24 +5413,24 @@
     ],
     "inputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 0"
+      "name": "Start 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 0"
+      "name": "Stop 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 0"
+      "name": "Step 0",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 0"
+      "name": "Num 0",
+      "type": "int"
      }
     ],
     "outputs": []
@@ -5566,24 +5526,24 @@
     ],
     "inputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "Start 0"
+      "name": "Start 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Stop 0"
+      "name": "Stop 0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "Step 0"
+      "name": "Step 0",
+      "type": "float"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "Num 0"
+      "name": "Num 0",
+      "type": "int"
      }
     ],
     "outputs": []

@@ -4,19 +4,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "code"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "CodeDisplayNode",
   "language": "python",
   "meta": {
@@ -37,22 +25,39 @@
   },
   "module": "weave.library.code.nodes.code",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "code"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "code",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "code",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:ca8e27b0e33614e492fa9c81aa2246c79f00227bfdde01432ae97123317255b1"
   },
   "structure": {
@@ -67,14 +72,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "CodeInputNode",
   "language": "python",
   "meta": {
@@ -95,22 +93,33 @@
   },
   "module": "weave.library.code.nodes.code",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "code"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "code",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:32d2773f21c8199a44401110fb832e4ea452c3409cc977fcb45176b393af24fb"
   },
   "structure": {
@@ -125,19 +134,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "code_in"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "CodeEditInputNode",
   "language": "python",
   "meta": {
@@ -158,22 +155,39 @@
   },
   "module": "weave.library.code.nodes.code",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "code_out"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "code_in",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "code_out",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:856f42573d720801bd0f67e8e3a735ec3b4abe58515cfe78a4e5fd81c773e2ac"
   },
   "structure": {
@@ -188,24 +202,7 @@
   "controls": [],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "old"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "new"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "CodeDiffNode",
   "language": "python",
   "meta": {
@@ -227,22 +224,45 @@
   },
   "module": "weave.library.code.nodes.code",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "diff"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "language"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "old",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "new",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "diff",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "language",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:918f3a5e55a2c584dce5393dc8508269ad218610e06c08fe8caec388e690ee76"
   },
   "structure": {

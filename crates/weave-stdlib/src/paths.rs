@@ -275,7 +275,7 @@ pub(crate) fn advanced_structure(facts: &Json) -> Json {
     let mode = facts.get("mode").and_then(Json::as_str).unwrap_or("Join");
     let (_, ins, outs) = MODES.iter().find(|m| m.0 == mode).unwrap_or(&MODES[0]);
     let ports = |list: Ports| {
-        list.iter().map(|(n, dt)| json!({"datatype": dt, "description": "", "name": n})).collect::<Vec<_>>()
+        list.iter().map(|(n, dt)| json!({"type": dt, "description": "", "name": n})).collect::<Vec<_>>()
     };
     json!({"controls": [], "inputs": ports(ins), "outputs": ports(outs)})
 }

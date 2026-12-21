@@ -252,14 +252,12 @@ fn derive_emits_valid_lint_clean_declaration_with_all_controls_and_form_parity()
     // Choice tuple pairs + omitted default fallback
     let mode_ctrl = decl.controls.iter().find(|c| c.name.as_deref() == Some("mode")).unwrap();
     assert_eq!(mode_ctrl.kind, "choice");
-    assert_eq!(mode_ctrl.option_pairs.as_deref(), Some(&[true, true, true][..]));
     assert_eq!(mode_ctrl.default, Some(json!("alpha")));
     assert_eq!(mode_ctrl.options.as_ref().unwrap()[0].label, "Alpha");
     assert_eq!(mode_ctrl.options.as_ref().unwrap()[0].value, json!("alpha"));
 
-    // Bare string choices
+    // Choices with token values
     let sub_ctrl = decl.controls.iter().find(|c| c.name.as_deref() == Some("sub_mode")).unwrap();
-    assert_eq!(sub_ctrl.option_pairs.as_deref(), Some(&[false, false][..]));
     assert_eq!(sub_ctrl.default, Some(json!("one")));
     assert_eq!(sub_ctrl.show_when.as_ref().unwrap().control, "mode");
     assert_eq!(sub_ctrl.show_when.as_ref().unwrap().values, vec![json!("custom")]);
@@ -406,7 +404,6 @@ fn control_and_structure_builders_cover_all_kinds_and_lint_clean() {
     let sj = s.to_json();
     let controls = sj["controls"].as_array().unwrap();
     assert_eq!(controls[0]["role"], json!("BIDIRECTIONAL"));
-    assert_eq!(controls[3]["option_pairs"], json!([true, true]));
     assert_eq!(controls[3]["default"], json!("a"));
     assert_eq!(controls[17]["kind"], json!("x-acme.gauge"));
 }

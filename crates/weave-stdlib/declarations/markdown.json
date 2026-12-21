@@ -17,14 +17,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "markdown"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "MarkdownDisplayNode",
   "language": "python",
   "meta": {
@@ -45,17 +38,27 @@
   },
   "module": "weave.library.markdown",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "html"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "markdown",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "html",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:77200b07ef53b767ed9934118a76fca25504bb6bdccdc1a5d5846d5add82b135"
   },
   "structure": {
@@ -80,8 +83,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "MarkdownInputNode",
   "language": "python",
   "meta": {
@@ -102,17 +104,20 @@
   },
   "module": "weave.library.markdown",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "markdown"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "markdown",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:ac6271f3b858b460d39b06cfe1ae8e74b2a62a7b1b8b63ee7779efaa30f3393c"
   },
   "structure": {
@@ -137,14 +142,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "markdown_in"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "MarkdownEditInputNode",
   "language": "python",
   "meta": {
@@ -165,17 +163,27 @@
   },
   "module": "weave.library.markdown",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "markdown_out"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "markdown_in",
+     "required": true,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "markdown_out",
+     "streams": false,
+     "type": "string"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:404f94fd9c4514ecb3ebae1b002774d8cbc8ca8f3c4d3f32398e00eca5c4832d"
   },
   "structure": {

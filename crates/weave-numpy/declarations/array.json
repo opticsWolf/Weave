@@ -28,14 +28,6 @@
     "kind": "choice",
     "label": "Fill",
     "name": "fill_type",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "Zeros",
@@ -95,14 +87,6 @@
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
-    "option_pairs": [
-     true,
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
     "options": [
      {
       "label": "float64",
@@ -155,14 +139,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "int",
-    "description": "",
-    "name": "dims"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyArrayNode",
   "language": "python",
   "meta": {
@@ -186,18 +163,29 @@
   },
   "module": "weave.plugins.numpy.nodes.array",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "array"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:dims",
+     "name": "dims",
+     "required": false,
+     "type": "int"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:27fd8a7c7984f5f0b478b7e3efb44ab816f4c9fd308e3a023c6815d7eea1b14a"
+   "api": 2,
+   "signature": "sha256:646aedbb7478d3f3c8b9d6c90a229e0535409e5c11a368762f8baf7e27c502a4"
   },
   "structure": {
    "dynamic": true,

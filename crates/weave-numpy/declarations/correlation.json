@@ -10,13 +10,6 @@
     "kind": "choice",
     "label": "Method",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Pearson (1D Pairwise)",
@@ -59,19 +52,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyCorrelationNode",
   "language": "python",
   "meta": {
@@ -94,23 +75,40 @@
   },
   "module": "weave.plugins.numpy.nodes.correlation",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "statistic"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "p_value"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:fb756fa1bda9a988064b6c33eae2dcac774b36266e2dd40dec4f79849c72c5a0"
+   "api": 2,
+   "signature": "sha256:fc7b78153cd7569be6820561fd06641945b36136ba39b97b103edc4256ab634d"
   },
   "structure": {
    "dynamic": false,
@@ -128,10 +126,6 @@
     "kind": "choice",
     "label": "Rowvar",
     "name": "rowvar",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "True (Rows are variables)",
@@ -153,10 +147,6 @@
     "kind": "choice",
     "label": "Normalization",
     "name": "bias",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Sample (N-1)",
@@ -187,19 +177,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyCovarianceNode",
   "language": "python",
   "meta": {
@@ -221,18 +199,34 @@
   },
   "module": "weave.plugins.numpy.nodes.correlation",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "covariance"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "covariance",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:3bd94dd84e0df9ba3e6cb37f8237a095057a4764a69b7528371ba92292e30745"
+   "api": 2,
+   "signature": "sha256:b8b4b9d785e5066b2f53e7afa06355d002b2f297f3b9b62baf79760f10f16d30"
   },
   "structure": {
    "dynamic": false,
@@ -250,11 +244,6 @@
     "kind": "choice",
     "label": "Mode",
     "name": "mode",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "full",
@@ -280,11 +269,6 @@
     "kind": "choice",
     "label": "Method",
     "name": "method",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "auto",
@@ -319,19 +303,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyCrossCorrelationNode",
   "language": "python",
   "meta": {
@@ -354,23 +326,40 @@
   },
   "module": "weave.plugins.numpy.nodes.correlation",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "correlation"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "lags"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "correlation",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "lags",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:b68b953ac6f0534c317bd1918a3bab3aa18d3dadf4b6a269a07a8ef30db71f79"
+   "api": 2,
+   "signature": "sha256:b78c0ef31ef151f0aa484262a99757166f757fd71b7599bfdb87fd85aa43f791"
   },
   "structure": {
    "dynamic": false,

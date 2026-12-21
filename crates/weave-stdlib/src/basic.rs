@@ -257,7 +257,7 @@ fn multi_control(stem: &str, label: &str, i: i64) -> Json {
         }),
         _ => json!({
             "datatype": "string", "debounce_ms": 0, "default": false, "description": "",
-            "kind": "choice", "label": label, "name": name, "option_pairs": [true, true],
+            "kind": "choice", "label": label, "name": name,
             "options": [{"label": "True", "value": true}, {"label": "False", "value": false}],
             "persisted": true, "role": "INTERNAL",
         }),
@@ -270,7 +270,7 @@ pub(crate) fn multi_structure(kind: &str, facts: &Json) -> Json {
     let n = facts.get("count").and_then(Json::as_i64).unwrap_or(INITIAL_COUNT).clamp(1, MAX_OUTPUTS);
     json!({
         "inputs": [],
-        "outputs": (0..n).map(|i| json!({"datatype": datatype, "description": "", "name": format!("{stem}_{i}")})).collect::<Vec<_>>(),
+        "outputs": (0..n).map(|i| json!({"type": datatype, "description": "", "name": format!("{stem}_{i}")})).collect::<Vec<_>>(),
         "controls": (0..n).map(|i| multi_control(stem, label, i)).collect::<Vec<_>>(),
     })
 }

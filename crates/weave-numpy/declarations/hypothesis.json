@@ -22,29 +22,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "C"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "D"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyANOVANode",
   "language": "python",
   "meta": {
@@ -66,20 +44,49 @@
   },
   "module": "weave.plugins.numpy.nodes.hypothesis",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "statistic"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "p_value"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "C",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "D",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
    "api": 2,
    "signature": "sha256:44c798da5cfbbacab5a4309cfe3b181c733d35ad7d28565a8143373cd100ee9e"
@@ -102,10 +109,6 @@
     "kind": "choice",
     "label": "Test",
     "name": "op",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Shapiro-Wilk",
@@ -142,14 +145,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyNormalityTestNode",
   "language": "python",
   "meta": {
@@ -171,23 +167,34 @@
   },
   "module": "weave.plugins.numpy.nodes.hypothesis",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "statistic"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "p_value"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:8808dd2a34ae292d9c67aeacd280f683ad6a10b81008607ec5cb75fd3faeaae7"
+   "api": 2,
+   "signature": "sha256:83966d673a437104788ed06f88381444f4c361818310ce4c66a61ece06885589"
   },
   "structure": {
    "dynamic": true,
@@ -207,11 +214,6 @@
     "kind": "choice",
     "label": "Test Type",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "1-Sample T-Test",
@@ -262,10 +264,6 @@
     "kind": "choice",
     "label": "Equal Var",
     "name": "equal_var",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "True (Standard t-test)",
@@ -308,19 +306,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyTTestNode",
   "language": "python",
   "meta": {
@@ -343,23 +329,40 @@
   },
   "module": "weave.plugins.numpy.nodes.hypothesis",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "statistic"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "p_value"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:4fc90f7a74f15225c380b5125c69d8ea84a6ef501740dcc2429474a11bf9435e"
+   "api": 2,
+   "signature": "sha256:807d849bfae38acce1343af7e823b5d33cf2a69bd648b0b86f49d64b9e038051"
   },
   "structure": {
    "dynamic": true,

@@ -10,10 +10,6 @@
     "kind": "choice",
     "label": "Method",
     "name": "op",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "SMA (Simple)",
@@ -56,10 +52,6 @@
     "kind": "choice",
     "label": "Padding",
     "name": "padding",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Valid (Shrinks Array)",
@@ -90,14 +82,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyMovingAverageNode",
   "language": "python",
   "meta": {
@@ -121,18 +106,28 @@
   },
   "module": "weave.plugins.numpy.nodes.rolling",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:71c8b28b374ad92d0f5c0acf1d75c1df72bcddd290731dddb07c43853a39ab65"
+   "api": 2,
+   "signature": "sha256:49a3750d5f5f05a8e5c8bc9af2597e0e8a1fddb53401e113bff95d20df1a8eed"
   },
   "structure": {
    "dynamic": true,
@@ -152,14 +147,6 @@
     "kind": "choice",
     "label": "Metric",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Sum",
@@ -218,10 +205,6 @@
     "kind": "choice",
     "label": "Padding",
     "name": "padding",
-    "option_pairs": [
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Valid (Shrinks Array)",
@@ -252,14 +235,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyRollingAggregationNode",
   "language": "python",
   "meta": {
@@ -281,18 +257,28 @@
   },
   "module": "weave.plugins.numpy.nodes.rolling",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:71c8b28b374ad92d0f5c0acf1d75c1df72bcddd290731dddb07c43853a39ab65"
+   "api": 2,
+   "signature": "sha256:123fd49ae45c204e1074056f04f773aa59b4bdd54a6ec289d8cd67fd8ae3f775"
   },
   "structure": {
    "dynamic": true,

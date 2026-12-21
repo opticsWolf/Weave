@@ -101,7 +101,7 @@ fn float_control(name: &str, default: f64, min: f64, max: f64, when: Option<(&st
 }
 
 fn port(name: &str, datatype: &str) -> Json {
-    json!({"datatype": datatype, "description": "", "name": name})
+    json!({"type": datatype, "description": "", "name": name})
 }
 
 const SLICE_MODES: [&str; 3] = ["All (:)", "Index", "Slice"];
@@ -155,7 +155,6 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                     json!({
                         "datatype": "string", "debounce_ms": 0, "default": SLICE_MODES[0], "description": "",
                         "kind": "choice", "label": format!("Dim {d} Mode"), "name": mode,
-                        "option_pairs": [false, false, false],
                         "options": SLICE_MODES.iter().map(|m| json!({"label": m, "value": m})).collect::<Vec<_>>(),
                         "persisted": true, "role": "INTERNAL",
                     }),

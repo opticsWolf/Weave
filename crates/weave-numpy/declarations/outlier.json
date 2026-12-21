@@ -10,11 +10,6 @@
     "kind": "choice",
     "label": "Action",
     "name": "action",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Mask (Insert NaNs)",
@@ -71,14 +66,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyIQRFilterNode",
   "language": "python",
   "meta": {
@@ -101,23 +89,34 @@
   },
   "module": "weave.plugins.numpy.nodes.outlier",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "filtered"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "outlier_mask"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "filtered",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "outlier_mask",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:afb33d0e1dc7625b32754ed5bdb0fe7e85e518af7884a33e3104e32c3a021a19"
+   "api": 2,
+   "signature": "sha256:641fbfaae2e5f414d99eeb6563b437f87769665b8e16251f173656462ef24b72"
   },
   "structure": {
    "dynamic": true,
@@ -137,11 +136,6 @@
     "kind": "choice",
     "label": "Target",
     "name": "target",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "NaN Only",
@@ -167,12 +161,6 @@
     "kind": "choice",
     "label": "Strategy",
     "name": "strategy",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Mean",
@@ -239,14 +227,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyNaNHandlerNode",
   "language": "python",
   "meta": {
@@ -269,23 +250,34 @@
   },
   "module": "weave.plugins.numpy.nodes.outlier",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "cleaned"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "mask"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "cleaned",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "mask",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:e83b496642089882f787ca0147142141883060313afe3fd5d666a377ce2a4837"
+   "api": 2,
+   "signature": "sha256:911681619e15641cf694a387a4c055fc3e3b974c34126d4fff214f4eea211e83"
   },
   "structure": {
    "dynamic": true,
@@ -305,11 +297,6 @@
     "kind": "choice",
     "label": "Action",
     "name": "action",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Mask (Insert NaNs)",
@@ -366,14 +353,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyZScoreFilterNode",
   "language": "python",
   "meta": {
@@ -396,23 +376,34 @@
   },
   "module": "weave.plugins.numpy.nodes.outlier",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "filtered"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "outlier_mask"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "filtered",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "outlier_mask",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:f4af1d6a3640b85c638bf49bf500da4dbc37bb4b17508358e34157185618de5d"
+   "api": 2,
+   "signature": "sha256:f65034cb161f1d8dda87f5bbdb274b31d1ea73fc6bc859439745c53fca3e1a87"
   },
   "structure": {
    "dynamic": true,

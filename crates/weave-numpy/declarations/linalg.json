@@ -10,13 +10,6 @@
     "kind": "choice",
     "label": "Op",
     "name": "op",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Dot Product",
@@ -50,14 +43,6 @@
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Auto",
@@ -104,19 +89,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   },
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "B"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyLinalgNode",
   "language": "python",
   "meta": {
@@ -139,18 +112,34 @@
   },
   "module": "weave.plugins.numpy.nodes.linalg",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "result"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "result",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:729827810e332ea0cc72a59bdc7bfa5c841a13baafe27fc7e77e98a3377f5a07"
+   "api": 2,
+   "signature": "sha256:a19a1d2829d1b4539079058cbe1451ad506b5338cb7d2085e5cf53f1e1cef174"
   },
   "structure": {
    "dynamic": false,

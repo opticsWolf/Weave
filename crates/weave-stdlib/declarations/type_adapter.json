@@ -16,14 +16,7 @@
   ],
   "examples": [],
   "execution": "active",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "any",
-    "description": "",
-    "name": "data_in"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "TypeAdapterNode",
   "language": "python",
   "meta": {
@@ -45,11 +38,20 @@
   },
   "module": "weave.library.type_adapter",
   "native_kernel": null,
-  "outputs": [],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "data_in",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": []
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:81c3209a931998053c8a2b5188f191657511844942361a743a958e5894998447"
   },
   "structure": {

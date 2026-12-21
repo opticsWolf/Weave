@@ -18,14 +18,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "ndarray",
-    "description": "",
-    "name": "A"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "NumpyTableViewNode",
   "language": "python",
   "meta": {
@@ -48,11 +41,20 @@
   },
   "module": "weave.plugins.numpy.nodes.tableview",
   "native_kernel": null,
-  "outputs": [],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": []
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:a0a9a1bc9922558b149d67cdd8090bb273748e37bcfb72387d1f98af959b772a"
   },
   "structure": {

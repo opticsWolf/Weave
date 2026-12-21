@@ -1123,7 +1123,8 @@ fn declaration_of_1_0(d: v10::weave::node::types::Declaration) -> Result<Declara
     let port = |p: &v10::weave::node::types::Port| PortDecl {
         name: p.name.clone(),
         datatype: p.datatype.clone(),
-        description: String::new(),
+        required: Some(p.required),
+        ..Default::default()
     };
     let mut decl = Declaration {
         format: FORMAT.into(),
@@ -1131,7 +1132,6 @@ fn declaration_of_1_0(d: v10::weave::node::types::Declaration) -> Result<Declara
         module: d.kind.clone(),
         language: "wasm".into(),
         provider: "wasm".into(),
-        source: "definition".into(),
         meta: Meta { name: Some(d.kind.clone()), version: Some(json!(d.version)), ..Default::default() },
         execution: "native".into(),
         inputs: d.inputs.iter().map(port).collect(),

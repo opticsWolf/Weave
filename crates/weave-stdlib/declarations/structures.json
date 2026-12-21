@@ -8,21 +8,21 @@
     "controls": [],
     "inputs": [
      {
-      "datatype": "pathbase",
       "description": "",
-      "name": "folder"
+      "name": "folder",
+      "type": "pathbase"
      },
      {
-      "datatype": "string",
       "description": "",
-      "name": "filename"
+      "name": "filename",
+      "type": "string"
      }
     ],
     "outputs": [
      {
-      "datatype": "filepath",
       "description": "",
-      "name": "path_out"
+      "name": "path_out",
+      "type": "filepath"
      }
     ]
    },
@@ -38,21 +38,21 @@
     "controls": [],
     "inputs": [
      {
-      "datatype": "filepath",
       "description": "",
-      "name": "path_in"
+      "name": "path_in",
+      "type": "filepath"
      }
     ],
     "outputs": [
      {
-      "datatype": "dirpath",
       "description": "",
-      "name": "folder_out"
+      "name": "folder_out",
+      "type": "dirpath"
      },
      {
-      "datatype": "string",
       "description": "",
-      "name": "filename_out"
+      "name": "filename_out",
+      "type": "string"
      }
     ]
    },
@@ -68,26 +68,26 @@
     "controls": [],
     "inputs": [
      {
-      "datatype": "filepath",
       "description": "",
-      "name": "path_in"
+      "name": "path_in",
+      "type": "filepath"
      }
     ],
     "outputs": [
      {
-      "datatype": "string",
       "description": "",
-      "name": "filename_out"
+      "name": "filename_out",
+      "type": "string"
      },
      {
-      "datatype": "string",
       "description": "",
-      "name": "stem"
+      "name": "stem",
+      "type": "string"
      },
      {
-      "datatype": "string",
       "description": "",
-      "name": "extension"
+      "name": "extension",
+      "type": "string"
      }
     ]
    },
@@ -103,16 +103,16 @@
     "controls": [],
     "inputs": [
      {
-      "datatype": "pathbase",
       "description": "",
-      "name": "path_in"
+      "name": "path_in",
+      "type": "pathbase"
      }
     ],
     "outputs": [
      {
-      "datatype": "pathbase",
       "description": "",
-      "name": "path_out"
+      "name": "path_out",
+      "type": "pathbase"
      }
     ]
    },
@@ -128,21 +128,21 @@
     "controls": [],
     "inputs": [
      {
-      "datatype": "pathbase",
       "description": "",
-      "name": "folder"
+      "name": "folder",
+      "type": "pathbase"
      },
      {
-      "datatype": "string",
       "description": "",
-      "name": "filename"
+      "name": "filename",
+      "type": "string"
      }
     ],
     "outputs": [
      {
-      "datatype": "filepath",
       "description": "",
-      "name": "path_out"
+      "name": "path_out",
+      "type": "filepath"
      }
     ]
    },
@@ -704,10 +704,6 @@
       "kind": "choice",
       "label": "Bool 0",
       "name": "internal_bool_0",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -725,9 +721,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_0"
+      "name": "bool_0",
+      "type": "bool"
      }
     ]
    },
@@ -749,10 +745,6 @@
       "kind": "choice",
       "label": "Bool 0",
       "name": "internal_bool_0",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -774,10 +766,6 @@
       "kind": "choice",
       "label": "Bool 1",
       "name": "internal_bool_1",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -799,10 +787,6 @@
       "kind": "choice",
       "label": "Bool 2",
       "name": "internal_bool_2",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -820,19 +804,19 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_0"
+      "name": "bool_0",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_1"
+      "name": "bool_1",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_2"
+      "name": "bool_2",
+      "type": "bool"
      }
     ]
    },
@@ -854,10 +838,6 @@
       "kind": "choice",
       "label": "Bool 0",
       "name": "internal_bool_0",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -879,10 +859,6 @@
       "kind": "choice",
       "label": "Bool 1",
       "name": "internal_bool_1",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -900,14 +876,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_0"
+      "name": "bool_0",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_1"
+      "name": "bool_1",
+      "type": "bool"
      }
     ]
    },
@@ -929,10 +905,6 @@
       "kind": "choice",
       "label": "Bool 0",
       "name": "internal_bool_0",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -954,10 +926,6 @@
       "kind": "choice",
       "label": "Bool 1",
       "name": "internal_bool_1",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -979,10 +947,6 @@
       "kind": "choice",
       "label": "Bool 2",
       "name": "internal_bool_2",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1004,10 +968,6 @@
       "kind": "choice",
       "label": "Bool 3",
       "name": "internal_bool_3",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1029,10 +989,6 @@
       "kind": "choice",
       "label": "Bool 4",
       "name": "internal_bool_4",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1054,10 +1010,6 @@
       "kind": "choice",
       "label": "Bool 5",
       "name": "internal_bool_5",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1079,10 +1031,6 @@
       "kind": "choice",
       "label": "Bool 6",
       "name": "internal_bool_6",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1104,10 +1052,6 @@
       "kind": "choice",
       "label": "Bool 7",
       "name": "internal_bool_7",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1129,10 +1073,6 @@
       "kind": "choice",
       "label": "Bool 8",
       "name": "internal_bool_8",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1154,10 +1094,6 @@
       "kind": "choice",
       "label": "Bool 9",
       "name": "internal_bool_9",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1179,10 +1115,6 @@
       "kind": "choice",
       "label": "Bool 10",
       "name": "internal_bool_10",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1204,10 +1136,6 @@
       "kind": "choice",
       "label": "Bool 11",
       "name": "internal_bool_11",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1229,10 +1157,6 @@
       "kind": "choice",
       "label": "Bool 12",
       "name": "internal_bool_12",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1254,10 +1178,6 @@
       "kind": "choice",
       "label": "Bool 13",
       "name": "internal_bool_13",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1279,10 +1199,6 @@
       "kind": "choice",
       "label": "Bool 14",
       "name": "internal_bool_14",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1304,10 +1220,6 @@
       "kind": "choice",
       "label": "Bool 15",
       "name": "internal_bool_15",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1329,10 +1241,6 @@
       "kind": "choice",
       "label": "Bool 16",
       "name": "internal_bool_16",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1354,10 +1262,6 @@
       "kind": "choice",
       "label": "Bool 17",
       "name": "internal_bool_17",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1379,10 +1283,6 @@
       "kind": "choice",
       "label": "Bool 18",
       "name": "internal_bool_18",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1404,10 +1304,6 @@
       "kind": "choice",
       "label": "Bool 19",
       "name": "internal_bool_19",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1429,10 +1325,6 @@
       "kind": "choice",
       "label": "Bool 20",
       "name": "internal_bool_20",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1454,10 +1346,6 @@
       "kind": "choice",
       "label": "Bool 21",
       "name": "internal_bool_21",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1479,10 +1367,6 @@
       "kind": "choice",
       "label": "Bool 22",
       "name": "internal_bool_22",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1504,10 +1388,6 @@
       "kind": "choice",
       "label": "Bool 23",
       "name": "internal_bool_23",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1529,10 +1409,6 @@
       "kind": "choice",
       "label": "Bool 24",
       "name": "internal_bool_24",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1554,10 +1430,6 @@
       "kind": "choice",
       "label": "Bool 25",
       "name": "internal_bool_25",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1579,10 +1451,6 @@
       "kind": "choice",
       "label": "Bool 26",
       "name": "internal_bool_26",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1604,10 +1472,6 @@
       "kind": "choice",
       "label": "Bool 27",
       "name": "internal_bool_27",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1629,10 +1493,6 @@
       "kind": "choice",
       "label": "Bool 28",
       "name": "internal_bool_28",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1654,10 +1514,6 @@
       "kind": "choice",
       "label": "Bool 29",
       "name": "internal_bool_29",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1679,10 +1535,6 @@
       "kind": "choice",
       "label": "Bool 30",
       "name": "internal_bool_30",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1704,10 +1556,6 @@
       "kind": "choice",
       "label": "Bool 31",
       "name": "internal_bool_31",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1725,164 +1573,164 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_0"
+      "name": "bool_0",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_1"
+      "name": "bool_1",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_2"
+      "name": "bool_2",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_3"
+      "name": "bool_3",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_4"
+      "name": "bool_4",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_5"
+      "name": "bool_5",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_6"
+      "name": "bool_6",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_7"
+      "name": "bool_7",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_8"
+      "name": "bool_8",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_9"
+      "name": "bool_9",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_10"
+      "name": "bool_10",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_11"
+      "name": "bool_11",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_12"
+      "name": "bool_12",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_13"
+      "name": "bool_13",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_14"
+      "name": "bool_14",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_15"
+      "name": "bool_15",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_16"
+      "name": "bool_16",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_17"
+      "name": "bool_17",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_18"
+      "name": "bool_18",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_19"
+      "name": "bool_19",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_20"
+      "name": "bool_20",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_21"
+      "name": "bool_21",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_22"
+      "name": "bool_22",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_23"
+      "name": "bool_23",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_24"
+      "name": "bool_24",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_25"
+      "name": "bool_25",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_26"
+      "name": "bool_26",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_27"
+      "name": "bool_27",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_28"
+      "name": "bool_28",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_29"
+      "name": "bool_29",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_30"
+      "name": "bool_30",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_31"
+      "name": "bool_31",
+      "type": "bool"
      }
     ]
    },
@@ -1904,10 +1752,6 @@
       "kind": "choice",
       "label": "Bool 0",
       "name": "internal_bool_0",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1929,10 +1773,6 @@
       "kind": "choice",
       "label": "Bool 1",
       "name": "internal_bool_1",
-      "option_pairs": [
-       true,
-       true
-      ],
       "options": [
        {
         "label": "True",
@@ -1950,14 +1790,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_0"
+      "name": "bool_0",
+      "type": "bool"
      },
      {
-      "datatype": "bool",
       "description": "",
-      "name": "bool_1"
+      "name": "bool_1",
+      "type": "bool"
      }
     ]
    },
@@ -1993,9 +1833,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_0"
+      "name": "float_0",
+      "type": "float"
      }
     ]
    },
@@ -2061,19 +1901,19 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_0"
+      "name": "float_0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_1"
+      "name": "float_1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_2"
+      "name": "float_2",
+      "type": "float"
      }
     ]
    },
@@ -2123,14 +1963,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_0"
+      "name": "float_0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_1"
+      "name": "float_1",
+      "type": "float"
      }
     ]
    },
@@ -2660,164 +2500,164 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_0"
+      "name": "float_0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_1"
+      "name": "float_1",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_2"
+      "name": "float_2",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_3"
+      "name": "float_3",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_4"
+      "name": "float_4",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_5"
+      "name": "float_5",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_6"
+      "name": "float_6",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_7"
+      "name": "float_7",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_8"
+      "name": "float_8",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_9"
+      "name": "float_9",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_10"
+      "name": "float_10",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_11"
+      "name": "float_11",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_12"
+      "name": "float_12",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_13"
+      "name": "float_13",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_14"
+      "name": "float_14",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_15"
+      "name": "float_15",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_16"
+      "name": "float_16",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_17"
+      "name": "float_17",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_18"
+      "name": "float_18",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_19"
+      "name": "float_19",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_20"
+      "name": "float_20",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_21"
+      "name": "float_21",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_22"
+      "name": "float_22",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_23"
+      "name": "float_23",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_24"
+      "name": "float_24",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_25"
+      "name": "float_25",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_26"
+      "name": "float_26",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_27"
+      "name": "float_27",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_28"
+      "name": "float_28",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_29"
+      "name": "float_29",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_30"
+      "name": "float_30",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_31"
+      "name": "float_31",
+      "type": "float"
      }
     ]
    },
@@ -2867,14 +2707,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_0"
+      "name": "float_0",
+      "type": "float"
      },
      {
-      "datatype": "float",
       "description": "",
-      "name": "float_1"
+      "name": "float_1",
+      "type": "float"
      }
     ]
    },
@@ -2909,9 +2749,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_0"
+      "name": "int_0",
+      "type": "int"
      }
     ]
    },
@@ -2974,19 +2814,19 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_0"
+      "name": "int_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_1"
+      "name": "int_1",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_2"
+      "name": "int_2",
+      "type": "int"
      }
     ]
    },
@@ -3034,14 +2874,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_0"
+      "name": "int_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_1"
+      "name": "int_1",
+      "type": "int"
      }
     ]
    },
@@ -3539,164 +3379,164 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_0"
+      "name": "int_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_1"
+      "name": "int_1",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_2"
+      "name": "int_2",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_3"
+      "name": "int_3",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_4"
+      "name": "int_4",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_5"
+      "name": "int_5",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_6"
+      "name": "int_6",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_7"
+      "name": "int_7",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_8"
+      "name": "int_8",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_9"
+      "name": "int_9",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_10"
+      "name": "int_10",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_11"
+      "name": "int_11",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_12"
+      "name": "int_12",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_13"
+      "name": "int_13",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_14"
+      "name": "int_14",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_15"
+      "name": "int_15",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_16"
+      "name": "int_16",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_17"
+      "name": "int_17",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_18"
+      "name": "int_18",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_19"
+      "name": "int_19",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_20"
+      "name": "int_20",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_21"
+      "name": "int_21",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_22"
+      "name": "int_22",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_23"
+      "name": "int_23",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_24"
+      "name": "int_24",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_25"
+      "name": "int_25",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_26"
+      "name": "int_26",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_27"
+      "name": "int_27",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_28"
+      "name": "int_28",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_29"
+      "name": "int_29",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_30"
+      "name": "int_30",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_31"
+      "name": "int_31",
+      "type": "int"
      }
     ]
    },
@@ -3744,14 +3584,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_0"
+      "name": "int_0",
+      "type": "int"
      },
      {
-      "datatype": "int",
       "description": "",
-      "name": "int_1"
+      "name": "int_1",
+      "type": "int"
      }
     ]
    },
@@ -3783,9 +3623,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_0"
+      "name": "text_0",
+      "type": "str"
      }
     ]
    },
@@ -3839,19 +3679,19 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_0"
+      "name": "text_0",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_1"
+      "name": "text_1",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_2"
+      "name": "text_2",
+      "type": "str"
      }
     ]
    },
@@ -3893,14 +3733,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_0"
+      "name": "text_0",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_1"
+      "name": "text_1",
+      "type": "str"
      }
     ]
    },
@@ -4302,164 +4142,164 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_0"
+      "name": "text_0",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_1"
+      "name": "text_1",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_2"
+      "name": "text_2",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_3"
+      "name": "text_3",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_4"
+      "name": "text_4",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_5"
+      "name": "text_5",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_6"
+      "name": "text_6",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_7"
+      "name": "text_7",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_8"
+      "name": "text_8",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_9"
+      "name": "text_9",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_10"
+      "name": "text_10",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_11"
+      "name": "text_11",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_12"
+      "name": "text_12",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_13"
+      "name": "text_13",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_14"
+      "name": "text_14",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_15"
+      "name": "text_15",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_16"
+      "name": "text_16",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_17"
+      "name": "text_17",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_18"
+      "name": "text_18",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_19"
+      "name": "text_19",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_20"
+      "name": "text_20",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_21"
+      "name": "text_21",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_22"
+      "name": "text_22",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_23"
+      "name": "text_23",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_24"
+      "name": "text_24",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_25"
+      "name": "text_25",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_26"
+      "name": "text_26",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_27"
+      "name": "text_27",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_28"
+      "name": "text_28",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_29"
+      "name": "text_29",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_30"
+      "name": "text_30",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_31"
+      "name": "text_31",
+      "type": "str"
      }
     ]
    },
@@ -4501,14 +4341,14 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_0"
+      "name": "text_0",
+      "type": "str"
      },
      {
-      "datatype": "str",
       "description": "",
-      "name": "text_1"
+      "name": "text_1",
+      "type": "str"
      }
     ]
    },
@@ -4527,9 +4367,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "any",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "any"
      }
     ]
    },
@@ -4546,9 +4386,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "float"
      }
     ]
    },
@@ -4565,9 +4405,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "float"
      }
     ]
    },
@@ -4584,9 +4424,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "string",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "string"
      }
     ]
    },
@@ -4603,9 +4443,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "float",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "float"
      }
     ]
    },
@@ -4622,9 +4462,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "list",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "list"
      }
     ]
    },
@@ -4644,9 +4484,9 @@
     "inputs": [],
     "outputs": [
      {
-      "datatype": "json",
       "description": "",
-      "name": "data_out"
+      "name": "data_out",
+      "type": "json"
      }
     ]
    },

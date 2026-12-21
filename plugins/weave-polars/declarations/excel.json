@@ -58,19 +58,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "path"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "sheet"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "PolarsExcelReaderNode",
   "language": "python",
   "meta": {
@@ -95,22 +83,41 @@
   },
   "module": "weave.plugins.polars.nodes.excel",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "dataframe",
-    "description": "",
-    "name": "table"
-   },
-   {
-    "datatype": "list",
-    "description": "",
-    "name": "sheets"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:path",
+     "name": "path",
+     "required": false,
+     "type": "filepath"
+    },
+    {
+     "description": "",
+     "fallback": "control:sheet",
+     "name": "sheet",
+     "required": false,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    },
+    {
+     "description": "",
+     "name": "sheets",
+     "streams": false,
+     "type": "list"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:d38981e07480b49d008cf55c8bb24596ff87c522c4a1faf8821cf2d902e45d9e"
   },
   "structure": {
@@ -158,11 +165,6 @@
     "kind": "choice",
     "label": "Writer",
     "name": "writer",
-    "option_pairs": [
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "auto",
@@ -217,24 +219,7 @@
   ],
   "examples": [],
   "execution": "threaded_manual",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "dataframe",
-    "description": "",
-    "name": "table"
-   },
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "target"
-   },
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "sheet"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "PolarsExcelWriterNode",
   "language": "python",
   "meta": {
@@ -259,18 +244,42 @@
   },
   "module": "weave.plugins.polars.nodes.excel",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "path"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "table",
+     "required": true,
+     "type": "dataframe"
+    },
+    {
+     "description": "",
+     "fallback": "control:target",
+     "name": "target",
+     "required": false,
+     "type": "filepath"
+    },
+    {
+     "description": "",
+     "fallback": "control:sheet",
+     "name": "sheet",
+     "required": false,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:0e6efc22c855727fa27afec38bce6754c9e52f685fe4dd81490455015da5a6a5"
+   "api": 2,
+   "signature": "sha256:3895554a712938e27bcbfab68d14652e12a9f1190394f889f5bdfc08e5474d99"
   },
   "structure": {
    "dynamic": false,

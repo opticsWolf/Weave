@@ -229,7 +229,7 @@ fn process_ops(rev: &weave_contracts::Revision) -> std::collections::BTreeSet<St
 #[test]
 fn one_four_adds_only_a_process_binding() {
     let revision = bind_str("weave-node 1.4", Policy::default()).unwrap().revision;
-    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.4");
+    assert_eq!(current("weave-node").unwrap().name(), "weave-node 2.0");
     assert_eq!(revision.binders, &[weave_contracts::Binder::Process]);
     let ops = process_ops(revision);
     for op in [

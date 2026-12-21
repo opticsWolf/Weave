@@ -18,14 +18,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "any",
-    "description": "",
-    "name": "data"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "GenericDisplayNode",
   "language": "python",
   "meta": {
@@ -48,11 +41,20 @@
   },
   "module": "weave.library.generic_display",
   "native_kernel": null,
-  "outputs": [],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "data",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": []
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:0a79cae68b20a51ea98aa947cfa777db45422414c0e2edaab1541df1ec925676"
   },
   "structure": {

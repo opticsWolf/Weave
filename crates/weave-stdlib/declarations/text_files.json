@@ -24,13 +24,6 @@
     "kind": "choice",
     "label": "Encoding",
     "name": "internal_encoding",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "utf-8",
@@ -73,8 +66,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "TextFileLoaderNode",
   "language": "python",
   "meta": {
@@ -98,23 +90,27 @@
   },
   "module": "weave.library.text_files",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "text"
-   },
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "filepath"
-   }
-  ],
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "filepath",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:277613c21687a52253a29534fac8134cf3f527969ea48441bf6e7d30ee949509"
+   "api": 2,
+   "signature": "sha256:dd36e3266c1dec933bbed52d700efbcacb692dce2ce0e8eef2305d90620a7372"
   },
   "structure": {
    "dynamic": false,
@@ -166,19 +162,7 @@
   ],
   "examples": [],
   "execution": "threaded_manual",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "text"
-   },
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "filepath"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "TextFileSaveNode",
   "language": "python",
   "meta": {
@@ -202,17 +186,34 @@
   },
   "module": "weave.library.text_files",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "saved_path"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "fallback": "control:filepath",
+     "name": "filepath",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "saved_path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:c6c40cfc3ac40dc901378210f15fcb33fcd20286a2e5c9713ccc41e99747668c"
   },
   "structure": {

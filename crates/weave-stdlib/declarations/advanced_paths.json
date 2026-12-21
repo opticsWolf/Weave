@@ -10,12 +10,6 @@
     "kind": "choice",
     "label": "Operation",
     "name": "mode",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "Join",
@@ -40,8 +34,7 @@
   ],
   "examples": [],
   "execution": "active",
-  "format": "weave-declaration-1",
-  "inputs": [],
+  "format": "weave-declaration-2",
   "kind": "AdvancedPathNode",
   "language": "python",
   "meta": {
@@ -63,12 +56,14 @@
   },
   "module": "weave.library.advanced_paths",
   "native_kernel": null,
-  "outputs": [],
+  "ports": {
+   "inputs": [],
+   "outputs": []
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:695b89c45a9b0b85a4612bf8a45dd2e69299772391337f40b350ebcd6d6bfa0b"
+   "api": 2,
+   "signature": "sha256:3b38f46c560a8428be67fd05b5bd823c55a1bff47f6289119c37bc95380a8863"
   },
   "structure": {
    "dynamic": true,

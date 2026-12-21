@@ -43,7 +43,6 @@ fn table() -> &'static HashMap<String, Arc<Declaration>> {
             for mut d in list {
                 d.language = "rust".into();
                 d.provider = "native".into();
-                d.source = "native".into();
                 d.native_kernel = Some(d.kind.clone());
                 out.insert(d.kind.clone(), Arc::new(d));
             }

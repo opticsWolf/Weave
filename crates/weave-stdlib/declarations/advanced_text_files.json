@@ -35,13 +35,6 @@
     "kind": "choice",
     "label": "Encoding",
     "name": "internal_encoding",
-    "option_pairs": [
-     false,
-     false,
-     false,
-     false,
-     false
-    ],
     "options": [
      {
       "label": "utf-8",
@@ -81,19 +74,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "filepath"
-   },
-   {
-    "datatype": "exec",
-    "description": "",
-    "name": "reload"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "AdvancedTextLoaderNode",
   "language": "python",
   "meta": {
@@ -117,23 +98,41 @@
   },
   "module": "weave.library.advanced_text_files",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "text"
-   },
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "filepath_out"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "fallback": "control:filepath",
+     "name": "filepath",
+     "required": false,
+     "type": "filepath"
+    },
+    {
+     "description": "",
+     "name": "reload",
+     "required": true,
+     "type": "exec"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "text",
+     "streams": false,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "name": "filepath_out",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
-   "signature": "sha256:a5442526d2f7f4147ff2f1deaed9c982d15b0addabafb79b70723a59d9ee38b5"
+   "api": 2,
+   "signature": "sha256:9f283a5d6d6f0e01807bbace1e4f4d07e974472ed807e92b3e0ff9f06b4d4aa9"
   },
   "structure": {
    "dynamic": false,
@@ -222,19 +221,7 @@
   ],
   "examples": [],
   "execution": "threaded",
-  "format": "weave-declaration-1",
-  "inputs": [
-   {
-    "datatype": "string",
-    "description": "",
-    "name": "text"
-   },
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "filepath"
-   }
-  ],
+  "format": "weave-declaration-2",
   "kind": "AdvancedTextSaverNode",
   "language": "python",
   "meta": {
@@ -258,22 +245,40 @@
   },
   "module": "weave.library.advanced_text_files",
   "native_kernel": null,
-  "outputs": [
-   {
-    "datatype": "filepath",
-    "description": "",
-    "name": "saved_path"
-   },
-   {
-    "datatype": "exec",
-    "description": "",
-    "name": "on_saved"
-   }
-  ],
+  "ports": {
+   "inputs": [
+    {
+     "description": "",
+     "name": "text",
+     "required": true,
+     "type": "string"
+    },
+    {
+     "description": "",
+     "fallback": "control:filepath",
+     "name": "filepath",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "",
+     "name": "saved_path",
+     "streams": false,
+     "type": "filepath"
+    },
+    {
+     "description": "",
+     "name": "on_saved",
+     "streams": false,
+     "type": "exec"
+    }
+   ]
+  },
   "provider": "python",
-  "source": "definition",
   "state": {
-   "api": 1,
+   "api": 2,
    "signature": "sha256:143e4a766c848c5640b3bcc10a69eea81194a5f629092f3b5484e1917ac2eb57"
   },
   "structure": {

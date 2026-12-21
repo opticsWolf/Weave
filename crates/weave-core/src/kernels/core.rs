@@ -119,7 +119,7 @@ impl Kernel for SlowTask {
 }
 
 fn port(name: &str, datatype: &str) -> PortDecl {
-    PortDecl { name: name.into(), datatype: datatype.into(), description: String::new() }
+    PortDecl { name: name.into(), datatype: datatype.into(), ..Default::default() }
 }
 
 pub fn entries() -> Vec<Entry> {
