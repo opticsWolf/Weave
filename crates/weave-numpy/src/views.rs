@@ -26,10 +26,10 @@ const AXIS: &[AxisFollows] = &[
     ("NumpyIQRFilterNode", "Axis (-1 = flat)", true, None),
     ("NumpyMovingAverageNode", "Axis (-1 = flat)", true, None),
     ("NumpyNaNHandlerNode", "Compute Axis (-1 = flat)", true, None),
-    ("NumpyNormalityTestNode", "Axis (-1 = flat)", true, Some(("op", "D'Agostino's K-squared"))),
+    ("NumpyNormalityTestNode", "Axis (-1 = flat)", true, Some(("op", "dagostino_k2"))),
     ("NumpyRollingAggregationNode", "Axis (-1 = flat)", true, None),
     ("NumpyTTestNode", "Axis (-1 = flat)", true, None),
-    ("NumpyUniqueNode", "Axis", false, Some(("axis_mode", "Specific Axis"))),
+    ("NumpyUniqueNode", "Axis", false, Some(("axis_mode", "specific_axis"))),
     ("NumpyZScoreFilterNode", "Axis (-1 = flat)", true, None),
 ];
 
@@ -104,7 +104,7 @@ fn port(name: &str, datatype: &str) -> Json {
     json!({"type": datatype, "description": "", "name": name})
 }
 
-const SLICE_MODES: [&str; 3] = ["All (:)", "Index", "Slice"];
+const SLICE_MODES: [(&str, &str); 3] = [("all", "All (:)"), ("index", "Index"), ("slice", "Slice")];
 
 /// The V6 structure of dynamic class *kind* for *facts*.
 pub fn structure(kind: &str, facts: &Json) -> Json {
@@ -148,14 +148,14 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                 .unwrap_or_default();
             for (d, size) in shape.into_iter().enumerate() {
                 let mode = format!("mode_{d}");
-                let when = Some((mode.as_str(), "Index"));
-                let slice = Some((mode.as_str(), "Slice"));
+                let when = Some((mode.as_str(), "index"));
+                let slice = Some((mode.as_str(), "slice"));
                 controls.extend([
                     json!({"kind": "separator"}),
                     json!({
-                        "datatype": "string", "debounce_ms": 0, "default": SLICE_MODES[0], "description": "",
+                        "datatype": "string", "debounce_ms": 0, "default": SLICE_MODES[0].0, "description": "",
                         "kind": "choice", "label": format!("Dim {d} Mode"), "name": mode,
-                        "options": SLICE_MODES.iter().map(|m| json!({"label": m, "value": m})).collect::<Vec<_>>(),
+                        "options": SLICE_MODES.iter().map(|(value, label)| json!({"label": label, "value": value})).collect::<Vec<_>>(),
                         "persisted": true, "role": "INTERNAL",
                     }),
                     int_control(&format!("idx_{d}"), &format!("Dim {d} Index"), 0, -size, (size - 1).max(0), when),
@@ -257,10 +257,10 @@ impl Kernel for Slicer {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let mut ix = Vec::new();
             for (d, size) in a.shape.iter().enumerate() {
-                let mode = crate::get_str(inputs, &format!("mode_{d}"), "All (:)");
+                let mode = crate::get_str(inputs, &format!("mode_{d}"), "all");
                 ix.push(match mode.as_str() {
-                    "Index" => Ix::At(int_or(get(inputs, &format!("idx_{d}")), 0)?),
-                    "Slice" => {
+                    "index" => Ix::At(int_or(get(inputs, &format!("idx_{d}")), 0)?),
+                    "slice" => {
                         let start = int_or(get(inputs, &format!("start_{d}")), 0)?;
                         let stop = match get(inputs, &format!("stop_{d}")) {
                             V::None => *size as i64,

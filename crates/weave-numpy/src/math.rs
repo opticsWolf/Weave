@@ -67,8 +67,8 @@ pub fn empty(dtype: DType) -> Value {
 
 /// The `dtype` control: `None` for `Auto`.
 pub fn out_dtype(inputs: &ValueMap) -> Result<Option<DType>, String> {
-    let name = get_str(inputs, "dtype", "Auto");
-    if name == "Auto" || name == "auto" {
+    let name = get_str(inputs, "dtype", "auto");
+    if name == "auto" {
         return Ok(None);
     }
     DType::from_name(&name).map(Some).ok_or_else(|| format!("data type '{name}' not understood"))
@@ -144,23 +144,23 @@ impl Kernel for Arithmetic {
                 Some(v) => Nd::from_value(v)?,
                 None => return Err("'B'".into()),
             };
-            let op = get_str(inputs, "op", "Add (A + B)");
+            let op = get_str(inputs, "op", "add");
             let bin = match op.as_str() {
-                "Add (A + B)" => Bin::Add,
-                "Subtract (A - B)" => Bin::Sub,
-                "Multiply (A * B)" => Bin::Mul,
-                "True Divide (A / B)" => Bin::TrueDiv,
-                "Floor Divide (A // B)" => Bin::FloorDiv,
-                "Modulo (A % B)" => Bin::Mod,
-                "Power (A ** B)" => Bin::Pow,
-                "Minimum (elem-wise)" => Bin::Min,
-                "Maximum (elem-wise)" => Bin::Max,
-                "Arctan2 (y=A, x=B)" => Bin::Arctan2,
-                "Hypot (√(A²+B²))" => Bin::Hypot,
-                "Copysign (|A|·sgn B)" => Bin::Copysign,
-                "Fmod (C fmod)" => Bin::Fmod,
-                "GCD (integer)" => return Ok(Some(Res::ufunc(ufunc::gcd_lcm(&a, &b, false)?))),
-                "LCM (integer)" => return Ok(Some(Res::ufunc(ufunc::gcd_lcm(&a, &b, true)?))),
+                "add" => Bin::Add,
+                "subtract" => Bin::Sub,
+                "multiply" => Bin::Mul,
+                "true_divide" => Bin::TrueDiv,
+                "floor_divide" => Bin::FloorDiv,
+                "modulo" => Bin::Mod,
+                "power" => Bin::Pow,
+                "minimum" => Bin::Min,
+                "maximum" => Bin::Max,
+                "arctan2" => Bin::Arctan2,
+                "hypot" => Bin::Hypot,
+                "copysign" => Bin::Copysign,
+                "fmod" => Bin::Fmod,
+                "gcd" => return Ok(Some(Res::ufunc(ufunc::gcd_lcm(&a, &b, false)?))),
+                "lcm" => return Ok(Some(Res::ufunc(ufunc::gcd_lcm(&a, &b, true)?))),
                 other => return Err(unknown(other)),
             };
             Ok(Some(Res::ufunc(ufunc::binary(bin, &a, &b)?)))
@@ -186,49 +186,49 @@ impl Kernel for UnaryMath {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
-            let op = get_str(inputs, "op", "Sin");
+            let op = get_str(inputs, "op", "sin");
             let un = match op.as_str() {
-                "Sin" => Un::Sin,
-                "Cos" => Un::Cos,
-                "Tan" => Un::Tan,
-                "Arcsin" => Un::Arcsin,
-                "Arccos" => Un::Arccos,
-                "Arctan" => Un::Arctan,
-                "Sinh" => Un::Sinh,
-                "Cosh" => Un::Cosh,
-                "Tanh" => Un::Tanh,
-                "Arcsinh" => Un::Arcsinh,
-                "Arccosh" => Un::Arccosh,
-                "Arctanh" => Un::Arctanh,
-                "Deg → Rad" => Un::Deg2Rad,
-                "Rad → Deg" => Un::Rad2Deg,
-                "Exp (eˣ)" => Un::Exp,
-                "Exp2 (2ˣ)" => Un::Exp2,
-                "Expm1 (eˣ − 1)" => Un::Expm1,
-                "Log (ln)" => Un::Log,
-                "Log2" => Un::Log2,
-                "Log10" => Un::Log10,
-                "Log1p (ln(1+x))" => Un::Log1p,
-                "Floor (⌊x⌋)" => Un::Floor,
-                "Ceil (⌈x⌉)" => Un::Ceil,
-                "Trunc (→ 0)" => Un::Trunc,
-                "Rint (round int)" => Un::Rint,
-                "Abs (|x|)" => Un::Abs,
-                "Sign" => Un::Sign,
-                "Negative" => Un::Negative,
-                "Positive" => Un::Positive,
-                "Reciprocal" => Un::Reciprocal,
-                "Cube Root" => Un::Cbrt,
-                "Square" => Un::Square,
-                "Sqrt" => Un::Sqrt,
+                "sin" => Un::Sin,
+                "cos" => Un::Cos,
+                "tan" => Un::Tan,
+                "arcsin" => Un::Arcsin,
+                "arccos" => Un::Arccos,
+                "arctan" => Un::Arctan,
+                "sinh" => Un::Sinh,
+                "cosh" => Un::Cosh,
+                "tanh" => Un::Tanh,
+                "arcsinh" => Un::Arcsinh,
+                "arccosh" => Un::Arccosh,
+                "arctanh" => Un::Arctanh,
+                "deg_to_rad" => Un::Deg2Rad,
+                "rad_to_deg" => Un::Rad2Deg,
+                "exp" => Un::Exp,
+                "exp2" => Un::Exp2,
+                "expm1" => Un::Expm1,
+                "log" => Un::Log,
+                "log2" => Un::Log2,
+                "log10" => Un::Log10,
+                "log1p" => Un::Log1p,
+                "floor" => Un::Floor,
+                "ceil" => Un::Ceil,
+                "trunc" => Un::Trunc,
+                "rint" => Un::Rint,
+                "abs" => Un::Abs,
+                "sign" => Un::Sign,
+                "negative" => Un::Negative,
+                "positive" => Un::Positive,
+                "reciprocal" => Un::Reciprocal,
+                "cube_root" => Un::Cbrt,
+                "square" => Un::Square,
+                "sqrt" => Un::Sqrt,
                 // NumPy 2's `np.fix` is `np.trunc`.
-                "Fix (→ 0 int)" => Un::Trunc,
-                "Round (nearest)" => return Ok(Some(Res::ufunc(ufunc::round(&a)))),
-                "Real Part" => return Ok(Some(Res::array(ufunc::real(&a)))),
-                "Imaginary Part" => return Ok(Some(Res::array(ufunc::imag(&a)))),
-                "Conjugate" => return Ok(Some(Res::ufunc(ufunc::conj(&a)))),
-                "Angle (rad)" => return Ok(Some(Res::ufunc(angle(&a)?))),
-                "Angle (deg)" => return Ok(Some(Res::ufunc(ufunc::unary(Un::Rad2Deg, &angle(&a)?)?))),
+                "fix" => Un::Trunc,
+                "round" => return Ok(Some(Res::ufunc(ufunc::round(&a)))),
+                "real_part" => return Ok(Some(Res::array(ufunc::real(&a)))),
+                "imaginary_part" => return Ok(Some(Res::array(ufunc::imag(&a)))),
+                "conjugate" => return Ok(Some(Res::ufunc(ufunc::conj(&a)))),
+                "angle_rad" => return Ok(Some(Res::ufunc(angle(&a)?))),
+                "angle_deg" => return Ok(Some(Res::ufunc(ufunc::unary(Un::Rad2Deg, &angle(&a)?)?))),
                 other => return Err(unknown(other)),
             };
             Ok(Some(Res::ufunc(ufunc::unary(un, &a)?)))
@@ -246,22 +246,22 @@ impl Kernel for Logic {
         run(inputs, ctx, false, DType::Bool, "Waiting for input A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let b = Nd::from_value(&crate::get_or(inputs, "B", Value::Float(1.0)))?;
-            let op = get_str(inputs, "op", "Equal (A == B)");
+            let op = get_str(inputs, "op", "equal");
             let bin = match op.as_str() {
-                "Equal (A == B)" => Bin::Eq,
-                "Not Equal (A != B)" => Bin::Ne,
-                "Less (A < B)" => Bin::Lt,
-                "Less or Equal (A <= B)" => Bin::Le,
-                "Greater (A > B)" => Bin::Gt,
-                "Greater or Equal (A >= B)" => Bin::Ge,
-                "Logical AND" => Bin::And,
-                "Logical OR" => Bin::Or,
-                "Logical XOR" => Bin::Xor,
-                "Bitwise AND" => Bin::BitAnd,
-                "Bitwise OR" => Bin::BitOr,
-                "Bitwise XOR" => Bin::BitXor,
-                "Left Shift (A << B)" => Bin::Shl,
-                "Right Shift (A >> B)" => Bin::Shr,
+                "equal" => Bin::Eq,
+                "not_equal" => Bin::Ne,
+                "less" => Bin::Lt,
+                "less_equal" => Bin::Le,
+                "greater" => Bin::Gt,
+                "greater_equal" => Bin::Ge,
+                "logical_and" => Bin::And,
+                "logical_or" => Bin::Or,
+                "logical_xor" => Bin::Xor,
+                "bitwise_and" => Bin::BitAnd,
+                "bitwise_or" => Bin::BitOr,
+                "bitwise_xor" => Bin::BitXor,
+                "left_shift" => Bin::Shl,
+                "right_shift" => Bin::Shr,
                 other => return Err(unknown(other)),
             };
             Ok(Some(Res::ufunc(ufunc::binary(bin, &a, &b)?)))
@@ -401,12 +401,12 @@ impl Kernel for ArrayOps {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
-            let op = get_str(inputs, "op", "Sort (axis=-1)");
+            let op = get_str(inputs, "op", "sort");
             Ok(Some(match op.as_str() {
-                "Sort (axis=-1)" => Res::array(sort(&a, false)?),
-                "Argsort (axis=-1)" => Res::array(sort(&a, true)?),
-                "Flip (all axes)" => Res::ufunc(flip_axes(&a, &vec![true; a.ndim()])),
-                "Flip Left-Right" => {
+                "sort" => Res::array(sort(&a, false)?),
+                "argsort" => Res::array(sort(&a, true)?),
+                "flip" => Res::ufunc(flip_axes(&a, &vec![true; a.ndim()])),
+                "flip_lr" => {
                     if a.ndim() < 2 {
                         return Err("Input must be >= 2-d.".into());
                     }
@@ -414,7 +414,7 @@ impl Kernel for ArrayOps {
                     f[1] = true;
                     Res::array(flip_axes(&a, &f))
                 }
-                "Flip Up-Down" => {
+                "flip_ud" => {
                     if a.ndim() < 1 {
                         return Err("Input must be >= 1-d.".into());
                     }
@@ -422,14 +422,14 @@ impl Kernel for ArrayOps {
                     f[0] = true;
                     Res::array(flip_axes(&a, &f))
                 }
-                "Cumsum" => Res::array(cumulate(&a, false)),
-                "Cumprod" => Res::array(cumulate(&a, true)),
-                "Bitwise NOT" => Res::ufunc(ufunc::unary(Un::Invert, &a)?),
-                "Is NaN" => Res::ufunc(ufunc::classify(&a, "nan")),
-                "Is Inf" => Res::ufunc(ufunc::classify(&a, "inf")),
-                "Is Finite" => Res::ufunc(ufunc::classify(&a, "finite")),
-                "Is Neg Inf" => Res::ufunc(ufunc::signed_inf(&a, false)?),
-                "Is Pos Inf" => Res::ufunc(ufunc::signed_inf(&a, true)?),
+                "cumsum" => Res::array(cumulate(&a, false)),
+                "cumprod" => Res::array(cumulate(&a, true)),
+                "bitwise_not" => Res::ufunc(ufunc::unary(Un::Invert, &a)?),
+                "is_nan" => Res::ufunc(ufunc::classify(&a, "nan")),
+                "is_inf" => Res::ufunc(ufunc::classify(&a, "inf")),
+                "is_finite" => Res::ufunc(ufunc::classify(&a, "finite")),
+                "is_neg_inf" => Res::ufunc(ufunc::signed_inf(&a, false)?),
+                "is_pos_inf" => Res::ufunc(ufunc::signed_inf(&a, true)?),
                 other => return Err(unknown(other)),
             }))
         })
@@ -464,28 +464,28 @@ impl Kernel for Reduction {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         run(inputs, ctx, false, DType::F64, "Waiting for A", |inputs| {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
-            let op = get_str(inputs, "op", "Sum");
+            let op = get_str(inputs, "op", "sum");
             let all: Axis = None;
             // A reduction of a 0-d array, kept 0-d, is a NumPy scalar.
             Ok(Some(Res::ufunc(match op.as_str() {
-                "Sum" => reduce::sum(&a, all, true, None),
-                "Prod" => reduce::prod(&a, all, true),
-                "Nan Sum" => reduce::nansum(&a, all, true),
-                "Nan Prod" => reduce::nanprod(&a, all, true),
-                "Min" => reduce::extreme(&a, all, true, false, false)?,
-                "Max" => reduce::extreme(&a, all, true, true, false)?,
-                "Nan Min" => reduce::extreme(&a, all, true, false, true)?,
-                "Nan Max" => reduce::extreme(&a, all, true, true, true)?,
-                "Mean" => reduce::mean(&a, all, true),
-                "Nan Mean" => reduce::nanmean(&a, all, true),
-                "Std" => reduce::var(&a, all, true, true),
-                "Nan Std" => reduce::nanvar(&a, all, true, true),
-                "Var" => reduce::var(&a, all, true, false),
-                "Nan Var" => reduce::nanvar(&a, all, true, false),
-                "Norm (Frobenius)" => norm(&a),
-                "Trace" => return Err("trace() got an unexpected keyword argument 'keepdims'".into()),
-                "Any" => reduce::any_all(&a, all, true, false),
-                "All" => reduce::any_all(&a, all, true, true),
+                "sum" => reduce::sum(&a, all, true, None),
+                "prod" => reduce::prod(&a, all, true),
+                "nan_sum" => reduce::nansum(&a, all, true),
+                "nan_prod" => reduce::nanprod(&a, all, true),
+                "min" => reduce::extreme(&a, all, true, false, false)?,
+                "max" => reduce::extreme(&a, all, true, true, false)?,
+                "nan_min" => reduce::extreme(&a, all, true, false, true)?,
+                "nan_max" => reduce::extreme(&a, all, true, true, true)?,
+                "mean" => reduce::mean(&a, all, true),
+                "nan_mean" => reduce::nanmean(&a, all, true),
+                "std" => reduce::var(&a, all, true, true),
+                "nan_std" => reduce::nanvar(&a, all, true, true),
+                "variance" => reduce::var(&a, all, true, false),
+                "nan_var" => reduce::nanvar(&a, all, true, false),
+                "norm" => norm(&a),
+                "trace" => return Err("trace() got an unexpected keyword argument 'keepdims'".into()),
+                "any" => reduce::any_all(&a, all, true, false),
+                "all" => reduce::any_all(&a, all, true, true),
                 other => return Err(unknown(other)),
             })))
         })
@@ -716,13 +716,13 @@ impl Kernel for Linalg {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         run(inputs, ctx, false, DType::F64, "Waiting for A and B", |inputs| {
             let (Some(a), Some(b)) = (input(inputs, "A")?, input(inputs, "B")?) else { return Ok(None) };
-            let op = get_str(inputs, "op", "Dot Product");
+            let op = get_str(inputs, "op", "dot");
             Ok(Some(match op.as_str() {
-                "Dot Product" => dot(&a, &b)?,
-                "Matrix Multiply (A @ B)" => matmul(&a, &b)?,
-                "Outer Product" => outer(&a, &b)?,
-                "Cross Product" => cross(&a, &b)?,
-                "Tensordot (axes=1)" => tensordot(&a, &b)?,
+                "dot" => dot(&a, &b)?,
+                "matmul" => matmul(&a, &b)?,
+                "outer" => outer(&a, &b)?,
+                "cross" => cross(&a, &b)?,
+                "tensordot" => tensordot(&a, &b)?,
                 other => return Err(unknown(other)),
             }))
         })

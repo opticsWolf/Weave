@@ -58,7 +58,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "mode": "Split"
+          "mode": "split"
         },
         "dataflow": {
           "manual_mode": false,
@@ -67,7 +67,7 @@
         },
         "structure": {
           "facts": {
-            "mode": "Split"
+            "mode": "split"
           }
         }
       },
@@ -106,10 +106,10 @@
           ]
         ],
         "params": {
-          "mode": "Split"
+          "mode": "split"
         },
         "facts": {
-          "mode": "Split"
+          "mode": "split"
         }
       }
     },
@@ -168,7 +168,7 @@
         "vertical_size_policy": 1,
         "widget_data": {
           "filepath": "",
-          "internal_encoding": "utf-8"
+          "internal_encoding": "utf_8"
         },
         "dataflow": {
           "manual_mode": false,
@@ -217,7 +217,7 @@
         "params": {
           "filepath": "",
           "btn_reload": "Reload",
-          "internal_encoding": "utf-8"
+          "internal_encoding": "utf_8"
         }
       }
     },
@@ -811,7 +811,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "method": "Floor (⌊x⌋)"
+          "method": "floor"
         },
         "dataflow": {
           "manual_mode": false,
@@ -850,7 +850,7 @@
           ]
         ],
         "params": {
-          "method": "Floor (⌊x⌋)"
+          "method": "floor"
         }
       }
     },
@@ -3352,7 +3352,7 @@
         "vertical_size_policy": 1,
         "widget_data": {
           "internal_path": "",
-          "internal_encoding": "utf-8"
+          "internal_encoding": "utf_8"
         },
         "dataflow": {
           "manual_mode": false,
@@ -3391,7 +3391,7 @@
         ],
         "params": {
           "internal_path": "",
-          "internal_encoding": "utf-8"
+          "internal_encoding": "utf_8"
         }
       }
     },

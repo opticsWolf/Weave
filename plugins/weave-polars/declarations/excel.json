@@ -172,7 +172,7 @@
      },
      {
       "label": "rustpy-xlsxwriter",
-      "value": "rustpy-xlsxwriter"
+      "value": "rustpy_xlsxwriter"
      },
      {
       "label": "xlsxwriter",
@@ -279,7 +279,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:3895554a712938e27bcbfab68d14652e12a9f1190394f889f5bdfc08e5474d99"
+   "signature": "sha256:4e57eb34f95dfc3106be96cd6672487dc29e27f288acdf616d0e3be00e66a720"
   },
   "structure": {
    "dynamic": false,

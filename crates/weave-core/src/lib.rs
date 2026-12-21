@@ -40,7 +40,7 @@
 //! let a = make(&mut eng, "weave.core.constant");
 //! let mul = make(&mut eng, "weave.math.arithmetic");
 //! eng.set_param(a, "value", Value::Float(21.0)).unwrap();
-//! eng.set_param(mul, "op", "Multiply (A * B)".into()).unwrap();
+//! eng.set_param(mul, "op", "multiply".into()).unwrap();
 //! eng.set_param(mul, "B", Value::Float(2.0)).unwrap();
 //! // A constant's output is untyped ("any" = Generic), which the canvas
 //! // rule would refuse into a Float input; headless wiring does not check.

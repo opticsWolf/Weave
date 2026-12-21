@@ -19,7 +19,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "utf-8",
+    "default": "utf_8",
     "description": "",
     "kind": "choice",
     "label": "Encoding",
@@ -27,11 +27,11 @@
     "options": [
      {
       "label": "utf-8",
-      "value": "utf-8"
+      "value": "utf_8"
      },
      {
       "label": "latin-1",
-      "value": "latin-1"
+      "value": "latin_1"
      },
      {
       "label": "ascii",
@@ -39,7 +39,7 @@
      },
      {
       "label": "utf-16",
-      "value": "utf-16"
+      "value": "utf_16"
      },
      {
       "label": "cp1252",
@@ -110,7 +110,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:dd36e3266c1dec933bbed52d700efbcacb692dce2ce0e8eef2305d90620a7372"
+   "signature": "sha256:580c40a383a21d01b1f7d423c286d04feca950d43959043dd722eb8e920d248f"
   },
   "structure": {
    "dynamic": false,

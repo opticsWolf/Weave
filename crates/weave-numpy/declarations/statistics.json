@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Mean",
+    "default": "mean",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,39 +13,39 @@
     "options": [
      {
       "label": "Mean",
-      "value": "Mean"
+      "value": "mean"
      },
      {
       "label": "Median",
-      "value": "Median"
+      "value": "median"
      },
      {
       "label": "Variance",
-      "value": "Variance"
+      "value": "variance"
      },
      {
       "label": "Standard Deviation",
-      "value": "Standard Deviation"
+      "value": "std"
      },
      {
       "label": "Min",
-      "value": "Min"
+      "value": "min"
      },
      {
       "label": "Max",
-      "value": "Max"
+      "value": "max"
      },
      {
       "label": "Sum",
-      "value": "Sum"
+      "value": "sum"
      },
      {
       "label": "Product",
-      "value": "Product"
+      "value": "prod"
      },
      {
       "label": "Percentile",
-      "value": "Percentile"
+      "value": "percentile"
      }
     ],
     "persisted": true,
@@ -72,7 +72,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "False",
+    "default": "false",
     "description": "",
     "kind": "choice",
     "label": "Keep Dims",
@@ -80,11 +80,11 @@
     "options": [
      {
       "label": "False",
-      "value": "False"
+      "value": "false"
      },
      {
       "label": "True",
-      "value": "True"
+      "value": "true"
      }
     ],
     "persisted": true,
@@ -106,7 +106,7 @@
     "show_when": {
      "control": "op",
      "values": [
-      "Percentile"
+      "percentile"
      ]
     },
     "step": 1.0,
@@ -172,7 +172,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:8455ed146c5ba9a57a142270d05b2bf7c46c6b2b13a8d0e85b288f95628507fc"
+   "signature": "sha256:51fb86e72eea9d8ed6a308269edc705139551c5624c61cc84bfcdcc302bcfe80"
   },
   "structure": {
    "dynamic": true,
@@ -187,7 +187,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Mean",
+    "default": "mean",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -195,39 +195,39 @@
     "options": [
      {
       "label": "Mean",
-      "value": "Mean"
+      "value": "mean"
      },
      {
       "label": "Median",
-      "value": "Median"
+      "value": "median"
      },
      {
       "label": "Variance",
-      "value": "Variance"
+      "value": "variance"
      },
      {
       "label": "Standard Deviation",
-      "value": "Standard Deviation"
+      "value": "std"
      },
      {
       "label": "Min",
-      "value": "Min"
+      "value": "min"
      },
      {
       "label": "Max",
-      "value": "Max"
+      "value": "max"
      },
      {
       "label": "Sum",
-      "value": "Sum"
+      "value": "sum"
      },
      {
       "label": "Product",
-      "value": "Product"
+      "value": "prod"
      },
      {
       "label": "Percentile",
-      "value": "Percentile"
+      "value": "percentile"
      }
     ],
     "persisted": true,
@@ -264,7 +264,7 @@
     "show_when": {
      "control": "op",
      "values": [
-      "Percentile"
+      "percentile"
      ]
     },
     "step": 1.0,
@@ -330,7 +330,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:f8d03dc7b4fcfb0ba7048d4861ff5a22187e2932956026930a41cfe7eed421b2"
+   "signature": "sha256:949652acb03c31daafb1b6cc45376e41ec66a6e33bfa51983d763299dec8cddf"
   },
   "structure": {
    "dynamic": false,

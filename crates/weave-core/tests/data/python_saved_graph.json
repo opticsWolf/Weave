@@ -40,7 +40,7 @@
       ],
       "state": {
         "widget_data": {
-          "op": "Add (A + B)",
+          "op": "add",
           "B": 7.0
         }
       }
@@ -63,7 +63,7 @@
       ],
       "state": {
         "widget_data": {
-          "op": "Sqrt"
+          "op": "sqrt"
         }
       }
     }

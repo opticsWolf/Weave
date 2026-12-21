@@ -2,7 +2,7 @@
  "AdvancedPathNode": [
   {
    "facts": {
-    "mode": "Join"
+    "mode": "join"
    },
    "structure": {
     "controls": [],
@@ -27,12 +27,12 @@
     ]
    },
    "values": {
-    "mode": "Join"
+    "mode": "join"
    }
   },
   {
    "facts": {
-    "mode": "Split"
+    "mode": "split"
    },
    "structure": {
     "controls": [],
@@ -57,12 +57,12 @@
     ]
    },
    "values": {
-    "mode": "Split"
+    "mode": "split"
    }
   },
   {
    "facts": {
-    "mode": "Resolve Name"
+    "mode": "resolve_name"
    },
    "structure": {
     "controls": [],
@@ -92,12 +92,12 @@
     ]
    },
    "values": {
-    "mode": "Resolve Name"
+    "mode": "resolve_name"
    }
   },
   {
    "facts": {
-    "mode": "Resolve Absolute"
+    "mode": "resolve_absolute"
    },
    "structure": {
     "controls": [],
@@ -117,7 +117,7 @@
     ]
    },
    "values": {
-    "mode": "Resolve Absolute"
+    "mode": "resolve_absolute"
    }
   },
   {
@@ -699,7 +699,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 0",
@@ -707,11 +707,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -740,7 +740,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 0",
@@ -748,11 +748,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -761,7 +761,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 1",
@@ -769,11 +769,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -782,7 +782,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 2",
@@ -790,11 +790,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -833,7 +833,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 0",
@@ -841,11 +841,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -854,7 +854,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 1",
@@ -862,11 +862,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -900,7 +900,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 0",
@@ -908,11 +908,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -921,7 +921,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 1",
@@ -929,11 +929,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -942,7 +942,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 2",
@@ -950,11 +950,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -963,7 +963,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 3",
@@ -971,11 +971,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -984,7 +984,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 4",
@@ -992,11 +992,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1005,7 +1005,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 5",
@@ -1013,11 +1013,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1026,7 +1026,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 6",
@@ -1034,11 +1034,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1047,7 +1047,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 7",
@@ -1055,11 +1055,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1068,7 +1068,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 8",
@@ -1076,11 +1076,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1089,7 +1089,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 9",
@@ -1097,11 +1097,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1110,7 +1110,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 10",
@@ -1118,11 +1118,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1131,7 +1131,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 11",
@@ -1139,11 +1139,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1152,7 +1152,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 12",
@@ -1160,11 +1160,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1173,7 +1173,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 13",
@@ -1181,11 +1181,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1194,7 +1194,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 14",
@@ -1202,11 +1202,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1215,7 +1215,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 15",
@@ -1223,11 +1223,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1236,7 +1236,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 16",
@@ -1244,11 +1244,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1257,7 +1257,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 17",
@@ -1265,11 +1265,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1278,7 +1278,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 18",
@@ -1286,11 +1286,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1299,7 +1299,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 19",
@@ -1307,11 +1307,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1320,7 +1320,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 20",
@@ -1328,11 +1328,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1341,7 +1341,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 21",
@@ -1349,11 +1349,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1362,7 +1362,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 22",
@@ -1370,11 +1370,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1383,7 +1383,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 23",
@@ -1391,11 +1391,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1404,7 +1404,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 24",
@@ -1412,11 +1412,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1425,7 +1425,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 25",
@@ -1433,11 +1433,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1446,7 +1446,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 26",
@@ -1454,11 +1454,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1467,7 +1467,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 27",
@@ -1475,11 +1475,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1488,7 +1488,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 28",
@@ -1496,11 +1496,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1509,7 +1509,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 29",
@@ -1517,11 +1517,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1530,7 +1530,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 30",
@@ -1538,11 +1538,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1551,7 +1551,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 31",
@@ -1559,11 +1559,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1747,7 +1747,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 0",
@@ -1755,11 +1755,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,
@@ -1768,7 +1768,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": false,
+      "default": "false",
       "description": "",
       "kind": "choice",
       "label": "Bool 1",
@@ -1776,11 +1776,11 @@
       "options": [
        {
         "label": "True",
-        "value": true
+        "value": "true"
        },
        {
         "label": "False",
-        "value": false
+        "value": "false"
        }
       ],
       "persisted": true,

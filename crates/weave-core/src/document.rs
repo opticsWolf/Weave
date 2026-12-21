@@ -630,7 +630,7 @@ mod tests {
             let m = self.doc.add_node(&mut self.eng, "PythonArithmeticNode", (200.0, 0.0), self.now).unwrap();
             let (eng, now) = (&mut self.eng, self.now);
             self.doc.set_param(eng, &a, "value", Value::Float(21.0), Coalesce::Window, now).unwrap();
-            self.doc.set_param(eng, &m, "op", "Multiply (A * B)".into(), Coalesce::Window, now).unwrap();
+            self.doc.set_param(eng, &m, "op", "multiply".into(), Coalesce::Window, now).unwrap();
             self.doc.set_param(eng, &m, "B", Value::Float(2.0), Coalesce::Window, now).unwrap();
             self.doc.connect(eng, &a, "out", &m, "A", now).unwrap();
             self.settle();

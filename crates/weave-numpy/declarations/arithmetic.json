@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Add (A + B)",
+    "default": "add",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,63 +13,63 @@
     "options": [
      {
       "label": "Add (A + B)",
-      "value": "Add (A + B)"
+      "value": "add"
      },
      {
       "label": "Subtract (A - B)",
-      "value": "Subtract (A - B)"
+      "value": "subtract"
      },
      {
       "label": "Multiply (A * B)",
-      "value": "Multiply (A * B)"
+      "value": "multiply"
      },
      {
       "label": "True Divide (A / B)",
-      "value": "True Divide (A / B)"
+      "value": "true_divide"
      },
      {
       "label": "Floor Divide (A // B)",
-      "value": "Floor Divide (A // B)"
+      "value": "floor_divide"
      },
      {
       "label": "Modulo (A % B)",
-      "value": "Modulo (A % B)"
+      "value": "modulo"
      },
      {
       "label": "Power (A ** B)",
-      "value": "Power (A ** B)"
+      "value": "power"
      },
      {
       "label": "Minimum (elem-wise)",
-      "value": "Minimum (elem-wise)"
+      "value": "minimum"
      },
      {
       "label": "Maximum (elem-wise)",
-      "value": "Maximum (elem-wise)"
+      "value": "maximum"
      },
      {
       "label": "Arctan2 (y=A, x=B)",
-      "value": "Arctan2 (y=A, x=B)"
+      "value": "arctan2"
      },
      {
       "label": "Hypot (√(A²+B²))",
-      "value": "Hypot (√(A²+B²))"
+      "value": "hypot"
      },
      {
       "label": "Copysign (|A|·sgn B)",
-      "value": "Copysign (|A|·sgn B)"
+      "value": "copysign"
      },
      {
       "label": "Fmod (C fmod)",
-      "value": "Fmod (C fmod)"
+      "value": "fmod"
      },
      {
       "label": "GCD (integer)",
-      "value": "GCD (integer)"
+      "value": "gcd"
      },
      {
       "label": "LCM (integer)",
-      "value": "LCM (integer)"
+      "value": "lcm"
      }
     ],
     "persisted": true,
@@ -78,7 +78,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto",
+    "default": "auto",
     "description": "",
     "kind": "choice",
     "label": "Out Dtype",
@@ -86,7 +86,7 @@
     "options": [
      {
       "label": "Auto",
-      "value": "Auto"
+      "value": "auto"
      },
      {
       "label": "float64",
@@ -203,7 +203,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:757ca3900dee3359337eb161ca02d5aaa8943da022cb22eb83271e9a823cac9d"
+   "signature": "sha256:5a8041b62faf9dc9c70ce187889d83827a3a52b217a5cd64c666862fc04b9318"
   },
   "structure": {
    "dynamic": false,

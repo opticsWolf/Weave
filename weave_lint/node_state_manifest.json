@@ -1,14 +1,14 @@
 {
  "classes": {
   "AdvancedPathNode": {
-   "declaration_signature": "sha256:3b38f46c560a8428be67fd05b5bd823c55a1bff47f6289119c37bc95380a8863",
+   "declaration_signature": "sha256:d59242f2bcc2310a1ee0bdf5708647703592406dda13245d2cf756e27a3a0d68",
    "file": "weave/library/advanced_paths.py",
    "signature": "sha256:d5032e51f08d42942c1b1105eb0ebb2122e5fb7a6d7232a42e7ecabe7fc2ddf3",
    "state_api": 2,
    "suite": "weave.library.advanced_paths"
   },
   "AdvancedTextLoaderNode": {
-   "declaration_signature": "sha256:9f283a5d6d6f0e01807bbace1e4f4d07e974472ed807e92b3e0ff9f06b4d4aa9",
+   "declaration_signature": "sha256:1793937408e29e1e1f851b7adaab2ddcfe21d7edab4d096472d0cf61693400fe",
    "file": "weave/library/advanced_text_files.py",
    "signature": "sha256:585e98d7c014a63e1c1a4f00497e0101bd85ca5f3dde9a083ddfbf12d2f9a3f5",
    "state_api": 2,
@@ -28,7 +28,7 @@
    "suite": "weave.plugins.silk.nodes.inference_settings"
   },
   "BoolInputNode": {
-   "declaration_signature": "sha256:0d692c1736d837eb54f14aaf8cd702dcc52f623649772f1697f40f5391cbc4a5",
+   "declaration_signature": "sha256:72b898b9d59f5bb39610307c22f9792094786b6f09c4cc83fa693dbcf1944274",
    "file": "weave/library/basic.py",
    "signature": "sha256:404dd0a5aa3b346ad49997c4183dc6fa5c28ca83a5182e34274ad0c0c577197d",
    "state_api": 2,
@@ -137,7 +137,7 @@
    "suite": "weave.library.list_generators"
   },
   "FloatToIntConverterNode": {
-   "declaration_signature": "sha256:3515a349d68400317bca91484bf97f0f27aea591d3e59787ff57a8c6d660cd74",
+   "declaration_signature": "sha256:09e21aaad051c6f24b4f86823539c287d3243d83088ebac9bbbe56404386de8b",
    "file": "weave/library/basic_converter.py",
    "signature": "sha256:e8a75dea31504ca2f14ef1d52b2420a319e6ca11ddee946552e0b3a51a435794",
    "state_api": 2,
@@ -280,14 +280,14 @@
    "suite": "weave.plugins.numpy.nodes.hypothesis"
   },
   "NumpyAdvancedStatisticsNode": {
-   "declaration_signature": "sha256:8455ed146c5ba9a57a142270d05b2bf7c46c6b2b13a8d0e85b288f95628507fc",
+   "declaration_signature": "sha256:51fb86e72eea9d8ed6a308269edc705139551c5624c61cc84bfcdcc302bcfe80",
    "file": "weave/plugins/numpy/nodes/statistics.py",
    "signature": "sha256:f7ac800c30c61667e3aaa1427849900a060fd561b0ba7d7111ad91f587f63f85",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.statistics"
   },
   "NumpyArithmeticNode": {
-   "declaration_signature": "sha256:757ca3900dee3359337eb161ca02d5aaa8943da022cb22eb83271e9a823cac9d",
+   "declaration_signature": "sha256:5a8041b62faf9dc9c70ce187889d83827a3a52b217a5cd64c666862fc04b9318",
    "file": "weave/plugins/numpy/nodes/arithmetic.py",
    "signature": "sha256:1efa320af3d15db748d15c0491b0da47435f6768ddee6a5468ccdd5c8ab21515",
    "state_api": 2,
@@ -301,7 +301,7 @@
    "suite": "weave.plugins.numpy.nodes.array"
   },
   "NumpyArrayOpsNode": {
-   "declaration_signature": "sha256:11042fa4bd134463eecd03d20959410b72301d079ff00eb8f67cd46f9878c3ab",
+   "declaration_signature": "sha256:74d1b92b82ac2dacf7ca88124489618e86655fdc7c1ee00b2f3821fd2df0d79b",
    "file": "weave/plugins/numpy/nodes/array_ops.py",
    "signature": "sha256:43a3f79b0fe5736b74bb87cd1d0afafcdd9036ae8e12d346eaca91d230c0e991",
    "state_api": 2,
@@ -315,7 +315,7 @@
    "suite": "weave.plugins.numpy.nodes.slicer"
   },
   "NumpyBasicStatisticsNode": {
-   "declaration_signature": "sha256:f8d03dc7b4fcfb0ba7048d4861ff5a22187e2932956026930a41cfe7eed421b2",
+   "declaration_signature": "sha256:949652acb03c31daafb1b6cc45376e41ec66a6e33bfa51983d763299dec8cddf",
    "file": "weave/plugins/numpy/nodes/statistics.py",
    "signature": "sha256:9685ee002f29e61e2f1e5c22b1ff2dd4f17496f20b39d7ee62ecbccc3335dc75",
    "state_api": 2,
@@ -329,14 +329,14 @@
    "suite": "weave.plugins.numpy.nodes.complex_combiner"
   },
   "NumpyCorrelationNode": {
-   "declaration_signature": "sha256:fc7b78153cd7569be6820561fd06641945b36136ba39b97b103edc4256ab634d",
+   "declaration_signature": "sha256:276fd3a66026e42920b33ded4d1a182e8a9164c82825e86de99b8bc1baadec16",
    "file": "weave/plugins/numpy/nodes/correlation.py",
    "signature": "sha256:1a0e4e6004fca1c332082d722b77178b2cbcb9cb8f008d98e4c5e3dc6b0b3f42",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.correlation"
   },
   "NumpyCovarianceNode": {
-   "declaration_signature": "sha256:b8b4b9d785e5066b2f53e7afa06355d002b2f297f3b9b62baf79760f10f16d30",
+   "declaration_signature": "sha256:0cdd14cfa2b526929d5a91143e504f584a5c454189307960cfe47f073bc92835",
    "file": "weave/plugins/numpy/nodes/correlation.py",
    "signature": "sha256:4f91aa4b154d02ba603823c742e43276d1785bf458d0bb492a32a90d5f3a2117",
    "state_api": 2,
@@ -350,49 +350,49 @@
    "suite": "weave.plugins.numpy.nodes.correlation"
   },
   "NumpyHistogramNode": {
-   "declaration_signature": "sha256:966c01a0101e045967743153040806a8365c7ed2e06c4a37c53194a52c560542",
+   "declaration_signature": "sha256:85957ca0d8cdb4b40b70af36aaff48076cd75b35c544667d600c842d69108d15",
    "file": "weave/plugins/numpy/nodes/histogram.py",
    "signature": "sha256:b93acab05a1df7d6886bee6eaa9a76961fe1b77a79fe2d5485fa88ccf4f86e82",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.histogram"
   },
   "NumpyIQRFilterNode": {
-   "declaration_signature": "sha256:641fbfaae2e5f414d99eeb6563b437f87769665b8e16251f173656462ef24b72",
+   "declaration_signature": "sha256:2bd9975bc3b1a04178f0b5525c20bb0fb23fd3005c75601b69d32bc2e375b8b6",
    "file": "weave/plugins/numpy/nodes/outlier.py",
    "signature": "sha256:34e4bc7f04718d655f4721485cf5e6a4ab798197d238e0de4fb1d9db968c5d41",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.outlier"
   },
   "NumpyLinalgNode": {
-   "declaration_signature": "sha256:a19a1d2829d1b4539079058cbe1451ad506b5338cb7d2085e5cf53f1e1cef174",
+   "declaration_signature": "sha256:e8fdea1858c7df4ba0d2864949e4e5453ef9907049fd29686162d4a00b115371",
    "file": "weave/plugins/numpy/nodes/linalg.py",
    "signature": "sha256:236c27f94d7bfed1bfc287caf6f2ae3101569e5d1af53195d2beb75274b26cf7",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.linalg"
   },
   "NumpyLogicNode": {
-   "declaration_signature": "sha256:fbf2217fd81db049d19a8d871fca72c07e49943965c2f09eff7822e7e9c722e8",
+   "declaration_signature": "sha256:70391c63a6c5de83b762750f9df42845bf0d020e53ca43cd61a858e100063eb0",
    "file": "weave/plugins/numpy/nodes/logic.py",
    "signature": "sha256:1efa320af3d15db748d15c0491b0da47435f6768ddee6a5468ccdd5c8ab21515",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.logic"
   },
   "NumpyMovingAverageNode": {
-   "declaration_signature": "sha256:49a3750d5f5f05a8e5c8bc9af2597e0e8a1fddb53401e113bff95d20df1a8eed",
+   "declaration_signature": "sha256:ae2843a999c94fc72f945b0518383241d32467fa9f16ab367c2925b29a97f8ad",
    "file": "weave/plugins/numpy/nodes/rolling.py",
    "signature": "sha256:6d8d776a6afb25e10660af33b34c6ab48c2fcc020813747ae986c1fbcb0859ea",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.rolling"
   },
   "NumpyNaNHandlerNode": {
-   "declaration_signature": "sha256:911681619e15641cf694a387a4c055fc3e3b974c34126d4fff214f4eea211e83",
+   "declaration_signature": "sha256:08b1512ce38c0885aac7933f4cef95219be43c7b12d19b4942cf96e8cf917615",
    "file": "weave/plugins/numpy/nodes/outlier.py",
    "signature": "sha256:be630d13441f3a200fd5abe14d4d0b7e66c2ae15361dc5263560fc6eef64ced7",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.outlier"
   },
   "NumpyNormalityTestNode": {
-   "declaration_signature": "sha256:83966d673a437104788ed06f88381444f4c361818310ce4c66a61ece06885589",
+   "declaration_signature": "sha256:31d5d6335f7e39cc52915b8f8928b3a265e95ff623f555bc4f87c646c4e62cff",
    "file": "weave/plugins/numpy/nodes/hypothesis.py",
    "signature": "sha256:f5f0513100689d44d0b01196fc33887367ffde02febd613f73caa4b8b410585f",
    "state_api": 2,
@@ -420,14 +420,14 @@
    "suite": "weave.plugins.numpy.nodes.range_nd"
   },
   "NumpyReductionNode": {
-   "declaration_signature": "sha256:a8a224f22f68c26b44ae1371228ea4edaf7713ef35a0dcad642c9caa697206ba",
+   "declaration_signature": "sha256:66c86fabbccc4a2924d89a9cec84e53312af5b5a5b95d2bdf3b1a1a8bc139290",
    "file": "weave/plugins/numpy/nodes/reduction.py",
    "signature": "sha256:43a3f79b0fe5736b74bb87cd1d0afafcdd9036ae8e12d346eaca91d230c0e991",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.reduction"
   },
   "NumpyRollingAggregationNode": {
-   "declaration_signature": "sha256:123fd49ae45c204e1074056f04f773aa59b4bdd54a6ec289d8cd67fd8ae3f775",
+   "declaration_signature": "sha256:d0a3f178692950d779e683e5291c5a24ffb2a36d5adbf15d5fef6e428ff3121c",
    "file": "weave/plugins/numpy/nodes/rolling.py",
    "signature": "sha256:6d8d776a6afb25e10660af33b34c6ab48c2fcc020813747ae986c1fbcb0859ea",
    "state_api": 2,
@@ -448,7 +448,7 @@
    "suite": "weave.plugins.numpy.nodes.signal_generator"
   },
   "NumpyTTestNode": {
-   "declaration_signature": "sha256:807d849bfae38acce1343af7e823b5d33cf2a69bd648b0b86f49d64b9e038051",
+   "declaration_signature": "sha256:ffd9eb9613e9db7ca7627682a723531569f42c2f0c6d2df31be35a59984fe3c2",
    "file": "weave/plugins/numpy/nodes/hypothesis.py",
    "signature": "sha256:184c58d558a51f3fd42890041f7bee9f2ef0e2bdae9d5da0d81e870a3ad27c3a",
    "state_api": 2,
@@ -462,21 +462,21 @@
    "suite": "weave.plugins.numpy.nodes.tableview"
   },
   "NumpyUnaryMathNode": {
-   "declaration_signature": "sha256:f4eed20d9ca9cfaa9a64d96abaa51526e8ddfd011cc6c45e23c8aa7c6f209125",
+   "declaration_signature": "sha256:471ea5101049d6767581961b4738bb77bde7f5bbc28c5b02dce04e1e6f6fded1",
    "file": "weave/plugins/numpy/nodes/unary_math.py",
    "signature": "sha256:43a3f79b0fe5736b74bb87cd1d0afafcdd9036ae8e12d346eaca91d230c0e991",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.unary_math"
   },
   "NumpyUniqueNode": {
-   "declaration_signature": "sha256:bcd0f5a8e9685ed119f6213c8155c62c32712c38c3ebc750ddb071de24320efc",
+   "declaration_signature": "sha256:c5461b0ce62f40126fc819a22e9df08ceed451f0de3b5802a5d65b7d1096de16",
    "file": "weave/plugins/numpy/nodes/histogram.py",
    "signature": "sha256:5c0483caf8a0e758a2826f752627b666e5683d4da62f049cd3aaad9f287f92e3",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.histogram"
   },
   "NumpyZScoreFilterNode": {
-   "declaration_signature": "sha256:f65034cb161f1d8dda87f5bbdb274b31d1ea73fc6bc859439745c53fca3e1a87",
+   "declaration_signature": "sha256:007a5d96cdee418d0b9e04d33050f8157a63e15613a1999ca8ca0ec5b2adc767",
    "file": "weave/plugins/numpy/nodes/outlier.py",
    "signature": "sha256:c70c8c73181e75cc7bd9a211ea195a6c7e605b67504164ab1668b012a4157a06",
    "state_api": 2,
@@ -524,7 +524,7 @@
    "suite": "weave.plugins.polars.nodes.excel"
   },
   "PolarsExcelWriterNode": {
-   "declaration_signature": "sha256:3895554a712938e27bcbfab68d14652e12a9f1190394f889f5bdfc08e5474d99",
+   "declaration_signature": "sha256:4e57eb34f95dfc3106be96cd6672487dc29e27f288acdf616d0e3be00e66a720",
    "file": "weave/plugins/polars/nodes/excel.py",
    "signature": "sha256:a883c754a821b9dbff746f85eaf09003c1256277d63d572d8996bae0d81f83ba",
    "state_api": 2,
@@ -571,7 +571,7 @@
    "suite": "weave.plugins.silk.nodes.reranker_loader"
   },
   "ScientificConstantNode": {
-   "declaration_signature": "sha256:59943526d352bd66041c0c4b2a6f8e3c6e2e85cdd8ba82aab3d834238d2e2883",
+   "declaration_signature": "sha256:8713441b64adc0fe41214acd357e0952250012b1b42f053c6a090eb56e648c21",
    "file": "weave/plugins/numpy/nodes/constant.py",
    "signature": "sha256:8753b06859432fb409c294fa5287ff24ad12227a8044518f6966d300accd968c",
    "state_api": 2,
@@ -817,7 +817,7 @@
    "suite": "weave.library.basic"
   },
   "TextFileLoaderNode": {
-   "declaration_signature": "sha256:dd36e3266c1dec933bbed52d700efbcacb692dce2ce0e8eef2305d90620a7372",
+   "declaration_signature": "sha256:580c40a383a21d01b1f7d423c286d04feca950d43959043dd722eb8e920d248f",
    "file": "weave/library/text_files.py",
    "signature": "sha256:e6d12a0c21607d0d9779e05ebdfc9d74b89a1679416d7944f26dcffedf1ca3a9",
    "state_api": 2,

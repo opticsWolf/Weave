@@ -296,14 +296,3 @@ pub(crate) fn get<'a>(inputs: &'a ValueMap, name: &str) -> &'a Value {
 pub(crate) fn get_or(inputs: &ValueMap, name: &str, default: Value) -> Value {
     inputs.get(name).cloned().unwrap_or(default)
 }
-
-/// The option labels of choice control *control* of class *kind*, in order.
-pub(crate) fn option_labels(kind: &str, control: &str) -> Vec<String> {
-    declaration(kind)
-        .controls
-        .iter()
-        .find(|c| c.name.as_deref() == Some(control))
-        .and_then(|c| c.options.as_ref())
-        .map(|o| o.iter().map(|o| o.label.clone()).collect())
-        .unwrap_or_default()
-}

@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Sort (axis=-1)",
+    "default": "sort",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,55 +13,55 @@
     "options": [
      {
       "label": "Sort (axis=-1)",
-      "value": "Sort (axis=-1)"
+      "value": "sort"
      },
      {
       "label": "Argsort (axis=-1)",
-      "value": "Argsort (axis=-1)"
+      "value": "argsort"
      },
      {
       "label": "Flip (all axes)",
-      "value": "Flip (all axes)"
+      "value": "flip"
      },
      {
       "label": "Flip Left-Right",
-      "value": "Flip Left-Right"
+      "value": "flip_lr"
      },
      {
       "label": "Flip Up-Down",
-      "value": "Flip Up-Down"
+      "value": "flip_ud"
      },
      {
       "label": "Cumsum",
-      "value": "Cumsum"
+      "value": "cumsum"
      },
      {
       "label": "Cumprod",
-      "value": "Cumprod"
+      "value": "cumprod"
      },
      {
       "label": "Bitwise NOT",
-      "value": "Bitwise NOT"
+      "value": "bitwise_not"
      },
      {
       "label": "Is NaN",
-      "value": "Is NaN"
+      "value": "is_nan"
      },
      {
       "label": "Is Inf",
-      "value": "Is Inf"
+      "value": "is_inf"
      },
      {
       "label": "Is Finite",
-      "value": "Is Finite"
+      "value": "is_finite"
      },
      {
       "label": "Is Neg Inf",
-      "value": "Is Neg Inf"
+      "value": "is_neg_inf"
      },
      {
       "label": "Is Pos Inf",
-      "value": "Is Pos Inf"
+      "value": "is_pos_inf"
      }
     ],
     "persisted": true,
@@ -70,7 +70,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto",
+    "default": "auto",
     "description": "",
     "kind": "choice",
     "label": "Out Dtype",
@@ -78,7 +78,7 @@
     "options": [
      {
       "label": "Auto",
-      "value": "Auto"
+      "value": "auto"
      },
      {
       "label": "float64",
@@ -170,7 +170,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:11042fa4bd134463eecd03d20959410b72301d079ff00eb8f67cd46f9878c3ab"
+   "signature": "sha256:74d1b92b82ac2dacf7ca88124489618e86655fdc7c1ee00b2f3821fd2df0d79b"
   },
   "structure": {
    "dynamic": false,

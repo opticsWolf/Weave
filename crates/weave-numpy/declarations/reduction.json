@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Sum",
+    "default": "sum",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,75 +13,75 @@
     "options": [
      {
       "label": "Sum",
-      "value": "Sum"
+      "value": "sum"
      },
      {
       "label": "Prod",
-      "value": "Prod"
+      "value": "prod"
      },
      {
       "label": "Nan Sum",
-      "value": "Nan Sum"
+      "value": "nan_sum"
      },
      {
       "label": "Nan Prod",
-      "value": "Nan Prod"
+      "value": "nan_prod"
      },
      {
       "label": "Min",
-      "value": "Min"
+      "value": "min"
      },
      {
       "label": "Max",
-      "value": "Max"
+      "value": "max"
      },
      {
       "label": "Nan Min",
-      "value": "Nan Min"
+      "value": "nan_min"
      },
      {
       "label": "Nan Max",
-      "value": "Nan Max"
+      "value": "nan_max"
      },
      {
       "label": "Mean",
-      "value": "Mean"
+      "value": "mean"
      },
      {
       "label": "Nan Mean",
-      "value": "Nan Mean"
+      "value": "nan_mean"
      },
      {
       "label": "Std",
-      "value": "Std"
+      "value": "std"
      },
      {
       "label": "Nan Std",
-      "value": "Nan Std"
+      "value": "nan_std"
      },
      {
       "label": "Var",
-      "value": "Var"
+      "value": "variance"
      },
      {
       "label": "Nan Var",
-      "value": "Nan Var"
+      "value": "nan_var"
      },
      {
       "label": "Norm (Frobenius)",
-      "value": "Norm (Frobenius)"
+      "value": "norm"
      },
      {
       "label": "Trace",
-      "value": "Trace"
+      "value": "trace"
      },
      {
       "label": "Any",
-      "value": "Any"
+      "value": "any"
      },
      {
       "label": "All",
-      "value": "All"
+      "value": "all"
      }
     ],
     "persisted": true,
@@ -90,7 +90,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto",
+    "default": "auto",
     "description": "",
     "kind": "choice",
     "label": "Out Dtype",
@@ -98,7 +98,7 @@
     "options": [
      {
       "label": "Auto",
-      "value": "Auto"
+      "value": "auto"
      },
      {
       "label": "float64",
@@ -190,7 +190,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:a8a224f22f68c26b44ae1371228ea4edaf7713ef35a0dcad642c9caa697206ba"
+   "signature": "sha256:66c86fabbccc4a2924d89a9cec84e53312af5b5a5b95d2bdf3b1a1a8bc139290"
   },
   "structure": {
    "dynamic": false,

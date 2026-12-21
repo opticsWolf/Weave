@@ -1185,7 +1185,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 0 Mode",
@@ -1193,15 +1193,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -1222,7 +1222,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -1243,7 +1243,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1264,7 +1264,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1285,7 +1285,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1326,7 +1326,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 0 Mode",
@@ -1334,15 +1334,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -1363,7 +1363,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -1384,7 +1384,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1405,7 +1405,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1426,7 +1426,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1438,7 +1438,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 1 Mode",
@@ -1446,15 +1446,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -1475,7 +1475,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -1496,7 +1496,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1517,7 +1517,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1538,7 +1538,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1584,7 +1584,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 0 Mode",
@@ -1592,15 +1592,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -1621,7 +1621,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -1642,7 +1642,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1663,7 +1663,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1684,7 +1684,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1696,7 +1696,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 1 Mode",
@@ -1704,15 +1704,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -1733,7 +1733,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -1754,7 +1754,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1775,7 +1775,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1796,7 +1796,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1808,7 +1808,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 2 Mode",
@@ -1816,15 +1816,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -1845,7 +1845,7 @@
       "show_when": {
        "control": "mode_2",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -1866,7 +1866,7 @@
       "show_when": {
        "control": "mode_2",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1887,7 +1887,7 @@
       "show_when": {
        "control": "mode_2",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1908,7 +1908,7 @@
       "show_when": {
        "control": "mode_2",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -1972,7 +1972,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 0 Mode",
@@ -1980,15 +1980,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -2009,7 +2009,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -2030,7 +2030,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -2051,7 +2051,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -2072,7 +2072,7 @@
       "show_when": {
        "control": "mode_0",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -2084,7 +2084,7 @@
      {
       "datatype": "string",
       "debounce_ms": 0,
-      "default": "All (:)",
+      "default": "all",
       "description": "",
       "kind": "choice",
       "label": "Dim 1 Mode",
@@ -2092,15 +2092,15 @@
       "options": [
        {
         "label": "All (:)",
-        "value": "All (:)"
+        "value": "all"
        },
        {
         "label": "Index",
-        "value": "Index"
+        "value": "index"
        },
        {
         "label": "Slice",
-        "value": "Slice"
+        "value": "slice"
        }
       ],
       "persisted": true,
@@ -2121,7 +2121,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Index"
+        "index"
        ]
       },
       "step": 1,
@@ -2142,7 +2142,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -2163,7 +2163,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -2184,7 +2184,7 @@
       "show_when": {
        "control": "mode_1",
        "values": [
-        "Slice"
+        "slice"
        ]
       },
       "step": 1,
@@ -3098,7 +3098,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -3133,7 +3133,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -3176,7 +3176,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -3223,7 +3223,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -3274,7 +3274,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -3344,7 +3344,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -3388,7 +3388,7 @@
       "show_when": {
        "control": "op",
        "values": [
-        "D'Agostino's K-squared"
+        "dagostino_k2"
        ]
       },
       "step": 1,
@@ -6145,7 +6145,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,
@@ -6180,7 +6180,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,
@@ -6223,7 +6223,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,
@@ -6270,7 +6270,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,
@@ -6321,7 +6321,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,
@@ -6391,7 +6391,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,
@@ -6435,7 +6435,7 @@
       "show_when": {
        "control": "axis_mode",
        "values": [
-        "Specific Axis"
+        "specific_axis"
        ]
       },
       "step": 1,

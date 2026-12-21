@@ -25,7 +25,27 @@ use crate::kernels::{Entry, native_decl};
 use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 
+/// Stable choice tokens for `PythonArithmeticNode.op`, with their display
+/// labels in `ARITHMETIC_LABELS` order.
 pub const ARITHMETIC_OPS: &[&str] = &[
+    "add",
+    "subtract",
+    "multiply",
+    "true_divide",
+    "floor_divide",
+    "modulo",
+    "power",
+    "minimum",
+    "maximum",
+    "arctan2",
+    "hypot",
+    "copysign",
+    "fmod",
+    "gcd",
+    "lcm",
+];
+
+const ARITHMETIC_LABELS: &[&str] = &[
     "Add (A + B)",
     "Subtract (A - B)",
     "Multiply (A * B)",
@@ -43,7 +63,33 @@ pub const ARITHMETIC_OPS: &[&str] = &[
     "LCM (int)",
 ];
 
+/// Stable choice tokens for `PythonUnaryMathNode.op`, with their display
+/// labels in `UNARY_LABELS` order.
 pub const UNARY_OPS: &[&str] = &[
+    "sin",
+    "cos",
+    "tan",
+    "arcsin",
+    "arccos",
+    "arctan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "exp",
+    "exp2",
+    "log",
+    "log2",
+    "log10",
+    "sqrt",
+    "abs",
+    "ceil",
+    "floor",
+    "trunc",
+    "round",
+    "factorial",
+];
+
+const UNARY_LABELS: &[&str] = &[
     "Sin",
     "Cos",
     "Tan",
@@ -282,19 +328,19 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
 fn binary(op: &str, a: f64, b: f64) -> Result<Result<Value, String>, String> {
     let f = Value::Float;
     Ok(Ok(match op {
-        "Add (A + B)" => f(a + b),
-        "Subtract (A - B)" => f(a - b),
-        "Multiply (A * B)" => f(a * b),
-        "True Divide (A / B)" => f(if b != 0.0 { a / b } else { f64::INFINITY }),
-        "Floor Divide (A // B)" => {
+        "add" => f(a + b),
+        "subtract" => f(a - b),
+        "multiply" => f(a * b),
+        "true_divide" => f(if b != 0.0 { a / b } else { f64::INFINITY }),
+        "floor_divide" => {
             if b != 0.0 {
                 int_result((a / b).floor())?
             } else {
                 f(f64::NAN)
             }
         }
-        "Modulo (A % B)" => f(if b != 0.0 { py_mod(a, b) } else { f64::NAN }),
-        "Power (A ** B)" => {
+        "modulo" => f(if b != 0.0 { py_mod(a, b) } else { f64::NAN }),
+        "power" => {
             if a == 0.0 && b < 0.0 {
                 f(f64::INFINITY)
             } else {
@@ -307,12 +353,12 @@ fn binary(op: &str, a: f64, b: f64) -> Result<Result<Value, String>, String> {
                 }
             }
         }
-        "Minimum" => f(if b < a { b } else { a }),
-        "Maximum" => f(if b > a { b } else { a }),
-        "Arctan2 (y=A, x=B)" => f(a.atan2(b)),
-        "Hypot" => f(a.hypot(b)),
-        "Copysign" => f(a.copysign(b)),
-        "Fmod" => {
+        "minimum" => f(if b < a { b } else { a }),
+        "maximum" => f(if b > a { b } else { a }),
+        "arctan2" => f(a.atan2(b)),
+        "hypot" => f(a.hypot(b)),
+        "copysign" => f(a.copysign(b)),
+        "fmod" => {
             if b == 0.0 {
                 f(f64::NAN)
             } else if a.is_infinite() && !b.is_nan() {
@@ -321,11 +367,11 @@ fn binary(op: &str, a: f64, b: f64) -> Result<Result<Value, String>, String> {
                 f(a % b)
             }
         }
-        "GCD (int)" => {
+        "gcd" => {
             let (x, y) = py_int_pair(a, b)?;
             Value::Int(gcd(x, y) as i64)
         }
-        "LCM (int)" => {
+        "lcm" => {
             let (x, y) = py_int_pair(a, b)?;
             if x == 0 || y == 0 {
                 Value::Int(0)
@@ -344,51 +390,51 @@ fn unary(op: &str, x: f64) -> Result<Value, String> {
         if x.is_finite() && r.is_infinite() { Err(err.into()) } else { Ok(Value::Float(r)) }
     };
     match op {
-        "Sin" | "Cos" | "Tan" => {
+        "sin" | "cos" | "tan" => {
             if x.is_infinite() {
                 return Err(DOMAIN.into());
             }
             f(match op {
-                "Sin" => x.sin(),
-                "Cos" => x.cos(),
+                "sin" => x.sin(),
+                "cos" => x.cos(),
                 _ => x.tan(),
             })
         }
-        "Asin" | "Acos" => {
+        "arcsin" | "arccos" => {
             if x.abs() > 1.0 {
                 return Err(DOMAIN.into());
             }
-            f(if op == "Asin" { x.asin() } else { x.acos() })
+            f(if op == "arcsin" { x.asin() } else { x.acos() })
         }
-        "Atan" => f(x.atan()),
-        "Sinh" => finite_in(x.sinh(), RANGE),
-        "Cosh" => finite_in(x.cosh(), RANGE),
-        "Tanh" => f(x.tanh()),
-        "Exp" => finite_in(x.exp(), RANGE),
-        "Exp2" => finite_in(x.exp2(), RANGE),
-        "Log" | "Log2" | "Log10" => {
+        "arctan" => f(x.atan()),
+        "sinh" => finite_in(x.sinh(), RANGE),
+        "cosh" => finite_in(x.cosh(), RANGE),
+        "tanh" => f(x.tanh()),
+        "exp" => finite_in(x.exp(), RANGE),
+        "exp2" => finite_in(x.exp2(), RANGE),
+        "log" | "log2" | "log10" => {
             if x <= 0.0 {
                 return Err(DOMAIN.into());
             }
             f(match op {
-                "Log" => x.ln(),
-                "Log2" => x.log2(),
+                "log" => x.ln(),
+                "log2" => x.log2(),
                 _ => x.log10(),
             })
         }
-        "Sqrt" => {
+        "sqrt" => {
             if x < 0.0 {
                 return Err(DOMAIN.into());
             }
             f(x.sqrt())
         }
-        "Abs" => f(x.abs()),
-        "Ceil" => int_result(x.ceil()),
-        "Floor" => int_result(x.floor()),
-        "Trunc" => int_result(x.trunc()),
-        "Round" => int_result(x.round_ties_even()),
+        "abs" => f(x.abs()),
+        "ceil" => int_result(x.ceil()),
+        "floor" => int_result(x.floor()),
+        "trunc" => int_result(x.trunc()),
+        "round" => int_result(x.round_ties_even()),
         // The node passes float(val), which math.factorial refuses.
-        "Factorial" => Err("'float' object cannot be interpreted as an integer".into()),
+        "factorial" => Err("'float' object cannot be interpreted as an integer".into()),
         other => Err(format!("Unknown operation: {other}")),
     }
 }
@@ -481,7 +527,7 @@ fn port(name: &str, datatype: &str) -> PortDecl {
     PortDecl { name: name.into(), datatype: datatype.into(), ..Default::default() }
 }
 
-fn choice_control(name: &str, label: &str, ops: &[&str]) -> ControlDecl {
+fn choice_control(name: &str, label: &str, ops: &[&str], labels: &[&str]) -> ControlDecl {
     ControlDecl {
         kind: "choice".into(),
         name: Some(name.into()),
@@ -493,7 +539,12 @@ fn choice_control(name: &str, label: &str, ops: &[&str]) -> ControlDecl {
         default: Some(json!(ops[0])),
         options: Some(
             ops.iter()
-                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), ..Default::default() })
+                .zip(labels)
+                .map(|(token, text)| OptionDecl {
+                    label: (*text).into(),
+                    value: json!(token),
+                    ..Default::default()
+                })
                 .collect(),
         ),
         debounce_ms: Some(0),
@@ -527,7 +578,7 @@ pub fn entries() -> Vec<Entry> {
                 vec![port("A", "float"), port("B", "float")],
                 vec![port("result", "float")],
                 vec![
-                    choice_control("op", "Op", ARITHMETIC_OPS),
+                    choice_control("op", "Op", ARITHMETIC_OPS, ARITHMETIC_LABELS),
                     ControlDecl { kind: "separator".into(), ..Default::default() },
                     ControlDecl {
                         kind: "float".into(),
@@ -589,7 +640,7 @@ pub fn entries() -> Vec<Entry> {
                 vec![port("val", "float")],
                 vec![port("result", "float")],
                 vec![
-                    choice_control("op", "Op", UNARY_OPS),
+                    choice_control("op", "Op", UNARY_OPS, UNARY_LABELS),
                     ControlDecl { kind: "separator".into(), ..Default::default() },
                     ControlDecl {
                         kind: "display".into(),
@@ -621,9 +672,9 @@ mod tests {
         assert!(py_pow(10.0, 400.0).is_err());
         assert!(matches!(py_pow(-2.0, 3.0), Ok(Pow::Real(x)) if x == -8.0));
         assert!(matches!(py_pow(f64::NEG_INFINITY, 0.5), Ok(Pow::Real(x)) if x == f64::INFINITY));
-        assert_eq!(binary("Power (A ** B)", -8.0, 1.0 / 3.0).unwrap().unwrap_err(), "1.000000+1.732051j");
-        assert_eq!(unary("Round", 2.5).unwrap(), Value::Int(2));
-        assert_eq!(unary("Log", 0.0).unwrap_err(), DOMAIN);
+        assert_eq!(binary("power", -8.0, 1.0 / 3.0).unwrap().unwrap_err(), "1.000000+1.732051j");
+        assert_eq!(unary("round", 2.5).unwrap(), Value::Int(2));
+        assert_eq!(unary("log", 0.0).unwrap_err(), DOMAIN);
         assert_eq!(py_f6(-0.0), "-0.000000");
     }
 }

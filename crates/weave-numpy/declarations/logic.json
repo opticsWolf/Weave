@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Equal (A == B)",
+    "default": "equal",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,59 +13,59 @@
     "options": [
      {
       "label": "Equal (A == B)",
-      "value": "Equal (A == B)"
+      "value": "equal"
      },
      {
       "label": "Not Equal (A != B)",
-      "value": "Not Equal (A != B)"
+      "value": "not_equal"
      },
      {
       "label": "Less (A < B)",
-      "value": "Less (A < B)"
+      "value": "less"
      },
      {
       "label": "Less or Equal (A <= B)",
-      "value": "Less or Equal (A <= B)"
+      "value": "less_equal"
      },
      {
       "label": "Greater (A > B)",
-      "value": "Greater (A > B)"
+      "value": "greater"
      },
      {
       "label": "Greater or Equal (A >= B)",
-      "value": "Greater or Equal (A >= B)"
+      "value": "greater_equal"
      },
      {
       "label": "Logical AND",
-      "value": "Logical AND"
+      "value": "logical_and"
      },
      {
       "label": "Logical OR",
-      "value": "Logical OR"
+      "value": "logical_or"
      },
      {
       "label": "Logical XOR",
-      "value": "Logical XOR"
+      "value": "logical_xor"
      },
      {
       "label": "Bitwise AND",
-      "value": "Bitwise AND"
+      "value": "bitwise_and"
      },
      {
       "label": "Bitwise OR",
-      "value": "Bitwise OR"
+      "value": "bitwise_or"
      },
      {
       "label": "Bitwise XOR",
-      "value": "Bitwise XOR"
+      "value": "bitwise_xor"
      },
      {
       "label": "Left Shift (A << B)",
-      "value": "Left Shift (A << B)"
+      "value": "left_shift"
      },
      {
       "label": "Right Shift (A >> B)",
-      "value": "Right Shift (A >> B)"
+      "value": "right_shift"
      }
     ],
     "persisted": true,
@@ -74,7 +74,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto",
+    "default": "auto",
     "description": "",
     "kind": "choice",
     "label": "Out Dtype",
@@ -82,7 +82,7 @@
     "options": [
      {
       "label": "Auto",
-      "value": "Auto"
+      "value": "auto"
      },
      {
       "label": "float64",
@@ -198,7 +198,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:fbf2217fd81db049d19a8d871fca72c07e49943965c2f09eff7822e7e9c722e8"
+   "signature": "sha256:70391c63a6c5de83b762750f9df42845bf0d020e53ca43cd61a858e100063eb0"
   },
   "structure": {
    "dynamic": false,

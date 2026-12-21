@@ -12,10 +12,19 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::value::{Value, ValueMap};
 
-use crate::{declaration, dynamic_entry, entry, get, get_or, option_labels, out, py, shape};
+use crate::{declaration, dynamic_entry, entry, get, get_or, out, py, shape};
 
 fn err(message: String) -> KernelError {
     KernelError::new(message)
+}
+
+/// A bool choice's saved token (`"true"` / `"false"`), or a plain bool.
+fn bool_token(v: &Value) -> bool {
+    match v {
+        Value::Str(s) if &**s == "true" => true,
+        Value::Str(s) if &**s == "false" => false,
+        other => py::truthy(other),
+    }
 }
 
 // --- value inputs ---------------------------------------------------------
@@ -53,7 +62,8 @@ impl Kernel for TextInput {
 pub struct BoolInput;
 impl Kernel for BoolInput {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        out([("value", Value::Bool(py::truthy(&get_or(inputs, "internal_value", Value::Bool(false)))))])
+        let v = get_or(inputs, "internal_value", Value::str("false"));
+        out([("value", Value::Bool(bool_token(&v)))])
     }
 }
 
@@ -109,19 +119,18 @@ impl FloatToInt {
         if val.is_none() {
             return Ok(None);
         }
-        let labels = option_labels("FloatToIntConverterNode", "method");
-        let method = get_or(inputs, "method", Value::str(&labels[0]));
-        let index = match &method {
-            Value::Str(s) => labels.iter().position(|l| l.as_str() == &**s),
-            _ => None,
-        }
-        .ok_or_else(|| format!("Unknown method: {}", py::str(&method)))?;
+        let method = get_or(inputs, "method", Value::str("floor"));
+        let op = match &method {
+            Value::Str(s) => s,
+            _ => return Err(format!("Unknown method: {}", py::str(&method))),
+        };
         let x = py::float(val)?;
-        let res = match index {
-            0 => x.floor(),
-            1 => x.ceil(),
-            2 => x.round_ties_even(),
-            _ => x.trunc(),
+        let res = match &**op {
+            "floor" => x.floor(),
+            "ceil" => x.ceil(),
+            "round" => x.round_ties_even(),
+            "trunc" => x.trunc(),
+            _ => return Err(format!("Unknown method: {}", py::str(&method))),
         };
         // math.floor/ceil/trunc and round already return an int in Python,
         // so a non-finite x fails here with int()'s message.
@@ -256,9 +265,9 @@ fn multi_control(stem: &str, label: &str, i: i64) -> Json {
             "placeholder": format!("Text {i}"), "role": "INTERNAL",
         }),
         _ => json!({
-            "datatype": "string", "debounce_ms": 0, "default": false, "description": "",
+            "datatype": "string", "debounce_ms": 0, "default": "false", "description": "",
             "kind": "choice", "label": label, "name": name,
-            "options": [{"label": "True", "value": true}, {"label": "False", "value": false}],
+            "options": [{"label": "True", "value": "true"}, {"label": "False", "value": "false"}],
             "persisted": true, "role": "INTERNAL",
         }),
     }
@@ -300,14 +309,14 @@ impl<const N: usize> Kernel for Multi<N> {
                 "float" => Value::Float(1.0),
                 "int" => Value::Int(1),
                 "text" => Value::str(""),
-                _ => Value::Bool(false),
+                _ => Value::str("false"),
             };
             let v = get_or(inputs, &format!("internal_{stem}_{i}"), default);
             let converted = match stem {
                 "float" => Value::Float(py::float(&v).map_err(err)?),
                 "int" => Value::Int(py::int(&v).map_err(err)?),
                 "text" => Value::str(py::str(&v)),
-                _ => Value::Bool(py::truthy(&v)),
+                _ => Value::Bool(bool_token(&v)),
             };
             result.insert(format!("{stem}_{i}"), converted);
         }

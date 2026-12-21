@@ -32,7 +32,7 @@ fn build(c: &mut Control, s: &mut NativeSession) -> (String, String) {
         s,
         "node.add",
         json!({"kind": "weave.math.arithmetic", "pos": [200, 0], "title": "Times two",
-                                         "params": {"op": "Multiply (A * B)", "B": 2.0}}),
+                                         "params": {"op": "multiply", "B": 2.0}}),
     )["uid"]
         .as_str()
         .unwrap()
@@ -99,7 +99,7 @@ fn an_unknown_choice_value_is_refused_with_the_allowed_options() {
     assert_eq!(err.code, RpcError::REFUSED, "{err}");
     let options = err.data.as_ref().and_then(|d| d["options"].as_array()).expect("options in data");
     assert!(options.iter().all(|o| o.get("value").is_some() && o.get("label").is_some()));
-    assert!(options.iter().any(|o| o["value"] == "Multiply (A * B)"), "{options:?}");
+    assert!(options.iter().any(|o| o["value"] == "multiply"), "{options:?}");
     assert!(err.message.contains("Multiply (A * B)"), "{}", err.message);
     assert_eq!(ok(&mut c, &mut s, "graph.describe", json!({}))["nodes"], json!([]));
 
@@ -114,7 +114,7 @@ fn an_unknown_choice_value_is_refused_with_the_allowed_options() {
     assert!(err.data.as_ref().and_then(|d| d["options"].as_array()).is_some());
     let node = ok(&mut c, &mut s, "node.describe", json!({"uid": m}));
     let op = node["params"].as_array().unwrap().iter().find(|p| p["name"] == "op").unwrap();
-    assert_eq!(op["value"], "Add (A + B)");
+    assert_eq!(op["value"], "add");
 
     // graph.apply: both set_param and add_node with params are refused, and
     // nothing in the batch applies.
@@ -129,20 +129,20 @@ fn an_unknown_choice_value_is_refused_with_the_allowed_options() {
     assert_eq!(ok(&mut c, &mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 1);
 
     // A valid value passes through all three.
-    ok(&mut c, &mut s, "param.set", json!({"uid": m, "name": "op", "value": "Multiply (A * B)"}));
+    ok(&mut c, &mut s, "param.set", json!({"uid": m, "name": "op", "value": "multiply"}));
     ok(
         &mut c,
         &mut s,
         "graph.apply",
         json!({"ops": [
-            {"op": "set_param", "uid": m, "name": "op", "value": "Add (A + B)"}
+            {"op": "set_param", "uid": m, "name": "op", "value": "add"}
         ]}),
     );
     ok(
         &mut c,
         &mut s,
         "node.add",
-        json!({"kind": "weave.math.arithmetic", "params": {"op": "Multiply (A * B)"}}),
+        json!({"kind": "weave.math.arithmetic", "params": {"op": "multiply"}}),
     );
 }
 
@@ -419,7 +419,7 @@ fn a_form_is_the_kinds_control_rows_with_the_nodes_values() {
     let rows = form["controls"].as_array().unwrap();
     assert!(rows.iter().any(|r| r["name"] == "B"), "{form}");
     assert_eq!(form["values"]["B"], json!(2.0));
-    assert_eq!(form["values"]["op"], json!("Multiply (A * B)"));
+    assert_eq!(form["values"]["op"], json!("multiply"));
     assert_eq!(form["enabled"]["B"], json!(true));
     // Its kind at defaults.
     let at_defaults = ok(&mut c, &mut s, "node.form", json!({"kind": form["kind"]}));

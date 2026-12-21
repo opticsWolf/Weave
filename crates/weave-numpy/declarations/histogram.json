@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto Rule",
+    "default": "auto_rule",
     "description": "",
     "kind": "choice",
     "label": "Bin Mode",
@@ -13,11 +13,11 @@
     "options": [
      {
       "label": "Auto Rule",
-      "value": "Auto Rule"
+      "value": "auto_rule"
      },
      {
       "label": "Fixed Count",
-      "value": "Fixed Count"
+      "value": "fixed_count"
      }
     ],
     "persisted": true,
@@ -38,7 +38,7 @@
      },
      {
       "label": "fd (Freedman-Diaconis)",
-      "value": "fd (Freedman-Diaconis)"
+      "value": "fd"
      },
      {
       "label": "doane",
@@ -70,7 +70,7 @@
     "show_when": {
      "control": "bin_mode",
      "values": [
-      "Auto Rule"
+      "auto_rule"
      ]
     }
    },
@@ -89,7 +89,7 @@
     "show_when": {
      "control": "bin_mode",
      "values": [
-      "Fixed Count"
+      "fixed_count"
      ]
     },
     "step": 1,
@@ -101,7 +101,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Data Extents (Auto)",
+    "default": "data_extents",
     "description": "",
     "kind": "choice",
     "label": "Range Limit",
@@ -109,11 +109,11 @@
     "options": [
      {
       "label": "Data Extents (Auto)",
-      "value": "Data Extents (Auto)"
+      "value": "data_extents"
      },
      {
       "label": "Custom Range",
-      "value": "Custom Range"
+      "value": "custom_range"
      }
     ],
     "persisted": true,
@@ -135,7 +135,7 @@
     "show_when": {
      "control": "use_range",
      "values": [
-      "Custom Range"
+      "custom_range"
      ]
     },
     "step": 1.0,
@@ -157,7 +157,7 @@
     "show_when": {
      "control": "use_range",
      "values": [
-      "Custom Range"
+      "custom_range"
      ]
     },
     "step": 1.0,
@@ -229,7 +229,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:966c01a0101e045967743153040806a8365c7ed2e06c4a37c53194a52c560542"
+   "signature": "sha256:85957ca0d8cdb4b40b70af36aaff48076cd75b35c544667d600c842d69108d15"
   },
   "structure": {
    "dynamic": false,
@@ -242,7 +242,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Flattened Array",
+    "default": "flattened",
     "description": "",
     "kind": "choice",
     "label": "Mode",
@@ -250,11 +250,11 @@
     "options": [
      {
       "label": "Flattened Array",
-      "value": "Flattened Array"
+      "value": "flattened"
      },
      {
       "label": "Specific Axis",
-      "value": "Specific Axis"
+      "value": "specific_axis"
      }
     ],
     "persisted": true,
@@ -335,7 +335,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:bcd0f5a8e9685ed119f6213c8155c62c32712c38c3ebc750ddb071de24320efc"
+   "signature": "sha256:c5461b0ce62f40126fc819a22e9df08ceed451f0de3b5802a5d65b7d1096de16"
   },
   "structure": {
    "dynamic": true,

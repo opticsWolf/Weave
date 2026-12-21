@@ -11,7 +11,7 @@
 //! {"format": "weave-headless-1.0",
 //!  "nodes": [{"id": "...", "class": "PythonArithmeticNode", "title": "...",
 //!             "inputs": [["A", "float"], ...], "outputs": [...],
-//!             "state": {"widget_data": {"op": "Add (A + B)", "B": 1.0}}}],
+//!             "state": {"widget_data": {"op": "add", "B": 1.0}}}],
 //!  "connections": [{"source": ["<id>", "out"], "target": ["<id>", "A"]}]}
 //! ```
 //!

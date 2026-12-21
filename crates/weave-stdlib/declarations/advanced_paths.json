@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Join",
+    "default": "join",
     "description": "",
     "kind": "choice",
     "label": "Operation",
@@ -13,19 +13,19 @@
     "options": [
      {
       "label": "Join",
-      "value": "Join"
+      "value": "join"
      },
      {
       "label": "Split",
-      "value": "Split"
+      "value": "split"
      },
      {
       "label": "Resolve Name",
-      "value": "Resolve Name"
+      "value": "resolve_name"
      },
      {
       "label": "Resolve Absolute",
-      "value": "Resolve Absolute"
+      "value": "resolve_absolute"
      }
     ],
     "persisted": true,
@@ -63,7 +63,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:3b38f46c560a8428be67fd05b5bd823c55a1bff47f6289119c37bc95380a8863"
+   "signature": "sha256:d59242f2bcc2310a1ee0bdf5708647703592406dda13245d2cf756e27a3a0d68"
   },
   "structure": {
    "dynamic": true,

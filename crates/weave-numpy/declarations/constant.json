@@ -204,15 +204,15 @@
      },
      {
       "label": "k_B — Boltzmann constant",
-      "value": "k_B"
+      "value": "k_b"
      },
      {
       "label": "N_A — Avogadro constant",
-      "value": "N_A"
+      "value": "n_avogadro"
      },
      {
       "label": "R  — Gas constant",
-      "value": "R_gas"
+      "value": "r_gas"
      },
      {
       "label": "F  — Faraday constant",
@@ -224,7 +224,7 @@
      },
      {
       "label": "G  — Gravitational constant",
-      "value": "G"
+      "value": "g_gravitational"
      },
      {
       "label": "g  — Standard gravity",
@@ -301,7 +301,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:59943526d352bd66041c0c4b2a6f8e3c6e2e85cdd8ba82aab3d834238d2e2883"
+   "signature": "sha256:8713441b64adc0fe41214acd357e0952250012b1b42f053c6a090eb56e648c21"
   },
   "structure": {
    "dynamic": false,

@@ -152,8 +152,8 @@ fn spectrum_graph() -> Graph {
             Node::new("n_gain", "NumpyArithmeticNode")
                 .titled("Gain")
                 .ports(&[("A", "ndarray"), ("B", "ndarray")], &[("result", "ndarray")])
-                .param("op", json!("Multiply (A * B)"))
-                .param("dtype", json!("Auto"))
+                .param("op", json!("multiply"))
+                .param("dtype", json!("auto"))
                 .param("B", json!(2.5)),
         )
         .wire("n_start", "value", "n_grid", "start")

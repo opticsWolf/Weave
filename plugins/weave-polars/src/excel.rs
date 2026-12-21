@@ -32,7 +32,7 @@ use weave_stdlib::py;
 use crate::frame::{Column, Frame, days_from_civil};
 use crate::{as_frame, entry, out};
 
-pub const WRITERS: [&str; 3] = ["auto", "rustpy-xlsxwriter", "xlsxwriter"];
+pub const WRITERS: [&str; 3] = ["auto", "rustpy_xlsxwriter", "xlsxwriter"];
 pub const WRITTEN_WITH: &str = "rust_xlsxwriter";
 const READ_SUFFIXES: [&str; 5] = [".ods", ".xls", ".xlsb", ".xlsm", ".xlsx"];
 const SHEET_MAX: usize = 31;

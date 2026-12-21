@@ -36,7 +36,7 @@ fn the_view_follows_the_server_from_its_events() {
     let mut v = view();
     assert!(v.graph.nodes.is_empty());
     let a = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 21.0}));
-    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({"op": "Multiply (A * B)", "B": 2.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({"op": "multiply", "B": 2.0}));
     assert_eq!(v.graph.order, vec![a.clone(), m.clone()]);
     assert_eq!(v.graph.nodes[&m].param("B").unwrap().value, json!(2.0), "a new node is described");
 
@@ -165,7 +165,7 @@ fn the_wheel_zooms_in_qt_steps_within_qt_limits() {
 #[test]
 fn a_form_comes_from_the_declaration_with_the_nodes_values() {
     let mut v = view();
-    let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({"B": 2.5, "op": "Multiply (A * B)"}));
+    let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({"B": 2.5, "op": "multiply"}));
     let form = v.form(&m).expect("a declared kind");
     let b = form.get("B").unwrap();
     assert!(matches!(b.widget, Widget::Float { .. }));
@@ -173,7 +173,7 @@ fn a_form_comes_from_the_declaration_with_the_nodes_values() {
     // The native kernel declares its op as choice.
     let op = form.get("op").unwrap();
     assert!(matches!(op.widget, Widget::Choice { .. }));
-    assert_eq!(op.param_value(&op.value), json!("Multiply (A * B)"));
+    assert_eq!(op.param_value(&op.value), json!("multiply"));
     v.set_param(&m, "B", form.get("B").unwrap().param_value(&json!(4.0))).unwrap();
     assert_eq!(v.form(&m).unwrap().get("B").unwrap().value, json!(4.0));
 }
@@ -835,7 +835,7 @@ fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
 fn a_copied_selection_pastes_as_new_nodes_with_their_wires_and_values() {
     let mut v = view();
     let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 21.0}));
-    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({"op": "Multiply (A * B)", "B": 2.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({"op": "multiply", "B": 2.0}));
     v.client
         .call(
             "wire.connect",

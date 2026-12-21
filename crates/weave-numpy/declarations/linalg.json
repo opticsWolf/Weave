@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Dot Product",
+    "default": "dot",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,23 +13,23 @@
     "options": [
      {
       "label": "Dot Product",
-      "value": "Dot Product"
+      "value": "dot"
      },
      {
       "label": "Matrix Multiply (A @ B)",
-      "value": "Matrix Multiply (A @ B)"
+      "value": "matmul"
      },
      {
       "label": "Outer Product",
-      "value": "Outer Product"
+      "value": "outer"
      },
      {
       "label": "Cross Product",
-      "value": "Cross Product"
+      "value": "cross"
      },
      {
       "label": "Tensordot (axes=1)",
-      "value": "Tensordot (axes=1)"
+      "value": "tensordot"
      }
     ],
     "persisted": true,
@@ -38,7 +38,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto",
+    "default": "auto",
     "description": "",
     "kind": "choice",
     "label": "Out Dtype",
@@ -46,7 +46,7 @@
     "options": [
      {
       "label": "Auto",
-      "value": "Auto"
+      "value": "auto"
      },
      {
       "label": "float64",
@@ -139,7 +139,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:a19a1d2829d1b4539079058cbe1451ad506b5338cb7d2085e5cf53f1e1cef174"
+   "signature": "sha256:e8fdea1858c7df4ba0d2864949e4e5453ef9907049fd29686162d4a00b115371"
   },
   "structure": {
    "dynamic": false,

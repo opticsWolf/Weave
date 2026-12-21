@@ -249,18 +249,12 @@ fn code_nodes_follow_v6() {
 
 #[test]
 fn the_converter_reports_as_v6() {
-    let labels: Vec<String> = weave_stdlib::declaration("FloatToIntConverterNode").controls[0]
-        .options
-        .as_ref()
-        .unwrap()
-        .iter()
-        .map(|o| o.label.clone())
-        .collect();
-    let cases = [(0, 2.5, 2), (1, 2.1, 3), (2, 2.5, 2), (2, 3.5, 4), (3, -2.7, -2)];
-    for (m, x, want) in cases {
+    let cases =
+        [("floor", 2.5, 2), ("ceil", 2.1, 3), ("round", 2.5, 2), ("round", 3.5, 4), ("trunc", -2.7, -2)];
+    for (method, x, want) in cases {
         let (o, d) =
-            run("FloatToIntConverterNode", &[("val", Value::Float(x)), ("method", Value::str(&labels[m]))]);
-        assert_eq!(o["result"], Value::Int(want), "{} of {x}", labels[m]);
+            run("FloatToIntConverterNode", &[("val", Value::Float(x)), ("method", Value::str(method))]);
+        assert_eq!(o["result"], Value::Int(want), "{method} of {x}");
         assert_eq!(d["status"], Value::str(format!("Converted: {want}")));
     }
     let (_, d) = run("FloatToIntConverterNode", &[]);

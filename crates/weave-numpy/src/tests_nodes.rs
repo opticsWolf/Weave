@@ -118,16 +118,16 @@ impl TTest {
     fn build(inputs: &ValueMap) -> Result<Result<Tested, &'static str>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(Err("Waiting for A")) };
         let axis = test_axis(&a, get_i64(inputs, "axis", -1)?)?;
-        let op = get_str(inputs, "op", "Independent 2-Sample T-Test");
-        if op.contains("1-Sample") {
+        let op = get_str(inputs, "op", "independent_two_sample");
+        if op == "one_sample" {
             let popmean = get_f64(inputs, "popmean", 0.0)?;
             let (arrays, ax) = along(&[&a], axis);
             return per_lane(&arrays, ax, |l| ttest_1samp(&l[0], popmean)).map(Ok);
         }
         let Some(b) = input(inputs, "B")? else { return Ok(Err("Waiting for B")) };
         let (arrays, ax) = along(&[&a, &b], axis);
-        if op.contains("Independent") {
-            let equal_var = get_str(inputs, "equal_var", "True").contains("True");
+        if op == "independent_two_sample" {
+            let equal_var = get_str(inputs, "equal_var", "student") == "student";
             return per_lane(&arrays, ax, |l| ttest_ind(&l[0], &l[1], equal_var)).map(Ok);
         }
         let diff = difference(&arrays[0], &arrays[1])?;
@@ -289,7 +289,7 @@ pub struct NormalityTest;
 impl NormalityTest {
     fn build(inputs: &ValueMap) -> Result<Result<Tested, String>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(Err("Waiting for A".into())) };
-        if get_str(inputs, "op", "Shapiro-Wilk").contains("Shapiro-Wilk") {
+        if get_str(inputs, "op", "shapiro_wilk") == "shapiro_wilk" {
             let flat = a.ravel().to_f64();
             if flat.len() < 3 {
                 return Ok(Err("Shapiro requires >=3 elements".into()));

@@ -73,9 +73,9 @@ def edit(kind, name, value):
 
 edit("NumpySignalGeneratorNode", "signal_type", "square")
 edit("NumpySignalGeneratorNode", "n_samples", 64)
-edit("NumpyArithmeticNode", "op", "Multiply (A * B)")
+edit("NumpyArithmeticNode", "op", "multiply")
 edit("NumpyArithmeticNode", "B", 2.0)
-edit("NumpyReductionNode", "op", "Max")
+edit("NumpyReductionNode", "op", "max")
 edit("NumpyRange1DNode", "stop", 5.0)
 edit("PolarsExcelReaderNode", "has_header", False)
 edit("PolarsExcelWriterNode", "sheet", "Results")

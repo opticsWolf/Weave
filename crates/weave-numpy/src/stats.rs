@@ -462,17 +462,17 @@ impl Correlation {
     fn build(inputs: &ValueMap) -> Result<Result<(Nd, Nd), String>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(Err("Waiting for A".into())) };
         let b = input(inputs, "B")?;
-        let op = get_str(inputs, "op", "Pearson (1D Pairwise)");
+        let op = get_str(inputs, "op", "pearson");
         let scalar = |v: f64| Nd::floats(Vec::new(), vec![v]);
-        if op.contains("Pairwise") {
+        if matches!(op.as_str(), "pearson" | "spearman" | "kendall_tau") {
             let Some(b) = b else { return Ok(Err("Pairwise requires A & B".into())) };
             let (x, y) = (a.ravel().to_f64(), b.ravel().to_f64());
             if x.len() != y.len() {
                 return Ok(Err(format!("Mismatch: {} vs {}", x.len(), y.len())));
             }
-            let (s, p) = if op.contains("Pearson") {
+            let (s, p) = if op == "pearson" {
                 pearson(&x, &y)?
-            } else if op.contains("Spearman") {
+            } else if op == "spearman" {
                 let (s, p) = spearman_rows(vec![x, y])?;
                 (s.to_f64()[0], p.to_f64()[0])
             } else {
@@ -480,12 +480,12 @@ impl Correlation {
             };
             return Ok(Ok((scalar(s), scalar(p))));
         }
-        if op.contains("Pearson") {
+        if op == "pearson_matrix" {
             let stat = corrcoef(&a, b.as_ref(), true)?;
             let p = Nd::floats(stat.shape.clone(), vec![f64::NAN; stat.size()]).astype(stat.dtype);
             return Ok(Ok((stat, p)));
         }
-        if op.contains("Spearman") {
+        if op == "spearman_matrix" {
             if a.ndim() > 2 || b.as_ref().is_some_and(|b| b.ndim() > 2) {
                 return Err("spearmanr only handles 1-D or 2-D arrays".into());
             }
@@ -538,8 +538,8 @@ impl Kernel for Covariance {
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let b = input(inputs, "B")?;
-            let rowvar = get_str(inputs, "rowvar", "True").contains("True");
-            let bias = get_str(inputs, "bias", "Sample").contains("Population");
+            let rowvar = get_str(inputs, "rowvar", "rows_are_variables") == "rows_are_variables";
+            let bias = get_str(inputs, "bias", "sample") == "population";
             cov(&a, b.as_ref(), rowvar, bias).map(Some)
         })();
         match result {

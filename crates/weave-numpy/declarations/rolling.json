@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "SMA (Simple)",
+    "default": "sma",
     "description": "",
     "kind": "choice",
     "label": "Method",
@@ -13,11 +13,11 @@
     "options": [
      {
       "label": "SMA (Simple)",
-      "value": "SMA (Simple)"
+      "value": "sma"
      },
      {
       "label": "EMA (Exponential)",
-      "value": "EMA (Exponential)"
+      "value": "ema"
      }
     ],
     "persisted": true,
@@ -47,7 +47,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Valid (Shrinks Array)",
+    "default": "valid",
     "description": "",
     "kind": "choice",
     "label": "Padding",
@@ -55,11 +55,11 @@
     "options": [
      {
       "label": "Valid (Shrinks Array)",
-      "value": "Valid (Shrinks Array)"
+      "value": "valid"
      },
      {
       "label": "Same (Pads with NaNs)",
-      "value": "Same (Pads with NaNs)"
+      "value": "same"
      }
     ],
     "persisted": true,
@@ -127,7 +127,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:49a3750d5f5f05a8e5c8bc9af2597e0e8a1fddb53401e113bff95d20df1a8eed"
+   "signature": "sha256:ae2843a999c94fc72f945b0518383241d32467fa9f16ab367c2925b29a97f8ad"
   },
   "structure": {
    "dynamic": true,
@@ -142,7 +142,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Sum",
+    "default": "sum",
     "description": "",
     "kind": "choice",
     "label": "Metric",
@@ -150,27 +150,27 @@
     "options": [
      {
       "label": "Sum",
-      "value": "Sum"
+      "value": "sum"
      },
      {
       "label": "Min",
-      "value": "Min"
+      "value": "min"
      },
      {
       "label": "Max",
-      "value": "Max"
+      "value": "max"
      },
      {
       "label": "Median",
-      "value": "Median"
+      "value": "median"
      },
      {
       "label": "Variance",
-      "value": "Variance"
+      "value": "variance"
      },
      {
       "label": "Standard Deviation",
-      "value": "Standard Deviation"
+      "value": "std"
      }
     ],
     "persisted": true,
@@ -200,7 +200,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Valid (Shrinks Array)",
+    "default": "valid",
     "description": "",
     "kind": "choice",
     "label": "Padding",
@@ -208,11 +208,11 @@
     "options": [
      {
       "label": "Valid (Shrinks Array)",
-      "value": "Valid (Shrinks Array)"
+      "value": "valid"
      },
      {
       "label": "Same (Pads with NaNs)",
-      "value": "Same (Pads with NaNs)"
+      "value": "same"
      }
     ],
     "persisted": true,
@@ -278,7 +278,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:123fd49ae45c204e1074056f04f773aa59b4bdd54a6ec289d8cd67fd8ae3f775"
+   "signature": "sha256:d0a3f178692950d779e683e5291c5a24ffb2a36d5adbf15d5fef6e428ff3121c"
   },
   "structure": {
    "dynamic": true,

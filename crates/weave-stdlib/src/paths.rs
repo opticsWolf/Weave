@@ -260,19 +260,19 @@ type Ports = &'static [(&'static str, &'static str)];
 
 /// `_MODES`: each mode's (inputs, outputs).
 const MODES: [(&str, Ports, Ports); 4] = [
-    ("Join", &[("folder", "pathbase"), ("filename", "string")], &[("path_out", "filepath")]),
-    ("Split", &[("path_in", "filepath")], &[("folder_out", "dirpath"), ("filename_out", "string")]),
+    ("join", &[("folder", "pathbase"), ("filename", "string")], &[("path_out", "filepath")]),
+    ("split", &[("path_in", "filepath")], &[("folder_out", "dirpath"), ("filename_out", "string")]),
     (
-        "Resolve Name",
+        "resolve_name",
         &[("path_in", "filepath")],
         &[("filename_out", "string"), ("stem", "string"), ("extension", "string")],
     ),
-    ("Resolve Absolute", &[("path_in", "pathbase")], &[("path_out", "pathbase")]),
+    ("resolve_absolute", &[("path_in", "pathbase")], &[("path_out", "pathbase")]),
 ];
 
 /// `AdvancedPathNode.structure(facts)`.
 pub(crate) fn advanced_structure(facts: &Json) -> Json {
-    let mode = facts.get("mode").and_then(Json::as_str).unwrap_or("Join");
+    let mode = facts.get("mode").and_then(Json::as_str).unwrap_or("join");
     let (_, ins, outs) = MODES.iter().find(|m| m.0 == mode).unwrap_or(&MODES[0]);
     let ports = |list: Ports| {
         list.iter().map(|(n, dt)| json!({"type": dt, "description": "", "name": n})).collect::<Vec<_>>()
@@ -301,26 +301,26 @@ impl Hooks for AdvancedPathHooks {
 pub struct AdvancedPath;
 impl Kernel for AdvancedPath {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        let mode = get_or(inputs, "mode", Value::str("Join"));
+        let mode = get_or(inputs, "mode", Value::str("join"));
         let path_in = get(inputs, "path_in");
         match mode.as_str() {
-            Some("Join") => out([("path_out", join(get(inputs, "folder"), get(inputs, "filename")))]),
-            Some("Split") if py::truthy(path_in) => {
+            Some("join") => out([("path_out", join(get(inputs, "folder"), get(inputs, "filename")))]),
+            Some("split") if py::truthy(path_in) => {
                 let p = PyPath::of(path_in);
                 out([("folder_out", path_value(&p.parent())), ("filename_out", Value::str(p.name()))])
             }
-            Some("Split") => out([("folder_out", Value::None), ("filename_out", Value::None)]),
-            Some("Resolve Name") if py::truthy(path_in) => {
+            Some("split") => out([("folder_out", Value::None), ("filename_out", Value::None)]),
+            Some("resolve_name") if py::truthy(path_in) => {
                 let (name, stem, ext) = resolve_name(&PyPath::of(path_in));
                 out([("filename_out", name), ("stem", stem), ("extension", ext)])
             }
-            Some("Resolve Name") => {
+            Some("resolve_name") => {
                 out([("filename_out", Value::None), ("stem", Value::None), ("extension", Value::None)])
             }
-            Some("Resolve Absolute") if py::truthy(path_in) => {
+            Some("resolve_absolute") if py::truthy(path_in) => {
                 out([("path_out", path_value(&PyPath::of(path_in).resolve()))])
             }
-            Some("Resolve Absolute") => out([("path_out", Value::None)]),
+            Some("resolve_absolute") => out([("path_out", Value::None)]),
             _ => Ok(KernelOutput::Map(ValueMap::new())),
         }
     }
@@ -337,7 +337,7 @@ pub(crate) fn entries() -> Vec<Entry> {
         entry::<PathSplit>("PathSplitNode"),
         entry::<FileNameResolver>("FileNameResolverNode"),
         entry::<PathResolver>("PathResolverNode"),
-        dynamic_entry::<AdvancedPath>("AdvancedPathNode", json!({"mode": "Join"})),
+        dynamic_entry::<AdvancedPath>("AdvancedPathNode", json!({"mode": "join"})),
     ]
 }
 

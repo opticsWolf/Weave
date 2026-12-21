@@ -255,7 +255,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": false,
+    "default": "false",
     "description": "",
     "kind": "choice",
     "label": "State",
@@ -263,11 +263,11 @@
     "options": [
      {
       "label": "True",
-      "value": true
+      "value": "true"
      },
      {
       "label": "False",
-      "value": false
+      "value": "false"
      }
     ],
     "persisted": true,
@@ -311,7 +311,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:0d692c1736d837eb54f14aaf8cd702dcc52f623649772f1697f40f5391cbc4a5"
+   "signature": "sha256:72b898b9d59f5bb39610307c22f9792094786b6f09c4cc83fa693dbcf1944274"
   },
   "structure": {
    "dynamic": false,

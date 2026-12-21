@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Mask (Insert NaNs)",
+    "default": "mask",
     "description": "",
     "kind": "choice",
     "label": "Action",
@@ -13,15 +13,15 @@
     "options": [
      {
       "label": "Mask (Insert NaNs)",
-      "value": "Mask (Insert NaNs)"
+      "value": "mask"
      },
      {
       "label": "Clip (Limit to Bounds)",
-      "value": "Clip (Limit to Bounds)"
+      "value": "clip"
      },
      {
       "label": "Remove (Flattens Array)",
-      "value": "Remove (Flattens Array)"
+      "value": "remove"
      }
     ],
     "persisted": true,
@@ -116,7 +116,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:641fbfaae2e5f414d99eeb6563b437f87769665b8e16251f173656462ef24b72"
+   "signature": "sha256:2bd9975bc3b1a04178f0b5525c20bb0fb23fd3005c75601b69d32bc2e375b8b6"
   },
   "structure": {
    "dynamic": true,
@@ -131,7 +131,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "NaN Only",
+    "default": "nan_only",
     "description": "",
     "kind": "choice",
     "label": "Target",
@@ -139,15 +139,15 @@
     "options": [
      {
       "label": "NaN Only",
-      "value": "NaN Only"
+      "value": "nan_only"
      },
      {
       "label": "Inf Only",
-      "value": "Inf Only"
+      "value": "inf_only"
      },
      {
       "label": "NaN or Inf",
-      "value": "NaN or Inf"
+      "value": "nan_or_inf"
      }
     ],
     "persisted": true,
@@ -156,7 +156,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Mean",
+    "default": "mean",
     "description": "",
     "kind": "choice",
     "label": "Strategy",
@@ -164,19 +164,19 @@
     "options": [
      {
       "label": "Mean",
-      "value": "Mean"
+      "value": "mean"
      },
      {
       "label": "Median",
-      "value": "Median"
+      "value": "median"
      },
      {
       "label": "Fixed Scalar",
-      "value": "Fixed Scalar"
+      "value": "fixed_scalar"
      },
      {
       "label": "Drop (Flattens Array)",
-      "value": "Drop (Flattens Array)"
+      "value": "drop"
      }
     ],
     "persisted": true,
@@ -198,7 +198,7 @@
     "show_when": {
      "control": "strategy",
      "values": [
-      "Fixed Scalar"
+      "fixed_scalar"
      ]
     },
     "step": 1.0,
@@ -277,7 +277,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:911681619e15641cf694a387a4c055fc3e3b974c34126d4fff214f4eea211e83"
+   "signature": "sha256:08b1512ce38c0885aac7933f4cef95219be43c7b12d19b4942cf96e8cf917615"
   },
   "structure": {
    "dynamic": true,
@@ -292,7 +292,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Mask (Insert NaNs)",
+    "default": "mask",
     "description": "",
     "kind": "choice",
     "label": "Action",
@@ -300,15 +300,15 @@
     "options": [
      {
       "label": "Mask (Insert NaNs)",
-      "value": "Mask (Insert NaNs)"
+      "value": "mask"
      },
      {
       "label": "Clip (Limit to Bounds)",
-      "value": "Clip (Limit to Bounds)"
+      "value": "clip"
      },
      {
       "label": "Remove (Flattens Array)",
-      "value": "Remove (Flattens Array)"
+      "value": "remove"
      }
     ],
     "persisted": true,
@@ -403,7 +403,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:f65034cb161f1d8dda87f5bbdb274b31d1ea73fc6bc859439745c53fca3e1a87"
+   "signature": "sha256:007a5d96cdee418d0b9e04d33050f8157a63e15613a1999ca8ca0ec5b2adc767"
   },
   "structure": {
    "dynamic": true,

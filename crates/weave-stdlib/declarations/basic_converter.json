@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Floor (⌊x⌋)",
+    "default": "floor",
     "description": "",
     "kind": "choice",
     "label": "Method",
@@ -13,19 +13,19 @@
     "options": [
      {
       "label": "Floor (⌊x⌋)",
-      "value": "Floor (⌊x⌋)"
+      "value": "floor"
      },
      {
       "label": "Ceil (⌈x⌉)",
-      "value": "Ceil (⌈x⌉)"
+      "value": "ceil"
      },
      {
       "label": "Round (nearest)",
-      "value": "Round (nearest)"
+      "value": "round"
      },
      {
       "label": "Truncate (→0)",
-      "value": "Truncate (→0)"
+      "value": "trunc"
      }
     ],
     "persisted": true,
@@ -92,7 +92,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:3515a349d68400317bca91484bf97f0f27aea591d3e59787ff57a8c6d660cd74"
+   "signature": "sha256:09e21aaad051c6f24b4f86823539c287d3243d83088ebac9bbbe56404386de8b"
   },
   "structure": {
    "dynamic": false,

@@ -381,11 +381,11 @@ fn files_round_trip() {
     let a = eng.add_node(&c.spec, (c.make)());
     let m = eng.add_node(&ar.spec, (ar.make)());
     eng.set_param(a, "value", Value::Float(1.5)).unwrap();
-    eng.set_param(m, "op", "Power (A ** B)".into()).unwrap();
+    eng.set_param(m, "op", "power".into()).unwrap();
     eng.set_param(m, "B", Value::Float(2.0)).unwrap();
     eng.connect(a, "out", m, "A", false).unwrap();
     let saved = serial::save(&eng, None).unwrap();
-    assert_eq!(saved["nodes"][1]["state"]["widget_data"]["op"], "Power (A ** B)");
+    assert_eq!(saved["nodes"][1]["state"]["widget_data"]["op"], "power");
     assert!(saved["nodes"][1]["state"]["widget_data"].get("status").is_none(), "displays are not saved");
 
     let mut again = Engine::new();

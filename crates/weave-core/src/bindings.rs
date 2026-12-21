@@ -648,7 +648,7 @@ mod tests {
         let uid = t.node();
         let (s, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
         t.b.set_coalesce(&uid, "op", Coalesce::Run);
-        for op in ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)"] {
+        for op in ["add", "subtract", "multiply"] {
             t.now += 5_000;
             t.b.write(&mut t.doc, &mut t.eng, s, "op", op.into(), t.now).unwrap();
             t.settle();

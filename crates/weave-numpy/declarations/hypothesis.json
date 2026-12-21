@@ -104,7 +104,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Shapiro-Wilk",
+    "default": "shapiro_wilk",
     "description": "",
     "kind": "choice",
     "label": "Test",
@@ -112,11 +112,11 @@
     "options": [
      {
       "label": "Shapiro-Wilk",
-      "value": "Shapiro-Wilk"
+      "value": "shapiro_wilk"
      },
      {
       "label": "D'Agostino's K-squared",
-      "value": "D'Agostino's K-squared"
+      "value": "dagostino_k2"
      }
     ],
     "persisted": true,
@@ -194,7 +194,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:83966d673a437104788ed06f88381444f4c361818310ce4c66a61ece06885589"
+   "signature": "sha256:31d5d6335f7e39cc52915b8f8928b3a265e95ff623f555bc4f87c646c4e62cff"
   },
   "structure": {
    "dynamic": true,
@@ -209,7 +209,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Independent 2-Sample T-Test",
+    "default": "independent_two_sample",
     "description": "",
     "kind": "choice",
     "label": "Test Type",
@@ -217,15 +217,15 @@
     "options": [
      {
       "label": "1-Sample T-Test",
-      "value": "1-Sample T-Test"
+      "value": "one_sample"
      },
      {
       "label": "Independent 2-Sample T-Test",
-      "value": "Independent 2-Sample T-Test"
+      "value": "independent_two_sample"
      },
      {
       "label": "Paired (Related) 2-Sample T-Test",
-      "value": "Paired (Related) 2-Sample T-Test"
+      "value": "paired_two_sample"
      }
     ],
     "persisted": true,
@@ -250,7 +250,7 @@
     "show_when": {
      "control": "op",
      "values": [
-      "1-Sample T-Test"
+      "one_sample"
      ]
     },
     "step": 1.0,
@@ -259,7 +259,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "True (Standard t-test)",
+    "default": "student",
     "description": "",
     "kind": "choice",
     "label": "Equal Var",
@@ -267,11 +267,11 @@
     "options": [
      {
       "label": "True (Standard t-test)",
-      "value": "True (Standard t-test)"
+      "value": "student"
      },
      {
       "label": "False (Welch's t-test)",
-      "value": "False (Welch's t-test)"
+      "value": "welch"
      }
     ],
     "persisted": true,
@@ -279,7 +279,7 @@
     "show_when": {
      "control": "op",
      "values": [
-      "Independent 2-Sample T-Test"
+      "independent_two_sample"
      ]
     }
    },
@@ -362,7 +362,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:807d849bfae38acce1343af7e823b5d33cf2a69bd648b0b86f49d64b9e038051"
+   "signature": "sha256:ffd9eb9613e9db7ca7627682a723531569f42c2f0c6d2df31be35a59984fe3c2"
   },
   "structure": {
    "dynamic": true,

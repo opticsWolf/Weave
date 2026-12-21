@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Pearson (1D Pairwise)",
+    "default": "pearson",
     "description": "",
     "kind": "choice",
     "label": "Method",
@@ -13,23 +13,23 @@
     "options": [
      {
       "label": "Pearson (1D Pairwise)",
-      "value": "Pearson (1D Pairwise)"
+      "value": "pearson"
      },
      {
       "label": "Spearman (1D Pairwise)",
-      "value": "Spearman (1D Pairwise)"
+      "value": "spearman"
      },
      {
       "label": "Kendall Tau (1D Pairwise)",
-      "value": "Kendall Tau (1D Pairwise)"
+      "value": "kendall_tau"
      },
      {
       "label": "Pearson Matrix (2D)",
-      "value": "Pearson Matrix (2D)"
+      "value": "pearson_matrix"
      },
      {
       "label": "Spearman Matrix (2D)",
-      "value": "Spearman Matrix (2D)"
+      "value": "spearman_matrix"
      }
     ],
     "persisted": true,
@@ -108,7 +108,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:fc7b78153cd7569be6820561fd06641945b36136ba39b97b103edc4256ab634d"
+   "signature": "sha256:276fd3a66026e42920b33ded4d1a182e8a9164c82825e86de99b8bc1baadec16"
   },
   "structure": {
    "dynamic": false,
@@ -121,7 +121,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "True (Rows are variables)",
+    "default": "rows_are_variables",
     "description": "",
     "kind": "choice",
     "label": "Rowvar",
@@ -129,11 +129,11 @@
     "options": [
      {
       "label": "True (Rows are variables)",
-      "value": "True (Rows are variables)"
+      "value": "rows_are_variables"
      },
      {
       "label": "False (Columns are variables)",
-      "value": "False (Columns are variables)"
+      "value": "columns_are_variables"
      }
     ],
     "persisted": true,
@@ -142,7 +142,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Sample (N-1)",
+    "default": "sample",
     "description": "",
     "kind": "choice",
     "label": "Normalization",
@@ -150,11 +150,11 @@
     "options": [
      {
       "label": "Sample (N-1)",
-      "value": "Sample (N-1)"
+      "value": "sample"
      },
      {
       "label": "Population (N)",
-      "value": "Population (N)"
+      "value": "population"
      }
     ],
     "persisted": true,
@@ -226,7 +226,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:b8b4b9d785e5066b2f53e7afa06355d002b2f297f3b9b62baf79760f10f16d30"
+   "signature": "sha256:0cdd14cfa2b526929d5a91143e504f584a5c454189307960cfe47f073bc92835"
   },
   "structure": {
    "dynamic": false,

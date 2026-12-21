@@ -18,7 +18,7 @@
 //!                          "meta": {"pos": [200.0, 0.0], "size": null, "minimized": false,
 //!                                   "color": null},
 //!                          "inputs": [["A", "float"]], "outputs": [["result", "float"]],
-//!                          "params": {"op": "Add (A + B)", "B": 2.0}}}],
+//!                          "params": {"op": "add", "B": 2.0}}}],
 //!  "connections": [{"source_node_id": "…", "target_node_id": "…",
 //!                   "source_port_name": "out", "target_port_name": "A", "type": "NodeTrace"}],
 //!  "groups": [{"uuid": "…", "members": ["…", "…"], …}],  <- the document's groups (C2)
@@ -680,7 +680,7 @@ mod tests {
         let a = d.add_node(eng, "Constant", (0.0, 0.0), 0).unwrap();
         let m = d.add_node(eng, "PythonArithmeticNode", (200.0, 10.5), 0).unwrap();
         d.set_param(eng, &a, "value", Value::Float(21.0), Coalesce::Window, 0).unwrap();
-        d.set_param(eng, &m, "op", Value::str("Multiply (A * B)"), Coalesce::Window, 0).unwrap();
+        d.set_param(eng, &m, "op", Value::str("multiply"), Coalesce::Window, 0).unwrap();
         d.set_param(eng, &m, "B", Value::Float(2.0), Coalesce::Window, 0).unwrap();
         d.connect(eng, &a, "out", &m, "A", 0).unwrap();
         d.resize_node(eng, &m, (180.0, 90.0), 0).unwrap();

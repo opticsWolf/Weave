@@ -58,8 +58,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Multiply (A * B)",
-          "dtype": "Auto",
+          "op": "multiply",
+          "dtype": "auto",
           "B": 2.0
         },
         "dataflow": {
@@ -103,8 +103,8 @@
           ]
         ],
         "params": {
-          "op": "Multiply (A * B)",
-          "dtype": "Auto",
+          "op": "multiply",
+          "dtype": "auto",
           "B": 2.0
         }
       }
@@ -262,8 +262,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Sort (axis=-1)",
-          "dtype": "Auto"
+          "op": "sort",
+          "dtype": "auto"
         },
         "dataflow": {
           "manual_mode": false,
@@ -302,8 +302,8 @@
           ]
         ],
         "params": {
-          "op": "Sort (axis=-1)",
-          "dtype": "Auto"
+          "op": "sort",
+          "dtype": "auto"
         }
       }
     },
@@ -606,7 +606,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Pearson (1D Pairwise)"
+          "op": "pearson"
         },
         "dataflow": {
           "manual_mode": false,
@@ -653,7 +653,7 @@
           ]
         ],
         "params": {
-          "op": "Pearson (1D Pairwise)"
+          "op": "pearson"
         }
       }
     },
@@ -705,8 +705,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "rowvar": "True (Rows are variables)",
-          "bias": "Sample (N-1)"
+          "rowvar": "rows_are_variables",
+          "bias": "sample"
         },
         "dataflow": {
           "manual_mode": false,
@@ -749,8 +749,8 @@
           ]
         ],
         "params": {
-          "rowvar": "True (Rows are variables)",
-          "bias": "Sample (N-1)"
+          "rowvar": "rows_are_variables",
+          "bias": "sample"
         }
       }
     },
@@ -909,10 +909,10 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "bin_mode": "Auto Rule",
+          "bin_mode": "auto_rule",
           "bin_rule": "auto",
           "bin_count": 10,
-          "use_range": "Data Extents (Auto)",
+          "use_range": "data_extents",
           "range_min": 0.0,
           "range_max": 1.0
         },
@@ -957,10 +957,10 @@
           ]
         ],
         "params": {
-          "bin_mode": "Auto Rule",
+          "bin_mode": "auto_rule",
           "bin_rule": "auto",
           "bin_count": 10,
-          "use_range": "Data Extents (Auto)",
+          "use_range": "data_extents",
           "range_min": 0.0,
           "range_max": 1.0
         }
@@ -1020,7 +1020,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "axis_mode": "Flattened Array",
+          "axis_mode": "flattened",
           "axis": 0
         },
         "dataflow": {
@@ -1073,7 +1073,7 @@
           ]
         ],
         "params": {
-          "axis_mode": "Flattened Array",
+          "axis_mode": "flattened",
           "axis": 0
         },
         "facts": {
@@ -1262,7 +1262,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Shapiro-Wilk",
+          "op": "shapiro_wilk",
           "axis": -1
         },
         "dataflow": {
@@ -1311,7 +1311,7 @@
           ]
         ],
         "params": {
-          "op": "Shapiro-Wilk",
+          "op": "shapiro_wilk",
           "axis": -1
         },
         "facts": {
@@ -1373,9 +1373,9 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Independent 2-Sample T-Test",
+          "op": "independent_two_sample",
           "popmean": 0.0,
-          "equal_var": "True (Standard t-test)",
+          "equal_var": "student",
           "axis": -1
         },
         "dataflow": {
@@ -1428,9 +1428,9 @@
           ]
         ],
         "params": {
-          "op": "Independent 2-Sample T-Test",
+          "op": "independent_two_sample",
           "popmean": 0.0,
-          "equal_var": "True (Standard t-test)",
+          "equal_var": "student",
           "axis": -1
         },
         "facts": {
@@ -1486,8 +1486,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Dot Product",
-          "dtype": "Auto"
+          "op": "dot",
+          "dtype": "auto"
         },
         "dataflow": {
           "manual_mode": false,
@@ -1530,8 +1530,8 @@
           ]
         ],
         "params": {
-          "op": "Dot Product",
-          "dtype": "Auto"
+          "op": "dot",
+          "dtype": "auto"
         }
       }
     },
@@ -1668,8 +1668,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Equal (A == B)",
-          "dtype": "Auto",
+          "op": "equal",
+          "dtype": "auto",
           "B": 1.0
         },
         "dataflow": {
@@ -1713,8 +1713,8 @@
           ]
         ],
         "params": {
-          "op": "Equal (A == B)",
-          "dtype": "Auto",
+          "op": "equal",
+          "dtype": "auto",
           "B": 1.0
         }
       }
@@ -1767,7 +1767,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "action": "Mask (Insert NaNs)",
+          "action": "mask",
           "axis": -1,
           "multiplier": 1.5
         },
@@ -1817,7 +1817,7 @@
           ]
         ],
         "params": {
-          "action": "Mask (Insert NaNs)",
+          "action": "mask",
           "axis": -1,
           "multiplier": 1.5
         },
@@ -1874,8 +1874,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "target": "NaN Only",
-          "strategy": "Mean",
+          "target": "nan_only",
+          "strategy": "mean",
           "fill_value": 0.0,
           "axis": -1
         },
@@ -1925,8 +1925,8 @@
           ]
         ],
         "params": {
-          "target": "NaN Only",
-          "strategy": "Mean",
+          "target": "nan_only",
+          "strategy": "mean",
           "fill_value": 0.0,
           "axis": -1
         },
@@ -1983,7 +1983,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "action": "Mask (Insert NaNs)",
+          "action": "mask",
           "axis": -1,
           "threshold": 3.0
         },
@@ -2033,7 +2033,7 @@
           ]
         ],
         "params": {
-          "action": "Mask (Insert NaNs)",
+          "action": "mask",
           "axis": -1,
           "threshold": 3.0
         },
@@ -2535,8 +2535,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Max",
-          "dtype": "Auto"
+          "op": "max",
+          "dtype": "auto"
         },
         "dataflow": {
           "manual_mode": false,
@@ -2575,8 +2575,8 @@
           ]
         ],
         "params": {
-          "op": "Max",
-          "dtype": "Auto"
+          "op": "max",
+          "dtype": "auto"
         }
       }
     },
@@ -2622,10 +2622,10 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "SMA (Simple)",
+          "op": "sma",
           "axis": -1,
           "window": 3,
-          "padding": "Valid (Shrinks Array)"
+          "padding": "valid"
         },
         "dataflow": {
           "manual_mode": false,
@@ -2669,10 +2669,10 @@
           ]
         ],
         "params": {
-          "op": "SMA (Simple)",
+          "op": "sma",
           "axis": -1,
           "window": 3,
-          "padding": "Valid (Shrinks Array)"
+          "padding": "valid"
         },
         "facts": {
           "ndim": 1
@@ -2721,10 +2721,10 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Sum",
+          "op": "sum",
           "axis": -1,
           "window": 3,
-          "padding": "Valid (Shrinks Array)"
+          "padding": "valid"
         },
         "dataflow": {
           "manual_mode": false,
@@ -2768,10 +2768,10 @@
           ]
         ],
         "params": {
-          "op": "Sum",
+          "op": "sum",
           "axis": -1,
           "window": 3,
-          "padding": "Valid (Shrinks Array)"
+          "padding": "valid"
         },
         "facts": {
           "ndim": 1
@@ -3323,10 +3323,10 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Mean",
+          "op": "mean",
           "ignore_nan": true,
           "axis": -1,
-          "keepdims": "False",
+          "keepdims": "false",
           "percentile": 50.0
         },
         "dataflow": {
@@ -3371,10 +3371,10 @@
           ]
         ],
         "params": {
-          "op": "Mean",
+          "op": "mean",
           "ignore_nan": true,
           "axis": -1,
-          "keepdims": "False",
+          "keepdims": "false",
           "percentile": 50.0
         },
         "facts": {
@@ -3424,7 +3424,7 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Mean",
+          "op": "mean",
           "ignore_nan": true,
           "percentile": 50.0
         },
@@ -3465,7 +3465,7 @@
           ]
         ],
         "params": {
-          "op": "Mean",
+          "op": "mean",
           "ignore_nan": true,
           "percentile": 50.0
         }
@@ -3582,8 +3582,8 @@
         "node_state": 0,
         "vertical_size_policy": 1,
         "widget_data": {
-          "op": "Sin",
-          "dtype": "Auto"
+          "op": "sin",
+          "dtype": "auto"
         },
         "dataflow": {
           "manual_mode": false,
@@ -3622,8 +3622,8 @@
           ]
         ],
         "params": {
-          "op": "Sin",
-          "dtype": "Auto"
+          "op": "sin",
+          "dtype": "auto"
         }
       }
     },

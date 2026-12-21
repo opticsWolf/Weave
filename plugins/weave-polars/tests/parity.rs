@@ -195,7 +195,7 @@ fn the_writer_refuses_as_v6_does() {
         ),
         (
             inputs(&[("table", sample().into_value()), ("target", target), ("writer", Value::str("pandas"))]),
-            "Unknown Excel writer 'pandas'; one of ('auto', 'rustpy-xlsxwriter', 'xlsxwriter').",
+            "Unknown Excel writer 'pandas'; one of ('auto', 'rustpy_xlsxwriter', 'xlsxwriter').",
         ),
     ];
     for (given, why) in cases {

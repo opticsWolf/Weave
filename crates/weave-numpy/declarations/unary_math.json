@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Sin",
+    "default": "sin",
     "description": "",
     "kind": "choice",
     "label": "Op",
@@ -13,163 +13,163 @@
     "options": [
      {
       "label": "Sin",
-      "value": "Sin"
+      "value": "sin"
      },
      {
       "label": "Cos",
-      "value": "Cos"
+      "value": "cos"
      },
      {
       "label": "Tan",
-      "value": "Tan"
+      "value": "tan"
      },
      {
       "label": "Arcsin",
-      "value": "Arcsin"
+      "value": "arcsin"
      },
      {
       "label": "Arccos",
-      "value": "Arccos"
+      "value": "arccos"
      },
      {
       "label": "Arctan",
-      "value": "Arctan"
+      "value": "arctan"
      },
      {
       "label": "Sinh",
-      "value": "Sinh"
+      "value": "sinh"
      },
      {
       "label": "Cosh",
-      "value": "Cosh"
+      "value": "cosh"
      },
      {
       "label": "Tanh",
-      "value": "Tanh"
+      "value": "tanh"
      },
      {
       "label": "Arcsinh",
-      "value": "Arcsinh"
+      "value": "arcsinh"
      },
      {
       "label": "Arccosh",
-      "value": "Arccosh"
+      "value": "arccosh"
      },
      {
       "label": "Arctanh",
-      "value": "Arctanh"
+      "value": "arctanh"
      },
      {
       "label": "Deg → Rad",
-      "value": "Deg → Rad"
+      "value": "deg_to_rad"
      },
      {
       "label": "Rad → Deg",
-      "value": "Rad → Deg"
+      "value": "rad_to_deg"
      },
      {
       "label": "Exp (eˣ)",
-      "value": "Exp (eˣ)"
+      "value": "exp"
      },
      {
       "label": "Exp2 (2ˣ)",
-      "value": "Exp2 (2ˣ)"
+      "value": "exp2"
      },
      {
       "label": "Expm1 (eˣ − 1)",
-      "value": "Expm1 (eˣ − 1)"
+      "value": "expm1"
      },
      {
       "label": "Log (ln)",
-      "value": "Log (ln)"
+      "value": "log"
      },
      {
       "label": "Log2",
-      "value": "Log2"
+      "value": "log2"
      },
      {
       "label": "Log10",
-      "value": "Log10"
+      "value": "log10"
      },
      {
       "label": "Log1p (ln(1+x))",
-      "value": "Log1p (ln(1+x))"
+      "value": "log1p"
      },
      {
       "label": "Floor (⌊x⌋)",
-      "value": "Floor (⌊x⌋)"
+      "value": "floor"
      },
      {
       "label": "Ceil (⌈x⌉)",
-      "value": "Ceil (⌈x⌉)"
+      "value": "ceil"
      },
      {
       "label": "Trunc (→ 0)",
-      "value": "Trunc (→ 0)"
+      "value": "trunc"
      },
      {
       "label": "Rint (round int)",
-      "value": "Rint (round int)"
+      "value": "rint"
      },
      {
       "label": "Fix (→ 0 int)",
-      "value": "Fix (→ 0 int)"
+      "value": "fix"
      },
      {
       "label": "Round (nearest)",
-      "value": "Round (nearest)"
+      "value": "round"
      },
      {
       "label": "Abs (|x|)",
-      "value": "Abs (|x|)"
+      "value": "abs"
      },
      {
       "label": "Sign",
-      "value": "Sign"
+      "value": "sign"
      },
      {
       "label": "Negative",
-      "value": "Negative"
+      "value": "negative"
      },
      {
       "label": "Positive",
-      "value": "Positive"
+      "value": "positive"
      },
      {
       "label": "Reciprocal",
-      "value": "Reciprocal"
+      "value": "reciprocal"
      },
      {
       "label": "Cube Root",
-      "value": "Cube Root"
+      "value": "cube_root"
      },
      {
       "label": "Square",
-      "value": "Square"
+      "value": "square"
      },
      {
       "label": "Sqrt",
-      "value": "Sqrt"
+      "value": "sqrt"
      },
      {
       "label": "Real Part",
-      "value": "Real Part"
+      "value": "real_part"
      },
      {
       "label": "Imaginary Part",
-      "value": "Imaginary Part"
+      "value": "imaginary_part"
      },
      {
       "label": "Conjugate",
-      "value": "Conjugate"
+      "value": "conjugate"
      },
      {
       "label": "Angle (rad)",
-      "value": "Angle (rad)"
+      "value": "angle_rad"
      },
      {
       "label": "Angle (deg)",
-      "value": "Angle (deg)"
+      "value": "angle_deg"
      }
     ],
     "persisted": true,
@@ -178,7 +178,7 @@
    {
     "datatype": "string",
     "debounce_ms": 0,
-    "default": "Auto",
+    "default": "auto",
     "description": "",
     "kind": "choice",
     "label": "Out Dtype",
@@ -186,7 +186,7 @@
     "options": [
      {
       "label": "Auto",
-      "value": "Auto"
+      "value": "auto"
      },
      {
       "label": "float64",
@@ -279,7 +279,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:f4eed20d9ca9cfaa9a64d96abaa51526e8ddfd011cc6c45e23c8aa7c6f209125"
+   "signature": "sha256:471ea5101049d6767581961b4738bb77bde7f5bbc28c5b02dce04e1e6f6fded1"
   },
   "structure": {
    "dynamic": false,

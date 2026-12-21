@@ -98,21 +98,21 @@ fn ignore_nan(inputs: &ValueMap) -> bool {
 /// `np.product` do not exist in NumPy 2).
 fn statistic(a: &Nd, op: &str, nan: bool, q: f64, axis: Axis, keepdims: bool) -> Result<Nd, String> {
     Ok(match op {
-        "Mean" if nan => reduce::nanmean(a, axis, keepdims),
-        "Mean" => reduce::mean(a, axis, keepdims),
-        "Median" => reduce::median(a, axis, keepdims, nan),
-        "Variance" if nan => reduce::nanvar(a, axis, keepdims, false),
-        "Variance" => return Err("module 'numpy' has no attribute 'variance'".into()),
-        "Standard Deviation" if nan => reduce::nanvar(a, axis, keepdims, true),
-        "Standard Deviation" => reduce::var(a, axis, keepdims, true),
-        "Min" => reduce::extreme(a, axis, keepdims, false, nan)?,
-        "Max" => reduce::extreme(a, axis, keepdims, true, nan)?,
-        "Sum" if nan => reduce::nansum(a, axis, keepdims),
-        "Sum" => reduce::sum(a, axis, keepdims, None),
-        "Product" if nan => reduce::nanprod(a, axis, keepdims),
-        "Product" => return Err("module 'numpy' has no attribute 'product'".into()),
-        "Percentile" if a.dtype == DType::Bool => return Err(BOOL_SUBTRACT.into()),
-        "Percentile" => reduce::percentile(a, q, axis, keepdims, nan),
+        "mean" if nan => reduce::nanmean(a, axis, keepdims),
+        "mean" => reduce::mean(a, axis, keepdims),
+        "median" => reduce::median(a, axis, keepdims, nan),
+        "variance" if nan => reduce::nanvar(a, axis, keepdims, false),
+        "variance" => return Err("module 'numpy' has no attribute 'variance'".into()),
+        "std" if nan => reduce::nanvar(a, axis, keepdims, true),
+        "std" => reduce::var(a, axis, keepdims, true),
+        "min" => reduce::extreme(a, axis, keepdims, false, nan)?,
+        "max" => reduce::extreme(a, axis, keepdims, true, nan)?,
+        "sum" if nan => reduce::nansum(a, axis, keepdims),
+        "sum" => reduce::sum(a, axis, keepdims, None),
+        "prod" if nan => reduce::nanprod(a, axis, keepdims),
+        "prod" => return Err("module 'numpy' has no attribute 'product'".into()),
+        "percentile" if a.dtype == DType::Bool => return Err(BOOL_SUBTRACT.into()),
+        "percentile" => reduce::percentile(a, q, axis, keepdims, nan),
         other => {
             let name = other.to_lowercase().replace(' ', "");
             let name = if nan { format!("nan{name}") } else { name };
@@ -132,7 +132,7 @@ impl Kernel for BasicStatistics {
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let q = get_f64(inputs, "percentile", 50.0)?;
-            statistic(&a, &get_str(inputs, "op", "Mean"), ignore_nan(inputs), q, None, false).map(Some)
+            statistic(&a, &get_str(inputs, "op", "mean"), ignore_nan(inputs), q, None, false).map(Some)
         })();
         match result {
             Ok(None) => waiting(ctx, "Waiting for input A", &["result"]),
@@ -163,14 +163,14 @@ impl Kernel for AdvancedStatistics {
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let axis_val = get_i64(inputs, "axis", -1)?;
-            let keepdims = get_str(inputs, "keepdims", "False") == "True";
+            let keepdims = get_str(inputs, "keepdims", "false") == "true";
             let axis = if a.ndim() == 0 || axis_val == -1 {
                 None
             } else {
                 Some(check_axis(axis_val.min(a.ndim() as i64 - 1), a.ndim())?)
             };
             let q = get_f64(inputs, "percentile", 50.0)?;
-            statistic(&a, &get_str(inputs, "op", "Mean"), ignore_nan(inputs), q, axis, keepdims).map(Some)
+            statistic(&a, &get_str(inputs, "op", "mean"), ignore_nan(inputs), q, axis, keepdims).map(Some)
         })();
         match result {
             Ok(None) => waiting(ctx, "Waiting for A", &["result"]),
@@ -420,12 +420,12 @@ impl Histogram {
         }
         let s = Sample::new(a);
         let rule = get_str(inputs, "bin_rule", "auto").split(' ').next().unwrap_or("").to_string();
-        let bins = if get_str(inputs, "bin_mode", "Auto Rule") == "Auto Rule" {
+        let bins = if get_str(inputs, "bin_mode", "auto_rule") == "auto_rule" {
             Ok(rule.as_str())
         } else {
             Err(get_i64(inputs, "bin_count", 10)?.max(1) as usize)
         };
-        let range = if get_str(inputs, "use_range", "Data Extents (Auto)") == "Custom Range" {
+        let range = if get_str(inputs, "use_range", "data_extents") == "custom_range" {
             let lo = get_f64(inputs, "range_min", 0.0)?;
             let mut hi = get_f64(inputs, "range_max", 1.0)?;
             if hi <= lo {
@@ -578,7 +578,7 @@ impl Kernel for Unique {
         let result = (|| -> Result<Option<(Nd, Nd, Nd)>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
             let axis_val = get_i64(inputs, "axis", 0)?;
-            let axis = if get_str(inputs, "axis_mode", "Flattened Array") == "Flattened Array" {
+            let axis = if get_str(inputs, "axis_mode", "flattened") == "flattened" {
                 None
             } else {
                 Some(check_axis(axis_val.min((a.ndim() as i64 - 1).max(0)), a.ndim())?)
@@ -672,20 +672,23 @@ impl<const IQR: bool> OutlierFilter<IQR> {
         let x = a.to_f64();
         let (l, h) = (lo.to_f64(), hi.to_f64());
         let outliers: Vec<bool> = ia.iter().zip(&ib).map(|(i, j)| x[*i] < l[*j] || x[*i] > h[*j]).collect();
-        let action = get_str(inputs, "action", "Mask (Insert NaNs)");
-        let arr = if action.contains("Mask") {
-            let mut f = as_float(&a);
-            set_where(&mut f, &outliers, |_| f64::NAN);
-            f
-        } else if action.contains("Clip") {
-            let d = nd::result_type(a.dtype, lo.dtype);
-            let v = ia.iter().zip(&ib).map(|(i, j)| clip(x[*i], l[*j], h[*j])).collect();
-            Nd::new(d, shape.clone(), Data::Float(v))
-        } else if action.contains("Remove") {
-            let keep: Vec<bool> = outliers.iter().map(|o| !o).collect();
-            select(&a, &keep)
-        } else {
-            a.clone()
+        let action = get_str(inputs, "action", "mask");
+        let arr = match action.as_str() {
+            "clip" => {
+                let d = nd::result_type(a.dtype, lo.dtype);
+                let v = ia.iter().zip(&ib).map(|(i, j)| clip(x[*i], l[*j], h[*j])).collect();
+                Nd::new(d, shape.clone(), Data::Float(v))
+            }
+            "remove" => {
+                let keep: Vec<bool> = outliers.iter().map(|o| !o).collect();
+                select(&a, &keep)
+            }
+            "mask" => {
+                let mut f = as_float(&a);
+                set_where(&mut f, &outliers, |_| f64::NAN);
+                f
+            }
+            _ => a.clone(),
         };
         let count = outliers.iter().filter(|o| **o).count();
         Ok(Some((arr, Nd::bools(shape, outliers), count)))
@@ -722,29 +725,27 @@ pub struct NaNHandler;
 impl NaNHandler {
     fn build(inputs: &ValueMap) -> Result<Option<(Nd, Nd)>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(None) };
-        let target = get_str(inputs, "target", "NaN Only");
-        let strategy = get_str(inputs, "strategy", "Mean");
+        let target = get_str(inputs, "target", "nan_only");
+        let strategy = get_str(inputs, "strategy", "mean");
         let axis = filter_axis(&a, get_i64(inputs, "axis", -1)?)?;
-        let mask: Vec<bool> = if target.contains("NaN") && target.contains("Inf") {
-            isnan(&a).into_iter().zip(isinf(&a)).map(|(n, i)| n || i).collect()
-        } else if target.contains("Inf") {
-            isinf(&a)
-        } else {
-            isnan(&a)
+        let mask: Vec<bool> = match target.as_str() {
+            "nan_or_inf" => isnan(&a).into_iter().zip(isinf(&a)).map(|(n, i)| n || i).collect(),
+            "inf_only" => isinf(&a),
+            _ => isnan(&a),
         };
-        let arr = if strategy.contains("Drop") {
+        let arr = if strategy == "drop" {
             let keep: Vec<bool> = mask.iter().map(|m| !m).collect();
             select(&a, &keep)
         } else {
             let mut arr = as_float(&a);
-            if strategy.contains("Fixed Scalar") {
+            if strategy == "fixed_scalar" {
                 let fill = get_f64(inputs, "fill_value", 0.0)?;
                 set_where(&mut arr, &mask, |_| fill);
             } else {
                 // `np.where(mask, np.nan, A)`, then its NaN-skipping statistic.
                 let mut safe = as_float(&a);
                 set_where(&mut safe, &mask, |_| f64::NAN);
-                let stat = if strategy.contains("Mean") {
+                let stat = if strategy == "mean" {
                     reduce::nanmean(&safe, axis, true)
                 } else {
                     reduce::median(&safe, axis, true, true)
@@ -875,7 +876,7 @@ fn ema(a: &Nd, axis: usize, alpha: f64) -> Nd {
 fn rolling_inputs(inputs: &ValueMap) -> Result<Option<(Nd, usize, usize, String)>, String> {
     let Some(a) = input(inputs, "A")? else { return Ok(None) };
     let (a, axis, w) = prepare(a, get_i64(inputs, "axis", -1)?, get_i64(inputs, "window", 3)?)?;
-    Ok(Some((a, axis, w, get_str(inputs, "padding", "Valid"))))
+    Ok(Some((a, axis, w, get_str(inputs, "padding", "valid"))))
 }
 
 /// `NumpyMovingAverageNode`.
@@ -884,11 +885,11 @@ pub struct MovingAverage;
 impl MovingAverage {
     fn build(inputs: &ValueMap) -> Result<Option<Nd>, String> {
         let Some((a, axis, w, padding)) = rolling_inputs(inputs)? else { return Ok(None) };
-        if get_str(inputs, "op", "SMA").contains("EMA") {
+        if get_str(inputs, "op", "sma") == "ema" {
             let mut arr = ema(&a, axis, 2.0 / (w as f64 + 1.0));
-            if padding.contains("Valid") {
+            if padding == "valid" {
                 arr = slice_from(&arr, axis, w - 1);
-            } else if padding.contains("Same") {
+            } else if padding == "same" {
                 let mut mask = vec![false; arr.size()];
                 for lane in nd::lanes(&arr.shape, axis) {
                     for i in lane.into_iter().take(w - 1) {
@@ -902,7 +903,7 @@ impl MovingAverage {
         let swv = windows(&a, axis, w)?;
         let last = swv.ndim() - 1;
         let arr = reduce::mean(&swv, Some(last), false);
-        Ok(Some(if padding.contains("Same") { pad_front(&arr, axis, w - 1) } else { arr }))
+        Ok(Some(if padding == "same" { pad_front(&arr, axis, w - 1) } else { arr }))
     }
 }
 impl Kernel for MovingAverage {
@@ -933,25 +934,34 @@ pub struct RollingAggregation;
 impl RollingAggregation {
     fn build(inputs: &ValueMap) -> Result<Option<(Nd, String)>, String> {
         let Some((a, axis, w, padding)) = rolling_inputs(inputs)? else { return Ok(None) };
-        let op = get_str(inputs, "op", "Sum");
+        let op = get_str(inputs, "op", "sum");
         let reduce_windows = |swv: &Nd| -> Result<Nd, String> {
             let last = Some(swv.ndim() - 1);
             Ok(match op.as_str() {
-                "Sum" => reduce::sum(swv, last, false, None),
-                "Min" => reduce::extreme(swv, last, false, false, false)?,
-                "Max" => reduce::extreme(swv, last, false, true, false)?,
-                "Median" => reduce::median(swv, last, false, false),
-                "Variance" => reduce::var(swv, last, false, false),
-                "Standard Deviation" => reduce::var(swv, last, false, true),
+                "sum" => reduce::sum(swv, last, false, None),
+                "min" => reduce::extreme(swv, last, false, false, false)?,
+                "max" => reduce::extreme(swv, last, false, true, false)?,
+                "median" => reduce::median(swv, last, false, false),
+                "variance" => reduce::var(swv, last, false, false),
+                "std" => reduce::var(swv, last, false, true),
                 other => return Err(format!("Unknown operation {other}")),
             })
         };
-        if !matches!(op.as_str(), "Sum" | "Min" | "Max" | "Median" | "Variance" | "Standard Deviation") {
+        if !matches!(op.as_str(), "sum" | "min" | "max" | "median" | "variance" | "std") {
             return Err(format!("Unknown operation {op}"));
         }
         let arr = reduce_windows(&windows(&a, axis, w)?)?;
-        let arr = if padding.contains("Same") { pad_front(&arr, axis, w - 1) } else { arr };
-        Ok(Some((arr, op)))
+        let arr = if padding == "same" { pad_front(&arr, axis, w - 1) } else { arr };
+        let label = match op.as_str() {
+            "sum" => "Sum",
+            "min" => "Min",
+            "max" => "Max",
+            "median" => "Median",
+            "variance" => "Variance",
+            "std" => "Standard Deviation",
+            _ => op.as_str(),
+        };
+        Ok(Some((arr, label.to_string())))
     }
 }
 impl Kernel for RollingAggregation {
