@@ -1,0 +1,751 @@
+{
+  "overall": {
+    "runs": 30,
+    "passes": 28,
+    "pass_rate": 0.9333333333333333,
+    "mean_input_tokens": 237372.3,
+    "mean_output_tokens": 3298.733333333333,
+    "mean_total_tokens": 240671.03333333333,
+    "token_sources": {
+      "model-reported": 30,
+      "silk-run-result-fallback": 0
+    },
+    "mean_wall_ms": 40643.1,
+    "mean_tool_calls": 23.733333333333334,
+    "total_invalid_param_errors": 0,
+    "invalid_param_errors_per_run": 0.0,
+    "runs_with_invalid_param_errors": 0,
+    "total_tool_refusals": 4,
+    "tool_refusals_per_run": 0.13333333333333333,
+    "weave_bytes_by_method": {
+      "graph.describe": {
+        "calls": 481,
+        "bytes": 728635
+      },
+      "graph.evaluate": {
+        "calls": 73,
+        "bytes": 2058
+      },
+      "graph.kinds": {
+        "calls": 30,
+        "bytes": 4188120
+      },
+      "history.begin": {
+        "calls": 326,
+        "bytes": 652
+      },
+      "history.end": {
+        "calls": 326,
+        "bytes": 652
+      },
+      "node.add": {
+        "calls": 87,
+        "bytes": 4002
+      },
+      "node.describe": {
+        "calls": 555,
+        "bytes": 801801
+      },
+      "node.request": {
+        "calls": 101,
+        "bytes": 29159
+      },
+      "param.set": {
+        "calls": 166,
+        "bytes": 6156
+      },
+      "weave.handshake": {
+        "calls": 30,
+        "bytes": 31320
+      },
+      "wire.connect": {
+        "calls": 60,
+        "bytes": 6119
+      },
+      "node.cached": {
+        "calls": 2,
+        "bytes": 139
+      },
+      "node.remove": {
+        "calls": 12,
+        "bytes": 624
+      },
+      "wire.disconnect": {
+        "calls": 1,
+        "bytes": 107
+      }
+    }
+  },
+  "per_task": [
+    {
+      "task_id": "array_2x3_add2",
+      "title": "Make a 2x3 array and add 2",
+      "categories": [
+        "simple_chain",
+        "dynamic"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 129022,
+          "output": 2060
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 140934,
+          "output": 1843
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 114035,
+          "output": 1695
+        }
+      ],
+      "mean_input_tokens": 127997.0,
+      "mean_output_tokens": 1866.0,
+      "input_spread": 26899,
+      "output_spread": 365,
+      "mean_wall_ms": 24241.333333333332,
+      "wall_spread_ms": 4379,
+      "mean_tool_calls": 16.0,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "range_nd_3d",
+      "title": "3D range ND array",
+      "categories": [
+        "dynamic"
+      ],
+      "runs": 3,
+      "passes": 2,
+      "pass_rate": 0.6666666666666666,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 674083,
+          "output": 7317
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 219145,
+          "output": 2995
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 246713,
+          "output": 3513
+        }
+      ],
+      "mean_input_tokens": 379980.3333333333,
+      "mean_output_tokens": 4608.333333333333,
+      "input_spread": 454938,
+      "output_spread": 4322,
+      "mean_wall_ms": 55906.666666666664,
+      "wall_spread_ms": 47712,
+      "mean_tool_calls": 27.0,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": [
+        {
+          "run": 1,
+          "reasons": [
+            "no NumpyRangeNDNode with dims=3, fill_type=full, fill_value=7, dtype=int64; saw [({'dims': 3}, {'kind': 'NumpyRangeNDNode', 'title': 'Range ND', 'params': {'dims': 3, 'gen_mode': 'arange', 'result_mode': 'shape_fill', 'fill_type': 'constant', 'fill_value': 7.0, 'dtype': 'int64', 'Start 0': 0.0, 'Stop 0': 2.0, 'Step 0': 1.0, 'Num 0': 2, 'Start 1': 0.0, 'Stop 1': 2.0, 'Step 1': 1.0, 'Num 1': 2, 'Start 2': 0.0, 'Stop 2': 2.0, 'Step 2': 1.0, 'Num 2': 2, 'status': 'Idle'}})]"
+          ]
+        }
+      ]
+    },
+    {
+      "task_id": "true_divide_int_array",
+      "title": "True division of an int array by a scalar",
+      "categories": [
+        "choice_heavy"
+      ],
+      "runs": 3,
+      "passes": 2,
+      "pass_rate": 0.6666666666666666,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 145203,
+          "output": 2420
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 506889,
+          "output": 7016
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 444285,
+          "output": 4311
+        }
+      ],
+      "mean_input_tokens": 365459.0,
+      "mean_output_tokens": 4582.333333333333,
+      "input_spread": 361686,
+      "output_spread": 4596,
+      "mean_wall_ms": 66707.66666666667,
+      "wall_spread_ms": 36609,
+      "mean_tool_calls": 33.0,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": [
+        {
+          "run": 3,
+          "reasons": [
+            "no NumpyArithmeticNode with op exactly 'True Divide (A / B)' and B=2; saw [{'kind': 'NumpyArithmeticNode', 'title': 'Divide by 2 (true division)', 'params': {'op': 'Divide (A / B)', 'dtype': 'Auto', 'B': 4.0, 'status': 'Idle'}}]"
+          ]
+        }
+      ]
+    },
+    {
+      "task_id": "sine_statistics",
+      "title": "Generate a sine and compute its statistics",
+      "categories": [
+        "simple_chain",
+        "choice_heavy"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 198755,
+          "output": 3435
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 443961,
+          "output": 5788
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 146405,
+          "output": 2586
+        }
+      ],
+      "mean_input_tokens": 263040.3333333333,
+      "mean_output_tokens": 3936.3333333333335,
+      "input_spread": 297556,
+      "output_spread": 3202,
+      "mean_wall_ms": 45509.0,
+      "wall_spread_ms": 42736,
+      "mean_tool_calls": 29.333333333333332,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "text_file_write",
+      "title": "Write a text file to a temp directory",
+      "categories": [
+        "file_writing"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 292390,
+          "output": 4334
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 258379,
+          "output": 3882
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 206233,
+          "output": 3458
+        }
+      ],
+      "mean_input_tokens": 252334.0,
+      "mean_output_tokens": 3891.3333333333335,
+      "input_spread": 86157,
+      "output_spread": 876,
+      "mean_wall_ms": 45405.666666666664,
+      "wall_spread_ms": 7236,
+      "mean_tool_calls": 29.666666666666668,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "unavailable_plugin_kind",
+      "title": "A kind from an unloaded plugin",
+      "categories": [
+        "unavailable_plugin"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 13138,
+          "output": 658
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 13139,
+          "output": 581
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 13114,
+          "output": 652
+        }
+      ],
+      "mean_input_tokens": 13130.333333333334,
+      "mean_output_tokens": 630.3333333333334,
+      "input_spread": 25,
+      "output_spread": 77,
+      "mean_wall_ms": 5803.666666666667,
+      "wall_spread_ms": 3110,
+      "mean_tool_calls": 2.0,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "csv_load_display",
+      "title": "Read a CSV and display it",
+      "categories": [
+        "simple_chain",
+        "file_read"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 386924,
+          "output": 5119
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 163765,
+          "output": 2660
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 363515,
+          "output": 4793
+        }
+      ],
+      "mean_input_tokens": 304734.6666666667,
+      "mean_output_tokens": 4190.666666666667,
+      "input_spread": 223159,
+      "output_spread": 2459,
+      "mean_wall_ms": 50544.333333333336,
+      "wall_spread_ms": 38451,
+      "mean_tool_calls": 27.666666666666668,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 2,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "excel_table_view",
+      "title": "Read an Excel workbook and show a table",
+      "categories": [
+        "file_read",
+        "table"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 316421,
+          "output": 5338
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 99095,
+          "output": 1564
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 86819,
+          "output": 1931
+        }
+      ],
+      "mean_input_tokens": 167445.0,
+      "mean_output_tokens": 2944.3333333333335,
+      "input_spread": 229602,
+      "output_spread": 3774,
+      "mean_wall_ms": 33506.333333333336,
+      "wall_spread_ms": 48919,
+      "mean_tool_calls": 19.333333333333332,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 1,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "two_step_arithmetic",
+      "title": "Two-step arithmetic chain",
+      "categories": [
+        "simple_chain",
+        "choice_heavy"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 403730,
+          "output": 4026
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 257750,
+          "output": 3526
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 244206,
+          "output": 3473
+        }
+      ],
+      "mean_input_tokens": 301895.3333333333,
+      "mean_output_tokens": 3675.0,
+      "input_spread": 159524,
+      "output_spread": 553,
+      "mean_wall_ms": 44389.666666666664,
+      "wall_spread_ms": 17486,
+      "mean_tool_calls": 32.0,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 1,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    },
+    {
+      "task_id": "unary_sqrt",
+      "title": "Square root of a 1x4 array",
+      "categories": [
+        "choice_heavy"
+      ],
+      "runs": 3,
+      "passes": 3,
+      "pass_rate": 1.0,
+      "tokens": [
+        {
+          "run": 1,
+          "source": "model-reported",
+          "input": 175439,
+          "output": 2772
+        },
+        {
+          "run": 2,
+          "source": "model-reported",
+          "input": 156309,
+          "output": 2303
+        },
+        {
+          "run": 3,
+          "source": "model-reported",
+          "input": 261373,
+          "output": 2913
+        }
+      ],
+      "mean_input_tokens": 197707.0,
+      "mean_output_tokens": 2662.6666666666665,
+      "input_spread": 105064,
+      "output_spread": 610,
+      "mean_wall_ms": 34416.666666666664,
+      "wall_spread_ms": 15811,
+      "mean_tool_calls": 21.333333333333332,
+      "total_invalid_param_errors": 0,
+      "total_tool_refusals": 0,
+      "mean_graph_kinds_bytes": 139604.0,
+      "failures": []
+    }
+  ],
+  "static_metrics": {
+    "graph_kinds": {
+      "kinds": 81,
+      "bytes": 139613,
+      "chars": 139431,
+      "est_tokens": 34857,
+      "note": "entire graph.kinds {} result, compact JSON"
+    },
+    "kind_declarations": {
+      "NumpyArrayNode": {
+        "bytes": 2448,
+        "chars": 2448,
+        "est_tokens": 612
+      },
+      "NumpyRangeNDNode": {
+        "bytes": 2982,
+        "chars": 2982,
+        "est_tokens": 745
+      },
+      "NumpyArithmeticNode": {
+        "bytes": 2902,
+        "chars": 2892,
+        "est_tokens": 723
+      },
+      "NumpySignalGeneratorNode": {
+        "bytes": 5597,
+        "chars": 5597,
+        "est_tokens": 1399
+      },
+      "NumpyBasicStatisticsNode": {
+        "bytes": 2035,
+        "chars": 2035,
+        "est_tokens": 508
+      },
+      "NumpyReductionNode": {
+        "bytes": 2367,
+        "chars": 2367,
+        "est_tokens": 591
+      },
+      "NumpyUnaryMathNode": {
+        "bytes": 3541,
+        "chars": 3499,
+        "est_tokens": 874
+      },
+      "AdvancedTextSaverNode": {
+        "bytes": 1994,
+        "chars": 1994,
+        "est_tokens": 498
+      },
+      "TextFileSaveNode": {
+        "bytes": 1416,
+        "chars": 1416,
+        "est_tokens": 354
+      },
+      "StringInputNode": {
+        "bytes": 876,
+        "chars": 874,
+        "est_tokens": 218
+      },
+      "TextFileLoaderNode": {
+        "bytes": 1582,
+        "chars": 1582,
+        "est_tokens": 395
+      },
+      "AdvancedTextLoaderNode": {
+        "bytes": 1901,
+        "chars": 1901,
+        "est_tokens": 475
+      },
+      "GenericDisplayNode": {
+        "bytes": 983,
+        "chars": 981,
+        "est_tokens": 245
+      },
+      "MarkdownDisplayNode": {
+        "bytes": 968,
+        "chars": 968,
+        "est_tokens": 242
+      },
+      "CodeDisplayNode": {
+        "bytes": 887,
+        "chars": 887,
+        "est_tokens": 221
+      },
+      "PolarsExcelReaderNode": {
+        "bytes": 1925,
+        "chars": 1925,
+        "est_tokens": 481
+      },
+      "PolarsTableViewNode": {
+        "bytes": 1183,
+        "chars": 1181,
+        "est_tokens": 295
+      }
+    },
+    "node_describe": {
+      "NumpyArrayNode": {
+        "bytes": 1335,
+        "chars": 1335,
+        "est_tokens": 333
+      },
+      "NumpyRangeNDNode": {
+        "bytes": 2164,
+        "chars": 2164,
+        "est_tokens": 541
+      },
+      "NumpyArithmeticNode": {
+        "bytes": 1111,
+        "chars": 1111,
+        "est_tokens": 277
+      },
+      "NumpySignalGeneratorNode": {
+        "bytes": 2663,
+        "chars": 2663,
+        "est_tokens": 665
+      },
+      "NumpyBasicStatisticsNode": {
+        "bytes": 1038,
+        "chars": 1038,
+        "est_tokens": 259
+      },
+      "NumpyReductionNode": {
+        "bytes": 915,
+        "chars": 915,
+        "est_tokens": 228
+      },
+      "NumpyUnaryMathNode": {
+        "bytes": 915,
+        "chars": 915,
+        "est_tokens": 228
+      },
+      "AdvancedTextSaverNode": {
+        "bytes": 1334,
+        "chars": 1334,
+        "est_tokens": 333
+      },
+      "TextFileSaveNode": {
+        "bytes": 1010,
+        "chars": 1010,
+        "est_tokens": 252
+      },
+      "StringInputNode": {
+        "bytes": 591,
+        "chars": 591,
+        "est_tokens": 147
+      },
+      "TextFileLoaderNode": {
+        "bytes": 942,
+        "chars": 942,
+        "est_tokens": 235
+      },
+      "AdvancedTextLoaderNode": {
+        "bytes": 1233,
+        "chars": 1233,
+        "est_tokens": 308
+      },
+      "GenericDisplayNode": {
+        "bytes": 662,
+        "chars": 656,
+        "est_tokens": 164
+      },
+      "MarkdownDisplayNode": {
+        "bytes": 778,
+        "chars": 778,
+        "est_tokens": 194
+      },
+      "CodeDisplayNode": {
+        "bytes": 835,
+        "chars": 835,
+        "est_tokens": 208
+      },
+      "PolarsExcelReaderNode": {
+        "bytes": 1219,
+        "chars": 1219,
+        "est_tokens": 304
+      },
+      "PolarsTableViewNode": {
+        "bytes": 749,
+        "chars": 749,
+        "est_tokens": 187
+      }
+    },
+    "dynamic_node_describe": {
+      "NumpyArrayNode[dims=2]": {
+        "bytes": 1516,
+        "chars": 1516,
+        "est_tokens": 379
+      },
+      "NumpyRangeNDNode[dims=3]": {
+        "bytes": 3649,
+        "chars": 3649,
+        "est_tokens": 912
+      }
+    }
+  },
+  "setup": {
+    "weave_control": "C:\\Users\\Main\\orca\\workspaces\\Weave\\d0-agent-eval\\target\\debug\\weave-control.exe",
+    "driver": "C:\\Users\\Main\\orca\\workspaces\\Weave\\d0-agent-eval\\target\\debug\\agent-eval-driver.exe",
+    "runs_per_task": 3,
+    "max_rounds": 32,
+    "temperature": 0.2,
+    "model": {
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "base_url": null,
+      "api_key_env": null,
+      "detected": {
+        "provider": "opencode",
+        "model": "nemotron-3.5-super-vl-free",
+        "source": "C:\\Users\\Main\\.weave\\silk\\model_endpoints\\opencode.json",
+        "model_meta": {
+          "name": "Nemotron 3.5 Super VL Free",
+          "context_max": 1048576,
+          "output_max": 131072,
+          "api": "chat",
+          "tool_call": true
+        },
+        "catalog_cost_per_million": {
+          "input": 0.0,
+          "output": 0.0
+        },
+        "all_candidates": [
+          {
+            "provider": "opencode",
+            "model": "nemotron-3.5-super-vl-free",
+            "source": "C:\\Users\\Main\\.weave\\silk\\model_endpoints\\opencode.json"
+          }
+        ]
+      }
+    },
+    "tasks_file": "C:\\Users\\Main\\orca\\workspaces\\Weave\\d0-agent-eval\\tools\\agent_eval\\tasks.json",
+    "weave_commit": {
+      "commit": "aa408cb489b9c97d77baa37cedeb1a862a44ca22",
+      "branch": "d0-agent-eval"
+    },
+    "silk_commit": {
+      "commit": "b7b8013ad13805791f1a3964151036b46b0245cc",
+      "branch": "dev_okfgraph"
+    },
+    "started_at": "2026-12-21T13:34:57"
+  }
+}
