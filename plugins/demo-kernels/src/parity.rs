@@ -99,13 +99,16 @@ pub struct ParityNode {
 }
 
 impl Compute for ParityNode {
+    #[allow(clippy::collapsible_if)] // this file is also copied into an edition-2021 fixture crate
     fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> {
-        if self.calls == 0
-            && let Some(s) = ctx.state()
-            && let Ok(j) = serde_json::from_str::<Json>(s)
-            && let Some(c) = j.get("calls").and_then(Json::as_u64)
-        {
-            self.calls = c as usize;
+        if self.calls == 0 {
+            if let Some(s) = ctx.state() {
+                if let Ok(j) = serde_json::from_str::<Json>(s) {
+                    if let Some(c) = j.get("calls").and_then(Json::as_u64) {
+                        self.calls = c as usize;
+                    }
+                }
+            }
         }
         self.calls += 1;
 
