@@ -531,7 +531,11 @@ These map one for one onto what `silk-gpui`'s `SilkUiBackend` serves today (queu
 ### 9.4 Steps
 
 1. Write the `weave-agent-ui/1` contract and its types. Keep it small and generic.
-2. Build the generic widgets in `lace-widgets`, then release and pin Lace-gpui in Weave's workspace `Cargo.toml`.
+2. Build the generic widgets in `lace-widgets`, then release and pin Lace-gpui in Weave's workspace `Cargo.toml`. Reuse what Lace 0.5 already ships (Weave moves to it on the `lace-0.5` branch first) and build only what is still missing:
+   - transcript markdown and code rendering on `lace-markdown-gpui`'s `MarkdownView` (Mordant);
+   - Craie's tables and reports, and the run queue, on Lace's lazy item views;
+   - numeric displays (stream and metric plots) on `lace-viz`'s `LinePlot`;
+   - still to build: the append-only transcript with tool-call folding, the composer and the decision card.
 3. Build `crates/weave-agent-ui`. Test it against a fake agent plugin that serves the contract from fixtures; this replaces `FakeBackend`.
 4. Silk serves the contract from `silk-weave`. Port `silk-gpui`'s views surface by surface: agent body, prompt composer, decision strip, run queue, access menu, whitelist, stop escalation, docks, and the six `x-silk.*` controls.
 5. Compare each surface by hand against today's compiled-in Silk UI before `weave-silk` is deleted (§8.3 step 6).
