@@ -133,6 +133,10 @@ fn plugin_edits_are_undoable_and_a_slow_cross_plugin_query_keeps_traffic_flowing
     client.call("history.undo", json!({}));
     let graph = client.call("graph.describe", json!({}));
     assert_eq!(graph["nodes"], json!([]), "{graph}");
+    for method in ["plugins.pin", "unlisted.query"] {
+        let denied = client.call("silk.control", json!({"method":method,"params":{}}));
+        assert_eq!(denied["error"]["code"], -32001, "{method}: {denied}");
+    }
 
     let subscription = client.call("silk.control", json!({"method":"events.subscribe","params":{}}));
     assert!(subscription["result"]["since"].is_number(), "{subscription}");
@@ -143,25 +147,22 @@ fn plugin_edits_are_undoable_and_a_slow_cross_plugin_query_keeps_traffic_flowing
     let slow = client.start("silk.slow", json!({}));
     client.until("craie.status", json!({}), |result| result["waiting"] == 1);
     assert_eq!(client.call("silk.delta", json!({"text":"still streaming"})), 1);
-    client.call("node.add", json!({"kind":"weave.core.constant"}));
-    let seen = client.until("silk.events", json!({}), |result| {
+    let edited = client.call("node.add", json!({"kind":"weave.core.constant"}))["uid"].clone();
+    client.until("silk.events", json!({}), |result| {
         result.as_array().is_some_and(|events| {
             events.iter().any(|event| {
                 event["kind"] == "node.live" && event["streams"][0]["value"] == "still streaming"
-            })
+            }) && events.iter().any(|event| event["kind"] == "node_added" && event["uid"] == edited)
         })
     });
-    assert!(
-        seen.as_array()
-            .unwrap()
-            .iter()
-            .any(|event| event["op"]["kind"] == "AddNode" || event["kind"] == "node_added"),
-        "{seen}"
-    );
     assert_eq!(client.call("craie.status", json!({}))["waiting"], 1);
     client.send(json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":slow}}));
     assert_eq!(client.result(slow)["error"]["code"], -32800);
     assert_eq!(client.until("craie.status", json!({}), |result| result["cancellations"] == 1)["waiting"], 0);
+    let full_duration = client.start("silk.slow", json!({}));
+    client.until("craie.status", json!({}), |result| result["waiting"] == 1);
+    assert_eq!(client.call("silk.delta", json!({"text":"more text"})), 1);
+    assert_eq!(client.result(full_duration)["result"]["result"], "wait complete");
     client.writer.shutdown(std::net::Shutdown::Both).unwrap();
     drop(client);
     worker.join().unwrap();

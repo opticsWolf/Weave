@@ -79,6 +79,21 @@ fn service_arguments_are_literal_process_arguments() {
 }
 
 #[test]
+fn service_rejects_non_string_args_and_args_on_non_process_components() {
+    let numeric = manifest().replace("args = ['--literal $HOME \"with spaces\"']", "args = [1]");
+    let (parsed, findings) = weave_plugin::manifest::parse(&numeric, weave_contracts::Policy::default());
+    assert!(parsed.is_none() && findings.iter().any(|finding| finding.rule == "WL302"));
+    let native = manifest().replace("provider = \"process\"", "provider = \"native\"");
+    let (parsed, findings) = weave_plugin::manifest::parse(&native, weave_contracts::Policy::default());
+    assert!(
+        parsed.is_none()
+            && findings
+                .iter()
+                .any(|finding| { finding.rule == "WL310" && finding.location.ends_with(".args") })
+    );
+}
+
+#[test]
 fn service_restarts_and_unloaded_nodes_reattach_to_the_new_process() {
     let root = scratch("m5-service");
     fixture(&root);
@@ -215,6 +230,40 @@ fn a_second_rpc_namespace_claim_is_refused() {
     let duplicate = report.get("fixture/m6").unwrap();
     assert_eq!(duplicate.outcome, Outcome::Refused, "{report:?}");
     assert!(duplicate.findings.iter().any(|finding| finding.rule == "WL326"));
+}
+
+#[test]
+fn service_components_with_the_same_short_id_keep_their_own_namespace_endpoint() {
+    let root = scratch("m5-publishers");
+    let text = manifest()
+        .replace("nodes = [\"M5Counter\", \"M5Second\", \"M5Stream\", \"M5Wait\"]", "nodes = []")
+        .replace("args = ['--literal $HOME \"with spaces\"']", "args = [\"--rpc-only\"]");
+    for (publisher, namespace) in [("fixture", "m5"), ("other", "other-m5")] {
+        let set = root.join(publisher);
+        std::fs::create_dir(&set).unwrap();
+        let manifest = text
+            .replace("publisher = \"fixture\"", &format!("publisher = \"{publisher}\""))
+            .replace("rpc = \"m5\"", &format!("rpc = \"{namespace}\""));
+        std::fs::write(set.join("weave-plugin.toml"), manifest).unwrap();
+        std::fs::write(set.join("service.js"), include_str!("fixtures/m5-service.js")).unwrap();
+    }
+    let (mut components, report) = load(&mut host(), &[root]);
+    assert_eq!(report.loaded(), ["fixture/m5", "other/m5"], "{report:?}");
+    let call = |set, method| {
+        components
+            .backend_for(set, "m5.kernels")
+            .unwrap()
+            .service_endpoint()
+            .unwrap()
+            .call(method, &serde_json::Value::Null, &AtomicBool::new(false), Duration::from_secs(2))
+            .unwrap()
+    };
+    let first = call("fixture/m5", "m5.status");
+    let second = call("other/m5", "other-m5.status");
+    assert_ne!(first["pid"], second["pid"]);
+    assert!(components.forget("fixture/m5").is_empty(), "RPC-only service has no node kinds");
+    assert!(components.backend_for("fixture/m5", "m5.kernels").is_none());
+    assert!(components.backend_for("other/m5", "m5.kernels").is_some());
 }
 
 #[test]

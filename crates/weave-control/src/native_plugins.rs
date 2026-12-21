@@ -238,7 +238,8 @@ impl Plugins {
             .iter()
             .filter_map(|(id, loaded)| {
                 let component = loaded.components.iter().find(|c| c.component.service)?;
-                let endpoint = self.components.backend(&component.component.id)?.service_endpoint()?;
+                let endpoint =
+                    self.components.backend_for(id, &component.component.id)?.service_endpoint()?;
                 Some(PluginControlSource {
                     set: id.clone(),
                     scopes: loaded.granted.control.clone(),
@@ -252,7 +253,7 @@ impl Plugins {
     pub(crate) fn rpc(&self, prefix: &str) -> Option<PluginRpc> {
         let owner = self.host.rpc_owner(prefix)?;
         let service = self.host.loaded[owner].components.iter().find(|c| c.component.service)?;
-        let endpoint = self.components.backend(&service.component.id)?.service_endpoint()?;
+        let endpoint = self.components.backend_for(owner, &service.component.id)?.service_endpoint()?;
         Some(Arc::new(move |method, params, cancelled| {
             endpoint.call(method, params, cancelled, std::time::Duration::from_secs(30)).map_err(|error| {
                 let code = error["code"].as_i64().unwrap_or(RpcError::INTERNAL);

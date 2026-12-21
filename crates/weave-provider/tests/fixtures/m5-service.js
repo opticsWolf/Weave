@@ -120,7 +120,8 @@ function handle(request) {
                 }
                 rpcResult(request.id, detached.size);
             } else {
-                rpcResult(request.id, {params: request.params, waiting: calls.size, cancellations: rpcCancellations});
+                rpcResult(request.id, {params: request.params, waiting: calls.size,
+                    cancellations: rpcCancellations, pid: process.pid});
             }
             break;
         case "rpc_cancel":
@@ -159,4 +160,7 @@ if (process.env.WEAVE_M5_TEST_ORPHAN_HOST) {
 } else {
     process.stdin.on("end", () => process.exit(0));
 }
-frame({op: "hello", revision: "weave-node 1.4", pid: process.pid});
+const contracts = {};
+const craieRpc = args.find(arg => arg.startsWith("--craie-rpc="));
+if (craieRpc) contracts["craie-rpc"] = craieRpc.slice("--craie-rpc=".length);
+frame({op: "hello", revision: "weave-node 1.4", pid: process.pid, contracts});

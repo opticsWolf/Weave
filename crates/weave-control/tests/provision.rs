@@ -137,3 +137,32 @@ fn load_refuses_a_mismatched_host_or_child_contract_and_names_both() {
         "{report}"
     );
 }
+
+#[test]
+fn load_refuses_a_pairing_that_conflicts_with_another_loaded_set() {
+    let root = scratch("pairing-conflict");
+    let craie = manifest("craie", "0.1.1", "")
+        .replace("args = [\"--rpc-only\"]", "args = [\"--rpc-only\", \"--craie-rpc=2\"]");
+    write_set(&root.join("sets"), "craie", &craie);
+    let mut loaded = entry(&root, "craie", "0.1.1", &craie);
+    loaded["contracts"]["craie-rpc"] = json!("2");
+    let alternate = manifest("craie", "0.1.2", "")
+        .replace("args = [\"--rpc-only\"]", "args = [\"--rpc-only\", \"--craie-rpc=1\"]");
+    let mut available = entry(&root, "craie", "0.1.2", &alternate);
+    available["contracts"]["craie-rpc"] = json!("1");
+
+    let silk = manifest("silk", "0.6.0", "calls = [\"craie\"]\nrequires = [\"fixture/craie >=0.1,<0.2\"]");
+    write_set(&root.join("sets"), "silk", &silk);
+    let mut caller = entry(&root, "silk", "0.6.0", &silk);
+    caller["calls"] = json!({"craie-rpc":"1"});
+    caller["requires"] = json!({"fixture/craie":">=0.1,<0.2"});
+    let (mut control, mut native) = session(&root, vec![loaded, available, caller]);
+    let report = control.call(&mut native, "plugins.load", &json!({})).unwrap();
+    assert_eq!(report["loaded"], json!(["fixture/craie"]), "{report}");
+    let text = report.to_string();
+    assert!(
+        text.contains("fixture/silk 0.6.0 calls craie-rpc 1")
+            && text.contains("fixture/craie 0.1.1 provides craie-rpc 2"),
+        "{report}"
+    );
+}
