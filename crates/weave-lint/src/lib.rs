@@ -73,7 +73,11 @@ pub struct Finding {
 /// Every rule: id, default severity, what it checks.
 pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL100", Severity::Error, "unsupported declaration format"),
-    ("WL101", Severity::Error, "the node kind is missing or not an identifier"),
+    (
+        "WL101",
+        Severity::Error,
+        "the node kind is missing, not an identifier, or not dotted `<plugin>.<name>`",
+    ),
     ("WL102", Severity::Error, "two declarations of one kind in a set"),
     ("WL110", Severity::Error, "duplicate input, output or control name"),
     ("WL111", Severity::Error, "a control shares its name with an output"),
@@ -152,6 +156,26 @@ fn is_identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Whether *provider* runs plugin declarations (not the bundled native
+/// kernels): a plugin kind may be named `<plugin>.<name>`, each part an
+/// identifier.
+fn is_plugin_provider(provider: &str) -> bool {
+    !provider.is_empty() && provider != "native"
+}
+
+/// A kind name: a plain identifier, or `<plugin>.<name>` for a plugin
+/// provider.
+fn is_valid_kind(kind: &str, provider: &str) -> bool {
+    if is_identifier(kind) {
+        return true;
+    }
+    if !is_plugin_provider(provider) {
+        return false;
+    }
+    let parts: Vec<&str> = kind.split('.').collect();
+    parts.len() == 2 && parts.iter().all(|p| is_identifier(p))
+}
+
 /// A port type name as the registry spells them: lower case, `_`, `.`
 /// or digits (`float`, `ndarray`, `veil_structure`).
 fn is_type_name(name: &str) -> bool {
@@ -173,8 +197,13 @@ pub fn lint(decl: &Declaration, opts: &Options) -> Vec<Finding> {
         cx.add("WL100", Severity::Error, "format", format!("format {:?}, expected {FORMAT:?}", decl.format));
         return cx.out;
     }
-    if !is_identifier(&decl.kind) {
-        cx.add("WL101", Severity::Error, "kind", format!("kind {:?} is not an identifier", decl.kind));
+    if !is_valid_kind(&decl.kind, &decl.provider) {
+        let expected = if is_plugin_provider(&decl.provider) {
+            "an identifier, or <plugin>.<name> (each part an identifier)"
+        } else {
+            "an identifier"
+        };
+        cx.add("WL101", Severity::Error, "kind", format!("kind {:?} is not {expected}", decl.kind));
     }
     ports_and_names(&mut cx);
     controls(&mut cx);
@@ -1009,6 +1038,45 @@ mod tests {
             d.state.signature = d.signature();
             let got = lint(&d, &Options::default());
             assert!(rules(&got).iter().any(|r| r == "WL120"), "{bad}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn plugin_kinds_may_be_dotted_but_bundled_kinds_stay_plain() {
+        for provider in ["python", "wasm", "process"] {
+            for kind in ["bobine.convert", "craie.search", "acme.node_2"] {
+                let mut d = clean();
+                d.provider = provider.into();
+                d.kind = kind.into();
+                d.state.signature = d.signature();
+                let got = rules(&lint(&d, &Options::default()));
+                assert!(!got.iter().any(|r| r == "WL101"), "{provider}/{kind}: {got:?}");
+            }
+            for bad in
+                [".convert", "bobine.", "bobine..convert", "a.b.c", "bobine.con-vert", "bobine.con vert"]
+            {
+                let mut d = clean();
+                d.provider = provider.into();
+                d.kind = bad.into();
+                d.state.signature = d.signature();
+                let got = rules(&lint(&d, &Options::default()));
+                assert!(got.iter().any(|r| r == "WL101"), "{provider}/{bad}: {got:?}");
+            }
+        }
+        for kind in ["NumpyArithmeticNode", "Mixer"] {
+            let mut d = clean();
+            d.provider = "native".into();
+            d.kind = kind.into();
+            d.state.signature = d.signature();
+            assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r == "WL101"));
+        }
+        for provider in ["native", ""] {
+            let mut d = clean();
+            d.provider = provider.into();
+            d.kind = "bobine.convert".into();
+            d.state.signature = d.signature();
+            let got = rules(&lint(&d, &Options::default()));
+            assert!(got.iter().any(|r| r == "WL101"), "{provider:?}: {got:?}");
         }
     }
 
