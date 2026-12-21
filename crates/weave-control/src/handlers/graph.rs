@@ -133,6 +133,46 @@ pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
     if ops.is_empty() {
         return Err(RpcError::params("graph.apply: no ops"));
     }
+    // Choice values are refused before any op applies, with the allowed
+    // `{value, label}` rows. A node added in the same batch is checked against
+    // its snapshot's kind and facts; an existing one against the graph.
+    let mut targets: Vec<(String, String, J)> = Vec::new();
+    for op in &ops {
+        match op {
+            Op::AddNode(snap) => {
+                let facts = snap.facts.to_json().unwrap_or(J::Null);
+                for (name, value) in &snap.params {
+                    super::check_choice(s, &snap.class_name, &facts, name, value)?;
+                }
+            }
+            Op::SetParam { uid, name, value } => {
+                if let Some((kind, facts)) =
+                    targets.iter().find(|(u, _, _)| u == uid).map(|(_, k, f)| (k.clone(), f.clone()))
+                {
+                    super::check_choice(s, &kind, &facts, name, value)?;
+                } else {
+                    let mut target = None;
+                    s.graph(&mut |eng, doc| {
+                        let id = doc.resolve(eng, uid)?;
+                        let kind = eng.node(id)?.class_name().to_string();
+                        let facts = eng.node(id)?.facts().to_json().unwrap_or(J::Null);
+                        target = Some((kind, facts));
+                        Ok(())
+                    })?;
+                    let Some((kind, facts)) = target else { continue };
+                    super::check_choice(s, &kind, &facts, name, value)?;
+                }
+            }
+            _ => {}
+        }
+        if let Op::AddNode(snap) = op {
+            targets.push((
+                snap.uid.clone(),
+                snap.class_name.clone(),
+                snap.facts.to_json().unwrap_or(J::Null),
+            ));
+        }
+    }
     let created: Vec<String> = ops
         .iter()
         .filter_map(|op| match op {
@@ -236,6 +276,8 @@ pub(crate) fn param_set(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
         Some(other) => return Err(RpcError::params(format!("param.set: unknown coalesce {other:?}"))),
     };
     let mut same = false;
+    let mut kind_name = String::new();
+    let mut facts = J::Null;
     s.graph(&mut |eng, doc| {
         let id = doc.resolve(eng, &uid)?;
         let param = eng
@@ -253,9 +295,12 @@ pub(crate) fn param_set(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
         if !param.enabled {
             return Err(RpcError::engine(EngineError::Disabled(id, name.clone())));
         }
+        kind_name = eng.node(id)?.class_name().to_string();
+        facts = eng.node(id)?.facts().to_json().unwrap_or(J::Null);
         same = param.value == value;
         Ok(())
     })?;
+    super::check_choice(s, &kind_name, &facts, &name, &value)?;
     if !same {
         let kind = Kind::Value { node: uid.clone(), name: name.clone(), coalesce };
         s.edit(

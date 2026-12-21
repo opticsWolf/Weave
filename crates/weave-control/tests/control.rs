@@ -86,6 +86,67 @@ fn a_client_builds_evaluates_and_reads_a_graph() {
 }
 
 #[test]
+fn an_unknown_choice_value_is_refused_with_the_allowed_options() {
+    let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
+    // node.add: a bad first value is refused before a node is made.
+    let err = call(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.math.arithmetic", "params": {"op": "Divide (A / B)"}}),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, RpcError::REFUSED, "{err}");
+    let options = err.data.as_ref().and_then(|d| d["options"].as_array()).expect("options in data");
+    assert!(options.iter().all(|o| o.get("value").is_some() && o.get("label").is_some()));
+    assert!(options.iter().any(|o| o["value"] == "Multiply (A * B)"), "{options:?}");
+    assert!(err.message.contains("Multiply (A * B)"), "{}", err.message);
+    assert_eq!(ok(&mut c, &mut s, "graph.describe", json!({}))["nodes"], json!([]));
+
+    let m = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.math.arithmetic"}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // param.set: the value is left unchanged.
+    let err = call(&mut c, &mut s, "param.set", json!({"uid": m, "name": "op", "value": "Divide (A / B)"}))
+        .unwrap_err();
+    assert_eq!(err.code, RpcError::REFUSED, "{err}");
+    assert!(err.data.as_ref().and_then(|d| d["options"].as_array()).is_some());
+    let node = ok(&mut c, &mut s, "node.describe", json!({"uid": m}));
+    let op = node["params"].as_array().unwrap().iter().find(|p| p["name"] == "op").unwrap();
+    assert_eq!(op["value"], "Add (A + B)");
+
+    // graph.apply: both set_param and add_node with params are refused, and
+    // nothing in the batch applies.
+    for op in [
+        json!({"op": "set_param", "uid": m, "name": "op", "value": "Divide (A / B)"}),
+        json!({"op": "add_node", "kind": "weave.math.arithmetic", "params": {"op": "Nope"}}),
+    ] {
+        let err = call(&mut c, &mut s, "graph.apply", json!({"ops": [op]})).unwrap_err();
+        assert_eq!(err.code, RpcError::REFUSED, "{err}");
+        assert!(err.data.as_ref().and_then(|d| d["options"].as_array()).is_some());
+    }
+    assert_eq!(ok(&mut c, &mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 1);
+
+    // A valid value passes through all three.
+    ok(&mut c, &mut s, "param.set", json!({"uid": m, "name": "op", "value": "Multiply (A * B)"}));
+    ok(
+        &mut c,
+        &mut s,
+        "graph.apply",
+        json!({"ops": [
+            {"op": "set_param", "uid": m, "name": "op", "value": "Add (A + B)"}
+        ]}),
+    );
+    ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.math.arithmetic", "params": {"op": "Multiply (A * B)"}}),
+    );
+}
+
+#[test]
 fn every_call_is_one_undo_step_and_a_macro_groups_them() {
     let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
     let (_a, m) = build(&mut c, &mut s);

@@ -184,6 +184,10 @@ pub(crate) fn node_add(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> 
     if let Some(title) = title {
         snap.title = title;
     }
+    let facts = snap.facts.to_json().unwrap_or(J::Null);
+    for (name, value) in &params {
+        super::check_choice(s, &snap.class_name, &facts, name, value)?;
+    }
     let (uid, label) = (snap.uid.clone(), format!("Add {}", snap.title));
     let mut ops = vec![Op::AddNode(Box::new(snap))];
     ops.extend(params.into_iter().map(|(name, value)| Op::SetParam { uid: uid.clone(), name, value }));

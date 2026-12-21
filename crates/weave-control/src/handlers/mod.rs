@@ -220,7 +220,69 @@ fn build() -> HashMap<&'static str, BuiltinMethod> {
 
 // ── what the handlers share ──────────────────────────────────────────────
 
-/// Values with no JSON form met while a closure held the graph, resolved
+/// Refuse *value* when control *name* of *kind* is a `choice` whose declared
+/// options do not include it, naming the allowed `{value, label}` rows. A
+/// dynamic node's current rows (from `Session::controls`) are consulted when
+/// the declaration does not carry the control.
+pub(crate) fn check_choice(
+    s: &mut dyn Session,
+    kind: &str,
+    facts: &J,
+    name: &str,
+    value: &Value,
+) -> Result<(), RpcError> {
+    let rows_of = |rows: &[J]| -> Option<J> {
+        let row = rows.iter().find(|r| r["name"].as_str() == Some(name))?;
+        if row["kind"] != "choice" {
+            return None;
+        }
+        let options: Vec<J> = row["options"]
+            .as_array()?
+            .iter()
+            .map(|o| {
+                json!({"value": o.get("value").cloned().unwrap_or(J::Null),
+                            "label": o.get("label").cloned().unwrap_or(J::Null)})
+            })
+            .collect();
+        Some(J::Array(options))
+    };
+    let mut options = None;
+    let kinds = s.kinds()?;
+    let decl = kinds
+        .iter()
+        .find(|d| d["kind"].as_str() == Some(kind))
+        .or_else(|| kinds.iter().find(|d| d["module"].as_str() == Some(kind)));
+    if let Some(decl) = decl {
+        options = decl.get("controls").and_then(J::as_array).and_then(|rows| rows_of(rows));
+    }
+    if options.is_none()
+        && let Some(rows) = s.controls(kind, facts)?
+    {
+        options = rows_of(&rows);
+    }
+    let Some(options) = options else { return Ok(()) };
+    let given = value.to_json().unwrap_or(J::Null);
+    if options.as_array().is_some_and(|opts| opts.iter().any(|o| o["value"] == given)) {
+        return Ok(());
+    }
+    let names: Vec<String> = options
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            let v = o["value"].as_str().map(str::to_string).unwrap_or_else(|| o["value"].to_string());
+            let l = o["label"].as_str().unwrap_or("").to_string();
+            if l.is_empty() || l == v { v } else { format!("{v} ({l})") }
+        })
+        .collect();
+    Err(RpcError::new(
+        RpcError::REFUSED,
+        format!("{kind}.{name}: {given} is not a choice value; allowed: {}", names.join(", ")),
+    )
+    .with_data(json!({"control": name, "value": given, "options": options})))
+}
+
+/// The values with no JSON form met while a closure held the graph, resolved
 /// through the session once it is released.
 #[derive(Default)]
 pub(crate) struct Pending(Vec<Value>);
