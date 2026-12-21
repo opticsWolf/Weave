@@ -11,6 +11,12 @@ const controls = new Map();
 const outgoing = new Map();
 let nextControl = 1;
 const events = [];
+const failRelaunch = args.includes("--fail-relaunch");
+const crashMarker = `${__filename}.crashed`;
+if (failRelaunch && fs.existsSync(crashMarker)) {
+    frame({op: "error", message: "fixture refused to start after crash"});
+    process.exit(19);
+}
 let grandchild;
 if (process.env.WEAVE_M5_TEST_ORPHAN_HOST) {
     const { spawn } = require("node:child_process");
@@ -58,7 +64,10 @@ function handle(request) {
             frame({op: "declarations", declarations: args.includes("--rpc-only") ? [] : kinds.map(describe)});
             break;
         case "compute": {
-            if (request.state === "crash") process.exit(17);
+            if (request.state === "crash") {
+                if (failRelaunch) fs.writeFileSync(crashMarker, "");
+                process.exit(17);
+            }
             if (request.can_detach && request.kind === "M5Stream") {
                 frame({op: "detached", instance: request.instance});
                 for (let index = 0; index < 10000; index++) {

@@ -134,6 +134,38 @@ fn service_restarts_and_unloaded_nodes_reattach_to_the_new_process() {
 }
 
 #[test]
+fn service_rejects_a_waiting_compute_when_the_relaunch_fails() {
+    let root = scratch("m5-failed-relaunch");
+    fixture(&root);
+    std::fs::write(
+        root.join("m5/weave-plugin.toml"),
+        manifest().replace("args = ['--literal $HOME \"with spaces\"']", "args = [\"--fail-relaunch\"]"),
+    )
+    .unwrap();
+    let (result, completed) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let (components, report) = load(&mut host(), &[root]);
+        assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
+        let mut doc = Doc::new(&components.registry);
+        let crash = doc.add("M5Counter");
+        let waiting = doc.add("M5Second");
+        let id = doc.id(&crash);
+        let state = Value::from_json(&serde_json::json!({"api":1,"state":"crash"}));
+        doc.engine.lock().unwrap().node_mut(id).unwrap().set_kernel_state(&state);
+        doc.request(&crash, "pid");
+        assert!(doc.error(&crash).unwrap().contains("restarting"));
+        doc.request(&waiting, "pid");
+        result.send(doc.error(&waiting).unwrap()).unwrap();
+    });
+    let message = completed.recv_timeout(Duration::from_secs(8)).expect("waiting compute never completed");
+    assert!(
+        message.contains("fixture/m5") && message.contains("fixture refused to start after crash"),
+        "{message}"
+    );
+    worker.join().unwrap();
+}
+
+#[test]
 fn service_streams_ten_thousand_deltas_byte_for_byte_and_interrupts_lost_runs() {
     let root = scratch("m5-detached");
     fixture(&root);
@@ -306,19 +338,13 @@ fn unknown_ui_kinds_keep_namespace_bound_fallbacks_and_majors_are_checked() {
         && finding.message.contains("weave-agent-ui/2")));
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn hard_killing_the_host_ends_its_service_process() {
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::process::{Command, Stdio};
-    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE,
-    };
 
     const HELPER: &str = "WEAVE_M5_TEST_ORPHAN_HOST";
-    const SYNCHRONIZE: u32 = 0x0010_0000;
     if std::env::var_os(HELPER).is_some() {
         let root = scratch("m5-orphan");
         fixture(&root);
@@ -356,13 +382,27 @@ fn hard_killing_the_host_ends_its_service_process() {
             }
         }
     });
-    let pids = rx.recv_timeout(Duration::from_secs(8));
-    let processes = pids.as_ref().map(|(direct, grandchild)| unsafe {
-        (OpenProcess(SYNCHRONIZE, 0, *direct), OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, 0, *grandchild))
-    });
+    let Ok((direct, grandchild)) = rx.recv_timeout(Duration::from_secs(8)) else {
+        let _ = helper.kill();
+        let _ = helper.wait();
+        panic!("service did not start before deadline");
+    };
+    check_orphan_processes(&mut helper, direct, grandchild);
+}
+
+#[cfg(windows)]
+fn check_orphan_processes(helper: &mut std::process::Child, direct: u32, grandchild: u32) {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE,
+    };
+
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    let process = unsafe { OpenProcess(SYNCHRONIZE, 0, direct) };
+    let grandchild = unsafe { OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, 0, grandchild) };
     helper.kill().unwrap();
     helper.wait().unwrap();
-    let (process, grandchild) = processes.unwrap_or_else(|_| panic!("service did not start before deadline"));
     assert!(!process.is_null() && !grandchild.is_null());
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
     let grandchild = unsafe { OwnedHandle::from_raw_handle(grandchild) };
@@ -371,4 +411,58 @@ fn hard_killing_the_host_ends_its_service_process() {
     unsafe { TerminateProcess(grandchild.as_raw_handle(), 1) };
     assert_eq!(direct, WAIT_OBJECT_0);
     assert_eq!(survived, WAIT_TIMEOUT, "the plugin's own child keeps running");
+}
+
+#[cfg(target_os = "linux")]
+fn check_orphan_processes(helper: &mut std::process::Child, direct: u32, grandchild: u32) {
+    use std::io;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    fn open(pid: u32) -> io::Result<OwnedFd> {
+        // A pidfd identifies the original process even after its pid is reused,
+        // and becomes readable when it exits, including before it is reaped.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+    }
+
+    fn exited(process: &OwnedFd, timeout: Duration) -> io::Result<bool> {
+        let deadline = Instant::now() + timeout;
+        let mut waiter = libc::pollfd { fd: process.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match unsafe { libc::poll(&mut waiter, 1, remaining.as_millis() as i32) } {
+                0 => return Ok(false),
+                ready if ready > 0 => return Ok(waiter.revents & libc::POLLIN != 0),
+                _ => {
+                    let error = io::Error::last_os_error();
+                    if error.kind() != io::ErrorKind::Interrupted {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+
+    let process = open(direct);
+    let grandchild = open(grandchild);
+    helper.kill().unwrap();
+    helper.wait().unwrap();
+    let process = process.unwrap();
+    let grandchild = grandchild.unwrap();
+    let direct = exited(&process, Duration::from_secs(8));
+    let survived = exited(&grandchild, Duration::ZERO);
+    unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            grandchild.as_raw_fd(),
+            libc::SIGKILL,
+            std::ptr::null::<libc::siginfo_t>(),
+            0u32,
+        )
+    };
+    assert!(direct.unwrap(), "the service must exit with its host");
+    assert!(!survived.unwrap(), "the plugin's own child keeps running");
 }

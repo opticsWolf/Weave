@@ -140,9 +140,10 @@ impl Service {
         let (commands, inbox) = mpsc::channel();
         let (control_out, control) = mpsc::sync_channel(256);
         let (ready, greeting) = mpsc::sync_channel(0);
+        let supervisor_set = set.to_string();
         let supervisor = thread::Builder::new()
             .name(format!("weave-service-{set}"))
-            .spawn(move || supervise(launch, inbox, ready, control_out))
+            .spawn(move || supervise(&supervisor_set, launch, inbox, ready, control_out))
             .map_err(|error| error.to_string())?;
         let (minor, declarations) = greeting.recv().map_err(|error| error.to_string())??;
         Ok((
@@ -389,6 +390,7 @@ fn reject(reply: Sender<Frame>, message: &str) {
 }
 
 fn supervise(
+    set: &str,
     launch: Launch,
     inbox: Receiver<Command>,
     ready: mpsc::SyncSender<Result<(u32, Vec<Declaration>), String>>,
@@ -431,7 +433,10 @@ fn supervise(
                     }
                     running = Some(child);
                 }
-                Err(_) => {
+                Err(error) => {
+                    if let Some((_, active)) = pending.take() {
+                        reject(active.reply, &format!("plugin service {set} could not restart: {error}"));
+                    }
                     retry_at = Instant::now() + backoff;
                     backoff = (2 * backoff).min(MAX_BACKOFF);
                 }
