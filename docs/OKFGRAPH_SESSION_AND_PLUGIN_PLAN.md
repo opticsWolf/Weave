@@ -1,9 +1,10 @@
-# OKFgraph (Brocart) session store, Reticule (CodeRadar plugin), and Silk as a plugin
+# OKFgraph (Brocart) session store, Craie (CodeRadar plugin), and Silk as a plugin
 
 *Written 2026-12-20 on branch `dev_okfgraph` (Weave and Silk, both from `dev_rustify`).*
 *Revised 2026-12-20: the amendment "Direct CodeRadar RPC & native agent/workbench UI" is folded in. MCP is no longer used between Weave, Silk and CodeRadar. Silk becomes a plugin in one stage, and Weave draws its UI natively.*
 *Revised again 2026-12-20 after review. Added: crash recovery (§3.5), the M1 latency bar (§4.4), compatibility pairings (§7.5), CodeRadar project eviction and leases (§10.2), and large content in the UI (§9.3).*
-*Names (D8): OKFgraph is Brocart and the CodeRadar plugin is Reticule in anything a Weave user sees.*
+*Names (D8): OKFgraph is Brocart and the CodeRadar plugin is Craie in anything a Weave user sees.*
+*Revised 2026-12-21: Canette (D9, §4.6), one general plugin repo for Craie and `embroider` (D10, §10.1), and one shared ONNX inference host (D11, §10.6, milestone M4a).*
 
 | Repo | Base for this plan |
 |---|---|
@@ -28,7 +29,7 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 2. **Several databases, each with one job, not one database for everything** (§3).
 3. **CodeRadar is a Weave runtime plugin.**
    - Weave can use it without Silk. Silk requires it, and Weave refuses to load Silk without it.
-   - **One** CodeRadar process serves Weave's nodes and Silk's code tools alike, over a typed `reticule.*` RPC. There is no MCP between Weave, Silk and CodeRadar.
+   - **One** CodeRadar process serves Weave's nodes and Silk's code tools alike, over a typed `craie.*` RPC. There is no MCP between Weave, Silk and CodeRadar.
 4. **Silk becomes a Weave runtime plugin, in one stage.**
    - Silk's runtime, kinds and tools run as a plugin process.
    - Silk ships no UI code. It declares the UI surfaces it needs, and Weave draws them natively with generic agent/workbench addons built on Lace (§9).
@@ -43,16 +44,21 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 | D2 | **No conversion of existing `.macrame` files.** This is early development with no outside users. Old files are ignored. |
 | D3 | **One session database per workspace:** `<workspace>/.silk/session.okf`. It replaces `ledger.macrame`, `history.macrame` and `transcript.macrame`. |
 | D4 | **If the session database's server can't start, the chat refuses to start.** The error says why and what to change. Nothing is ever dropped silently. |
-| D5 | **CodeRadar ships as one Weave service plugin, `reticule`,** owning the `reticule` RPC namespace (`mode = "service"`, `rpc = "reticule"`). Weave's Reticule nodes compute on it over weave-node 1.4. Silk calls `reticule.*` directly through the host's control channel (§7.3, §7.4). Standalone Silk (ACP, CLI) starts the same binary in `serve` mode and speaks the same RPC (§10.2). **MCP is not used between Weave, Silk and CodeRadar.** CodeRadar's own MCP server stays in the `coderadar` crate for outside clients such as IDEs. Silk's plugin manifest requires `reticule`. |
+| D5 | **CodeRadar ships as one Weave service plugin, `craie`,** owning the `craie` RPC namespace (`mode = "service"`, `rpc = "craie"`). Weave's Craie nodes compute on it over weave-node 1.4. Silk calls `craie.*` directly through the host's control channel (§7.3, §7.4). Standalone Silk (ACP, CLI) starts the same binary in `serve` mode and speaks the same RPC (§10.2). **MCP is not used between Weave, Silk and CodeRadar.** CodeRadar's own MCP server stays in the `coderadar` crate for outside clients such as IDEs. Silk's plugin manifest requires `craie`. |
 | D6 | **Silk becomes a Weave runtime plugin in one stage** (§8). It ships no GPUI code, no UI pack and no declarative element tree. It declares the surfaces and controls it needs, and serves a small versioned agent/workbench contract, `weave-agent-ui/1`. Weave implements those surfaces natively as generic addons (§9). The earlier two-stage path (a compiled-in UI pack, then a declarative `weave-ui 1` protocol) is dropped. |
 | D7 | **All of OKFgraph, CodeRadar, embroider, bobine, Lace-gpui, Weave and Silk are ours** and change as this plan needs. OKFgraph's schema grows to v12 for the session data (§4). A new Silk UI control may need a Weave change; that is accepted. |
-| D8 | **Surface names.** In anything a Weave user sees (plugin ids, node kinds, RPC namespaces, UI labels, docs), OKFgraph is **Brocart** and the CodeRadar plugin is **Reticule** (repo `opticsWolf/Reticule`, plugin id `opticswolf/reticule`, namespace `reticule.*`). Internals keep their names: the `okfgraph` and `coderadar` crates, `okf serve`, the `okf-ops/1` contract, `coderadar::api`. |
+| D8 | **Surface names.** In anything a Weave user sees (plugin ids, node kinds, RPC namespaces, UI labels, docs), OKFgraph is **Brocart** and the CodeRadar plugin is **Craie** (in the general plugin repo, D10; plugin id `opticswolf/craie`, namespace `craie.*`). Internals keep their names: the `okfgraph` and `coderadar` crates, `okf serve`, the `okf-ops/1` contract, `coderadar::api`. Renamed from Reticule on 2026-12-21, before the repo existed. |
+| D9 | **Canette: a lean session-only server, built from the OKFgraph repo, not a fork.** The client half is already lean: Silk and Weave depend on `okfgraph` with `default-features = false, features = ["client"]` (no ONNX Runtime, no embeddings, no graph database). Canette slims the server half: a second binary from the same repo, built without `embed`, `vision` and `producer-sqlite`, plus `okf serve --mode session`, which serves only the session ops (§4.6). No repo split and no shared `okf-server-core` crate until a second server needs the lock, lease and blob code on its own. |
+| D10 | **One general repo for Weave's own plugins, `opticsWolf/weave-plugins` (public, created 2026-12-21).** It holds Craie, `embroider` and bobine, and later first-party plugins, under one roof (§10.1). Silk is not in it: Silk keeps its own repo and ships its own plugin set (§8). Decided 2026-12-21. |
+| D11 | **One inference host: `embroider`, a service plugin in the general repo** (§10.6). It replaces the model half of Silk's `silk-onnx-serve`; bobine's converter becomes its own plugin (O7). These two are the only components that use ONNX Runtime, and they share one copy of the library: both pin `ort =2.0.0-rc.13` with `load-dynamic`, the library ships inside `embroider`'s archive, and the bobine plugin requires that plugin and loads the library from its install directory. Craie and Silk both require `embroider` and reach it over the OpenAI-style `POST /v1/embeddings` (plus rerank and image embeddings) it already serves. Weave, Craie and Silk ban `ort` in their dependency checks. One process means one ONNX Runtime library on disk, one copy of each model in memory, and one embedding model for every vector written into Brocart. Decided 2026-12-21. |
 
 **Open questions:**
 
 | # | Question | Proposal |
 |---|---|---|
-| O1 | Repo `opticsWolf/Reticule` (name decided, D8): public or private? | Public, like CodeRadar. Created when M4 starts. |
+| O1 | ~~The general plugin repo (D10): name and visibility~~ | **Closed 2026-12-21:** `opticsWolf/weave-plugins`, public, created. |
+| O7 | ~~Where bobine's document converter goes~~ | **Closed 2026-12-21:** bobine becomes its own plugin in `weave-plugins` (§10.7), sharing `embroider`'s ONNX Runtime library (D11). |
+| O8 | ~~A shorter name for the inference plugin (`embroider-onnx-serve`)~~ | **Closed 2026-12-21:** the plugin is called `embroider` (plugin id `opticswolf/embroider`, binary `embroider`). Its Cargo package is `embroider-plugin`, because the workspace also depends on the `embroider` crate; the crate keeps its own versions and tags in its own repo. |
 | O2 | How Silk makes sure CodeRadar is installed | Bundled in the installer. A dev build downloads it on first use, pinned by URL and SHA-256 (§7.5). |
 | O3 | Which plain files stay files | All of them: `spend.jsonl`, the run event logs, spilled tool output, and the memory node's JSONL (§3.3). |
 | O4 | ~~Where the stage-1 Silk UI pack lives~~ | **Closed by D6.** `crates/silk-weave-ui` is not created. |
@@ -67,7 +73,7 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 |---|---|---|---|---|
 | **Session** | `<workspace>/.silk/session.okf` | `okf serve`, started by Silk's `OkfDaemonManager` with `--idle-exit` | transcripts, plans and tasks, run history, recall index, large message blobs | the Silk plugin only |
 | **Knowledge graph(s)** (shown in Weave as Brocart graphs) | wherever the user puts them (default `.okfgraph/okfgraph.db`) | `okf serve` (unchanged) | concepts, chunks, images, embeddings | Silk's Brocart nodes and tools; the `okf` CLI; IDEs |
-| **Code** | the repo's CodeRadar database | `okf serve`, started by CodeRadar | annotations, comments, edit history (provenance chain), optional code-entity vectors | the `reticule` plugin |
+| **Code** | the repo's CodeRadar database | `okf serve`, started by CodeRadar | annotations, comments, edit history (provenance chain), optional code-entity vectors | the `craie` plugin |
 
 Plain files are listed in §3.3.
 
@@ -101,11 +107,12 @@ This is proposal O3: any of these can move into the session database later witho
 |---|---|
 | `weave-gpui` | always |
 | Silk plugin service (`silk-weave-plugin`) | while the Silk set is loaded (§7.1) |
-| Reticule plugin service (`reticule --weave-node`) | while the Reticule set is loaded. One process serves Weave's nodes and Silk's code tools. |
+| Craie plugin service (`craie --weave-node`) | while the Craie set is loaded. One process serves Weave's nodes and Silk's code tools. |
 | `okf serve` for the session | while a chat is open |
 | `okf serve` for the code database | while a CodeRadar op needs it |
 | `okf serve` per knowledge graph in use | while that graph is in use |
-| `silk-onnx-serve`, `llama-server` | optional model hosts, as today |
+| `embroider` plugin service | while a set that requires it is loaded and a model is in use (D11, §10.6) |
+| `llama-server` | optional model host, as today |
 
 There is no `coderadar mcp` process. Every `okf serve` takes leases and exits on `--idle-exit`, so idle databases cost no process. If the count becomes a problem, OKFgraph can later let one owner serve several databases. That is not part of this plan.
 
@@ -236,6 +243,24 @@ Where the build differs from §4.2–4.4:
 - **Checkpoint policy (the latency finding).** Ladybug keeps a version of a row per `SET` until a checkpoint. The head row is updated on every append, so latency grew linearly (3.5 → 6 ms over 5,000 appends) and the automatic checkpoint stalled for about 6 s. An explicit `CHECKPOINT` costs about 150 ms at any interval, so the store now runs one every 1,000 session writes. Measured through the Router over 10,000 appends: p50 3.74 ms, p95 4.19 ms, p99 5.16 ms, max 239 ms (a checkpoint). The bar in §4.4 is met. Later option: an idle-time checkpoint in `okf serve`, which would take the 239 ms off the write path.
 - **Tests:** `tests/session_ops.rs` (append/path/head versions, blobs, compact/rewind/fork/context, plan conflicts and `as_of`, an 8-thread claim race, history and reap, export/import round trip), an HTTP round trip in `server`, the v11 → v12 migration test, and an ignored latency bench (`append_latency_bench`, asserts p95 < 5 ms).
 
+### 4.6 Canette: the lean session server (OKFgraph 0.21.0, milestone M1b)
+
+Why: `.silk/session.okf` only ever needs the session ops, yet today it is served by the full `okf` binary with ONNX Runtime, the vision stack and the KG tooling linked in. Silk ships that server with every install (M7/M8), so its size and start-up cost matter.
+
+What:
+- **Build profile.** A `canette` binary from the OKFgraph repo, built with `server` (and so `store`) but without `embed`, `vision`, `external` and `producer-sqlite`. The graph database stays: the session tables are part of schema v12. Release assets carry it next to `okf`.
+- **Session mode.** `okf serve --mode session` (the default and only mode in `canette`) accepts the 37 session ops plus `ping`, `status` and the lease/lock ops. Any other op is refused with a clear error naming the mode. No model is ever loaded. Wire contract: `okf-ops/1`, the session subset; no new contract name.
+- **Same server core.** Locking (`<db>.lock`), leases, `--idle-exit`, the HTTP loop, the BLAKE3 blob store and the checkpoint policy are the same code as `okf serve`, so the two binaries cannot drift.
+- **Silk.** `SessionStore` looks for `canette` first (`SILK_CANETTE`, then the plugin and install paths), and falls back to `okf`. D4 still holds: if neither starts, the chat refuses to start.
+
+First check: whether `okfgraph` compiles with `server` but without `embed`. The feature list allows it, but the server or the router may assume embeddings in places; those become `cfg` gates.
+
+Acceptance:
+- `cargo build --no-default-features --features server` builds; `cargo tree` for `canette` shows no `ort`, `image` or `rusqlite`.
+- The session op test suite (`tests/session_ops.rs`) passes against `canette`; a KG op against it is refused with the session-mode error.
+- Binary size and cold start are measured against `okf` and recorded in the release notes.
+- Silk's M2 tests pass with `SILK_CANETTE` set, and with only `okf` available.
+
 ## 5. Silk session store on OKFgraph
 
 ### 5.1 Shape
@@ -282,16 +307,22 @@ The plugin is its own process, so ONNX Runtime is allowed there. The Python bind
 
 | Change | Detail |
 |---|---|
-| Features | `python` (pyo3 + `extension-module`), `embed` (embroider, ort), `cli`, `mcp`. The default keeps today's product: all four on. `reticule` builds with `--no-default-features --features embed`. |
-| Library API | `coderadar::api`: `Project::open(root, config)` and typed functions for the 33 shared ops plus `cycles` and `coupling`, returning the same rows as the JSON output (with `schema_version`). The CLI, MCP and Python front ends become thin layers over it, and `reticule`'s RPC is another one. |
-| Serde types | Every `coderadar::api` param and row type derives `Serialize`/`Deserialize`, so the `reticule.*` RPC (§10.3) is the API's types on the wire, not a second schema. |
+| Features | `python` (pyo3 + `extension-module`), `embed` (embroider, ort), `cli`, `mcp`. The default keeps today's product: all four on. `craie` builds with `--no-default-features --features embed`. |
+| Library API | `coderadar::api`: `Project::open(root, config)` and typed functions for the 33 shared ops plus `cycles` and `coupling`, returning the same rows as the JSON output (with `schema_version`). The CLI, MCP and Python front ends become thin layers over it, and `craie`'s RPC is another one. |
+| Serde types | Every `coderadar::api` param and row type derives `Serialize`/`Deserialize`, so the `craie.*` RPC (§10.3) is the API's types on the wire, not a second schema. |
 | Session id and dry run | Mutations take the caller's `session_id` and `dry_run` as typed parameters. `session_id` flows into `provenance_record_edit`; Silk passes its conversation id. |
 | Concurrency | `Project` is shareable across threads: reads run concurrently, mutations and reindexes are serialized per project. A long read never blocks another read. |
-| External embeddings | An embedding lane over HTTP (`/v1/embeddings`), so a CodeRadar process can use Silk's `silk-onnx-serve` instead of loading its own model. |
+| External embeddings | An embedding lane over HTTP (`/v1/embeddings`), so a CodeRadar process can use `embroider` (D11) instead of loading its own model. The lane is compiled without the `embed` feature, so Craie links no ONNX Runtime. |
 
 **Acceptance:**
 - `cargo build -p coderadar --no-default-features --features embed` links into a plain binary with no pyo3.
 - CLI, MCP and Python parity suites pass unchanged.
+
+**As built (CodeRadar 0.18.0, tag `v0.18.0` at `8fd3977`):**
+- Features as above; `core_indexer` has `python`, `embed`, `watcher` and `dynamic-ort`. The `embed,cli` build is a plain `coderadar` binary with no pyo3.
+- `coderadar::api::Project` has the 33 shared ops plus `cycles` and `coupling`. Params are typed serde structs; rows are `Row`, a transparent wrapper over the JSON value the CLI prints, so the RPC carries the same rows but no per-row schema. Mutation params default to `dry_run: true`.
+- HTTP embeddings: `[embedding] endpoint_url`, `api_key_env`, `timeout_ms`; rustls, works without `embed`.
+- **Resolved by CodeRadar 0.19 (2026-12-21): per-project engines.** Each `Project` now owns an engine with a published generation, reads never wait on another root, and same-root engines share one write permit (`docs/plan-multi-project-engine.md` in CodeRadar, steps 1–4; steps 5–6 are M4). The original gap: `Project` was a handle on CodeRadar's single process-wide engine. Per-project mutation locks and a shared read gate are in place, but an op on another root reloads that root's graph, and the switch waits for running reads. One repo per process meets §6; §10.2's "one loaded `Project` per root" does not hold yet. M4 needs per-`Project` engine instances (CodeRadar 0.18.x/0.19); the API does not change.
 
 ## 7. Weave plugin host extensions
 
@@ -323,13 +354,13 @@ Silk's agents edit the document: graph-authoring tools, the `node_dev_*` tools, 
 **New:**
 - **Transport:** a child that asks for the `control` capability may send `{"op": "control", "id": k, "request": <weave-control JSON-RPC>}` on its pipe and gets `{"op": "control_result", "id": k, ...}`.
 - **Same contract as any client:** the requests are weave-control 1.x. An agent's edit is still one undoable op, exactly as for any control client.
-- **Calls into other plugins:** a `control` request whose method is in another set's RPC namespace (for Silk, `reticule.*`) is forwarded to that set's service child (§7.4). The caller must list the namespace in its manifest (`[plugin] calls = ["reticule"]`); an unlisted namespace is refused.
+- **Calls into other plugins:** a `control` request whose method is in another set's RPC namespace (for Silk, `craie.*`) is forwarded to that set's service child (§7.4). The caller must list the namespace in its manifest (`[plugin] calls = ["craie"]`); an unlisted namespace is refused.
 - **Events:** a subscription method streams document events (node added or removed, run state) to the child.
 - **Grants:** `control` is a capability with scopes (`read`, `edit`, `node_dev`), granted like the existing ones. A refusal refuses the set, as today.
 
 ### 7.4 Plugin RPC namespaces and asynchronous routing
 
-A set may claim one RPC namespace (`[plugin] rpc = "silk"`, `rpc = "reticule"`). Two sets claiming the same namespace is a load error.
+A set may claim one RPC namespace (`[plugin] rpc = "silk"`, `rpc = "craie"`). Two sets claiming the same namespace is a load error.
 
 **Frames:**
 - **host → child:** `{"op": "rpc", "id": k, "method": "<ns>.<name>", "params": ...}` and `{"op": "rpc_cancel", "id": k}`.
@@ -344,7 +375,7 @@ A set may claim one RPC namespace (`[plugin] rpc = "silk"`, `rpc = "reticule"`).
 - The host reads each child's pipe on its own task, and that task only parses frames and hands them off. It never waits on another plugin.
 - Each forwarded request is its own task. Replies are matched by id, so they may arrive in any order.
 - Each call has a timeout. When the caller cancels or times out, the host sends `rpc_cancel` to the target.
-- A slow `reticule.*` call therefore never holds up `silk.*` control traffic, document events or `detached` stream frames.
+- A slow `craie.*` call therefore never holds up `silk.*` control traffic, document events or `detached` stream frames.
 - The child side has the same duty: a service child must accept new frames while earlier RPCs run. The weave-node SDK provides this, so a plugin writes handlers, not a frame loop.
 
 ### 7.5 Requirements and provisioning
@@ -357,19 +388,19 @@ A set may claim one RPC namespace (`[plugin] rpc = "silk"`, `rpc = "reticule"`).
 - **The installer** bundles the sets that the Weave+Silk distribution ships (D5, O2). A dev build installs missing ones on first use.
 - **Missing and can't install:** the set that needs it is refused, and the report says what's missing and how to install it (D4's rule applied to plugins).
 
-**Compatibility, checked rather than assumed.** There are five versioned contracts (weave-node, weave-control, `weave-agent-ui`, `okf-ops`, `reticule-rpc`), so every entry in `packaging/plugins.json` carries its pairing:
+**Compatibility, checked rather than assumed.** There are five versioned contracts (weave-node, weave-control, `weave-agent-ui`, `okf-ops`, `craie-rpc`), so every entry in `packaging/plugins.json` carries its pairing:
 
 ```json
 { "id": "opticswolf/silk", "version": "0.6.0",
   "weave": ">=0.3,<0.4",
   "contracts": { "weave-node": "1.4", "weave-control": "1", "weave-agent-ui": "1", "okf-ops": "1" },
-  "requires": { "opticswolf/reticule": ">=0.1,<0.2" },
-  "calls":    { "reticule-rpc": "1" } }
+  "requires": { "opticswolf/craie": ">=0.1,<0.2" },
+  "calls":    { "craie-rpc": "1" } }
 ```
 
 - **`plugins.ensure`** picks the newest version that fits this Weave and every other loaded set. When none fits, it refuses and names the conflict.
 - **At load**, the host checks the same pairing against the manifest and the handshake. A mismatch is a load error naming both versions, never a silent downgrade.
-- **CI** (in Weave, Silk and `reticule`) checks that `plugins.json` is consistent: every `requires` resolves, and every `calls` contract is served by a version in range. The docs get a generated table of which `reticule` pairs with which Silk and Weave release.
+- **CI** (in Weave, Silk and `craie`) checks that `plugins.json` is consistent: every `requires` resolves, and every `calls` contract is served by a version in range. The docs get a generated table of which `craie` pairs with which Silk and Weave release.
 
 ### 7.6 UI surface declarations
 
@@ -410,7 +441,7 @@ controls = ["model_picker", "tool_grants"]
 |---|---|
 | `crates/silk-weave` (new) | What is now `weave-silk`'s non-UI half: `kinds.rs` (the 53 kind adapters), `live.rs`, `runtime.rs`, `runtime_cell.rs`, `control.rs` (the `silk.*` handlers), `compiled.rs`. It runs against weave-node 1.4 instead of linking `weave-core`'s engine. It also serves the `weave-agent-ui/1` methods (§9.3), mapping `silk-wire` values to the contract's types. |
 | `bins/silk-weave-plugin` (new) | The service executable. It speaks weave-node 1.4: service mode, detached computes, control channel, the `silk` RPC namespace. |
-| `plugin/weave-plugin.toml` (new) | publisher `opticswolf`, id `silk`, one process component in `mode = "service"`, `rpc = "silk"`, `calls = ["reticule"]`, `requires = ["opticswolf/reticule >=0.1"]`, and a `[ui]` table (§7.6). Capabilities: workspace filesystem, network (model endpoints), process spawn (`okf serve`, `llama-server`, `silk-onnx-serve`; `reticule serve` only when standalone), `control` (`read`, `edit`, `node_dev`). |
+| `plugin/weave-plugin.toml` (new) | publisher `opticswolf`, id `silk`, one process component in `mode = "service"`, `rpc = "silk"`, `calls = ["craie"]`, `requires = ["opticswolf/craie >=0.1", "opticswolf/embroider >=0.1", "opticswolf/bobine >=0.1"]`, and a `[ui]` table (§7.6). Capabilities: workspace filesystem, network (model endpoints), process spawn (`okf serve`, `llama-server`; `craie serve`, `embroider` and the bobine plugin only when standalone), `control` (`read`, `edit`, `node_dev`). |
 | `crates/silk-gpui` | Retired once its views are ported to Weave's addons (§9.4). |
 | `crates/silk-acp`, `bins/silk-cli` | Unchanged. Silk keeps running without Weave. |
 
@@ -421,14 +452,14 @@ controls = ["model_picker", "tool_grants"]
 
 ### 8.2 CodeRadar inside Silk
 
-- **Native code toolbox:** Silk's tool registry (`silk-tools`) gets a `code` toolbox: search, explore, callers, callees, affected, smells, dead code, clones, cycles, coupling, annotations, open items, edit history, blame, and dry-run-first mutations. Each tool is one typed `reticule.*` call (§10.3). None goes through MCP.
+- **Native code toolbox:** Silk's tool registry (`silk-tools`) gets a `code` toolbox: search, explore, callers, callees, affected, smells, dead code, clones, cycles, coupling, annotations, open items, edit history, blame, and dry-run-first mutations. Each tool is one typed `craie.*` call (§10.3). None goes through MCP.
 - **Transport, one trait, two implementations:**
-  - **Inside Weave:** requests go over Silk's control channel (§7.3), and the host forwards them to the `reticule` service child (§7.4). This is the same process that computes Weave's Reticule nodes.
-  - **Standalone (ACP, CLI):** Silk starts `reticule serve --root <repo>` and speaks the same `reticule.*` JSON-RPC over stdio.
+  - **Inside Weave:** requests go over Silk's control channel (§7.3), and the host forwards them to the `craie` service child (§7.4). This is the same process that computes Weave's Craie nodes.
+  - **Standalone (ACP, CLI):** Silk starts `craie serve --root <repo>` and speaks the same `craie.*` JSON-RPC over stdio.
 - **Typed contract:** every mutation takes `session_id` (the conversation id, §3.2) and `dry_run` as parameters. Results are `coderadar::api` rows with `schema_version`.
 - **Approval:** mutations go through Silk's existing approval floors before the non-dry-run call is sent.
-- **Isolation:** ONNX Runtime, tree-sitter and gix stay in the `reticule` process, out of Weave and Silk.
-- **Finding the binary standalone:** Silk looks at the plugin install path (`~/.weave/plugins/opticswolf/reticule/`). If it isn't there, Silk installs it from the same pinned source list (§7.5).
+- **Isolation:** ONNX Runtime, tree-sitter and gix stay in the `craie` process, out of Weave and Silk.
+- **Finding the binary standalone:** Silk looks at the plugin install path (`~/.weave/plugins/opticswolf/craie/`). If it isn't there, Silk installs it from the same pinned source list (§7.5).
 
 ### 8.3 Steps
 
@@ -437,13 +468,13 @@ controls = ["model_picker", "tool_grants"]
    - `ContextLiveSink` and `CoalescingDetachedLive` → `display` / `stream` / `detached` frames;
    - graph-authoring tools → control-channel requests.
 3. **Silk:** `bins/silk-weave-plugin` and the plugin manifest. Load it with `weave-gpui --plugins <set dir>` next to today's compiled-in Silk, and compare kinds, live output and edits.
-4. **Silk:** the `code` toolbox over direct `reticule.*` RPC, with both transports.
+4. **Silk:** the `code` toolbox over direct `craie.*` RPC, with both transports.
 5. **Weave:** the `weave-agent-ui/1` surfaces (§9). Silk serves the contract.
 6. **Weave:**
    - remove the `silk` feature and delete `crates/weave-silk`;
    - update `deny.toml`, `cargo xtask pins` and `packaging/plugins.json`.
 7. **Compiled apps:** `weave-dev compile` copies required plugin sets next to a compiled app (`compiled.rs`'s canvas-free app with Silk).
-8. **Release:** Silk 0.6.0 (with the `silk` plugin set), Weave 0.3.0, `reticule` 0.1.x. Weave 0.3.0 also carries the `Engine` API break from report 22.
+8. **Release:** Silk 0.7.0 (with the `silk` plugin set), Weave 0.3.0, `craie` 0.1.x. Weave 0.3.0 also carries the `Engine` API break from report 22.
 
 ### 8.4 Acceptance
 
@@ -451,10 +482,10 @@ controls = ["model_picker", "tool_grants"]
 - **Live output:** a streamed agent run in a node is byte-exact against the in-process path (`tests/throughput.rs` ported).
 - **Canvas edits:** an agent's canvas edit is one undo step in Weave.
 - **Crash isolation:** killing the plugin process shows a clear state on Silk's nodes and docks, and Weave stays up. Reloading the set restores them from state.
-- **Requirement:** without the Reticule set, Silk is refused with WL306 and the install instruction. After `plugins.ensure` it loads.
-- **One CodeRadar process:** Weave with Silk and CodeRadar loaded runs exactly one `reticule` process and no `coderadar mcp` process.
+- **Requirement:** without the Craie set, Silk is refused with WL306 and the install instruction. After `plugins.ensure` it loads.
+- **One CodeRadar process:** Weave with Silk and CodeRadar loaded runs exactly one `craie` process and no `coderadar mcp` process.
 - **Code tools:** Silk's code tools pass parity tests against `coderadar::api`, over both transports.
-- **No stall:** a slow `reticule.*` call started by Silk does not stall `silk.*` control traffic or `detached` deltas (the §7.7 test, with the real plugins).
+- **No stall:** a slow `craie.*` call started by Silk does not stall `silk.*` control traffic or `detached` deltas (the §7.7 test, with the real plugins).
 - **Build contents:** `cargo tree -p weave-gpui` contains no `silk-*` crate.
 - **No rebuild:** Weave builds and runs with no Silk installed. Installing the Silk set (with CodeRadar) adds the full Silk UI without a rebuild.
 
@@ -512,22 +543,24 @@ These map one for one onto what `silk-gpui`'s `SilkUiBackend` serves today (queu
 - A 10,000-delta stream renders byte-exact in the transcript view without dropping frames.
 - **Large output:** scrolling past a transcript holding a 1 MiB tool result moves only its 4 KiB preview over the RPC. Expanding it fetches the rest in chunks, byte-exact.
 
-## 10. Reticule: the CodeRadar plugin (`opticsWolf/Reticule`)
+## 10. The general plugin repo: Craie and `embroider`
 
 ### 10.1 Repo
 
-A new repo (O1), licensed AGPL-3.0-only:
-- **License:** it links Weave's `weave-node` SDK (AGPL-3.0-only). CodeRadar is MIT and may be linked into it, but the plugin can't live in CodeRadar's MIT repo without mixing licenses.
-- **Build isolation:** its heavy dependencies (ONNX Runtime, tree-sitter, gix) stay out of Weave's and Silk's builds, dependency bans and pin checks.
-- **Dependencies:** `coderadar` from crates.io (`--no-default-features --features embed`, §6); `weave-node` from Weave by Git tag.
-- **Releases:** its own tags, with per-platform binaries and SHA-256s for `packaging/plugins.json` and for its manifest's artefact digests.
+One repo for Weave's own plugins (D10, O1: `opticsWolf/weave-plugins`), licensed AGPL-3.0-only:
+- **Layout:** a Cargo workspace, one directory per plugin set: `plugins/craie/`, `plugins/embroider/` and `plugins/bobine/`, each with its `weave-plugin.toml`, binary crate and tests. Shared code (handler-table scaffolding, contract generation, release scripts) lives in `crates/`.
+- **License:** the plugins link Weave's `weave-node` SDK (AGPL-3.0-only). CodeRadar (MIT) and embroider may be linked into them, but the plugins can't live in those repos without mixing licenses.
+- **Build isolation:** the heavy dependencies (tree-sitter and gix for Craie, ONNX Runtime for `embroider`) stay out of Weave's and Silk's builds, dependency bans and pin checks. Inside the repo, `cargo deny` allows `ort` only in `embroider` and `bobine` (D11).
+- **Dependencies:** Craie takes `coderadar` from crates.io with `--no-default-features --features watcher` (no `embed`: embeddings go over the HTTP lane, §6). `embroider` takes `embroider` (`runtime`); the bobine plugin takes `bobine`. All take `weave-node` from Weave by Git tag.
+- **CI:** one workflow, with jobs per plugin filtered by path, so a Craie change does not rebuild ONNX Runtime.
+- **Releases:** one tag per plugin and version (`craie-v0.1.0`, `embroider-v0.1.0`), each with per-platform binaries and SHA-256s for `packaging/plugins.json` and for its manifest's artefact digests. Plugins release independently.
 
 ### 10.2 One binary, two modes, one RPC
 
 | Mode | Started by | Speaks | Gives |
 |---|---|---|---|
-| `reticule --weave-node` | Weave's plugin host (`mode = "service"`, `rpc = "reticule"`) | weave-node 1.4 | node kinds (below) **and** the `reticule.*` methods for Silk and UI panels |
-| `reticule serve --root <repo>` | standalone Silk (ACP, CLI) | the same `reticule.*` JSON-RPC over stdio | the methods, with no Weave |
+| `craie --weave-node` | Weave's plugin host (`mode = "service"`, `rpc = "craie"`) | weave-node 1.4 | node kinds (below) **and** the `craie.*` methods for Silk and UI panels |
+| `craie serve --root <repo>` | standalone Silk (ACP, CLI) | the same `craie.*` JSON-RPC over stdio | the methods, with no Weave |
 
 Both modes share one handler table, so they cannot drift.
 
@@ -545,33 +578,67 @@ Both modes share one handler table, so they cannot drift.
 - A crashed service stops renewing, so its leases expire within 60 s (§3.5).
 - The next use finds the server again through discovery, or starts one.
 
-### 10.3 The `reticule.*` RPC
+### 10.3 The `craie.*` RPC
 
-- One method per `coderadar::api` function: `reticule.search`, `reticule.explore`, `reticule.callers`, `reticule.callees`, `reticule.affected`, `reticule.smells`, `reticule.dead_code`, `reticule.clones`, `reticule.cycles`, `reticule.coupling`, `reticule.annotations`, `reticule.open_items`, `reticule.history`, `reticule.blame`, the mutations, `reticule.status` and `reticule.reindex`.
+- One method per `coderadar::api` function: `craie.search`, `craie.explore`, `craie.callers`, `craie.callees`, `craie.affected`, `craie.smells`, `craie.dead_code`, `craie.clones`, `craie.cycles`, `craie.coupling`, `craie.annotations`, `craie.open_items`, `craie.history`, `craie.blame`, the mutations, `craie.status` and `craie.reindex`.
 - Params and results are the `coderadar::api` serde types (§6). Rows carry `schema_version`. Mutations take `session_id` and `dry_run`.
-- The method list and a JSON Schema per method are written into the repo as `contract/reticule-rpc-1.json`, generated from the types. Silk's toolbox and the parity tests read it.
+- The method list and a JSON Schema per method are written into the repo as `contract/craie-rpc-1.json`, generated from the types. Silk's toolbox and the parity tests read it.
 - Reads run concurrently. Mutations and reindexes are serialized per project. A long reindex reports `progress` and can be cancelled with `rpc_cancel`.
 
 ### 10.4 Node kinds
 
 | Kind | What it does |
 |---|---|
-| `reticule.project` | resident: a repo, its index status and freshness |
-| `reticule.search`, `reticule.explore` | find symbols and code |
-| `reticule.callers`, `reticule.affected` | call graph and blast radius |
-| `reticule.smells`, `reticule.dead_code`, `reticule.clones` | quality reports, as tables |
-| `reticule.cycles`, `reticule.coupling` | the reports that replace Weave's `tools/coderadar/spaghetti.py` |
-| `reticule.annotations`, `reticule.history` | annotations, open items, edit history, blame |
+| `craie.project` | resident: a repo, its index status and freshness |
+| `craie.search`, `craie.explore` | find symbols and code |
+| `craie.callers`, `craie.affected` | call graph and blast radius |
+| `craie.smells`, `craie.dead_code`, `craie.clones` | quality reports, as tables |
+| `craie.cycles`, `craie.coupling` | the reports that replace Weave's `tools/coderadar/spaghetti.py` |
+| `craie.annotations`, `craie.history` | annotations, open items, edit history, blame |
 
 The kinds call the same handlers as the RPC methods.
 
 ### 10.5 Acceptance
 
 - The set loads in `weave-gpui --plugins` with no Silk, and the kinds compute against the Weave repo.
-- `reticule.*` results match `coderadar::api` called in-process, in both modes, for every method.
-- A slow `reticule.reindex` does not block concurrent reads on the same project.
+- `craie.*` results match `coderadar::api` called in-process, in both modes, for every method.
+- A slow `craie.reindex` does not block concurrent reads on the same project.
 - **Eviction under load:** with the idle time set to 0, a loop of reads and a reindex on one root, plus a sweep every 10 ms, never fails a request and never evicts a project that has work in flight. Afterwards the code database's lease is released.
-- Release v0.1.0 with Windows, Linux and macOS binaries and SHA-256s.
+- With `embroider` installed, `craie.search` with semantic ranking uses it over HTTP; `cargo tree` for Craie shows no `ort` or `embroider` runtime.
+- Release `craie-v0.1.0` with Windows, Linux and macOS binaries and SHA-256s.
+
+### 10.6 `embroider`: the shared inference host (milestone M4a)
+
+What moves: Silk's `bins/silk-onnx-serve` (its HTTP routes, model registry and load/unload admin) becomes `plugins/embroider` in the general repo; its converter route goes to the bobine plugin (§10.7). Silk deletes the binary and keeps only embroider's registry (no `runtime`) for listing models.
+
+| Mode | Started by | Gives |
+|---|---|---|
+| `embroider --weave-node` | Weave's plugin host (`mode = "service"`) | the HTTP model wire on a loopback port, published to the sets that require it |
+| `embroider --listen <addr>` | standalone Silk or `craie serve` | the same wire, with no Weave |
+
+- **Wire:** unchanged from `silk-onnx-serve`: `GET /health`, `GET /v1/models`, `POST /v1/embeddings`, `POST /v1/images/embeddings`, `POST /v1/rerank`, the admin routes behind their guard. The converter route leaves (§10.7).
+- **Finding it:** under Weave, the host passes the service's address to sets that require it (a weave-node 1.4 hello field or a `control` call; settled in M4a). Standalone clients look for a running one through a discovery file in the user's state directory, and start one if there is none; a second start finds the first and exits.
+- **Models:** loaded on first request and unloaded after an idle time, so a loaded set with no model in use costs one small process. Both Craie and Silk name the model by its embroider id; a request for a different model than the one Brocart's vectors were built with is refused by the client (CodeRadar's pin check), not silently mixed.
+- **ONNX Runtime:** shipped once, inside this plugin's archive, loaded with `load-dynamic`. GPU execution providers are per-platform archive variants, not separate plugins.
+
+Acceptance:
+- Silk's existing `silk-onnx-serve` tests pass against `embroider`, unchanged except for the binary name.
+- Weave with Craie and Silk loaded runs one `embroider` process, and an embedding requested by both loads the model once.
+- `cargo tree` shows `ort` in no crate of Weave, Silk or Craie.
+- Release `embroider-v0.1.0` with Windows, Linux and macOS archives and SHA-256s.
+
+### 10.7 bobine: the document converter plugin (milestone M4a)
+
+bobine (PDF and document conversion, ONNX layout models) leaves `silk-onnx-serve` and becomes its own plugin set, `plugins/bobine/`:
+- **Service mode** under Weave, and `--listen <addr>` standalone, like `embroider`. Its wire is the converter route `silk-onnx-serve` serves today, unchanged, so Silk's converter client only changes the address it calls.
+- **Node kinds:** a convert node (document in, Markdown and assets out), so conversion is usable in Weave without Silk.
+- **ONNX Runtime:** not shipped again. The plugin requires `opticswolf/embroider` and loads the library from that plugin's install directory (`ORT_DYLIB_PATH`). Both pin the same `ort`; a mismatch is refused at load through the pairing check (§7.5).
+- **Silk** requires `opticswolf/bobine` for its document tools.
+
+Acceptance:
+- Silk's existing converter tests pass against the bobine plugin.
+- Weave with bobine and `embroider` installed has one ONNX Runtime library on disk.
+- Release `bobine-v0.1.0` (plugin tag; the `bobine` crate keeps its own versions) with Windows, Linux and macOS archives and SHA-256s.
 
 ## 11. Dependency refresh (milestone M0, started)
 
@@ -587,7 +654,7 @@ The kinds call the same handlers as the RPC methods.
 | Weave CI: CodeRadar 0.17.1 in `structural-gates` | done: installs `coderadar-rs==0.17.1`, indexes, and runs `spaghetti.py --gate --baseline tools/coderadar/spaghetti_baseline.json`. |
 | Baseline | done: `spaghetti_baseline.json` lists today's 9 prod god classes (`WeaveWindow`, `Document`, `InspectorPanel`, `DockHost`, `Engine`, `Server`, `Array`, `Bindings`, `WasmBackend`) and 2 file cycles (`weave-gpui`: `app_shell`/`edit_buffer`/`file`/`lib`/`title`; `weave-core`: `engine/effects` ↔ `engine/eval`). It may only shrink: a new finding fails, and so does a fixed one still listed (rewrite with `--write-baseline`). |
 
-`spaghetti.py`'s hand-rolled cycle and hub parts can then defer to `coderadar cycles` / `coupling`. They go away entirely once Reticule's kinds exist.
+`spaghetti.py`'s hand-rolled cycle and hub parts can then defer to `coderadar cycles` / `coupling`. They go away entirely once Craie's kinds exist.
 
 ## 12. Order of work
 
@@ -595,27 +662,29 @@ The kinds call the same handlers as the RPC methods.
 |---|---|---|---|
 | **M0** | Silk, Weave | dependency refresh (§11) | — |
 | **M1** | OKFgraph | schema v12 and session ops, including ranged `blob_get` and `history_reap`; latency bar met; release 0.20.0 (§4) | — |
+| **M1b** | OKFgraph, Silk | Canette: the lean `canette` binary and `okf serve --mode session`; release 0.21.0; Silk's `SessionStore` prefers it (§4.6) | M1, M2 |
 | **M2** | Silk, Weave | session store on OKFgraph; Macrame removed (§5). Works with today's compiled-in Silk. | M1 |
 | **M3** | CodeRadar | features, library API, serde types, concurrency; release 0.18.0 (§6) | — |
-| **M4** | Reticule | plugin v0.1.0: service mode, `rpc = "reticule"`, standalone `serve` mode, node kinds; no MCP (§10) | M3, M5 (service mode and RPC namespaces) |
+| **M4a** | weave-plugins, Silk | create the general plugin repo (§10.1); split `silk-onnx-serve` into `embroider` (§10.6) and the bobine plugin (§10.7), both with service and standalone modes and discovery; Silk drops the binary; release both | M5 |
+| **M4** | weave-plugins (Craie) | Craie v0.1.0 in the general repo: service mode, `rpc = "craie"`, standalone `serve` mode, node kinds, embeddings over `embroider`; CodeRadar multi-project steps 5–6; no MCP (§10) | M3 (CodeRadar 0.19), M4a, M5 |
 | **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5) | — |
 | **M6** | Weave, Lace-gpui | `weave-agent-ui/1` contract, generic Lace widgets, `crates/weave-agent-ui` with a fake-plugin test (§9.1–§9.4 steps 1–3) | M5 |
-| **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed (§8, §9.4 steps 4–5) | M2, M4, M5, M6 |
-| **M8** | all | releases: Silk 0.6.0, Weave 0.3.0, reticule 0.1.x, with `packaging/plugins.json` pairing them and its consistency check green in all three repos' CI (§7.5) | M7 |
+| **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed (§8, §9.4 steps 4–5) | M1b, M2, M4, M4a, M5, M6 |
+| **M8** | all | releases: Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.1.x, with `packaging/plugins.json` pairing them and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
 
 Dropped from the first version of this plan: the stage-1 `silk-weave-ui` pack, the stage-2 `weave-ui 1` declarative protocol, and the old M8/M9.
 
 **What can run in parallel:**
-- M1 → M2 (session data);
+- M1 → M2 → M1b (session data, then the lean server);
 - M3 (CodeRadar library);
 - M5 → M6 (plugin host, then native UI).
 
-M4 joins the CodeRadar and plugin-host tracks once M3 and M5's service and RPC frames are done; it need not wait for the rest of M5. Everything meets at M7.
+M4a and M4 join the CodeRadar and plugin-host tracks once M3 and M5 are done; M4a goes first, because Craie's embeddings and Silk's model calls both run through it. Everything meets at M7.
 
 **Process rules** (carried over from the review series):
 - each milestone lands on its repo's dev branch with targeted tests only;
 - releases are tagged on `main` after a fast-forward, and only on green CI;
-- Weave's CI must be unblocked first: every run since v0.2.6 was refused for billing (report 21 N26, report 22).
+- ~~Weave's CI must be unblocked first~~ Resolved 2026-12-21: the repo is public, so the billing refusals (report 21 N26, report 22) no longer apply.
 
 ## 13. Risks
 
@@ -623,14 +692,14 @@ M4 joins the CodeRadar and plugin-host tracks once M3 and M5's service and RPC f
 |---|---|
 | **Saving each chat message is now an HTTP call to `okf serve`, not an in-process write.** | It's loopback with a batch append and one transaction per turn. M1 has a pass bar (p95 < 5 ms) and a stop line (p95 > 20 ms) before Silk depends on it (§4.4). |
 | **A hard crash leaves runs "running", claims held, or a lock behind.** | OS file locks, 60 s leases and checked discovery free the database. `history_reap` marks the runs `interrupted` and releases their claims. Children die with their host (§3.5). |
-| **Idle eviction in `reticule` drops a project with work in flight.** | Counted handles plus the write lock gate eviction, and eviction releases the code-database lease explicitly (§10.2). |
+| **Idle eviction in `craie` drops a project with work in flight.** | Counted handles plus the write lock gate eviction, and eviction releases the code-database lease explicitly (§10.2). |
 | **Large tool output floods the UI RPC.** | Pages are bounded, large content arrives as preview plus hash, and the rest is fetched in chunks (§9.3). |
-| **A version mismatch between Weave, Silk and `reticule` goes unnoticed.** | Pairings in `plugins.json`, checked by `plugins.ensure`, at load and in CI (§7.5). |
+| **A version mismatch between Weave, Silk and `craie` goes unnoticed.** | Pairings in `plugins.json`, checked by `plugins.ensure`, at load and in CI (§7.5). |
 | **Ladybug's full-text search and `BLOB` performance for transcripts are unknown.** | Measure in M1. The blob fallback to content-addressed files is internal to OKFgraph. |
-| **Plugin-to-plugin RPC (`silk` → host → `reticule`) deadlocks or stalls the host's pipe reader.** | The reader only parses and hands off; every forwarded call is its own task with a timeout and `rpc_cancel` (§7.4). The concurrent slow-query test is part of M5 (§7.7) and is repeated with the real plugins in M7 (§8.4). |
+| **Plugin-to-plugin RPC (`silk` → host → `craie`) deadlocks or stalls the host's pipe reader.** | The reader only parses and hands off; every forwarded call is its own task with a timeout and `rpc_cancel` (§7.4). The concurrent slow-query test is part of M5 (§7.7) and is repeated with the real plugins in M7 (§8.4). |
 | **A new Silk UI control needs a Weave change.** | Accepted (D7). Keep `weave-agent-ui/1` small and generic; an older Weave shows the fallback and names the missing surface (§7.6). |
 | **Native surfaces lose polish compared with `silk-gpui`'s custom views.** | Port view by view and compare by hand against the compiled-in UI before `weave-silk` is deleted (§9.4 step 5). Add generic widgets to Lace instead of special cases. |
-| **Standalone and Weave-hosted Silk diverge in how they call CodeRadar.** | One `reticule.*` schema, generated from `coderadar::api` types, and one handler table in `reticule` for both modes (§10.2, §10.3). Parity tests run over both transports. |
+| **Standalone and Weave-hosted Silk diverge in how they call CodeRadar.** | One `craie.*` schema, generated from `coderadar::api` types, and one handler table in `craie` for both modes (§10.2, §10.3). Parity tests run over both transports. |
 | **More processes per window** (§3.4) | Leases and `--idle-exit`. One CodeRadar process instead of two. A multi-database owner is a later option. |
-| **Five contracts to version** (weave-node, weave-control, `weave-agent-ui`, `okf-ops`, `reticule-rpc`) | Every contract keeps the existing rules: a minor only adds, and a major is refused at handshake. Each plugin names the revisions it was built against, and `plugins.json` records the pairings (§7.5). |
+| **Five contracts to version** (weave-node, weave-control, `weave-agent-ui`, `okf-ops`, `craie-rpc`) | Every contract keeps the existing rules: a minor only adds, and a major is refused at handshake. Each plugin names the revisions it was built against, and `plugins.json` records the pairings (§7.5). |
 | **Canvas-editing tools get slower over the control channel** | They are one JSON-RPC each, and batch where an agent makes many edits. Measure in M7 against the in-process path. |
