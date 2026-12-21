@@ -25,8 +25,8 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription,
-    WeakEntity, Window, div, px,
+    AnyElement, App, Context, Corners, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
+    Subscription, WeakEntity, Window, div, px,
 };
 use lace_gpui::geometry::{
     DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength,
@@ -1728,17 +1728,12 @@ impl CanvasRenderer<'_> {
         strokes.extend(self.guide_strokes(world_view));
         // The grid, as Qt's `GridRenderer` draws it (none when too dense).
         let grid_type = self.canvas.grid_type;
-        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
-        let (dots, grid_xs, grid_ys) = if grid_type.dots() {
-            (grid_dots(&xs, &ys), Vec::new(), Vec::new())
-        } else {
-            (Vec::new(), xs, ys)
-        };
+        let (grid_xs, grid_ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
         CanvasScene {
             vp,
             z: vp.zoom as f32,
             groups,
-            dots,
+            dots: grid_type.dots(),
             grid_xs,
             grid_ys,
             grid_color: hsla(th.grid_color),
@@ -2207,8 +2202,8 @@ struct CanvasScene {
     z: f32,
     /// Group outlines, in screen space.
     groups: Vec<Rect>,
-    /// Grid dots and whether each is on a major line.
-    dots: Vec<(Point, bool)>,
+    /// Grid dots (at line crossings) or grid lines.
+    dots: bool,
     grid_xs: weave_view::grid::GridLines,
     grid_ys: weave_view::grid::GridLines,
     grid_color: Hsla,
@@ -2227,11 +2222,6 @@ fn band_stroke(b: Rect, color: Rgba) -> Stroke {
         Point::new(b.x, b.y),
     ];
     Stroke { line: corners, color, width: 1.0, offset: (0.0, 0.0) }
-}
-
-/// A dot grid's dots: where its lines cross, major where both are.
-fn grid_dots(xs: &[(f64, bool)], ys: &[(f64, bool)]) -> Vec<(Point, bool)> {
-    xs.iter().flat_map(|&(x, ax)| ys.iter().map(move |&(y, ay)| (Point::new(x, y), ax && ay))).collect()
 }
 
 /// A path through *line*'s points (each mapped by *at*).
@@ -2341,12 +2331,57 @@ impl CanvasScene {
         // A mark *n* device pixels wide centred on *c* starts on a whole
         // device pixel, so equal pens look equal everywhere.
         let edge = move |c: Pixels, n: f32| px((f32::from(c) * sf - n / 2.0).round() / sf);
-        for (p, major) in &self.dots {
-            let (c, (n, color)) = (at(*p), self.dot_w(*major, sf));
-            let d = px(n / sf);
-            window.paint_quad(
-                fill(Bounds::new(point(edge(c.x, n), edge(c.y, n)), size(d, d)), color).corner_radii(d / 2.0),
-            );
+        if self.dots {
+            // A dot sits where a column and a row cross and is an accent dot
+            // only where an accent column meets an accent row. The pen size,
+            // color and device-pixel edges depend only on the line, so work
+            // them out once per axis instead of once per dot.
+            let (n_minor, c_minor) = self.dot_w(false, sf);
+            let (n_major, c_major) = self.dot_w(true, sf);
+            let (d_minor, d_major) = (px(n_minor / sf), px(n_major / sf));
+            let (size_minor, size_major) = (size(d_minor, d_minor), size(d_major, d_major));
+            let (corners_minor, corners_major) = (Corners::all(d_minor / 2.0), Corners::all(d_major / 2.0));
+            let columns: Vec<(Pixels, Pixels, bool)> = self
+                .grid_xs
+                .iter()
+                .map(|&(x, accent)| {
+                    let c = at(Point::new(x, 0.0)).x;
+                    (edge(c, n_minor), edge(c, n_major), accent)
+                })
+                .collect();
+            let rows: Vec<(Pixels, Pixels, bool)> = self
+                .grid_ys
+                .iter()
+                .map(|&(y, accent)| {
+                    let c = at(Point::new(0.0, y)).y;
+                    (edge(c, n_minor), edge(c, n_major), accent)
+                })
+                .collect();
+            for &(x_minor, x_major, x_accent) in &columns {
+                if x_accent {
+                    for &(y_minor, y_major, y_accent) in &rows {
+                        if y_accent {
+                            window.paint_quad(
+                                fill(Bounds::new(point(x_major, y_major), size_major), c_major)
+                                    .corner_radii(corners_major),
+                            );
+                        } else {
+                            window.paint_quad(
+                                fill(Bounds::new(point(x_minor, y_minor), size_minor), c_minor)
+                                    .corner_radii(corners_minor),
+                            );
+                        }
+                    }
+                } else {
+                    for &(y_minor, _, _) in &rows {
+                        window.paint_quad(
+                            fill(Bounds::new(point(x_minor, y_minor), size_minor), c_minor)
+                                .corner_radii(corners_minor),
+                        );
+                    }
+                }
+            }
+            return;
         }
         let (top, bottom) = (o.y, o.y + bounds.size.height);
         let (left, right) = (o.x, o.x + bounds.size.width);

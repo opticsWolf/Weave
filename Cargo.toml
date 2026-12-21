@@ -80,11 +80,17 @@ serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
 sha2 = "0.10"
 
-# Lace 0.5's patches under `patches/` in its own repository, reached by git tag.
-# gpui-fast-windows 0.1.23 carries longbridge/gpui-fast#268 (a window stops
-# redrawing after its first frame without it); gpui-base 1.0.0 carries Lace's
-# inset scrollbar track. Not gpui-fast-d3d11: Weave does not use shared-texture.
+# Lace 0.5's patches under `patches/` in its own repository. The `gpui-fast`
+# patch at the `gpui-fast-scene-perf` branch rev keeps the dots grid near its
+# old frame cost: background-only rounded quads stay one primitive, scene
+# layers insert directly, and rounded-clip compilation reserves and reuses its
+# buffers.
+# `gpui-fast-windows` 0.1.23 carries longbridge/gpui-fast#268 (a window stops
+# redrawing after its first frame without it) and `gpui-base` 1.0.0 carries
+# Lace's inset scrollbar track. Not `gpui-fast-d3d11`: Weave does not use
+# shared-texture.
 [patch.crates-io]
+gpui-fast = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "4879c4b9e1f253550fd3405457e35899da291a9b" }
 gpui-fast-windows = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
 gpui-base = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
 
