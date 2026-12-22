@@ -358,7 +358,7 @@ pub const TABLE: &[Revision] = &[
         status: Status::Stable,
         binders: &[Binder::Declaration],
         files: files!("weave-declaration/2.0": "declaration.schema.json"),
-        frozen: Some("587ce71c763394b2cc4714a110c7cb3aba1faeb414855635c9b408fedb3a7ad1"),
+        frozen: Some("c78d2b6ad45d34ae86419eeb98a6a97f4ed01e27949b450e48666dda63342784"),
         summary: "A node declaration (format weave-declaration-2) as a JSON Schema: nested ports with type and \
                   fallback notes, choice values as stable tokens with display labels, effects, summaries, \
                   aliases, dynamic structure facts and shape docs. A clean break: readers refuse \
