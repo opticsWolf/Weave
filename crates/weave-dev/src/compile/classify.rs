@@ -674,21 +674,24 @@ enum Claim {
 struct PluginRoots<'a> {
     roots: &'a [PathBuf],
     manifests: Option<Vec<PluginManifest>>,
+    errors: Vec<Diagnostic>,
 }
 
 impl<'a> PluginRoots<'a> {
     fn new(roots: &'a [PathBuf]) -> PluginRoots<'a> {
-        PluginRoots { roots, manifests: None }
+        PluginRoots { roots, manifests: None, errors: Vec::new() }
     }
 
     /// The set that claims *class*, and whether its crate can be linked.
     fn claim(&mut self, class: &str) -> Option<Claim> {
         if self.manifests.is_none() {
             let mut found = Vec::new();
+            let mut errors = Vec::new();
             for root in self.roots {
-                scan_root(root, &mut found);
+                scan_root(root, &mut found, &mut errors);
             }
             self.manifests = Some(found);
+            self.errors = errors;
         }
         let manifests = self.manifests.as_deref().unwrap_or_default();
         for manifest in manifests {
@@ -735,9 +738,11 @@ struct PluginManifest {
     set_id: String,
     /// `publisher/id`.
     full_id: String,
+    /// Parsed manifest version (checked against `requires` semver ranges).
+    version: weave_plugin::Version,
     /// The folder holding its `weave-plugin.toml`.
     dir: PathBuf,
-    /// The sets it needs loaded beside it (`requires`), as it spells them.
+    /// The sets it needs loaded beside it (`requires`), with semver ranges.
     requires: Vec<String>,
     components: Vec<PluginComponent>,
     /// `[build.static] path`: the crate root, when it holds a `Cargo.toml`.
@@ -765,8 +770,8 @@ struct PluginComponent {
 
 /// Read `weave-plugin.toml` from *root* and from each folder directly under
 /// it (a root is either a set's own folder or a folder of sets).
-fn scan_root(root: &Path, out: &mut Vec<PluginManifest>) {
-    read_manifest(root, out);
+fn scan_root(root: &Path, out: &mut Vec<PluginManifest>, errors: &mut Vec<Diagnostic>) {
+    read_manifest(root, out, errors);
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -774,25 +779,43 @@ fn scan_root(root: &Path, out: &mut Vec<PluginManifest>) {
         entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
     dirs.sort();
     for dir in dirs {
-        read_manifest(&dir, out);
+        read_manifest(&dir, out, errors);
     }
 }
 
-fn read_manifest(dir: &Path, out: &mut Vec<PluginManifest>) {
+fn read_manifest(dir: &Path, out: &mut Vec<PluginManifest>, errors: &mut Vec<Diagnostic>) {
     let path = dir.join(weave_plugin::FILE_NAME);
     let Ok(text) = fs::read_to_string(&path) else {
         return;
     };
-    if let Some(manifest) = parse_manifest(dir, &text) {
-        out.push(manifest);
+    match parse_manifest(dir, &text) {
+        Ok(manifest) => out.push(manifest),
+        Err(mut diags) => errors.append(&mut diags),
     }
 }
 
 /// Read a plugin manifest through `weave_plugin::parse`, extracting the set
-/// id, each component's provider and node list, and `[build.static]`.
-fn parse_manifest(dir: &Path, text: &str) -> Option<PluginManifest> {
-    let (manifest, _) = weave_plugin::parse(text, weave_contracts::Policy::default());
-    let manifest = manifest?;
+/// id, version, each component's provider and node list, `[build.static]`, and
+/// surfacing any manifest errors as compile diagnostics.
+fn parse_manifest(dir: &Path, text: &str) -> Result<PluginManifest, Vec<Diagnostic>> {
+    let (manifest, findings) = weave_plugin::parse(text, weave_contracts::Policy::from_env());
+    let Some(manifest) = manifest else {
+        let diags: Vec<Diagnostic> = findings
+            .into_iter()
+            .filter(|f| f.severity == weave_lint::Severity::Error)
+            .map(|f| {
+                let mut d = Diagnostic::error(
+                    WC_EXTERNAL,
+                    format!("{}: {}: {}", dir.join(weave_plugin::FILE_NAME).display(), f.rule, f.message),
+                );
+                if let Some(fix) = f.fix {
+                    d = d.fixing(fix);
+                }
+                d
+            })
+            .collect();
+        return Err(diags);
+    };
     let full_id = manifest.full_id();
     let (static_crate, static_crate_name) = match manifest.static_build {
         Some(sb) => {
@@ -803,11 +826,12 @@ fn parse_manifest(dir: &Path, text: &str) -> Option<PluginManifest> {
         }
         None => (None, None),
     };
-    Some(PluginManifest {
+    Ok(PluginManifest {
         full_id,
         set_id: manifest.id,
+        version: manifest.version,
         dir: dir.to_path_buf(),
-        requires: manifest.requires.into_iter().map(|r| r.id).collect(),
+        requires: manifest.requires.into_iter().map(|r| format!("{} {}", r.id, r.versions)).collect(),
         components: manifest
             .components
             .into_iter()
@@ -1584,6 +1608,7 @@ fn classify_nodes(
         }
         nodes.push(graph_node(raw, info, verdict));
     }
+    diags.extend(plugins.errors.iter().cloned());
     (nodes, plugin_of, set_of)
 }
 
@@ -1623,16 +1648,39 @@ fn plugin_sets(
         let (owner, requires) = (sets[next].id.clone(), sets[next].requires.clone());
         next += 1;
         for wanted in requires {
-            let Some(found) = plugins.set(&wanted) else {
+            let req = match weave_plugin::manifest::parse_requirement(&wanted) {
+                Ok(req) => req,
+                Err(why) => {
+                    diags.push(Diagnostic::error(
+                        WC_EXTERNAL,
+                        format!("plugin set `{owner}` has invalid requirement `{wanted}`: {why}"),
+                    ));
+                    continue;
+                }
+            };
+            let Some(found) = plugins.set(&req.id) else {
                 diags.push(
                     Diagnostic::error(
                         WC_EXTERNAL,
                         format!("plugin set `{owner}` requires `{wanted}`, which no `--plugin-root` holds"),
                     )
-                    .fixing(format!("pass the `--plugin-root` holding `{wanted}` too")),
+                    .fixing(format!("pass the `--plugin-root` holding `{}` too", req.id)),
                 );
                 continue;
             };
+            if !req.versions.matches(&found.version) {
+                diags.push(
+                    Diagnostic::error(
+                        WC_EXTERNAL,
+                        format!(
+                            "plugin set `{owner}` requires `{wanted}`, but found `{}` version `{}`",
+                            found.full_id, found.version
+                        ),
+                    )
+                    .fixing(format!("supply a `{}` release matching `{}`", found.full_id, req.versions)),
+                );
+                continue;
+            }
             if !sets.iter().any(|s| s.id == found.full_id) {
                 sets.push(found.spec(Vec::new()));
             }

@@ -260,7 +260,7 @@ fn a_hosted_plugin_kind_is_carried_by_an_app_and_refused_elsewhere() {
     assert_eq!(set.id, "opticswolf/silk");
     assert_eq!(set.root, root.0.join("silk"));
     assert_eq!(set.kinds, ["brocart.knowledge_graph"]);
-    assert_eq!(set.folder(), "opticswolf-silk");
+    assert_eq!(set.folder(), "opticswolf__silk");
 
     // Every headless target refuses it, naming the set and the way out.
     for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
@@ -353,6 +353,30 @@ fn a_carried_set_brings_what_it_requires() {
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(diags[0].code, WC_EXTERNAL);
     assert!(diags[0].message.contains("opticswolf/craie"), "{:?}", diags[0]);
+
+    // An incompatible semver version is refused before any build.
+    let old_craie = SetRoot::new(
+        "old-craie",
+        &[
+            ("silk", hosted_set_text("silk", &["silk.agent"], &["opticswolf/craie >=2.0"])),
+            ("craie", hosted_set_text("craie", &["craie.search"], &[])),
+        ],
+    );
+    let roots = [old_craie.0.clone()];
+    let mut plugins = PluginRoots::new(&roots);
+    let mut diags = Vec::new();
+    let verdict = classify_node(
+        &raw_node("silk.agent"),
+        None,
+        &options_for(CompileTarget::App),
+        &mut plugins,
+        &mut diags,
+    );
+    let set_of = HashMap::from([("n_agent".to_string(), verdict.plugin_set.unwrap())]);
+    plugin_sets(&nodes[..1], &set_of, &plugins, &mut diags);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, WC_EXTERNAL);
+    assert!(diags[0].message.contains("version"), "{:?}", diags[0]);
 }
 
 #[test]
@@ -391,8 +415,11 @@ fn the_manifest_reader_reads_what_a_compile_asks() {
     let missing = text.replace("path = \"kernels\"", "path = \"elsewhere\"");
     assert!(parse_manifest(&dir, &missing).unwrap().static_crate.is_none());
 
-    // A broken manifest returns None rather than guessing.
-    assert!(parse_manifest(Path::new("sets/acme"), "[component]\nprovider = \"native\"\n").is_none());
+    // A broken manifest returns Err with its lint diagnostics rather than being silently dropped.
+    let err = parse_manifest(Path::new("sets/acme"), "[component]\nprovider = \"native\"\n")
+        .err()
+        .expect("broken manifest must return Err");
+    assert!(!err.is_empty(), "broken manifest must surface error diagnostics");
 
     let _ = fs::remove_dir_all(&tmp);
 }

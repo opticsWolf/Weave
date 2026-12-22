@@ -57,11 +57,24 @@ use crate::transcript::{Scrollback, TranscriptBinding, ViewSink};
 
 // ---------------------------------------------------------------- identity
 
+/// Maximum number of recent live stream frames kept per node in [`Live`].
+/// Older frames are dropped once delivered to `TranscriptBinding`, keeping
+/// thread-local memory bounded on very long runs.
+pub const MAX_LIVE_FRAMES: usize = 2_048;
+
 /// What an agent body last saw of its node, for the docks of its namespace.
 #[derive(Clone, Debug, Default)]
 pub struct LiveNode {
-    /// The node's `(port, value)` frames of the current run, as far as seen.
+    /// Recent `(port, value)` frames of the current run (capped at [`MAX_LIVE_FRAMES`]).
     pub streams: Vec<(String, J)>,
+    /// Total frames already evicted from the front of `streams` in this run.
+    pub stream_base: usize,
+    /// Total frames seen in the current run (`stream_base + streams.len()`).
+    pub total_frames: usize,
+    /// Bumped whenever a run reset is detected (shrink, changed head or tail).
+    pub run_epoch: u64,
+    first_frame: Option<(String, J)>,
+    last_frame: Option<(String, J)>,
     /// The node's `decisions` display, if any.
     pub decisions: Option<J>,
     pub state: String,
@@ -78,7 +91,8 @@ pub struct Live {
 }
 
 impl Live {
-    /// Record what a body sees of *node*. Returns whether anything changed.
+    /// Record what a body (or a host event pump) sees of *node*. Returns
+    /// whether anything changed.
     pub fn observe(
         &mut self,
         uid: &str,
@@ -88,11 +102,32 @@ impl Live {
     ) -> bool {
         let node = self.nodes.entry(uid.to_string()).or_default();
         let mut changed = false;
-        if streams.len() < node.streams.len() {
+        let reset = streams.len() < node.total_frames
+            || node.first_frame.as_ref().is_some_and(|first| streams.first().is_some_and(|cur| cur != first))
+            || (streams.len() == node.total_frames
+                && !streams.is_empty()
+                && node.last_frame.as_ref() != streams.last());
+        if reset {
             node.streams.clear();
+            node.stream_base = 0;
+            node.total_frames = 0;
+            node.run_epoch += 1;
+            node.first_frame = streams.first().cloned();
+            node.last_frame = None;
+            changed = true;
         }
-        if streams.len() > node.streams.len() {
-            node.streams.extend_from_slice(&streams[node.streams.len()..]);
+        if streams.len() > node.total_frames {
+            if node.first_frame.is_none() {
+                node.first_frame = streams.first().cloned();
+            }
+            node.streams.extend_from_slice(&streams[node.total_frames..]);
+            node.total_frames = streams.len();
+            node.last_frame = streams.last().cloned();
+            if node.streams.len() > MAX_LIVE_FRAMES {
+                let drop = node.streams.len() - MAX_LIVE_FRAMES;
+                node.streams.drain(..drop);
+                node.stream_base += drop;
+            }
             changed = true;
             self.focus = Some(uid.to_string());
         }
@@ -110,6 +145,22 @@ impl Live {
             self.focus = Some(uid.to_string());
         }
         changed
+    }
+
+    /// Record a `<namespace>.decisions` event even when no `agent_body` is
+    /// rendered for *event.uid*.
+    pub fn observe_decisions(&mut self, event: &weave_contracts::agent_ui::DecisionsEvent) -> bool {
+        let node = self.nodes.entry(event.uid.clone()).or_default();
+        let value = serde_json::to_value(event).ok();
+        if node.decisions != value {
+            node.decisions = value;
+            self.generation += 1;
+            if self.focus.is_none() {
+                self.focus = Some(event.uid.clone());
+            }
+            return true;
+        }
+        false
     }
 
     /// The focused node and its frames.
@@ -205,6 +256,29 @@ pub fn clear_cached_views() {
 /// The live buffer of *namespace* in *window_id* (a copy).
 pub fn live_for(window_id: WindowId, namespace: &str) -> Live {
     LIVE.with(|c| c.borrow().get(&window_key(window_id, namespace)).cloned().unwrap_or_default())
+}
+
+/// Push node state/streams/displays into the per-window live buffer without
+/// requiring an `agent_body` node to be rendered (M2).
+pub fn observe_node(
+    window_id: WindowId,
+    namespace: &str,
+    uid: &str,
+    state: &str,
+    streams: &[(String, J)],
+    displays: &BTreeMap<String, J>,
+) -> bool {
+    with_live(&window_key(window_id, namespace), |live| live.observe(uid, state, streams, displays))
+}
+
+/// Relay a `<namespace>.decisions` event into the per-window live buffer even
+/// when no `agent_body` node is rendered (M2).
+pub fn push_decisions_event(
+    window_id: WindowId,
+    namespace: &str,
+    event: &weave_contracts::agent_ui::DecisionsEvent,
+) -> bool {
+    with_live(&window_key(window_id, namespace), |live| live.observe_decisions(event))
 }
 
 /// The transcript panel the dock *id* shows in *window_id*, once built.
@@ -442,6 +516,7 @@ pub struct TranscriptPanel {
     binding: Option<TranscriptBinding>,
     pending_page: Option<CallGuard>,
     pending_chunks: BTreeMap<lace_widgets::agent::EntryId, CallGuard>,
+    visible_range: Option<std::ops::Range<usize>>,
     error: Option<String>,
     _subscription: Subscription,
 }
@@ -468,9 +543,16 @@ impl TranscriptPanel {
             binding: None,
             pending_page: None,
             pending_chunks: BTreeMap::new(),
+            visible_range: None,
             error: None,
             _subscription: subscription,
         }
+    }
+
+    /// Record the viewport's visible display-row range so far-off blob chunks
+    /// are evicted relative to what the user is actually looking at.
+    pub fn set_visible_range(&mut self, range: std::ops::Range<usize>) {
+        self.visible_range = Some(range);
     }
 
     pub fn view(&self) -> &Entity<TranscriptView> {
@@ -490,11 +572,20 @@ impl TranscriptPanel {
         };
         let wanted = match binding.prepare_chunk(&self.namespace, &request) {
             Ok(Ok(bytes)) => {
+                let mut supply_err = None;
+                let visible = self.visible_range.clone();
                 view.update(cx, |v, cx| {
-                    let _ = v.supply_chunk(request.entry, request.offset, &bytes, cx);
+                    if let Err(e) = v.supply_chunk(request.entry, request.offset, &bytes, cx) {
+                        supply_err = Some(e.to_string());
+                    }
                     let at = v.model().index_of(request.entry).unwrap_or(0);
-                    binding.release_far(at..at + 1, RELEASE_DISTANCE, &mut ViewSink { view: v, cx });
+                    let range = visible.unwrap_or(at..at + 1);
+                    binding.release_far(range, RELEASE_DISTANCE, &mut ViewSink { view: v, cx });
                 });
+                if let Some(err) = supply_err {
+                    self.error = Some(err);
+                    cx.notify();
+                }
                 return;
             }
             Ok(Err(wanted)) => wanted,
@@ -525,17 +616,22 @@ impl TranscriptPanel {
                 let decoded = res.and_then(|v| decode_blob_response(&this.namespace, &wanted, v));
                 match decoded {
                     Ok(bytes) => {
+                        let mut supply_err = None;
+                        let visible = this.visible_range.clone();
                         if let Some(binding) = this.binding.as_mut() {
                             binding.record_chunk(wanted.hash, offset, bytes.clone());
                             view.update(cx, |v, cx| {
-                                let _ = v.supply_chunk(entry, offset, &bytes, cx);
+                                if let Err(e) = v.supply_chunk(entry, offset, &bytes, cx) {
+                                    supply_err = Some(e.to_string());
+                                }
                                 let at = v.model().index_of(entry).unwrap_or(0);
-                                binding.release_far(
-                                    at..at + 1,
-                                    RELEASE_DISTANCE,
-                                    &mut ViewSink { view: v, cx },
-                                );
+                                let range = visible.unwrap_or(at..at + 1);
+                                binding.release_far(range, RELEASE_DISTANCE, &mut ViewSink { view: v, cx });
                             });
+                        }
+                        if let Some(err) = supply_err {
+                            this.error = Some(err);
+                            cx.notify();
                         }
                     }
                     Err(e) => {
@@ -553,6 +649,18 @@ impl TranscriptPanel {
     /// Follow *uid* (scheduling one `history.page` the first time) and
     /// apply its frames not yet shown.
     pub fn sync(&mut self, uid: &str, streams: &[(String, J)], cx: &mut Context<Self>) {
+        self.sync_window(uid, 0, 0, streams, cx);
+    }
+
+    /// Follow *uid* using a bounded stream window (`epoch`, `base`, `streams`).
+    pub fn sync_window(
+        &mut self,
+        uid: &str,
+        epoch: u64,
+        base: usize,
+        streams: &[(String, J)],
+        cx: &mut Context<Self>,
+    ) {
         if self.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid) {
             self.pending_page = None;
             self.pending_chunks.clear();
@@ -563,7 +671,7 @@ impl TranscriptPanel {
         }
         let Some(binding) = self.binding.as_mut() else { return };
         self.view.update(cx, |v, cx| {
-            binding.apply_streams(streams, &mut ViewSink { view: v, cx });
+            binding.apply_stream_window(epoch, base, streams, &mut ViewSink { view: v, cx });
         });
     }
 
@@ -786,11 +894,16 @@ impl ComposerPanel {
             move |this, res, cx| {
                 this.pending_cancel = None;
                 this.status = Some(match res {
-                    Ok(_) if force => "Force stop sent.".into(),
-                    Ok(_) => "Stop sent (cancel again to force).".into(),
+                    Ok(_) if force => {
+                        this.cancelled = true;
+                        "Force stop sent.".into()
+                    }
+                    Ok(_) => {
+                        this.cancelled = true;
+                        "Stop sent (cancel again to force).".into()
+                    }
                     Err(e) => e.to_string(),
                 });
-                this.cancelled = true;
                 cx.notify();
             },
         );
@@ -838,6 +951,9 @@ pub struct DecisionsPanel {
     error: Option<String>,
 }
 
+/// Maps a contract [`Verdict`] onto Lace's three-button `DecisionCard`.
+/// `Verdict::AllowRun` folds onto `Decision::Allow` until Lace adds a
+/// fourth "allow for run" button.
 fn decision_of(verdict: Verdict) -> Decision {
     match verdict {
         Verdict::Allow | Verdict::AllowRun => Decision::Allow,
@@ -865,22 +981,42 @@ impl DecisionsPanel {
     }
 
     /// Bind with one async `decision.list`, then apply every node's changed
-    /// `decisions` display.
+    /// `decisions` display (pruning stale entries when nodes disappear or
+    /// their `decisions` display clears).
     pub fn sync(&mut self, live: &Live, cx: &mut Context<Self>) {
-        if !self.bound {
-            self.bound = true;
+        if !self.bound && self.pending_list.is_none() {
             self.refresh(cx);
         }
+        let mut changed = false;
+        let stale: Vec<String> =
+            self.seen.keys().filter(|uid| !live.nodes.contains_key(*uid)).cloned().collect();
+        for uid in stale {
+            self.seen.remove(&uid);
+            self.state.apply_event(weave_contracts::agent_ui::DecisionsEvent { uid, pending: Vec::new() });
+            changed = true;
+        }
         for (uid, node) in &live.nodes {
-            let Some(display) = &node.decisions else { continue };
+            let Some(display) = &node.decisions else {
+                if self.seen.remove(uid).is_some() {
+                    self.state.apply_event(weave_contracts::agent_ui::DecisionsEvent {
+                        uid: uid.clone(),
+                        pending: Vec::new(),
+                    });
+                    changed = true;
+                }
+                continue;
+            };
             if self.seen.get(uid) == Some(display) {
                 continue;
             }
             self.seen.insert(uid.clone(), display.clone());
             if let Ok(event) = serde_json::from_value(display.clone()) {
                 self.state.apply_event(event);
-                cx.notify();
+                changed = true;
             }
+        }
+        if changed {
+            cx.notify();
         }
     }
 
@@ -895,6 +1031,7 @@ impl DecisionsPanel {
                 this.pending_list = None;
                 match res.and_then(|v| decode_as::<DecisionList>(&this.namespace, Method::DecisionList, v)) {
                     Ok(list) => {
+                        this.bound = true;
                         this.state.replace_all(list.decisions);
                         this.error = None;
                     }
@@ -1062,27 +1199,35 @@ impl RunQueuePanel {
     }
 
     /// Re-read asynchronously when a node's state moved since the last read.
+    /// Does not latch `generation` until `run.list` succeeds, so transient
+    /// errors retry cleanly on the next sync.
     pub fn sync(&mut self, live: &Live, cx: &mut Context<Self>) {
-        if self.generation == Some(live.generation) {
+        if self.generation == Some(live.generation) || self.pending_runs.is_some() {
             return;
         }
-        self.generation = Some(live.generation);
         if live.focus.is_some() {
             self.state.focus = live.focus.clone();
         }
-        self.refresh(cx);
+        self.refresh_for(Some(live.generation), cx);
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_for(None, cx);
+    }
+
+    fn refresh_for(&mut self, target_generation: Option<u64>, cx: &mut Context<Self>) {
         let Ok(json_params) = encode_params(&self.namespace, Method::RunList, &RunListParams::default())
         else {
             return;
         };
         let guard =
-            spawn_rpc(&self.host, &self.namespace, Method::RunList, json_params, cx, |this, res, cx| {
+            spawn_rpc(&self.host, &self.namespace, Method::RunList, json_params, cx, move |this, res, cx| {
                 this.pending_runs = None;
                 match res.and_then(|v| decode_as::<RunList>(&this.namespace, Method::RunList, v)) {
                     Ok(list) => {
+                        if let Some(generation) = target_generation {
+                            this.generation = Some(generation);
+                        }
                         this.state.runs = list.runs;
                         if this
                             .state
@@ -1129,8 +1274,7 @@ impl RunQueuePanel {
             m.reset_rows(grants);
             cx.notify();
         });
-        self.fill_runs(0, runs, cx);
-        self.fill_grants(0, grants, cx);
+        // `ItemModel::lazy_table` populates rows on demand via `ModelEvent::FetchRows`.
         cx.notify();
     }
 
@@ -1338,7 +1482,9 @@ impl DockExtension for AgentUiDock {
                 let panel =
                     cached(&TRANSCRIPTS, &key, || cx.new(|cx| TranscriptPanel::new(ctx.host(), ns, cx)));
                 if let Some((uid, node)) = live.focused() {
-                    panel.update(cx, |p, cx| p.sync(uid, &node.streams, cx));
+                    panel.update(cx, |p, cx| {
+                        p.sync_window(uid, node.run_epoch, node.stream_base, &node.streams, cx)
+                    });
                 }
                 panel.into_any_element()
             }
@@ -1381,6 +1527,8 @@ fn is_running(state: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 struct BodySig {
     frames: usize,
+    first: Option<(String, J)>,
+    last: Option<(String, J)>,
     state: String,
     progress: Option<i32>,
     decisions: Option<J>,
@@ -1405,8 +1553,11 @@ impl AgentBodyRenderer {
 /// The body state of *node*, recomputed only when its frames, state,
 /// progress or decisions moved.
 fn body_state(key: &str, node: &NodeView, ctx: &BodyCtx) -> AgentBodyState {
+    let streams = ctx.streams();
     let sig = BodySig {
-        frames: ctx.streams().len(),
+        frames: streams.len(),
+        first: streams.first().cloned(),
+        last: streams.last().cloned(),
         state: node.state.clone(),
         progress: ctx.progress(),
         decisions: ctx.displays().get(agent_ui::DECISIONS_DISPLAY).cloned(),

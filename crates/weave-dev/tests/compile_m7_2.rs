@@ -392,7 +392,7 @@ fn compiled_plugin_set_app_carries_its_sets_and_describes() {
 
     // §8.3 step 7: the sets sit beside the window, where it loads them from.
     for (folder, component) in
-        [("opticswolf-silk", "silk-weave-plugin"), ("opticswolf-craie", "craie-weave-plugin")]
+        [("opticswolf__silk", "silk-weave-plugin"), ("opticswolf__craie", "craie-weave-plugin")]
     {
         let set = dist.join("plugins").join(folder);
         assert!(set.join("weave-plugin.toml").is_file(), "{} is carried", set.display());

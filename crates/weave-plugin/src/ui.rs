@@ -11,8 +11,6 @@ use std::collections::BTreeSet;
 use weave_contracts::agent_ui::Surface;
 use weave_lint::{Finding, Severity};
 
-use crate::manifest::{Manifest, finding};
-
 /// The UI contract this Weave binds, as a manifest names it.
 pub const CONTRACT: &str = weave_contracts::agent_ui::CONTRACT;
 
@@ -64,10 +62,26 @@ pub enum UiFallback {
     UnknownDock,
 }
 
+fn ui_finding(set_id: &str, location: &str, message: String) -> Finding {
+    Finding {
+        rule: "WL328".into(),
+        severity: Severity::Warning,
+        plugin: set_id.into(),
+        kind: String::new(),
+        location: location.into(),
+        message,
+        fix: None,
+    }
+}
+
 impl UiRegistry {
-    pub(crate) fn bind(&self, manifest: &Manifest, findings: &mut Vec<Finding>) -> Option<UiBinding> {
-        let declaration = manifest.ui.as_ref()?;
-        let namespace = manifest.rpc.as_ref()?.clone();
+    pub(crate) fn bind(
+        &self,
+        set_id: &str,
+        declaration: &UiDeclaration,
+        namespace: &str,
+        findings: &mut Vec<Finding>,
+    ) -> UiBinding {
         let mut bind_kind = |kind: &str, list: &str, fallback| {
             let fallback = if list == "surfaces" {
                 !self.surfaces.contains(kind)
@@ -83,14 +97,11 @@ impl UiRegistry {
                 } else {
                     String::new()
                 };
-                findings.push(finding(
-                    "WL328",
-                    Severity::Warning,
-                    &manifest.full_id(),
+                findings.push(ui_finding(
+                    set_id,
                     &format!("ui.{list}"),
                     format!(
-                        "{} has no native {list} renderer for {kind:?}{undefined}; using the fallback in {namespace}.*",
-                        manifest.full_id()
+                        "{set_id} has no native {list} renderer for {kind:?}{undefined}; using the fallback in {namespace}.*"
                     ),
                 ));
             }
@@ -112,6 +123,6 @@ impl UiRegistry {
             .iter()
             .map(|kind| bind_kind(kind, "controls", UiFallback::OpaqueControl))
             .collect();
-        Some(UiBinding { contract: declaration.contract.clone(), namespace, surfaces, controls })
+        UiBinding { contract: declaration.contract.clone(), namespace: namespace.into(), surfaces, controls }
     }
 }

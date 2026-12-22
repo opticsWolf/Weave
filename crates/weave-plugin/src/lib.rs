@@ -42,7 +42,7 @@ use loading::has_error;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use semver::Version;
+pub use semver::Version;
 use serde_json::{Value as J, json};
 use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};

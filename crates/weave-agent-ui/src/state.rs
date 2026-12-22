@@ -71,6 +71,10 @@ pub fn cancel<C: AgentUiClient>(api: &AgentUi<C>, uid: &str, force: bool) -> Res
 // ---------------------------------------------------------------- decisions
 
 /// The verdict a decision card's button gives.
+///
+/// Note: Lace's `DecisionCard` currently renders Allow / Deny / Always buttons
+/// only, so `Verdict::AllowRun` (in `weave-agent-ui/1`) has no dedicated card
+/// button yet and folds onto `Decision::Allow` in `views::decision_of`.
 pub fn verdict(decision: Decision) -> Verdict {
     match decision {
         Decision::Allow => Verdict::Allow,

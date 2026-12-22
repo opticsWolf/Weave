@@ -525,3 +525,74 @@ fn non_streaming_and_user_messages_stay_closed_for_live_deltas() {
         ]
     );
 }
+
+#[test]
+fn blob_cache_is_lru_and_ignores_oversized_chunks_without_evicting() {
+    use weave_agent_ui::BlobCache;
+    use weave_contracts::agent_ui::BlobHash;
+
+    let h = |c: char| BlobHash::parse(&c.to_string().repeat(64)).unwrap();
+    let (a, b, c) = (h('a'), h('b'), h('c'));
+    let mut cache = BlobCache::new(10);
+    cache.insert(a.clone(), 0, vec![1; 5]);
+    cache.insert(b.clone(), 0, vec![2; 5]);
+    assert_eq!(cache.bytes(), 10);
+
+    // Oversized insert must not evict existing entries.
+    cache.insert(c.clone(), 0, vec![9; 11]);
+    assert_eq!(cache.bytes(), 10);
+    assert!(cache.get(&a, 0).is_some(), "oversized insert must not evict a");
+    assert!(cache.get(&b, 0).is_some(), "oversized insert must not evict b");
+
+    // Touch `a` so `b` becomes least recently used, then insert `c`.
+    assert!(cache.get(&a, 0).is_some());
+    cache.insert(c.clone(), 0, vec![3; 5]);
+    assert!(cache.get(&a, 0).is_some(), "recently read a must remain cached");
+    assert!(cache.get(&b, 0).is_none(), "least recently used b must be evicted");
+    assert!(cache.get(&c, 0).is_some());
+}
+
+#[test]
+fn live_detects_same_length_run_reset_and_bounds_stream_window() {
+    use lace_widgets::agent::{EntryKind, TranscriptModel};
+    use std::collections::BTreeMap;
+    use weave_agent_ui::TranscriptBinding;
+    use weave_agent_ui::views::{Live, MAX_LIVE_FRAMES};
+
+    let mut live = Live::default();
+    let mut binding = TranscriptBinding::new("n1");
+    let mut model = TranscriptModel::new();
+    let displays = BTreeMap::new();
+
+    // First run with 2 frames.
+    let run1 = vec![("transcript".into(), json!("first ")), ("transcript".into(), json!("run"))];
+    live.observe("n1", "computing", &run1, &displays);
+    let node1 = &live.nodes["n1"];
+    let epoch1 = node1.run_epoch;
+    binding.apply_stream_window(epoch1, node1.stream_base, &node1.streams, &mut model);
+
+    // Second run with the SAME length (2) but different content.
+    let run2 = vec![("transcript".into(), json!("second ")), ("transcript".into(), json!("attempt"))];
+    live.observe("n1", "computing", &run2, &displays);
+    let node2 = &live.nodes["n1"];
+    assert_eq!(node2.run_epoch, epoch1 + 1, "same-length reset must bump run_epoch");
+    binding.apply_stream_window(node2.run_epoch, node2.stream_base, &node2.streams, &mut model);
+
+    let texts: Vec<String> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntryKind::Message { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, vec!["first run", "second attempt"]);
+
+    // Exceed MAX_LIVE_FRAMES and verify LiveNode.streams stays bounded.
+    let many: Vec<(String, serde_json::Value)> =
+        (0..MAX_LIVE_FRAMES + 500).map(|i| ("transcript".into(), json!(format!("{i}")))).collect();
+    live.observe("n1", "computing", &many, &displays);
+    let node3 = &live.nodes["n1"];
+    assert_eq!(node3.streams.len(), MAX_LIVE_FRAMES);
+    assert_eq!(node3.stream_base, 500);
+    assert_eq!(node3.total_frames, MAX_LIVE_FRAMES + 500);
+}

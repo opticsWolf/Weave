@@ -442,7 +442,9 @@ fn differ(want: &J, got: &Value, tol: f64) -> Option<String> {
         J::Number(n) => {
             if n.is_i64() || n.is_u64() {
                 match got {
-                    Value::Int(i) if Some(*i) == n.as_i64() || Some(*i as u64) == n.as_u64() => None,
+                    Value::Int(i) if Some(*i) == n.as_i64() || (*i >= 0 && Some(*i as u64) == n.as_u64()) => {
+                        None
+                    }
                     Value::Int(i) => Some(format!("want {n}, got {i}")),
                     Value::Float(f) if close(*f, n.as_f64().unwrap_or(f64::NAN), tol) => None,
                     other => Some(format!("want {n}, got {}", short(other))),
@@ -456,7 +458,7 @@ fn differ(want: &J, got: &Value, tol: f64) -> Option<String> {
                 }
             }
         }
-        J::String(s) if s.starts_with("__") => {
+        J::String(s) if matches!(s.as_str(), "__nan__" | "__inf__" | "__-inf__") => {
             let want = json_float(want).unwrap_or(f64::NAN);
             match got {
                 Value::Float(f) if close(*f, want, tol) => None,
@@ -468,5 +470,22 @@ fn differ(want: &J, got: &Value, tol: f64) -> Option<String> {
             other => Some(format!("want {s:?}, got {}", short(other))),
         },
         J::Null => (!matches!(got, Value::None)).then(|| format!("want null, got {}", short(got))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn differ_preserves_double_underscore_strings_and_rejects_negative_u64_wrap() {
+        assert!(differ(&json!("__init__"), &Value::str("__init__"), 1e-9).is_none());
+        assert!(differ(&json!("__main__"), &Value::Float(f64::NAN), 1e-9).is_some());
+        assert!(differ(&json!("__nan__"), &Value::Float(f64::NAN), 1e-9).is_none());
+        assert!(differ(&json!("__inf__"), &Value::Float(f64::INFINITY), 1e-9).is_none());
+        assert!(differ(&json!("__-inf__"), &Value::Float(f64::NEG_INFINITY), 1e-9).is_none());
+        assert!(differ(&json!(u64::MAX), &Value::Int(-1), 1e-9).is_some());
+        assert!(differ(&json!(42u64), &Value::Int(42), 1e-9).is_none());
     }
 }

@@ -54,7 +54,9 @@ pub enum Placement {
     Form,
     /// An unknown surface: a dock showing `render_unknown_dock_fallback`.
     UnknownDock { id: String },
-    /// A control kind with no native renderer: `render_opaque_fallback`.
+    /// A control kind with no native renderer: `render_opaque_fallback`
+    /// (generic native control renderers for `ui.controls` are deferred until
+    /// specific control kinds are standardized beyond opaque fallback).
     OpaqueControl,
 }
 

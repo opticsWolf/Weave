@@ -1726,7 +1726,8 @@ contract = "weave-node 1.0"
         // to the set's namespace; the controls it lacks fall back, named.
         let registry = crate::ui::UiRegistry::with_contract_surfaces(["model_picker"]);
         let mut report = Vec::new();
-        let binding = registry.bind(&m, &mut report).unwrap();
+        let binding =
+            registry.bind(&m.full_id(), m.ui.as_ref().unwrap(), m.rpc.as_deref().unwrap(), &mut report);
         assert_eq!(binding.namespace, "agent");
         assert!(binding.surfaces.iter().all(|s| s.fallback.is_none()), "{binding:?}");
         assert_eq!(binding.controls[0].fallback, None);
@@ -1745,7 +1746,8 @@ contract = "weave-node 1.0"
         let m = m.unwrap_or_else(|| panic!("{findings:?}"));
         let registry = crate::ui::UiRegistry::with_contract_surfaces([]);
         let mut report = Vec::new();
-        let binding = registry.bind(&m, &mut report).unwrap();
+        let binding =
+            registry.bind(&m.full_id(), m.ui.as_ref().unwrap(), m.rpc.as_deref().unwrap(), &mut report);
         assert_eq!(binding.surfaces[0].fallback, None);
         assert_eq!(binding.surfaces[1].fallback, Some(crate::ui::UiFallback::UnknownDock));
         assert_eq!(report.len(), 1, "{report:?}");

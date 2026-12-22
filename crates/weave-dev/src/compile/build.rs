@@ -414,6 +414,16 @@ pub fn bundle_plugin_sets(
     out_dir: &Path,
 ) -> Result<Vec<PathBuf>, CompileError> {
     let fail = |path: &Path, e: std::io::Error| CompileError::Build(format!("{}: {e}", path.display()));
+    let mut seen_folders: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
+    for set in sets {
+        let folder = set.folder();
+        if let Some(prev) = seen_folders.insert(folder.clone(), set.id.as_str()) {
+            return Err(CompileError::Build(format!(
+                "plugin sets `{prev}` and `{}` map to the same bundle folder `{folder}`",
+                set.id
+            )));
+        }
+    }
     let mut copied: Vec<PathBuf> = Vec::new();
     for set in sets {
         if !set.root.join(weave_plugin::FILE_NAME).is_file() {
@@ -642,7 +652,7 @@ mod tests {
         fake_set(&src);
         let out = tmp.path().join("out");
         let copied = bundle_plugin_sets(&[set_spec("opticswolf/silk", &src)], &out).unwrap();
-        let set = out.join(PLUGINS_DIR).join("opticswolf-silk");
+        let set = out.join(PLUGINS_DIR).join("opticswolf__silk");
         assert!(set.join("weave-plugin.toml").is_file());
         assert_eq!(std::fs::read(set.join("bin").join("silk-weave-plugin.exe")).unwrap(), b"\0bin");
         assert!(!set.join(".git").exists(), "hidden entries stay behind");
@@ -659,7 +669,7 @@ mod tests {
         let src = tmp.path().join("silk");
         fake_set(&src);
         let out = tmp.path().join("out");
-        let stale = out.join(PLUGINS_DIR).join("opticswolf-silk").join("old.dll");
+        let stale = out.join(PLUGINS_DIR).join("opticswolf__silk").join("old.dll");
         std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
         std::fs::write(&stale, "old").unwrap();
         bundle_plugin_sets(&[set_spec("opticswolf/silk", &src)], &out).unwrap();
@@ -671,6 +681,22 @@ mod tests {
         let tmp = Scratch::new("no-manifest");
         let err = bundle_plugin_sets(&[set_spec("a/b", tmp.path())], &tmp.path().join("out")).unwrap_err();
         assert!(err.to_string().contains("weave-plugin.toml"), "{err}");
+    }
+
+    #[test]
+    fn hyphenated_set_ids_do_not_collide_when_bundled() {
+        let tmp = Scratch::new("no-collide");
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        fake_set(&a);
+        fake_set(&b);
+        let out = tmp.path().join("out");
+        let spec_a = set_spec("a/b-c", &a);
+        let spec_b = set_spec("a-b/c", &b);
+        assert_ne!(spec_a.folder(), spec_b.folder());
+        bundle_plugin_sets(&[spec_a, spec_b], &out).unwrap();
+        assert!(out.join(PLUGINS_DIR).join("a__b-c").join("weave-plugin.toml").is_file());
+        assert!(out.join(PLUGINS_DIR).join("a-b__c").join("weave-plugin.toml").is_file());
     }
 
     #[test]

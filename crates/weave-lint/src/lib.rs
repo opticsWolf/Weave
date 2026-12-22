@@ -544,6 +544,22 @@ fn fact_type_ok(ty: &str, value: &J) -> bool {
     }
 }
 
+fn exact_int(value: &J) -> Option<i128> {
+    value.as_i64().map(i128::from).or_else(|| value.as_u64().map(i128::from))
+}
+
+fn number_cmp_f64(value: &J, bound: f64) -> Option<std::cmp::Ordering> {
+    if let Some(a) = exact_int(value)
+        && bound.is_finite()
+        && bound.fract() == 0.0
+        && bound >= i64::MIN as f64
+        && bound <= u64::MAX as f64
+    {
+        return Some(a.cmp(&(bound as i128)));
+    }
+    value.as_f64()?.partial_cmp(&bound)
+}
+
 /// Whether *value* fits a declared structure fact: its type, options and
 /// numeric bounds.
 fn fact_value_ok(fact: &weave_core::declaration::StructureFact, value: &J) -> Result<(), String> {
@@ -558,14 +574,12 @@ fn fact_value_ok(fact: &weave_core::declaration::StructureFact, value: &J) -> Re
         return Err(format!("{value} is not one of {}", choices.join(", ")));
     }
     if let Some(lo) = fact.minimum
-        && let Some(x) = value.as_f64()
-        && x < lo
+        && number_cmp_f64(value, lo) == Some(std::cmp::Ordering::Less)
     {
         return Err(format!("{value} is below the declared minimum {lo}"));
     }
     if let Some(hi) = fact.maximum
-        && let Some(x) = value.as_f64()
-        && x > hi
+        && number_cmp_f64(value, hi) == Some(std::cmp::Ordering::Greater)
     {
         return Err(format!("{value} is above the declared maximum {hi}"));
     }
@@ -1756,5 +1770,23 @@ mod tests {
         wrong.examples[0]["outputs"]["value"] = json!(8);
         let got = run_examples(&[wrong], &Options::default());
         assert_eq!(rules(&got), ["WL202"], "{got:#?}");
+    }
+
+    #[test]
+    fn fact_value_ok_compares_large_integers_exactly() {
+        let two_53: f64 = 9_007_199_254_740_992.0;
+        let max_fact = StructureFact {
+            name: "n".into(),
+            datatype: "int".into(),
+            source: None,
+            minimum: Some(-two_53),
+            maximum: Some(two_53),
+            options: None,
+            default: None,
+            doc: None,
+        };
+        assert!(fact_value_ok(&max_fact, &json!(9_007_199_254_740_992i64)).is_ok());
+        assert!(fact_value_ok(&max_fact, &json!(9_007_199_254_740_993i64)).is_err());
+        assert!(fact_value_ok(&max_fact, &json!(-9_007_199_254_740_993i64)).is_err());
     }
 }

@@ -177,10 +177,24 @@ impl TranscriptSink for ViewSink<'_, '_> {
     }
 
     fn next_chunk(&mut self, id: EntryId) -> Result<Option<ChunkRequest>, TranscriptError> {
-        // The view has no public "next chunk"; ask the model a copy would
-        // give, then mark it in flight on the view by re-expanding.
-        let mut model = self.view.model().clone();
-        let request = model.next_chunk(id)?;
+        let Some(entry) = self.view.model().entry(id) else {
+            return Err(TranscriptError::UnknownEntry(id));
+        };
+        let request = match &entry.kind {
+            EntryKind::ToolCall { output: Some(o), .. } if o.is_offloaded() => {
+                if o.pending().is_some() || o.is_complete() {
+                    None
+                } else if let Some(blob) = o.blob() {
+                    let offset = o.loaded_bytes();
+                    let len = o.size().saturating_sub(offset).min(agent_ui::MAX_BLOB_CHUNK);
+                    (len > 0).then(|| ChunkRequest { entry: id, blob: blob.clone(), offset, len })
+                } else {
+                    None
+                }
+            }
+            EntryKind::ToolCall { .. } => return Err(TranscriptError::NotOffloaded(id)),
+            _ => return Err(TranscriptError::WrongKind(id)),
+        };
         if request.is_some() {
             self.view.set_folded(id, false, self.cx)?;
         }
@@ -200,8 +214,8 @@ impl TranscriptSink for ViewSink<'_, '_> {
     }
 }
 
-/// Fetched blob chunks, by hash and offset, within a byte budget: the oldest
-/// chunk goes first when a new one does not fit.
+/// Fetched blob chunks, by hash and offset, within a byte budget: least
+/// recently used chunk goes first when a new one does not fit.
 #[derive(Debug)]
 pub struct BlobCache {
     chunks: HashMap<(BlobHash, u64), Vec<u8>>,
@@ -221,11 +235,21 @@ impl BlobCache {
         BlobCache { chunks: HashMap::new(), order: VecDeque::new(), bytes: 0, budget, hits: 0, fetches: 0 }
     }
 
-    pub fn get(&self, hash: &BlobHash, offset: u64) -> Option<&[u8]> {
-        self.chunks.get(&(hash.clone(), offset)).map(Vec::as_slice)
+    pub fn get(&mut self, hash: &BlobHash, offset: u64) -> Option<&[u8]> {
+        let key = (hash.clone(), offset);
+        if !self.chunks.contains_key(&key) {
+            return None;
+        }
+        self.order.retain(|k| k != &key);
+        self.order.push_back(key.clone());
+        self.chunks.get(&key).map(Vec::as_slice)
     }
 
     pub fn insert(&mut self, hash: BlobHash, offset: u64, bytes: Vec<u8>) {
+        // Never drain cached entries for a chunk that cannot fit in the budget.
+        if bytes.len() > self.budget {
+            return;
+        }
         let key = (hash, offset);
         if let Some(old) = self.chunks.remove(&key) {
             self.bytes -= old.len();
@@ -237,11 +261,9 @@ impl BlobCache {
                 self.bytes -= old.len();
             }
         }
-        if bytes.len() <= self.budget {
-            self.bytes += bytes.len();
-            self.order.push_back(key.clone());
-            self.chunks.insert(key, bytes);
-        }
+        self.bytes += bytes.len();
+        self.order.push_back(key.clone());
+        self.chunks.insert(key, bytes);
     }
 
     /// Forget every chunk of *hash*; returns the bytes freed.
@@ -297,6 +319,10 @@ pub struct TranscriptBinding {
     /// How many of the node's live `(port, value)` frames this binding has
     /// applied, for the current run.
     applied: usize,
+    /// Run epoch last applied (from `LiveNode::run_epoch`).
+    epoch: u64,
+    first_frame: Option<(String, J)>,
+    last_frame: Option<(String, J)>,
     pub cache: BlobCache,
     /// Deltas and events the binding could not apply (an update for an
     /// entry it never saw); the surface shows the count.
@@ -663,15 +689,55 @@ impl TranscriptBinding {
 
     /// Apply the node's live frames not yet applied: *streams* is the
     /// node's `(port, value)` list for its current run (`NodeView::streams`).
-    /// A shorter list than last time is a new run. Returns how many
-    /// `transcript` values it applied.
+    /// Detects resets by length shrinkage or changed head/tail frame. Returns
+    /// how many `transcript` values it applied.
     pub fn apply_streams(&mut self, streams: &[(String, J)], sink: &mut impl TranscriptSink) -> usize {
-        if streams.len() < self.applied {
+        let reset = streams.len() < self.applied
+            || self.first_frame.as_ref().is_some_and(|first| streams.first().is_some_and(|cur| cur != first))
+            || (streams.len() == self.applied
+                && !streams.is_empty()
+                && self.last_frame.as_ref() != streams.last());
+        if reset {
             self.close(sink);
             self.applied = 0;
+            self.first_frame = streams.first().cloned();
+            self.last_frame = None;
         }
+        if self.first_frame.is_none() {
+            self.first_frame = streams.first().cloned();
+        }
+        let n = self.apply_slice(&streams[self.applied..], sink);
+        self.applied = streams.len();
+        self.last_frame = streams.last().cloned();
+        n
+    }
+
+    /// Apply frames from a bounded [`crate::views::LiveNode`] window starting
+    /// at offset `base` in run `epoch`.
+    pub fn apply_stream_window(
+        &mut self,
+        epoch: u64,
+        base: usize,
+        streams: &[(String, J)],
+        sink: &mut impl TranscriptSink,
+    ) -> usize {
+        let total = base + streams.len();
+        if epoch != self.epoch || total < self.applied {
+            self.close(sink);
+            self.epoch = epoch;
+            self.applied = 0;
+            self.first_frame = None;
+            self.last_frame = None;
+        }
+        let start = self.applied.saturating_sub(base).min(streams.len());
+        let n = self.apply_slice(&streams[start..], sink);
+        self.applied = total;
+        n
+    }
+
+    fn apply_slice(&mut self, frames: &[(String, J)], sink: &mut impl TranscriptSink) -> usize {
         let mut n = 0;
-        for (port, value) in &streams[self.applied..] {
+        for (port, value) in frames {
             if port != agent_ui::TRANSCRIPT_PORT {
                 continue;
             }
@@ -683,7 +749,6 @@ impl TranscriptBinding {
                 Err(_) => self.skipped += 1,
             }
         }
-        self.applied = streams.len();
         n
     }
 

@@ -75,7 +75,7 @@ pub struct StaticPluginSpec {
 }
 
 /// A plugin set a compiled app carries next to its executable
-/// (`<out>/plugins/<publisher>-<id>/`) and loads when it starts.
+/// (`<out>/plugins/<publisher>__<id>/`) and loads when it starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginSetSpec {
     /// `publisher/id` (`opticswolf/silk`).
@@ -85,14 +85,15 @@ pub struct PluginSetSpec {
     /// The kinds the graph uses from it; empty for a set carried only
     /// because another one requires it.
     pub kinds: Vec<String>,
-    /// The sets it requires, as its manifest spells them.
+    /// The sets it requires, as `id <semver-range>`.
     pub requires: Vec<String>,
 }
 
 impl PluginSetSpec {
     /// The folder name the set gets under `<out>/plugins/`.
+    /// Uses `__` so hyphenated ids like `a/b-c` and `a-b/c` never collide.
     pub fn folder(&self) -> String {
-        self.id.replace(['/', '\\'], "-")
+        self.id.replace(['/', '\\'], "__")
     }
 }
 

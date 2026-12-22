@@ -92,7 +92,12 @@ pub(super) fn load_set(
         )),
     }
 
-    let ui = host.native_ui.bind(&planned.manifest, &mut findings);
+    let ui = planned
+        .manifest
+        .ui
+        .as_ref()
+        .zip(planned.manifest.rpc.as_deref())
+        .map(|(decl, ns)| host.native_ui.bind(&planned.manifest.full_id(), decl, ns, &mut findings));
     line.outcome = Outcome::Loaded;
     line.kinds = all;
     line.findings = findings.clone();
