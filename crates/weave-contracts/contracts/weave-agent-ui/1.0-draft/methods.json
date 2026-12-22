@@ -1,0 +1,1561 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "weave-agent-ui 1.0-draft",
+  "contract": "weave-agent-ui 1.0-draft",
+  "manifest": "weave-agent-ui/1",
+  "limits": {
+    "max_page_entries": 50,
+    "max_page_bytes": 262144,
+    "inline_limit": 4096,
+    "preview_bytes": 4096,
+    "max_blob_chunk": 262144,
+    "max_delta_hz": 30
+  },
+  "surfaces": [
+    {
+      "name": "transcript",
+      "methods": [
+        "history.page",
+        "blob.get"
+      ],
+      "live": [
+        "stream:transcript"
+      ]
+    },
+    {
+      "name": "composer",
+      "methods": [
+        "prompt.submit",
+        "prompt.cancel"
+      ]
+    },
+    {
+      "name": "decisions",
+      "methods": [
+        "decision.list",
+        "decision.resolve"
+      ],
+      "events": [
+        "decisions"
+      ]
+    },
+    {
+      "name": "run_queue",
+      "methods": [
+        "run.list",
+        "run.action",
+        "grant.list",
+        "grant.set"
+      ]
+    },
+    {
+      "name": "agent_body",
+      "methods": [
+        "run.list",
+        "run.action"
+      ],
+      "live": [
+        "stream:transcript"
+      ]
+    },
+    {
+      "name": "controls",
+      "methods": []
+    }
+  ],
+  "methods": [
+    {
+      "name": "history.page",
+      "surface": "transcript",
+      "read_only": true,
+      "summary": "A bounded page of a session's transcript, oldest first: at most 50 entries and 256 KiB; bodies over 4 KiB arrive as previews with a BLAKE3 hash.",
+      "params": {
+        "$ref": "#/$defs/history_page_params"
+      },
+      "result": {
+        "$ref": "#/$defs/history_page"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent",
+          "before": "c-120",
+          "limit": 50
+        },
+        "result": {
+          "session": "conv-1",
+          "before": "c-118",
+          "entries": [
+            {
+              "id": "e-118",
+              "role": "user",
+              "at": "2026-12-22T10:00:00Z",
+              "body": {
+                "type": "message",
+                "content": {
+                  "kind": "inline",
+                  "text": "Summarise the log."
+                }
+              }
+            },
+            {
+              "id": "e-119",
+              "role": "assistant",
+              "body": {
+                "type": "tool_call",
+                "call": "c1",
+                "tool": "fs.read",
+                "args": {
+                  "kind": "inline",
+                  "text": "{\"path\": \"run.log\"}",
+                  "mime": "application/json"
+                }
+              }
+            },
+            {
+              "id": "e-120",
+              "role": "tool",
+              "body": {
+                "type": "tool_result",
+                "call": "c1",
+                "tool": "fs.read",
+                "content": {
+                  "kind": "blob",
+                  "preview": "line 1\nline 2\n",
+                  "size": 1048576,
+                  "mime": "text/plain",
+                  "blob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              }
+            },
+            {
+              "id": "e-121",
+              "role": "assistant",
+              "body": {
+                "type": "message",
+                "content": {
+                  "kind": "inline",
+                  "text": "The run failed at step 3 [1]."
+                },
+                "citations": [
+                  {
+                    "label": "1",
+                    "target": "file:///run.log#L3"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "blob.get",
+      "surface": "transcript",
+      "read_only": true,
+      "summary": "Bytes offset .. offset + len of a blob, len at most 256 KiB, as base64; fewer at the blob's end.",
+      "params": {
+        "$ref": "#/$defs/blob_get"
+      },
+      "result": {
+        "$ref": "#/$defs/blob_chunk"
+      },
+      "example": {
+        "params": {
+          "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "offset": 0,
+          "len": 262144
+        },
+        "result": {
+          "hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "offset": 1048570,
+          "len": 6,
+          "size": 1048576,
+          "data": "bGluZSA5"
+        }
+      }
+    },
+    {
+      "name": "prompt.submit",
+      "surface": "composer",
+      "read_only": false,
+      "summary": "Submit a prompt to an agent node: start a run, queue it, steer the active run, or interrupt it.",
+      "params": {
+        "$ref": "#/$defs/prompt_submit"
+      },
+      "result": {
+        "$ref": "#/$defs/submitted"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent",
+          "text": "Fix the failing test.",
+          "mode": "queue",
+          "attachments": [
+            {
+              "name": "trace.txt",
+              "content": {
+                "kind": "inline",
+                "text": "panicked at ..."
+              }
+            }
+          ]
+        },
+        "result": {
+          "queued": "q-3"
+        }
+      }
+    },
+    {
+      "name": "prompt.cancel",
+      "surface": "composer",
+      "read_only": false,
+      "summary": "Stop the node's active run: after the current turn, or at once with force.",
+      "params": {
+        "$ref": "#/$defs/prompt_cancel"
+      },
+      "result": {
+        "$ref": "#/$defs/ack"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent",
+          "force": true
+        },
+        "result": {}
+      }
+    },
+    {
+      "name": "decision.list",
+      "surface": "decisions",
+      "read_only": true,
+      "summary": "Pending approvals, for one node or all.",
+      "params": {
+        "$ref": "#/$defs/decision_list_params"
+      },
+      "result": {
+        "$ref": "#/$defs/decision_list"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent"
+        },
+        "result": {
+          "decisions": [
+            {
+              "id": "d-7",
+              "uid": "n-agent",
+              "agent": "coder",
+              "tool": "fs.write",
+              "args": {
+                "kind": "inline",
+                "text": "{\"path\": \"src/lib.rs\"}",
+                "mime": "application/json"
+              },
+              "reason": "writes outside the scratch folder",
+              "chain": [
+                "planner",
+                "coder"
+              ],
+              "preview": {
+                "kind": "diff",
+                "path": "src/lib.rs",
+                "diff": {
+                  "kind": "inline",
+                  "text": "-a\n+b\n"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "decision.resolve",
+      "surface": "decisions",
+      "read_only": false,
+      "summary": "Answer a pending approval: allow once, allow for the run, deny, or always allow.",
+      "params": {
+        "$ref": "#/$defs/decision_resolve"
+      },
+      "result": {
+        "$ref": "#/$defs/ack"
+      },
+      "example": {
+        "params": {
+          "id": "d-7",
+          "verdict": "deny",
+          "note": "write to the scratch folder instead"
+        },
+        "result": {}
+      }
+    },
+    {
+      "name": "run.list",
+      "surface": "run_queue",
+      "read_only": true,
+      "summary": "Each agent node's run state, queue, workers and last outcome.",
+      "params": {
+        "$ref": "#/$defs/run_list_params"
+      },
+      "result": {
+        "$ref": "#/$defs/run_list"
+      },
+      "example": {
+        "params": {},
+        "result": {
+          "runs": [
+            {
+              "uid": "n-agent",
+              "label": "Coder",
+              "state": "running",
+              "run": "r-9",
+              "queue": [
+                {
+                  "id": "q-3",
+                  "text": "Fix the failing test.",
+                  "mode": "queue"
+                }
+              ],
+              "workers": [
+                {
+                  "id": "w-1",
+                  "label": "tester",
+                  "state": "idle"
+                }
+              ]
+            },
+            {
+              "uid": "n-review",
+              "label": "Reviewer",
+              "state": "idle",
+              "outcome": {
+                "kind": "rounds_exhausted",
+                "rounds": 40
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "run.action",
+      "surface": "run_queue",
+      "read_only": false,
+      "summary": "A run command: send, queue, steer, interrupt, soft or force stop, clear, continue, set a queued item's mode, remove it, or steer or stop a worker.",
+      "params": {
+        "$ref": "#/$defs/run_action_params"
+      },
+      "result": {
+        "$ref": "#/$defs/ack"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent",
+          "action": {
+            "action": "worker",
+            "worker": "w-1",
+            "op": {
+              "op": "steer",
+              "text": "skip the slow tests"
+            }
+          }
+        },
+        "result": {}
+      }
+    },
+    {
+      "name": "grant.list",
+      "surface": "run_queue",
+      "read_only": true,
+      "summary": "Access and whitelist rows: standing grants, pins and tools, set-wide and for a node.",
+      "params": {
+        "$ref": "#/$defs/grant_list_params"
+      },
+      "result": {
+        "$ref": "#/$defs/grant_list"
+      },
+      "example": {
+        "params": {
+          "uid": "n-agent"
+        },
+        "result": {
+          "grants": [
+            {
+              "id": "g-1",
+              "kind": "grant",
+              "subject": "fs.write",
+              "scope": "src/**",
+              "granted_by": "always",
+              "enabled": true
+            },
+            {
+              "id": "t-fs.read",
+              "kind": "tool",
+              "subject": "fs.read",
+              "group": "fs",
+              "uid": "n-agent",
+              "floor": "read",
+              "enabled": true
+            },
+            {
+              "id": "p-1",
+              "kind": "pin",
+              "subject": "tool.wasm",
+              "scope": "0123456789ab",
+              "expires": "2027-01-01T00:00:00Z",
+              "enabled": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "grant.set",
+      "surface": "run_queue",
+      "read_only": false,
+      "summary": "Turn an access or whitelist row on or off; off revokes a grant or pin.",
+      "params": {
+        "$ref": "#/$defs/grant_set"
+      },
+      "result": {
+        "$ref": "#/$defs/ack"
+      },
+      "example": {
+        "params": {
+          "id": "t-fs.read",
+          "enabled": false,
+          "uid": "n-agent"
+        },
+        "result": {}
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "decisions",
+      "surface": "decisions",
+      "display": "decisions",
+      "summary": "A node's pending decisions in full, from a detached run's display frame named decisions; relayed as the notification <namespace>.decisions.",
+      "payload": {
+        "$ref": "#/$defs/decisions_event"
+      },
+      "example": {
+        "uid": "n-agent",
+        "pending": [
+          {
+            "id": "d-7",
+            "uid": "n-agent",
+            "agent": "coder",
+            "tool": "fs.write",
+            "args": {
+              "kind": "inline",
+              "text": "{\"path\": \"src/lib.rs\"}",
+              "mime": "application/json"
+            },
+            "reason": "writes outside the scratch folder",
+            "chain": [
+              "planner",
+              "coder"
+            ],
+            "preview": {
+              "kind": "diff",
+              "path": "src/lib.rs",
+              "diff": {
+                "kind": "inline",
+                "text": "-a\n+b\n"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "stream": {
+    "port": "transcript",
+    "summary": "A detached run's stream frames on port transcript: a string appends text to the newest entry (coalesced to at most 30 Hz, byte-exact); an object is a transcript event, relayed after pending text is flushed.",
+    "value": {
+      "$ref": "#/$defs/transcript_delta"
+    },
+    "examples": [
+      "Partial answer te",
+      {
+        "kind": "entry",
+        "entry": {
+          "id": "e-122",
+          "role": "assistant",
+          "body": {
+            "type": "message",
+            "content": {
+              "kind": "inline",
+              "text": ""
+            }
+          }
+        }
+      },
+      {
+        "kind": "update",
+        "entry": {
+          "id": "e-120",
+          "role": "tool",
+          "body": {
+            "type": "tool_result",
+            "call": "c1",
+            "tool": "fs.read",
+            "content": {
+              "kind": "blob",
+              "preview": "line 1\nline 2\n",
+              "size": 1048576,
+              "mime": "text/plain",
+              "blob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "errors": [
+    {
+      "code": -32020,
+      "name": "NOT_FOUND",
+      "summary": "No such node, session, run, decision, grant or queue item."
+    },
+    {
+      "code": -32021,
+      "name": "UNKNOWN_BLOB",
+      "summary": "A blob.get for a hash the plugin does not hold."
+    },
+    {
+      "code": -32022,
+      "name": "LIMIT",
+      "summary": "A request over a bound: a chunk over 256 KiB or of zero bytes."
+    },
+    {
+      "code": -32023,
+      "name": "REFUSED",
+      "summary": "The plugin refused: a decision already resolved, nothing to stop."
+    }
+  ],
+  "$defs": {
+    "blob_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "BLAKE3 hash, 64 lowercase hex digits"
+    },
+    "content": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "inline"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "mime": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "blob"
+            },
+            "preview": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "mime": {
+              "type": "string"
+            },
+            "blob": {
+              "$ref": "#/$defs/blob_hash"
+            }
+          },
+          "required": [
+            "kind",
+            "preview",
+            "size",
+            "mime",
+            "blob"
+          ]
+        }
+      ]
+    },
+    "citation": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "target"
+      ]
+    },
+    "entry_body": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "message"
+            },
+            "content": {
+              "$ref": "#/$defs/content"
+            },
+            "citations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/citation"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "content"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "tool_call"
+            },
+            "call": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            },
+            "args": {
+              "$ref": "#/$defs/content"
+            }
+          },
+          "required": [
+            "type",
+            "call",
+            "tool",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "tool_result"
+            },
+            "call": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            },
+            "is_error": {
+              "type": "boolean"
+            },
+            "content": {
+              "$ref": "#/$defs/content"
+            }
+          },
+          "required": [
+            "type",
+            "call",
+            "tool",
+            "content"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "notice"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ]
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant",
+            "system",
+            "tool"
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "body": {
+          "$ref": "#/$defs/entry_body"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "body"
+      ]
+    },
+    "transcript_event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "entry"
+            },
+            "entry": {
+              "$ref": "#/$defs/entry"
+            }
+          },
+          "required": [
+            "kind",
+            "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "update"
+            },
+            "entry": {
+              "$ref": "#/$defs/entry"
+            }
+          },
+          "required": [
+            "kind",
+            "entry"
+          ]
+        }
+      ]
+    },
+    "transcript_delta": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/transcript_event"
+        }
+      ]
+    },
+    "submit_mode": {
+      "type": "string",
+      "enum": [
+        "send",
+        "queue",
+        "steer",
+        "interrupt"
+      ]
+    },
+    "attachment": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "content": {
+          "$ref": "#/$defs/content"
+        }
+      },
+      "required": [
+        "name",
+        "content"
+      ]
+    },
+    "decision_preview": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "diff"
+            },
+            "path": {
+              "type": "string"
+            },
+            "diff": {
+              "$ref": "#/$defs/content"
+            }
+          },
+          "required": [
+            "kind",
+            "diff"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "dry_run"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "detail": {
+              "$ref": "#/$defs/content"
+            }
+          },
+          "required": [
+            "kind",
+            "summary"
+          ]
+        }
+      ]
+    },
+    "decision": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "args": {
+          "$ref": "#/$defs/content"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "chain": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "preview": {
+          "$ref": "#/$defs/decision_preview"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "tool",
+        "args"
+      ]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "allow_run",
+        "deny",
+        "always"
+      ]
+    },
+    "queue_mode": {
+      "type": "string",
+      "enum": [
+        "queue",
+        "steer",
+        "interrupt"
+      ]
+    },
+    "queue_item": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/queue_mode"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ]
+    },
+    "worker": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "idle",
+            "stopped"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "state"
+      ]
+    },
+    "run_outcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "completed"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "stopped"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "failed"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "rounds_exhausted"
+            },
+            "rounds": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "rounds"
+          ]
+        }
+      ]
+    },
+    "run_row": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "running",
+            "waiting",
+            "stopping"
+          ]
+        },
+        "run": {
+          "type": "string"
+        },
+        "queue": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/queue_item"
+          }
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/worker"
+          }
+        },
+        "outcome": {
+          "$ref": "#/$defs/run_outcome"
+        }
+      },
+      "required": [
+        "uid",
+        "state"
+      ]
+    },
+    "worker_op": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "steer"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "stop"
+            }
+          },
+          "required": [
+            "op"
+          ]
+        }
+      ]
+    },
+    "run_action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "send"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "queue"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "steer"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "interrupt"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "soft_stop"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "force_stop"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "clear"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "continue"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "set_mode"
+            },
+            "item": {
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/$defs/queue_mode"
+            }
+          },
+          "required": [
+            "action",
+            "item",
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "remove"
+            },
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "item"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "const": "worker"
+            },
+            "worker": {
+              "type": "string"
+            },
+            "op": {
+              "$ref": "#/$defs/worker_op"
+            }
+          },
+          "required": [
+            "action",
+            "worker",
+            "op"
+          ]
+        }
+      ]
+    },
+    "grant": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "grant",
+            "pin",
+            "tool"
+          ]
+        },
+        "subject": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "granted_by": {
+          "type": "string"
+        },
+        "expires": {
+          "type": "string"
+        },
+        "floor": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "subject",
+        "enabled"
+      ]
+    },
+    "ack": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "description": "an acknowledgement: {}"
+    },
+    "history_page_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "uid"
+      ]
+    },
+    "history_page": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          },
+          "maxItems": 50
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "entries"
+      ]
+    },
+    "blob_get": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/blob_hash"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "hash",
+        "offset",
+        "len"
+      ]
+    },
+    "blob_chunk": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "$ref": "#/$defs/blob_hash"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "data": {
+          "type": "string",
+          "description": "standard base64 with padding"
+        }
+      },
+      "required": [
+        "hash",
+        "offset",
+        "len",
+        "size",
+        "data"
+      ]
+    },
+    "prompt_submit": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/submit_mode"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          }
+        }
+      },
+      "required": [
+        "uid",
+        "text"
+      ]
+    },
+    "submitted": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "queued": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "prompt_cancel": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "uid"
+      ]
+    },
+    "decision_list_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "decision_list": {
+      "type": "object",
+      "properties": {
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/decision"
+          }
+        }
+      },
+      "required": [
+        "decisions"
+      ]
+    },
+    "decision_resolve": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "verdict"
+      ]
+    },
+    "decisions_event": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/decision"
+          }
+        }
+      },
+      "required": [
+        "uid",
+        "pending"
+      ]
+    },
+    "run_list_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "run_list": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/run_row"
+          }
+        }
+      },
+      "required": [
+        "runs"
+      ]
+    },
+    "run_action_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/run_action"
+        }
+      },
+      "required": [
+        "uid",
+        "action"
+      ]
+    },
+    "grant_list_params": {
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    "grant_list": {
+      "type": "object",
+      "properties": {
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        }
+      },
+      "required": [
+        "grants"
+      ]
+    },
+    "grant_set": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "enabled"
+      ]
+    }
+  }
+}

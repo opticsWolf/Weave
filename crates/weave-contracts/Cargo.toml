@@ -1,6 +1,6 @@
 [package]
 name = "weave-contracts"
-description = "Weave's contract revision table: every revision of every contract (weave-node, weave-control, weave-ops, weave-plugin), its status, its frozen files and its binder."
+description = "Weave's contract revision table: every revision of every contract (weave-node, weave-control, weave-ops, weave-plugin, weave-agent-ui), its status, its frozen files and its binder."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,11 @@ rust-version.workspace = true
 
 [dependencies]
 sha2.workspace = true
+# `agent_ui`: the weave-agent-ui/1 wire types, shared with agent plugins.
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 wit-parser = "0.239"
 # `tests/sdk_headers.rs` pins `weave-protocol`'s `#[repr(C)]` structs, its
 # revision constant and its value tags to `weave_node.h`, so the ABI the host

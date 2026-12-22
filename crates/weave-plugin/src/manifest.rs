@@ -818,7 +818,7 @@ fn read_ui(read: &mut Read<'_>, raw: &Raw<RawUi>, has_namespace: bool) -> Option
     };
     read.unknown("ui", &["contract", "surfaces", "controls"]);
     let contract = read.str(&ui.contract, "contract", "ui", true)?;
-    if contract != UI_CONTRACT {
+    if !weave_contracts::agent_ui::known_contract(&contract) {
         read.error(
             "WL329",
             "ui.contract",
@@ -1690,5 +1690,86 @@ contract = "weave-node 1.0"
         assert!(!findings.iter().any(|f| f.severity == Severity::Error), "{findings:?}");
         let m = m.unwrap_or_else(|| panic!("{findings:?}"));
         assert_eq!(m.static_build, Some(StaticBuild { crate_name: None, path: "crates/veil".into() }));
+    }
+
+    fn agent_ui_manifest(ui: &str) -> String {
+        format!(
+            "format = \"weave-plugin 1.2\"\n[plugin]\npublisher = \"opticswolf\"\nid = \"agent\"\nrpc = \"agent\"\n\
+             version = \"0.1.0\"\nweave = \">=0.1, <0.4\"\n\n[[component]]\nid = \"agent.service\"\n\
+             provider = \"process\"\npath = \"agent.exe\"\ncontract = \"weave-node 2.0\"\nmode = \"service\"\n\n\
+             [ui]\n{ui}"
+        )
+    }
+
+    #[test]
+    fn a_ui_table_names_the_agent_ui_contract_and_its_six_surfaces() {
+        use weave_contracts::agent_ui::{self, Surface};
+
+        assert_eq!(UI_CONTRACT, agent_ui::CONTRACT);
+        let surfaces: Vec<String> = Surface::ALL.iter().map(|s| format!("{:?}", s.as_str())).collect();
+        let text = agent_ui_manifest(&format!(
+            "contract = \"weave-agent-ui/1\"\nsurfaces = [{}]\ncontrols = [\"model_picker\", \"tool_grants\"]\n",
+            surfaces.join(", ")
+        ));
+        let (m, findings) = parse(&text, Policy::default());
+        assert!(!findings.iter().any(|f| f.severity == Severity::Error), "{findings:?}");
+        let m = m.unwrap_or_else(|| panic!("{findings:?}"));
+        let ui = m.ui.as_ref().unwrap();
+        assert_eq!(ui.contract, "weave-agent-ui/1");
+        assert_eq!(ui.surfaces, Surface::ALL.iter().map(|s| s.as_str()).collect::<Vec<_>>());
+        assert_eq!(ui.controls, ["model_picker", "tool_grants"]);
+
+        // A host that draws every contract surface binds them all natively
+        // to the set's namespace; the controls it lacks fall back, named.
+        let registry = crate::ui::UiRegistry::with_contract_surfaces(["model_picker"]);
+        let mut report = Vec::new();
+        let binding = registry.bind(&m, &mut report).unwrap();
+        assert_eq!(binding.namespace, "agent");
+        assert!(binding.surfaces.iter().all(|s| s.fallback.is_none()), "{binding:?}");
+        assert_eq!(binding.controls[0].fallback, None);
+        assert_eq!(binding.controls[1].fallback, Some(crate::ui::UiFallback::OpaqueControl));
+        assert_eq!(report.len(), 1, "{report:?}");
+        assert!(report[0].rule == "WL328" && report[0].message.contains("tool_grants"), "{report:?}");
+        assert!(!report[0].message.contains("defines no such surface"), "{report:?}");
+    }
+
+    #[test]
+    fn a_surface_the_contract_does_not_define_is_named_in_its_fallback() {
+        let text = agent_ui_manifest(
+            "contract = \"weave-agent-ui/1\"\nsurfaces = [\"transcript\", \"new_panel\"]\n",
+        );
+        let (m, findings) = parse(&text, Policy::default());
+        let m = m.unwrap_or_else(|| panic!("{findings:?}"));
+        let registry = crate::ui::UiRegistry::with_contract_surfaces([]);
+        let mut report = Vec::new();
+        let binding = registry.bind(&m, &mut report).unwrap();
+        assert_eq!(binding.surfaces[0].fallback, None);
+        assert_eq!(binding.surfaces[1].fallback, Some(crate::ui::UiFallback::UnknownDock));
+        assert_eq!(report.len(), 1, "{report:?}");
+        assert!(
+            report[0].message.contains("\"new_panel\" (weave-agent-ui/1 defines no such surface)"),
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_ui_major_or_a_missing_namespace_is_refused() {
+        for contract in ["weave-agent-ui/2", "weave-agent-ui", "weave-agent-ui 1.0", "silk-ui/1"] {
+            let text = agent_ui_manifest(&format!("contract = {contract:?}\nsurfaces = [\"composer\"]\n"));
+            let (_, findings) = parse(&text, Policy::default());
+            assert!(
+                findings.iter().any(|f| f.rule == "WL329"
+                    && f.severity == Severity::Error
+                    && f.message.contains(contract)
+                    && f.message.contains("weave-agent-ui/1")),
+                "{contract}: {findings:?}"
+            );
+        }
+        let text = agent_ui_manifest("contract = \"weave-agent-ui/1\"\n").replace("rpc = \"agent\"\n", "");
+        let (_, findings) = parse(&text, Policy::default());
+        assert!(
+            findings.iter().any(|f| f.rule == "WL329" && f.message.contains("plugin.rpc")),
+            "{findings:?}"
+        );
     }
 }

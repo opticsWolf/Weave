@@ -17,6 +17,10 @@
 //! * `weave-plugin`: the `weave-plugin.toml` format.
 //! * `weave-declaration`: a node declaration (`weave-declaration-1`) as a
 //!   JSON Schema, for producers outside this workspace (Silk).
+//! * `weave-agent-ui`: the native agent surfaces (transcript, composer,
+//!   decisions, run queue, agent body, controls) and the methods an agent
+//!   plugin serves for them in its RPC namespace; its wire types are
+//!   [`agent_ui`], shared by Weave's surfaces and the plugins that serve them.
 //!
 //! Each contract has numbered revisions, and the host binds every revision
 //! it supports at once, so a plugin built against an older one keeps
@@ -42,6 +46,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
+
+pub mod agent_ui;
 
 /// Where a revision is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +95,9 @@ pub enum Binder {
     Manifest,
     /// `weave_core::declaration::Declaration`: the declaration reader.
     Declaration,
+    /// [`agent_ui`]: the native agent surfaces' wire types, which
+    /// `weave-agent-ui` speaks to a set's RPC namespace.
+    AgentUi,
 }
 
 impl Binder {
@@ -102,6 +111,7 @@ impl Binder {
             Binder::Ops => "ops",
             Binder::Manifest => "manifest",
             Binder::Declaration => "declaration",
+            Binder::AgentUi => "agent_ui",
         }
     }
 }
@@ -353,6 +363,19 @@ pub const TABLE: &[Revision] = &[
                   fallback notes, choice values as stable tokens with display labels, effects, summaries, \
                   aliases, dynamic structure facts and shape docs. A clean break: readers refuse \
                   weave-declaration-1 naming the format.",
+    },
+    Revision {
+        contract: "weave-agent-ui",
+        major: 1,
+        minor: 0,
+        status: Status::Draft,
+        binders: &[Binder::AgentUi],
+        files: files!("weave-agent-ui/1.0-draft": "contract.md", "methods.json"),
+        frozen: None,
+        summary: "The native agent surfaces a set declares in [ui] (transcript, composer, decisions, run_queue, \
+                  agent_body, controls) and the methods it serves for them in its RPC namespace: bounded \
+                  history pages with large bodies offloaded to BLAKE3 blobs, chunked blob reads, prompts, \
+                  decisions, runs and grants, plus the detached-stream delta rules.",
     },
 ];
 
