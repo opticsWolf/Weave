@@ -117,9 +117,11 @@ fn parse_entry(entry: &silk_nodes::KindEntry) -> Declaration {
         .unwrap_or_else(|error| panic!("{}: its declaration does not parse: {error}", entry.id))
 }
 
-/// Register Silk's 23 port types (`silk_wire::PORT_TYPES`), with the names
+/// Register Silk's port types (`silk_wire::PORT_TYPES`), with the names
 /// Python's `silk_ports.py` registers, so a saved wire's datatype resolves to
-/// the port type it was written as.
+/// the port type it was written as. `dirpath_list` is built into Weave core
+/// (id 123), so that row is idempotent and keeps the core id; the other 22
+/// take custom ids from `SILK_TYPE_BASE`.
 ///
 /// `TypeRegistry` carries types and casts, not canvas colours: a colour index is
 /// a front end's business and `silk-wire` keeps it for that.

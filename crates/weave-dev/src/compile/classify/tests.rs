@@ -178,6 +178,47 @@ crate = "acme-kernels"
 }
 
 #[test]
+fn brocart_kinds_need_the_silk_runtime_like_silk_kinds() {
+    let raw = |class: &str| LoadedNode {
+        uid: "n_kg".into(),
+        class_name: class.into(),
+        title: "Knowledge".into(),
+        state: "NORMAL".into(),
+        params: IndexMap::new(),
+        kernel_state: Json::Null,
+        facts: Json::Null,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    };
+    let options = |features: Vec<String>| CompileOptions {
+        graph_path: PathBuf::from("graph.weave"),
+        target: CompileTarget::Exe,
+        features,
+        ..CompileOptions::default()
+    };
+    let mut plugins = PluginRoots::new(&[]);
+
+    let mut diags = Vec::new();
+    let verdict = classify_node(
+        &raw("brocart.knowledge_graph"),
+        None,
+        &options(vec!["silk".into()]),
+        &mut plugins,
+        &mut diags,
+    );
+    assert_eq!((verdict.class, verdict.suite), (KernelClass::Silk, Some(Suite::Silk)));
+    assert!(diags.is_empty(), "{diags:?}");
+
+    let mut diags = Vec::new();
+    let verdict = classify_node(&raw("brocart.search"), None, &options(Vec::new()), &mut plugins, &mut diags);
+    assert_eq!((verdict.class, verdict.suite), (KernelClass::Silk, None));
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, WC_UNSUPPORTED);
+    assert!(diags[0].message.contains("SilkRuntime"), "{:?}", diags[0]);
+    assert!(diags[0].fix.as_deref().is_some_and(|fix| fix.contains("--features silk")), "{:?}", diags[0]);
+}
+
+#[test]
 fn the_manifest_reader_reads_what_a_compile_asks() {
     let tmp = std::env::temp_dir().join(format!("weave-dev-manifest-{}", std::process::id()));
     let dir = tmp.join("acme");

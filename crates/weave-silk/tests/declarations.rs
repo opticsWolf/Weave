@@ -85,17 +85,26 @@ fn register_catalog_registers_every_kind() {
 }
 
 #[test]
-fn register_types_registers_all_twenty_three_port_types() {
+fn register_types_registers_silk_port_types_and_keeps_dirpath_list_builtin() {
     let mut types = TypeRegistry::builtin();
     let before = types.ids().len();
+    let dirpath_list = types.lookup("dirpath_list").expect("dirpath_list is built into Weave core");
     register_types(&mut types);
-    assert_eq!(types.ids().len(), before + silk_wire::PORT_TYPES.len());
+    // `dirpath_list` is one of Silk's 23 names but Weave core owns its id now:
+    // registering it again is idempotent, so the other 22 add custom types.
     assert_eq!(silk_wire::PORT_TYPES.len(), 23, "§5.1: 23 port types");
+    let custom = silk_wire::PORT_TYPES.iter().filter(|port| port.name != "dirpath_list").count();
+    assert_eq!(custom, 22);
+    assert_eq!(types.ids().len(), before + custom);
     for port in silk_wire::PORT_TYPES.iter() {
         let id: TypeId = types.resolve(port.name);
         assert_ne!(id, GENERIC, "{}: registered, not the Generic fallback", port.name);
         assert_eq!(types.name(id), port.name);
-        assert!(id >= weave_silk::SILK_TYPE_BASE, "{}: a custom id (>= 200)", port.name);
+        if port.name == "dirpath_list" {
+            assert_eq!(id, dirpath_list, "dirpath_list keeps Weave core's built-in id");
+        } else {
+            assert!(id >= weave_silk::SILK_TYPE_BASE, "{}: a custom id (>= 200)", port.name);
+        }
     }
     // Registering twice is a no-op: `TypeRegistry::register` is idempotent on
     // the name, and a plugin reload must not shift a port's id.
@@ -150,11 +159,10 @@ fn silk_model_fallback_reshapes_through_the_engines_hooks() {
 #[test]
 fn the_vendored_declaration_schema_is_weaves_own() {
     let vendored = silk_nodes::DECLARATION_SCHEMA;
-    // The declaration contract is still a draft, so `current` (which asks for a
-    // stable revision) has none: the folder Weave serves is the newest one.
-    let revision = weave_contracts::revisions("weave-declaration")
-        .max_by_key(|revision| (revision.major, revision.minor))
-        .expect("Weave serves weave-declaration");
+    // `weave-declaration 2.0` is stable: `current` is the revision Weave
+    // serves to new components, and it is the folder Silk vendors.
+    let revision =
+        weave_contracts::current("weave-declaration").expect("Weave serves a stable weave-declaration");
     let theirs = revision.file("declaration.schema.json").expect("the schema is in the folder");
     assert_eq!(vendored, theirs, "Silk's copy is the file Weave serves, byte for byte");
 
@@ -163,7 +171,7 @@ fn the_vendored_declaration_schema_is_weaves_own() {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(digest, silk_nodes::DECLARATION_SCHEMA_SHA256, "the digest Silk records");
-    assert_eq!(digest, "6fff965bb69fdd794d58ef712b1a253cba461b00822f7e312dc56823d0e92c27");
+    assert_eq!(digest, "40148e8c6eb7d6009533f03c39f619edad4807186134202f208e04e7f0e09c94");
 }
 
 #[test]

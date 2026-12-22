@@ -13,7 +13,7 @@
 //! and every compiled app shares it:
 //!
 //! ```text
-//! configure_sidecars_from_exe()                ─► SILK_LLAMA_SERVER, SILK_ONNX_SERVE, SILK_OKF
+//! configure_sidecars_from_exe()                ─► SILK_LLAMA_SERVER, SILK_OKF, SILK_CANETTE
 //! CompiledSilkHost::start(policy, state_dir)?  ─► Arc<SilkRuntime>, policy guard task
 //!   compiled_native_tools()                    ─► §9.2's native set, minus §8.5's canvas tools
 //!   drive_graph(&mut engine, host.runtime(), …)─► Event::Execute → prepare_live → finish
@@ -194,14 +194,10 @@ pub fn compiled_native_tools() -> ToolFactory {
 /// The sibling binaries a compiled app discovers, and the environment variable
 /// each one names (§8.4: they stay *external* — nothing embeds `onnxruntime`
 /// or `ggml` in-process).
-const SIDECARS: [(&str, &str); 4] = [
-    ("SILK_LLAMA_SERVER", "llama-server"),
-    ("SILK_ONNX_SERVE", "silk-onnx-serve"),
-    ("SILK_OKF", "okf"),
-    ("SILK_CANETTE", "canette"),
-];
+const SIDECARS: [(&str, &str); 3] =
+    [("SILK_LLAMA_SERVER", "llama-server"), ("SILK_OKF", "okf"), ("SILK_CANETTE", "canette")];
 
-/// Look for `llama-server`, `silk-onnx-serve`, `okf` and `canette` in `<exe_dir>/sidecars/`
+/// Look for `llama-server`, `okf` and `canette` in `<exe_dir>/sidecars/`
 /// and name each one found — for a variable that is not already set — so
 /// `SilkRuntime` discovers a bundled sidecar without the person setting
 /// anything (Standing Rule 3).

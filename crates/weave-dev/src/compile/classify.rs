@@ -570,7 +570,7 @@ fn classify_node(
         );
         return Verdict::of(KernelClass::LegacyV6Silk);
     }
-    if class.starts_with("silk.") {
+    if class.starts_with("silk.") || class.starts_with("brocart.") {
         return classify_silk(raw, opts, diags);
     }
     // Row 6: no nested WASM on any target.
