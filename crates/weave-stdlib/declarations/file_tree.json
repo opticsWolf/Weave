@@ -6,7 +6,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "The folder to browse (when no folder list is wired in).",
+    "description": "Folder to browse when no root_paths input is connected.",
     "filters": [],
     "history": 12,
     "kind": "path",
@@ -21,7 +21,7 @@
     "datatype": "list",
     "debounce_ms": 0,
     "default": [],
-    "description": "Click a box to cycle blocked → read → read + write.",
+    "description": "Per-path access entries cycled between blocked, read, and read + write.",
     "kind": "permission_tree",
     "label": "Access",
     "name": "path_modes",
@@ -82,11 +82,19 @@
   "kind": "FileSelectorNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "select files",
+    "folder tree",
+    "file permissions",
+    "sandbox roots",
+    "file picker"
+   ],
    "class": "IO",
-   "description": "Selects paths under one or more roots with per-path access modes (blocked / read / read + write); root dropdown remembers recent folders.",
+   "description": "Lists paths under one or more root folders with per-path access modes (blocked, read, or read + write), producing a permission structure and selected file list.",
    "icon": "folder-open",
    "name": "Checkable Folder Tree",
    "subclass": "Files",
+   "summary": "Build file permissions from paths under root folders.",
    "supersedes": [],
    "tags": [
     "files",
@@ -103,7 +111,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Root folders to select paths under; wins over root_path when connected.",
      "name": "root_paths",
      "required": true,
      "type": "dirpath_list"
@@ -111,13 +119,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Permission structure with roots and per-path access entries.",
      "name": "permissions",
      "streams": false,
      "type": "file_permissions"
     },
     {
-     "description": "",
+     "description": "Paths whose access mode is not blocked.",
      "name": "selected_files",
      "streams": false,
      "type": "list"

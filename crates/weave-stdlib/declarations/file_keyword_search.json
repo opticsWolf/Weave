@@ -1,12 +1,14 @@
 [
  {
-  "capabilities": [],
+  "capabilities": [
+   "fs"
+  ],
   "controls": [
    {
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "Case-insensitive keyword to search for.",
     "kind": "text",
     "label": "Keyword",
     "name": "keyword",
@@ -18,7 +20,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 2000,
-    "description": "",
+    "description": "Maximum characters kept in each context snippet.",
     "kind": "int",
     "label": "Max Length",
     "maximum": 10000,
@@ -32,7 +34,7 @@
    {
     "datatype": "float",
     "default": 0.0,
-    "description": "",
+    "description": "Search progress fraction from 0 to 1.",
     "kind": "progress",
     "label": null,
     "name": "progress",
@@ -41,7 +43,8 @@
    },
    {
     "datatype": "any",
-    "description": "",
+    "description": "Run the keyword search over the file list.",
+    "effect": "search",
     "enabled": true,
     "kind": "action",
     "label": "Search Files",
@@ -56,7 +59,7 @@
    {
     "datatype": "string",
     "default": "Ready",
-    "description": "",
+    "description": "Search status message.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -65,6 +68,12 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "reads": [
+    "fs"
+   ]
+  },
   "examples": [
    {
     "facts": {},
@@ -87,11 +96,19 @@
   "kind": "FileKeywordSearchNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "keyword search",
+    "grep",
+    "search files",
+    "text search",
+    "find keyword"
+   ],
    "class": "File I/O",
-   "description": "Searches files for a keyword with streaming progress.",
+   "description": "Scans the supplied list of text files for a keyword, returning each matching file mapped to passages around its hits. Search runs when the Search Files action is pressed.",
    "icon": "search",
    "name": "Contextual Keyword Search",
    "subclass": "Search",
+   "summary": "Search files for a keyword and return context snippets.",
    "supersedes": [],
    "tags": [],
    "title": "Keyword Search",
@@ -102,20 +119,20 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "List of file paths to search.",
      "name": "files",
      "required": true,
      "type": "list"
     },
     {
-     "description": "",
+     "description": "Text to find; falls back to the keyword control.",
      "fallback": "control:keyword",
      "name": "keyword",
      "required": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Maximum snippet length; falls back to the char_limit control.",
      "fallback": "control:char_limit",
      "name": "char_limit",
      "required": false,
@@ -124,7 +141,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Map of matching file paths to lists of context snippets.",
      "name": "results",
      "streams": false,
      "type": "dict"

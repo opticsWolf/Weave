@@ -6,7 +6,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 1,
-    "description": "",
+    "description": "Integer value emitted on the value output.",
     "kind": "int",
     "label": "Value",
     "maximum": 2147483647,
@@ -49,11 +49,19 @@
   "kind": "IntInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "int",
+    "integer",
+    "number",
+    "constant int",
+    "value source"
+   ],
    "class": "Basic",
-   "description": "Integer value source",
+   "description": "Provides an editable integer value on the value output port, bounded to 32-bit signed range.",
    "icon": "number-123",
    "name": "Integer Value",
    "subclass": "Output",
+   "summary": "Emit a constant integer value.",
    "supersedes": [],
    "tags": [
     "int",
@@ -71,7 +79,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "The configured integer value.",
      "name": "value",
      "streams": false,
      "type": "int"
@@ -96,7 +104,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1.0,
-    "description": "",
+    "description": "Float value emitted on the value output.",
     "kind": "float",
     "label": "Value",
     "maximum": 1000000000.0,
@@ -139,11 +147,19 @@
   "kind": "FloatInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "float",
+    "number",
+    "decimal",
+    "constant float",
+    "value source"
+   ],
    "class": "Basic",
-   "description": "Floating-point value source",
+   "description": "Provides an editable float value on the value output port.",
    "icon": "decimal",
    "name": "Float Value",
    "subclass": "Output",
+   "summary": "Emit a constant floating-point value.",
    "supersedes": [],
    "tags": [
     "float",
@@ -160,7 +176,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "The configured floating-point value.",
      "name": "value",
      "streams": false,
      "type": "float"
@@ -184,7 +200,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "Single-line text emitted on the text output.",
     "kind": "text",
     "label": "Text",
     "name": "internal_text",
@@ -212,11 +228,19 @@
   "kind": "StringInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "string",
+    "text",
+    "literal",
+    "value source",
+    "str"
+   ],
    "class": "Basic",
-   "description": "Single-line string source",
+   "description": "Provides an editable one-line string on the text output port.",
    "icon": "abc",
    "name": "String Value",
    "subclass": "Output",
+   "summary": "Emit a single-line text value.",
    "supersedes": [],
    "tags": [
     "string",
@@ -233,7 +257,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "The configured string value.",
      "name": "text",
      "streams": false,
      "type": "string"
@@ -257,7 +281,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "Multi-line text content edited in the node.",
     "kind": "text",
     "label": null,
     "multiline": true,
@@ -286,11 +310,19 @@
   "kind": "TextBoxInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "text box",
+    "multiline text",
+    "textarea",
+    "editor",
+    "string input"
+   ],
    "class": "Basic",
-   "description": "Multi-line text editor source",
+   "description": "Provides a multi-line editable text box whose contents are emitted on the text output port.",
    "icon": "article",
    "name": "Text Box",
    "subclass": "Output",
+   "summary": "Emit multi-line text from an editor.",
    "supersedes": [],
    "tags": [
     "text",
@@ -308,7 +340,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "The multi-line text content.",
      "name": "text",
      "streams": false,
      "type": "string"
@@ -332,16 +364,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "false",
-    "description": "",
+    "description": "Boolean state emitted as true or false.",
     "kind": "choice",
     "label": "State",
     "name": "internal_value",
     "options": [
      {
+      "doc": "Emit boolean true.",
       "label": "True",
       "value": "true"
      },
      {
+      "doc": "Emit boolean false.",
       "label": "False",
       "value": "false"
      }
@@ -381,11 +415,20 @@
   "kind": "BoolInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "bool",
+    "boolean",
+    "true",
+    "false",
+    "switch",
+    "value source"
+   ],
    "class": "Basic",
-   "description": "Boolean value source (True/False)",
+   "description": "Selects true or false with a choice control and emits the corresponding boolean on the value output.",
    "icon": "number-10",
    "name": "Boolean Value",
    "subclass": "Output",
+   "summary": "Emit a boolean true or false value.",
    "supersedes": [],
    "tags": [
     "bool",
@@ -402,7 +445,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "The selected boolean value.",
      "name": "value",
      "streams": false,
      "type": "bool"
@@ -426,7 +469,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "Multi-line text to split into list entries.",
     "kind": "text",
     "label": null,
     "multiline": true,
@@ -458,11 +501,19 @@
   "kind": "TextListNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "text list",
+    "lines",
+    "split lines",
+    "list generator",
+    "string list"
+   ],
    "class": "Basic",
-   "description": "Builds a list from newline-separated editor text",
+   "description": "Splits editor text into lines and emits the resulting list of strings.",
    "icon": "list-letters",
    "name": "Text List",
    "subclass": "Generator",
+   "summary": "Build a list from newline-separated text.",
    "supersedes": [],
    "tags": [
     "list",
@@ -480,7 +531,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "List of lines parsed from the text input.",
      "name": "list",
      "streams": false,
      "type": "list"

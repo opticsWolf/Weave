@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "default": "Waiting for data…",
-    "description": "",
+    "description": "Formatted representation of the most recent input value.",
     "format": "code",
     "kind": "display",
     "label": null,
@@ -47,11 +47,19 @@
   "kind": "GenericDisplayNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "display",
+    "viewer",
+    "inspect",
+    "show value",
+    "output"
+   ],
    "class": "Basic",
-   "description": "Displays any value with type-aware formatting; conversion runs off-thread",
+   "description": "Shows an incoming value in a display control, formatting numbers, text, lists, and maps for inspection.",
    "icon": "device-desktop-analytics",
    "name": "Generic Display",
    "subclass": "Display",
+   "summary": "Display any value with type-aware formatting.",
    "supersedes": [],
    "tags": [
     "display",
@@ -69,7 +77,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Any value to format and show.",
      "name": "data",
      "required": true,
      "type": "any"

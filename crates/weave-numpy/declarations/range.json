@@ -6,16 +6,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "arange",
-    "description": "",
+    "description": "Generation mode: arange or linspace.",
     "kind": "choice",
     "label": "Mode",
     "name": "mode",
     "options": [
      {
+      "doc": "Values from start up to stop using step (stop exclusive).",
       "label": "Arange",
       "value": "arange"
      },
      {
+      "doc": "num evenly spaced values from start to stop (stop inclusive).",
       "label": "Linspace",
       "value": "linspace"
      }
@@ -27,28 +29,33 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "float64",
-    "description": "",
+    "description": "Element dtype of the generated array.",
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
     "options": [
      {
+      "doc": "Double-precision floating point (float64).",
       "label": "float64",
       "value": "float64"
      },
      {
+      "doc": "Single-precision floating point (float32).",
       "label": "float32",
       "value": "float32"
      },
      {
+      "doc": "64-bit signed integer.",
       "label": "int64",
       "value": "int64"
      },
      {
+      "doc": "32-bit signed integer.",
       "label": "int32",
       "value": "int32"
      },
      {
+      "doc": "Double-precision complex number (complex128).",
       "label": "complex128",
       "value": "complex128"
      }
@@ -64,7 +71,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 0.0,
-    "description": "",
+    "description": "Range start when no input is wired.",
     "kind": "float",
     "label": "Start",
     "maximum": 1000000000.0,
@@ -80,7 +87,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 10.0,
-    "description": "",
+    "description": "Range stop when no input is wired.",
     "kind": "float",
     "label": "Stop",
     "maximum": 1000000000.0,
@@ -96,7 +103,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 1.0,
-    "description": "",
+    "description": "Positive step for arange when no input is wired.",
     "kind": "float",
     "label": "Step",
     "maximum": 1000000000.0,
@@ -117,7 +124,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 50,
-    "description": "",
+    "description": "Number of evenly spaced samples for linspace.",
     "kind": "int",
     "label": "Num",
     "maximum": 1000000,
@@ -140,7 +147,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -243,11 +250,20 @@
   "kind": "NumpyRange1DNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "range",
+    "arange",
+    "linspace",
+    "1d range",
+    "generator",
+    "array"
+   ],
    "class": "NumPy",
-   "description": "Generates 1D numpy arrays using arange or linspace.",
+   "description": "Builds a one-dimensional ndarray either with arange(start, stop, step) or with linspace(start, stop, num), then casts it to the chosen dtype.",
    "icon": "grid-dots",
    "name": "Numpy Range 1D",
    "subclass": "Generator",
+   "summary": "Generate a 1D array with arange or linspace.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -263,28 +279,28 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Range start value; falls back to the start control.",
      "fallback": "control:start",
      "name": "start",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Range stop value; falls back to the stop control.",
      "fallback": "control:stop",
      "name": "stop",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Step size for arange; falls back to the step control.",
      "fallback": "control:step",
      "name": "step",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Sample count for linspace; falls back to the num control.",
      "fallback": "control:num",
      "name": "num",
      "required": false,
@@ -293,7 +309,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Generated 1D array.",
      "name": "array",
      "streams": false,
      "type": "ndarray"
@@ -317,16 +333,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "arange",
-    "description": "",
+    "description": "Generation mode for each axis: arange or linspace.",
     "kind": "choice",
     "label": "Mode",
     "name": "mode",
     "options": [
      {
+      "doc": "Values from start up to stop using step (stop exclusive).",
       "label": "Arange",
       "value": "arange"
      },
      {
+      "doc": "num evenly spaced values from start to stop (stop inclusive).",
       "label": "Linspace",
       "value": "linspace"
      }
@@ -338,28 +356,33 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "meshgrid_x",
-    "description": "",
+    "description": "How axis 0 and axis 1 are combined into a 2D array.",
     "kind": "choice",
     "label": "Result",
     "name": "result_mode",
     "options": [
      {
+      "doc": "Meshgrid X coordinates from axis 0, varying down the rows.",
       "label": "Meshgrid X",
       "value": "meshgrid_x"
      },
      {
+      "doc": "Meshgrid Y coordinates from axis 1, varying across the columns.",
       "label": "Meshgrid Y",
       "value": "meshgrid_y"
      },
      {
+      "doc": "Stack X and Y into a 3D array with leading dimension 2.",
       "label": "Meshgrid Stack",
       "value": "meshgrid_stack"
      },
      {
+      "doc": "Outer product of the two axes.",
       "label": "Outer Product",
       "value": "outer"
      },
      {
+      "doc": "Stack the two axes as two columns.",
       "label": "Column Stack",
       "value": "column_stack"
      }
@@ -371,28 +394,33 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "float64",
-    "description": "",
+    "description": "Element dtype of the generated array.",
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
     "options": [
      {
+      "doc": "Double-precision floating point (float64).",
       "label": "float64",
       "value": "float64"
      },
      {
+      "doc": "Single-precision floating point (float32).",
       "label": "float32",
       "value": "float32"
      },
      {
+      "doc": "64-bit signed integer.",
       "label": "int64",
       "value": "int64"
      },
      {
+      "doc": "32-bit signed integer.",
       "label": "int32",
       "value": "int32"
      },
      {
+      "doc": "Double-precision complex number (complex128).",
       "label": "complex128",
       "value": "complex128"
      }
@@ -412,7 +440,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 0.0,
-    "description": "",
+    "description": "Start of axis 0 when no input is wired.",
     "kind": "float",
     "label": "Start 0",
     "maximum": 1000000000.0,
@@ -428,7 +456,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 10.0,
-    "description": "",
+    "description": "Stop of axis 0 when no input is wired.",
     "kind": "float",
     "label": "Stop 0",
     "maximum": 1000000000.0,
@@ -444,7 +472,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 1.0,
-    "description": "",
+    "description": "Positive step for axis 0 in arange mode.",
     "kind": "float",
     "label": "Step 0",
     "maximum": 1000000000.0,
@@ -465,7 +493,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 50,
-    "description": "",
+    "description": "Number of samples for axis 0 in linspace mode.",
     "kind": "int",
     "label": "Num 0",
     "maximum": 1000000,
@@ -494,7 +522,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 0.0,
-    "description": "",
+    "description": "Start of axis 1 when no input is wired.",
     "kind": "float",
     "label": "Start 1",
     "maximum": 1000000000.0,
@@ -510,7 +538,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 10.0,
-    "description": "",
+    "description": "Stop of axis 1 when no input is wired.",
     "kind": "float",
     "label": "Stop 1",
     "maximum": 1000000000.0,
@@ -526,7 +554,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 1.0,
-    "description": "",
+    "description": "Positive step for axis 1 in arange mode.",
     "kind": "float",
     "label": "Step 1",
     "maximum": 1000000000.0,
@@ -547,7 +575,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 50,
-    "description": "",
+    "description": "Number of samples for axis 1 in linspace mode.",
     "kind": "int",
     "label": "Num 1",
     "maximum": 1000000,
@@ -570,7 +598,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -579,6 +607,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {},
@@ -712,11 +743,20 @@
   "kind": "NumpyRange2DNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "range 2d",
+    "meshgrid",
+    "linspace 2d",
+    "grid",
+    "generator",
+    "outer"
+   ],
    "class": "NumPy",
-   "description": "Generates 2D arrays via meshgrid, outer product, or column stack.",
+   "description": "Builds one axis from start/stop/step/num control pairs and combines the two axes as a meshgrid, outer product, or column stack.",
    "icon": "grid-dots",
    "name": "Numpy Range 2D",
    "subclass": "Generator",
+   "summary": "Generate a 2D array with arange or linspace.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -732,56 +772,56 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Start of axis 0; falls back to the start_0 control.",
      "fallback": "control:start_0",
      "name": "start_0",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Stop of axis 0; falls back to the stop_0 control.",
      "fallback": "control:stop_0",
      "name": "stop_0",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Step for axis 0 in arange mode.",
      "fallback": "control:step_0",
      "name": "step_0",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Sample count for axis 0 in linspace mode.",
      "fallback": "control:num_0",
      "name": "num_0",
      "required": false,
      "type": "int"
     },
     {
-     "description": "",
+     "description": "Start of axis 1; falls back to the start_1 control.",
      "fallback": "control:start_1",
      "name": "start_1",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Stop of axis 1; falls back to the stop_1 control.",
      "fallback": "control:stop_1",
      "name": "stop_1",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Step for axis 1 in arange mode.",
      "fallback": "control:step_1",
      "name": "step_1",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Sample count for axis 1 in linspace mode.",
      "fallback": "control:num_1",
      "name": "num_1",
      "required": false,
@@ -790,7 +830,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Generated 2D array.",
      "name": "array",
      "streams": false,
      "type": "ndarray"

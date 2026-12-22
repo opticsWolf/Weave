@@ -6,7 +6,7 @@
     "datatype": "list",
     "debounce_ms": 0,
     "default": [],
-    "description": "Keep a path's grant, lower it to read, or block it.",
+    "description": "Per-path decisions applied within the incoming grant.",
     "kind": "permission_tree",
     "label": "Access",
     "name": "ui_state",
@@ -32,11 +32,19 @@
   "kind": "FilePermissionNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "permissions",
+    "downselect",
+    "file access",
+    "sandbox",
+    "permission tree"
+   ],
    "class": "IO",
-   "description": "Further restricts an incoming file-permission structure: per path keep, downgrade to read, or block — never upgrade.",
+   "description": "Takes an incoming file-permission structure and lets you keep, downgrade to read, or block each path. It never grants more than the incoming ceiling.",
    "icon": "switch-2",
    "name": "Permission Downselect",
    "subclass": "Files",
+   "summary": "Narrow file permissions along a path tree.",
    "supersedes": [],
    "tags": [
     "files",
@@ -52,7 +60,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Incoming file-permission structure to narrow.",
      "name": "permissions",
      "required": true,
      "type": "file_permissions"
@@ -60,13 +68,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Narrowed permission structure with updated entries.",
      "name": "permissions",
      "streams": false,
      "type": "file_permissions"
     },
     {
-     "description": "",
+     "description": "Paths whose resulting access is not blocked.",
      "name": "selected_paths",
      "streams": false,
      "type": "list"

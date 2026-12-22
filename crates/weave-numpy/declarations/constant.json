@@ -6,68 +6,83 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "pi",
-    "description": "",
+    "description": "Which mathematical constant to emit.",
     "kind": "choice",
     "label": "Constant",
     "name": "constant",
     "options": [
      {
+      "doc": "π (pi), the circle ratio.",
       "label": "π",
       "value": "pi"
      },
      {
+      "doc": "τ (tau), equal to 2π.",
       "label": "τ  (2π)",
       "value": "tau"
      },
      {
+      "doc": "Euler's number e.",
       "label": "e",
       "value": "e"
      },
      {
+      "doc": "φ (phi), the golden ratio.",
       "label": "φ  (golden ratio)",
       "value": "phi"
      },
      {
+      "doc": "Square root of 2.",
       "label": "√2",
       "value": "sqrt2"
      },
      {
+      "doc": "Square root of 3.",
       "label": "√3",
       "value": "sqrt3"
      },
      {
+      "doc": "Square root of 5.",
       "label": "√5",
       "value": "sqrt5"
      },
      {
+      "doc": "Natural logarithm of 2.",
       "label": "ln 2",
       "value": "ln2"
      },
      {
+      "doc": "Natural logarithm of 10.",
       "label": "ln 10",
       "value": "ln10"
      },
      {
+      "doc": "Base-2 logarithm of e.",
       "label": "log₂ e",
       "value": "log2e"
      },
      {
+      "doc": "Base-10 logarithm of e.",
       "label": "log₁₀ e",
       "value": "log10e"
      },
      {
+      "doc": "γ, the Euler–Mascheroni constant.",
       "label": "γ  (Euler–Mascheroni)",
       "value": "euler_gamma"
      },
      {
+      "doc": "ζ(2), equal to π²/6.",
       "label": "ζ(2)  (π²/6)",
       "value": "zeta2"
      },
      {
+      "doc": "ζ(3), Apéry's constant.",
       "label": "ζ(3)  (Apéry)",
       "value": "zeta3"
      },
      {
+      "doc": "G, Catalan's constant.",
       "label": "G  (Catalan)",
       "value": "catalan"
      }
@@ -81,7 +96,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -133,11 +148,20 @@
   "kind": "MathConstantNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "constant",
+    "math constant",
+    "pi",
+    "tau",
+    "golden ratio",
+    "euler"
+   ],
    "class": "NumPy",
-   "description": "Emits a fundamental mathematical constant (π, e, φ, √2, γ, …)",
+   "description": "Outputs a double-precision float chosen from common mathematical constants such as pi, tau, e, roots, logarithms, and zeta values.",
    "icon": "math-pi",
    "name": "Math Constant",
    "subclass": "Constant",
+   "summary": "Emit a mathematical constant as a float.",
    "supersedes": [],
    "tags": [
     "constant",
@@ -162,7 +186,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Value of the selected mathematical constant as a float.",
      "name": "value",
      "streams": false,
      "type": "float"
@@ -186,92 +210,113 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "c",
-    "description": "",
+    "description": "Which physical or scientific constant to emit.",
     "kind": "choice",
     "label": "Constant",
     "name": "constant",
     "options": [
      {
+      "doc": "Speed of light in vacuum (m/s).",
       "label": "c  — Speed of light",
       "value": "c"
      },
      {
+      "doc": "Elementary charge (C).",
       "label": "e  — Electron charge",
       "value": "e_charge"
      },
      {
+      "doc": "Vacuum electric permittivity (F/m).",
       "label": "ε₀ — Vacuum permittivity",
       "value": "eps0"
      },
      {
+      "doc": "Vacuum magnetic permeability (N/A²).",
       "label": "μ₀ — Vacuum permeability",
       "value": "mu0"
      },
      {
+      "doc": "Fine-structure constant (dimensionless).",
       "label": "α  — Fine-structure constant",
       "value": "alpha"
      },
      {
+      "doc": "Planck constant (J·s).",
       "label": "h  — Planck constant",
       "value": "h"
      },
      {
+      "doc": "Reduced Planck constant h/(2π) (J·s).",
       "label": "ħ  — Reduced Planck",
       "value": "hbar"
      },
      {
+      "doc": "Electron mass (kg).",
       "label": "m_e — Electron mass",
       "value": "m_e"
      },
      {
+      "doc": "Proton mass (kg).",
       "label": "m_p — Proton mass",
       "value": "m_p"
      },
      {
+      "doc": "Neutron mass (kg).",
       "label": "m_n — Neutron mass",
       "value": "m_n"
      },
      {
+      "doc": "Bohr radius (m).",
       "label": "a₀ — Bohr radius",
       "value": "a0"
      },
      {
+      "doc": "Rydberg constant (m⁻¹).",
       "label": "R∞ — Rydberg constant",
       "value": "rydberg"
      },
      {
+      "doc": "Boltzmann constant (J/K).",
       "label": "k_B — Boltzmann constant",
       "value": "k_b"
      },
      {
+      "doc": "Avogadro constant (mol⁻¹).",
       "label": "N_A — Avogadro constant",
       "value": "n_avogadro"
      },
      {
+      "doc": "Molar gas constant (J/(mol·K)).",
       "label": "R  — Gas constant",
       "value": "r_gas"
      },
      {
+      "doc": "Faraday constant (C/mol).",
       "label": "F  — Faraday constant",
       "value": "faraday"
      },
      {
+      "doc": "Stefan–Boltzmann constant (W/(m²·K⁴)).",
       "label": "σ  — Stefan-Boltzmann",
       "value": "sigma_sb"
      },
      {
+      "doc": "Newtonian constant of gravitation (m³/(kg·s²)).",
       "label": "G  — Gravitational constant",
       "value": "g_gravitational"
      },
      {
+      "doc": "Standard acceleration of gravity (m/s²).",
       "label": "g  — Standard gravity",
       "value": "g_std"
      },
      {
+      "doc": "Atomic mass unit (kg).",
       "label": "u  — Atomic mass unit",
       "value": "amu"
      },
      {
+      "doc": "Standard atmosphere pressure (Pa).",
       "label": "atm — Standard atmosphere",
       "value": "atm"
      }
@@ -285,7 +330,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -337,11 +382,21 @@
   "kind": "ScientificConstantNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "constant",
+    "physics constant",
+    "science constant",
+    "si",
+    "planck",
+    "boltzmann",
+    "avogadro"
+   ],
    "class": "NumPy",
-   "description": "Emits a physical/scientific constant in SI units (c, h, k_B, N_A, G, e, …)",
+   "description": "Outputs a double-precision value for a physical constant such as the speed of light, Planck constant, Boltzmann constant, or Avogadro constant, expressed in SI units.",
    "icon": "alphabet-greek",
    "name": "Scientific Constant",
    "subclass": "Constant",
+   "summary": "Emit a physical or scientific constant in SI units.",
    "supersedes": [],
    "tags": [
     "constant",
@@ -365,7 +420,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Value of the selected physical constant in SI units.",
      "name": "value",
      "streams": false,
      "type": "float"

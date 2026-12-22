@@ -6,7 +6,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "File path entered or chosen with the browse dialog.",
     "filters": [],
     "kind": "path",
     "label": "Path",
@@ -36,11 +36,19 @@
   "kind": "FilePathInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "file path",
+    "choose file",
+    "open file",
+    "path input",
+    "file picker"
+   ],
    "class": "Basic",
-   "description": "Single file path source with native browse dialog",
+   "description": "Provides a path picker for an existing file and emits the selected path on the path output.",
    "icon": "file-import",
    "name": "File Path",
    "subclass": "Path",
+   "summary": "Emit a file path from a browse dialog.",
    "supersedes": [],
    "tags": [
     "path",
@@ -57,7 +65,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Selected file path.",
      "name": "path",
      "streams": false,
      "type": "filepath"
@@ -81,7 +89,7 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "Folder path entered or chosen with the browse dialog.",
     "filters": [],
     "kind": "path",
     "label": "Path",
@@ -111,11 +119,19 @@
   "kind": "FolderPathInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "folder path",
+    "directory",
+    "choose folder",
+    "browse folder",
+    "path input"
+   ],
    "class": "Basic",
-   "description": "Single directory path source with native browse dialog",
+   "description": "Provides a folder picker and emits the selected directory path on the path output.",
    "icon": "folder-open",
    "name": "Folder Path",
    "subclass": "Path",
+   "summary": "Emit a folder path from a browse dialog.",
    "supersedes": [],
    "tags": [
     "path",
@@ -133,7 +149,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Selected directory path.",
      "name": "path",
      "streams": false,
      "type": "dirpath"
@@ -173,11 +189,19 @@
   "kind": "PathJoinNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "join path",
+    "path join",
+    "concat path",
+    "build path",
+    "combine path"
+   ],
    "class": "Basic",
-   "description": "Joins a base path and a file name into a new path. Automatically extracts parent folder if a file path is provided.",
+   "description": "Joins folder and filename into a new path. If folder points to a file, its parent directory is used as the base; an empty filename yields no path.",
    "icon": "arrows-join",
    "name": "Join Path",
    "subclass": "Path",
+   "summary": "Join a folder and filename into a path.",
    "supersedes": [],
    "tags": [
     "path",
@@ -194,13 +218,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Base folder or file path; a file path contributes its parent folder.",
      "name": "folder",
      "required": true,
      "type": "pathbase"
     },
     {
-     "description": "",
+     "description": "Filename or relative path appended to the base.",
      "name": "filename",
      "required": true,
      "type": "string"
@@ -208,7 +232,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Joined file path, or null when filename is empty.",
      "name": "path_out",
      "streams": false,
      "type": "filepath"
@@ -248,11 +272,19 @@
   "kind": "PathSplitNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "split path",
+    "dirname",
+    "basename",
+    "path parts",
+    "extract filename"
+   ],
    "class": "Basic",
-   "description": "Separates a full path into its parent folder and filename components.",
+   "description": "Separates a full path into its parent directory and final filename component.",
    "icon": "arrows-split",
    "name": "Split Path",
    "subclass": "Path",
+   "summary": "Split a path into parent folder and filename.",
    "supersedes": [],
    "tags": [
     "path",
@@ -269,7 +301,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Path to separate into folder and filename.",
      "name": "path_in",
      "required": true,
      "type": "filepath"
@@ -277,13 +309,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Parent directory portion of the path.",
      "name": "folder",
      "streams": false,
      "type": "dirpath"
     },
     {
-     "description": "",
+     "description": "Final filename component of the path.",
      "name": "filename",
      "streams": false,
      "type": "string"
@@ -324,11 +356,20 @@
   "kind": "FileNameResolverNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "filename",
+    "file name",
+    "extension",
+    "suffix",
+    "stem",
+    "path parse"
+   ],
    "class": "Basic",
-   "description": "Parses a path into its filename, stem (no extension), and suffix components.",
+   "description": "Parses the final component of a path into its full filename, extension-free stem, and dotted extension.",
    "icon": "file-dots",
    "name": "File Name Resolver",
    "subclass": "Path",
+   "summary": "Extract filename, stem, and extension from a path.",
    "supersedes": [],
    "tags": [
     "path",
@@ -345,7 +386,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Path whose final component is parsed.",
      "name": "path_in",
      "required": true,
      "type": "filepath"
@@ -353,19 +394,19 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Final filename including its extension.",
      "name": "filename",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Filename without its extension.",
      "name": "stem",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "File extension including the leading dot.",
      "name": "extension",
      "streams": false,
      "type": "string"
@@ -402,11 +443,18 @@
   "kind": "PathResolverNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "resolve path",
+    "absolute path",
+    "abspath",
+    "canonical path"
+   ],
    "class": "Basic",
-   "description": "Resolves relative paths to absolute paths",
+   "description": "Resolves the incoming path against the current working directory and emits the absolute path.",
    "icon": "folder-question",
    "name": "Path Resolver",
    "subclass": "Path",
+   "summary": "Resolve a relative path to an absolute path.",
    "supersedes": [],
    "tags": [
     "path",
@@ -422,7 +470,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Path to resolve against the current working directory.",
      "name": "path_in",
      "required": true,
      "type": "pathbase"
@@ -430,7 +478,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Resolved absolute path.",
      "name": "path_out",
      "streams": false,
      "type": "pathbase"

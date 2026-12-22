@@ -6,60 +6,73 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "sort",
-    "description": "",
+    "description": "Operation to apply to A.",
     "kind": "choice",
     "label": "Op",
     "name": "op",
     "options": [
      {
+      "doc": "Sort values along the last axis in ascending order.",
       "label": "Sort (axis=-1)",
       "value": "sort"
      },
      {
+      "doc": "Indices that would sort values along the last axis.",
       "label": "Argsort (axis=-1)",
       "value": "argsort"
      },
      {
+      "doc": "Reverse elements along all axes.",
       "label": "Flip (all axes)",
       "value": "flip"
      },
      {
+      "doc": "Reverse elements left to right along axis 1 (requires at least 2D).",
       "label": "Flip Left-Right",
       "value": "flip_lr"
      },
      {
+      "doc": "Reverse elements up to down (axis 0).",
       "label": "Flip Up-Down",
       "value": "flip_ud"
      },
      {
+      "doc": "Cumulative sum over the flattened array.",
       "label": "Cumsum",
       "value": "cumsum"
      },
      {
+      "doc": "Cumulative product over the flattened array.",
       "label": "Cumprod",
       "value": "cumprod"
      },
      {
+      "doc": "Element-wise bitwise inversion.",
       "label": "Bitwise NOT",
       "value": "bitwise_not"
      },
      {
+      "doc": "Boolean mask that is true where values are NaN.",
       "label": "Is NaN",
       "value": "is_nan"
      },
      {
+      "doc": "Boolean mask that is true where values are positive or negative infinity.",
       "label": "Is Inf",
       "value": "is_inf"
      },
      {
+      "doc": "Boolean mask that is true where values are finite.",
       "label": "Is Finite",
       "value": "is_finite"
      },
      {
+      "doc": "Boolean mask that is true where values are negative infinity.",
       "label": "Is Neg Inf",
       "value": "is_neg_inf"
      },
      {
+      "doc": "Boolean mask that is true where values are positive infinity.",
       "label": "Is Pos Inf",
       "value": "is_pos_inf"
      }
@@ -71,36 +84,43 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto",
-    "description": "",
+    "description": "Output dtype, or Auto to keep NumPy's choice.",
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
     "options": [
      {
+      "doc": "Keep the dtype NumPy infers from the inputs.",
       "label": "Auto",
       "value": "auto"
      },
      {
+      "doc": "Double-precision floating point (float64).",
       "label": "float64",
       "value": "float64"
      },
      {
+      "doc": "Single-precision floating point (float32).",
       "label": "float32",
       "value": "float32"
      },
      {
+      "doc": "64-bit signed integer.",
       "label": "int64",
       "value": "int64"
      },
      {
+      "doc": "32-bit signed integer.",
       "label": "int32",
       "value": "int32"
      },
      {
+      "doc": "Double-precision complex number (complex128).",
       "label": "complex128",
       "value": "complex128"
      },
      {
+      "doc": "Boolean true/false values.",
       "label": "bool",
       "value": "bool"
      }
@@ -114,7 +134,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -225,11 +245,21 @@
   "kind": "NumpyArrayOpsNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "sort",
+    "argsort",
+    "flip",
+    "cumsum",
+    "cumprod",
+    "isnan",
+    "array ops"
+   ],
    "class": "NumPy",
-   "description": "Sorting, Flipping, Cumsums, and Boolean state checks",
+   "description": "Applies a structural, cumulative, bitwise, or boolean condition operation to A. Sorting and flipping act along the last axis unless noted.",
    "icon": "mobiledata-off",
    "name": "Array Ops & Logic",
    "subclass": "Math",
+   "summary": "Sort, flip, accumulate, and test array values.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -248,7 +278,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to transform or inspect.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -256,7 +286,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Array produced by the selected operation.",
      "name": "result",
      "streams": false,
      "type": "ndarray"

@@ -1,12 +1,14 @@
 [
  {
-  "capabilities": [],
+  "capabilities": [
+   "fs"
+  ],
   "controls": [
    {
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "File to read.",
     "filters": [],
     "kind": "path",
     "label": "File",
@@ -20,28 +22,33 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "utf_8",
-    "description": "",
+    "description": "Text encoding used to decode file bytes.",
     "kind": "choice",
     "label": "Encoding",
     "name": "internal_encoding",
     "options": [
      {
+      "doc": "Unicode UTF-8; the default for most text files.",
       "label": "utf-8",
       "value": "utf_8"
      },
      {
+      "doc": "ISO-8859-1, one byte per character.",
       "label": "latin-1",
       "value": "latin_1"
      },
      {
+      "doc": "7-bit ASCII; fails on non-ASCII bytes.",
       "label": "ascii",
       "value": "ascii"
      },
      {
+      "doc": "UTF-16 with a byte-order mark or little-endian order.",
       "label": "utf-16",
       "value": "utf_16"
      },
      {
+      "doc": "Windows-1252 Western European encoding.",
       "label": "cp1252",
       "value": "cp1252"
      }
@@ -55,7 +62,7 @@
    {
     "datatype": "string",
     "default": "Ready",
-    "description": "",
+    "description": "Load status, character count, or error message.",
     "kind": "display",
     "label": "Status",
     "muted": true,
@@ -64,6 +71,11 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "reads": [
+    "fs"
+   ]
+  },
   "examples": [
    {
     "facts": {},
@@ -85,11 +97,19 @@
   "kind": "TextFileLoaderNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "load text",
+    "read file",
+    "text reader",
+    "open file",
+    "file loader"
+   ],
    "class": "IO",
-   "description": "Loads text content from files (txt, csv, py, md)",
+   "description": "Loads text from the selected file using the chosen encoding and emits the text and loaded path.",
    "icon": "file-text",
    "name": "Text File Loader",
    "subclass": "File",
+   "summary": "Read a text file into a string.",
    "supersedes": [],
    "tags": [
     "file",
@@ -109,13 +129,13 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Decoded file contents; empty on error or missing file.",
      "name": "text",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Loaded path, or null if no file was available.",
      "name": "filepath",
      "streams": false,
      "type": "filepath"
@@ -133,13 +153,15 @@
   }
  },
  {
-  "capabilities": [],
+  "capabilities": [
+   "fs"
+  ],
   "controls": [
    {
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "",
+    "description": "Destination path used when no filepath input is connected.",
     "filters": [],
     "kind": "path",
     "label": "Destination",
@@ -151,7 +173,8 @@
    },
    {
     "datatype": "any",
-    "description": "",
+    "description": "Write the current text to the destination file.",
+    "effect": "save",
     "enabled": true,
     "kind": "action",
     "label": "Save",
@@ -166,7 +189,7 @@
    {
     "datatype": "string",
     "default": "Ready",
-    "description": "",
+    "description": "Save status, character count, or error message.",
     "kind": "display",
     "label": "Status",
     "muted": true,
@@ -175,6 +198,12 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "destructive": true,
+   "writes": [
+    "fs"
+   ]
+  },
   "examples": [
    {
     "facts": {},
@@ -196,11 +225,19 @@
   "kind": "TextFileSaveNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "save text",
+    "write file",
+    "text writer",
+    "file saver",
+    "export text"
+   ],
    "class": "IO",
-   "description": "Saves text content to a destination file on button press",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the text input to the destination path, which can overwrite an existing file.",
    "icon": "file-export",
    "name": "Text File Save",
    "subclass": "File",
+   "summary": "Write text to a file when Save is pressed.",
    "supersedes": [],
    "tags": [
     "file",
@@ -219,13 +256,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Text content to write to the destination.",
      "name": "text",
      "required": true,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Destination path; falls back to the filepath control when unconnected.",
      "fallback": "control:filepath",
      "name": "filepath",
      "required": false,
@@ -234,7 +271,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Path written on save, or null when nothing was written.",
      "name": "saved_path",
      "streams": false,
      "type": "filepath"

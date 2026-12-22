@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "default": "*Waiting for Markdown data...*",
-    "description": "",
+    "description": "Preview of the rendered Markdown as HTML.",
     "format": "markdown",
     "kind": "display",
     "label": null,
@@ -34,11 +34,19 @@
   "kind": "MarkdownDisplayNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "markdown",
+    "md",
+    "html",
+    "render markdown",
+    "display"
+   ],
    "class": "Markdown",
-   "description": "Renders Markdown text as HTML.",
+   "description": "Converts Markdown input to HTML, emitting the HTML and showing a rendered preview.",
    "icon": "markdown",
    "name": "Markdown Display",
    "subclass": "Basic",
+   "summary": "Render Markdown text as HTML.",
    "supersedes": [],
    "tags": [
     "markdown",
@@ -54,7 +62,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Markdown source text to render.",
      "name": "markdown",
      "required": true,
      "type": "string"
@@ -62,7 +70,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Rendered HTML string.",
      "name": "html",
      "streams": false,
      "type": "string"
@@ -86,7 +94,7 @@
     "datatype": "string",
     "debounce_ms": 100,
     "default": "",
-    "description": "",
+    "description": "Markdown source edited in the node.",
     "kind": "markdown",
     "label": null,
     "name": "internal_markdown",
@@ -125,11 +133,18 @@
   "kind": "MarkdownInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "markdown input",
+    "md editor",
+    "markdown source",
+    "text input"
+   ],
    "class": "Markdown",
-   "description": "Editable Markdown source node.",
+   "description": "Provides a Markdown editor control whose contents are emitted on the markdown output.",
    "icon": "markdown",
    "name": "Markdown Input",
    "subclass": "Basic",
+   "summary": "Edit and emit Markdown text.",
    "supersedes": [],
    "tags": [
     "markdown",
@@ -146,7 +161,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Markdown text from the editor.",
      "name": "markdown",
      "streams": false,
      "type": "string"
@@ -170,7 +185,7 @@
     "datatype": "string",
     "debounce_ms": 100,
     "default": "",
-    "description": "",
+    "description": "Editable local Markdown used when no upstream text is connected.",
     "kind": "markdown",
     "label": null,
     "name": "internal_markdown",
@@ -199,11 +214,18 @@
   "kind": "MarkdownEditInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "markdown edit",
+    "edit markdown",
+    "overwrite markdown",
+    "markdown override"
+   ],
    "class": "Markdown",
-   "description": "Editable Markdown. Upstream input overwrites local content.",
+   "description": "Shows an editable Markdown field; connecting markdown_in overwrites the local text and emits the resulting Markdown on markdown_out.",
    "icon": "markdown",
    "name": "Markdown Edit",
    "subclass": "Basic",
+   "summary": "Edit Markdown with upstream overwrite.",
    "supersedes": [],
    "tags": [
     "markdown",
@@ -219,7 +241,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Upstream Markdown that overwrites the local editor content.",
      "name": "markdown_in",
      "required": true,
      "type": "string"
@@ -227,7 +249,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Markdown emitted after applying upstream or local text.",
      "name": "markdown_out",
      "streams": false,
      "type": "string"

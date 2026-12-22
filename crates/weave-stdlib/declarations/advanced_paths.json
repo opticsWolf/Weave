@@ -6,24 +6,28 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "join",
-    "description": "",
+    "description": "Path operation that selects the node's input and output ports.",
     "kind": "choice",
     "label": "Operation",
     "name": "mode",
     "options": [
      {
+      "doc": "Join folder and filename into path_out.",
       "label": "Join",
       "value": "join"
      },
      {
+      "doc": "Split path_in into folder_out and filename_out.",
       "label": "Split",
       "value": "split"
      },
      {
+      "doc": "Parse path_in into filename_out, stem, and extension.",
       "label": "Resolve Name",
       "value": "resolve_name"
      },
      {
+      "doc": "Resolve path_in into an absolute path_out.",
       "label": "Resolve Absolute",
       "value": "resolve_absolute"
      }
@@ -91,11 +95,19 @@
   "kind": "AdvancedPathNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "path",
+    "path ops",
+    "join path",
+    "split path",
+    "resolve path"
+   ],
    "class": "Basic",
-   "description": "All-in-one node to join, split, and resolve file paths.",
+   "description": "The `mode` control changes the node's ports: join folder and filename, split a path into components, resolve a filename or extension, or resolve an absolute path.",
    "icon": "switch-2",
    "name": "Advanced Path Ops",
    "subclass": "Path",
+   "summary": "Join, split, or resolve paths with one dynamic node.",
    "supersedes": [],
    "tags": [
     "path",

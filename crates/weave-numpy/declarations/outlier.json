@@ -6,20 +6,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "mask",
-    "description": "",
+    "description": "How outliers are handled in the filtered output.",
     "kind": "choice",
     "label": "Action",
     "name": "action",
     "options": [
      {
+      "doc": "Replace outlier values with NaN and expose the mask.",
       "label": "Mask (Insert NaNs)",
       "value": "mask"
      },
      {
+      "doc": "Clamp outliers to the computed bounds.",
       "label": "Clip (Limit to Bounds)",
       "value": "clip"
      },
      {
+      "doc": "Drop outliers and return a flattened array of remaining values.",
       "label": "Remove (Flattens Array)",
       "value": "remove"
      }
@@ -38,7 +41,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 1.5,
-    "description": "",
+    "description": "IQR multiplier for the lower and upper outlier fences.",
     "kind": "float",
     "label": "IQR Multiplier",
     "maximum": 100.0,
@@ -55,7 +58,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -245,11 +248,21 @@
   "kind": "NumpyIQRFilterNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "iqr",
+    "outlier",
+    "quartile",
+    "clean",
+    "filter",
+    "clip",
+    "data cleaning"
+   ],
    "class": "NumPy",
-   "description": "Masks or clips robust outliers using the IQR percentile method",
+   "description": "Computes quartiles along the selected axis and flags values outside the IQR bounds scaled by the multiplier. The action decides whether outliers are masked, clipped, or removed.",
    "icon": "chart-covariate",
    "name": "IQR Clipper",
    "subclass": "Data Cleaning",
+   "summary": "Mask, clip, or remove outliers using the IQR rule.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -267,7 +280,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to clean using the interquartile range.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -275,13 +288,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Cleaned array after masking, clipping, or removing outliers.",
      "name": "filtered",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Boolean mask marking outlier positions.",
      "name": "outlier_mask",
      "streams": false,
      "type": "ndarray"
@@ -318,20 +331,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "nan_only",
-    "description": "",
+    "description": "Which non-finite values to target.",
     "kind": "choice",
     "label": "Target",
     "name": "target",
     "options": [
      {
+      "doc": "Clean only NaN values.",
       "label": "NaN Only",
       "value": "nan_only"
      },
      {
+      "doc": "Clean only positive and negative infinity values.",
       "label": "Inf Only",
       "value": "inf_only"
      },
      {
+      "doc": "Clean both NaN and infinity values.",
       "label": "NaN or Inf",
       "value": "nan_or_inf"
      }
@@ -343,24 +359,28 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "mean",
-    "description": "",
+    "description": "How to replace or drop targeted values.",
     "kind": "choice",
     "label": "Strategy",
     "name": "strategy",
     "options": [
      {
+      "doc": "Replace with the mean of the array/axis.",
       "label": "Mean",
       "value": "mean"
      },
      {
+      "doc": "Replace with the median of the array/axis.",
       "label": "Median",
       "value": "median"
      },
      {
+      "doc": "Replace with the configured fill_value.",
       "label": "Fixed Scalar",
       "value": "fixed_scalar"
      },
      {
+      "doc": "Drop targeted elements and return a flattened array.",
       "label": "Drop (Flattens Array)",
       "value": "drop"
      }
@@ -373,7 +393,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 0.0,
-    "description": "",
+    "description": "Constant used when strategy is fixed_scalar.",
     "kind": "float",
     "label": "Fill Value",
     "maximum": 1000000000000.0,
@@ -402,7 +422,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -474,11 +494,20 @@
   "kind": "NumpyNaNHandlerNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "nan",
+    "inf",
+    "clean",
+    "impute",
+    "missing values",
+    "data cleaning"
+   ],
    "class": "NumPy",
-   "description": "Replaces NaNs or Infs with statistically calculated substitutes",
+   "description": "Detects NaN and/or infinity values in A, then replaces or drops them using the chosen statistical or fixed substitute along the selected axis.",
    "icon": "chart-covariate",
    "name": "NaN / Inf Handler",
    "subclass": "Data Cleaning",
+   "summary": "Replace or drop NaN and infinity values.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -496,7 +525,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array in which NaN and/or infinity values are cleaned.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -504,13 +533,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Array after replacing or removing the targeted values.",
      "name": "cleaned",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Boolean mask marking positions that were targeted.",
      "name": "mask",
      "streams": false,
      "type": "ndarray"
@@ -547,20 +576,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "mask",
-    "description": "",
+    "description": "How outliers are handled in the filtered output.",
     "kind": "choice",
     "label": "Action",
     "name": "action",
     "options": [
      {
+      "doc": "Replace outlier values with NaN and expose the mask.",
       "label": "Mask (Insert NaNs)",
       "value": "mask"
      },
      {
+      "doc": "Clamp outliers to the computed bounds.",
       "label": "Clip (Limit to Bounds)",
       "value": "clip"
      },
      {
+      "doc": "Drop outliers and return a flattened array of remaining values.",
       "label": "Remove (Flattens Array)",
       "value": "remove"
      }
@@ -579,7 +611,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 3.0,
-    "description": "",
+    "description": "Maximum absolute Z-score allowed before a value is an outlier.",
     "kind": "float",
     "label": "Z-Threshold",
     "maximum": 100.0,
@@ -596,7 +628,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -786,11 +818,20 @@
   "kind": "NumpyZScoreFilterNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "z-score",
+    "zscore",
+    "outlier",
+    "standard score",
+    "clean",
+    "filter"
+   ],
    "class": "NumPy",
-   "description": "Masks, clips, or removes outliers beyond a Z-score threshold",
+   "description": "Computes Z-scores along the selected axis and treats values farther than the threshold from the mean as outliers. The action decides mask, clip, or remove.",
    "icon": "chart-covariate",
    "name": "Z-Score Filter",
    "subclass": "Data Cleaning",
+   "summary": "Mask, clip, or remove values beyond a Z-score threshold.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -808,7 +849,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to clean using Z-score thresholds.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -816,13 +857,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Cleaned array after masking, clipping, or removing outliers.",
      "name": "filtered",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Boolean mask marking outlier positions.",
      "name": "outlier_mask",
      "streams": false,
      "type": "ndarray"

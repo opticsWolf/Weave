@@ -6,68 +6,83 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "add",
-    "description": "",
+    "description": "Binary operation to apply to A and B.",
     "kind": "choice",
     "label": "Op",
     "name": "op",
     "options": [
      {
+      "doc": "Element-wise sum A + B.",
       "label": "Add (A + B)",
       "value": "add"
      },
      {
+      "doc": "Element-wise difference A - B.",
       "label": "Subtract (A - B)",
       "value": "subtract"
      },
      {
+      "doc": "Element-wise product A * B.",
       "label": "Multiply (A * B)",
       "value": "multiply"
      },
      {
+      "doc": "Element-wise true division A / B; returns floating point.",
       "label": "True Divide (A / B)",
       "value": "true_divide"
      },
      {
+      "doc": "Element-wise floor division A // B.",
       "label": "Floor Divide (A // B)",
       "value": "floor_divide"
      },
      {
+      "doc": "Element-wise remainder A % B with the sign of B.",
       "label": "Modulo (A % B)",
       "value": "modulo"
      },
      {
+      "doc": "Element-wise exponentiation A ** B.",
       "label": "Power (A ** B)",
       "value": "power"
      },
      {
+      "doc": "Element-wise smaller of A and B.",
       "label": "Minimum (elem-wise)",
       "value": "minimum"
      },
      {
+      "doc": "Element-wise larger of A and B.",
       "label": "Maximum (elem-wise)",
       "value": "maximum"
      },
      {
+      "doc": "Element-wise angle of the vector (B, A) in radians.",
       "label": "Arctan2 (y=A, x=B)",
       "value": "arctan2"
      },
      {
+      "doc": "Element-wise Euclidean norm sqrt(A² + B²).",
       "label": "Hypot (√(A²+B²))",
       "value": "hypot"
      },
      {
+      "doc": "Magnitude of A with the sign of B.",
       "label": "Copysign (|A|·sgn B)",
       "value": "copysign"
      },
      {
+      "doc": "C-style floating-point remainder with the sign of A.",
       "label": "Fmod (C fmod)",
       "value": "fmod"
      },
      {
+      "doc": "Element-wise greatest common divisor of integer inputs.",
       "label": "GCD (integer)",
       "value": "gcd"
      },
      {
+      "doc": "Element-wise least common multiple of integer inputs.",
       "label": "LCM (integer)",
       "value": "lcm"
      }
@@ -79,36 +94,43 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto",
-    "description": "",
+    "description": "Output dtype, or Auto to keep NumPy's choice.",
     "kind": "choice",
     "label": "Out Dtype",
     "name": "dtype",
     "options": [
      {
+      "doc": "Keep the dtype NumPy infers from the inputs.",
       "label": "Auto",
       "value": "auto"
      },
      {
+      "doc": "Double-precision floating point (float64).",
       "label": "float64",
       "value": "float64"
      },
      {
+      "doc": "Single-precision floating point (float32).",
       "label": "float32",
       "value": "float32"
      },
      {
+      "doc": "64-bit signed integer.",
       "label": "int64",
       "value": "int64"
      },
      {
+      "doc": "32-bit signed integer.",
       "label": "int32",
       "value": "int32"
      },
      {
+      "doc": "Double-precision complex number (complex128).",
       "label": "complex128",
       "value": "complex128"
      },
      {
+      "doc": "Boolean true/false values.",
       "label": "bool",
       "value": "bool"
      }
@@ -124,7 +146,7 @@
     "debounce_ms": 0,
     "decimals": 6,
     "default": 1.0,
-    "description": "",
+    "description": "Scalar B value used when the B input is unconnected.",
     "kind": "float",
     "label": "Scalar B",
     "maximum": 1000000000000.0,
@@ -141,7 +163,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -286,11 +308,22 @@
   "kind": "NumpyArithmeticNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "arithmetic",
+    "math",
+    "add",
+    "subtract",
+    "multiply",
+    "divide",
+    "binary op",
+    "elementwise"
+   ],
    "class": "NumPy",
-   "description": "Element-wise arithmetic math on two NumPy arrays",
+   "description": "Applies the chosen binary operation element-wise with NumPy broadcasting. The B input falls back to a scalar control when unconnected.",
    "icon": "math-symbols",
    "name": "Array Arithmetic",
    "subclass": "Math",
+   "summary": "Element-wise arithmetic on two arrays or scalars.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -308,13 +341,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Left operand; a scalar or an array broadcastable with B.",
      "name": "A",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Right operand; an array, a scalar, or the B control value when unconnected.",
      "fallback": "control:B",
      "name": "B",
      "required": false,
@@ -323,7 +356,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Element-wise result, broadcast to the larger operand shape.",
      "name": "result",
      "streams": false,
      "type": "ndarray"

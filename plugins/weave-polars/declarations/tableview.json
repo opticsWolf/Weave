@@ -6,7 +6,7 @@
     "columns": [],
     "datatype": "string",
     "default": [],
-    "description": "",
+    "description": "Rendered table cells for the DataFrame.",
     "format": "table",
     "kind": "display",
     "label": null,
@@ -18,7 +18,7 @@
    {
     "datatype": "string",
     "default": "empty",
-    "description": "",
+    "description": "Shape summary of the displayed DataFrame (rows and columns).",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -61,11 +61,20 @@
   "kind": "PolarsTableViewNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "table view",
+    "dataframe view",
+    "polars table",
+    "spreadsheet",
+    "grid",
+    "display"
+   ],
    "class": "Polars",
-   "description": "Basic spreadsheet-style view of a Polars DataFrame — lazy cells, no upfront materialization. A Dict, List, JSON or NdArray upstream is converted by the wire.",
+   "description": "Displays a DataFrame through lazily read table cells without materializing it upfront. Dict, List, JSON, or NdArray values from upstream are converted for display.",
    "icon": "table",
    "name": "Polars Table",
    "subclass": "Display",
+   "summary": "Show a Polars DataFrame in a spreadsheet-style table.",
    "supersedes": [],
    "tags": [
     "display",
@@ -84,7 +93,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "DataFrame to display in the table control.",
      "name": "table",
      "required": true,
      "type": "dataframe"

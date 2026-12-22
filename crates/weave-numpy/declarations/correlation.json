@@ -6,28 +6,33 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "pearson",
-    "description": "",
+    "description": "Correlation method and input layout.",
     "kind": "choice",
     "label": "Method",
     "name": "op",
     "options": [
      {
+      "doc": "Pearson product-moment correlation between 1D arrays.",
       "label": "Pearson (1D Pairwise)",
       "value": "pearson"
      },
      {
+      "doc": "Spearman rank correlation between 1D arrays.",
       "label": "Spearman (1D Pairwise)",
       "value": "spearman"
      },
      {
+      "doc": "Kendall tau rank correlation between 1D arrays.",
       "label": "Kendall Tau (1D Pairwise)",
       "value": "kendall_tau"
      },
      {
+      "doc": "Pearson correlation matrix across variables of a 2D array.",
       "label": "Pearson Matrix (2D)",
       "value": "pearson_matrix"
      },
      {
+      "doc": "Spearman rank correlation matrix across variables of a 2D array.",
       "label": "Spearman Matrix (2D)",
       "value": "spearman_matrix"
      }
@@ -41,7 +46,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -50,6 +55,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {},
@@ -258,11 +266,20 @@
   "kind": "NumpyCorrelationNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "correlation",
+    "pearson",
+    "spearman",
+    "kendall",
+    "corrcoef",
+    "p-value"
+   ],
    "class": "NumPy",
-   "description": "Pearson, Spearman, and Kendall Tau correlation with p-values",
+   "description": "Calculates pairwise correlation statistics and p-values for two 1D arrays, or a correlation matrix for a 2D array, using the selected method.",
    "icon": "chart-covariate",
    "name": "Correlation",
    "subclass": "Statistics",
+   "summary": "Compute Pearson, Spearman, or Kendall correlation with p-values.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -280,13 +297,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "First 1D sample array, or the 2D data matrix for matrix modes.",
      "name": "A",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Second 1D sample array, or extra rows/columns for matrix modes.",
      "name": "B",
      "required": true,
      "type": "ndarray"
@@ -294,13 +311,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Correlation coefficient(s) as a float array.",
      "name": "statistic",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Two-sided p-value(s) for each coefficient (NaN for matrix modes).",
      "name": "p_value",
      "streams": false,
      "type": "ndarray"
@@ -324,16 +341,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "rows_are_variables",
-    "description": "",
+    "description": "Whether rows or columns of the input represent variables.",
     "kind": "choice",
     "label": "Rowvar",
     "name": "rowvar",
     "options": [
      {
+      "doc": "Treat each row as a variable (NumPy rowvar=True).",
       "label": "True (Rows are variables)",
       "value": "rows_are_variables"
      },
      {
+      "doc": "Treat each column as a variable (NumPy rowvar=False).",
       "label": "False (Columns are variables)",
       "value": "columns_are_variables"
      }
@@ -345,16 +364,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "sample",
-    "description": "",
+    "description": "Normalization divisor for the covariance estimate.",
     "kind": "choice",
     "label": "Normalization",
     "name": "bias",
     "options": [
      {
+      "doc": "Normalize by N - 1 (unbiased sample covariance).",
       "label": "Sample (N-1)",
       "value": "sample"
      },
      {
+      "doc": "Normalize by N (population covariance).",
       "label": "Population (N)",
       "value": "population"
      }
@@ -368,7 +389,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -377,6 +398,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {},
@@ -528,11 +552,19 @@
   "kind": "NumpyCovarianceNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "covariance",
+    "covar",
+    "cov",
+    "variance matrix",
+    "statistics"
+   ],
    "class": "NumPy",
-   "description": "Computes the covariance matrix with bias and rowvar controls",
+   "description": "Computes covariance from the input arrays using NumPy's cov rules. Rowvar chooses whether rows or columns are variables, and bias selects sample or population normalization.",
    "icon": "chart-covariate",
    "name": "Covariance Matrix",
    "subclass": "Statistics",
+   "summary": "Compute a covariance matrix with configurable normalization.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -549,13 +581,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Primary input array; rows or columns are variables according to rowvar.",
      "name": "A",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Optional second input array to combine with A.",
      "name": "B",
      "required": true,
      "type": "ndarray"
@@ -563,7 +595,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Covariance matrix as a float array.",
      "name": "covariance",
      "streams": false,
      "type": "ndarray"
@@ -587,20 +619,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "full",
-    "description": "",
+    "description": "Output length and lag range of the correlation.",
     "kind": "choice",
     "label": "Mode",
     "name": "mode",
     "options": [
      {
+      "doc": "Return all N + M - 1 lags.",
       "label": "full",
       "value": "full"
      },
      {
+      "doc": "Return only lags where the signals fully overlap.",
       "label": "valid",
       "value": "valid"
      },
      {
+      "doc": "Return the centered output of the same length as A.",
       "label": "same",
       "value": "same"
      }
@@ -612,20 +647,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto",
-    "description": "",
+    "description": "Computation strategy; auto picks between direct and FFT semantics.",
     "kind": "choice",
     "label": "Method",
     "name": "method",
     "options": [
      {
+      "doc": "Let the implementation choose direct or FFT.",
       "label": "auto",
       "value": "auto"
      },
      {
+      "doc": "Use FFT-based correlation.",
       "label": "fft",
       "value": "fft"
      },
      {
+      "doc": "Compute the correlation directly in the time domain.",
       "label": "direct",
       "value": "direct"
      }
@@ -639,7 +677,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run length or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -648,6 +686,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {},
@@ -857,11 +898,19 @@
   "kind": "NumpyCrossCorrelationNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "cross-correlation",
+    "correlate",
+    "xcorr",
+    "lags",
+    "signal"
+   ],
    "class": "NumPy",
-   "description": "Signal cross-correlation of two sequences with computed lags",
+   "description": "Computes the cross-correlation of flattened inputs A and B with SciPy-compatible mode and method flags, and returns the correlation values with their sample lags.",
    "icon": "chart-covariate",
    "name": "Cross-Correlation",
    "subclass": "Statistics",
+   "summary": "Cross-correlate two 1D signals and report the lags.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -879,13 +928,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "First signal; flattened before correlation.",
      "name": "A",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Second signal; flattened before correlation.",
      "name": "B",
      "required": true,
      "type": "ndarray"
@@ -893,13 +942,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Cross-correlation values for each lag.",
      "name": "correlation",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Integer sample lags corresponding to the correlation values.",
      "name": "lags",
      "streams": false,
      "type": "ndarray"

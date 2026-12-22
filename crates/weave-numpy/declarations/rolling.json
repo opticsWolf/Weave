@@ -6,16 +6,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "sma",
-    "description": "",
+    "description": "Moving-average method: simple or exponential.",
     "kind": "choice",
     "label": "Method",
     "name": "op",
     "options": [
      {
+      "doc": "Simple moving average: arithmetic mean of the window.",
       "label": "SMA (Simple)",
       "value": "sma"
      },
      {
+      "doc": "Exponential moving average weighting recent samples more.",
       "label": "EMA (Exponential)",
       "value": "ema"
      }
@@ -33,7 +35,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 3,
-    "description": "",
+    "description": "Number of samples in the moving window.",
     "kind": "int",
     "label": "Window Size",
     "maximum": 1000000,
@@ -48,16 +50,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "valid",
-    "description": "",
+    "description": "Keep only complete windows or pad back to the input length.",
     "kind": "choice",
     "label": "Padding",
     "name": "padding",
     "options": [
      {
+      "doc": "Keep only complete windows, shrinking the output.",
       "label": "Valid (Shrinks Array)",
       "value": "valid"
      },
      {
+      "doc": "Center the result on the input and pad edges with NaN.",
       "label": "Same (Pads with NaNs)",
       "value": "same"
      }
@@ -71,7 +75,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -80,6 +84,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {
@@ -182,11 +189,20 @@
   "kind": "NumpyMovingAverageNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "moving average",
+    "sma",
+    "ema",
+    "rolling mean",
+    "smooth",
+    "window"
+   ],
    "class": "NumPy",
-   "description": "Computes Simple (SMA) and Exponential (EMA) moving averages",
+   "description": "Smooths A along the selected axis with a simple (SMA) or exponential (EMA) moving average over a fixed window, either shrinking the output or padding it to the same shape.",
    "icon": "chart-line",
    "name": "Moving Average",
    "subclass": "Statistics",
+   "summary": "Compute simple or exponential moving averages.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -205,7 +221,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Time-series or array to smooth.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -213,7 +229,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Smoothed array with the selected padding shape.",
      "name": "result",
      "streams": false,
      "type": "ndarray"
@@ -250,32 +266,38 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "sum",
-    "description": "",
+    "description": "Statistic computed over each window.",
     "kind": "choice",
     "label": "Metric",
     "name": "op",
     "options": [
      {
+      "doc": "Window sum.",
       "label": "Sum",
       "value": "sum"
      },
      {
+      "doc": "Smallest value in the window.",
       "label": "Min",
       "value": "min"
      },
      {
+      "doc": "Largest value in the window.",
       "label": "Max",
       "value": "max"
      },
      {
+      "doc": "Median value in the window.",
       "label": "Median",
       "value": "median"
      },
      {
+      "doc": "Population variance within the window.",
       "label": "Variance",
       "value": "variance"
      },
      {
+      "doc": "Population standard deviation within the window.",
       "label": "Standard Deviation",
       "value": "std"
      }
@@ -293,7 +315,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 3,
-    "description": "",
+    "description": "Number of samples in each sliding window.",
     "kind": "int",
     "label": "Window Size",
     "maximum": 1000000,
@@ -308,16 +330,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "valid",
-    "description": "",
+    "description": "Keep only complete windows or pad back to the input length.",
     "kind": "choice",
     "label": "Padding",
     "name": "padding",
     "options": [
      {
+      "doc": "Keep only complete windows, shrinking the output.",
       "label": "Valid (Shrinks Array)",
       "value": "valid"
      },
      {
+      "doc": "Center the result on the input and pad edges with NaN.",
       "label": "Same (Pads with NaNs)",
       "value": "same"
      }
@@ -331,7 +355,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -340,6 +364,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {
@@ -470,11 +497,19 @@
   "kind": "NumpyRollingAggregationNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "rolling",
+    "rolling window",
+    "sliding",
+    "moving",
+    "rolling statistics"
+   ],
    "class": "NumPy",
-   "description": "Computes rolling Var, Std, Min, Max, Median, and Sum",
+   "description": "Applies an aggregation over a sliding window along the selected axis of A, with valid output or same-length NaN-padded output.",
    "icon": "chart-line",
    "name": "Rolling Aggregation",
    "subclass": "Statistics",
+   "summary": "Compute rolling sum, extrema, median, variance, or std.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -491,7 +526,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to aggregate over a sliding window.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -499,7 +534,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Rolling aggregation result.",
      "name": "result",
      "streams": false,
      "type": "ndarray"

@@ -5,7 +5,7 @@
    {
     "datatype": "string",
     "default": "any",
-    "description": "",
+    "description": "Detected port type displayed on the node.",
     "kind": "display",
     "label": "Type",
     "muted": true,
@@ -69,11 +69,19 @@
   "kind": "TypeAdapterNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "type adapter",
+    "passthrough",
+    "dynamic type",
+    "cast",
+    "adapter"
+   ],
    "class": "Basic",
-   "description": "Adapts output port type to match connected input type",
+   "description": "Adapts its output port data_out to the runtime type of data_in (float, string, list, or json) and displays the detected type.",
    "icon": null,
    "name": "Type Adapter",
    "subclass": "Utility",
+   "summary": "Pass a value through with its runtime-derived type.",
    "supersedes": [],
    "tags": [
     "demo",
@@ -90,7 +98,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Any value; its runtime type selects the type of data_out.",
      "name": "data_in",
      "required": true,
      "type": "any"

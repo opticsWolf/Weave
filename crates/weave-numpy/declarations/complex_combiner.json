@@ -6,20 +6,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "truncate",
-    "description": "",
+    "description": "How to reconcile real and imag inputs with different shapes.",
     "kind": "choice",
     "label": "Mismatch",
     "name": "mismatch_mode",
     "options": [
      {
+      "doc": "Trim longer operands to the shortest length.",
       "label": "Truncate",
       "value": "truncate"
      },
      {
+      "doc": "Extend the shorter operand by repeating its last row.",
       "label": "Continue",
       "value": "continue"
      },
      {
+      "doc": "Pad missing values with zero before combining.",
       "label": "Fill",
       "value": "fill"
      }
@@ -35,7 +38,7 @@
     "debounce_ms": 0,
     "decimals": 6,
     "default": 0.0,
-    "description": "",
+    "description": "Scalar real part used when the real input is unconnected.",
     "kind": "float",
     "label": "Real Fallback",
     "maximum": 1000000000.0,
@@ -51,7 +54,7 @@
     "debounce_ms": 0,
     "decimals": 6,
     "default": 0.0,
-    "description": "",
+    "description": "Scalar imaginary part used when the imag input is unconnected.",
     "kind": "float",
     "label": "Imag Fallback",
     "maximum": 1000000000.0,
@@ -68,7 +71,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -111,11 +114,19 @@
   "kind": "NumpyComplexCombinerNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "complex",
+    "complex combiner",
+    "real",
+    "imaginary",
+    "complex array"
+   ],
    "class": "NumPy",
-   "description": "Combines real and imaginary inputs into a complex128 ndarray",
+   "description": "Builds a complex128 ndarray from real and imaginary inputs or scalar fallbacks. The mismatch mode decides how differing operand shapes are reconciled.",
    "icon": "grid-dots",
    "name": "Complex Combiner",
    "subclass": "Generator",
+   "summary": "Combine real and imaginary parts into a complex array.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -135,14 +146,14 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Real-part array; falls back to the real scalar control when unconnected.",
      "fallback": "control:real",
      "name": "real",
      "required": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Imaginary-part array; falls back to the imag scalar control when unconnected.",
      "fallback": "control:imag",
      "name": "imag",
      "required": false,
@@ -151,7 +162,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Complex array combining the real and imaginary parts.",
      "name": "array",
      "streams": false,
      "type": "ndarray"

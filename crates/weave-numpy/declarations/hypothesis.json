@@ -11,7 +11,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -20,6 +20,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {
@@ -223,11 +226,19 @@
   "kind": "NumpyANOVANode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "anova",
+    "one-way anova",
+    "f-test",
+    "variance",
+    "hypothesis test"
+   ],
    "class": "NumPy",
-   "description": "Analyzes variance across up to 4 groups",
+   "description": "Tests whether the means of groups A, B, C, and D differ using a one-way analysis of variance, returning the F statistic and p-value.",
    "icon": "a-b",
    "name": "One-Way ANOVA",
    "subclass": "Hypothesis Testing",
+   "summary": "Run a one-way ANOVA across up to four groups.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -244,25 +255,25 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "First group of samples.",
      "name": "A",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Second group of samples.",
      "name": "B",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Third group of samples.",
      "name": "C",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Fourth group of samples.",
      "name": "D",
      "required": true,
      "type": "ndarray"
@@ -270,13 +281,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "F statistic of the ANOVA test.",
      "name": "statistic",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "P-value for the null hypothesis of equal group means.",
      "name": "p_value",
      "streams": false,
      "type": "ndarray"
@@ -313,16 +324,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "shapiro_wilk",
-    "description": "",
+    "description": "Normality test to run.",
     "kind": "choice",
     "label": "Test",
     "name": "op",
     "options": [
      {
+      "doc": "Shapiro–Wilk test; best for small to moderate samples.",
       "label": "Shapiro-Wilk",
       "value": "shapiro_wilk"
      },
      {
+      "doc": "D'Agostino's K-squared test based on skewness and kurtosis.",
       "label": "D'Agostino's K-squared",
       "value": "dagostino_k2"
      }
@@ -342,7 +355,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -351,6 +364,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {
@@ -448,11 +464,20 @@
   "kind": "NumpyNormalityTestNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "normality",
+    "shapiro",
+    "shapiro-wilk",
+    "dagostino",
+    "k-squared",
+    "hypothesis test"
+   ],
    "class": "NumPy",
-   "description": "Shapiro-Wilk and D'Agostino's K-squared normality tests",
+   "description": "Applies the Shapiro–Wilk or D'Agostino K-squared normality test to A and returns the test statistic and p-value.",
    "icon": "a-b",
    "name": "Normality Test",
    "subclass": "Hypothesis Testing",
+   "summary": "Test whether a sample comes from a normal distribution.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -469,7 +494,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Sample values to test for normality.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -477,13 +502,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Normality test statistic.",
      "name": "statistic",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "P-value; small values suggest non-normal data.",
      "name": "p_value",
      "streams": false,
      "type": "ndarray"
@@ -520,20 +545,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "independent_two_sample",
-    "description": "",
+    "description": "Which t-test variant to run.",
     "kind": "choice",
     "label": "Test Type",
     "name": "op",
     "options": [
      {
+      "doc": "Compare the mean of A with popmean.",
       "label": "1-Sample T-Test",
       "value": "one_sample"
      },
      {
+      "doc": "Compare means of two independent samples A and B.",
       "label": "Independent 2-Sample T-Test",
       "value": "independent_two_sample"
      },
      {
+      "doc": "Compare paired samples A and B.",
       "label": "Paired (Related) 2-Sample T-Test",
       "value": "paired_two_sample"
      }
@@ -549,7 +577,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 0.0,
-    "description": "",
+    "description": "Population mean tested against in the one-sample t-test.",
     "kind": "float",
     "label": "Pop. Mean",
     "maximum": 1000000000.0,
@@ -570,16 +598,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "student",
-    "description": "",
+    "description": "Assume equal variances (Student) or use Welch's test.",
     "kind": "choice",
     "label": "Equal Var",
     "name": "equal_var",
     "options": [
      {
+      "doc": "Standard Student t-test assuming equal variances.",
       "label": "True (Standard t-test)",
       "value": "student"
      },
      {
+      "doc": "Welch's t-test that does not assume equal variances.",
       "label": "False (Welch's t-test)",
       "value": "welch"
      }
@@ -605,7 +635,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -614,6 +644,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {
@@ -855,11 +888,20 @@
   "kind": "NumpyTTestNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "t-test",
+    "ttest",
+    "student t",
+    "welch",
+    "hypothesis test",
+    "significance"
+   ],
    "class": "NumPy",
-   "description": "1-Sample, Independent 2-Sample, and Paired T-Tests",
+   "description": "Compares sample means with a t-test, returning the t statistic and p-value. Choose the test type to decide whether B is used and how variance is handled.",
    "icon": "a-b",
    "name": "T-Test",
    "subclass": "Hypothesis Testing",
+   "summary": "Run one-sample, independent, or paired t-tests.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -877,13 +919,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "First sample array (or the only sample for one_sample).",
      "name": "A",
      "required": true,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Second sample array for independent or paired tests.",
      "name": "B",
      "required": true,
      "type": "ndarray"
@@ -891,13 +933,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "t statistic of the test.",
      "name": "statistic",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "P-value for the test.",
      "name": "p_value",
      "streams": false,
      "type": "ndarray"

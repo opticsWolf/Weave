@@ -6,7 +6,7 @@
     "columns": [],
     "datatype": "string",
     "default": [],
-    "description": "",
+    "description": "Table rendering of the input array's cells.",
     "format": "table",
     "kind": "display",
     "label": null,
@@ -67,11 +67,19 @@
   "kind": "NumpyTableViewNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "table view",
+    "array table",
+    "spreadsheet",
+    "display",
+    "viewer"
+   ],
    "class": "NumPy",
-   "description": "Basic spreadsheet-style view of a NumPy array",
+   "description": "Displays A as a table of cells in a display control instead of an output port. The control shows the array's rows and columns for inspection.",
    "icon": "table",
    "name": "Table View",
    "subclass": "Display",
+   "summary": "Show a NumPy array in a spreadsheet-style table.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -89,7 +97,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to display in the table control.",
      "name": "A",
      "required": true,
      "type": "ndarray"

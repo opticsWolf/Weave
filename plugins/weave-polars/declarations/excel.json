@@ -1,12 +1,14 @@
 [
  {
-  "capabilities": [],
+  "capabilities": [
+   "fs"
+  ],
   "controls": [
    {
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "The workbook to read.",
+    "description": "Workbook file path used when no path input is wired.",
     "filters": [
      "Workbooks (*.xlsx *.xlsm *.xls *.xlsb *.ods)",
      "All Files (*)"
@@ -24,7 +26,7 @@
     "datatype": "string",
     "debounce_ms": 600,
     "default": "",
-    "description": "The sheet to read, by name. Empty: the first sheet. The workbook's sheets are on the sheets output and in Info.",
+    "description": "Sheet name to read; empty selects the first sheet.",
     "kind": "text",
     "label": "Sheet",
     "name": "sheet",
@@ -36,7 +38,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": true,
-    "description": "",
+    "description": "Treat the first row of the sheet as column headers.",
     "kind": "bool",
     "label": null,
     "name": "has_header",
@@ -47,7 +49,7 @@
    {
     "datatype": "string",
     "default": "Pick a workbook.",
-    "description": "",
+    "description": "Workbook info, sheet list, or error message.",
     "kind": "display",
     "label": "Info",
     "muted": true,
@@ -56,6 +58,12 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "reads": [
+    "fs"
+   ]
+  },
   "examples": [
    {
     "facts": {},
@@ -78,11 +86,20 @@
   "kind": "PolarsExcelReaderNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "excel reader",
+    "read excel",
+    "xlsx",
+    "ods",
+    "spreadsheet",
+    "polars excel"
+   ],
    "class": "Polars",
-   "description": "Reads one sheet of an xlsx, xlsm, xls, xlsb or ods workbook into a DataFrame (fastexcel), and lists the workbook's sheets.",
+   "description": "Reads an xlsx, xlsm, xls, xlsb, or ods workbook with calamine and returns the selected sheet as a DataFrame plus the workbook's sheet names.",
    "icon": "file-import",
    "name": "Excel Reader",
    "subclass": "IO",
+   "summary": "Read one sheet of an Excel workbook into a DataFrame.",
    "supersedes": [],
    "tags": [
     "polars",
@@ -102,14 +119,14 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Workbook file to read; falls back to the path control when unconnected.",
      "fallback": "control:path",
      "name": "path",
      "required": false,
      "type": "filepath"
     },
     {
-     "description": "",
+     "description": "Sheet name to read; empty means the first sheet, and falls back to the sheet control.",
      "fallback": "control:sheet",
      "name": "sheet",
      "required": false,
@@ -118,13 +135,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Selected worksheet as a DataFrame, or null on error or missing input.",
      "name": "table",
      "streams": false,
      "type": "dataframe"
     },
     {
-     "description": "",
+     "description": "List of sheet names in the workbook, or null when no workbook is loaded.",
      "name": "sheets",
      "streams": false,
      "type": "list"
@@ -142,13 +159,15 @@
   }
  },
  {
-  "capabilities": [],
+  "capabilities": [
+   "fs"
+  ],
   "controls": [
    {
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "Where the workbook is saved (.xlsx).",
+    "description": "Destination .xlsx path used when no target input is connected.",
     "filters": [
      "Excel Workbook (*.xlsx)"
     ],
@@ -165,7 +184,7 @@
     "datatype": "string",
     "debounce_ms": 600,
     "default": "Sheet1",
-    "description": "The sheet's name (31 characters, no []:*?/\\).",
+    "description": "Name of the saved worksheet (up to 31 characters, without []:*?/\\).",
     "kind": "text",
     "label": "Sheet",
     "name": "sheet",
@@ -177,20 +196,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto",
-    "description": "auto: rustpy-xlsxwriter (Rust, about ten times faster) when installed, else xlsxwriter through polars' write_excel.",
+    "description": "Excel writer implementation; auto prefers rustpy-xlsxwriter when available.",
     "kind": "choice",
     "label": "Writer",
     "name": "writer",
     "options": [
      {
+      "doc": "Use rustpy-xlsxwriter (Rust) when installed, otherwise xlsxwriter.",
       "label": "auto",
       "value": "auto"
      },
      {
+      "doc": "Use the rustpy-xlsxwriter Rust writer.",
       "label": "rustpy-xlsxwriter",
       "value": "rustpy_xlsxwriter"
      },
      {
+      "doc": "Use xlsxwriter through polars' write_excel path.",
       "label": "xlsxwriter",
       "value": "xlsxwriter"
      }
@@ -202,7 +224,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": false,
-    "description": "Size columns to their contents; slower on big frames.",
+    "description": "Size columns to their contents; slower on large DataFrames.",
     "kind": "bool",
     "label": null,
     "name": "autofit",
@@ -212,7 +234,8 @@
    },
    {
     "datatype": "any",
-    "description": "",
+    "description": "Write the input DataFrame to the destination workbook.",
+    "effect": "save",
     "enabled": true,
     "kind": "action",
     "label": "Save",
@@ -224,7 +247,7 @@
    {
     "datatype": "string",
     "default": "Wire a DataFrame, pick a file, press Save.",
-    "description": "",
+    "description": "Workbook save status or error message.",
     "kind": "display",
     "label": "Info",
     "muted": true,
@@ -233,6 +256,13 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "destructive": true,
+   "writes": [
+    "fs"
+   ]
+  },
   "examples": [
    {
     "facts": {},
@@ -266,11 +296,19 @@
   "kind": "PolarsExcelWriterNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "excel writer",
+    "write excel",
+    "save xlsx",
+    "export excel",
+    "polars excel"
+   ],
    "class": "Polars",
-   "description": "Saves a DataFrame as an xlsx workbook on Save -- rustpy-xlsxwriter (Rust) by default, polars' xlsxwriter path as the fallback.",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input DataFrame to an xlsx workbook using the selected writer and optional column autofit.",
    "icon": "file-export",
    "name": "Excel Writer",
    "subclass": "IO",
+   "summary": "Save a DataFrame as an xlsx workbook on Save.",
    "supersedes": [],
    "tags": [
     "polars",
@@ -290,20 +328,20 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "DataFrame to save as a workbook.",
      "name": "table",
      "required": true,
      "type": "dataframe"
     },
     {
-     "description": "",
+     "description": "Destination workbook path; falls back to the target control.",
      "fallback": "control:target",
      "name": "target",
      "required": false,
      "type": "filepath"
     },
     {
-     "description": "",
+     "description": "Sheet name for the saved table; falls back to the sheet control.",
      "fallback": "control:sheet",
      "name": "sheet",
      "required": false,
@@ -312,7 +350,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Path of the saved workbook on success, or null when nothing was saved.",
      "name": "path",
      "streams": false,
      "type": "filepath"

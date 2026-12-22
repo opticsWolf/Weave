@@ -7,7 +7,7 @@
     "debounce_ms": 300,
     "decimals": 1,
     "default": 5.0,
-    "description": "",
+    "description": "Number of seconds the task runs.",
     "kind": "float",
     "label": "Duration",
     "maximum": 3600.0,
@@ -22,7 +22,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": true,
-    "description": "OFF simulates a rude compute that never polls is_cancelled() and holds its fence token for the full duration.",
+    "description": "Poll cancellation during the wait; off ignores cancel until the wait ends.",
     "kind": "bool",
     "label": "",
     "name": "respect_cancel",
@@ -34,7 +34,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": false,
-    "description": "Raise RuntimeError when the run completes, to exercise node_error / last_error handling.",
+    "description": "Raise an error when the run completes to test error handling.",
     "kind": "bool",
     "label": "",
     "name": "fail_at_end",
@@ -48,7 +48,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Progress status message for the current run.",
     "kind": "display",
     "label": "Status",
     "muted": false,
@@ -59,7 +59,7 @@
    {
     "datatype": "float",
     "default": 0.0,
-    "description": "",
+    "description": "Completed fraction of the task from 0 to 1.",
     "kind": "progress",
     "label": null,
     "name": "progress",
@@ -67,6 +67,10 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "deterministic": false
+  },
   "examples": [
    {
     "facts": {},
@@ -88,11 +92,20 @@
   "kind": "LongRunningTaskNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "long task",
+    "delay",
+    "sleep",
+    "diagnostic",
+    "cancellation",
+    "progress"
+   ],
    "class": "Demo",
-   "description": "Diagnostic node: configurable-duration compute with progress streaming, optional cancel-ignoring, and optional failure — for testing fences, undo, and cancellation behavior.",
+   "description": "Diagnostic node that waits for a configurable duration, streams progress, and can ignore cancellation or fail at the end to test engine fences and error handling.",
    "icon": "stopwatch",
    "name": "Long Running Task",
    "subclass": "Utility",
+   "summary": "Simulate a long-running task with progress and cancellation.",
    "supersedes": [],
    "tags": [
     "test",
@@ -110,7 +123,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Value passed through to out when the task completes.",
      "name": "in",
      "required": true,
      "type": "any"
@@ -118,13 +131,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "The input value, passed through on success.",
      "name": "out",
      "streams": false,
      "type": "any"
     },
     {
-     "description": "",
+     "description": "Elapsed wall-clock time in seconds.",
      "name": "elapsed",
      "streams": false,
      "type": "float"

@@ -8,7 +8,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -136,11 +136,20 @@
   "kind": "NumpyArraySlicerNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "slicer",
+    "slice",
+    "index",
+    "crop",
+    "subarray",
+    "array slicing"
+   ],
    "class": "NumPy",
-   "description": "Slices an n-dimensional array, adjusting limits automatically",
+   "description": "Creates per-axis mode, index, and slice controls from the shape of A, so each axis can be kept whole, indexed by position, or sliced with start, stop, and step limits.",
    "icon": "slice",
    "name": "Array Slicer",
    "subclass": "Array Ops",
+   "summary": "Slice or index an array along dynamically chosen axes.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -158,7 +167,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to slice; its shape determines the per-axis controls.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -166,7 +175,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Sliced or selected subarray.",
      "name": "result",
      "streams": false,
      "type": "ndarray"

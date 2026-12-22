@@ -41,11 +41,18 @@
   "kind": "CodeDisplayNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "code display",
+    "syntax highlight",
+    "view code",
+    "source viewer"
+   ],
    "class": "Code",
-   "description": "Renders code with syntax highlighting.",
+   "description": "Passes code and its language through while rendering a syntax-highlighted code display.",
    "icon": "code",
    "name": "Code Display",
    "subclass": "Basic",
+   "summary": "Display code with syntax highlighting.",
    "supersedes": [],
    "tags": [
     "code",
@@ -61,13 +68,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Source code text to display.",
      "name": "code",
      "required": true,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier used for syntax highlighting (for example rust or python).",
      "name": "language",
      "required": true,
      "type": "string"
@@ -75,13 +82,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Code text passed through unchanged.",
      "name": "code",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier passed through unchanged.",
      "name": "language",
      "streams": false,
      "type": "string"
@@ -154,11 +161,18 @@
   "kind": "CodeInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "code input",
+    "source editor",
+    "code editor",
+    "write code"
+   ],
    "class": "Code",
-   "description": "Editable code source node with syntax highlighting.",
+   "description": "Provides an editable, syntax-highlighted code editor and emits its code and language.",
    "icon": "code",
    "name": "Code Input",
    "subclass": "Basic",
+   "summary": "Edit and emit source code.",
    "supersedes": [],
    "tags": [
     "code",
@@ -174,7 +188,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Language identifier selecting the editor syntax.",
      "name": "language",
      "required": true,
      "type": "string"
@@ -182,13 +196,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Source code currently in the editor.",
      "name": "code",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier for the editor and code.",
      "name": "language",
      "streams": false,
      "type": "string"
@@ -245,11 +259,18 @@
   "kind": "CodeEditInputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "code edit",
+    "edit code",
+    "overwrite code",
+    "code override"
+   ],
    "class": "Code",
-   "description": "Editable code. Upstream input overwrites local content.",
+   "description": "Shows an editable code field, but connecting code_in overwrites the local code and emits the upstream content on code_out.",
    "icon": "code",
    "name": "Code Edit",
    "subclass": "Basic",
+   "summary": "Edit code with upstream content overwriting the local editor.",
    "supersedes": [],
    "tags": [
     "code",
@@ -265,13 +286,13 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Upstream code that replaces the local editor content when connected.",
      "name": "code_in",
      "required": true,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier used for the editor and output.",
      "name": "language",
      "required": true,
      "type": "string"
@@ -279,13 +300,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Code emitted after applying upstream or local content.",
      "name": "code_out",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier passed through.",
      "name": "language",
      "streams": false,
      "type": "string"
@@ -341,11 +362,19 @@
   "kind": "CodeDiffNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "code diff",
+    "diff",
+    "compare code",
+    "unified diff",
+    "changes"
+   ],
    "class": "Code",
-   "description": "Compute and display a unified diff of two strings.",
+   "description": "Compares old and new text and outputs a unified diff, rendered with the selected language highlighting.",
    "icon": "code",
    "name": "Code Diff",
    "subclass": "Basic",
+   "summary": "Compute and display a unified diff of two strings.",
    "supersedes": [],
    "tags": [
     "code",
@@ -362,19 +391,19 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Original text to compare from.",
      "name": "old",
      "required": true,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Updated text to compare against old.",
      "name": "new",
      "required": true,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier used to highlight the diff.",
      "name": "language",
      "required": true,
      "type": "string"
@@ -382,13 +411,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Unified diff text between old and new.",
      "name": "diff",
      "streams": false,
      "type": "string"
     },
     {
-     "description": "",
+     "description": "Language identifier passed through for display.",
      "name": "language",
      "streams": false,
      "type": "string"

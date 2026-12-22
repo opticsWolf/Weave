@@ -6,44 +6,53 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "mean",
-    "description": "",
+    "description": "Statistic to compute along the selected axis.",
     "kind": "choice",
     "label": "Op",
     "name": "op",
     "options": [
      {
+      "doc": "Arithmetic mean.",
       "label": "Mean",
       "value": "mean"
      },
      {
+      "doc": "Middle value of the sorted data.",
       "label": "Median",
       "value": "median"
      },
      {
+      "doc": "Population variance.",
       "label": "Variance",
       "value": "variance"
      },
      {
+      "doc": "Population standard deviation.",
       "label": "Standard Deviation",
       "value": "std"
      },
      {
+      "doc": "Smallest value.",
       "label": "Min",
       "value": "min"
      },
      {
+      "doc": "Largest value.",
       "label": "Max",
       "value": "max"
      },
      {
+      "doc": "Sum of values.",
       "label": "Sum",
       "value": "sum"
      },
      {
+      "doc": "Product of values.",
       "label": "Product",
       "value": "prod"
      },
      {
+      "doc": "Requested percentile (see the percentile control).",
       "label": "Percentile",
       "value": "percentile"
      }
@@ -58,7 +67,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": true,
-    "description": "",
+    "description": "Skip NaN values instead of propagating them.",
     "kind": "bool",
     "label": null,
     "name": "ignore_nan",
@@ -73,16 +82,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "false",
-    "description": "",
+    "description": "Keep reduced axes as length-one dimensions.",
     "kind": "choice",
     "label": "Keep Dims",
     "name": "keepdims",
     "options": [
      {
+      "doc": "Remove the reduced axis from the result.",
       "label": "False",
       "value": "false"
      },
      {
+      "doc": "Keep the reduced axis with length one.",
       "label": "True",
       "value": "true"
      }
@@ -95,7 +106,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 50.0,
-    "description": "",
+    "description": "Percentile rank (0–100) used when op is percentile.",
     "kind": "float",
     "label": "Percentile",
     "maximum": 100.0,
@@ -118,7 +129,7 @@
    {
     "datatype": "string",
     "default": "--",
-    "description": "",
+    "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -242,11 +253,20 @@
   "kind": "NumpyAdvancedStatisticsNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "statistics",
+    "axis stats",
+    "aggregate",
+    "mean",
+    "std",
+    "percentile"
+   ],
    "class": "NumPy",
-   "description": "Evaluates metrics along a specific axis with NaN safety toggles.",
+   "description": "Evaluates mean, median, variance, standard deviation, extrema, sum, product, or a percentile along the chosen axis, with optional NaN ignoring and dimension keeping.",
    "icon": "chart-covariate",
    "name": "Advanced Statistics",
    "subclass": "Statistics",
+   "summary": "Compute statistics along a selected axis with NaN handling.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -263,7 +283,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to summarize along the selected axis.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -271,7 +291,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Array or scalar statistic result.",
      "name": "result",
      "streams": false,
      "type": "ndarray"
@@ -308,44 +328,53 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "mean",
-    "description": "",
+    "description": "Statistic to compute over the flattened array.",
     "kind": "choice",
     "label": "Op",
     "name": "op",
     "options": [
      {
+      "doc": "Arithmetic mean.",
       "label": "Mean",
       "value": "mean"
      },
      {
+      "doc": "Middle value of the sorted data.",
       "label": "Median",
       "value": "median"
      },
      {
+      "doc": "Population variance.",
       "label": "Variance",
       "value": "variance"
      },
      {
+      "doc": "Population standard deviation.",
       "label": "Standard Deviation",
       "value": "std"
      },
      {
+      "doc": "Smallest value.",
       "label": "Min",
       "value": "min"
      },
      {
+      "doc": "Largest value.",
       "label": "Max",
       "value": "max"
      },
      {
+      "doc": "Sum of values.",
       "label": "Sum",
       "value": "sum"
      },
      {
+      "doc": "Product of values.",
       "label": "Product",
       "value": "prod"
      },
      {
+      "doc": "Requested percentile (see the percentile control).",
       "label": "Percentile",
       "value": "percentile"
      }
@@ -360,7 +389,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": true,
-    "description": "",
+    "description": "Skip NaN values instead of propagating them.",
     "kind": "bool",
     "label": null,
     "name": "ignore_nan",
@@ -373,7 +402,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 50.0,
-    "description": "",
+    "description": "Percentile rank (0–100) used when op is percentile.",
     "kind": "float",
     "label": "Percentile",
     "maximum": 100.0,
@@ -396,7 +425,7 @@
    {
     "datatype": "string",
     "default": "--",
-    "description": "",
+    "description": "Last-run value or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -508,11 +537,20 @@
   "kind": "NumpyBasicStatisticsNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "statistics",
+    "basic stats",
+    "mean",
+    "median",
+    "std",
+    "percentile"
+   ],
    "class": "NumPy",
-   "description": "Evaluates basic statistical metrics over the entire flattened array.",
+   "description": "Computes mean, median, variance, standard deviation, extrema, sum, product, or a percentile over the entire flattened array with optional NaN ignoring.",
    "icon": "chart-covariate",
    "name": "Basic Statistics",
    "subclass": "Statistics",
+   "summary": "Compute basic statistics over a flattened array.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -529,7 +567,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Array to reduce over all elements.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -537,7 +575,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Scalar statistic result as an array.",
      "name": "result",
      "streams": false,
      "type": "ndarray"

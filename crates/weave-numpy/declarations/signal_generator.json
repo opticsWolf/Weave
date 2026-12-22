@@ -6,80 +6,98 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "sine",
-    "description": "",
+    "description": "Waveform or noise type generated in each row.",
     "kind": "choice",
     "label": "Signal",
     "name": "signal_type",
     "options": [
      {
+      "doc": "Sine wave at the configured frequency and phase.",
       "label": "Sine",
       "value": "sine"
      },
      {
+      "doc": "Cosine wave at the configured frequency and phase.",
       "label": "Cosine",
       "value": "cosine"
      },
      {
+      "doc": "Square wave alternating between -amplitude and +amplitude.",
       "label": "Square",
       "value": "square"
      },
      {
+      "doc": "Rising sawtooth ramp that resets once per period.",
       "label": "Sawtooth (rising)",
       "value": "sawtooth_rise"
      },
      {
+      "doc": "Falling sawtooth ramp that resets once per period.",
       "label": "Sawtooth (falling)",
       "value": "sawtooth_fall"
      },
      {
+      "doc": "Symmetric triangle wave.",
       "label": "Triangle",
       "value": "triangle"
      },
      {
+      "doc": "Rectangular pulse train with the configured duty_cycle.",
       "label": "Pulse / PWM",
       "value": "pulse"
      },
      {
+      "doc": "Heaviside step from 0 to amplitude.",
       "label": "Step (Heaviside)",
       "value": "step"
      },
      {
+      "doc": "Linear ramp across the sample window.",
       "label": "Ramp (linear)",
       "value": "ramp"
      },
      {
+      "doc": "Exponential rise envelope.",
       "label": "Exponential Rise",
       "value": "exp_rise"
      },
      {
+      "doc": "Exponential decay envelope.",
       "label": "Exponential Decay",
       "value": "exp_decay"
      },
      {
+      "doc": "Gaussian envelope with width controlling its spread.",
       "label": "Gaussian Envelope",
       "value": "gaussian"
      },
      {
+      "doc": "Normalized sinc function with width controlling its scale.",
       "label": "Sinc",
       "value": "sinc"
      },
      {
+      "doc": "Chirp sweeping linearly from frequency to f_end.",
       "label": "Chirp (linear)",
       "value": "chirp_linear"
      },
      {
+      "doc": "Chirp sweeping exponentially from frequency to f_end.",
       "label": "Chirp (exponential)",
       "value": "chirp_exp"
      },
      {
+      "doc": "Uniform white noise in [-amplitude, amplitude].",
       "label": "White (uniform)",
       "value": "noise_uniform"
      },
      {
+      "doc": "Gaussian white noise scaled by amplitude.",
       "label": "White (normal)",
       "value": "noise_normal"
      },
      {
+      "doc": "Pink noise with a 1/f spectrum.",
       "label": "Pink (~1/f)",
       "value": "noise_pink"
      }
@@ -91,20 +109,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "float64",
-    "description": "",
+    "description": "Floating or complex dtype of the output arrays.",
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
     "options": [
      {
+      "doc": "Double-precision floating point (float64).",
       "label": "float64",
       "value": "float64"
      },
      {
+      "doc": "Single-precision floating point (float32).",
       "label": "float32",
       "value": "float32"
      },
      {
+      "doc": "Double-precision complex number (complex128).",
       "label": "complex128",
       "value": "complex128"
      }
@@ -119,7 +140,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 8,
-    "description": "",
+    "description": "Number of signal rows.",
     "kind": "int",
     "label": "N Signals (Rows)",
     "maximum": 1024,
@@ -135,7 +156,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.0,
-    "description": "",
+    "description": "Phase shift applied per row in radians.",
     "kind": "float",
     "label": "Phase Shift/Row (rad)",
     "maximum": 6.283185307179586,
@@ -167,7 +188,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 1000,
-    "description": "",
+    "description": "Number of sample columns per signal.",
     "kind": "int",
     "label": "N Samples (Cols)",
     "maximum": 1000000,
@@ -183,7 +204,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1000.0,
-    "description": "",
+    "description": "Sampling rate in samples per second.",
     "kind": "float",
     "label": "Sample Rate",
     "maximum": 1000000000.0,
@@ -199,7 +220,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1.0,
-    "description": "",
+    "description": "Peak amplitude of the generated signal.",
     "kind": "float",
     "label": "Amplitude",
     "maximum": 1000000000.0,
@@ -215,7 +236,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.0,
-    "description": "",
+    "description": "Constant DC offset added to the signal.",
     "kind": "float",
     "label": "Offset",
     "maximum": 1000000000.0,
@@ -231,7 +252,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1.0,
-    "description": "",
+    "description": "Base oscillation frequency in Hz.",
     "kind": "float",
     "label": "Freq (Hz)",
     "maximum": 1000000000.0,
@@ -263,7 +284,7 @@
     "debounce_ms": 0,
     "decimals": 5,
     "default": 0.0,
-    "description": "",
+    "description": "Base phase offset in radians.",
     "kind": "float",
     "label": "Base Phase (rad)",
     "maximum": 6.283185307179586,
@@ -296,7 +317,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.5,
-    "description": "",
+    "description": "High portion of each period for square or pulse waves.",
     "kind": "float",
     "label": "Duty Cycle",
     "maximum": 0.999,
@@ -319,7 +340,7 @@
     "debounce_ms": 0,
     "decimals": 6,
     "default": 0.1,
-    "description": "",
+    "description": "Envelope width (0–1) for gaussian, sinc, or pulse shapes.",
     "kind": "float",
     "label": "Width (0-1)",
     "maximum": 1.0,
@@ -344,7 +365,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 100.0,
-    "description": "",
+    "description": "End frequency in Hz for chirp signals.",
     "kind": "float",
     "label": "End Freq",
     "maximum": 1000000000.0,
@@ -368,7 +389,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -377,6 +398,10 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "deterministic": false
+  },
   "examples": [
    {
     "facts": {},
@@ -816,11 +841,20 @@
   "kind": "NumpySignalGenerator2DNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "signal generator",
+    "waveform",
+    "sine wave",
+    "chirp",
+    "noise",
+    "2d signal"
+   ],
    "class": "NumPy",
-   "description": "Generates a stack of phase-shifted sampled waveforms as a 2-D array",
+   "description": "Builds a matrix whose rows are sampled waveforms, each shifted by phase_shift_row, and returns the shared time vector and the signal matrix.",
    "icon": "wave-sine",
    "name": "Signal Generator 2D",
    "subclass": "Generator",
+   "summary": "Generate a 2D stack of phase-shifted waveforms.",
    "supersedes": [],
    "tags": [],
    "title": "Signal Generator 2D",
@@ -831,77 +865,77 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Number of rows (signals); falls back to the n_signals control.",
      "fallback": "control:n_signals",
      "name": "n_signals",
      "required": false,
      "type": "int"
     },
     {
-     "description": "",
+     "description": "Number of columns (samples); falls back to the n_samples control.",
      "fallback": "control:n_samples",
      "name": "n_samples",
      "required": false,
      "type": "int"
     },
     {
-     "description": "",
+     "description": "Phase offset added between consecutive rows in radians.",
      "fallback": "control:phase_shift_row",
      "name": "phase_shift_row",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Samples per second; falls back to the sample_rate control.",
      "fallback": "control:sample_rate",
      "name": "sample_rate",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Base signal frequency in Hz.",
      "fallback": "control:frequency",
      "name": "frequency",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Peak amplitude of the waveform.",
      "fallback": "control:amplitude",
      "name": "amplitude",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Constant DC offset added to the waveform.",
      "fallback": "control:offset",
      "name": "offset",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Base phase offset in radians.",
      "fallback": "control:phase",
      "name": "phase",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "High fraction for square and pulse waves.",
      "fallback": "control:duty_cycle",
      "name": "duty_cycle",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Envelope width for gaussian, sinc, or pulse shapes.",
      "fallback": "control:width",
      "name": "width",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "End frequency for linear and exponential chirps.",
      "fallback": "control:f_end",
      "name": "f_end",
      "required": false,
@@ -910,13 +944,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Time vector in seconds for the sample columns.",
      "name": "time",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "2D array of shape (n_signals, n_samples).",
      "name": "signal",
      "streams": false,
      "type": "ndarray"
@@ -940,80 +974,98 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "sine",
-    "description": "",
+    "description": "Waveform or noise type to generate.",
     "kind": "choice",
     "label": "Signal",
     "name": "signal_type",
     "options": [
      {
+      "doc": "Sine wave at the configured frequency and phase.",
       "label": "Sine",
       "value": "sine"
      },
      {
+      "doc": "Cosine wave at the configured frequency and phase.",
       "label": "Cosine",
       "value": "cosine"
      },
      {
+      "doc": "Square wave alternating between -amplitude and +amplitude.",
       "label": "Square",
       "value": "square"
      },
      {
+      "doc": "Rising sawtooth ramp that resets once per period.",
       "label": "Sawtooth (rising)",
       "value": "sawtooth_rise"
      },
      {
+      "doc": "Falling sawtooth ramp that resets once per period.",
       "label": "Sawtooth (falling)",
       "value": "sawtooth_fall"
      },
      {
+      "doc": "Symmetric triangle wave.",
       "label": "Triangle",
       "value": "triangle"
      },
      {
+      "doc": "Rectangular pulse train with the configured duty_cycle.",
       "label": "Pulse / PWM",
       "value": "pulse"
      },
      {
+      "doc": "Heaviside step from 0 to amplitude.",
       "label": "Step (Heaviside)",
       "value": "step"
      },
      {
+      "doc": "Linear ramp across the sample window.",
       "label": "Ramp (linear)",
       "value": "ramp"
      },
      {
+      "doc": "Exponential rise envelope.",
       "label": "Exponential Rise",
       "value": "exp_rise"
      },
      {
+      "doc": "Exponential decay envelope.",
       "label": "Exponential Decay",
       "value": "exp_decay"
      },
      {
+      "doc": "Gaussian envelope with width controlling its spread.",
       "label": "Gaussian Envelope",
       "value": "gaussian"
      },
      {
+      "doc": "Normalized sinc function with width controlling its scale.",
       "label": "Sinc",
       "value": "sinc"
      },
      {
+      "doc": "Chirp sweeping linearly from frequency to f_end.",
       "label": "Chirp (linear)",
       "value": "chirp_linear"
      },
      {
+      "doc": "Chirp sweeping exponentially from frequency to f_end.",
       "label": "Chirp (exponential)",
       "value": "chirp_exp"
      },
      {
+      "doc": "Uniform white noise in [-amplitude, amplitude].",
       "label": "White (uniform)",
       "value": "noise_uniform"
      },
      {
+      "doc": "Gaussian white noise scaled by amplitude.",
       "label": "White (normal)",
       "value": "noise_normal"
      },
      {
+      "doc": "Pink noise with a 1/f spectrum.",
       "label": "Pink (~1/f)",
       "value": "noise_pink"
      }
@@ -1025,20 +1077,23 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "float64",
-    "description": "",
+    "description": "Floating or complex dtype of the output arrays.",
     "kind": "choice",
     "label": "Dtype",
     "name": "dtype",
     "options": [
      {
+      "doc": "Double-precision floating point (float64).",
       "label": "float64",
       "value": "float64"
      },
      {
+      "doc": "Single-precision floating point (float32).",
       "label": "float32",
       "value": "float32"
      },
      {
+      "doc": "Double-precision complex number (complex128).",
       "label": "complex128",
       "value": "complex128"
      }
@@ -1053,7 +1108,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 1000,
-    "description": "",
+    "description": "Number of samples to generate.",
     "kind": "int",
     "label": "N Samples",
     "maximum": 1000000,
@@ -1069,7 +1124,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1000.0,
-    "description": "",
+    "description": "Sampling rate in samples per second.",
     "kind": "float",
     "label": "Sample Rate",
     "maximum": 1000000000.0,
@@ -1085,7 +1140,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1.0,
-    "description": "",
+    "description": "Peak amplitude of the generated signal.",
     "kind": "float",
     "label": "Amplitude",
     "maximum": 1000000000.0,
@@ -1101,7 +1156,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.0,
-    "description": "",
+    "description": "Constant DC offset added to the signal.",
     "kind": "float",
     "label": "Offset",
     "maximum": 1000000000.0,
@@ -1117,7 +1172,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 1.0,
-    "description": "",
+    "description": "Base oscillation frequency in Hz.",
     "kind": "float",
     "label": "Freq (Hz)",
     "maximum": 1000000000.0,
@@ -1149,7 +1204,7 @@
     "debounce_ms": 0,
     "decimals": 5,
     "default": 0.0,
-    "description": "",
+    "description": "Base phase offset in radians.",
     "kind": "float",
     "label": "Phase (rad)",
     "maximum": 6.283185307179586,
@@ -1182,7 +1237,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.5,
-    "description": "",
+    "description": "High portion of each period for square or pulse waves.",
     "kind": "float",
     "label": "Duty Cycle",
     "maximum": 0.999,
@@ -1205,7 +1260,7 @@
     "debounce_ms": 0,
     "decimals": 6,
     "default": 0.1,
-    "description": "",
+    "description": "Envelope width (0–1) for gaussian, sinc, or pulse shapes.",
     "kind": "float",
     "label": "Width (0-1)",
     "maximum": 1.0,
@@ -1230,7 +1285,7 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 100.0,
-    "description": "",
+    "description": "End frequency in Hz for chirp signals.",
     "kind": "float",
     "label": "End Freq",
     "maximum": 1000000000.0,
@@ -1254,7 +1309,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -1263,6 +1318,10 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "deterministic": false
+  },
   "examples": [
    {
     "facts": {},
@@ -1483,11 +1542,20 @@
   "kind": "NumpySignalGeneratorNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "signal generator",
+    "waveform",
+    "sine wave",
+    "square wave",
+    "chirp",
+    "noise"
+   ],
    "class": "NumPy",
-   "description": "Generates a sampled 1-D waveform (sine, square, saw, noise)",
+   "description": "Produces a single sampled time vector and waveform using the selected shape or noise type, with controls for frequency, amplitude, phase, duty cycle, width, and chirps.",
    "icon": "wave-sine",
    "name": "Signal Generator 1D",
    "subclass": "Generator",
+   "summary": "Generate a sampled 1D waveform.",
    "supersedes": [],
    "tags": [],
    "title": "Signal Generator",
@@ -1498,63 +1566,63 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Number of samples to generate; falls back to the n_samples control.",
      "fallback": "control:n_samples",
      "name": "n_samples",
      "required": false,
      "type": "int"
     },
     {
-     "description": "",
+     "description": "Samples per second; falls back to the sample_rate control.",
      "fallback": "control:sample_rate",
      "name": "sample_rate",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Base signal frequency in Hz.",
      "fallback": "control:frequency",
      "name": "frequency",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Peak amplitude of the waveform.",
      "fallback": "control:amplitude",
      "name": "amplitude",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Constant DC offset added to the waveform.",
      "fallback": "control:offset",
      "name": "offset",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Base phase offset in radians.",
      "fallback": "control:phase",
      "name": "phase",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "High fraction for square and pulse waves.",
      "fallback": "control:duty_cycle",
      "name": "duty_cycle",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Envelope width for gaussian, sinc, or pulse shapes.",
      "fallback": "control:width",
      "name": "width",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "End frequency for linear and exponential chirps.",
      "fallback": "control:f_end",
      "name": "f_end",
      "required": false,
@@ -1563,13 +1631,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Time vector in seconds for each sample.",
      "name": "time",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "1D array of sampled waveform values.",
      "name": "signal",
      "streams": false,
      "type": "ndarray"

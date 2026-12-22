@@ -6,16 +6,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto_rule",
-    "description": "",
+    "description": "Choose automatic bin-count rules or a fixed number of bins.",
     "kind": "choice",
     "label": "Bin Mode",
     "name": "bin_mode",
     "options": [
      {
+      "doc": "Choose the bin count with the selected bin_rule.",
       "label": "Auto Rule",
       "value": "auto_rule"
      },
      {
+      "doc": "Use exactly bin_count bins.",
       "label": "Fixed Count",
       "value": "fixed_count"
      }
@@ -27,40 +29,48 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "auto",
-    "description": "",
+    "description": "Rule used when bin_mode is auto_rule.",
     "kind": "choice",
     "label": "Rule",
     "name": "bin_rule",
     "options": [
      {
+      "doc": "NumPy's default automatic bin rule.",
       "label": "auto",
       "value": "auto"
      },
      {
+      "doc": "Freedman–Diaconis rule.",
       "label": "fd (Freedman-Diaconis)",
       "value": "fd"
      },
      {
+      "doc": "Doane's rule for skewed data.",
       "label": "doane",
       "value": "doane"
      },
      {
+      "doc": "Scott's normal-reference rule.",
       "label": "scott",
       "value": "scott"
      },
      {
+      "doc": "Stone's cross-validation rule.",
       "label": "stone",
       "value": "stone"
      },
      {
+      "doc": "Rice's rule based on cube root of N.",
       "label": "rice",
       "value": "rice"
      },
      {
+      "doc": "Sturges' rule based on log2(N).",
       "label": "sturges",
       "value": "sturges"
      },
      {
+      "doc": "Square-root rule.",
       "label": "sqrt",
       "value": "sqrt"
      }
@@ -78,7 +88,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 10,
-    "description": "",
+    "description": "Number of bins when bin_mode is fixed_count.",
     "kind": "int",
     "label": "Count",
     "maximum": 1000000,
@@ -102,16 +112,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "data_extents",
-    "description": "",
+    "description": "Use the data extents or an explicit min/max range.",
     "kind": "choice",
     "label": "Range Limit",
     "name": "use_range",
     "options": [
      {
+      "doc": "Use the minimum and maximum of the data.",
       "label": "Data Extents (Auto)",
       "value": "data_extents"
      },
      {
+      "doc": "Use range_min and range_max as the histogram range.",
       "label": "Custom Range",
       "value": "custom_range"
      }
@@ -124,7 +136,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 0.0,
-    "description": "",
+    "description": "Lower bound of the custom range.",
     "kind": "float",
     "label": "Min",
     "maximum": 1000000000000.0,
@@ -146,7 +158,7 @@
     "debounce_ms": 0,
     "decimals": 2,
     "default": 1.0,
-    "description": "",
+    "description": "Upper bound of the custom range.",
     "kind": "float",
     "label": "Max",
     "maximum": 1000000000000.0,
@@ -169,7 +181,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run bin count or error text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -178,6 +190,9 @@
     "role": "DISPLAY"
    }
   ],
+  "effects": {
+   "cost": "moderate"
+  },
   "examples": [
    {
     "facts": {},
@@ -365,11 +380,19 @@
   "kind": "NumpyHistogramNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "histogram",
+    "bins",
+    "distribution",
+    "frequencies",
+    "hist"
+   ],
    "class": "NumPy",
-   "description": "Computes data distributions, returning counts and bin edges",
+   "description": "Flattens A, drops NaN values, and bins the remaining data either with an automatic rule or a fixed bin count, optionally bounded to a custom range.",
    "icon": "chart-histogram",
    "name": "Histogram",
    "subclass": "Distributions",
+   "summary": "Compute a histogram of counts and bin edges.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -386,7 +409,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Values to bin; the array is flattened and NaNs are ignored.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -394,13 +417,13 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Integer count of values in each bin.",
      "name": "counts",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Float bin boundary values (one more than the count length).",
      "name": "bin_edges",
      "streams": false,
      "type": "ndarray"
@@ -424,16 +447,18 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "flattened",
-    "description": "",
+    "description": "Compare the flattened array or unique slices along one axis.",
     "kind": "choice",
     "label": "Mode",
     "name": "axis_mode",
     "options": [
      {
+      "doc": "Flatten A and return unique scalar values.",
       "label": "Flattened Array",
       "value": "flattened"
      },
      {
+      "doc": "Treat slices along the picked axis as unique entries.",
       "label": "Specific Axis",
       "value": "specific_axis"
      }
@@ -450,7 +475,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Last-run shape or status text shown on the node.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -596,11 +621,19 @@
   "kind": "NumpyUniqueNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "unique",
+    "distinct",
+    "counts",
+    "frequencies",
+    "set"
+   ],
    "class": "NumPy",
-   "description": "Extracts unique elements/sub-arrays, generating counts and inverse indices",
+   "description": "Finds unique elements of A, optionally along a specific axis, and returns the unique values, their counts, and the index mapping back to the input.",
    "icon": "chart-histogram",
    "name": "Unique / Counts",
    "subclass": "Distributions",
+   "summary": "Extract unique values, counts, and inverse indices.",
    "supersedes": [],
    "tags": [
     "numpy",
@@ -617,7 +650,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Input array whose unique elements or slices are extracted.",
      "name": "A",
      "required": true,
      "type": "ndarray"
@@ -625,19 +658,19 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Sorted unique values or unique slices along the chosen axis.",
      "name": "values",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Number of occurrences of each unique value or slice.",
      "name": "counts",
      "streams": false,
      "type": "ndarray"
     },
     {
-     "description": "",
+     "description": "Index of each input element in the unique values array.",
      "name": "inverse_indices",
      "streams": false,
      "type": "ndarray"

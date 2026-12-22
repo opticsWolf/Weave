@@ -6,24 +6,28 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "floor",
-    "description": "",
+    "description": "Rounding or truncation rule applied to val.",
     "kind": "choice",
     "label": "Method",
     "name": "method",
     "options": [
      {
+      "doc": "Largest integer less than or equal to val.",
       "label": "Floor (⌊x⌋)",
       "value": "floor"
      },
      {
+      "doc": "Smallest integer greater than or equal to val.",
       "label": "Ceil (⌈x⌉)",
       "value": "ceil"
      },
      {
+      "doc": "Nearest integer, rounding ties to even as Python does.",
       "label": "Round (nearest)",
       "value": "round"
      },
      {
+      "doc": "Discard the fractional part toward zero.",
       "label": "Truncate (→0)",
       "value": "trunc"
      }
@@ -37,7 +41,7 @@
    {
     "datatype": "string",
     "default": "Waiting for input",
-    "description": "",
+    "description": "Current conversion status or error text.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -95,11 +99,20 @@
   "kind": "FloatToIntConverterNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "float to int",
+    "convert",
+    "round",
+    "floor",
+    "ceil",
+    "truncate"
+   ],
    "class": "Basic",
-   "description": "Converts a float to an integer using a specified rounding/truncation method",
+   "description": "Applies floor, ceil, nearest rounding, or truncation toward zero to the float input val.",
    "icon": "number-123",
    "name": "Float to Int",
    "subclass": "Convert",
+   "summary": "Convert a float to an integer with a rounding rule.",
    "supersedes": [],
    "tags": [
     "python",
@@ -117,7 +130,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Floating-point value to convert.",
      "name": "val",
      "required": true,
      "type": "float"
@@ -125,7 +138,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Integer result of the selected conversion.",
      "name": "result",
      "streams": false,
      "type": "int"

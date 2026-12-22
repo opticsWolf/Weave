@@ -6,7 +6,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 0,
-    "description": "",
+    "description": "First integer in the range when no input is connected.",
     "kind": "int",
     "label": "Start",
     "maximum": 999999,
@@ -21,7 +21,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 10,
-    "description": "",
+    "description": "Exclusive upper bound when no input is connected.",
     "kind": "int",
     "label": "Stop",
     "maximum": 999999,
@@ -36,7 +36,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 1,
-    "description": "",
+    "description": "Positive increment between values.",
     "kind": "int",
     "label": "Step",
     "maximum": 999999,
@@ -90,11 +90,19 @@
   "kind": "IntRangeListNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "int range",
+    "range list",
+    "integers",
+    "sequence",
+    "generator"
+   ],
    "class": "Basic",
-   "description": "Generates integer lists via range(start, stop, step)",
+   "description": "Builds a Python range(start, stop, step) list; stop is exclusive and step is positive.",
    "icon": "list-numbers",
    "name": "Int Range List",
    "subclass": "Generator",
+   "summary": "Generate an integer list from start, stop, and step.",
    "supersedes": [],
    "tags": [
     "list",
@@ -111,21 +119,21 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "First integer in the range; falls back to the start control.",
      "fallback": "control:start",
      "name": "start",
      "required": false,
      "type": "int"
     },
     {
-     "description": "",
+     "description": "Exclusive end of the range; falls back to the stop control.",
      "fallback": "control:stop",
      "name": "stop",
      "required": false,
      "type": "int"
     },
     {
-     "description": "",
+     "description": "Positive step between integers; falls back to the step control.",
      "fallback": "control:step",
      "name": "step",
      "required": false,
@@ -134,7 +142,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "List of generated integers.",
      "name": "list",
      "streams": false,
      "type": "list"
@@ -159,7 +167,7 @@
     "debounce_ms": 0,
     "decimals": 3,
     "default": 0.0,
-    "description": "",
+    "description": "Starting value when no input is connected.",
     "kind": "float",
     "label": "Start",
     "maximum": 1000000000.0,
@@ -175,7 +183,7 @@
     "debounce_ms": 0,
     "decimals": 3,
     "default": 10.0,
-    "description": "",
+    "description": "Exclusive upper bound when no input is connected.",
     "kind": "float",
     "label": "Stop",
     "maximum": 1000000000.0,
@@ -191,7 +199,7 @@
     "debounce_ms": 0,
     "decimals": 3,
     "default": 1.0,
-    "description": "",
+    "description": "Positive increment between values.",
     "kind": "float",
     "label": "Step",
     "maximum": 1000000000.0,
@@ -246,11 +254,19 @@
   "kind": "FloatRangeListNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "float range",
+    "range list",
+    "floats",
+    "sequence",
+    "generator"
+   ],
    "class": "Basic",
-   "description": "Generates float lists via np.arange(start, stop, step)",
+   "description": "Builds a list of floats equivalent to np.arange(start, stop, step); stop is exclusive and step is positive.",
    "icon": "list-numbers",
    "name": "Float Range List",
    "subclass": "Generator",
+   "summary": "Generate a float list with arange-style spacing.",
    "supersedes": [],
    "tags": [
     "list",
@@ -267,21 +283,21 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "First float in the range; falls back to the start control.",
      "fallback": "control:start",
      "name": "start",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Exclusive end of the range; falls back to the stop control.",
      "fallback": "control:stop",
      "name": "stop",
      "required": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Positive increment; falls back to the step control.",
      "fallback": "control:step",
      "name": "step",
      "required": false,
@@ -290,7 +306,7 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "List of generated floats.",
      "name": "list",
      "streams": false,
      "type": "list"

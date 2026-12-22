@@ -6,7 +6,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 2,
-    "description": "",
+    "description": "Number of float outputs to create (1–32).",
     "kind": "int",
     "label": "Count",
     "maximum": 32,
@@ -63,11 +63,19 @@
   "kind": "MultiFloatOutputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "multi float",
+    "multi output",
+    "fan out",
+    "dynamic outputs",
+    "generator"
+   ],
    "class": "Basic",
-   "description": "Generates dynamic float output ports",
+   "description": "Creates count float output ports named float_<i>, each backed by a matching internal float control.",
    "icon": "decimal",
    "name": "Multi Float",
    "subclass": "MultiOutput",
+   "summary": "Emit a dynamic number of float outputs.",
    "supersedes": [],
    "tags": [
     "dynamic",
@@ -83,7 +91,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Number of float outputs; drives the dynamic ports and controls.",
      "fallback": "control:count",
      "name": "count",
      "required": false,
@@ -123,7 +131,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 2,
-    "description": "",
+    "description": "Number of integer outputs to create (1–32).",
     "kind": "int",
     "label": "Count",
     "maximum": 32,
@@ -180,11 +188,19 @@
   "kind": "MultiIntOutputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "multi int",
+    "multi output",
+    "fan out",
+    "dynamic outputs",
+    "generator"
+   ],
    "class": "Basic",
-   "description": "Generates dynamic integer output ports",
+   "description": "Creates count int output ports named int_<i>, each backed by a matching internal int control.",
    "icon": "number-123",
    "name": "Multi Int",
    "subclass": "MultiOutput",
+   "summary": "Emit a dynamic number of integer outputs.",
    "supersedes": [],
    "tags": [
     "dynamic",
@@ -200,7 +216,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Number of integer outputs; drives the dynamic ports and controls.",
      "fallback": "control:count",
      "name": "count",
      "required": false,
@@ -240,7 +256,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 2,
-    "description": "",
+    "description": "Number of text outputs to create (1–32).",
     "kind": "int",
     "label": "Count",
     "maximum": 32,
@@ -297,11 +313,19 @@
   "kind": "MultiTextOutputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "multi text",
+    "multi string",
+    "multi output",
+    "fan out",
+    "dynamic outputs"
+   ],
    "class": "Basic",
-   "description": "Generates dynamic string output ports",
+   "description": "Creates count string output ports named text_<i>, each backed by a matching internal text control.",
    "icon": "abc",
    "name": "Multi Text",
    "subclass": "MultiOutput",
+   "summary": "Emit a dynamic number of text outputs.",
    "supersedes": [],
    "tags": [
     "dynamic",
@@ -317,7 +341,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Number of text outputs; drives the dynamic ports and controls.",
      "fallback": "control:count",
      "name": "count",
      "required": false,
@@ -357,7 +381,7 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 2,
-    "description": "",
+    "description": "Number of boolean outputs to create (1–32).",
     "kind": "int",
     "label": "Count",
     "maximum": 32,
@@ -414,11 +438,19 @@
   "kind": "MultiBoolOutputNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "multi bool",
+    "multi boolean",
+    "multi output",
+    "fan out",
+    "dynamic outputs"
+   ],
    "class": "Basic",
-   "description": "Generates dynamic boolean output ports",
+   "description": "Creates count bool output ports named bool_<i>, each backed by a matching true/false choice control.",
    "icon": "number-10",
    "name": "Multi Bool",
    "subclass": "MultiOutput",
+   "summary": "Emit a dynamic number of boolean outputs.",
    "supersedes": [],
    "tags": [
     "dynamic",
@@ -434,7 +466,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Number of boolean outputs; drives the dynamic ports and controls.",
      "fallback": "control:count",
      "name": "count",
      "required": false,

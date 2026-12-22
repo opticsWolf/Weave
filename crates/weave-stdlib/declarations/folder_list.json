@@ -6,7 +6,7 @@
     "datatype": "list",
     "debounce_ms": 0,
     "default": [],
-    "description": "Sandbox root directories (order = display order).",
+    "description": "Folder paths to emit; entries are trimmed and blanks dropped.",
     "editable": true,
     "kind": "list",
     "label": "Folders",
@@ -43,11 +43,19 @@
   "kind": "FolderListNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "folder list",
+    "directories",
+    "roots",
+    "dirpath list",
+    "sandbox roots"
+   ],
    "class": "IO",
-   "description": "Ordered list of directories as a dirpath_list — e.g. the sandbox roots (hard ceiling) of a Silk ToolBox.",
+   "description": "Strips each folder path and drops blank entries, producing a dirpath_list suitable for sandbox roots or folder-based tools.",
    "icon": "folder-open",
    "name": "Folder List",
    "subclass": "Files",
+   "summary": "Emit an ordered list of folder paths.",
    "supersedes": [],
    "tags": [
     "files",
@@ -65,7 +73,7 @@
    "inputs": [],
    "outputs": [
     {
-     "description": "",
+     "description": "Trimmed, ordered list of non-empty folder paths.",
      "name": "folders",
      "streams": false,
      "type": "dirpath_list"

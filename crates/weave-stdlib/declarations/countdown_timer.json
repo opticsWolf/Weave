@@ -7,7 +7,7 @@
     "debounce_ms": 300,
     "decimals": 1,
     "default": 10.0,
-    "description": "",
+    "description": "Countdown length in seconds.",
     "kind": "float",
     "label": "Duration",
     "maximum": 3600.0,
@@ -24,7 +24,7 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "",
+    "description": "Current countdown status message.",
     "kind": "display",
     "label": "Status",
     "muted": false,
@@ -35,7 +35,7 @@
    {
     "datatype": "float",
     "default": 0.0,
-    "description": "",
+    "description": "Completed fraction of the countdown (0–1).",
     "kind": "progress",
     "label": null,
     "name": "progress_bar",
@@ -47,7 +47,8 @@
    },
    {
     "datatype": "any",
-    "description": "",
+    "description": "Start the countdown, or pause/resume it while running.",
+    "effect": "start_pause",
     "enabled": true,
     "kind": "action",
     "label": "Start",
@@ -58,7 +59,8 @@
    },
    {
     "datatype": "any",
-    "description": "",
+    "description": "Stop the countdown and reset it to idle.",
+    "effect": "stop",
     "enabled": false,
     "kind": "action",
     "label": "Stop",
@@ -68,6 +70,10 @@
     "role": "ACTION"
    }
   ],
+  "effects": {
+   "cost": "moderate",
+   "deterministic": false
+  },
   "examples": [
    {
     "facts": {},
@@ -89,11 +95,19 @@
   "kind": "CountdownTimerNode",
   "language": "python",
   "meta": {
+   "aliases": [
+    "timer",
+    "countdown",
+    "clock",
+    "progress timer",
+    "demo"
+   ],
    "class": "Demo",
-   "description": "Smooth timer with streaming progress and mirror support.",
+   "description": "Streams remaining time and progress for a configurable duration while it runs; Start/Pause and Stop actions control the countdown.",
    "icon": "stopwatch",
    "name": "Countdown Timer",
    "subclass": "Utility",
+   "summary": "Run a countdown timer with streaming progress.",
    "supersedes": [],
    "tags": [
     "timer",
@@ -110,7 +124,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "",
+     "description": "Countdown duration in seconds; falls back to the duration control.",
      "fallback": "control:duration",
      "name": "duration",
      "required": false,
@@ -119,19 +133,19 @@
    ],
    "outputs": [
     {
-     "description": "",
+     "description": "Seconds remaining in the countdown.",
      "name": "remaining",
      "streams": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "Completed fraction from 0 to 1.",
      "name": "progress",
      "streams": false,
      "type": "float"
     },
     {
-     "description": "",
+     "description": "True once the countdown reaches zero.",
      "name": "finished",
      "streams": false,
      "type": "bool"
