@@ -9,7 +9,7 @@ use super::{
 use serde_json::{Value as Json, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError, TrySendError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,6 +18,49 @@ use weave_core::node::LiveHandle;
 const TICK: Duration = Duration::from_millis(5);
 const MIN_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
+const CONTROL_QUEUE_LIMIT: usize = 256;
+const CONTROL_BATCH_LIMIT: usize = 128;
+
+#[derive(Default)]
+struct ControlQueue {
+    requests: VecDeque<ControlMessage>,
+    cancels: VecDeque<ControlMessage>,
+}
+
+impl ControlQueue {
+    fn push_request(&mut self, message: ControlMessage) -> Result<(), ()> {
+        if self.requests.len() >= CONTROL_QUEUE_LIMIT {
+            return Err(());
+        }
+        self.requests.push_back(message);
+        Ok(())
+    }
+
+    /// Never blocks or drops a cancellation. If the matching request is still
+    /// queued, removes it and returns its JSON request so the caller can reply
+    /// cancelled immediately without waiting for `take_control`; otherwise
+    /// queues the cancel in the priority side-channel drained on every poll.
+    fn push_cancel(&mut self, peer: ControlPeer, id: u64) -> Option<Json> {
+        if let Some(index) = self.requests.iter().position(|message| {
+            matches!(message, ControlMessage::Request(p, req_id, _) if p.generation == peer.generation && *req_id == id)
+        }) && let Some(ControlMessage::Request(_, _, request)) = self.requests.remove(index)
+        {
+            return Some(request);
+        }
+        self.cancels.push_back(ControlMessage::Cancel(peer, id));
+        None
+    }
+
+    fn take(&mut self) -> Vec<ControlMessage> {
+        let mut out = Vec::with_capacity(self.cancels.len() + self.requests.len().min(CONTROL_BATCH_LIMIT));
+        out.extend(self.cancels.drain(..));
+        for _ in 0..CONTROL_BATCH_LIMIT {
+            let Some(request) = self.requests.pop_front() else { break };
+            out.push(request);
+        }
+        out
+    }
+}
 
 enum Command {
     Exchange(Frame, Active),
@@ -32,7 +75,7 @@ enum Command {
 #[derive(Clone)]
 pub struct ServiceEndpoint {
     commands: Sender<Command>,
-    control: Arc<Mutex<Receiver<ControlMessage>>>,
+    control: Arc<Mutex<ControlQueue>>,
 }
 
 pub enum ControlMessage {
@@ -70,7 +113,7 @@ impl ControlPeer {
 
 impl ServiceEndpoint {
     pub fn take_control(&self) -> Vec<ControlMessage> {
-        self.control.lock().unwrap_or_else(|e| e.into_inner()).try_iter().take(128).collect()
+        self.control.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Call a service from a request task. Dropped connections and expired
@@ -128,7 +171,7 @@ pub(super) struct Service {
     commands: Sender<Command>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
     ordinary: Mutex<()>,
-    control: Arc<Mutex<Receiver<ControlMessage>>>,
+    control: Arc<Mutex<ControlQueue>>,
 }
 
 impl Service {
@@ -138,7 +181,8 @@ impl Service {
 
     pub(super) fn start(set: &str, launch: Launch) -> Result<(Self, Version, Vec<Declaration>), String> {
         let (commands, inbox) = mpsc::channel();
-        let (control_out, control) = mpsc::sync_channel(256);
+        let control = Arc::new(Mutex::new(ControlQueue::default()));
+        let control_out = control.clone();
         let (ready, greeting) = mpsc::sync_channel(0);
         let supervisor_set = set.to_string();
         let supervisor = thread::Builder::new()
@@ -152,7 +196,7 @@ impl Service {
                 commands,
                 supervisor: Mutex::new(Some(supervisor)),
                 ordinary: Mutex::new(()),
-                control: Arc::new(Mutex::new(control)),
+                control,
             },
             version,
             declarations,
@@ -264,7 +308,7 @@ impl Running {
         let _ = self.writer.send(frame);
     }
 
-    fn drain(&mut self, control: &mpsc::SyncSender<ControlMessage>) -> bool {
+    fn drain(&mut self, control: &Mutex<ControlQueue>) -> bool {
         let now = Instant::now();
         self.detached.retain(|_, run| run.tick(now));
         for _ in 0..128 {
@@ -276,24 +320,25 @@ impl Running {
             if matches!(frame.0["op"].as_str(), Some("control" | "control_cancel")) {
                 if let Some(id) = frame.0["id"].as_u64() {
                     if frame.0["op"] == "control_cancel" {
-                        // A cancellation is never dropped on a full queue:
-                        // wait for the control consumer to make room.
-                        let _ = control.send(ControlMessage::Cancel(self.peer.clone(), id));
+                        let cancelled_request = control
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push_cancel(self.peer.clone(), id);
+                        if let Some(request) = cancelled_request {
+                            self.peer.reply(
+                                id,
+                                json!({"jsonrpc":"2.0","id":request["id"],"error":rpc_error(-32800, "plugin control request cancelled")}),
+                            );
+                        }
                     } else {
                         let request = frame.0["request"].clone();
                         let incoming = ControlMessage::Request(self.peer.clone(), id, request.clone());
-                        let reply_error = |message: &str| {
+                        let pushed = control.lock().unwrap_or_else(|e| e.into_inner()).push_request(incoming);
+                        if pushed.is_err() {
                             self.peer.reply(
                                 id,
-                                json!({"jsonrpc":"2.0","id":request["id"],"error":rpc_error(-32004, message)}),
+                                json!({"jsonrpc":"2.0","id":request["id"],"error":rpc_error(-32004, "plugin control queue is full")}),
                             );
-                        };
-                        match control.try_send(incoming) {
-                            Ok(()) => {}
-                            Err(TrySendError::Full(_)) => reply_error("plugin control queue is full"),
-                            Err(TrySendError::Disconnected(_)) => {
-                                reply_error("plugin control connection is closed")
-                            }
                         }
                     }
                 }
@@ -411,7 +456,7 @@ fn supervise(
     launch: Launch,
     inbox: Receiver<Command>,
     ready: mpsc::SyncSender<Result<(Version, Vec<Declaration>), String>>,
-    control: mpsc::SyncSender<ControlMessage>,
+    control: Arc<Mutex<ControlQueue>>,
 ) {
     let (worker, declarations) = match launch.describe() {
         Ok(opened) => opened,
@@ -508,5 +553,92 @@ fn supervise(
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command as ProcessCommand;
+
+    fn test_running() -> (Running, Sender<Frame>, Receiver<Frame>) {
+        let command = if cfg!(windows) {
+            let mut c = ProcessCommand::new("cmd");
+            c.args(["/c", "exit"]);
+            c
+        } else {
+            ProcessCommand::new("true")
+        };
+        let child = super::super::lifetime::spawn(command, false).expect("spawn test child");
+        let (frames_tx, frames_rx) = mpsc::channel();
+        let (writer_tx, writer_rx) = mpsc::channel();
+        let peer =
+            ControlPeer { generation: 7, writer: writer_tx.clone(), live: Arc::new(AtomicBool::new(true)) };
+        let running = Running {
+            child,
+            frames: frames_rx,
+            writer: writer_tx,
+            active: None,
+            detached: HashMap::new(),
+            rpcs: HashMap::new(),
+            peer,
+            born: Instant::now(),
+        };
+        (running, frames_tx, writer_rx)
+    }
+
+    #[test]
+    fn drain_does_not_block_on_control_cancel_when_request_queue_is_full() {
+        let (mut running, frames_tx, writer_rx) = test_running();
+        let control = Mutex::new(ControlQueue::default());
+        {
+            let mut queue = control.lock().unwrap();
+            for id in 0..CONTROL_QUEUE_LIMIT as u64 {
+                queue
+                    .push_request(ControlMessage::Request(
+                        running.peer.clone(),
+                        id,
+                        json!({"jsonrpc":"2.0","id":id,"method":"graph.summary"}),
+                    ))
+                    .expect("queue has room");
+            }
+        }
+
+        // Send an extra request (rejected), a cancel for an in-flight request
+        // (queued in the priority cancel lane), and a cancel for a queued
+        // request (evicts it and replies cancelled immediately).
+        frames_tx
+            .send((
+                json!({"op":"control","id":999,"request":{"jsonrpc":"2.0","id":999,"method":"graph.summary"}}),
+                Vec::new(),
+            ))
+            .unwrap();
+        frames_tx.send((json!({"op":"control_cancel","id":500}), Vec::new())).unwrap();
+        frames_tx.send((json!({"op":"control_cancel","id":200}), Vec::new())).unwrap();
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let alive = running.drain(&control);
+            let _ = done_tx.send((alive, control.into_inner().unwrap().take()));
+            running.stop(false);
+        });
+        let (alive, drained) = done_rx.recv_timeout(Duration::from_secs(2)).expect("drain must not block");
+        assert!(alive);
+        handle.join().unwrap();
+
+        // Priority cancel for in-flight id 500 arrives first, before waiting requests.
+        assert!(matches!(drained.first(), Some(ControlMessage::Cancel(_, 500))));
+        // Queued request id 200 was removed rather than left waiting.
+        assert!(!drained.iter().any(|m| matches!(m, ControlMessage::Request(_, 200, _))));
+
+        let replies: Vec<Json> = writer_rx.try_iter().map(|(h, _)| h).collect();
+        assert!(
+            replies.iter().any(|r| r["id"] == 999 && r["response"]["error"]["code"] == -32004),
+            "full queue still rejects extra requests: {replies:?}"
+        );
+        assert!(
+            replies.iter().any(|r| r["id"] == 200 && r["response"]["error"]["code"] == -32800),
+            "cancelling a queued request replies cancelled: {replies:?}"
+        );
     }
 }

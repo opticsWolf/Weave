@@ -269,6 +269,49 @@ impl Document {
         })
     }
 
+    /// The facts a snapshot's node would have after *overrides* are applied
+    /// in order, without adding it to the engine or emitting events.
+    pub fn facts_after_snapshot_params(
+        &self,
+        snap: &NodeSnapshot,
+        overrides: &[(String, Value)],
+    ) -> Option<Value> {
+        self.refusal(&snap.class_name).ok()?;
+        let (spec, kernel) = self.factory.make(&snap.class_name)?;
+        if spec.structure_keys.is_empty()
+            || !overrides.iter().any(|(name, _)| spec.structure_keys.iter().any(|key| key == name))
+        {
+            return Some(if !snap.facts.is_none() { snap.facts.clone() } else { spec.facts });
+        }
+        let hooks = kernel.hooks()?;
+        let shape_params = (!snap.facts.is_none())
+            .then(|| hooks.shape(&snap.facts).ok())
+            .flatten()
+            .map(|shape| shape.params);
+        let spec_params = shape_params.as_deref().unwrap_or(&spec.params);
+        let mut values = crate::value::ValueMap::new();
+        for key in &spec.structure_keys {
+            let value = overrides
+                .iter()
+                .rev()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+                .or_else(|| {
+                    snap.params.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.clone())
+                })
+                .or_else(|| {
+                    spec_params
+                        .iter()
+                        .find(|param| {
+                            param.name == *key && !matches!(param.role, Role::Output | Role::Action)
+                        })
+                        .map(|param| param.default.clone())
+                })?;
+            values.insert(key.clone(), value);
+        }
+        hooks.facts(&values).ok()
+    }
+
     /// A new node of `class_name` at `pos`; returns its uid.
     pub fn add_node(
         &mut self,

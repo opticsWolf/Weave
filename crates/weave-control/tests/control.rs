@@ -3743,3 +3743,176 @@ fn graph_apply_tracks_structure_fact_changes_across_a_batch() {
         node["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert!(names.contains(&"dim_2"), "dims 3 reshaped the node: {names:?}");
 }
+
+#[test]
+fn graph_apply_tracks_add_node_and_chained_two_key_fact_changes() {
+    use weave_control::{GraphFn, RpcError, Session};
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{
+        Context, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, ParamSpec, Role, Shape,
+    };
+    use weave_core::value::{Value, ValueMap};
+
+    fn param(name: &str, default: Value) -> ParamSpec {
+        ParamSpec {
+            name: name.into(),
+            role: Role::Internal,
+            default,
+            persist: true,
+            enabled: true,
+            history: 0,
+        }
+    }
+
+    struct TwoKeyHooks;
+    impl Hooks for TwoKeyHooks {
+        fn on_action(&self, _name: &str, _ui: &mut weave_core::node::Ui) -> Result<(), KernelError> {
+            Ok(())
+        }
+        fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
+            let mut m = ValueMap::new();
+            m.insert("a".into(), values.get("a").cloned().unwrap_or_else(|| Value::str("x")));
+            m.insert("b".into(), values.get("b").cloned().unwrap_or_else(|| Value::str("1")));
+            Ok(Value::map(m))
+        }
+        fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
+            let dict = match facts {
+                Value::Map(d) => d.as_ref(),
+                _ => return Err(KernelError::new("expected map facts")),
+            };
+            Ok(Shape {
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                params: vec![
+                    param("a", dict.get("a").cloned().unwrap_or_else(|| Value::str("x"))),
+                    param("b", dict.get("b").cloned().unwrap_or_else(|| Value::str("1"))),
+                    param("pick", Value::str("base")),
+                ],
+            })
+        }
+    }
+
+    struct TwoKeyKernel;
+    impl Kernel for TwoKeyKernel {
+        fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+            Ok(KernelOutput::Map(ValueMap::new()))
+        }
+        fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+            Some(Arc::new(TwoKeyHooks))
+        }
+    }
+
+    struct TwoKeyFactory;
+    impl NodeFactory for TwoKeyFactory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            if class_name != "test.TwoKey" {
+                return None;
+            }
+            let mut initial = ValueMap::new();
+            initial.insert("a".into(), Value::str("x"));
+            initial.insert("b".into(), Value::str("1"));
+            let spec = NodeSpec {
+                class_name: "test.TwoKey".into(),
+                title: "TwoKey".into(),
+                structure_keys: vec!["a".into(), "b".into()],
+                params: vec![
+                    param("a", Value::str("x")),
+                    param("b", Value::str("1")),
+                    param("pick", Value::str("base")),
+                ],
+                facts: Value::map(initial),
+                ..NodeSpec::default()
+            };
+            Some((spec, Box::new(TwoKeyKernel)))
+        }
+    }
+
+    struct TwoKeySession {
+        inner: NativeSession,
+        seen: Vec<J>,
+    }
+
+    impl Session for TwoKeySession {
+        fn now(&self) -> u64 {
+            self.inner.now()
+        }
+        fn graph(&mut self, f: &mut GraphFn<'_>) -> Result<(), RpcError> {
+            self.inner.graph(f)
+        }
+        fn kinds(&mut self) -> Result<Vec<J>, RpcError> {
+            Ok(vec![json!({"kind": "test.TwoKey", "controls": []})])
+        }
+        fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+            if kind != "test.TwoKey" {
+                return Ok(None);
+            }
+            self.seen.push(facts.clone());
+            let allowed = if facts["a"] == "y" && facts["b"] == "2" {
+                json!([{"value": "both", "label": "Both"}])
+            } else {
+                json!([{"value": "base", "label": "Base"}])
+            };
+            Ok(Some(vec![json!({"name": "pick", "kind": "choice", "options": allowed})]))
+        }
+    }
+
+    let mut s =
+        TwoKeySession { inner: NativeSession::new(Arc::new(TwoKeyFactory), Vec::new()), seen: Vec::new() };
+    let mut c = Control::new().with_drafts(true);
+
+    // 1. AddNode + chained two-key SetParam in one batch.
+    let added = c
+        .call(
+            &mut s,
+            "graph.apply",
+            &json!({"ops": [
+                {"op": "add_node", "uid": "tk1", "kind": "test.TwoKey"},
+                {"op": "set_param", "uid": "tk1", "name": "a", "value": "y"},
+                {"op": "set_param", "uid": "tk1", "name": "b", "value": "2"},
+                {"op": "set_param", "uid": "tk1", "name": "pick", "value": "both"}
+            ]}),
+        )
+        .expect("AddNode + two-key SetParam batch should see composed facts");
+    assert_eq!(added["applied"], 4, "{added}");
+    assert_eq!(s.seen.last(), Some(&json!({"a": "y", "b": "2"})), "{:?}", s.seen);
+
+    // 2. Chained two-key SetParam on an existing node (reset back to x/1 first).
+    let uid = c.call(&mut s, "node.add", &json!({"kind": "test.TwoKey"})).expect("add existing node")["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    s.seen.clear();
+    let chained = c
+        .call(
+            &mut s,
+            "graph.apply",
+            &json!({"ops": [
+                {"op": "set_param", "uid": uid, "name": "a", "value": "y"},
+                {"op": "set_param", "uid": uid, "name": "b", "value": "2"},
+                {"op": "set_param", "uid": uid, "name": "pick", "value": "both"}
+            ]}),
+        )
+        .expect("chained two-key SetParam on existing node should see composed facts");
+    assert_eq!(chained["applied"], 3, "{chained}");
+    assert_eq!(
+        s.seen,
+        vec![json!({"a": "x", "b": "1"}), json!({"a": "y", "b": "1"}), json!({"a": "y", "b": "2"})]
+    );
+
+    // 3. Stale choice value is still refused when only one key changed on a fresh node.
+    let fresh = c.call(&mut s, "node.add", &json!({"kind": "test.TwoKey"})).expect("add fresh node")["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let err = c
+        .call(
+            &mut s,
+            "graph.apply",
+            &json!({"ops": [
+                {"op": "set_param", "uid": fresh, "name": "a", "value": "y"},
+                {"op": "set_param", "uid": fresh, "name": "pick", "value": "both"}
+            ]}),
+        )
+        .unwrap_err();
+    assert_eq!(err.code, RpcError::REFUSED, "{err}");
+}

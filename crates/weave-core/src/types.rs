@@ -359,6 +359,18 @@ impl TypeRegistry {
                 if base_id == existing_id {
                     return Err(format!("port type {name:?} cannot be its own base"));
                 }
+                let mut cursor = base_id;
+                let mut steps = 0usize;
+                while cursor >= 0 && steps <= self.by_id.len() {
+                    if cursor == existing_id {
+                        return Err(format!("port type {name:?} would create a base cycle"));
+                    }
+                    let Some(parent) = self.by_id.get(&cursor).map(|ty| ty.base) else {
+                        break;
+                    };
+                    cursor = parent;
+                    steps += 1;
+                }
                 let Some(prior) = self.by_id.get(&existing_id).cloned() else {
                     return Err(format!("port type {name:?} is already registered"));
                 };
@@ -611,6 +623,24 @@ mod tests {
         assert!(r.unregister(216));
         assert_eq!(r.get(216).unwrap().base, list);
         assert_eq!(r.meta(216), None);
+    }
+
+    #[test]
+    fn adopting_a_host_type_rejects_multi_hop_base_cycles() {
+        let mut r = TypeRegistry::builtin();
+        assert_eq!(r.register(215, "host_a", -1), 215);
+        assert_eq!(r.register(216, "host_b", 215), 216);
+        assert_eq!(r.register(217, "host_c", 216), 217);
+
+        let meta = TypeMeta { description: Some("cyclic".into()), ..TypeMeta::default() };
+        let two_hop = r.register_declared("host_a", Some("host_b"), meta.clone()).unwrap_err();
+        assert!(two_hop.contains("base cycle"), "{two_hop}");
+        let three_hop = r.register_declared("host_a", Some("host_c"), meta).unwrap_err();
+        assert!(three_hop.contains("base cycle"), "{three_hop}");
+
+        assert_eq!(r.get(215).unwrap().base, -1, "rejected cycle leaves host_a unchanged");
+        assert_eq!(r.meta(215), None);
+        assert!(r.adopted_host.is_empty());
     }
 
     #[test]

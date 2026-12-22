@@ -180,32 +180,41 @@ pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
         return Err(RpcError::params("graph.apply: no ops"));
     }
     // Choice values are refused before any op applies, with the allowed
-    // `{value, label}` rows. A node added in the same batch is checked against
-    // its snapshot's kind and facts; an existing one against the graph, with
-    // its facts tracked across the batch as SetParam ops change them.
+    // `{value, label}` rows. Both nodes added earlier in the same batch and
+    // existing nodes track their facts across the batch as SetParam ops
+    // change structure keys (composing chained multi-key edits).
+    struct TargetFacts {
+        uid: String,
+        kind: String,
+        facts: J,
+        snapshot: Option<weave_core::document::NodeSnapshot>,
+        overrides: Vec<(String, Value)>,
+    }
     let kinds = s.kinds()?;
-    let mut targets: Vec<(String, String, J, bool)> = Vec::new();
+    let mut targets: Vec<TargetFacts> = Vec::new();
     let update_facts = |s: &mut dyn Session,
-                        targets: &mut Vec<(String, String, J, bool)>,
+                        targets: &mut Vec<TargetFacts>,
                         uid: &str,
                         name: &str,
                         value: &Value|
      -> Result<(), RpcError> {
-        let Some(index) = targets.iter().position(|(u, _, _, _)| u == uid) else { return Ok(()) };
-        if targets[index].3 {
-            return Ok(());
-        }
+        let Some(index) = targets.iter().position(|target| target.uid == uid) else { return Ok(()) };
+        targets[index].overrides.push((name.to_string(), value.clone()));
+        let snapshot = targets[index].snapshot.clone();
+        let overrides = targets[index].overrides.clone();
         let mut next_facts = None;
         s.graph(&mut |eng, doc| {
-            if let Ok(id) = doc.resolve(eng, uid)
-                && let Some(facts) = eng.facts_after_param(id, name, value)
-            {
+            let computed = match &snapshot {
+                Some(snap) => doc.facts_after_snapshot_params(snap, &overrides),
+                None => doc.resolve(eng, uid).ok().and_then(|id| eng.facts_after_params(id, &overrides)),
+            };
+            if let Some(facts) = computed {
                 next_facts = facts.to_json();
             }
             Ok(())
         })?;
         if let Some(facts) = next_facts {
-            targets[index].2 = facts;
+            targets[index].facts = facts;
         }
         Ok(())
     };
@@ -216,16 +225,17 @@ pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
                 for (name, value) in &snap.params {
                     super::check_choice_with(s, &kinds, &snap.class_name, &facts, name, value)?;
                 }
-                targets.push((
-                    snap.uid.clone(),
-                    snap.class_name.clone(),
-                    snap.facts.to_json().unwrap_or(J::Null),
-                    true,
-                ));
+                targets.push(TargetFacts {
+                    uid: snap.uid.clone(),
+                    kind: snap.class_name.clone(),
+                    facts,
+                    snapshot: Some((**snap).clone()),
+                    overrides: Vec::new(),
+                });
             }
             Op::SetParam { uid, name, value } => {
-                if let Some(index) = targets.iter().position(|(u, _, _, _)| u == uid) {
-                    let (kind, facts) = (targets[index].1.clone(), targets[index].2.clone());
+                if let Some(index) = targets.iter().position(|target| target.uid == *uid) {
+                    let (kind, facts) = (targets[index].kind.clone(), targets[index].facts.clone());
                     super::check_choice_with(s, &kinds, &kind, &facts, name, value)?;
                     update_facts(s, &mut targets, uid, name, value)?;
                 } else {
@@ -239,7 +249,13 @@ pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
                     })?;
                     let Some((kind, facts)) = target else { continue };
                     super::check_choice_with(s, &kinds, &kind, &facts, name, value)?;
-                    targets.push((uid.clone(), kind, facts, false));
+                    targets.push(TargetFacts {
+                        uid: uid.clone(),
+                        kind,
+                        facts,
+                        snapshot: None,
+                        overrides: Vec::new(),
+                    });
                     update_facts(s, &mut targets, uid, name, value)?;
                 }
             }

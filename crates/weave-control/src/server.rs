@@ -1752,7 +1752,7 @@ fn plugin_tool(session: &dyn Session, name: &str) -> Option<(String, PluginRpc)>
     if let Some(endpoint) = plugin_endpoint(session, name) {
         return Some((name.to_string(), endpoint));
     }
-    name.match_indices('_').find_map(|(index, _)| {
+    name.rmatch_indices('_').find_map(|(index, _)| {
         let prefix = &name[..index];
         let endpoint = session.plugin_rpc(prefix)?;
         let method = &name[index + 1..];
@@ -2634,6 +2634,32 @@ mod tests {
         }
         assert!(plugin_tool(&session, "brocart_").is_none(), "an empty method is not a tool");
         assert!(plugin_tool(&session, "nobody_pin_info").is_none());
+    }
+
+    #[test]
+    fn mcp_plugin_tool_matches_the_longest_loaded_namespace_prefix() {
+        struct Overlapping;
+
+        impl Session for Overlapping {
+            fn now(&self) -> u64 {
+                0
+            }
+            fn graph(&mut self, _: &mut crate::GraphFn<'_>) -> Result<(), crate::RpcError> {
+                unreachable!("plugin_tool only asks plugin_rpc")
+            }
+            fn plugin_rpc(&self, prefix: &str) -> Option<PluginRpc> {
+                matches!(prefix, "foo" | "foo_bar")
+                    .then(|| Arc::new(|method: &str, _: &J, _: &AtomicBool| Ok(json!(method))) as PluginRpc)
+            }
+        }
+
+        let session = Overlapping;
+        let (routed, _) = plugin_tool(&session, "foo_bar_baz").expect("foo_bar_baz routed");
+        assert_eq!(routed, "foo_bar.baz");
+        let (routed_nested, _) = plugin_tool(&session, "foo_bar_do_thing").expect("foo_bar_do_thing routed");
+        assert_eq!(routed_nested, "foo_bar.do_thing");
+        let (routed_short, _) = plugin_tool(&session, "foo_baz").expect("foo_baz routed");
+        assert_eq!(routed_short, "foo.baz");
     }
 
     #[test]

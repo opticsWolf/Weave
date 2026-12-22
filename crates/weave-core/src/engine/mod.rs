@@ -729,15 +729,28 @@ impl Engine {
     /// its structure keys are not known yet; a control that is not a
     /// structure key leaves the facts as they are.
     pub fn facts_after_param(&self, id: NodeId, name: &str, value: &Value) -> Option<Value> {
+        self.facts_after_params(id, &[(name.to_string(), value.clone())])
+    }
+
+    /// The facts *id* would have if *overrides* were applied in order,
+    /// without changing the node. `None` when the node has no hooks or
+    /// its structure keys are not known yet; controls that are not
+    /// structure keys leave the facts as they are.
+    pub fn facts_after_params(&self, id: NodeId, overrides: &[(String, Value)]) -> Option<Value> {
         let node = self.topo.node(id).ok()?;
-        if !node.structure_keys.iter().any(|key| key == name) {
+        if !overrides.iter().any(|(name, _)| node.structure_keys.iter().any(|key| key == name)) {
             return Some(node.facts.clone());
         }
         let hooks = node.hooks.clone()?;
         let mut values = shape::effective_values(node)?;
-        let connected = node.inputs.iter().any(|port| port.name == name && port.source.is_some());
-        if !connected || node.gathered.get(name).is_none() {
-            values.insert(name.to_string(), value.clone());
+        for (name, value) in overrides {
+            if !node.structure_keys.iter().any(|key| key == name) {
+                continue;
+            }
+            let connected = node.inputs.iter().any(|port| port.name == *name && port.source.is_some());
+            if !connected || node.gathered.get(name).is_none() {
+                values.insert(name.clone(), value.clone());
+            }
         }
         hooks.facts(&values).ok()
     }

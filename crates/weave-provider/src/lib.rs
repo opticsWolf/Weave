@@ -39,7 +39,7 @@ pub mod wasm;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use weave_contracts::{Binder, ContractRef};
@@ -484,6 +484,13 @@ impl Running {
     }
 }
 
+/// The port types registered by one plugin set and the exact targets where
+/// each type id was registered or adopted.
+struct RegisteredPortTypes {
+    names: Vec<String>,
+    targets: Vec<(Weak<dyn SwapTarget>, Vec<weave_core::types::TypeId>)>,
+}
+
 /// The plugin host's provider for WASM, native-library and child-process
 /// components, with hot reload.
 pub struct Components {
@@ -505,8 +512,9 @@ pub struct Components {
     /// New builds staged by a reload.
     staged: HashMap<(String, String), Running>,
     targets: Vec<Arc<dyn SwapTarget>>,
-    /// The port type names each set registered (`[[port_type]]`), by full set id.
-    port_types: HashMap<String, Vec<String>>,
+    /// The port types each set registered (`[[port_type]]`), by full set id,
+    /// recording only the targets and ids actually registered/adopted.
+    port_types: HashMap<String, RegisteredPortTypes>,
     /// Kinds of sets forgotten ([`Components::forget`]) whose open nodes
     /// still run the old build: a set that provides one again swaps them.
     forgotten: HashSet<String>,
@@ -631,15 +639,15 @@ impl Components {
     }
 
     fn unregister_types_for(&mut self, set: &str) {
-        let Some(names) = self.port_types.remove(set) else { return };
-        for target in &self.targets {
-            target.with_engine(&mut |eng| {
-                for name in &names {
-                    if let Some(id) = eng.types.lookup(name) {
+        let Some(registered) = self.port_types.remove(set) else { return };
+        for (weak, ids) in registered.targets {
+            if let Some(target) = weak.upgrade() {
+                target.with_engine(&mut |eng| {
+                    for &id in ids.iter().rev() {
                         eng.types.unregister(id);
                     }
-                }
-            });
+                });
+            }
         }
     }
 
@@ -679,14 +687,14 @@ impl Provider for Components {
                 return Err(format!("port type {:?} is declared twice", t.name));
             }
         }
-        for (owner, names) in &self.port_types {
-            for name in names {
+        for (owner, registered) in &self.port_types {
+            for name in &registered.names {
                 if seen.contains(&name.to_lowercase()) {
                     return Err(format!("port type {name:?} is already registered by {owner}"));
                 }
             }
         }
-        let mut added_by_target: Vec<Vec<weave_core::types::TypeId>> = Vec::new();
+        let mut added_by_target: Vec<(Weak<dyn SwapTarget>, Vec<weave_core::types::TypeId>)> = Vec::new();
         for target in &self.targets {
             let mut added = Vec::new();
             let mut failure = None;
@@ -707,16 +715,16 @@ impl Provider for Components {
                     }
                 }
                 if failure.is_some() {
-                    for type_id in added.drain(..) {
+                    for type_id in added.drain(..).rev() {
                         eng.types.unregister(type_id);
                     }
                 }
             });
             if let Some(error) = failure {
-                for (index, prior) in added_by_target.iter().enumerate() {
-                    if let Some(target) = self.targets.get(index) {
+                for (weak, prior) in added_by_target {
+                    if let Some(target) = weak.upgrade() {
                         target.with_engine(&mut |eng| {
-                            for &type_id in prior {
+                            for &type_id in prior.iter().rev() {
                                 eng.types.unregister(type_id);
                             }
                         });
@@ -724,9 +732,15 @@ impl Provider for Components {
                 }
                 return Err(error);
             }
-            added_by_target.push(added);
+            added_by_target.push((Arc::downgrade(target), added));
         }
-        self.port_types.insert(id, types.iter().map(|t| t.name.clone()).collect());
+        self.port_types.insert(
+            id,
+            RegisteredPortTypes {
+                names: types.iter().map(|t| t.name.clone()).collect(),
+                targets: added_by_target,
+            },
+        );
         Ok(())
     }
 
@@ -841,5 +855,68 @@ mod tests {
         assert!(dir.is_dir(), "expected directory {}", dir.display());
         assert_eq!(dir, temp_root.join(".weave").join("plugins").join("unit-test-set").join("data"));
         let _ = std::fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn unregister_port_types_only_touches_targets_where_the_set_registered() {
+        struct EngineTarget(Mutex<Engine>);
+        impl SwapTarget for EngineTarget {
+            fn with_engine(&self, f: &mut dyn FnMut(&mut Engine)) {
+                f(&mut self.0.lock().unwrap());
+            }
+        }
+
+        let first = Arc::new(EngineTarget(Mutex::new(Engine::new())));
+        let late = Arc::new(EngineTarget(Mutex::new(Engine::new())));
+        late.0.lock().unwrap().types.register(250, "okf_graph", -1);
+
+        let mut components = Components::default();
+        components.attach(first.clone());
+
+        let (manifest, findings) = weave_plugin::parse(
+            r#"format = "weave-plugin 1.3"
+
+[plugin]
+publisher = "test"
+id = "demo_types"
+version = "0.1.0"
+weave = ">=0.1, <0.4"
+
+[[port_type]]
+name = "okf_graph"
+base = "dict"
+
+[[component]]
+id = "demo_types.worker"
+provider = "process"
+path = "worker.js"
+contract = "weave-node 2.0"
+nodes = ["demo.Node"]
+"#,
+            weave_contracts::Policy::default(),
+        );
+        let manifest = manifest.unwrap_or_else(|| panic!("parse manifest: {findings:?}"));
+        let planned = Planned {
+            manifest,
+            dir: PathBuf::new(),
+            components: Vec::new(),
+            findings: Vec::new(),
+            pairing: None,
+        };
+
+        components.register_port_types(&planned, &planned.manifest.port_types).expect("register types");
+        assert!(first.0.lock().unwrap().types.lookup("okf_graph").is_some());
+
+        // Attach a second target after registration that owns an unrelated host
+        // type with the same name.
+        components.attach(late.clone());
+
+        components.unregister_port_types(&planned);
+        assert!(first.0.lock().unwrap().types.lookup("okf_graph").is_none());
+        assert_eq!(
+            late.0.lock().unwrap().types.lookup("okf_graph"),
+            Some(250),
+            "late-attached target must not have its unrelated type unregistered"
+        );
     }
 }
