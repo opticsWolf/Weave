@@ -1007,8 +1007,21 @@ impl Control {
 
     /// Call one method; what it changed joins the event log.
     pub fn call(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        self.call_cancellable(s, method, params, &never)
+    }
+
+    /// Call one method with a caller-owned cancellation token forwarded to
+    /// plugin RPC handlers; what it changed joins the event log.
+    pub fn call_cancellable(
+        &mut self,
+        s: &mut dyn Session,
+        method: &str,
+        params: &J,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<J, RpcError> {
         s.begin();
-        let result = self.dispatch(s, method, params);
+        let result = self.dispatch_with_cancel(s, method, params, cancelled);
         if method != "events.take" {
             self.collect_events(s);
         }
@@ -1028,13 +1041,19 @@ impl Control {
     /// `<prefix>.*` namespace the session holds answers first, and then the
     /// built-in method the registry holds runs -- after what every request
     /// does before it ([`Control::before`]).
-    fn dispatch(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
+    fn dispatch_with_cancel(
+        &mut self,
+        s: &mut dyn Session,
+        method: &str,
+        params: &J,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<J, RpcError> {
         self.serves(method)?;
         if let Some((prefix, name)) = method.split_once('.')
             && !name.is_empty()
             && let Some(call) = s.plugin_rpc(prefix)
         {
-            return call(method, params, &std::sync::atomic::AtomicBool::new(false));
+            return call(method, params, cancelled);
         }
         if let Some(reply) = custom_namespace(s, method, params) {
             return reply;
@@ -1196,5 +1215,38 @@ mod tests {
         assert_eq!(err.code, RpcError::UNSUPPORTED);
         assert!(s.namespace_handler("silk").is_none());
         assert!(s.namespaces().is_empty());
+    }
+
+    #[test]
+    fn call_cancellable_forwards_cancel_flag_to_plugin_rpc() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct RpcSession;
+        impl Session for RpcSession {
+            fn now(&self) -> u64 {
+                0
+            }
+            fn graph(&mut self, f: &mut GraphFn<'_>) -> Result<(), RpcError> {
+                let mut eng = Engine::new();
+                let mut doc = Document::new(Arc::new(weave_core::kernels::Catalog::builtin()));
+                f(&mut eng, &mut doc)
+            }
+            fn plugin_rpc(&self, prefix: &str) -> Option<PluginRpc> {
+                (prefix == "demo").then(|| {
+                    Arc::new(|method: &str, _params: &J, cancelled: &AtomicBool| {
+                        Ok(json!({"method": method, "cancelled": cancelled.load(Ordering::Acquire)}))
+                    }) as PluginRpc
+                })
+            }
+        }
+
+        let mut c = Control::new();
+        let mut s = RpcSession;
+        let flag = AtomicBool::new(false);
+        let active = c.call_cancellable(&mut s, "demo.ping", &json!({}), &flag).unwrap();
+        assert_eq!(active, json!({"method": "demo.ping", "cancelled": false}));
+        flag.store(true, Ordering::Release);
+        let cancelled = c.call_cancellable(&mut s, "demo.ping", &json!({}), &flag).unwrap();
+        assert_eq!(cancelled, json!({"method": "demo.ping", "cancelled": true}));
     }
 }

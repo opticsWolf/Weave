@@ -191,6 +191,10 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
     let mut out = String::new();
     out.push_str("[package]\n");
     out.push_str(&format!("name = \"{crate_name}\"\n"));
+    // Generated crates intentionally stay on edition 2021 (rather than the
+    // workspace's edition 2024): the emitted C-ABI templates use `extern "C"`
+    // blocks without `unsafe extern "C"` and `#[no_mangle]`, and 2021 keeps
+    // standalone generated crates compatible until those templates migrate.
     out.push_str("version = \"0.1.0\"\nedition = \"2021\"\nlicense = \"AGPL-3.0-only\"\npublish = false\n");
     // A TOML string is already quoted: `{:?}` writes the quotes.
     out.push_str(&format!(

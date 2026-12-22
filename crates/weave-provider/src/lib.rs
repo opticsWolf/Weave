@@ -782,6 +782,15 @@ impl Provider for Components {
         Ok(started)
     }
 
+    /// Swap open nodes to the staged build while pausing the running service.
+    ///
+    /// Trade-off: `weave-node 2.0` has no wire op to quiesce a child process in
+    /// place without exiting, so `pause_service(true)` stops the old child
+    /// (keeping pending exchanges queued) to guarantee mutual exclusion during
+    /// `swap_to`. On rollback, `pause_service(false)` resumes the supervisor by
+    /// spawning a fresh child of the old build, losing in-memory resident state.
+    /// Preserving resident state across a failed reload would require a
+    /// protocol-level pause/resume command.
     fn swap(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
         let key = (set.manifest.full_id(), component.id.clone());
         let old = self.running.get(&key).map(|component| component.backend.clone());
@@ -918,5 +927,84 @@ nodes = ["demo.Node"]
             Some(250),
             "late-attached target must not have its unrelated type unregistered"
         );
+    }
+
+    #[test]
+    fn swap_failure_resumes_old_service() {
+        struct RecordingBackend(Mutex<Vec<bool>>);
+        impl Backend for RecordingBackend {
+            fn pause_service(&self, pause: bool) {
+                self.0.lock().unwrap().push(pause);
+            }
+            fn describe(&self) -> String {
+                "recording".into()
+            }
+            fn revision(&self) -> &str {
+                "weave-node 2.0"
+            }
+            fn declarations(&self) -> &[weave_core::declaration::Declaration] {
+                &[]
+            }
+            fn compute(
+                &self,
+                _kind: &str,
+                _inputs: Vec<(String, weave_protocol::Value)>,
+                _params: serde_json::Map<String, serde_json::Value>,
+                _state: Option<String>,
+                _host: &mut dyn weave_protocol::Host,
+            ) -> Result<Vec<(String, weave_protocol::Value)>, String> {
+                Ok(Vec::new())
+            }
+            fn migrate(&self, _kind: &str, _from: u32, state: &str) -> Result<String, String> {
+                Ok(state.to_string())
+            }
+            fn threads(&self) -> usize {
+                1
+            }
+        }
+
+        let (manifest, findings) = weave_plugin::parse(
+            r#"format = "weave-plugin 1.3"
+
+[plugin]
+publisher = "test"
+id = "swap_demo"
+version = "0.1.0"
+weave = ">=0.1, <0.4"
+
+[[component]]
+id = "swap_demo.worker"
+provider = "process"
+path = "worker.js"
+contract = "weave-node 2.0"
+nodes = ["demo.Node"]
+"#,
+            weave_contracts::Policy::default(),
+        );
+        let manifest = manifest.unwrap_or_else(|| panic!("parse manifest: {findings:?}"));
+        let component = manifest.components[0].clone();
+        let planned = Planned {
+            manifest,
+            dir: PathBuf::new(),
+            components: vec![component.clone()],
+            findings: Vec::new(),
+            pairing: None,
+        };
+        let backend = Arc::new(RecordingBackend(Mutex::new(Vec::new())));
+        let mut components = Components::default();
+        components.running.insert(
+            (planned.manifest.full_id(), component.id.clone()),
+            Running {
+                artefact: PathBuf::new(),
+                digest: String::new(),
+                modified: None,
+                entries: Vec::new(),
+                backend: backend.clone(),
+            },
+        );
+
+        let err = components.swap(&planned, &component, &[]).unwrap_err();
+        assert!(err.contains("nothing is staged"), "{err}");
+        assert_eq!(*backend.0.lock().unwrap(), vec![true, false]);
     }
 }

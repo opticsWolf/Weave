@@ -433,194 +433,235 @@ fn rpc_frame(
     true
 }
 
+type InboundFrame = (Json, Vec<u8>, Option<Arc<AtomicBool>>);
+
+struct ServeContext {
+    plugin: &'static Plugin,
+    out: Out,
+    detached: PendingRpcs,
+    compute_cancels: Arc<Mutex<ComputeCancels>>,
+    control: ControlClient,
+    detach_handler: Option<DetachedHandler>,
+}
+
+fn send_hello(plugin: &Plugin, service: Option<&ServiceOptions>, out: &Out) {
+    let mut hello = json!({"op":"hello","revision":crate::REVISION,"pid":std::process::id(),
+                           "crate":plugin.name,"version":plugin.version});
+    if let Some(service) = service {
+        hello["contracts"] = Json::Object(service.contracts.clone());
+    }
+    send(out, &hello, &[]);
+}
+
+fn handle_cancel_frame(header: &Json, detached: &PendingRpcs, compute_cancels: &Mutex<ComputeCancels>) {
+    let instance = header["instance"].as_u64();
+    if let Some(flag) =
+        instance.and_then(|id| detached.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned())
+    {
+        flag.store(true, Ordering::Release);
+    } else {
+        compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).cancel(instance);
+    }
+}
+
+/// Read stdin on a background thread so cancels, RPCs, and control replies
+/// arrive while a synchronous compute runs on the main loop.
+fn spawn_reader(service: Option<ServiceOptions>, ctx: &ServeContext) -> mpsc::Receiver<InboundFrame> {
+    let (tx, rx) = mpsc::channel::<InboundFrame>();
+    let out = ctx.out.clone();
+    let detached = ctx.detached.clone();
+    let compute_cancels = ctx.compute_cancels.clone();
+    let control = ctx.control.clone();
+    std::thread::spawn(move || {
+        let mut input = BufReader::new(io::stdin());
+        let pending = PendingRpcs::default();
+        loop {
+            let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) else {
+                std::process::exit(0);
+            };
+            let bye = header["op"] == "bye";
+            if service.as_ref().is_some_and(|options| {
+                control.receive(&header) || rpc_frame(&header, options, &out, &pending, &control)
+            }) {
+                continue;
+            }
+            if header["op"] == "cancel" {
+                handle_cancel_frame(&header, &detached, &compute_cancels);
+                continue;
+            }
+            let slot_cancel = (header["op"] == "compute").then(|| {
+                compute_cancels
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(header["instance"].as_u64().unwrap_or(0))
+            });
+            if tx.send((header, payload, slot_cancel)).is_err() || bye {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+fn handle_compute(ctx: &ServeContext, header: &Json, payload: &[u8], slot_cancel: Option<Arc<AtomicBool>>) {
+    let cancel = slot_cancel.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+    let run = || -> Result<Option<(Json, Outgoing)>, String> {
+        let kind = header["kind"].as_str().ok_or("compute without a kind")?;
+        let ports = wire::read_values(&header["inputs"], payload)?;
+        let params = header["params"].as_object().cloned().unwrap_or_default();
+        let state = header["state"].as_str().map(str::to_string);
+        let instance = header.get("instance").and_then(Json::as_u64).unwrap_or(0);
+        let inputs = Inputs::new(ports, params);
+        if header["can_detach"] == true
+            && let Some(job) = ctx.detach_handler.and_then(|handler| handler(kind, &inputs, state.as_deref()))
+        {
+            let cancelled = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
+            let dctx =
+                DetachedContext { out: ctx.out.clone(), instance, cancelled, control: ctx.control.clone() };
+            start_detached(job, dctx, ctx.detached.clone(), &cancel);
+            return Ok(None);
+        }
+        let mut host = ProcHost { out: ctx.out.clone(), cancel: cancel.clone() };
+        let outputs = ctx.plugin.compute_instance(instance, kind, &inputs, &mut host, state)?;
+        let mut outgoing = Outgoing::new();
+        let values = outgoing.values(&outputs.0).inspect_err(|_| outgoing.discard())?;
+        Ok(Some((values, outgoing)))
+    };
+    let outcome = run();
+    ctx.compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&cancel);
+    match outcome {
+        Ok(None) => {}
+        Ok(Some((values, outgoing))) => {
+            send(&ctx.out, &json!({"op": "result", "outputs": values}), &outgoing.payload)
+        }
+        Err(message) => error(&ctx.out, &message),
+    }
+}
+
+fn handle_migrate(plugin: &Plugin, header: &Json, out: &Out) {
+    let kind = header["kind"].as_str().unwrap_or("");
+    let from = header["from"].as_u64().unwrap_or(0) as u32;
+    let state = header["state"].as_str().unwrap_or("");
+    match plugin.migrate(kind, from, state) {
+        Ok(state) => send(out, &json!({"op": "migrated", "state": state}), &[]),
+        Err(message) => error(out, &message),
+    }
+}
+
+fn handle_facts(plugin: &Plugin, header: &Json, payload: &[u8], out: &Out) {
+    let run = || -> Result<Json, String> {
+        let kind = header["kind"].as_str().ok_or("facts without a kind")?;
+        let ports = match header.get("values") {
+            Some(v) if !v.is_null() => wire::read_values(v, payload)?,
+            _ => Vec::new(),
+        };
+        let state = header["state"].as_str();
+        let facts = plugin.facts(kind, &Inputs::new(ports, Default::default()), state)?;
+        Ok(json!({"op": "facts_result", "facts": facts}))
+    };
+    match run() {
+        Ok(resp) => send(out, &resp, &[]),
+        Err(message) => error(out, &message),
+    }
+}
+
+fn handle_structure(plugin: &Plugin, header: &Json, out: &Out) {
+    let run = || -> Result<Json, String> {
+        let kind = header["kind"].as_str().ok_or("structure without a kind")?;
+        let facts = header.get("facts").cloned().unwrap_or_else(|| json!({}));
+        let state = header["state"].as_str();
+        let s = plugin.structure(kind, &facts, state)?;
+        Ok(json!({"op": "structure_result", "structure": s.to_json()}))
+    };
+    match run() {
+        Ok(resp) => send(out, &resp, &[]),
+        Err(message) => error(out, &message),
+    }
+}
+
+fn handle_hook(plugin: &Plugin, header: &Json, payload: &[u8], out: &Out) {
+    let op = header["op"].as_str().unwrap_or("on_action");
+    let run = || -> Result<(Json, Outgoing), String> {
+        let kind = header["kind"].as_str().ok_or_else(|| format!("{op} without a kind"))?;
+        let instance = header.get("instance").and_then(Json::as_u64);
+        let action = header.get("action").and_then(Json::as_str);
+        let hook = match (op, action) {
+            ("on_finished", _) => HookKind::Finished,
+            (_, Some(action)) => HookKind::Action(action),
+            _ => return Err(format!("{op} without an action")),
+        };
+        let params = header["params"].as_object().cloned().unwrap_or_default();
+        let cached = match header.get("cached") {
+            Some(v) if !v.is_null() => wire::read_values(v, payload)?,
+            _ => Vec::new(),
+        };
+        let state = header["state"].as_str();
+        let ui = plugin.hook(hook, kind, instance, &Inputs::new(cached, params), state)?;
+        encode_hook_frame(ui)
+    };
+    match run() {
+        Ok((resp, outgoing)) => send(out, &resp, &outgoing.payload),
+        Err(message) => error(out, &message),
+    }
+}
+
+/// Dispatch one inbound frame on the main loop; returns `true` on `bye`.
+fn dispatch_frame(
+    ctx: &ServeContext,
+    header: &Json,
+    payload: &[u8],
+    slot_cancel: Option<Arc<AtomicBool>>,
+) -> bool {
+    match header["op"].as_str().unwrap_or("") {
+        "describe" => {
+            send(&ctx.out, &json!({"op": "declarations", "declarations": ctx.plugin.declarations()}), &[])
+        }
+        "threads" => {
+            if let Some(n) = header["threads"].as_u64() {
+                crate::set_threads(n as usize);
+            }
+        }
+        "compute" => handle_compute(ctx, header, payload, slot_cancel),
+        "release" => {
+            if let Some(instance) = header.get("instance").and_then(Json::as_u64) {
+                ctx.plugin.release_instance(instance);
+            }
+        }
+        "migrate" => handle_migrate(ctx.plugin, header, &ctx.out),
+        "facts" => handle_facts(ctx.plugin, header, payload, &ctx.out),
+        "structure" => handle_structure(ctx.plugin, header, &ctx.out),
+        "on_action" | "on_finished" => handle_hook(ctx.plugin, header, payload, &ctx.out),
+        "bye" => {
+            ctx.plugin.release_all();
+            return true;
+        }
+        other => error(&ctx.out, &format!("{other:?} is not an op of weave-node 2.0")),
+    }
+    false
+}
+
 fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
     let out: Out = Arc::new(Mutex::new(protocol_out()));
     if let Some(n) = std::env::var("WEAVE_NODE_THREADS").ok().and_then(|t| t.parse::<usize>().ok()) {
         crate::set_threads(n);
     }
-    let revision = crate::REVISION;
-    let mut hello = json!({"op":"hello","revision":revision,"pid":std::process::id(),
-                           "crate":plugin.name,"version":plugin.version});
-    if let Some(service) = &service {
-        hello["contracts"] = Json::Object(service.contracts.clone());
-    }
-    send(&out, &hello, &[]);
-
-    // A reader thread, so a cancel arrives while a compute runs.
-    let compute_cancels = Arc::new(Mutex::new(ComputeCancels::default()));
-    let detached = PendingRpcs::default();
+    send_hello(plugin, service.as_ref(), &out);
     let events = service.as_ref().and_then(|options| options.event).map(event_worker);
-    let control = ControlClient { out: out.clone(), pending: Default::default(), events };
-    let detach_handler = service.as_ref().and_then(|options| options.detached);
-    let (tx, rx) = mpsc::channel::<(Json, Vec<u8>, Option<Arc<AtomicBool>>)>();
-    {
-        let out = out.clone();
-        let detached = detached.clone();
-        let compute_cancels = compute_cancels.clone();
-        let control = control.clone();
-        std::thread::spawn(move || {
-            let mut input = BufReader::new(io::stdin());
-            let pending = PendingRpcs::default();
-            loop {
-                let Ok(Some((header, payload))) = wire::read_frame(&mut input as &mut dyn Read) else {
-                    std::process::exit(0);
-                };
-                let bye = header["op"] == "bye";
-                if service.as_ref().is_some_and(|options| {
-                    control.receive(&header) || rpc_frame(&header, options, &out, &pending, &control)
-                }) {
-                    continue;
-                }
-                let instance = header["instance"].as_u64();
-                if header["op"] == "cancel" {
-                    if let Some(flag) = instance
-                        .and_then(|id| detached.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned())
-                    {
-                        flag.store(true, Ordering::Release);
-                    } else {
-                        compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).cancel(instance);
-                    }
-                    continue;
-                }
-                let slot_cancel = if header["op"] == "compute" {
-                    Some(
-                        compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).push(instance.unwrap_or(0)),
-                    )
-                } else {
-                    None
-                };
-                if tx.send((header, payload, slot_cancel)).is_err() || bye {
-                    break;
-                }
-            }
-        });
-    }
-
+    let ctx = ServeContext {
+        plugin,
+        out: out.clone(),
+        detached: PendingRpcs::default(),
+        compute_cancels: Arc::new(Mutex::new(ComputeCancels::default())),
+        control: ControlClient { out, pending: Default::default(), events },
+        detach_handler: service.as_ref().and_then(|options| options.detached),
+    };
+    let rx = spawn_reader(service, &ctx);
     while let Ok((header, payload, slot_cancel)) = rx.recv() {
-        match header["op"].as_str().unwrap_or("") {
-            "describe" => {
-                send(&out, &json!({"op": "declarations", "declarations": plugin.declarations()}), &[])
-            }
-            "threads" => {
-                if let Some(n) = header["threads"].as_u64() {
-                    crate::set_threads(n as usize);
-                }
-            }
-            "compute" => {
-                let cancel = slot_cancel.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-                let run = || -> Result<Option<(Json, Outgoing)>, String> {
-                    let kind = header["kind"].as_str().ok_or("compute without a kind")?;
-                    let ports = wire::read_values(&header["inputs"], &payload)?;
-                    let params = header["params"].as_object().cloned().unwrap_or_default();
-                    let state = header["state"].as_str().map(str::to_string);
-                    let instance = header.get("instance").and_then(Json::as_u64).unwrap_or(0);
-                    let inputs = Inputs::new(ports, params);
-                    if header["can_detach"] == true
-                        && let Some(job) =
-                            detach_handler.and_then(|handler| handler(kind, &inputs, state.as_deref()))
-                    {
-                        let cancelled = Arc::new(AtomicBool::new(cancel.load(Ordering::Acquire)));
-                        let ctx = DetachedContext {
-                            out: out.clone(),
-                            instance,
-                            cancelled,
-                            control: control.clone(),
-                        };
-                        start_detached(job, ctx, detached.clone(), &cancel);
-                        return Ok(None);
-                    }
-                    let mut host = ProcHost { out: out.clone(), cancel: cancel.clone() };
-                    let outputs = plugin.compute_instance(instance, kind, &inputs, &mut host, state)?;
-                    let mut outgoing = Outgoing::new();
-                    let values = outgoing.values(&outputs.0).inspect_err(|_| outgoing.discard())?;
-                    Ok(Some((values, outgoing)))
-                };
-                let outcome = run();
-                compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&cancel);
-                match outcome {
-                    Ok(None) => {}
-                    Ok(Some((values, outgoing))) => {
-                        send(&out, &json!({"op": "result", "outputs": values}), &outgoing.payload)
-                    }
-                    Err(message) => error(&out, &message),
-                }
-            }
-            "release" => {
-                if let Some(instance) = header.get("instance").and_then(Json::as_u64) {
-                    plugin.release_instance(instance);
-                }
-            }
-            "migrate" => {
-                let kind = header["kind"].as_str().unwrap_or("");
-                let from = header["from"].as_u64().unwrap_or(0) as u32;
-                let state = header["state"].as_str().unwrap_or("");
-                match plugin.migrate(kind, from, state) {
-                    Ok(state) => send(&out, &json!({"op": "migrated", "state": state}), &[]),
-                    Err(message) => error(&out, &message),
-                }
-            }
-            "facts" => {
-                let run = || -> Result<Json, String> {
-                    let kind = header["kind"].as_str().ok_or("facts without a kind")?;
-                    let ports = match header.get("values") {
-                        Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
-                        _ => Vec::new(),
-                    };
-                    let state = header["state"].as_str();
-                    let facts = plugin.facts(kind, &Inputs::new(ports, Default::default()), state)?;
-                    Ok(json!({"op": "facts_result", "facts": facts}))
-                };
-                match run() {
-                    Ok(resp) => send(&out, &resp, &[]),
-                    Err(message) => error(&out, &message),
-                }
-            }
-            "structure" => {
-                let run = || -> Result<Json, String> {
-                    let kind = header["kind"].as_str().ok_or("structure without a kind")?;
-                    let facts = header.get("facts").cloned().unwrap_or_else(|| json!({}));
-                    let state = header["state"].as_str();
-                    let s = plugin.structure(kind, &facts, state)?;
-                    Ok(json!({"op": "structure_result", "structure": s.to_json()}))
-                };
-                match run() {
-                    Ok(resp) => send(&out, &resp, &[]),
-                    Err(message) => error(&out, &message),
-                }
-            }
-            "on_action" | "on_finished" => {
-                let op = header["op"].as_str().unwrap_or("on_action");
-                let run = || -> Result<(Json, Outgoing), String> {
-                    let kind = header["kind"].as_str().ok_or_else(|| format!("{op} without a kind"))?;
-                    let instance = header.get("instance").and_then(Json::as_u64);
-                    let action = header.get("action").and_then(Json::as_str);
-                    let hook = match (op, action) {
-                        ("on_finished", _) => HookKind::Finished,
-                        (_, Some(action)) => HookKind::Action(action),
-                        _ => return Err(format!("{op} without an action")),
-                    };
-                    let params = header["params"].as_object().cloned().unwrap_or_default();
-                    let cached = match header.get("cached") {
-                        Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
-                        _ => Vec::new(),
-                    };
-                    let state = header["state"].as_str();
-                    let ui = plugin.hook(hook, kind, instance, &Inputs::new(cached, params), state)?;
-                    encode_hook_frame(ui)
-                };
-                match run() {
-                    Ok((resp, outgoing)) => send(&out, &resp, &outgoing.payload),
-                    Err(message) => error(&out, &message),
-                }
-            }
-            "bye" => {
-                plugin.release_all();
-                break;
-            }
-            other => error(&out, &format!("{other:?} is not an op of weave-node 2.0")),
+        if dispatch_frame(&ctx, &header, &payload, slot_cancel) {
+            break;
         }
     }
-    let _ = out.lock().map(|mut w| w.flush());
+    let _ = ctx.out.lock().map(|mut w| w.flush());
     std::process::exit(0)
 }
 
