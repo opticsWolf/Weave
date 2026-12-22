@@ -75,8 +75,8 @@ gpui-kit = { version = "=1.0.0", default-features = false }
 # home: a member cannot bump `lace-gpui` and forget `lace-widgets`.
 # The rev is `feat/agent-widgets` (0.5.1 plus `lace_widgets::agent`: the
 # transcript, composer and decision card `weave-agent-ui` binds).
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "415842365138e2f6d00d63007db0ed84a4f090ee" }
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "415842365138e2f6d00d63007db0ed84a4f090ee" }
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "70f9254ad9f3f2d47f5541ae452b63b2dbe82aed" }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "70f9254ad9f3f2d47f5541ae452b63b2dbe82aed" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
