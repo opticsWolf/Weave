@@ -124,6 +124,7 @@ fn full() -> Declaration {
                 source: Some("control:dims".into()),
                 minimum: Some(1.0),
                 maximum: Some(8.0),
+                options: Some(vec![json!(1), json!(2), json!(4), json!(8)]),
                 default: Some(json!(1)),
                 doc: Some("Number of dimensions.".into()),
             }],

@@ -68,7 +68,22 @@
     "role": "ACTION"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "finished": false,
+     "progress": 0.0,
+     "remaining": 2.5
+    },
+    "params": {
+     "duration": 2.5
+    },
+    "title": "Idle timer reports its duration",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
   "kind": "CountdownTimerNode",

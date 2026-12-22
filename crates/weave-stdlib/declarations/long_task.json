@@ -67,7 +67,22 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "in": 7
+    },
+    "outputs": {
+     "out": 7
+    },
+    "params": {
+     "duration_s": 0.1
+    },
+    "title": "Pass a value through after the shortest run",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "LongRunningTaskNode",

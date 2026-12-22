@@ -29,7 +29,54 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "permissions": null,
+     "selected_files": []
+    },
+    "params": {
+     "path_modes": [],
+     "root_path": ""
+    },
+    "title": "No roots gives no permissions",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "permissions": {
+      "entries": [
+       {
+        "mode": "read",
+        "path": "/data/a"
+       }
+      ],
+      "root": "/data",
+      "roots": [
+       "/data"
+      ]
+     },
+     "selected_files": [
+      "/data/a"
+     ]
+    },
+    "params": {
+     "path_modes": [
+      {
+       "mode": "read",
+       "path": "/data/a"
+      }
+     ],
+     "root_path": "/data"
+    },
+    "title": "One read/granted file is selected",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FileSelectorNode",

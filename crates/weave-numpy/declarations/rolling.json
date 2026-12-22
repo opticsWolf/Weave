@@ -80,7 +80,103 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        3.375
+       ],
+       "dtype": "float64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "op": "ema",
+     "padding": "valid",
+     "window": 4
+    },
+    "title": "Moving Average — op: EMA (Exponential); padding: Valid (Shrinks Array)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 2
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        1.0,
+        4.0,
+        2.0,
+        8.0,
+        5.0,
+        3.0,
+        3.0,
+        7.0,
+        1.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        5
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.0,
+        3.5,
+        4.5,
+        4.5,
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        1,
+        5
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "op": "sma",
+     "padding": "valid",
+     "window": 3
+    },
+    "title": "Moving Average — op: SMA (Simple); padding: Valid (Shrinks Array)",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyMovingAverageNode",
@@ -131,9 +227,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  },
  {
@@ -233,7 +340,131 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        8
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "op": "sum",
+     "padding": "valid",
+     "window": 3
+    },
+    "title": "Rolling Aggregation — op: Sum; padding: Valid (Shrinks Array)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        -2
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "op": "min",
+     "padding": "valid",
+     "window": 3
+    },
+    "title": "Rolling Aggregation — op: Min; padding: Valid (Shrinks Array)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "op": "max",
+     "padding": "valid",
+     "window": 3
+    },
+    "title": "Rolling Aggregation — op: Max; padding: Valid (Shrinks Array)",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyRollingAggregationNode",
@@ -282,9 +513,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  }
 ]

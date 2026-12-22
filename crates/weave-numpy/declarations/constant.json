@@ -90,7 +90,44 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 3.141592653589793
+    },
+    "params": {
+     "constant": "pi"
+    },
+    "title": "Math Constant — constant: π",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 6.283185307179586
+    },
+    "params": {
+     "constant": "tau"
+    },
+    "title": "Math Constant — constant: τ  (2π)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 2.718281828459045
+    },
+    "params": {
+     "constant": "e"
+    },
+    "title": "Math Constant — constant: e",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "MathConstantNode",
@@ -257,7 +294,44 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 101325.0
+    },
+    "params": {
+     "constant": "atm"
+    },
+    "title": "Scientific Constant — constant: atm — Standard atmosphere",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 299792458.0
+    },
+    "params": {
+     "constant": "c"
+    },
+    "title": "Scientific Constant — constant: c  — Speed of light",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 6.02214076e+23
+    },
+    "params": {
+     "constant": "n_avogadro"
+    },
+    "title": "Scientific Constant — constant: N_A — Avogadro constant",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "ScientificConstantNode",

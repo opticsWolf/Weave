@@ -2,7 +2,40 @@
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "rust"
+    },
+    "inputs": {
+     "code": "fn main() {}",
+     "language": "rust"
+    },
+    "outputs": {
+     "code": "fn main() {}",
+     "language": "rust"
+    },
+    "params": {},
+    "title": "Display Rust code",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "language": "python"
+    },
+    "inputs": {
+     "code": "x = 1",
+     "language": "python"
+    },
+    "outputs": {
+     "code": "x = 1",
+     "language": "python"
+    },
+    "params": {},
+    "title": "Display Python code",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "CodeDisplayNode",
@@ -62,15 +95,60 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
    "keys": [
     "language"
-   ]
+   ],
+   "shape_doc": "The `language` fact sets the language of the code display for rendered_code."
   }
  },
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "python"
+    },
+    "inputs": {
+     "language": "python"
+    },
+    "outputs": {
+     "code": "x = 1",
+     "language": "python"
+    },
+    "params": {
+     "internal_code": "x = 1"
+    },
+    "title": "Emit Python source from the editor",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "language": "rust"
+    },
+    "inputs": {
+     "language": "rust"
+    },
+    "outputs": {
+     "code": "fn main() {}",
+     "language": "rust"
+    },
+    "params": {
+     "internal_code": "fn main() {}"
+    },
+    "title": "Emit Rust source from the editor",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "CodeInputNode",
@@ -124,15 +202,44 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
    "keys": [
     "language"
-   ]
+   ],
+   "shape_doc": "The `language` fact sets the language of the `internal_code` code editor control."
   }
  },
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "python"
+    },
+    "inputs": {
+     "code_in": "x = 2\n",
+     "language": "python"
+    },
+    "outputs": {
+     "code_out": "x = 2\n",
+     "language": "python"
+    },
+    "params": {
+     "internal_code": "x = 1\n"
+    },
+    "title": "Upstream code overwrites the local editor",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "CodeEditInputNode",
@@ -192,15 +299,43 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
    "keys": [
     "language"
-   ]
+   ],
+   "shape_doc": "The `language` fact sets the language of the `internal_code` code editor control."
   }
  },
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "language": "rust"
+    },
+    "inputs": {
+     "language": "rust",
+     "new": "let a = 2;\n",
+     "old": "let a = 1;\n"
+    },
+    "outputs": {
+     "diff": "--- before\n+++ after\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;",
+     "language": "rust"
+    },
+    "params": {},
+    "title": "Unified diff of one changed Rust line",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "CodeDiffNode",
@@ -267,9 +402,19 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": "python",
+     "doc": "Resolved source language of the code control.",
+     "from": "input:language",
+     "name": "language",
+     "type": "string"
+    }
+   ],
    "keys": [
     "language"
-   ]
+   ],
+   "shape_doc": "The `language` fact sets the language of the diff display for rendered_diff."
   }
  }
 ]

@@ -11,6 +11,10 @@
 //!   --types FILE|LIST     known port types: a JSON list, or comma separated
 //!   --manifest FILE       check against a state manifest (node_state_manifest.json)
 //!   --update-manifest     record the declarations' signatures in the manifest
+//!   --require-docs        ratchet documentation coverage against a baseline file
+//!   --docs-baseline FILE  the documentation baseline (default: weave_lint/node_docs_baseline.json)
+//!   --update-docs-baseline  record the declarations' missing docs in the baseline
+//!   --run-examples        tier 2: run each example through the native kernel
 //!   --format text|json|sarif
 //!   --native              also lint the native kernels' declarations
 //! ```
@@ -24,7 +28,8 @@ use std::process::ExitCode;
 use weave_core::declaration::Declaration;
 use weave_core::kernels::Catalog;
 use weave_lint::{
-    Options, Severity, check_manifest, lint_all, parse_declarations, to_sarif, to_text, update_manifest,
+    Options, Severity, check_docs, check_manifest, docs_baseline, lint_all, parse_declarations, run_examples,
+    to_sarif, to_text, update_manifest,
 };
 
 fn read(path: &str) -> Result<String, String> {
@@ -40,6 +45,8 @@ fn run() -> Result<bool, String> {
     let mut args = std::env::args().skip(1);
     let (mut files, mut format, mut manifest, mut update, mut native) =
         (Vec::new(), "text".to_string(), None, false, false);
+    let (mut run_example_checks, mut require_docs, mut docs_baseline_path, mut update_docs) =
+        (false, false, None, false);
     let mut opts = Options::default();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -48,6 +55,10 @@ fn run() -> Result<bool, String> {
             "--format" => format = value("--format")?,
             "--manifest" => manifest = Some(value("--manifest")?),
             "--update-manifest" => update = true,
+            "--require-docs" => require_docs = true,
+            "--docs-baseline" => docs_baseline_path = Some(value("--docs-baseline")?),
+            "--update-docs-baseline" => update_docs = true,
+            "--run-examples" => run_example_checks = true,
             "--native" => native = true,
             "--types" => {
                 let spec = value("--types")?;
@@ -61,7 +72,9 @@ fn run() -> Result<bool, String> {
             "-h" | "--help" => {
                 println!(
                     "usage: weave-lint [--plugin NAME] [--types FILE|LIST] [--manifest FILE \
-                          [--update-manifest]] [--format text|json|sarif] [--native] FILE..."
+                          [--update-manifest]] [--require-docs [--docs-baseline FILE | \
+                          --update-docs-baseline]] [--run-examples] [--format text|json|sarif] \
+                          [--native] FILE..."
                 );
                 return Ok(true);
             }
@@ -91,6 +104,23 @@ fn run() -> Result<bool, String> {
             eprintln!("weave-lint: recorded {} declaration(s) in {path}", decls.len());
         } else {
             findings.extend(check_manifest(&value, &decls, &opts)?);
+        }
+    }
+    if run_example_checks {
+        findings.extend(run_examples(&decls, &opts));
+    }
+    if require_docs || update_docs || docs_baseline_path.is_some() {
+        let path = docs_baseline_path.unwrap_or_else(|| "weave_lint/node_docs_baseline.json".into());
+        if update_docs {
+            let baseline = docs_baseline(&decls);
+            let mut out = serde_json::to_string_pretty(&baseline).map_err(|e| e.to_string())?;
+            out.push('\n');
+            std::fs::write(&path, out).map_err(|e| format!("{path}: {e}"))?;
+            eprintln!("weave-lint: recorded documentation baseline in {path}");
+        } else {
+            let text = read(&path)?;
+            let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+            findings.extend(check_docs(&decls, &value, &opts)?);
         }
     }
     match format.as_str() {

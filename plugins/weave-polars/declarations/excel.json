@@ -56,7 +56,23 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "sheets": null,
+     "table": null
+    },
+    "params": {
+     "has_header": true,
+     "path": "",
+     "sheet": ""
+    },
+    "title": "No workbook selected gives no table or sheets",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "PolarsExcelReaderNode",
@@ -217,7 +233,34 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [
+       1,
+       2
+      ],
+      "b": [
+       "x",
+       "y"
+      ]
+     }
+    },
+    "outputs": {
+     "path": "weave_example.xlsx"
+    },
+    "params": {
+     "autofit": false,
+     "sheet": "Sheet1",
+     "target": "weave_example.xlsx",
+     "writer": "auto"
+    },
+    "title": "Save a small frame to a relative workbook",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
   "kind": "PolarsExcelWriterNode",

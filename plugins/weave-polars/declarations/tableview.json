@@ -27,7 +27,35 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [
+       1,
+       2
+      ],
+      "b": [
+       "x",
+       "y"
+      ]
+     }
+    },
+    "outputs": {},
+    "params": {},
+    "title": "Show a small table",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {},
+    "params": {},
+    "title": "An empty input shows an empty table",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "PolarsTableViewNode",

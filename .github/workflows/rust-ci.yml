@@ -136,6 +136,21 @@ jobs:
           --exclude weave-gpui-ext
           --exclude weave-silk
 
+      - name: tier 1/2 — bundled declaration lint (examples + docs ratchet)
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=()
+          while IFS= read -r file; do
+            files+=("$file")
+          done < <(find crates/weave-numpy/declarations crates/weave-stdlib/declarations \
+            plugins/weave-polars/declarations -name '*.json' \
+            ! -name 'samples.json' ! -name 'structures.json' ! -name 'display_samples.json' | sort)
+          [ "${#files[@]}" -eq 75 ] || { echo "::error::expected 75 bundled declarations, found ${#files[@]}"; exit 1; }
+          cargo run -q -p weave-lint --bin weave-lint -- \
+            --require-docs --docs-baseline weave_lint/node_docs_baseline.json \
+            --run-examples "${files[@]}"
+
       - name: tier 1 — cargo test (weave-dev library, compile surface, sidecar, ts scaffold)
         # `weave-dev`'s M7 end-to-end suites build real executables and belong
         # to `compiler-gates`; these four are the fast ones. `ts_scaffold`

@@ -64,7 +64,22 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "filepath": null,
+     "text": ""
+    },
+    "params": {
+     "internal_encoding": "utf_8",
+     "internal_path": ""
+    },
+    "title": "No file selected gives an empty text and no path",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "TextFileLoaderNode",
@@ -160,7 +175,22 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "hello"
+    },
+    "outputs": {
+     "saved_path": null
+    },
+    "params": {
+     "filepath": "out.txt"
+    },
+    "title": "Without a save action nothing is written",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
   "kind": "TextFileSaveNode",

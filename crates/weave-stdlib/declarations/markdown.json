@@ -15,7 +15,20 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "markdown": "# Hi"
+    },
+    "outputs": {
+     "html": "<h1>Hi</h1>"
+    },
+    "params": {},
+    "title": "Render a heading to HTML",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "MarkdownDisplayNode",
@@ -81,7 +94,32 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "markdown": "# Hi"
+    },
+    "params": {
+     "internal_markdown": "# Hi"
+    },
+    "title": "Emit Markdown from the editor",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "markdown": "plain text"
+    },
+    "params": {
+     "internal_markdown": "plain text"
+    },
+    "title": "Emit plain text from the editor",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "MarkdownInputNode",
@@ -140,7 +178,22 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "markdown_in": "# Upstream"
+    },
+    "outputs": {
+     "markdown_out": "# Upstream"
+    },
+    "params": {
+     "internal_markdown": "# Local"
+    },
+    "title": "Upstream Markdown overwrites the local text",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "MarkdownEditInputNode",

@@ -16,7 +16,32 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "data": 42
+    },
+    "outputs": {},
+    "params": {},
+    "title": "Display an integer",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": [
+      1,
+      2.5,
+      "a"
+     ]
+    },
+    "outputs": {},
+    "params": {},
+    "title": "Display a list of values",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "GenericDisplayNode",

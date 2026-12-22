@@ -14,7 +14,56 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "type": "float"
+    },
+    "inputs": {
+     "data_in": 42
+    },
+    "outputs": {
+     "data_out": 42
+    },
+    "params": {},
+    "title": "Adapt an integer output as float",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "type": "string"
+    },
+    "inputs": {
+     "data_in": "hi"
+    },
+    "outputs": {
+     "data_out": "hi"
+    },
+    "params": {},
+    "title": "Adapt a string output as string",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "type": "list"
+    },
+    "inputs": {
+     "data_in": [
+      1,
+      2
+     ]
+    },
+    "outputs": {
+     "data_out": [
+      1,
+      2
+     ]
+    },
+    "params": {},
+    "title": "Adapt a list output as list",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "TypeAdapterNode",
@@ -56,9 +105,26 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": "any",
+     "doc": "Port type detected from the runtime value at data_in.",
+     "from": "input:data_in",
+     "name": "type",
+     "options": [
+      "any",
+      "float",
+      "string",
+      "list",
+      "json"
+     ],
+     "type": "string"
+    }
+   ],
    "keys": [
     "data_in"
-   ]
+   ],
+   "shape_doc": "One output port `data_out` typed as the detected `type` of the value arriving at data_in."
   }
  }
 ]

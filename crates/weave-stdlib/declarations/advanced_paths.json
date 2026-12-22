@@ -32,7 +32,60 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "mode": "split"
+    },
+    "inputs": {
+     "path_in": "a/b.txt"
+    },
+    "outputs": {
+     "filename_out": "b.txt",
+     "folder_out": "a"
+    },
+    "params": {
+     "mode": "split"
+    },
+    "title": "Split a relative path",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "mode": "resolve_name"
+    },
+    "inputs": {
+     "path_in": "a/b.txt"
+    },
+    "outputs": {
+     "extension": ".txt",
+     "filename_out": "b.txt",
+     "stem": "b"
+    },
+    "params": {
+     "mode": "resolve_name"
+    },
+    "title": "Resolve the name of a relative path",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "mode": "join"
+    },
+    "inputs": {
+     "filename": "",
+     "folder": "folder"
+    },
+    "outputs": {
+     "path_out": null
+    },
+    "params": {
+     "mode": "join"
+    },
+    "title": "Join with an empty filename gives none",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "AdvancedPathNode",
@@ -67,9 +120,25 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": "join",
+     "doc": "Path operation that selects the node's input and output ports.",
+     "from": "control:mode",
+     "name": "mode",
+     "options": [
+      "join",
+      "split",
+      "resolve_name",
+      "resolve_absolute"
+     ],
+     "type": "string"
+    }
+   ],
    "keys": [
     "mode"
-   ]
+   ],
+   "shape_doc": "The `mode` fact picks the ports: join takes folder and filename and gives path_out; split takes path_in and gives folder_out and filename_out; resolve_name takes path_in and gives filename_out, stem and extension; resolve_absolute takes path_in and gives path_out."
   }
  }
 ]

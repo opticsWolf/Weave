@@ -178,7 +178,188 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3.0,
+        3.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "bin_edges": {
+      "__array__": {
+       "data": [
+        2.5,
+        3.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "counts": {
+      "__array__": {
+       "data": [
+        3
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "bin_count": 10,
+     "bin_mode": "auto_rule",
+     "bin_rule": "auto",
+     "range_max": 1.0,
+     "range_min": 0.0,
+     "use_range": "data_extents"
+    },
+    "title": "Histogram — bin_mode: Auto Rule; bin_rule: auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "bin_edges": {
+      "__array__": {
+       "data": [
+        2.0,
+        2.000000001
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "counts": {
+      "__array__": {
+       "data": [
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "bin_count": 10,
+     "bin_mode": "auto_rule",
+     "bin_rule": "auto",
+     "range_max": 1.0,
+     "range_min": 2.0,
+     "use_range": "custom_range"
+    },
+    "title": "Histogram — use_range: Custom Range; bin_mode: Auto Rule",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        4,
+        1,
+        3,
+        1,
+        2,
+        4,
+        4,
+        0,
+        4,
+        1,
+        3,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3,
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "bin_edges": {
+      "__array__": {
+       "data": [
+        0.0,
+        2.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "counts": {
+      "__array__": {
+       "data": [
+        5,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "bin_count": 10,
+     "bin_mode": "auto_rule",
+     "bin_rule": "fd",
+     "range_max": 1.0,
+     "range_min": 0.0,
+     "use_range": "data_extents"
+    },
+    "title": "Histogram — bin_rule: fd (Freedman-Diaconis); bin_mode: Auto Rule",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyHistogramNode",
@@ -278,7 +459,138 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        true,
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "counts": {
+      "__array__": {
+       "data": [
+        1,
+        2
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "inverse_indices": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "values": {
+      "__array__": {
+       "data": [
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "axis_mode": "flattened"
+    },
+    "title": "Unique / Counts — axis_mode: Flattened Array",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        true,
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "counts": {
+      "__array__": {
+       "data": [
+        1,
+        2
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "inverse_indices": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "values": {
+      "__array__": {
+       "data": [
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "axis_mode": "specific_axis"
+    },
+    "title": "Unique / Counts — axis_mode: Specific Axis",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyUniqueNode",
@@ -339,9 +651,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from 0 to ndim - 1 (or 0 for a 0-d array), shown when axis_mode is `specific_axis`."
   }
  }
 ]

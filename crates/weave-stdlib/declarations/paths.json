@@ -17,7 +17,20 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "path": "data.txt"
+    },
+    "params": {
+     "internal_path": "data.txt"
+    },
+    "title": "Emit a relative file path",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FilePathInputNode",
@@ -79,7 +92,20 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "path": "folder"
+    },
+    "params": {
+     "internal_path": "folder"
+    },
+    "title": "Emit a relative folder path",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FolderPathInputNode",
@@ -127,7 +153,21 @@
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "filename": "",
+     "folder": "folder"
+    },
+    "outputs": {
+     "path_out": null
+    },
+    "params": {},
+    "title": "Join with no filename gives none",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "PathJoinNode",
@@ -188,7 +228,21 @@
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "path_in": "a/b.txt"
+    },
+    "outputs": {
+     "filename": "b.txt",
+     "folder": "a"
+    },
+    "params": {},
+    "title": "Split a relative path",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "PathSplitNode",
@@ -249,7 +303,22 @@
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "path_in": "a/b.txt"
+    },
+    "outputs": {
+     "extension": ".txt",
+     "filename": "b.txt",
+     "stem": "b"
+    },
+    "params": {},
+    "title": "Resolve filename, stem and extension",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FileNameResolverNode",
@@ -316,7 +385,18 @@
  {
   "capabilities": [],
   "controls": [],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "path_out": null
+    },
+    "params": {},
+    "title": "No path resolves to none",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "PathResolverNode",

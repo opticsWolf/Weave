@@ -3599,6 +3599,82 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
 }
 
 #[test]
+fn kind_preview_validates_dynamic_facts_before_building_the_shape() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+
+    // Defaults fill in when facts are omitted.
+    let defaults = ok(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {}}));
+    assert_eq!(defaults["facts"]["dims"], 1);
+    let names: Vec<&str> =
+        defaults["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert!(names.contains(&"dim_0") && !names.contains(&"dim_1"), "{names:?}");
+
+    let valid = ok(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 3}}));
+    assert_eq!(valid["facts"]["dims"], 3);
+    let inputs: Vec<&str> =
+        valid["ports"]["inputs"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert_eq!(inputs, ["dims", "dim_0", "dim_1", "dim_2"]);
+
+    let high = call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 9}}))
+        .unwrap_err();
+    assert_eq!(high.code, RpcError::INVALID_PARAMS);
+    assert!(high.message.contains("above its declared maximum 8"), "{high}");
+
+    let low = call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 0}}))
+        .unwrap_err();
+    assert_eq!(low.code, RpcError::INVALID_PARAMS);
+    assert!(low.message.contains("below its declared minimum 1"), "{low}");
+
+    let wrong =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": "two"}}))
+            .unwrap_err();
+    assert_eq!(wrong.code, RpcError::INVALID_PARAMS);
+    assert!(wrong.message.contains("must be int"), "{wrong}");
+
+    let unknown =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dimensions": 2}}))
+            .unwrap_err();
+    assert_eq!(unknown.code, RpcError::INVALID_PARAMS);
+    assert!(unknown.message.contains("unknown fact"), "{unknown}");
+
+    let count_high =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "MultiIntOutputNode", "facts": {"count": 33}}))
+            .unwrap_err();
+    assert!(count_high.message.contains("above its declared maximum 32"), "{count_high}");
+
+    let bad_mode =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "AdvancedPathNode", "facts": {"mode": "chop"}}))
+            .unwrap_err();
+    assert_eq!(bad_mode.code, RpcError::INVALID_PARAMS);
+    assert!(bad_mode.message.contains("not one of"), "{bad_mode}");
+
+    let bad_type =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "TypeAdapterNode", "facts": {"type": "bogus"}}))
+            .unwrap_err();
+    assert!(bad_type.message.contains("not one of"), "{bad_type}");
+
+    let bad_shape = call(
+        &mut c,
+        &mut s,
+        "kind.preview",
+        json!({"kind": "NumpyArraySlicerNode", "facts": {"shape": "2x3"}}),
+    )
+    .unwrap_err();
+    assert!(bad_shape.message.contains("must be int_list"), "{bad_shape}");
+
+    let good_shape = ok(
+        &mut c,
+        &mut s,
+        "kind.preview",
+        json!({"kind": "NumpyArraySlicerNode", "facts": {"shape": [2, 3]}}),
+    );
+    assert_eq!(good_shape["facts"]["shape"], json!([2, 3]));
+    let names: Vec<&str> =
+        good_shape["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert!(names.contains(&"mode_0") && names.contains(&"step_1"), "{names:?}");
+}
+
+#[test]
 fn kind_describe_uses_type_metadata_and_refuses_an_unknown_port_type() {
     use weave_core::declaration::Declaration;
     use weave_core::types::TypeMeta;

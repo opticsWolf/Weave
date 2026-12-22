@@ -17,7 +17,120 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "shape": [
+      2,
+      3
+     ]
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        -1.5,
+        0.0,
+        2.25,
+        3.0,
+        -4.0,
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "idx_0": 5,
+     "idx_1": 0,
+     "mode_0": "index",
+     "mode_1": "all",
+     "start_0": 0,
+     "start_1": 0,
+     "step_0": 1,
+     "step_1": 1,
+     "stop_0": 2,
+     "stop_1": 3
+    },
+    "title": "Array Slicer — A shape [2, 3]",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "shape": [
+      2,
+      3
+     ]
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        -1.5,
+        0.0,
+        2.25,
+        3.0,
+        -4.0,
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.25,
+        0.0,
+        -1.5,
+        0.5,
+        -4.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "idx_0": 0,
+     "idx_1": 0,
+     "mode_0": "all",
+     "mode_1": "slice",
+     "start_0": 0,
+     "start_1": -1,
+     "step_0": 1,
+     "step_1": -1,
+     "stop_0": 2,
+     "stop_1": -4
+    },
+    "title": "Array Slicer — A shape [2, 3]",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyArraySlicerNode",
@@ -67,9 +180,19 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": [],
+     "doc": "Shape of input A, one size per dimension.",
+     "from": "input:A",
+     "name": "shape",
+     "type": "int_list"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "For each axis d of input A: a `mode_<d>` choice (all, index, slice), an `idx_<d>` index control, and `start_<d>`, `stop_<d>` and `step_<d>` slice controls whose limits follow the axis size."
   }
  }
 ]

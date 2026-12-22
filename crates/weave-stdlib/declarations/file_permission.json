@@ -14,7 +14,19 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "permissions": null,
+     "selected_paths": []
+    },
+    "params": {},
+    "title": "Missing permissions give none and no selected paths",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FilePermissionNode",

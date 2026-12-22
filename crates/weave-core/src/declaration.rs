@@ -511,6 +511,9 @@ pub struct StructureFact {
     pub minimum: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maximum: Option<f64>,
+    /// The allowed values of a choice-like fact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<J>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<J>,
     #[serde(skip_serializing_if = "Option::is_none")]

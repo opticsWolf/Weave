@@ -123,7 +123,103 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "sort"
+    },
+    "title": "Array Ops & Logic — op: Sort (axis=-1); dtype: Auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "argsort"
+    },
+    "title": "Array Ops & Logic — op: Argsort (axis=-1); dtype: Auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "flip_lr"
+    },
+    "title": "Array Ops & Logic — op: Flip Left-Right; dtype: Auto",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyArrayOpsNode",

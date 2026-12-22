@@ -231,7 +231,133 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "real_part"
+    },
+    "title": "Array Unary Math — op: Real Part; dtype: Auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        -1.5,
+        0.0,
+        2.25,
+        3.0,
+        -4.0,
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        -9223372036854775808,
+        0,
+        1,
+        1,
+        -9223372036854775808,
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "int64",
+     "op": "sqrt"
+    },
+    "title": "Array Unary Math — op: Sqrt; dtype: int64",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        -1.5,
+        0.0,
+        2.25,
+        3.0,
+        -4.0,
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        -0.9974949955940247,
+        0.0,
+        0.7780731916427612,
+        0.14112000167369843,
+        0.756802499294281,
+        0.4794255495071411
+       ],
+       "dtype": "float32",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "float32",
+     "op": "sin"
+    },
+    "title": "Array Unary Math — dtype: float32; op: Sin",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyUnaryMathNode",

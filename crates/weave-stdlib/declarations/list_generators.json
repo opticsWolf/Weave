@@ -48,7 +48,43 @@
     "suffix": ""
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      0,
+      2,
+      4
+     ]
+    },
+    "params": {
+     "start": 0,
+     "step": 2,
+     "stop": 5
+    },
+    "title": "Every second integer from 0 to 4",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      1,
+      4
+     ]
+    },
+    "params": {
+     "start": 1,
+     "step": 3,
+     "stop": 7
+    },
+    "title": "Every third integer from 1 to 6",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "IntRangeListNode",
@@ -167,7 +203,44 @@
     "suffix": ""
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      0.0,
+      0.5
+     ]
+    },
+    "params": {
+     "start": 0.0,
+     "step": 0.5,
+     "stop": 1.0
+    },
+    "title": "Half steps from 0 to 1",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      0.0,
+      0.25,
+      0.5,
+      0.75
+     ]
+    },
+    "params": {
+     "start": 0.0,
+     "step": 0.25,
+     "stop": 1.0
+    },
+    "title": "Quarter steps from 0 to 1",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FloatRangeListNode",

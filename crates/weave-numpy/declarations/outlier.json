@@ -64,7 +64,182 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "outlier_mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "action": "mask",
+     "axis": -1,
+     "multiplier": 1.5
+    },
+    "title": "IQR Clipper — action: Mask (Insert NaNs)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "outlier_mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "action": "clip",
+     "axis": -1,
+     "multiplier": 1.5
+    },
+    "title": "IQR Clipper — action: Clip (Limit to Bounds)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "outlier_mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "action": "remove",
+     "axis": -1,
+     "multiplier": 1.5
+    },
+    "title": "IQR Clipper — action: Remove (Flattens Array)",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyIQRFilterNode",
@@ -120,9 +295,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  },
  {
@@ -225,7 +411,64 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "cleaned": {
+      "__array__": {
+       "data": [
+        3.0,
+        -2.0,
+        7.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "fill_value": 0.0,
+     "strategy": "mean",
+     "target": "nan_only"
+    },
+    "title": "NaN / Inf Handler — target: NaN Only; strategy: Mean",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyNaNHandlerNode",
@@ -281,9 +524,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  },
  {
@@ -351,7 +605,182 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "outlier_mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "action": "mask",
+     "axis": -1,
+     "threshold": 3.0
+    },
+    "title": "Z-Score Filter — action: Mask (Insert NaNs)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "outlier_mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "action": "clip",
+     "axis": -1,
+     "threshold": 3.0
+    },
+    "title": "Z-Score Filter — action: Clip (Limit to Bounds)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5,
+        5,
+        5,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "outlier_mask": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "action": "remove",
+     "axis": -1,
+     "threshold": 3.0
+    },
+    "title": "Z-Score Filter — action: Remove (Flattens Array)",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyZScoreFilterNode",
@@ -407,9 +836,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  }
 ]

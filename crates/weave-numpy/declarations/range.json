@@ -149,7 +149,95 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        -1,
+        -1,
+        0,
+        0,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "int64",
+     "mode": "linspace",
+     "num": 5,
+     "start": -1.0,
+     "step": 1.0,
+     "stop": 1.0
+    },
+    "title": "Numpy Range 1D — mode: Linspace; dtype: int64",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "float64",
+     "mode": "arange",
+     "num": 50,
+     "start": 5.0,
+     "step": 1.0,
+     "stop": 0.0
+    },
+    "title": "Numpy Range 1D — mode: Arange; dtype: float64",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        -1,
+        -1,
+        0,
+        0,
+        1
+       ],
+       "dtype": "int32",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "int32",
+     "mode": "linspace",
+     "num": 5,
+     "start": -1.0,
+     "step": 1.0,
+     "stop": 1.0
+    },
+    "title": "Numpy Range 1D — mode: Linspace; dtype: int32",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyRange1DNode",
@@ -491,7 +579,134 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        1.0,
+        1.5,
+        2.0,
+        2.5,
+        1.0,
+        1.5,
+        2.0,
+        2.5,
+        1.0,
+        1.5,
+        2.0,
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        3,
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "float64",
+     "mode": "arange",
+     "num_0": 50,
+     "num_1": 50,
+     "result_mode": "meshgrid_y",
+     "start_0": 0.0,
+     "start_1": 1.0,
+     "step_0": 1.0,
+     "step_1": 0.5,
+     "stop_0": 3.0,
+     "stop_1": 3.0
+    },
+    "title": "Numpy Range 2D — result_mode: Meshgrid Y; mode: Arange",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        0,
+        0,
+        5,
+        3,
+        10,
+        6
+       ],
+       "dtype": "int32",
+       "shape": [
+        3,
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "int32",
+     "mode": "linspace",
+     "num_0": 3,
+     "num_1": 4,
+     "result_mode": "column_stack",
+     "start_0": 0.0,
+     "start_1": 0.0,
+     "step_0": 1.0,
+     "step_1": 1.0,
+     "stop_0": 10.0,
+     "stop_1": 10.0
+    },
+    "title": "Numpy Range 2D — mode: Linspace; result_mode: Column Stack",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        0,
+        0,
+        0,
+        0,
+        5,
+        5,
+        5,
+        5,
+        10,
+        10,
+        10,
+        10
+       ],
+       "dtype": "int32",
+       "shape": [
+        3,
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "int32",
+     "mode": "linspace",
+     "num_0": 3,
+     "num_1": 4,
+     "result_mode": "meshgrid_x",
+     "start_0": 0.0,
+     "start_1": 0.0,
+     "step_0": 1.0,
+     "step_1": 1.0,
+     "stop_0": 10.0,
+     "stop_1": 10.0
+    },
+    "title": "Numpy Range 2D — mode: Linspace; dtype: int32",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyRange2DNode",

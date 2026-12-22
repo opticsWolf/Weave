@@ -1,0 +1,472 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Tier 2 of the declaration lint: run every example through the bundled
+//! native engine/kernel and compare the outputs with the example's expected
+//! values, within its `tolerance`.
+//!
+//! A dynamic kind's example `facts` are applied first: its structure is
+//! computed for those facts and spliced into the declaration, giving the
+//! generated controls and their defaults. The example's `params` and
+//! `inputs` then override the declaration's defaults, and the kernel runs.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, Value as J};
+use weave_core::array::{Array, Complex32, Complex64, DType};
+use weave_core::declaration::Declaration;
+use weave_core::kernels::{Catalog, Entry};
+use weave_core::node::{Context, KernelOutput, Role};
+use weave_core::value::{Value, ValueMap};
+
+use crate::{Finding, Options, Severity};
+
+/// A catalog with all bundled native kernels: the standard library, the
+/// NumPy suite and the Polars suite.
+pub fn bundled_catalog() -> Catalog {
+    let mut catalog = weave_stdlib::catalog();
+    weave_numpy::register(&mut catalog);
+    weave_polars::register(&mut catalog);
+    catalog
+}
+
+fn facility_finding(opts: &Options, kind: &str, location: String, rule: &str, message: String) -> Finding {
+    Finding {
+        rule: rule.into(),
+        severity: Severity::Error,
+        plugin: opts.plugin.clone(),
+        kind: kind.into(),
+        location,
+        message,
+        fix: None,
+    }
+}
+
+/// Run every example of every declaration in *decls* against the bundled
+/// native kernels.
+pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
+    let catalog = bundled_catalog();
+    run_examples_with(decls, &catalog, opts)
+}
+
+/// The same, with an explicit catalog (a test can supply its own kernels).
+pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let needs_temp = decls.iter().any(|d| d.kind == "PolarsExcelWriterNode" && !d.examples.is_empty());
+    let _lock = if needs_temp { Some(cwd_lock()) } else { None };
+    let _guard = if needs_temp { TempCwd::enter() } else { None };
+    for decl in decls {
+        let Some(entry) = catalog.get(&decl.kind) else {
+            for (i, _) in decl.examples.iter().enumerate() {
+                out.push(facility_finding(
+                    opts,
+                    &decl.kind,
+                    format!("examples[{i}]"),
+                    "WL203",
+                    format!(
+                        "{} has examples, but no native kernel of that kind is in the catalog",
+                        decl.kind
+                    ),
+                ));
+            }
+            continue;
+        };
+        for (i, example) in decl.examples.iter().enumerate() {
+            out.extend(run_one(decl, entry, i, example, opts));
+        }
+    }
+    out
+}
+
+static CWD_LOCK: Mutex<()> = Mutex::new(());
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn cwd_lock() -> std::sync::MutexGuard<'static, ()> {
+    CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A temporary working directory for an example that writes a relative
+/// path (the Excel writer), removed on drop. The process working directory
+/// is restored whatever happens.
+struct TempCwd {
+    old: PathBuf,
+    dir: PathBuf,
+}
+
+impl TempCwd {
+    fn enter() -> Option<TempCwd> {
+        let old = std::env::current_dir().ok()?;
+        let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("weave-lint-examples-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok()?;
+        std::env::set_current_dir(&dir).ok()?;
+        Some(TempCwd { old, dir })
+    }
+}
+
+impl Drop for TempCwd {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.old);
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn run_one(decl: &Declaration, entry: &Entry, index: usize, example: &J, opts: &Options) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let at = format!("examples[{index}]");
+    let Some(example_obj) = example.as_object() else {
+        out.push(facility_finding(opts, &decl.kind, at, "WL201", "an example is an object".into()));
+        return out;
+    };
+    let tolerance = match example_obj.get("tolerance") {
+        None | Some(J::Null) => 1e-9,
+        Some(v) => match v.as_f64() {
+            Some(t) if t >= 0.0 && t.is_finite() => t,
+            _ => {
+                out.push(facility_finding(
+                    opts,
+                    &decl.kind,
+                    format!("{at}.tolerance"),
+                    "WL201",
+                    format!("tolerance {v} is not a non-negative number"),
+                ));
+                return out;
+            }
+        },
+    };
+    let outputs = match compute_example(decl, entry, example_obj) {
+        Ok(outputs) => outputs,
+        Err(why) => {
+            out.push(facility_finding(opts, &decl.kind, at, "WL201", why));
+            return out;
+        }
+    };
+    let Some(expected) = example_obj.get("outputs") else {
+        out.push(facility_finding(
+            opts,
+            &decl.kind,
+            format!("{at}.outputs"),
+            "WL201",
+            "an example needs an outputs object".into(),
+        ));
+        return out;
+    };
+    let Some(expected) = expected.as_object() else {
+        out.push(facility_finding(
+            opts,
+            &decl.kind,
+            format!("{at}.outputs"),
+            "WL201",
+            "an example's outputs is an object".into(),
+        ));
+        return out;
+    };
+    for (name, want) in expected {
+        let got = outputs.get(name).cloned().unwrap_or(Value::None);
+        if let Some(why) = differ(want, &got, tolerance) {
+            out.push(facility_finding(
+                opts,
+                &decl.kind,
+                format!("{at}.outputs.{name}"),
+                "WL202",
+                format!("output {name:?} differs: {why}"),
+            ));
+        }
+    }
+    out
+}
+
+fn compute_example(decl: &Declaration, entry: &Entry, example: &Map<String, J>) -> Result<ValueMap, String> {
+    let facts = facts_json(decl, example);
+    let active: Declaration = if decl.structure.dynamic {
+        let structure = structure_json(&decl.kind, &facts)?;
+        weave_stdlib::splice(decl, &structure).map_err(|e| format!("structure splice: {e}"))?
+    } else {
+        decl.clone()
+    };
+    let spec = active.to_spec();
+    let mut inputs = ValueMap::new();
+    for param in &spec.params {
+        if matches!(param.role, Role::Display | Role::Output | Role::Action) {
+            continue;
+        }
+        inputs.insert(param.name.clone(), param.default.clone());
+    }
+    if let Some(params) = example.get("params").and_then(J::as_object) {
+        for (name, value) in params {
+            inputs.insert(name.clone(), decode(value));
+        }
+    }
+    if let Some(ports) = example.get("inputs").and_then(J::as_object) {
+        for (name, value) in ports {
+            inputs.insert(name.clone(), decode(value));
+        }
+    }
+    let mut kernel = (entry.make)();
+    let output_names: Vec<String> = active.outputs.iter().map(|p| p.name.clone()).collect();
+    let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), output_names);
+    let output = kernel.compute(&inputs, &mut ctx).map_err(|e| format!("kernel error: {e}"))?;
+    match output {
+        KernelOutput::Map(map) => Ok(map),
+        KernelOutput::Scalar(value) => {
+            let name = active
+                .outputs
+                .first()
+                .map(|p| p.name.clone())
+                .or_else(|| entry.spec.outputs.first().map(|p| p.name.clone()))
+                .unwrap_or_else(|| "result".into());
+            Ok([(name, value)].into_iter().collect())
+        }
+        KernelOutput::Nothing => Ok(ValueMap::new()),
+        KernelOutput::Detached { .. } => Err("the kernel detached instead of computing".into()),
+    }
+}
+
+fn facts_json(decl: &Declaration, example: &Map<String, J>) -> J {
+    let mut facts = Map::new();
+    for fact in &decl.structure.facts {
+        if let Some(default) = &fact.default
+            && !default.is_null()
+        {
+            facts.insert(fact.name.clone(), default.clone());
+        }
+    }
+    if let Some(given) = example.get("facts").and_then(J::as_object) {
+        for (name, value) in given {
+            facts.insert(name.clone(), value.clone());
+        }
+    }
+    J::Object(facts)
+}
+
+fn structure_json(kind: &str, facts: &J) -> Result<J, String> {
+    if weave_numpy::kinds().iter().any(|k| *k == kind) {
+        return Ok(weave_numpy::structure(kind, facts));
+    }
+    if weave_stdlib::kinds().iter().any(|k| *k == kind) {
+        return Ok(weave_stdlib::structure(kind, facts));
+    }
+    Err(format!("{kind} is dynamic, but no bundled suite gives its structure for facts"))
+}
+
+// --- values from JSON ------------------------------------------------------
+
+fn json_float(v: &J) -> Option<f64> {
+    match v {
+        J::String(s) if s == "__nan__" => Some(f64::NAN),
+        J::String(s) if s == "__inf__" => Some(f64::INFINITY),
+        J::String(s) if s == "__-inf__" => Some(f64::NEG_INFINITY),
+        J::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        other => other.as_f64(),
+    }
+}
+
+fn decode_array(spec: &J) -> Option<Array> {
+    let shape: Vec<usize> =
+        spec.get("shape")?.as_array()?.iter().map(|d| d.as_u64().unwrap_or(0) as usize).collect();
+    let data = spec.get("data")?.as_array()?;
+    let dtype = DType::from_name(spec.get("dtype")?.as_str()?)?;
+    let floats = || data.iter().map(|x| json_float(x)).collect::<Option<Vec<f64>>>();
+    let ints = || {
+        data.iter().map(|x| x.as_i64().or_else(|| x.as_u64().map(|n| n as i64))).collect::<Option<Vec<i64>>>()
+    };
+    let complex = || {
+        data.iter()
+            .map(|z| {
+                let pair = z.as_array()?;
+                Some((json_float(pair.first()?)?, json_float(pair.get(1)?)?))
+            })
+            .collect::<Option<Vec<(f64, f64)>>>()
+    };
+    let array = match dtype {
+        DType::Bool => {
+            Array::from_vec(data.iter().map(|x| x.as_bool()).collect::<Option<Vec<bool>>>()?, shape)
+        }
+        DType::I8 => Array::from_vec(ints()?.into_iter().map(|x| x as i8).collect::<Vec<_>>(), shape),
+        DType::I16 => Array::from_vec(ints()?.into_iter().map(|x| x as i16).collect::<Vec<_>>(), shape),
+        DType::I32 => Array::from_vec(ints()?.into_iter().map(|x| x as i32).collect::<Vec<_>>(), shape),
+        DType::I64 => Array::from_vec(ints()?, shape),
+        DType::U8 => Array::from_vec(ints()?.into_iter().map(|x| x as u8).collect::<Vec<_>>(), shape),
+        DType::U16 => Array::from_vec(ints()?.into_iter().map(|x| x as u16).collect::<Vec<_>>(), shape),
+        DType::U32 => Array::from_vec(ints()?.into_iter().map(|x| x as u32).collect::<Vec<_>>(), shape),
+        DType::U64 => Array::from_vec(ints()?.into_iter().map(|x| x as u64).collect::<Vec<_>>(), shape),
+        DType::F32 => Array::from_vec(floats()?.into_iter().map(|x| x as f32).collect::<Vec<_>>(), shape),
+        DType::F64 => Array::from_vec(floats()?, shape),
+        DType::C64 => Array::from_vec(
+            complex()?
+                .into_iter()
+                .map(|(re, im)| Complex32 { re: re as f32, im: im as f32 })
+                .collect::<Vec<_>>(),
+            shape,
+        ),
+        DType::C128 => Array::from_vec(
+            complex()?.into_iter().map(|(re, im)| Complex64 { re, im }).collect::<Vec<_>>(),
+            shape,
+        ),
+    };
+    array.ok()
+}
+
+fn decode(v: &J) -> Value {
+    match v {
+        J::String(s) => match s.as_str() {
+            "__nan__" => Value::Float(f64::NAN),
+            "__inf__" => Value::Float(f64::INFINITY),
+            "__-inf__" => Value::Float(f64::NEG_INFINITY),
+            _ => Value::str(s),
+        },
+        J::Array(items) => Value::list(items.iter().map(decode).collect()),
+        J::Object(o) if o.contains_key("__array__") => match decode_array(&o["__array__"]) {
+            Some(array) => Value::from(array),
+            None => Value::from_json(v),
+        },
+        J::Object(o) => Value::Map(Arc::new(o.iter().map(|(k, v)| (k.clone(), decode(v))).collect())),
+        other => Value::from_json(other),
+    }
+}
+
+// --- comparison ------------------------------------------------------------
+
+fn close(a: f64, b: f64, tol: f64) -> bool {
+    if a.is_nan() || b.is_nan() {
+        return a.is_nan() && b.is_nan();
+    }
+    if a == b {
+        return true;
+    }
+    (a - b).abs() <= tol * a.abs().max(b.abs()).max(1e-3)
+}
+
+fn differ_array(spec: &J, got: &Array, tol: f64) -> Option<String> {
+    let Some(want) = decode_array(spec) else {
+        return Some(format!("the expected array {spec} cannot be decoded"));
+    };
+    if want.dtype() != got.dtype() || want.shape() != got.shape() {
+        return Some(format!(
+            "want {}{:?}, got {}{:?}",
+            want.dtype().name(),
+            want.shape(),
+            got.dtype().name(),
+            got.shape()
+        ));
+    }
+    if want.len() == 0 {
+        return None;
+    }
+    let tol = if matches!(want.dtype(), DType::F32 | DType::C64) { tol.max(2e-6) } else { tol };
+    let bad = if want.dtype().is_complex() {
+        let (a, b): (Vec<(f64, f64)>, Vec<(f64, f64)>) = if matches!(want.dtype(), DType::C64) {
+            (
+                want.as_slice::<Complex32>()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|c| (f64::from(c.re), f64::from(c.im)))
+                    .collect(),
+                got.as_slice::<Complex32>()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|c| (f64::from(c.re), f64::from(c.im)))
+                    .collect(),
+            )
+        } else {
+            (
+                want.as_slice::<Complex64>().unwrap_or(&[]).iter().map(|c| (c.re, c.im)).collect(),
+                got.as_slice::<Complex64>().unwrap_or(&[]).iter().map(|c| (c.re, c.im)).collect(),
+            )
+        };
+        (0..a.len()).find(|&i| !close(a[i].0, b[i].0, tol) || !close(a[i].1, b[i].1, tol))
+    } else {
+        let a = want.to_f64();
+        let b = got.to_f64();
+        (0..a.len()).find(|&i| !close(a[i], b[i], tol))
+    };
+    bad.map(|i| format!("element {i} differs"))
+}
+
+fn short(v: &Value) -> String {
+    let text = match v.to_json() {
+        Some(j) => j.to_string(),
+        None => format!("{v:?}"),
+    };
+    if text.chars().count() > 120 {
+        format!("{}...", text.chars().take(117).collect::<String>())
+    } else {
+        text
+    }
+}
+
+fn differ(want: &J, got: &Value, tol: f64) -> Option<String> {
+    match want {
+        J::Object(o) if o.contains_key("__array__") => match got {
+            Value::Array(a) => differ_array(&o["__array__"], a, tol),
+            other => Some(format!("want an array {}, got {}", o["__array__"]["dtype"], short(other))),
+        },
+        J::Object(o) if o.contains_key("__complex__") => {
+            let z = &o["__complex__"];
+            let (Some(re), Some(im)) = (z.get(0).and_then(json_float), z.get(1).and_then(json_float)) else {
+                return Some(format!("the expected complex {z} is malformed"));
+            };
+            match got {
+                Value::Array(a) if a.dtype().is_complex() && a.len() == 1 => {
+                    let (gr, gi) = if matches!(a.dtype(), DType::C64) {
+                        let c = a.as_slice::<Complex32>().unwrap_or(&[])[0];
+                        (f64::from(c.re), f64::from(c.im))
+                    } else {
+                        let c = a.as_slice::<Complex64>().unwrap_or(&[])[0];
+                        (c.re, c.im)
+                    };
+                    (!close(gr, re, tol) || !close(gi, im, tol)).then(|| format!("want {z}, got {gr}+{gi}j"))
+                }
+                other => Some(format!("want complex {z}, got {}", short(other))),
+            }
+        }
+        J::Object(o) => match got {
+            Value::Map(map) => o.iter().find_map(|(k, v)| {
+                let got_v = map.get(k).cloned().unwrap_or(Value::None);
+                differ(v, &got_v, tol).map(|why| format!("{k:?}: {why}"))
+            }),
+            other => Some(format!("want an object, got {}", short(other))),
+        },
+        J::Array(items) => match got {
+            Value::List(values) if values.len() == items.len() => items
+                .iter()
+                .zip(values.iter())
+                .enumerate()
+                .find_map(|(i, (w, g))| differ(w, g, tol).map(|why| format!("[{i}]: {why}"))),
+            other => Some(format!("want a list of {}, got {}", items.len(), short(other))),
+        },
+        J::Bool(b) => (got != &Value::Bool(*b)).then(|| format!("want {b}, got {}", short(got))),
+        J::Number(n) => {
+            if n.is_i64() || n.is_u64() {
+                match got {
+                    Value::Int(i) if Some(*i) == n.as_i64() || Some(*i as u64) == n.as_u64() => None,
+                    Value::Int(i) => Some(format!("want {n}, got {i}")),
+                    Value::Float(f) if close(*f, n.as_f64().unwrap_or(f64::NAN), tol) => None,
+                    other => Some(format!("want {n}, got {}", short(other))),
+                }
+            } else {
+                let want = n.as_f64().unwrap_or(f64::NAN);
+                match got {
+                    Value::Float(f) if close(*f, want, tol) => None,
+                    Value::Int(i) if close(*i as f64, want, tol) => None,
+                    other => Some(format!("want {n}, got {}", short(other))),
+                }
+            }
+        }
+        J::String(s) if s.starts_with("__") => {
+            let want = json_float(want).unwrap_or(f64::NAN);
+            match got {
+                Value::Float(f) if close(*f, want, tol) => None,
+                other => Some(format!("want {s}, got {}", short(other))),
+            }
+        }
+        J::String(s) => match got {
+            Value::Str(g) if &**g == s => None,
+            other => Some(format!("want {s:?}, got {}", short(other))),
+        },
+        J::Null => (!matches!(got, Value::None)).then(|| format!("want null, got {}", short(got))),
+    }
+}

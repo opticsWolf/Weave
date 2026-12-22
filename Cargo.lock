@@ -11037,6 +11037,9 @@ dependencies = [
  "serde",
  "serde_json",
  "weave-core",
+ "weave-numpy",
+ "weave-polars",
+ "weave-stdlib",
 ]
 
 [[package]]

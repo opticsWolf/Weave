@@ -62,3 +62,50 @@ fn a_manifest_is_checked_and_updated() {
     assert_eq!(code, 1);
     assert!(stdout.contains("WL502"), "{stdout}");
 }
+
+const DOCS_DECL: &str = r#"{"format": "weave-declaration-2", "kind": "DocKind",
+  "execution": "active",
+  "meta": {"name": "Doc", "class": "Test", "description": "A documented kind."},
+  "ports": {"inputs": [], "outputs": []}, "controls": [],
+  "capabilities": [], "examples": [], "state": {"api": 2, "signature": ""}}"#;
+
+#[test]
+fn the_docs_ratchet_reports_new_and_stale_entries() {
+    let decl = temp("docs.json", DOCS_DECL);
+    let baseline =
+        temp("docs-baseline.json", r#"{"version": 1, "undocumented": {"DocKind": ["meta.summary"]}}"#);
+    let (code, stdout, _) = weave_lint(&["--require-docs", "--docs-baseline", &baseline, &decl]);
+    assert_eq!(code, 0, "{stdout}");
+    let missing = temp("docs-missing.json", r#"{"version": 1, "undocumented": {"DocKind": []}}"#);
+    let (code, stdout, _) = weave_lint(&["--require-docs", "--docs-baseline", &missing, &decl]);
+    assert_eq!(code, 1);
+    assert!(stdout.contains("WL195"), "{stdout}");
+    let stale = temp(
+        "docs-stale.json",
+        r#"{"version": 1, "undocumented": {"DocKind": ["meta.summary", "meta.name"]}}"#,
+    );
+    let (code, stdout, _) = weave_lint(&["--require-docs", "--docs-baseline", &stale, &decl]);
+    assert_eq!(code, 1);
+    assert!(stdout.contains("WL196"), "{stdout}");
+}
+
+#[test]
+fn run_examples_executes_the_native_kernel() {
+    let decl = r#"{"format": "weave-declaration-2", "kind": "IntInputNode",
+      "execution": "native",
+      "meta": {"name": "Int Input", "class": "Test", "description": "Emits an int."},
+      "ports": {"inputs": [], "outputs": [{"name": "value", "type": "int", "description": ""}]},
+      "controls": [{"kind": "int", "name": "internal_value", "role": "INTERNAL",
+                    "datatype": "int", "default": 1}],
+      "capabilities": [],
+      "examples": [{"title": "emit 7", "facts": {}, "inputs": {},
+                    "params": {"internal_value": 7}, "outputs": {"value": 7}, "tolerance": 1e-9}],
+      "state": {"api": 2, "signature": ""}}"#;
+    let good = temp("examples-good.json", decl);
+    let (code, stdout, _) = weave_lint(&["--run-examples", "--format", "json", &good]);
+    assert_eq!(code, 0, "{stdout}");
+    let bad = temp("examples-bad.json", &decl.replace("\"value\": 7", "\"value\": 8"));
+    let (code, stdout, _) = weave_lint(&["--run-examples", "--format", "json", &bad]);
+    assert_eq!(code, 1);
+    assert!(stdout.contains("WL202"), "{stdout}");
+}

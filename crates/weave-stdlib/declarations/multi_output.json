@@ -24,7 +24,40 @@
     "kind": "dynamic"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "float_0": 1.5,
+     "float_1": -2.25
+    },
+    "params": {
+     "count": 2,
+     "internal_float_0": 1.5,
+     "internal_float_1": -2.25
+    },
+    "title": "Two float outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "float_0": 0.25
+    },
+    "params": {
+     "count": 1,
+     "internal_float_0": 0.25
+    },
+    "title": "One float output",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "MultiFloatOutputNode",
@@ -66,9 +99,21 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of float outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
    "keys": [
     "count"
-   ]
+   ],
+   "shape_doc": "One float output port `float_<i>` and matching value control `internal_float_<i>` for each i from 0 to count - 1."
   }
  },
  {
@@ -96,7 +141,40 @@
     "kind": "dynamic"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "int_0": 3,
+     "int_1": -4
+    },
+    "params": {
+     "count": 2,
+     "internal_int_0": 3,
+     "internal_int_1": -4
+    },
+    "title": "Two int outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "int_0": 9
+    },
+    "params": {
+     "count": 1,
+     "internal_int_0": 9
+    },
+    "title": "One int output",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "MultiIntOutputNode",
@@ -138,9 +216,21 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of int outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
    "keys": [
     "count"
-   ]
+   ],
+   "shape_doc": "One int output port `int_<i>` and matching value control `internal_int_<i>` for each i from 0 to count - 1."
   }
  },
  {
@@ -168,7 +258,40 @@
     "kind": "dynamic"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "text_0": "alpha",
+     "text_1": "beta"
+    },
+    "params": {
+     "count": 2,
+     "internal_text_0": "alpha",
+     "internal_text_1": "beta"
+    },
+    "title": "Two text outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "text_0": "solo"
+    },
+    "params": {
+     "count": 1,
+     "internal_text_0": "solo"
+    },
+    "title": "One text output",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "MultiTextOutputNode",
@@ -210,9 +333,21 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of text outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
    "keys": [
     "count"
-   ]
+   ],
+   "shape_doc": "One string output port `text_<i>` and matching value control `internal_text_<i>` for each i from 0 to count - 1."
   }
  },
  {
@@ -240,7 +375,40 @@
     "kind": "dynamic"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "bool_0": true,
+     "bool_1": false
+    },
+    "params": {
+     "count": 2,
+     "internal_bool_0": "true",
+     "internal_bool_1": "false"
+    },
+    "title": "Two bool outputs",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "bool_0": true
+    },
+    "params": {
+     "count": 1,
+     "internal_bool_0": "true"
+    },
+    "title": "One bool output",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "MultiBoolOutputNode",
@@ -282,9 +450,21 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of bool outputs.",
+     "from": "control:count",
+     "maximum": 32,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
    "keys": [
     "count"
-   ]
+   ],
+   "shape_doc": "One bool output port `bool_<i>` and matching true/false choice control `internal_bool_<i>` for each i from 0 to count - 1."
   }
  }
 ]

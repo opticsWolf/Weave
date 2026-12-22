@@ -72,7 +72,23 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "filepath": ""
+    },
+    "outputs": {
+     "filepath_out": null,
+     "text": ""
+    },
+    "params": {
+     "internal_encoding": "utf_8"
+    },
+    "title": "No file selected gives an empty text and no path",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "AdvancedTextLoaderNode",
@@ -219,7 +235,23 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "text": "hello"
+    },
+    "outputs": {
+     "saved_path": null
+    },
+    "params": {
+     "auto_save": false,
+     "filepath": ""
+    },
+    "title": "Without a destination nothing is saved",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "AdvancedTextSaverNode",

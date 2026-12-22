@@ -18,7 +18,32 @@
     "suffix": ""
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 42
+    },
+    "params": {
+     "internal_value": 42
+    },
+    "title": "Emit a positive integer",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": -7
+    },
+    "params": {
+     "internal_value": -7
+    },
+    "title": "Emit a negative integer",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "IntInputNode",
@@ -83,7 +108,32 @@
     "suffix": ""
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 1.5
+    },
+    "params": {
+     "internal_value": 1.5
+    },
+    "title": "Emit a fractional float",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": 2.0
+    },
+    "params": {
+     "internal_value": 2.0
+    },
+    "title": "Emit a whole float",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FloatInputNode",
@@ -143,7 +193,20 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "text": "hello"
+    },
+    "params": {
+     "internal_text": "hello"
+    },
+    "title": "Emit a short string",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "StringInputNode",
@@ -204,7 +267,20 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "text": "line one\nline two"
+    },
+    "params": {
+     "internal_text": "line one\nline two"
+    },
+    "title": "Emit two lines of text",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "TextBoxInputNode",
@@ -274,7 +350,32 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": true
+    },
+    "params": {
+     "internal_value": "true"
+    },
+    "title": "Emit true from the true choice",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "value": false
+    },
+    "params": {
+     "internal_value": "false"
+    },
+    "title": "Emit false from the false choice",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "BoolInputNode",
@@ -335,7 +436,23 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "list": [
+      "alpha",
+      "beta"
+     ]
+    },
+    "params": {
+     "raw_text": "alpha\n\n beta \r\n"
+    },
+    "title": "Split lines and drop blanks",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "TextListNode",

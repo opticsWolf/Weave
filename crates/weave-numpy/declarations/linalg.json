@@ -87,7 +87,152 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        3.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "cross"
+    },
+    "title": "Linear Algebra — op: Cross Product; dtype: Auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        3.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        11.0
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "tensordot"
+    },
+    "title": "Linear Algebra — op: Tensordot (axes=1); dtype: Auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        3.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        3.0,
+        4.0,
+        6.0,
+        8.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "dtype": "auto",
+     "op": "outer"
+    },
+    "title": "Linear Algebra — op: Outer Product; dtype: Auto",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyLinalgNode",

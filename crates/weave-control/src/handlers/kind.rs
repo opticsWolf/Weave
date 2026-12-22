@@ -366,11 +366,24 @@ fn check_fact(kind: &str, name: &str, fact: &J, value: &J) -> Result<(), RpcErro
         "float" | "number" => value.as_f64().is_some(),
         "bool" => value.is_boolean(),
         "string" => value.is_string(),
-        _ => true,
+        "int_list" => value.as_array().is_some_and(|items| items.iter().all(|v| exact_int(v).is_some())),
+        "array" | "list" => value.is_array(),
+        "" | "any" | "json" => true,
+        _ => false,
     };
     if !ok_type {
         return Err(RpcError::params(format!(
             "kind.preview: fact {name:?} of {kind} must be {ty}, got {value}"
+        )));
+    }
+    if let Some(options) = fact.get("options").and_then(J::as_array)
+        && !options.is_empty()
+        && !options.iter().any(|option| option == value)
+    {
+        let choices: Vec<String> = options.iter().map(J::to_string).collect();
+        return Err(RpcError::params(format!(
+            "kind.preview: fact {name:?} of {kind} is {value}, not one of {}",
+            choices.join(", ")
         )));
     }
     if let Some(lo) = fact.get("minimum")
@@ -504,5 +517,18 @@ mod tests {
             check_fact("Demo", "n", &max_fact, &json!(9_007_199_254_740_993_i64)).is_err(),
             "2^53 + 1 must be rejected against maximum 2^53"
         );
+    }
+
+    #[test]
+    fn check_fact_accepts_options_and_int_lists() {
+        let mode = json!({"type": "string", "options": ["join", "split"]});
+        assert!(check_fact("Demo", "mode", &mode, &json!("join")).is_ok());
+        let err = check_fact("Demo", "mode", &mode, &json!("bogus")).unwrap_err();
+        assert!(err.message.contains("not one of"), "{err}");
+
+        let shape = json!({"type": "int_list"});
+        assert!(check_fact("Demo", "shape", &shape, &json!([2, 3])).is_ok());
+        assert!(check_fact("Demo", "shape", &shape, &json!([2, "x"])).is_err());
+        assert!(check_fact("Demo", "shape", &shape, &json!(3)).is_err());
     }
 }

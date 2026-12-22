@@ -17,7 +17,27 @@
     "role": "INTERNAL"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "folders": [
+      "a",
+      "b"
+     ]
+    },
+    "params": {
+     "folder_paths": [
+      " a ",
+      "",
+      "b"
+     ]
+    },
+    "title": "Trim and drop blank folder paths",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "active",
   "format": "weave-declaration-2",
   "kind": "FolderListNode",

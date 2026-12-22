@@ -50,7 +50,209 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "op": "pearson"
+    },
+    "title": "Correlation — op: Pearson (1D Pairwise)",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "op": "spearman"
+    },
+    "title": "Correlation — op: Spearman (1D Pairwise)",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "op": "kendall_tau"
+    },
+    "title": "Correlation — op: Kendall Tau (1D Pairwise)",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyCorrelationNode",
@@ -175,7 +377,152 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0,
+        3.6,
+        2.5,
+        5.3,
+        3.1,
+        4.6,
+        3.3,
+        2.9
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "covariance": {
+      "__array__": {
+       "data": [
+        1.3165909090909094,
+        1.1547727272727273,
+        1.1547727272727273,
+        1.232954545454545
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "bias": "sample",
+     "rowvar": "rows_are_variables"
+    },
+    "title": "Covariance Matrix — rowvar: True (Rows are variables); bias: Sample (N-1)",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0,
+        3.6,
+        2.5,
+        5.3,
+        3.1,
+        4.6,
+        3.3,
+        2.9
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "covariance": {
+      "__array__": {
+       "data": [
+        1.2068750000000001,
+        1.0585416666666665,
+        1.0585416666666665,
+        1.1302083333333328
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "bias": "population",
+     "rowvar": "columns_are_variables"
+    },
+    "title": "Covariance Matrix — rowvar: False (Columns are variables); bias: Population (N)",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyCovarianceNode",
@@ -301,7 +648,210 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        2,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "correlation": {
+      "__array__": {
+       "data": [
+        31,
+        17
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "lags": {
+      "__array__": {
+       "data": [
+        -1,
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "auto",
+     "mode": "valid"
+    },
+    "title": "Cross-Correlation — mode: valid; method: auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        2,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "correlation": {
+      "__array__": {
+       "data": [
+        -4,
+        31,
+        17
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "lags": {
+      "__array__": {
+       "data": [
+        -1,
+        0,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "fft",
+     "mode": "same"
+    },
+    "title": "Cross-Correlation — mode: same; method: fft",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        2,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "correlation": {
+      "__array__": {
+       "data": [
+        15,
+        -4,
+        31,
+        17,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        6
+       ]
+      }
+     },
+     "lags": {
+      "__array__": {
+       "data": [
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2
+       ],
+       "dtype": "int64",
+       "shape": [
+        6
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "direct",
+     "mode": "full"
+    },
+    "title": "Cross-Correlation — method: direct; mode: full",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyCrossCorrelationNode",

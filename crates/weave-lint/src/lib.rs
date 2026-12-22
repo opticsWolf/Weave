@@ -30,6 +30,9 @@ use weave_core::declaration::{
     is_extension_control_kind, is_valid_control_kind,
 };
 
+pub mod examples;
+pub use examples::{bundled_catalog, run_examples, run_examples_with};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -96,11 +99,19 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL140", Severity::Error, "the dynamic structure contradicts itself"),
+    ("WL141", Severity::Error, "a structure fact contradicts the declaration"),
     ("WL150", Severity::Warning, "missing metadata"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL180", Severity::Warning, "an unknown capability"),
+    ("WL181", Severity::Error, "effects contradict capabilities"),
     ("WL190", Severity::Error, "an example names a port or control the node does not have"),
+    ("WL191", Severity::Error, "an example value does not fit its port, control, choice or fact"),
+    ("WL195", Severity::Error, "a kind is missing documentation the baseline does not allow"),
+    ("WL196", Severity::Error, "the documentation baseline has a stale entry"),
+    ("WL201", Severity::Error, "an example failed to compute"),
+    ("WL202", Severity::Error, "an example output differs from the expected value"),
+    ("WL203", Severity::Error, "an example names a kind with no native kernel"),
     ("WL501", Severity::Warning, "a class in the state manifest has no declaration"),
     ("WL502", Severity::Error, "saved state changed shape without a state_api bump"),
     ("WL503", Severity::Error, "state_api differs from the state manifest"),
@@ -224,6 +235,7 @@ pub fn lint(decl: &Declaration, opts: &Options) -> Vec<Finding> {
             cx.fix(format!("one of {}", CAPABILITIES.join(", ")));
         }
     }
+    effects_capabilities(&mut cx);
     examples(&mut cx);
     cx.out
 }
@@ -517,6 +529,49 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
     }
 }
 
+fn fact_type_ok(ty: &str, value: &J) -> bool {
+    match ty {
+        "int" => value.as_i64().is_some() || value.as_u64().is_some_and(|n| n <= i64::MAX as u64),
+        "float" | "number" => value.is_number(),
+        "bool" => value.is_boolean(),
+        "string" => value.is_string(),
+        "int_list" => value
+            .as_array()
+            .is_some_and(|items| items.iter().all(|v| v.as_i64().is_some() || v.as_u64().is_some())),
+        "array" | "list" => value.is_array(),
+        "" | "any" | "json" => true,
+        _ => false,
+    }
+}
+
+/// Whether *value* fits a declared structure fact: its type, options and
+/// numeric bounds.
+fn fact_value_ok(fact: &weave_core::declaration::StructureFact, value: &J) -> Result<(), String> {
+    if !fact_type_ok(&fact.datatype, value) {
+        return Err(format!("must be {}, got {value}", fact.datatype));
+    }
+    if let Some(options) = &fact.options
+        && !options.is_empty()
+        && !options.iter().any(|option| option == value)
+    {
+        let choices: Vec<String> = options.iter().map(J::to_string).collect();
+        return Err(format!("{value} is not one of {}", choices.join(", ")));
+    }
+    if let Some(lo) = fact.minimum
+        && let Some(x) = value.as_f64()
+        && x < lo
+    {
+        return Err(format!("{value} is below the declared minimum {lo}"));
+    }
+    if let Some(hi) = fact.maximum
+        && let Some(x) = value.as_f64()
+        && x > hi
+    {
+        return Err(format!("{value} is above the declared maximum {hi}"));
+    }
+    Ok(())
+}
+
 fn structure(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     let names: HashSet<&str> = d
@@ -525,6 +580,8 @@ fn structure(cx: &mut Ctx<'_>) {
         .map(|p| p.name.as_str())
         .chain(d.controls.iter().filter_map(|c| c.name.as_deref()))
         .collect();
+    let input_names: HashSet<&str> = d.inputs.iter().map(|p| p.name.as_str()).collect();
+    let control_names: HashSet<&str> = d.controls.iter().filter_map(|c| c.name.as_deref()).collect();
     for (i, key) in d.structure.keys.iter().enumerate() {
         if !names.contains(key.as_str()) {
             cx.add(
@@ -548,6 +605,184 @@ fn structure(cx: &mut Ctx<'_>) {
     if markers > 0 && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "controls", "a dynamic marker on a node that is not dynamic");
     }
+    if !d.structure.facts.is_empty() && !d.structure.dynamic {
+        cx.add("WL140", Severity::Error, "structure.facts", "structure facts on a node that is not dynamic");
+    }
+    if d.structure.shape_doc.is_some() && !d.structure.dynamic {
+        cx.add("WL140", Severity::Error, "structure.shape_doc", "a shape_doc on a node that is not dynamic");
+    }
+    let mut seen = HashSet::new();
+    for (i, fact) in d.structure.facts.iter().enumerate() {
+        let loc = if fact.name.is_empty() {
+            format!("structure.facts[{i}]")
+        } else {
+            format!("structure.facts[{i}] ({})", fact.name)
+        };
+        if fact.name.trim().is_empty() {
+            cx.add("WL141", Severity::Error, &loc, "a structure fact needs a name");
+        } else if !seen.insert(fact.name.as_str()) {
+            cx.add("WL141", Severity::Error, &loc, format!("duplicate structure fact {:?}", fact.name));
+        }
+        if !matches!(
+            fact.datatype.as_str(),
+            "int" | "float" | "number" | "bool" | "string" | "int_list" | "array" | "list" | "any" | "json"
+        ) {
+            cx.add(
+                "WL141",
+                Severity::Error,
+                &loc,
+                format!("structure fact {:?} has unknown type {:?}", fact.name, fact.datatype),
+            );
+        }
+        if let Some(source) = &fact.source {
+            let valid = if let Some(name) = source.strip_prefix("control:") {
+                control_names.contains(name)
+            } else if let Some(name) = source.strip_prefix("input:") {
+                input_names.contains(name)
+            } else {
+                false
+            };
+            if !valid {
+                cx.add(
+                    "WL141",
+                    Severity::Error,
+                    &loc,
+                    format!(
+                        "structure fact {:?} comes from {source:?}, which is not a declared input or control",
+                        fact.name
+                    ),
+                );
+            }
+        }
+        if let (Some(lo), Some(hi)) = (fact.minimum, fact.maximum)
+            && lo > hi
+        {
+            cx.add("WL141", Severity::Error, &loc, format!("minimum {lo} is above maximum {hi}"));
+        }
+        if let Some(options) = &fact.options
+            && options.is_empty()
+        {
+            cx.add("WL141", Severity::Error, &loc, "a structure fact with an empty options list");
+        }
+        if let Some(default) = fact.default.as_ref().filter(|v| !v.is_null())
+            && let Err(why) = fact_value_ok(fact, default)
+        {
+            cx.add(
+                "WL141",
+                Severity::Error,
+                &loc,
+                format!("structure fact {:?} has default {default}: {why}", fact.name),
+            );
+        }
+    }
+}
+
+fn effects_capabilities(cx: &mut Ctx<'_>) {
+    let d = cx.decl;
+    let sandboxed = is_plugin_provider(&d.provider);
+    for (field, items) in [("reads", &d.effects.reads), ("writes", &d.effects.writes)] {
+        for (i, cap) in items.iter().enumerate() {
+            let loc = format!("effects.{field}[{i}]");
+            if !CAPABILITIES.contains(&cap.as_str()) {
+                cx.add("WL181", Severity::Error, &loc, format!("unknown effect capability {cap:?}"));
+                continue;
+            }
+            if sandboxed && !d.capabilities.iter().any(|c| c == cap) {
+                cx.add(
+                    "WL181",
+                    Severity::Error,
+                    &loc,
+                    format!("effects.{field} uses {cap:?}, which the sandboxed provider's capabilities do not declare"),
+                );
+                cx.fix(format!("add {cap:?} to capabilities"));
+            }
+        }
+    }
+    for (flag, cap) in [("net", "net"), ("gpu", "gpu")] {
+        let set = match flag {
+            "net" => d.effects.net,
+            _ => d.effects.gpu,
+        };
+        if set && sandboxed && !d.capabilities.iter().any(|c| c == cap) {
+            cx.add(
+                "WL181",
+                Severity::Error,
+                format!("effects.{flag}"),
+                format!(
+                    "effects.{flag} is set, but the sandboxed provider's capabilities do not declare {cap:?}"
+                ),
+            );
+            cx.fix(format!("add {cap:?} to capabilities"));
+        }
+    }
+}
+
+fn port_value_fits(ty: &str, value: &J) -> bool {
+    if value.is_null() {
+        return true;
+    }
+    match ty.to_ascii_lowercase().as_str() {
+        "int" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "float" | "number" => value.is_number(),
+        "bool" => value.is_boolean(),
+        "string" | "str" | "text" | "filepath" | "dirpath" | "pathbase" => value.is_string(),
+        "list" | "dirpath_list" => value.is_array(),
+        "dict" | "json" | "dataframe" | "file_permissions" => value.is_object() || value.is_array(),
+        "ndarray" => value.is_array() || value.is_number() || value.get("__array__").is_some(),
+        _ => true,
+    }
+}
+
+fn control_value_fits(c: &ControlDecl, value: &J) -> Result<(), String> {
+    match c.kind.as_str() {
+        "choice" => {
+            let options = c.options.as_deref().unwrap_or(&[]);
+            if !options.is_empty() && !options.iter().any(|o| &o.value == value) {
+                let choices: Vec<String> =
+                    options.iter().map(|o| format!("{} ({})", o.value, o.label)).collect();
+                return Err(format!("{value} is not one of {}", choices.join(", ")));
+            }
+        }
+        "int" => {
+            if value.as_i64().is_none() && value.as_u64().is_none() {
+                return Err(format!("must be int, got {value}"));
+            }
+        }
+        "float" | "progress" => {
+            if !value.is_number() {
+                return Err(format!("must be a number, got {value}"));
+            }
+        }
+        "bool" => {
+            if !value.is_boolean() {
+                return Err(format!("must be bool, got {value}"));
+            }
+        }
+        "text" | "path" | "markdown" | "code" => {
+            if !value.is_string() {
+                return Err(format!("must be a string, got {value}"));
+            }
+        }
+        "list" | "table" | "permission_tree" | "tree" => {
+            if !value.is_array() {
+                return Err(format!("must be an array, got {value}"));
+            }
+        }
+        _ => {}
+    }
+    if let Some(x) = value.as_f64() {
+        if let Some(lo) = c.minimum
+            && x < lo
+        {
+            return Err(format!("{value} is below the declared minimum {lo}"));
+        }
+        if let Some(hi) = c.maximum
+            && x > hi
+        {
+            return Err(format!("{value} is above the declared maximum {hi}"));
+        }
+    }
+    Ok(())
 }
 
 fn meta(cx: &mut Ctx<'_>) {
@@ -584,20 +819,84 @@ fn state(cx: &mut Ctx<'_>) {
 
 fn examples(cx: &mut Ctx<'_>) {
     let d = cx.decl;
-    let inputs: HashSet<&str> = d.inputs.iter().map(|p| p.name.as_str()).collect();
-    let outputs: HashSet<&str> = d.outputs.iter().map(|p| p.name.as_str()).collect();
-    let params: HashSet<&str> =
-        d.controls.iter().filter(|c| c.is_value()).filter_map(|c| c.name.as_deref()).collect();
+    let inputs: HashMap<&str, &weave_core::declaration::PortDecl> =
+        d.inputs.iter().map(|p| (p.name.as_str(), p)).collect();
+    let outputs: HashMap<&str, &weave_core::declaration::PortDecl> =
+        d.outputs.iter().map(|p| (p.name.as_str(), p)).collect();
+    let params: HashMap<&str, &ControlDecl> =
+        d.controls.iter().filter(|c| c.is_value()).filter_map(|c| Some((c.name.as_deref()?, c))).collect();
+    let dynamic = d.structure.dynamic;
     for (i, example) in d.examples.iter().enumerate() {
         let Some(obj) = example.as_object() else {
             cx.add("WL190", Severity::Error, format!("examples[{i}]"), "an example is an object");
             continue;
         };
-        for (part, names) in [("inputs", &inputs), ("params", &params), ("outputs", &outputs)] {
-            let Some(values) = obj.get(part).and_then(J::as_object) else { continue };
-            for key in values.keys() {
-                // A dynamic node's examples may name ports its keys make.
-                if !names.contains(key.as_str()) && !d.structure.dynamic {
+        if let Some(t) = obj.get("tolerance")
+            && (!t.is_number() || t.as_f64().is_some_and(|x| x < 0.0))
+        {
+            cx.add(
+                "WL191",
+                Severity::Error,
+                format!("examples[{i}].tolerance"),
+                format!("tolerance {t} is not a non-negative number"),
+            );
+        }
+        if let Some(facts) = obj.get("facts") {
+            if !facts.is_object() {
+                cx.add("WL191", Severity::Error, format!("examples[{i}].facts"), "facts is an object");
+            }
+            if let Some(facts_obj) = facts.as_object() {
+                if !dynamic && !facts_obj.is_empty() {
+                    cx.add(
+                        "WL191",
+                        Severity::Error,
+                        format!("examples[{i}].facts"),
+                        "a static kind has no facts",
+                    );
+                }
+                for (name, value) in facts_obj {
+                    let loc = format!("examples[{i}].facts.{name}");
+                    match d.structure.facts.iter().find(|f| f.name == *name) {
+                        Some(fact) => {
+                            if let Err(why) = fact_value_ok(fact, value) {
+                                cx.add("WL191", Severity::Error, &loc, format!("fact {name:?} {why}"));
+                            }
+                        }
+                        None if dynamic => cx.add(
+                            "WL191",
+                            Severity::Error,
+                            &loc,
+                            format!("fact {name:?} is not declared in structure.facts"),
+                        ),
+                        None => {}
+                    }
+                }
+            }
+        }
+        let check_port_map = |cx: &mut Ctx<'_>, part: &str, values: &J| {
+            let Some(values) = values.as_object() else {
+                cx.add(
+                    "WL190",
+                    Severity::Error,
+                    format!("examples[{i}].{part}"),
+                    format!("{part} is an object"),
+                );
+                return;
+            };
+            for (key, value) in values {
+                let loc = format!("examples[{i}].{part}.{key}");
+                if let Some(port) = inputs.get(key.as_str())
+                    && part == "inputs"
+                {
+                    if !port_value_fits(&port.datatype, value) {
+                        cx.add(
+                            "WL191",
+                            Severity::Error,
+                            &loc,
+                            format!("input {key:?} is {}, got {value}", port.datatype),
+                        );
+                    }
+                } else if !dynamic {
                     cx.add(
                         "WL190",
                         Severity::Error,
@@ -606,8 +905,225 @@ fn examples(cx: &mut Ctx<'_>) {
                     );
                 }
             }
+        };
+        if let Some(values) = obj.get("inputs") {
+            check_port_map(cx, "inputs", values);
+        }
+        if let Some(values) = obj.get("params") {
+            let Some(params_obj) = values.as_object() else {
+                cx.add("WL190", Severity::Error, format!("examples[{i}].params"), "params is an object");
+                continue;
+            };
+            for (key, value) in params_obj {
+                let loc = format!("examples[{i}].params.{key}");
+                if let Some(control) = params.get(key.as_str()) {
+                    if let Err(why) = control_value_fits(control, value) {
+                        cx.add("WL191", Severity::Error, &loc, format!("param {key:?} {why}"));
+                    }
+                } else if !dynamic {
+                    cx.add(
+                        "WL190",
+                        Severity::Error,
+                        format!("examples[{i}].params"),
+                        format!("{key:?} is not one of the node's params"),
+                    );
+                }
+            }
+        }
+        let Some(values) = obj.get("outputs") else { continue };
+        let Some(values) = values.as_object() else {
+            cx.add("WL190", Severity::Error, format!("examples[{i}].outputs"), "outputs is an object");
+            continue;
+        };
+        for (key, value) in values {
+            let loc = format!("examples[{i}].outputs.{key}");
+            if let Some(port) = outputs.get(key.as_str()) {
+                if !port_value_fits(&port.datatype, value) {
+                    cx.add(
+                        "WL191",
+                        Severity::Error,
+                        &loc,
+                        format!("output {key:?} is {}, got {value}", port.datatype),
+                    );
+                }
+            } else if !dynamic {
+                cx.add(
+                    "WL190",
+                    Severity::Error,
+                    format!("examples[{i}].outputs"),
+                    format!("{key:?} is not one of the node's outputs"),
+                );
+            }
         }
     }
+}
+
+fn option_key(value: &J) -> String {
+    match value {
+        J::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn option_gaps(
+    control: &str,
+    prefix: &str,
+    options: &[weave_core::declaration::OptionDecl],
+    out: &mut Vec<String>,
+) {
+    for option in options {
+        let path = format!("controls.{control}.options.{prefix}{}", option_key(&option.value));
+        if option.doc.as_deref().is_none_or(|d| d.trim().is_empty()) {
+            out.push(format!("{path}.doc"));
+        }
+        option_gaps(control, &format!("{prefix}{}.", option_key(&option.value)), &option.children, out);
+    }
+}
+
+/// The documentation items *decl* still lacks: its summary and description,
+/// each port description, each named control's description (actions included)
+/// and each option's doc, and each structure fact's doc.
+pub fn doc_gaps(decl: &Declaration) -> Vec<String> {
+    let mut out = Vec::new();
+    let blank = |s: &Option<String>| s.as_deref().is_none_or(|s| s.trim().is_empty());
+    if blank(&decl.meta.summary) {
+        out.push("meta.summary".into());
+    }
+    if blank(&decl.meta.description) {
+        out.push("meta.description".into());
+    }
+    for (side, ports) in [("inputs", &decl.inputs), ("outputs", &decl.outputs)] {
+        for p in ports {
+            if p.description.trim().is_empty() {
+                out.push(format!("{side}.{}.description", p.name));
+            }
+        }
+    }
+    for c in &decl.controls {
+        if c.is_layout() {
+            continue;
+        }
+        let Some(name) = c.name.as_deref() else { continue };
+        if c.description.as_deref().is_none_or(|d| d.trim().is_empty()) {
+            out.push(format!("controls.{name}.description"));
+        }
+        if let Some(options) = &c.options {
+            option_gaps(name, "", options, &mut out);
+        }
+    }
+    for fact in &decl.structure.facts {
+        if fact.doc.as_deref().is_none_or(|d| d.trim().is_empty()) {
+            out.push(format!("structure.facts.{}.doc", fact.name));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The documentation baseline for *decls*: `{"version": 1,
+/// "undocumented": {kind: [items...]}}`, recording exactly what each kind
+/// still lacks. Entries are sorted, so the baseline is stable.
+pub fn docs_baseline(decls: &[Declaration]) -> J {
+    let mut by_kind: std::collections::BTreeMap<&str, Vec<String>> = std::collections::BTreeMap::new();
+    for decl in decls {
+        let gaps = doc_gaps(decl);
+        if !gaps.is_empty() {
+            by_kind.entry(decl.kind.as_str()).or_default().extend(gaps);
+        }
+    }
+    for gaps in by_kind.values_mut() {
+        gaps.sort();
+        gaps.dedup();
+    }
+    json!({"version": 1, "undocumented": by_kind})
+}
+
+fn parse_baseline(baseline: &J) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    let mut add = |kind: &str, item: &str| {
+        if !kind.trim().is_empty() && !item.trim().is_empty() {
+            out.push((kind.to_string(), item.to_string()));
+        }
+    };
+    let value = baseline.get("undocumented").unwrap_or(baseline);
+    match value {
+        J::Object(map) => {
+            for (kind, items) in map {
+                let Some(items) = items.as_array() else {
+                    return Err(format!("the documentation baseline's {kind:?} entry is not a list"));
+                };
+                for item in items {
+                    let item = item.as_str().ok_or_else(|| {
+                        format!("the documentation baseline's {kind:?} entry holds a non-string")
+                    })?;
+                    add(kind, item);
+                }
+            }
+        }
+        J::Array(items) => {
+            for item in items {
+                let item = item
+                    .as_str()
+                    .ok_or_else(|| "the documentation baseline's entries are strings".to_string())?;
+                let Some((kind, location)) = item.split_once('\t').or_else(|| item.split_once(':')) else {
+                    return Err(format!("baseline entry {item:?} is not `kind<TAB>item`"));
+                };
+                add(kind, location);
+            }
+        }
+        _ => return Err("a documentation baseline is a JSON object or list".into()),
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// Check *decls* against a documentation baseline: missing documentation is
+/// an error unless the baseline already lists it, and a baseline entry that
+/// is no longer missing is an error too -- the baseline may only shrink.
+pub fn check_docs(decls: &[Declaration], baseline: &J, opts: &Options) -> Result<Vec<Finding>, String> {
+    let recorded = parse_baseline(baseline)?;
+    let mut actual: Vec<(String, String)> = Vec::new();
+    for decl in decls {
+        for item in doc_gaps(decl) {
+            actual.push((decl.kind.clone(), item));
+        }
+    }
+    actual.sort();
+    actual.dedup();
+    let mut findings = Vec::new();
+    for (kind, item) in &actual {
+        if !recorded.iter().any(|(k, i)| k == kind && i == item) {
+            findings.push(Finding {
+                rule: "WL195".into(),
+                severity: Severity::Error,
+                plugin: opts.plugin.clone(),
+                kind: kind.clone(),
+                location: item.clone(),
+                message: format!(
+                    "{kind} is missing documentation for {item}, which the baseline does not list"
+                ),
+                fix: Some("document it, or add it to the baseline with --update-docs-baseline".into()),
+            });
+        }
+    }
+    for (kind, item) in &recorded {
+        if !actual.iter().any(|(k, i)| k == kind && i == item) {
+            findings.push(Finding {
+                rule: "WL196".into(),
+                severity: Severity::Error,
+                plugin: opts.plugin.clone(),
+                kind: kind.clone(),
+                location: item.clone(),
+                message: format!(
+                    "the documentation baseline lists {kind} {item}, but it is no longer missing: remove the stale entry"
+                ),
+                fix: Some("weave-lint --update-docs-baseline <baseline>".into()),
+            });
+        }
+    }
+    Ok(findings)
 }
 
 /// Check a set of declarations: each one, and each kind once.
@@ -826,7 +1342,7 @@ pub fn to_text(findings: &[Finding]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weave_core::declaration::{OptionDecl, PortDecl, ShowWhen, StructureDecl};
+    use weave_core::declaration::{OptionDecl, PortDecl, ShowWhen, StructureDecl, StructureFact};
     use weave_core::kernels::Catalog;
 
     fn clean() -> Declaration {
@@ -1091,5 +1607,154 @@ mod tests {
             sarif["runs"][0]["results"][0]["locations"][0]["logicalLocations"][0]["fullyQualifiedName"],
             "weave/Mixer/declarations[1]"
         );
+    }
+
+    #[test]
+    fn effects_must_agree_with_sandboxed_capabilities() {
+        let mut d = clean();
+        d.provider = "wasm".into();
+        d.effects.writes = vec!["fs".into()];
+        d.effects.reads = vec!["net".into()];
+        d.effects.net = true;
+        d.state.signature = d.signature();
+        let got = rules(&lint(&d, &Options::default()));
+        assert_eq!(got.iter().filter(|r| *r == "WL181").count(), 3, "{got:?}");
+
+        d.capabilities = vec!["fs".into(), "net".into()];
+        d.state.signature = d.signature();
+        let got = rules(&lint(&d, &Options::default()));
+        assert!(!got.iter().any(|r| r == "WL181"), "{got:?}");
+    }
+
+    #[test]
+    fn structure_facts_must_fit_their_sources_ranges_and_defaults() {
+        let mut d = clean();
+        d.structure = StructureDecl {
+            keys: vec!["n".into()],
+            dynamic: true,
+            facts: vec![StructureFact {
+                name: "n".into(),
+                datatype: "int".into(),
+                source: Some("control:n".into()),
+                minimum: Some(1.0),
+                maximum: Some(8.0),
+                options: None,
+                default: Some(json!(1)),
+                doc: Some("Count.".into()),
+            }],
+            shape_doc: Some("One per count.".into()),
+        };
+        d.state.signature = d.signature();
+        assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r.starts_with("WL14")));
+
+        d.structure.facts[0].source = Some("control:missing".into());
+        d.structure.facts[0].minimum = Some(5.0);
+        d.structure.facts[0].maximum = Some(1.0);
+        d.structure.facts[0].options = Some(vec![json!(2)]);
+        d.structure.facts[0].default = Some(json!(9));
+        let got = rules(&lint(&d, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL141"), "{got:?}");
+    }
+
+    #[test]
+    fn examples_are_checked_against_ports_controls_choices_and_facts() {
+        let mut d = clean();
+        d.controls[3].minimum = Some(0.0);
+        d.controls[3].maximum = Some(5.0);
+        d.examples = vec![json!({"title": "good", "facts": {}, "inputs": {"a": 1.0},
+                   "params": {"mode": "y", "n": 3}, "outputs": {"out": 2.0}, "tolerance": 1e-9})];
+        d.state.signature = d.signature();
+        assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r.starts_with("WL19")));
+
+        d.examples.push(json!({
+            "title": "bad", "facts": {"x": 1},
+            "inputs": {"a": "no", "ghost": 1},
+            "params": {"mode": "z", "n": 9, "missing": 1},
+            "outputs": {"out": "no", "extra": 1}
+        }));
+        d.state.signature = d.signature();
+        let got = rules(&lint(&d, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL190"), "{got:?}");
+        assert!(got.iter().any(|r| r == "WL191"), "{got:?}");
+
+        let mut dyn_decl = clean();
+        dyn_decl.structure = StructureDecl {
+            keys: vec!["n".into()],
+            dynamic: true,
+            facts: vec![StructureFact {
+                name: "n".into(),
+                datatype: "int".into(),
+                source: Some("control:n".into()),
+                minimum: Some(1.0),
+                maximum: Some(8.0),
+                options: None,
+                default: Some(json!(1)),
+                doc: Some("Count.".into()),
+            }],
+            shape_doc: Some("One per count.".into()),
+        };
+        dyn_decl.examples = vec![
+            json!({"inputs": {}, "params": {"n": 2}, "facts": {"n": 2}, "outputs": {"out": 2.0}}),
+            json!({"inputs": {}, "params": {"n": 2}, "facts": {"n": 99}, "outputs": {"out": 2.0}}),
+        ];
+        dyn_decl.state.signature = dyn_decl.signature();
+        let got = rules(&lint(&dyn_decl, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL191"), "{got:?}");
+    }
+
+    #[test]
+    fn the_documentation_ratchet_only_shrinks() {
+        let d = clean();
+        let gaps = doc_gaps(&d);
+        assert!(gaps.contains(&"inputs.a.description".to_string()), "{gaps:?}");
+        assert!(!gaps.contains(&"meta.description".to_string()), "{gaps:?}");
+        let baseline = docs_baseline(std::slice::from_ref(&d));
+        let check = check_docs(std::slice::from_ref(&d), &baseline, &Options::default()).unwrap();
+        assert!(check.is_empty(), "{check:#?}");
+
+        let mut missing = baseline.clone();
+        missing["undocumented"]["Mixer"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|item| item != "inputs.a.description");
+        let got = check_docs(std::slice::from_ref(&d), &missing, &Options::default()).unwrap();
+        assert_eq!(rules(&got), ["WL195"], "{got:#?}");
+
+        let mut stale = baseline.clone();
+        stale["undocumented"]["Mixer"].as_array_mut().unwrap().push(json!("meta.name"));
+        let got = check_docs(std::slice::from_ref(&d), &stale, &Options::default()).unwrap();
+        assert_eq!(rules(&got), ["WL196"], "{got:#?}");
+
+        let mut documented = d.clone();
+        documented.inputs[0].description = "Value.".into();
+        let got = check_docs(&[documented], &baseline, &Options::default()).unwrap();
+        let stale: Vec<&Finding> = got.iter().filter(|f| f.rule == "WL196").collect();
+        assert!(stale.iter().any(|f| f.location == "inputs.a.description"), "{got:#?}");
+    }
+
+    #[test]
+    fn tier2_runs_native_examples_and_reports_a_mismatch() {
+        let decl: Declaration = serde_json::from_value(json!({
+            "format": FORMAT,
+            "kind": "IntInputNode",
+            "module": "test",
+            "language": "rust",
+            "provider": "native",
+            "execution": "native",
+            "meta": {"name": "Int Input", "class": "Test", "description": "x"},
+            "ports": {"inputs": [], "outputs": [{"name": "value", "type": "int", "description": ""}]},
+            "controls": [{"kind": "int", "name": "internal_value", "role": "INTERNAL",
+                          "datatype": "int", "default": 1}],
+            "examples": [{"title": "ok", "facts": {}, "inputs": {},
+                          "params": {"internal_value": 7}, "outputs": {"value": 7}, "tolerance": 1e-9}]
+        }))
+        .unwrap();
+        let got = run_examples(std::slice::from_ref(&decl), &Options::default());
+        assert!(got.is_empty(), "{got:#?}");
+
+        let mut wrong = decl;
+        wrong.examples[0]["outputs"]["value"] = json!(8);
+        let got = run_examples(&[wrong], &Options::default());
+        assert_eq!(rules(&got), ["WL202"], "{got:#?}");
     }
 }

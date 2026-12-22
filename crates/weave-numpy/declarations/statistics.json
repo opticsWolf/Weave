@@ -127,7 +127,116 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "ignore_nan": true,
+     "keepdims": "false",
+     "op": "mean",
+     "percentile": 50.0
+    },
+    "title": "Advanced Statistics — op: Mean; keepdims: False",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "ignore_nan": true,
+     "keepdims": "false",
+     "op": "median",
+     "percentile": 50.0
+    },
+    "title": "Advanced Statistics — op: Median; keepdims: False",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "ignore_nan": true,
+     "keepdims": "false",
+     "op": "min",
+     "percentile": 50.0
+    },
+    "title": "Advanced Statistics — op: Min; keepdims: False",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyAdvancedStatisticsNode",
@@ -176,9 +285,20 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
    "keys": [
     "A"
-   ]
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
   }
  },
  {
@@ -285,7 +405,104 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "ignore_nan": true,
+     "op": "max",
+     "percentile": 50.0
+    },
+    "title": "Basic Statistics — op: Max",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "ignore_nan": true,
+     "op": "mean",
+     "percentile": 30.0
+    },
+    "title": "Basic Statistics — op: Mean",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "ignore_nan": true,
+     "op": "median",
+     "percentile": 30.0
+    },
+    "title": "Basic Statistics — op: Median",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyBasicStatisticsNode",

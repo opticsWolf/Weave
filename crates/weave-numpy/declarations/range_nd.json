@@ -172,7 +172,127 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "dims": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "Num 0": 10,
+     "Start 0": 5.0,
+     "Step 0": 1.0,
+     "Stop 0": 1.0,
+     "dims": 1,
+     "dtype": "float64",
+     "fill_type": "zeros",
+     "fill_value": 0.0,
+     "gen_mode": "arange",
+     "result_mode": "shape_fill"
+    },
+    "title": "Numpy Range ND — dims=1; gen_mode: Arange; result_mode: Shape Fill",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "dims": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "dtype": "float32",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "Num 0": 10,
+     "Num 1": 10,
+     "Start 0": 0.0,
+     "Start 1": 0.0,
+     "Step 0": 1.0,
+     "Step 1": 1.0,
+     "Stop 0": 2.0,
+     "Stop 1": 3.0,
+     "dims": 2,
+     "dtype": "float32",
+     "fill_type": "ones",
+     "fill_value": 1.5,
+     "gen_mode": "arange",
+     "result_mode": "shape_fill"
+    },
+    "title": "Numpy Range ND — dims=2; fill_type: Ones; dtype: float32",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "dims": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "Num 0": 10,
+     "Num 1": 10,
+     "Start 0": 0.0,
+     "Start 1": 0.0,
+     "Step 0": 1.0,
+     "Step 1": 1.0,
+     "Stop 0": 2.0,
+     "Stop 1": 3.0,
+     "dims": 2,
+     "dtype": "int64",
+     "fill_type": "full",
+     "fill_value": 1.5,
+     "gen_mode": "arange",
+     "result_mode": "shape_fill"
+    },
+    "title": "Numpy Range ND — dims=2; fill_type: Full; dtype: int64",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyRangeNDNode",
@@ -223,9 +343,21 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Number of dimensions to generate.",
+     "from": "control:dims",
+     "maximum": 8,
+     "minimum": 1,
+     "name": "dims",
+     "type": "int"
+    }
+   ],
    "keys": [
     "dims"
-   ]
+   ],
+   "shape_doc": "For each dimension d from 0 to dims - 1: float inputs and controls `Start <d>`, `Stop <d>` and `Step <d>`, and an int input and control `Num <d>`."
   }
  }
 ]

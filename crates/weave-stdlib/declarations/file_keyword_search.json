@@ -65,7 +65,23 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "files": [],
+     "keyword": "needle"
+    },
+    "outputs": {
+     "results": {}
+    },
+    "params": {
+     "char_limit": 2000
+    },
+    "title": "No files gives an empty result map",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
   "kind": "FileKeywordSearchNode",

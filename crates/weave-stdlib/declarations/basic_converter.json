@@ -46,7 +46,50 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "val": 2.7
+    },
+    "outputs": {
+     "result": 2
+    },
+    "params": {
+     "method": "floor"
+    },
+    "title": "Floor 2.7",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "val": 2.1
+    },
+    "outputs": {
+     "result": 3
+    },
+    "params": {
+     "method": "ceil"
+    },
+    "title": "Ceil 2.1",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "val": 2.5
+    },
+    "outputs": {
+     "result": 2
+    },
+    "params": {
+     "method": "round"
+    },
+    "title": "Round 2.5 to even",
+    "tolerance": 1e-09
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "FloatToIntConverterNode",

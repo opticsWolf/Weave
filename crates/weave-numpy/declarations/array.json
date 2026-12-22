@@ -137,7 +137,107 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {
+     "dims": 1
+    },
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        -7,
+        -7
+       ],
+       "dtype": "int32",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "dim_0": 2,
+     "dims": 1,
+     "dtype": "int32",
+     "fill_type": "full",
+     "fill_value": -7.9
+    },
+    "title": "NumPy Array — dims=1; fill_type: Full; dtype: int32",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "dims": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "dim_0": 2,
+     "dim_1": 3,
+     "dims": 2,
+     "dtype": "float64",
+     "fill_type": "ones",
+     "fill_value": 2.5
+    },
+    "title": "NumPy Array — dims=2; fill_type: Ones; dtype: float64",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "dims": 2
+    },
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "dim_0": 2,
+     "dim_1": 3,
+     "dims": 2,
+     "dtype": "int64",
+     "fill_type": "zeros",
+     "fill_value": 2.5
+    },
+    "title": "NumPy Array — dims=2; dtype: int64; fill_type: Zeros",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyArrayNode",
@@ -189,9 +289,21 @@
   },
   "structure": {
    "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Number of dimensions to build.",
+     "from": "control:dims",
+     "maximum": 8,
+     "minimum": 1,
+     "name": "dims",
+     "type": "int"
+    }
+   ],
    "keys": [
     "dims"
-   ]
+   ],
+   "shape_doc": "One int input and one int control `dim_<d>` (1..9999) for each dimension d from 0 to dims - 1."
   }
  }
 ]

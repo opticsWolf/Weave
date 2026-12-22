@@ -146,7 +146,136 @@
     "role": "DISPLAY"
    }
   ],
-  "examples": [],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        false,
+        false,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "B": 1.0,
+     "dtype": "auto",
+     "op": "equal"
+    },
+    "title": "Logic & Compare — op: Equal (A == B); dtype: Auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        -1.5,
+        0.0,
+        2.25,
+        3.0,
+        -4.0,
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        0,
+        0,
+        1,
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        2,
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "B": 0.0,
+     "dtype": "int64",
+     "op": "less"
+    },
+    "title": "Logic & Compare — op: Less (A < B); dtype: int64",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3,
+        -2,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "result": {
+      "__array__": {
+       "data": [
+        true,
+        true,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "B": 1.0,
+     "dtype": "auto",
+     "op": "not_equal"
+    },
+    "title": "Logic & Compare — op: Not Equal (A != B); dtype: Auto",
+    "tolerance": 1e-12
+   }
+  ],
   "execution": "threaded",
   "format": "weave-declaration-2",
   "kind": "NumpyLogicNode",
