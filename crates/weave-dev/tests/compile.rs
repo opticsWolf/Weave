@@ -994,11 +994,21 @@ fn an_app_project_with_plugin_sets_loads_them_and_links_no_set() {
     for wanted in [
         "with_plugins_and",
         "join(\"plugins\")",
+        "BUNDLED_PLUGIN_SETS",
+        "allow_verified_plugins(&dir, BUNDLED_PLUGIN_SETS)",
         "plugins_load(None)",
         "set_native_ui(&weave_gpui::native_agent_surfaces(), &[])",
     ] {
         assert!(engine_run.contains(wanted), "{wanted} in the app's session:\n{engine_run}");
     }
+    assert!(
+        !engine_run.contains("vec![dir.clone()],\n        None,\n        true,"),
+        "compiled apps must not unconditionally pass grant_new=true:\n{engine_run}"
+    );
+    assert!(
+        engine_run.contains("\"opticswolf/silk\"") && engine_run.contains("\"opticswolf/craie\""),
+        "both bundled set IDs must be pinned:\n{engine_run}"
+    );
     assert!(!engine_run.contains("graph.evaluate"), "an agent graph waits for the person at the window");
     let main = fs::read_to_string(out.join("src/main.rs")).expect("the entry point");
     assert!(main.contains("register_agent_ui"), "{main}");

@@ -48,6 +48,7 @@ use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
 
 pub use capability::{Capabilities, Grant, Grants, Pin, is_sha256, utc_now};
+pub use resolve::{hash_plugin_dir, verify_bundled_plugins};
 
 /// The id of a project's scratch set: where kinds nobody has reviewed yet
 /// load (Silk's node-dev puts agent-built kernels there). Its kinds carry

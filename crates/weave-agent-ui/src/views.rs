@@ -37,14 +37,17 @@ use lace_widgets::agent::{
 use lace_widgets::controls::PushButton;
 use lace_widgets::views::{Column, Delegate, ItemModel, ItemView, Mode, ModelEvent, Value};
 use serde_json::Value as J;
-use weave_contracts::agent_ui::{self, GrantKind, RunActionParams, Surface, Verdict};
+use weave_contracts::agent_ui::{
+    self, DecisionList, DecisionListParams, DecisionResolve, GrantKind, GrantList, GrantListParams, GrantSet,
+    Method, PromptCancel, RunActionParams, RunList, RunListParams, Submitted, Surface, Verdict,
+};
 use weave_gpui_ext::{
-    BodyCtx, BodyPlacement, BodyRenderer, DockCtx, DockExtension, DockSide, ExtensionHost, ExtensionRegistry,
-    render_unknown_dock_fallback,
+    BodyCtx, BodyPlacement, BodyRenderer, CallGuard, CancelToken, DockCtx, DockExtension, DockSide,
+    ExtensionHost, ExtensionRegistry, render_unknown_dock_fallback,
 };
 use weave_view::NodeView;
 
-use crate::client::{AgentUi, HostClient};
+use crate::client::{ClientError, decode_blob_response, decode_history_page};
 use crate::state::{
     self, AgentBodyState, DecisionsState, RunQueueState, SUBMIT_MODES, outcome_label, run_state_label,
     submit_mode_label,
@@ -242,8 +245,175 @@ fn cached<T: 'static>(
     entity
 }
 
-fn api<'a>(host: &Rc<dyn ExtensionHost>, namespace: &str, cx: &'a mut App) -> AgentUi<HostClient<'a>> {
-    AgentUi::new(HostClient::new(Rc::clone(host), cx), namespace)
+/// Dispatch a plugin RPC call off the UI render path.
+///
+/// When the host exposes a direct thread-safe [`ExtensionHost::plugin_rpc`],
+/// the call runs on GPUI's background executor and checks the returned
+/// [`CallGuard`]'s token cooperatively (forwarding `rpc_cancel` to the service
+/// child when dropped or replaced). Otherwise the call is deferred off the
+/// current render/build stack via `cx.spawn`.
+fn spawn_rpc<T: 'static>(
+    host: &Rc<dyn ExtensionHost>,
+    namespace: &str,
+    method: Method,
+    params: J,
+    cx: &mut Context<T>,
+    on_done: impl FnOnce(&mut T, Result<J, ClientError>, &mut Context<T>) + 'static,
+) -> CallGuard {
+    let full = method.qualified(namespace);
+    spawn_control_raw(host, Some(namespace), full, params, cx, on_done)
+}
+
+fn spawn_control_raw<T: 'static>(
+    host: &Rc<dyn ExtensionHost>,
+    namespace: Option<&str>,
+    full: String,
+    params: J,
+    cx: &mut Context<T>,
+    on_done: impl FnOnce(&mut T, Result<J, ClientError>, &mut Context<T>) + 'static,
+) -> CallGuard {
+    let token = CancelToken::new();
+    let guard = CallGuard::new(token.clone());
+    let bg_rpc = namespace.and_then(|ns| host.plugin_rpc(ns));
+    if let Some(rpc) = bg_rpc {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let flag = token.flag();
+        let full_bg = full.clone();
+        let spawned = std::thread::Builder::new().name("agent-ui-rpc".into()).spawn(move || {
+            let res = rpc(&full_bg, params, &flag)
+                .map_err(|e| ClientError::Rpc { code: e.code, message: e.message });
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |weak, cx| {
+            let result = match spawned {
+                Err(e) => Err(ClientError::Rpc {
+                    code: -32603,
+                    message: format!("cannot start plugin RPC thread: {e}"),
+                }),
+                Ok(_) => loop {
+                    if token.is_cancelled() {
+                        return;
+                    }
+                    match rx.try_recv() {
+                        Ok(res) => break res,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            break Err(ClientError::Rpc {
+                                code: -32603,
+                                message: "plugin RPC thread exited".into(),
+                            });
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor().timer(std::time::Duration::from_millis(10)).await;
+                        }
+                    }
+                },
+            };
+            if token.is_cancelled() {
+                return;
+            }
+            let _ = weak.update(cx, |panel, cx| {
+                if !token.is_cancelled() {
+                    on_done(panel, result, cx);
+                }
+            });
+        })
+        .detach();
+    } else {
+        let host = Rc::clone(host);
+        cx.spawn(async move |weak, cx| {
+            if token.is_cancelled() {
+                return;
+            }
+            let result = cx.update(|cx| {
+                host.call_control(&full, params, cx)
+                    .map_err(|e| ClientError::Rpc { code: e.code, message: e.message })
+            });
+            if token.is_cancelled() {
+                return;
+            }
+            let _ = weak.update(cx, |panel, cx| {
+                if !token.is_cancelled() {
+                    on_done(panel, result, cx);
+                }
+            });
+        })
+        .detach();
+    }
+    guard
+}
+
+fn decode_as<R: serde::de::DeserializeOwned>(
+    namespace: &str,
+    method: Method,
+    value: J,
+) -> Result<R, ClientError> {
+    serde_json::from_value(value)
+        .map_err(|e| ClientError::Decode { method: method.qualified(namespace), message: e.to_string() })
+}
+
+fn encode_params<P: serde::Serialize>(namespace: &str, method: Method, params: &P) -> Result<J, ClientError> {
+    serde_json::to_value(params)
+        .map_err(|e| ClientError::Decode { method: method.qualified(namespace), message: e.to_string() })
+}
+
+fn spawn_body_action(
+    host: Rc<dyn ExtensionHost>,
+    namespace: String,
+    uid: String,
+    action: weave_contracts::agent_ui::RunAction,
+    cx: &mut App,
+) {
+    let full = Method::RunAction.qualified(&namespace);
+    let Ok(params) =
+        encode_params(&namespace, Method::RunAction, &RunActionParams { uid: uid.clone(), action })
+    else {
+        return;
+    };
+    if let Some(rpc) = host.plugin_rpc(&namespace) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let flag = CancelToken::new().flag();
+        let full_bg = full.clone();
+        let spawned = std::thread::Builder::new().name("agent-ui-action".into()).spawn(move || {
+            let res = rpc(&full_bg, params, &flag)
+                .map_err(|e| ClientError::Rpc { code: e.code, message: e.message });
+            let _ = tx.send(res);
+        });
+        cx.spawn(async move |cx| {
+            let result = match spawned {
+                Err(e) => Err(ClientError::Rpc {
+                    code: -32603,
+                    message: format!("cannot start plugin RPC thread: {e}"),
+                }),
+                Ok(_) => loop {
+                    match rx.try_recv() {
+                        Ok(res) => break res,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            break Err(ClientError::Rpc {
+                                code: -32603,
+                                message: "plugin RPC thread exited".into(),
+                            });
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor().timer(std::time::Duration::from_millis(10)).await;
+                        }
+                    }
+                },
+            };
+            if let Err(e) = result {
+                cx.update(|cx| host.set_status(Some(format!("{uid}: {e}")), cx));
+            }
+        })
+        .detach();
+    } else {
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                if let Err(e) = host.call_control(&full, params, cx) {
+                    host.set_status(Some(format!("{uid}: {e}")), cx);
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 fn muted_line(text: impl Into<SharedString>, cx: &App) -> AnyElement {
@@ -270,6 +440,8 @@ pub struct TranscriptPanel {
     namespace: String,
     view: Entity<TranscriptView>,
     binding: Option<TranscriptBinding>,
+    pending_page: Option<CallGuard>,
+    pending_chunks: BTreeMap<lace_widgets::agent::EntryId, CallGuard>,
     error: Option<String>,
     _subscription: Subscription,
 }
@@ -294,6 +466,8 @@ impl TranscriptPanel {
             namespace: namespace.into(),
             view,
             binding: None,
+            pending_page: None,
+            pending_chunks: BTreeMap::new(),
             error: None,
             _subscription: subscription,
         }
@@ -314,27 +488,74 @@ impl TranscriptPanel {
             });
             return;
         };
-        let fetched = binding.fetch_chunk(&api(&self.host, &self.namespace, cx), &request);
-        match fetched {
-            Ok(bytes) => view.update(cx, |v, cx| {
-                let _ = v.supply_chunk(request.entry, request.offset, &bytes, cx);
-                let at = v.model().index_of(request.entry).unwrap_or(0);
-                binding.release_far(at..at + 1, RELEASE_DISTANCE, &mut ViewSink { view: v, cx });
-            }),
+        let wanted = match binding.prepare_chunk(&self.namespace, &request) {
+            Ok(Ok(bytes)) => {
+                view.update(cx, |v, cx| {
+                    let _ = v.supply_chunk(request.entry, request.offset, &bytes, cx);
+                    let at = v.model().index_of(request.entry).unwrap_or(0);
+                    binding.release_far(at..at + 1, RELEASE_DISTANCE, &mut ViewSink { view: v, cx });
+                });
+                return;
+            }
+            Ok(Err(wanted)) => wanted,
             Err(e) => {
                 view.update(cx, |v, cx| {
                     let _ = v.cancel_chunk(request.entry, cx);
                 });
                 self.error = Some(e.to_string());
                 cx.notify();
+                return;
             }
-        }
+        };
+        let Ok(params) = encode_params(&self.namespace, Method::BlobGet, &wanted) else {
+            view.update(cx, |v, cx| {
+                let _ = v.cancel_chunk(request.entry, cx);
+            });
+            return;
+        };
+        let entry = request.entry;
+        let offset = request.offset;
+        let uid = binding.uid.clone();
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::BlobGet, params, cx, move |this, res, cx| {
+                this.pending_chunks.remove(&entry);
+                if this.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid.as_str()) {
+                    return;
+                }
+                let decoded = res.and_then(|v| decode_blob_response(&this.namespace, &wanted, v));
+                match decoded {
+                    Ok(bytes) => {
+                        if let Some(binding) = this.binding.as_mut() {
+                            binding.record_chunk(wanted.hash, offset, bytes.clone());
+                            view.update(cx, |v, cx| {
+                                let _ = v.supply_chunk(entry, offset, &bytes, cx);
+                                let at = v.model().index_of(entry).unwrap_or(0);
+                                binding.release_far(
+                                    at..at + 1,
+                                    RELEASE_DISTANCE,
+                                    &mut ViewSink { view: v, cx },
+                                );
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        view.update(cx, |v, cx| {
+                            let _ = v.cancel_chunk(entry, cx);
+                        });
+                        this.error = Some(e.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        self.pending_chunks.insert(entry, guard);
     }
 
-    /// Follow *uid* (binding it with one `history.page` the first time) and
+    /// Follow *uid* (scheduling one `history.page` the first time) and
     /// apply its frames not yet shown.
     pub fn sync(&mut self, uid: &str, streams: &[(String, J)], cx: &mut Context<Self>) {
         if self.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid) {
+            self.pending_page = None;
+            self.pending_chunks.clear();
             self.view.update(cx, |v, cx| v.clear(cx));
             self.binding = Some(TranscriptBinding::new(uid));
             self.error = None;
@@ -346,18 +567,38 @@ impl TranscriptPanel {
         });
     }
 
-    /// Page in the next older entries.
+    /// Page in the next older entries asynchronously.
     pub fn load_older(&mut self, cx: &mut Context<Self>) {
-        let Some(binding) = self.binding.as_mut() else { return };
-        let page = binding.fetch_older(&api(&self.host, &self.namespace, cx));
-        match page {
-            Ok(Some(page)) => self.view.update(cx, |v, cx| {
-                binding.apply_page(&page, &mut ViewSink { view: v, cx });
-            }),
-            Ok(None) => {}
-            Err(e) => self.error = Some(e.to_string()),
-        }
-        cx.notify();
+        let Some(binding) = self.binding.as_ref() else { return };
+        let Some(params) = binding.older_params() else { return };
+        let uid = binding.uid.clone();
+        let Ok(json_params) = encode_params(&self.namespace, Method::HistoryPage, &params) else { return };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::HistoryPage,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_page = None;
+                if this.binding.as_ref().map(|b| b.uid.as_str()) != Some(uid.as_str()) {
+                    return;
+                }
+                match res.and_then(|v| decode_history_page(&this.namespace, v)) {
+                    Ok(page) => {
+                        if let Some(binding) = this.binding.as_mut() {
+                            this.view.update(cx, |v, cx| {
+                                binding.apply_page(&page, &mut ViewSink { view: v, cx });
+                            });
+                        }
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            },
+        );
+        self.pending_page = Some(guard);
     }
 }
 
@@ -398,6 +639,9 @@ pub struct ComposerPanel {
     running: bool,
     /// A soft stop was sent this run; the next cancel forces.
     cancelled: bool,
+    pending_submit: Option<CallGuard>,
+    pending_trigger: Option<CallGuard>,
+    pending_cancel: Option<CallGuard>,
     status: Option<String>,
     _subscription: Subscription,
 }
@@ -425,6 +669,9 @@ impl ComposerPanel {
             composer,
             running: false,
             cancelled: false,
+            pending_submit: None,
+            pending_trigger: None,
+            pending_cancel: None,
             status: None,
             _subscription: subscription,
         }
@@ -474,30 +721,80 @@ impl ComposerPanel {
             cx.notify();
             return;
         };
-        let result = state::submit(&api(&self.host, &self.namespace, cx), &uid, submission);
-        self.status = Some(match result {
-            Ok(done) => match (done.run, done.queued) {
-                (_, Some(item)) => format!("Queued ({item})."),
-                (Some(run), None) => format!("Started {run}."),
-                (None, None) => "Sent.".into(),
+        let params = state::prompt_for(&uid, submission);
+        let Ok(json_params) = encode_params(&self.namespace, Method::PromptSubmit, &params) else { return };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::PromptSubmit,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_submit = None;
+                let decoded =
+                    res.and_then(|v| decode_as::<Submitted>(&this.namespace, Method::PromptSubmit, v));
+                match decoded {
+                    Ok(done) => {
+                        match (done.run, done.queued) {
+                            (_, Some(item)) => this.status = Some(format!("Queued ({item}).")),
+                            (Some(run), None) => this.status = Some(format!("Started {run}.")),
+                            (None, None) => {
+                                // Silk H1: when `prompt.submit` returns no active
+                                // run or queue item, ask the host to start the node.
+                                this.status = Some("Sent.".into());
+                                let trigger = spawn_control_raw(
+                                    &this.host,
+                                    None,
+                                    "node.trigger".into(),
+                                    serde_json::json!({ "uid": uid }),
+                                    cx,
+                                    |this, trigger_res, cx| {
+                                        this.pending_trigger = None;
+                                        if let Err(e) = trigger_res {
+                                            this.status = Some(e.to_string());
+                                            cx.notify();
+                                        }
+                                    },
+                                );
+                                this.pending_trigger = Some(trigger);
+                            }
+                        }
+                    }
+                    Err(e) => this.status = Some(e.to_string()),
+                }
+                cx.notify();
             },
-            Err(e) => e.to_string(),
-        });
-        cx.notify();
+        );
+        self.pending_submit = Some(guard);
     }
 
     /// Stop the node's run: a soft stop first, a force stop the second time.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         let Some(uid) = self.uid.clone() else { return };
         let force = self.cancelled;
-        let result = state::cancel(&api(&self.host, &self.namespace, cx), &uid, force);
-        self.status = Some(match result {
-            Ok(()) if force => "Force stop sent.".into(),
-            Ok(()) => "Stop sent (cancel again to force).".into(),
-            Err(e) => e.to_string(),
-        });
-        self.cancelled = true;
-        cx.notify();
+        let Ok(json_params) =
+            encode_params(&self.namespace, Method::PromptCancel, &PromptCancel { uid, force })
+        else {
+            return;
+        };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::PromptCancel,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_cancel = None;
+                this.status = Some(match res {
+                    Ok(_) if force => "Force stop sent.".into(),
+                    Ok(_) => "Stop sent (cancel again to force).".into(),
+                    Err(e) => e.to_string(),
+                });
+                this.cancelled = true;
+                cx.notify();
+            },
+        );
+        self.pending_cancel = Some(guard);
     }
 }
 
@@ -534,6 +831,8 @@ pub struct DecisionsPanel {
     namespace: String,
     state: DecisionsState,
     bound: bool,
+    pending_list: Option<CallGuard>,
+    pending_resolve: Option<CallGuard>,
     /// The `decisions` display last applied, per node.
     seen: BTreeMap<String, J>,
     error: Option<String>,
@@ -554,6 +853,8 @@ impl DecisionsPanel {
             namespace: namespace.into(),
             state: DecisionsState::default(),
             bound: false,
+            pending_list: None,
+            pending_resolve: None,
             seen: BTreeMap::new(),
             error: None,
         }
@@ -563,7 +864,7 @@ impl DecisionsPanel {
         &self.state
     }
 
-    /// Bind with one `decision.list`, then apply every node's changed
+    /// Bind with one async `decision.list`, then apply every node's changed
     /// `decisions` display.
     pub fn sync(&mut self, live: &Live, cx: &mut Context<Self>) {
         if !self.bound {
@@ -584,15 +885,54 @@ impl DecisionsPanel {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let result = self.state.refresh(&api(&self.host, &self.namespace, cx));
-        self.error = result.err().map(|e| e.to_string());
-        cx.notify();
+        let Ok(json_params) =
+            encode_params(&self.namespace, Method::DecisionList, &DecisionListParams::default())
+        else {
+            return;
+        };
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::DecisionList, json_params, cx, |this, res, cx| {
+                this.pending_list = None;
+                match res.and_then(|v| decode_as::<DecisionList>(&this.namespace, Method::DecisionList, v)) {
+                    Ok(list) => {
+                        this.state.replace_all(list.decisions);
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        self.pending_list = Some(guard);
     }
 
     pub fn resolve(&mut self, id: &str, verdict: Verdict, cx: &mut Context<Self>) {
-        let result = self.state.resolve(&api(&self.host, &self.namespace, cx), id, verdict, None);
-        self.error = result.err().map(|e| e.to_string());
-        cx.notify();
+        let id = id.to_string();
+        let Ok(json_params) = encode_params(
+            &self.namespace,
+            Method::DecisionResolve,
+            &DecisionResolve { id: id.clone(), verdict, note: None },
+        ) else {
+            return;
+        };
+        let guard = spawn_rpc(
+            &self.host,
+            &self.namespace,
+            Method::DecisionResolve,
+            json_params,
+            cx,
+            move |this, res, cx| {
+                this.pending_resolve = None;
+                match res {
+                    Ok(_) => {
+                        this.state.resolved.insert(id, verdict);
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(e.to_string()),
+                }
+                cx.notify();
+            },
+        );
+        self.pending_resolve = Some(guard);
     }
 }
 
@@ -647,6 +987,9 @@ pub struct RunQueuePanel {
     grants: Entity<ItemModel>,
     grants_view: Entity<ItemView>,
     generation: Option<u64>,
+    pending_runs: Option<CallGuard>,
+    pending_grants: Option<CallGuard>,
+    pending_action: Option<CallGuard>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -706,6 +1049,9 @@ impl RunQueuePanel {
             grants,
             grants_view,
             generation: None,
+            pending_runs: None,
+            pending_grants: None,
+            pending_action: None,
             error: None,
             _subscriptions: subscriptions,
         }
@@ -715,7 +1061,7 @@ impl RunQueuePanel {
         &self.state
     }
 
-    /// Re-read when a node's state moved since the last read.
+    /// Re-read asynchronously when a node's state moved since the last read.
     pub fn sync(&mut self, live: &Live, cx: &mut Context<Self>) {
         if self.generation == Some(live.generation) {
             return;
@@ -728,8 +1074,48 @@ impl RunQueuePanel {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let result = self.state.refresh(&api(&self.host, &self.namespace, cx));
-        self.finish(result, cx);
+        let Ok(json_params) = encode_params(&self.namespace, Method::RunList, &RunListParams::default())
+        else {
+            return;
+        };
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::RunList, json_params, cx, |this, res, cx| {
+                this.pending_runs = None;
+                match res.and_then(|v| decode_as::<RunList>(&this.namespace, Method::RunList, v)) {
+                    Ok(list) => {
+                        this.state.runs = list.runs;
+                        if this
+                            .state
+                            .focus
+                            .as_ref()
+                            .is_none_or(|f| !this.state.runs.iter().any(|r| &r.uid == f))
+                        {
+                            this.state.focus = this.state.runs.first().map(|r| r.uid.clone());
+                        }
+                        this.refresh_grants(cx);
+                        this.finish(Ok(()), cx);
+                    }
+                    Err(e) => this.finish(Err(e), cx),
+                }
+            });
+        self.pending_runs = Some(guard);
+    }
+
+    fn refresh_grants(&mut self, cx: &mut Context<Self>) {
+        let params = GrantListParams { uid: self.state.focus.clone() };
+        let Ok(json_params) = encode_params(&self.namespace, Method::GrantList, &params) else { return };
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::GrantList, json_params, cx, |this, res, cx| {
+                this.pending_grants = None;
+                match res.and_then(|v| decode_as::<GrantList>(&this.namespace, Method::GrantList, v)) {
+                    Ok(list) => {
+                        this.state.grants = list.grants;
+                        this.finish(Ok(()), cx);
+                    }
+                    Err(e) => this.finish(Err(e), cx),
+                }
+            });
+        self.pending_grants = Some(guard);
     }
 
     fn finish(&mut self, result: Result<(), crate::ClientError>, cx: &mut Context<Self>) {
@@ -804,17 +1190,48 @@ impl RunQueuePanel {
     }
 
     pub fn stop_row(&mut self, row: usize, cx: &mut Context<Self>) {
-        let Some(uid) = self.state.runs.get(row).map(|r| r.uid.clone()) else { return };
-        let result = self.state.stop(&api(&self.host, &self.namespace, cx), &uid);
-        self.finish(result, cx);
+        let Some(run) = self.state.runs.get(row) else { return };
+        let uid = run.uid.clone();
+        let action = match run.state {
+            weave_contracts::agent_ui::RunState::Stopping => weave_contracts::agent_ui::RunAction::ForceStop,
+            _ => weave_contracts::agent_ui::RunAction::SoftStop,
+        };
+        let Ok(json_params) =
+            encode_params(&self.namespace, Method::RunAction, &RunActionParams { uid, action })
+        else {
+            return;
+        };
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::RunAction, json_params, cx, |this, res, cx| {
+                this.pending_action = None;
+                match res {
+                    Ok(_) => this.refresh(cx),
+                    Err(e) => this.finish(Err(e), cx),
+                }
+            });
+        self.pending_action = Some(guard);
     }
 
     pub fn toggle_row(&mut self, row: usize, cx: &mut Context<Self>) {
-        let Some((id, enabled)) = self.state.grants.get(row).map(|g| (g.id.clone(), g.enabled)) else {
+        let Some((id, enabled, uid)) =
+            self.state.grants.get(row).map(|g| (g.id.clone(), g.enabled, g.uid.clone()))
+        else {
             return;
         };
-        let result = self.state.set_grant(&api(&self.host, &self.namespace, cx), &id, !enabled);
-        self.finish(result, cx);
+        let Ok(json_params) =
+            encode_params(&self.namespace, Method::GrantSet, &GrantSet { id, enabled: !enabled, uid })
+        else {
+            return;
+        };
+        let guard =
+            spawn_rpc(&self.host, &self.namespace, Method::GrantSet, json_params, cx, |this, res, cx| {
+                this.pending_action = None;
+                match res {
+                    Ok(_) => this.refresh(cx),
+                    Err(e) => this.finish(Err(e), cx),
+                }
+            });
+        self.pending_action = Some(guard);
     }
 }
 
@@ -1038,11 +1455,7 @@ impl BodyRenderer for AgentBodyRenderer {
                 let uid = uid.clone();
                 PushButton::new(SharedString::from(format!("agent-ui-body-{uid}-{label}")), label)
                     .on_click(move |_, cx| {
-                        let result = api(&host, &ns, cx)
-                            .run_action(&RunActionParams { uid: uid.clone(), action: action.clone() });
-                        if let Err(e) = result {
-                            host.set_status(Some(format!("{uid}: {e}")), cx);
-                        }
+                        spawn_body_action(Rc::clone(&host), ns.clone(), uid.clone(), action.clone(), cx);
                     })
                     .into_any_element()
             })

@@ -31,12 +31,24 @@ fn the_revision_is_a_draft_with_its_own_binder() {
     assert_eq!(bind_str("weave-agent-ui 1.0-draft", Policy::default()).unwrap_err().rule, "WL402");
     let bound = bind_str("weave-agent-ui 1.0-draft", Policy { drafts: true }).unwrap();
     assert_eq!(bound.revision.name(), rev.name());
-    // The manifest's spelling names the major.
-    assert!(agent_ui::known_contract(agent_ui::CONTRACT));
-    for unknown in
-        ["weave-agent-ui/2", "weave-agent-ui", "weave-agent-ui/x", "weave-ui/1", "weave-agent-ui 1"]
-    {
-        assert!(!agent_ui::known_contract(unknown), "{unknown}");
+    // The manifest's spelling names the major and obeys Policy::drafts.
+    assert!(!agent_ui::known_contract(agent_ui::CONTRACT));
+    assert_eq!(agent_ui::bind_contract(agent_ui::CONTRACT, Policy::default()).unwrap_err().rule, "WL402");
+    assert!(agent_ui::known_contract_with(agent_ui::CONTRACT, Policy { drafts: true }));
+    for unknown in [
+        "weave-agent-ui/2",
+        "weave-agent-ui",
+        "weave-agent-ui/x",
+        "weave-ui/1",
+        "weave-agent-ui 1",
+        "weave-agent-ui/1.0-draft",
+    ] {
+        assert!(!agent_ui::known_contract_with(unknown, Policy { drafts: true }), "{unknown}");
+        assert_eq!(
+            agent_ui::bind_contract(unknown, Policy::default()).unwrap_err().rule,
+            "WL329",
+            "{unknown}"
+        );
     }
 }
 

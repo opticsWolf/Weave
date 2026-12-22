@@ -113,6 +113,9 @@ pub fn native_preview(kind: &str, facts: &J) -> Option<J> {
     None
 }
 
+#[cfg(feature = "plugins")]
+pub use crate::native_plugins::{hash_plugin_dir, verify_bundled_plugins};
+
 impl NativeSession {
     /// Over the native catalog ([`host_catalog`]).
     pub fn with_catalog() -> Self {
@@ -178,6 +181,25 @@ impl NativeSession {
         project: Option<std::path::PathBuf>,
         extend: impl FnOnce(&mut Catalog),
     ) -> Result<Self, String> {
+        Self::with_plugins_policy(
+            roots,
+            grants,
+            grant_new,
+            project,
+            weave_contracts::Policy::from_env(),
+            extend,
+        )
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn with_plugins_policy(
+        roots: Vec<std::path::PathBuf>,
+        grants: Option<&std::path::Path>,
+        grant_new: bool,
+        project: Option<std::path::PathBuf>,
+        policy: weave_contracts::Policy,
+        extend: impl FnOnce(&mut Catalog),
+    ) -> Result<Self, String> {
         let mut catalog = host_catalog();
         extend(&mut catalog);
         let mut declarations: Vec<Declaration> = catalog
@@ -190,7 +212,7 @@ impl NativeSession {
         let registry = weave_provider::Registry::default();
         let factory = weave_core::document::Factories(vec![Arc::new(catalog), Arc::new(registry.clone())]);
         let mut session = Self::new(Arc::new(factory), declarations);
-        session.plugins = Some(crate::native_plugins::Plugins::new(
+        session.plugins = Some(crate::native_plugins::Plugins::new_with_policy(
             registry,
             &host_kinds,
             roots,
@@ -198,8 +220,24 @@ impl NativeSession {
             grant_new,
             project,
             session.engine.clone(),
+            policy,
         )?);
         Ok(session)
+    }
+
+    /// Verify that `plugins_dir` holds exactly the compile-time pinned sets
+    /// `(id, folder, manifest_sha256, tree_sha256)`, disable auto-provisioning,
+    /// and restrict capability grants to those verified set IDs only.
+    #[cfg(feature = "plugins")]
+    pub fn allow_verified_plugins(
+        &mut self,
+        plugins_dir: &std::path::Path,
+        pinned: &[(&str, &str, &str, &str)],
+    ) -> Result<(), String> {
+        crate::native_plugins::verify_bundled_plugins(plugins_dir, pinned)?;
+        let ids: Vec<&str> = pinned.iter().map(|(id, _, _, _)| *id).collect();
+        self.plugins_mut().map_err(|e| e.message)?.allow_verified_bundled(&ids);
+        Ok(())
     }
 }
 

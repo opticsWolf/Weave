@@ -448,7 +448,14 @@ fn copy_tree(from: &Path, to: &Path, top: bool, copied: &mut Vec<PathBuf>) -> st
         }
         let path = entry.path();
         let dest = to.join(&name);
-        if entry.file_type()?.is_dir() {
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{}: symlinks are not allowed in a bundled plugin set", path.display()),
+            ));
+        }
+        if ft.is_dir() {
             copy_tree(&path, &dest, false, copied)?;
         } else {
             std::fs::copy(&path, &dest)?;

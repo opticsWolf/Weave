@@ -720,6 +720,10 @@ impl weave_gpui_ext::ExtensionHost for WeaveHost {
         r
     }
 
+    fn plugin_rpc(&self, prefix: &str) -> Option<weave_view::AsyncRpc> {
+        self.client.borrow().plugin_rpc(prefix)
+    }
+
     fn set_status(&self, message: Option<String>, cx: &mut App) {
         let _ = self.window.update(cx, |w, cx| {
             w.status = message;

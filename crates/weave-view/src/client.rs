@@ -39,9 +39,21 @@ impl std::fmt::Display for ViewError {
 
 impl std::error::Error for ViewError {}
 
+/// A thread-safe handle to call a plugin RPC namespace (`prefix.*`) off the
+/// UI thread with cooperative cancellation (`rpc_cancel`).
+pub type AsyncRpc =
+    std::sync::Arc<dyn Fn(&str, J, &std::sync::atomic::AtomicBool) -> Result<J, ViewError> + Send + Sync>;
+
 /// One call of the control API.
 pub trait Client {
     fn call(&mut self, method: &str, params: J) -> Result<J, ViewError>;
+
+    /// A thread-safe handle to call a plugin RPC namespace (`prefix.*`) off
+    /// the UI thread with cooperative cancellation (`rpc_cancel`). Returns
+    /// `None` when this client does not expose a direct plugin endpoint.
+    fn plugin_rpc(&self, _prefix: &str) -> Option<AsyncRpc> {
+        None
+    }
 
     /// Events pushed to this client since the last call (`weave.events`
     /// notifications); a client that does not subscribe has none.
@@ -60,6 +72,9 @@ pub trait Client {
 impl<C: Client + ?Sized> Client for Box<C> {
     fn call(&mut self, method: &str, params: J) -> Result<J, ViewError> {
         (**self).call(method, params)
+    }
+    fn plugin_rpc(&self, prefix: &str) -> Option<AsyncRpc> {
+        (**self).plugin_rpc(prefix)
     }
     fn pushed(&mut self) -> Vec<J> {
         (**self).pushed()
@@ -224,6 +239,13 @@ impl Client for Local {
         self.control
             .call(self.session.as_mut(), method, &params)
             .map_err(|e| ViewError::new(e.code, e.message))
+    }
+
+    fn plugin_rpc(&self, prefix: &str) -> Option<AsyncRpc> {
+        let rpc = self.session.plugin_rpc(prefix)?;
+        Some(std::sync::Arc::new(move |method, params, cancelled| {
+            rpc(method, &params, cancelled).map_err(|e| ViewError::new(e.code, e.message))
+        }))
     }
 
     fn needs_resync(&mut self) -> bool {

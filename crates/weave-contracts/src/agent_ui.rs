@@ -1035,14 +1035,50 @@ pub fn revision() -> &'static crate::Revision {
         .expect("the revision table holds weave-agent-ui 1")
 }
 
-/// Whether *contract*, as a manifest's `[ui] contract` names it
-/// (`"weave-agent-ui/1"`), is a major this Weave knows.
-pub fn known_contract(contract: &str) -> bool {
-    contract
+/// Bind *contract*, as a manifest's `[ui] contract` names it
+/// (`"weave-agent-ui/1"`), against *policy* (draft revisions require
+/// `policy.drafts`, refused with `WL402` via [`crate::bind_str`]).
+pub fn bind_contract(
+    contract: &str,
+    policy: crate::Policy,
+) -> Result<&'static crate::Revision, crate::Refused> {
+    let major: u32 = contract
         .strip_prefix(CONTRACT_NAME)
         .and_then(|rest| rest.strip_prefix('/'))
-        .and_then(|major| major.parse::<u32>().ok())
-        .is_some_and(|major| crate::revisions(CONTRACT_NAME).any(|r| r.major == major))
+        .and_then(|major| major.parse().ok())
+        .ok_or_else(|| {
+            crate::Refused::new(
+                "WL329",
+                format!("UI contract {contract:?} is unsupported; this Weave binds {CONTRACT}"),
+            )
+        })?;
+    let mut last_draft = None;
+    for rev in crate::revisions(CONTRACT_NAME).filter(|r| r.major == major) {
+        match crate::bind_str(&rev.name(), policy) {
+            Ok(bound) => return Ok(bound.revision),
+            Err(refused) if refused.rule == "WL402" => last_draft = Some(refused),
+            Err(_) => {}
+        }
+    }
+    Err(last_draft.unwrap_or_else(|| {
+        crate::Refused::new(
+            "WL329",
+            format!("UI contract {contract:?} is unsupported; this Weave binds {CONTRACT}"),
+        )
+    }))
+}
+
+/// Whether *contract*, as a manifest's `[ui] contract` names it
+/// (`"weave-agent-ui/1"`), binds under *policy*.
+pub fn known_contract_with(contract: &str, policy: crate::Policy) -> bool {
+    bind_contract(contract, policy).is_ok()
+}
+
+/// Whether *contract*, as a manifest's `[ui] contract` names it
+/// (`"weave-agent-ui/1"`), binds under [`crate::Policy::default`] (stable
+/// revisions only; drafts require [`known_contract_with`] with `drafts: true`).
+pub fn known_contract(contract: &str) -> bool {
+    known_contract_with(contract, crate::Policy::default())
 }
 
 #[cfg(test)]

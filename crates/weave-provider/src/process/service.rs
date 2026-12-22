@@ -19,6 +19,7 @@ const TICK: Duration = Duration::from_millis(5);
 const MIN_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const CONTROL_QUEUE_LIMIT: usize = 256;
 const CONTROL_BATCH_LIMIT: usize = 128;
 
@@ -422,7 +423,7 @@ impl Running {
         self.peer.live.store(false, Ordering::Release);
         if !restarting {
             self.write((json!({"op":"bye"}), Vec::new()));
-            let deadline = Instant::now() + Duration::from_millis(250);
+            let deadline = Instant::now() + SHUTDOWN_GRACE;
             while Instant::now() < deadline {
                 if self.child.try_wait().ok().flatten().is_some() {
                     break;

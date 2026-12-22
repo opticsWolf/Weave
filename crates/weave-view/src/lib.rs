@@ -53,7 +53,7 @@ pub mod subway;
 pub use canvas::{BodyExtent, BodyMeasure, Button, CanvasView, ControlMeasure, Gesture, Modifiers, Outcome};
 #[cfg(feature = "local")]
 pub use client::Local;
-pub use client::{Client, LineClient, ViewError};
+pub use client::{AsyncRpc, Client, LineClient, ViewError};
 pub use form::{Field, Form, Widget};
 pub use geometry::{
     Grip, GroupBox, Hit, Layout, Metrics, NodeBox, Point, Rect, Viewport, Visible, WireStyle,

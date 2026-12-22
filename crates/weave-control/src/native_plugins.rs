@@ -22,14 +22,20 @@ use weave_plugin::{Asker, Capabilities, Grants, Host, Manifest, ProviderKind};
 
 use crate::{PluginControlSource, PluginRpc, RpcError};
 
-/// Says yes to new capabilities only when the server was started so.
-struct Answer(bool);
+/// Says yes to new capabilities only when the server was started so, or for
+/// verified bundled plugin sets whose IDs matched their compile-time digests.
+struct Answer {
+    grant_new: bool,
+    allowed: Option<std::collections::BTreeSet<String>>,
+}
 
 impl Asker for Answer {
-    fn ask(&mut self, _set: &Manifest, _new: &Capabilities, _lines: &[String]) -> bool {
-        self.0
+    fn ask(&mut self, set: &Manifest, _new: &Capabilities, _lines: &[String]) -> bool {
+        if let Some(allowed) = &self.allowed { allowed.contains(&set.full_id()) } else { self.grant_new }
     }
 }
+
+pub use weave_plugin::{hash_plugin_dir, verify_bundled_plugins};
 
 pub(crate) struct Plugins {
     host: Host,
@@ -39,6 +45,7 @@ pub(crate) struct Plugins {
     provisioning: Option<Provisioning>,
     auto_provision: bool,
     grant_new: bool,
+    allowed_grants: Option<std::collections::BTreeSet<String>>,
     refused: BTreeMap<String, J>,
     /// Declarations of kinds a loaded set released on unload, kept so
     /// `graph.kinds` and `kind.describe` can report them as unavailable.
@@ -75,7 +82,8 @@ fn plugin_rpc_timeout() -> std::time::Duration {
 }
 
 impl Plugins {
-    pub(crate) fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_with_policy(
         registry: weave_provider::Registry,
         host_kinds: &[String],
         roots: Vec<PathBuf>,
@@ -83,13 +91,9 @@ impl Plugins {
         grant_new: bool,
         project: Option<PathBuf>,
         engine: Arc<Mutex<Engine>>,
+        policy: weave_contracts::Policy,
     ) -> Result<Plugins, String> {
-        let mut info = weave_plugin::host_info(
-            env!("CARGO_PKG_VERSION"),
-            &providers(),
-            &[],
-            weave_contracts::Policy::from_env(),
-        )?;
+        let mut info = weave_plugin::host_info(env!("CARGO_PKG_VERSION"), &providers(), &[], policy)?;
         info.libraries = true;
         // Sets that may name the publisher `weave`: $WEAVE_FIRST_PARTY_ROOTS
         // (a Rust-only Weave has no bundled sets of its own).
@@ -117,9 +121,18 @@ impl Plugins {
             provisioning,
             auto_provision: true,
             grant_new,
+            allowed_grants: None,
             refused: BTreeMap::new(),
             unloaded: BTreeMap::new(),
         })
+    }
+
+    /// Restrict auto-grants to the exact compile-time verified bundled plugin
+    /// set IDs, and disable user-directory auto-provisioning.
+    pub(crate) fn allow_verified_bundled(&mut self, ids: &[&str]) {
+        self.auto_provision = false;
+        self.grant_new = false;
+        self.allowed_grants = Some(ids.iter().map(|s| s.to_string()).collect());
     }
 
     /// What the front end draws natively ([`crate::Session::set_native_ui`]):
@@ -212,7 +225,7 @@ impl Plugins {
                 roots.extend(provisioning.roots());
             }
         }
-        let mut asker = Answer(self.grant_new);
+        let mut asker = Answer { grant_new: self.grant_new, allowed: self.allowed_grants.clone() };
         let report = self.host.load(&roots, &mut self.components, &mut asker);
         self.prune_unloaded();
         for s in &report.sets {

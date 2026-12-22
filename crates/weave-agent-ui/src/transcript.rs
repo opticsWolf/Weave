@@ -411,6 +411,51 @@ impl TranscriptBinding {
         }
     }
 
+    /// The next older page parameters (`None` once the session's start is
+    /// loaded), capped to [`agent_ui::MAX_PAGE_ENTRIES`].
+    pub fn older_params(&self) -> Option<HistoryPageParams> {
+        let before = match &self.scrollback {
+            Scrollback::Start => return None,
+            Scrollback::Unloaded => None,
+            Scrollback::More(cursor) => Some(cursor.clone()),
+        };
+        Some(crate::client::cap_history_page(&HistoryPageParams {
+            uid: self.uid.clone(),
+            session: self.session.clone(),
+            before,
+            limit: None,
+        }))
+    }
+
+    /// Check the cache for *request*, or return the bounded `blob.get` params
+    /// to fetch it asynchronously.
+    pub fn prepare_chunk(
+        &mut self,
+        namespace: &str,
+        request: &ChunkRequest,
+    ) -> Result<Result<Vec<u8>, BlobGet>, ClientError> {
+        let hash = BlobHash::parse(&request.blob).map_err(|e| ClientError::Decode {
+            method: agent_ui::Method::BlobGet.qualified(namespace),
+            message: e.to_string(),
+        })?;
+        if let Some(bytes) = self.cache.get(&hash, request.offset).map(<[u8]>::to_vec) {
+            self.cache.hits += 1;
+            return Ok(Ok(bytes));
+        }
+        let wanted = BlobGet { hash, offset: request.offset, len: request.len };
+        wanted.check().map_err(|limit| ClientError::Limit {
+            method: agent_ui::Method::BlobGet.qualified(namespace),
+            limit,
+        })?;
+        Ok(Err(wanted))
+    }
+
+    /// Record a freshly fetched chunk in the cache.
+    pub fn record_chunk(&mut self, hash: BlobHash, offset: u64, bytes: Vec<u8>) {
+        self.cache.fetches += 1;
+        self.cache.insert(hash, offset, bytes);
+    }
+
     /// The next older page, without showing it (`None` once the session's
     /// start is loaded). A view fetches with the `App` and then applies the
     /// page inside its own update ([`Self::apply_page`]).
@@ -511,7 +556,7 @@ impl TranscriptBinding {
                     let is_message = matches!(kind, EntryKind::Message { .. });
                     let id = sink.push(kind, streaming && is_message);
                     first.get_or_insert(id);
-                    if is_message {
+                    if streaming && is_message {
                         self.open = Some(id);
                     }
                 }

@@ -109,8 +109,9 @@ impl fmt::Display for Refused {
 }
 
 impl SurfacePlan {
-    /// The plan for a set declaring *contract* with *surfaces* and
-    /// *controls*, bound to *namespace*.
+    /// The plan for a set already accepted by the plugin host (which enforces
+    /// `WEAVE_CONTRACT_DRAFTS` when loading manifests). Use [`Self::new_with_policy`]
+    /// to enforce a specific [`weave_contracts::Policy`] directly.
     pub fn new(
         set: &str,
         namespace: &str,
@@ -119,14 +120,31 @@ impl SurfacePlan {
         controls: &[String],
         kinds: &[String],
     ) -> Result<SurfacePlan, Refused> {
-        if !agent_ui::known_contract(contract) {
-            return Err(Refused {
-                set: set.to_string(),
-                message: format!(
-                    "UI contract {contract:?} is unsupported; this Weave binds {}",
-                    agent_ui::CONTRACT
-                ),
-            });
+        Self::new_with_policy(
+            set,
+            namespace,
+            contract,
+            surfaces,
+            controls,
+            kinds,
+            weave_contracts::Policy { drafts: true },
+        )
+    }
+
+    /// The plan for a set declaring *contract* with *surfaces* and
+    /// *controls*, bound to *namespace* (honoring `Policy::drafts` for draft
+    /// UI contracts).
+    pub fn new_with_policy(
+        set: &str,
+        namespace: &str,
+        contract: &str,
+        surfaces: &[String],
+        controls: &[String],
+        kinds: &[String],
+        policy: weave_contracts::Policy,
+    ) -> Result<SurfacePlan, Refused> {
+        if let Err(err) = agent_ui::bind_contract(contract, policy) {
+            return Err(Refused { set: set.to_string(), message: err.message });
         }
         let mut report = Vec::new();
         let surfaces = surfaces

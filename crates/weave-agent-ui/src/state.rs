@@ -131,15 +131,20 @@ impl DecisionsState {
         self.len() == 0
     }
 
+    /// Replace every pending decision with *decisions* (from `decision.list`).
+    pub fn replace_all(&mut self, decisions: Vec<DecisionRequest>) {
+        self.by_node.clear();
+        for decision in decisions {
+            self.by_node.entry(decision.uid.clone()).or_default().push(decision);
+        }
+        self.prune();
+    }
+
     /// Re-read every decision (`decision.list`), as a surface does when it
     /// binds.
     pub fn refresh<C: AgentUiClient>(&mut self, api: &AgentUi<C>) -> Result<(), ClientError> {
         let list = api.decision_list(&DecisionListParams::default())?;
-        self.by_node.clear();
-        for decision in list.decisions {
-            self.by_node.entry(decision.uid.clone()).or_default().push(decision);
-        }
-        self.prune();
+        self.replace_all(list.decisions);
         Ok(())
     }
 

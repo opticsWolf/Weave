@@ -75,6 +75,107 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Hash a plugin set directory deterministically: returns
+/// `(manifest_sha256, tree_sha256)` over lower-case hex SHA-256 digests.
+/// When `skip_hidden_and_target` is true, hidden entries and a top-level
+/// `target/` folder are skipped (matching `weave-dev`'s bundler).
+pub fn hash_plugin_dir(root: &Path, skip_hidden_and_target: bool) -> Result<(String, String), String> {
+    fn walk(
+        base: &Path,
+        dir: &Path,
+        top: bool,
+        skip_hidden_and_target: bool,
+        out: &mut Vec<(String, String)>,
+    ) -> Result<(), String> {
+        let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let text = name.to_string_lossy();
+            if skip_hidden_and_target && (text.starts_with('.') || (top && text == "target")) {
+                continue;
+            }
+            let path = entry.path();
+            let ft = entry.file_type().map_err(|e| format!("{}: {e}", path.display()))?;
+            if ft.is_symlink() {
+                return Err(format!("{}: symlinks are not allowed in a bundled plugin set", path.display()));
+            }
+            if ft.is_dir() {
+                walk(base, &path, false, skip_hidden_and_target, out)?;
+            } else {
+                let rel = path
+                    .strip_prefix(base)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let digest = sha256_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.push((rel, digest));
+            }
+        }
+        Ok(())
+    }
+
+    let manifest_path = root.join(crate::FILE_NAME);
+    let manifest_sha =
+        sha256_file(&manifest_path).map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+    let mut files = Vec::new();
+    walk(root, root, true, skip_hidden_and_target, &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut tree = Sha256::new();
+    for (rel, digest) in files {
+        tree.update(rel.as_bytes());
+        tree.update([0]);
+        tree.update(digest.as_bytes());
+        tree.update([b'\n']);
+    }
+    let tree_sha = tree.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((manifest_sha, tree_sha))
+}
+
+/// Verify that `plugins_dir` contains exactly the compile-time pinned plugin
+/// sets `(id, folder, manifest_sha256, tree_sha256)`, with no extra folders,
+/// no missing folders, and matching manifest and tree SHA-256 digests.
+pub fn verify_bundled_plugins(plugins_dir: &Path, pinned: &[(&str, &str, &str, &str)]) -> Result<(), String> {
+    let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(plugins_dir)
+        .map_err(|e| format!("{}: {e}", plugins_dir.display()))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("{}: {e}", plugins_dir.display()))?;
+    let expected_folders: std::collections::BTreeSet<&str> =
+        pinned.iter().map(|(_, folder, _, _)| *folder).collect();
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !expected_folders.contains(name.as_str()) {
+            return Err(format!(
+                "unexpected entry `{name}` in bundled plugin directory {}",
+                plugins_dir.display()
+            ));
+        }
+    }
+    for (id, folder, manifest_sha, tree_sha) in pinned {
+        let dir = plugins_dir.join(folder);
+        if !dir.is_dir() {
+            return Err(format!("missing bundled plugin set `{id}` (expected directory {})", dir.display()));
+        }
+        let (actual_manifest, actual_tree) = hash_plugin_dir(&dir, false)?;
+        if actual_manifest != *manifest_sha {
+            return Err(format!(
+                "bundled plugin set `{id}` manifest digest mismatch: expected {manifest_sha}, got {actual_manifest}"
+            ));
+        }
+        if actual_tree != *tree_sha {
+            return Err(format!(
+                "bundled plugin set `{id}` contents digest mismatch: expected {tree_sha}, got {actual_tree}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The static checks of one set: contracts, providers, artefacts, types.
 fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -> Vec<Component> {
     let id = set.id.as_str();

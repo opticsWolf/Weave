@@ -25,7 +25,9 @@ use weave_contracts::{ContractRef, Policy};
 use weave_lint::{Finding, Severity};
 
 use crate::capability::Capabilities;
-use crate::ui::{CONTRACT as UI_CONTRACT, UiDeclaration};
+#[cfg(test)]
+use crate::ui::CONTRACT as UI_CONTRACT;
+use crate::ui::UiDeclaration;
 
 /// The file a plugin set has at its root.
 pub const FILE_NAME: &str = "weave-plugin.toml";
@@ -768,7 +770,7 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     let plugin = read_plugin(&mut read, raw, &format);
     let capabilities = read_capabilities(&mut read, raw, m5);
     let components = read_components(&mut read, raw, &plugin.id, m5);
-    let ui = if m5 { read_ui(&mut read, &raw.ui, plugin.rpc.is_some()) } else { None };
+    let ui = if m5 { read_ui(&mut read, &raw.ui, plugin.rpc.is_some(), policy) } else { None };
     if plugin.rpc.is_some() && !components.iter().any(|component| component.service) {
         read.error("WL326", "plugin.rpc", "an RPC namespace needs a service component");
     }
@@ -807,7 +809,12 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     (Some(manifest), read.findings)
 }
 
-fn read_ui(read: &mut Read<'_>, raw: &Raw<RawUi>, has_namespace: bool) -> Option<UiDeclaration> {
+fn read_ui(
+    read: &mut Read<'_>,
+    raw: &Raw<RawUi>,
+    has_namespace: bool,
+    policy: Policy,
+) -> Option<UiDeclaration> {
     let ui = match raw {
         Raw::Missing => return None,
         Raw::Value(ui) if read.is_table("ui") => ui,
@@ -818,12 +825,8 @@ fn read_ui(read: &mut Read<'_>, raw: &Raw<RawUi>, has_namespace: bool) -> Option
     };
     read.unknown("ui", &["contract", "surfaces", "controls"]);
     let contract = read.str(&ui.contract, "contract", "ui", true)?;
-    if !weave_contracts::agent_ui::known_contract(&contract) {
-        read.error(
-            "WL329",
-            "ui.contract",
-            format!("UI contract {contract:?} is unsupported; this Weave binds {UI_CONTRACT}"),
-        );
+    if let Err(e) = weave_contracts::agent_ui::bind_contract(&contract, policy) {
+        read.error(e.rule, "ui.contract", e.message);
     }
     if !has_namespace {
         read.error("WL329", "ui.contract", "a UI declaration requires the set's plugin.rpc namespace");
@@ -1711,7 +1714,7 @@ contract = "weave-node 1.0"
             "contract = \"weave-agent-ui/1\"\nsurfaces = [{}]\ncontrols = [\"model_picker\", \"tool_grants\"]\n",
             surfaces.join(", ")
         ));
-        let (m, findings) = parse(&text, Policy::default());
+        let (m, findings) = parse(&text, Policy { drafts: true });
         assert!(!findings.iter().any(|f| f.severity == Severity::Error), "{findings:?}");
         let m = m.unwrap_or_else(|| panic!("{findings:?}"));
         let ui = m.ui.as_ref().unwrap();
@@ -1738,7 +1741,7 @@ contract = "weave-node 1.0"
         let text = agent_ui_manifest(
             "contract = \"weave-agent-ui/1\"\nsurfaces = [\"transcript\", \"new_panel\"]\n",
         );
-        let (m, findings) = parse(&text, Policy::default());
+        let (m, findings) = parse(&text, Policy { drafts: true });
         let m = m.unwrap_or_else(|| panic!("{findings:?}"));
         let registry = crate::ui::UiRegistry::with_contract_surfaces([]);
         let mut report = Vec::new();
@@ -1766,10 +1769,21 @@ contract = "weave-node 1.0"
             );
         }
         let text = agent_ui_manifest("contract = \"weave-agent-ui/1\"\n").replace("rpc = \"agent\"\n", "");
-        let (_, findings) = parse(&text, Policy::default());
+        let (_, findings) = parse(&text, Policy { drafts: true });
         assert!(
             findings.iter().any(|f| f.rule == "WL329" && f.message.contains("plugin.rpc")),
             "{findings:?}"
         );
+    }
+
+    #[test]
+    fn draft_agent_ui_contract_requires_drafts_policy() {
+        let text = agent_ui_manifest("contract = \"weave-agent-ui/1\"\nsurfaces = [\"composer\"]\n");
+        let (m, findings) = parse(&text, Policy::default());
+        assert!(m.is_none(), "draft UI contract must be refused without Policy::drafts");
+        assert!(findings.iter().any(|f| f.rule == "WL402" && f.severity == Severity::Error), "{findings:?}");
+        let (m, findings) = parse(&text, Policy { drafts: true });
+        assert!(m.is_some(), "{findings:?}");
+        assert!(!findings.iter().any(|f| f.severity == Severity::Error), "{findings:?}");
     }
 }

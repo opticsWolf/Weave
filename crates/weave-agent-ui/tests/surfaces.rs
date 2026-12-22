@@ -477,3 +477,51 @@ fn an_unknown_contract_is_refused_not_guessed() {
     assert_eq!(lines.len(), 1);
     assert_eq!(registry.window_closed_hooks(), 0);
 }
+
+#[test]
+fn non_streaming_and_user_messages_stay_closed_for_live_deltas() {
+    use lace_widgets::agent::{EntryKind, Role as LaceRole, TranscriptModel};
+    use weave_agent_ui::TranscriptBinding;
+    use weave_contracts::agent_ui::{Entry, TranscriptDelta, TranscriptEvent};
+
+    let mut binding = TranscriptBinding::new("n1");
+    let mut model = TranscriptModel::new();
+
+    // A user message with text must not absorb later assistant stream deltas.
+    let user_entry = Entry {
+        id: "u1".into(),
+        role: Role::User,
+        at: None,
+        body: EntryBody::Message { content: Content::inline("Question"), citations: Vec::new() },
+    };
+    binding.apply_delta(&TranscriptDelta::Event(TranscriptEvent::Entry { entry: user_entry }), &mut model);
+    binding.apply_delta(&TranscriptDelta::Text("Answer".into()), &mut model);
+
+    // A finished (non-empty) assistant message must also stay closed.
+    let done_entry = Entry {
+        id: "a1".into(),
+        role: Role::Assistant,
+        at: None,
+        body: EntryBody::Message { content: Content::inline("Done."), citations: Vec::new() },
+    };
+    binding.apply_delta(&TranscriptDelta::Event(TranscriptEvent::Entry { entry: done_entry }), &mut model);
+    binding.apply_delta(&TranscriptDelta::Text("Next turn".into()), &mut model);
+
+    assert_eq!(binding.skipped, 0);
+    let messages: Vec<(LaceRole, String)> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntryKind::Message { role, text } => Some((*role, text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        messages,
+        vec![
+            (LaceRole::User, "Question".to_string()),
+            (LaceRole::Assistant, "Answer".to_string()),
+            (LaceRole::Assistant, "Done.".to_string()),
+            (LaceRole::Assistant, "Next turn".to_string()),
+        ]
+    );
+}

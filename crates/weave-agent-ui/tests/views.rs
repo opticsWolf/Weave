@@ -206,7 +206,9 @@ fn every_surface_draws_and_binds_over_its_namespace(cx: &mut TestAppContext) {
     assert!(vcx.update(|_, cx| composer.read(cx).status().unwrap_or_default().starts_with("Queued")));
     // Stop, then the escalation.
     vcx.update(|_, cx| composer.update(cx, |c, cx| c.cancel(cx)));
+    vcx.run_until_parked();
     vcx.update(|_, cx| composer.update(cx, |c, cx| c.cancel(cx)));
+    vcx.run_until_parked();
     let cancelled = plugin.cancelled();
     assert_eq!(cancelled.len(), 2);
     assert!(!cancelled[0].force && cancelled[1].force);
@@ -214,12 +216,15 @@ fn every_surface_draws_and_binds_over_its_namespace(cx: &mut TestAppContext) {
     let decisions = views::decisions_panel(window, &dock_id(NS, "decisions")).unwrap();
     assert_eq!(vcx.update(|_, cx| decisions.read(cx).state().len()), 1);
     vcx.update(|_, cx| decisions.update(cx, |d, cx| d.resolve("d-1", agent_ui::Verdict::Allow, cx)));
+    vcx.run_until_parked();
     assert_eq!(plugin.resolved().len(), 1);
 
     let queue = views::run_queue_panel(window, &dock_id(NS, "run_queue")).unwrap();
     assert_eq!(vcx.update(|_, cx| queue.read(cx).state().runs.len()), 2);
     vcx.update(|_, cx| queue.update(cx, |q, cx| q.stop_row(0, cx)));
+    vcx.run_until_parked();
     vcx.update(|_, cx| queue.update(cx, |q, cx| q.toggle_row(2, cx)));
+    vcx.run_until_parked();
     assert_eq!(plugin.actions().len(), 1);
     assert_eq!(plugin.calls_to(Method::GrantSet).len(), 1);
 
@@ -292,6 +297,7 @@ fn a_one_mebibyte_result_expands_through_bounded_chunks_in_the_view(cx: &mut Tes
     let host: Rc<dyn ExtensionHost> = host(&plugin);
     let (panel, vcx) = cx.add_window_view(|_, cx| TranscriptPanel::new(host, NS, cx));
     vcx.update(|_, cx| panel.update(cx, |p, cx| p.sync("n", &[], cx)));
+    vcx.run_until_parked();
     let page = plugin.calls_to(Method::HistoryPage);
     assert!(page[0].bytes < 3 * PREVIEW_BYTES, "history.page moved {} bytes", page[0].bytes);
     assert!(plugin.calls_to(Method::BlobGet).is_empty());
@@ -359,4 +365,116 @@ fn the_agent_body_draws_from_its_node_and_feeds_the_live_buffer(cx: &mut TestApp
     let window = vcx.window_handle().window_id();
     assert_eq!(live_for(window, NS).nodes["n-review"].state, "ok");
     assert!(h.status.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn async_plugin_rpc_does_not_block_render_and_cancels_on_drop(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct BlockingHost {
+        started: Arc<AtomicBool>,
+        cancelled: Arc<AtomicBool>,
+    }
+
+    impl ExtensionHost for BlockingHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+        fn call_control(&self, _method: &str, _params: J, _cx: &mut App) -> Result<J, ViewError> {
+            panic!("render path must not invoke synchronous call_control when plugin_rpc is available");
+        }
+        fn plugin_rpc(&self, _prefix: &str) -> Option<weave_view::AsyncRpc> {
+            let started = Arc::clone(&self.started);
+            let cancelled = Arc::clone(&self.cancelled);
+            Some(Arc::new(move |_method, _params, flag| {
+                started.store(true, Ordering::Release);
+                while !flag.load(Ordering::Acquire) {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                cancelled.store(true, Ordering::Release);
+                Err(ViewError::new(-32800, "cancelled"))
+            }))
+        }
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    let started = Arc::new(AtomicBool::new(false));
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let host: Rc<dyn ExtensionHost> =
+        Rc::new(BlockingHost { started: Arc::clone(&started), cancelled: Arc::clone(&cancelled) });
+
+    let shared = Rc::new(RefCell::new(node("n-slow", "computing")));
+    let registry = registry();
+    let mut vcx = mount(cx, move |window, cx| {
+        let mut root = gpui_kit::div().size_full();
+        let n = shared.borrow().clone();
+        if let Some(body) = registry.body_renderer(&n.kind) {
+            let ctx = BodyCtx::new(n.clone(), BodyPlace::Canvas { zoom: 1.0 }, Rc::clone(&host));
+            root = root.child(body.build(&ctx, window, cx));
+        }
+        let id = dock_id(NS, "decisions");
+        if let Some(dock) = registry.dock_extension(&id) {
+            let ctx = DockCtx::new(id, Rc::clone(&host));
+            root = root.child(dock.build(&ctx, window, cx));
+        }
+        root.into_any_element()
+    });
+    let window = vcx.window_handle().window_id();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !started.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(started.load(Ordering::Acquire), "background plugin_rpc should have started");
+    assert!(!cancelled.load(Ordering::Acquire), "call should stay live while window is open");
+
+    // Closing/pruning the window drops the panel and its CallGuard -> cancels rpc.
+    prune_window(window);
+    vcx.update(|window, _| window.remove_window());
+    drop(vcx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !cancelled.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(cancelled.load(Ordering::Acquire), "dropping panel must cancel in-flight plugin_rpc");
+}
+
+#[gpui_kit::test]
+fn composer_submit_without_run_or_queue_triggers_node(cx: &mut TestAppContext) {
+    struct TriggerHost {
+        triggers: Rc<RefCell<Vec<(String, J)>>>,
+    }
+
+    impl ExtensionHost for TriggerHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+        fn call_control(&self, method: &str, params: J, _cx: &mut App) -> Result<J, ViewError> {
+            if method == format!("{NS}.prompt.submit") {
+                return Ok(json!({}));
+            }
+            if method == "node.trigger" {
+                self.triggers.borrow_mut().push((method.to_string(), params));
+                return Ok(json!({}));
+            }
+            Ok(json!({}))
+        }
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    init(cx);
+    let triggers = Rc::new(RefCell::new(Vec::new()));
+    let host: Rc<dyn ExtensionHost> = Rc::new(TriggerHost { triggers: Rc::clone(&triggers) });
+    let (panel, vcx) = cx.add_window_view(|window, cx| views::ComposerPanel::new(host, NS, window, cx));
+    vcx.update(|_, cx| panel.update(cx, |p, cx| p.sync(Some("n-fresh"), false, cx)));
+    let prompt = vcx.update(|_, cx| panel.read(cx).composer().clone());
+    vcx.update(|window, cx| {
+        prompt.update(cx, |c, cx| {
+            c.set_text("Start fresh", window, cx);
+            c.submit(window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    let recorded = triggers.borrow();
+    assert_eq!(recorded.len(), 1, "expected node.trigger for fresh run: {recorded:?}");
+    assert_eq!(recorded[0].0, "node.trigger");
+    assert_eq!(recorded[0].1, json!({ "uid": "n-fresh" }));
 }

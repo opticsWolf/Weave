@@ -129,8 +129,7 @@ impl<C: AgentUiClient> AgentUi<C> {
     /// `history.page`, asking for at most [`MAX_PAGE_ENTRIES`] and refusing a
     /// page over the contract's bounds.
     pub fn history_page(&self, params: &HistoryPageParams) -> Result<HistoryPage, ClientError> {
-        let mut params = params.clone();
-        params.limit = Some(params.limit.map_or(MAX_PAGE_ENTRIES as u32, |l| l.min(MAX_PAGE_ENTRIES as u32)));
+        let params = cap_history_page(params);
         let page: HistoryPage = self.call(Method::HistoryPage, &params)?;
         page.check().map_err(|l| self.limit(Method::HistoryPage, l))?;
         Ok(page)
@@ -141,11 +140,7 @@ impl<C: AgentUiClient> AgentUi<C> {
     pub fn blob_get(&self, params: &BlobGet) -> Result<Vec<u8>, ClientError> {
         params.check().map_err(|l| self.limit(Method::BlobGet, l))?;
         let chunk: BlobChunk = self.call(Method::BlobGet, params)?;
-        chunk.check().map_err(|l| self.limit(Method::BlobGet, l))?;
-        if chunk.hash != params.hash || chunk.offset != params.offset || chunk.len > params.len {
-            return Err(self.limit(Method::BlobGet, Limit::BadChunkData));
-        }
-        chunk.bytes().map_err(|l| self.limit(Method::BlobGet, l))
+        decode_blob_chunk(&self.namespace, params, chunk)
     }
 
     /// The whole blob, chunk by chunk (what a test or an export does; the
@@ -189,4 +184,37 @@ impl<C: AgentUiClient> AgentUi<C> {
     pub fn grant_set(&self, params: &GrantSet) -> Result<Ack, ClientError> {
         self.call(Method::GrantSet, params)
     }
+}
+
+/// Cap a `history.page` request's `limit` to [`MAX_PAGE_ENTRIES`].
+pub fn cap_history_page(params: &HistoryPageParams) -> HistoryPageParams {
+    let mut params = params.clone();
+    params.limit = Some(params.limit.map_or(MAX_PAGE_ENTRIES as u32, |l| l.min(MAX_PAGE_ENTRIES as u32)));
+    params
+}
+
+/// Decode and bound-check a `history.page` JSON response.
+pub fn decode_history_page(namespace: &str, value: J) -> Result<HistoryPage, ClientError> {
+    let name = Method::HistoryPage.qualified(namespace);
+    let page: HistoryPage = serde_json::from_value(value)
+        .map_err(|e| ClientError::Decode { method: name.clone(), message: e.to_string() })?;
+    page.check().map_err(|limit| ClientError::Limit { method: name, limit })?;
+    Ok(page)
+}
+
+/// Decode and validate a `blob.get` JSON response against its request.
+pub fn decode_blob_response(namespace: &str, params: &BlobGet, value: J) -> Result<Vec<u8>, ClientError> {
+    let name = Method::BlobGet.qualified(namespace);
+    let chunk: BlobChunk = serde_json::from_value(value)
+        .map_err(|e| ClientError::Decode { method: name, message: e.to_string() })?;
+    decode_blob_chunk(namespace, params, chunk)
+}
+
+fn decode_blob_chunk(namespace: &str, params: &BlobGet, chunk: BlobChunk) -> Result<Vec<u8>, ClientError> {
+    let method = Method::BlobGet.qualified(namespace);
+    chunk.check().map_err(|limit| ClientError::Limit { method: method.clone(), limit })?;
+    if chunk.hash != params.hash || chunk.offset != params.offset || chunk.len > params.len {
+        return Err(ClientError::Limit { method, limit: Limit::BadChunkData });
+    }
+    chunk.bytes().map_err(|limit| ClientError::Limit { method, limit })
 }

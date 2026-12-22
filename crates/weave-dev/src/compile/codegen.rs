@@ -110,7 +110,7 @@ pub fn emit_project(plan: &CompilePlan, dir: &Path, opts: &CompileOptions) -> Re
 
     let spec = serde_json::to_string_pretty(&graph_spec(plan)).map_err(|e| e.to_string())?;
     write(&mut files, dir.join("src/graph_spec.json"), &spec)?;
-    write(&mut files, dir.join("src/engine_run.rs"), &engine_run_source(plan))?;
+    write(&mut files, dir.join("src/engine_run.rs"), &engine_run_source(plan)?)?;
 
     match (plan.target, plan.wit) {
         (CompileTarget::Exe, _) => write(&mut files, dir.join("src/main.rs"), &main_source(plan))?,
@@ -333,7 +333,7 @@ fn suite_deps(ws: &Path) -> Vec<(Suite, String)> {
 
 /// The static runtime every target shares: catalogue, engine, wiring,
 /// evaluation, and the value conversions at the boundary.
-fn engine_run_source(plan: &CompilePlan) -> String {
+fn engine_run_source(plan: &CompilePlan) -> Result<String, String> {
     let suites = &plan.suites;
     let mut catalog = String::from("    let mut catalog = Catalog::builtin();\n");
     if suites.contains(&Suite::Stdlib) {
@@ -386,13 +386,13 @@ fn engine_run_source(plan: &CompilePlan) -> String {
         source = source.replace("{{NODE_VALUES}}", "");
     }
     if plan.target == CompileTarget::App {
-        source = source.replace("{{APP}}", &app_session_source(plan));
+        source = source.replace("{{APP}}", &app_session_source(plan)?);
         source = source.replace("{{APP_DESCRIBE}}", APP_DESCRIBE);
     } else {
         source = source.replace("{{APP}}", "");
         source = source.replace("{{APP_DESCRIBE}}", "");
     }
-    source
+    Ok(source)
 }
 
 const ENGINE_RUN: &str = r#"// Copyright (c) 2026 opticsWolf
@@ -951,17 +951,22 @@ const APP_SESSION_PLAIN: &str = r#"    let catalog = catalog();
 "#;
 
 /// An app's session with a plugin host over the sets carried beside the
-/// executable. The person who compiled the app chose those sets, so what
-/// their manifests ask for is granted; no other folder is read.
-const APP_SESSION_PLUGINS: &str = r#"    let dir = std::env::current_exe()
+/// executable. Only the compile-time pinned sets (matched by folder list,
+/// manifest SHA-256 and full tree SHA-256) are verified and allowed to load;
+/// unexpected or tampered sets are refused before loading, and user-directory
+/// auto-provisioning is disabled.
+const APP_SESSION_PLUGINS: &str = r#"const BUNDLED_PLUGIN_SETS: &[(&str, &str, &str, &str)] = &[
+{{BUNDLED_SETS}}];
+
+    let dir = std::env::current_exe()
         .map_err(|e| format!("where is this executable: {e}"))?
         .parent()
         .map(|parent| parent.join("plugins"))
         .ok_or("this executable has no folder")?;
     let mut session = weave_control::native::NativeSession::with_plugins_and(
-        vec![dir],
+        vec![dir.clone()],
         None,
-        true,
+        false,
         None,
         |host: &mut Catalog| {
             let ours = catalog();
@@ -972,6 +977,7 @@ const APP_SESSION_PLUGINS: &str = r#"    let dir = std::env::current_exe()
             }
         },
     )?;
+    session.allow_verified_plugins(&dir, BUNDLED_PLUGIN_SETS)?;
 "#;
 
 /// Load the carried sets before the graph, so its plugin nodes bind. The
@@ -993,10 +999,21 @@ const APP_EVALUATE: &str = r#"    use weave_view::Client as _;
         .map_err(|e| format!("graph.evaluate: {}", e.message))?;
 "#;
 
-fn app_session_source(plan: &CompilePlan) -> String {
+fn app_session_source(plan: &CompilePlan) -> Result<String, String> {
     let mut source = String::from(APP_SESSION);
     if has_plugin_sets(plan) {
-        source = source.replace("{{SESSION}}", APP_SESSION_PLUGINS);
+        let mut pinned = String::new();
+        for set in &plan.plugin_sets {
+            let (manifest_sha, tree_sha) = weave_control::native::hash_plugin_dir(&set.root, true)
+                .map_err(|e| format!("plugin set `{}`: {e}", set.id))?;
+            pinned.push_str(&format!(
+                "    ({id:?}, {folder:?}, {manifest_sha:?}, {tree_sha:?}),\n",
+                id = set.id,
+                folder = set.folder(),
+            ));
+        }
+        let session = APP_SESSION_PLUGINS.replace("{{BUNDLED_SETS}}", &pinned);
+        source = source.replace("{{SESSION}}", &session);
         source = source.replace("{{LOAD_PLUGINS}}", APP_LOAD_PLUGINS);
         source = source.replace("{{CLIENT_MUT}}", "");
         source = source.replace("{{EVALUATE}}", "");
@@ -1014,7 +1031,7 @@ fn app_session_source(plan: &CompilePlan) -> String {
     } else {
         types.push_str("        let _ = &mut *engine;\n");
     }
-    source.replace("{{TYPES}}", &types)
+    Ok(source.replace("{{TYPES}}", &types))
 }
 
 /// The app's entry point: `--theme`, `--describe` and `--help`, then the

@@ -488,7 +488,7 @@ pub struct Refused {
 }
 
 impl Refused {
-    fn new(rule: &'static str, message: String) -> Self {
+    pub(crate) fn new(rule: &'static str, message: String) -> Self {
         Refused { rule, message }
     }
 }
