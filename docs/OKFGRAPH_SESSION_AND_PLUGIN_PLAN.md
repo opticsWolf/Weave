@@ -479,7 +479,10 @@ controls = ["model_picker", "tool_grants"]
 5. **Weave:** the `weave-agent-ui/1` surfaces (§9). Silk serves the contract.
 6. **Weave:**
    - remove the `silk` feature and delete `crates/weave-silk`;
-   - update `deny.toml`, `cargo xtask pins` and `packaging/plugins.json`.
+   - update `deny.toml`, `cargo xtask pins` and `packaging/plugins.json`;
+   - delete the V6 Silk class table everywhere (clean architecture, no legacy hints). An old class name then fails as an unknown kind:
+     - Silk: `LEGACY_V6_CLASSES`, `is_legacy_v6_class` and `legacy_v6_replacement` in `silk-nodes`, with their tests and doc comments;
+     - Weave: `LEGACY_V6_SILK_CLASSES`, `WC006` and `KernelClass::LegacyV6Silk` in `weave-dev compile`, with the tests that expect `WC006`. `weave-silk`'s `legacy_v6_*` forwarders go with the crate.
 7. **Compiled apps:** `weave-dev compile` copies required plugin sets next to a compiled app (`compiled.rs`'s canvas-free app with Silk).
 8. **Release:** Silk 0.7.0 (with the `silk` plugin set), Weave 0.3.0, `craie` 0.1.x. Weave 0.3.0 also carries the `Engine` API break from report 22.
 
@@ -696,7 +699,7 @@ Acceptance:
 | **M4b** | weave-plugins (Brocart), OKFgraph, Silk | Brocart v0.1.0: the knowledge-graph plugin with embeddings over `embroider` (an HTTP embedding backend in OKFgraph), the Brocart node kinds moved out of Silk under `brocart.*`, Silk's knowledge tools over RPC (§10.8, D12) | M4a, M5, D1 |
 | **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5) | — |
 | **M6** | Weave, Lace-gpui | `weave-agent-ui/1` contract, generic Lace widgets, `crates/weave-agent-ui` with a fake-plugin test (§9.1–§9.4 steps 1–3) | M5 |
-| **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed (§8, §9.4 steps 4–5) | M1b, M2, M4, M4a, M5, M6 |
+| **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed, the V6 Silk class tables and `WC006` deleted (§8, §9.4 steps 4–5) | M1b, M2, M4, M4a, M5, M6 |
 | **M8** | all | releases: Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.1.x, bobine 0.1.x, brocart 0.1.x, with `packaging/plugins.json` pairing them and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
 
 Dropped from the first version of this plan: the stage-1 `silk-weave-ui` pack, the stage-2 `weave-ui 1` declarative protocol, and the old M8/M9.
