@@ -7,7 +7,7 @@
 //!
 //! ## Identity
 //!
-//! As in `weave-silk`'s front end, a dock or body is asked for an element
+//! As with any GPUI extension front end, a dock or body is asked for an element
 //! every frame, so the entity behind it is created once and kept in a
 //! thread-local map under `"{window}.{key}"` ([`view_key`]): two windows of
 //! one `App` showing the same document are two transcripts, never one view

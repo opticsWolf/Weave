@@ -5,7 +5,7 @@
 //!
 //! [`Topology`] keeps the nodes as `Vec<Option<Node>>`: a removed node
 //! leaves a tombstone and its `NodeId` is never handed out again, so
-//! `Flight`'s tokens and `weave-silk`'s live wiring can never come to point at
+//! `Flight`'s tokens and detached live wiring can never come to point at
 //! another node. Tombstones are compacted only where ids are rebuilt anyway (a
 //! load).
 //!

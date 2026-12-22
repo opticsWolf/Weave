@@ -887,7 +887,10 @@ fn examples(cx: &mut Ctx<'_>) {
                 }
             }
         }
-        let check_port_map = |cx: &mut Ctx<'_>, part: &str, values: &J| {
+        let check_port_map = |cx: &mut Ctx<'_>,
+                              part: &str,
+                              ports: &HashMap<&str, &weave_core::declaration::PortDecl>,
+                              values: &J| {
             let Some(values) = values.as_object() else {
                 cx.add(
                     "WL190",
@@ -897,17 +900,16 @@ fn examples(cx: &mut Ctx<'_>) {
                 );
                 return;
             };
+            let label = part.trim_end_matches('s');
             for (key, value) in values {
                 let loc = format!("examples[{i}].{part}.{key}");
-                if let Some(port) = inputs.get(key.as_str())
-                    && part == "inputs"
-                {
+                if let Some(port) = ports.get(key.as_str()) {
                     if !port_value_fits(&port.datatype, value) {
                         cx.add(
                             "WL191",
                             Severity::Error,
                             &loc,
-                            format!("input {key:?} is {}, got {value}", port.datatype),
+                            format!("{label} {key:?} is {}, got {value}", port.datatype),
                         );
                     }
                 } else if !dynamic {
@@ -921,7 +923,7 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         };
         if let Some(values) = obj.get("inputs") {
-            check_port_map(cx, "inputs", values);
+            check_port_map(cx, "inputs", &inputs, values);
         }
         if let Some(values) = obj.get("params") {
             let Some(params_obj) = values.as_object() else {
@@ -944,30 +946,8 @@ fn examples(cx: &mut Ctx<'_>) {
                 }
             }
         }
-        let Some(values) = obj.get("outputs") else { continue };
-        let Some(values) = values.as_object() else {
-            cx.add("WL190", Severity::Error, format!("examples[{i}].outputs"), "outputs is an object");
-            continue;
-        };
-        for (key, value) in values {
-            let loc = format!("examples[{i}].outputs.{key}");
-            if let Some(port) = outputs.get(key.as_str()) {
-                if !port_value_fits(&port.datatype, value) {
-                    cx.add(
-                        "WL191",
-                        Severity::Error,
-                        &loc,
-                        format!("output {key:?} is {}, got {value}", port.datatype),
-                    );
-                }
-            } else if !dynamic {
-                cx.add(
-                    "WL190",
-                    Severity::Error,
-                    format!("examples[{i}].outputs"),
-                    format!("{key:?} is not one of the node's outputs"),
-                );
-            }
+        if let Some(values) = obj.get("outputs") {
+            check_port_map(cx, "outputs", &outputs, values);
         }
     }
 }
@@ -1006,6 +986,9 @@ pub fn doc_gaps(decl: &Declaration) -> Vec<String> {
     if blank(&decl.meta.description) {
         out.push("meta.description".into());
     }
+    if decl.meta.aliases.is_empty() {
+        out.push("meta.aliases".into());
+    }
     for (side, ports) in [("inputs", &decl.inputs), ("outputs", &decl.outputs)] {
         for p in ports {
             if p.description.trim().is_empty() {
@@ -1024,6 +1007,9 @@ pub fn doc_gaps(decl: &Declaration) -> Vec<String> {
         if let Some(options) = &c.options {
             option_gaps(name, "", options, &mut out);
         }
+    }
+    if decl.structure.dynamic && blank(&decl.structure.shape_doc) {
+        out.push("structure.shape_doc".into());
     }
     for fact in &decl.structure.facts {
         if fact.doc.as_deref().is_none_or(|d| d.trim().is_empty()) {
@@ -1118,7 +1104,7 @@ pub fn check_docs(decls: &[Declaration], baseline: &J, opts: &Options) -> Result
                 message: format!(
                     "{kind} is missing documentation for {item}, which the baseline does not list"
                 ),
-                fix: Some("document it, or add it to the baseline with --update-docs-baseline".into()),
+                fix: Some("document the missing item (the baseline may only shrink)".into()),
             });
         }
     }

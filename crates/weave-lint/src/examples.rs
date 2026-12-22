@@ -55,7 +55,6 @@ pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
 pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
     let needs_temp = decls.iter().any(|d| d.kind == "PolarsExcelWriterNode" && !d.examples.is_empty());
-    let _lock = if needs_temp { Some(cwd_lock()) } else { None };
     let _guard = if needs_temp { TempCwd::enter() } else { None };
     for decl in decls {
         let Some(entry) = catalog.get(&decl.kind) else {
@@ -93,17 +92,19 @@ fn cwd_lock() -> std::sync::MutexGuard<'static, ()> {
 struct TempCwd {
     old: PathBuf,
     dir: PathBuf,
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl TempCwd {
     fn enter() -> Option<TempCwd> {
+        let lock = cwd_lock();
         let old = std::env::current_dir().ok()?;
         let n = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("weave-lint-examples-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).ok()?;
         std::env::set_current_dir(&dir).ok()?;
-        Some(TempCwd { old, dir })
+        Some(TempCwd { old, dir, _lock: lock })
     }
 }
 
@@ -265,8 +266,12 @@ fn json_float(v: &J) -> Option<f64> {
 }
 
 fn decode_array(spec: &J) -> Option<Array> {
-    let shape: Vec<usize> =
-        spec.get("shape")?.as_array()?.iter().map(|d| d.as_u64().unwrap_or(0) as usize).collect();
+    let shape: Vec<usize> = spec
+        .get("shape")?
+        .as_array()?
+        .iter()
+        .map(|d| usize::try_from(d.as_u64()?).ok())
+        .collect::<Option<Vec<usize>>>()?;
     let data = spec.get("data")?.as_array()?;
     let dtype = DType::from_name(spec.get("dtype")?.as_str()?)?;
     let floats = || data.iter().map(|x| json_float(x)).collect::<Option<Vec<f64>>>();
@@ -487,5 +492,13 @@ mod tests {
         assert!(differ(&json!("__-inf__"), &Value::Float(f64::NEG_INFINITY), 1e-9).is_none());
         assert!(differ(&json!(u64::MAX), &Value::Int(-1), 1e-9).is_some());
         assert!(differ(&json!(42u64), &Value::Int(42), 1e-9).is_none());
+    }
+
+    #[test]
+    fn decode_array_rejects_negative_or_non_integer_dimensions() {
+        assert!(decode_array(&json!({"dtype": "int64", "shape": [-1], "data": []})).is_none());
+        assert!(decode_array(&json!({"dtype": "int64", "shape": [1.5], "data": []})).is_none());
+        assert!(decode_array(&json!({"dtype": "int64", "shape": ["2"], "data": []})).is_none());
+        assert!(decode_array(&json!({"dtype": "int64", "shape": [2], "data": [1, 2]})).is_some());
     }
 }

@@ -65,7 +65,7 @@ fn a_manifest_is_checked_and_updated() {
 
 const DOCS_DECL: &str = r#"{"format": "weave-declaration-2", "kind": "DocKind",
   "execution": "active",
-  "meta": {"name": "Doc", "class": "Test", "description": "A documented kind."},
+  "meta": {"name": "Doc", "class": "Test", "description": "A documented kind.", "aliases": ["doc"]},
   "ports": {"inputs": [], "outputs": []}, "controls": [],
   "capabilities": [], "examples": [], "state": {"api": 2, "signature": ""}}"#;
 

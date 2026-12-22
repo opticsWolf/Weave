@@ -80,7 +80,7 @@ answers its decisions in the window instead. Other useful flags are `--out`,
 generated crate without building), `--debug` and `--json`. Builds go to
 `~/.weave/cache/compile-target` unless `--target-dir` says otherwise.
 
-A refused graph exits `2` with `WC001`–`WC006` diagnostics; `0` is clean and
+A refused graph exits `2` with `WC001`–`WC005` diagnostics; `0` is clean and
 `1` is an error finding or a failed build.
 
 ## Sidecars
@@ -183,7 +183,7 @@ crates/
 ├── weave-provider/         out-of-process and out-of-build providers: WASM, native, child process
 ├── weave-view/             what the canvas needs from a session, local or over TCP
 ├── weave-dev/              the node developer CLI and the graph compiler
-├── weave-silk/             Silk's node kinds, runtime and `silk.*` control namespace
+├── weave-agent-ui/         native agent surfaces (`weave-agent-ui/1`) over plugin RPCs
 ├── weave-stdlib/           the standard node library
 ├── weave-array/            the array buffer and dtype layer
 ├── weave-numpy/            NumPy ports and kernels, in Rust

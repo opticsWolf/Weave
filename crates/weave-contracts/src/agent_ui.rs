@@ -576,12 +576,15 @@ impl BlobChunk {
         if self.len > MAX_BLOB_CHUNK {
             return Err(Limit::ChunkTooLarge { bytes: self.len });
         }
+        if !self.offset.checked_add(self.len).is_some_and(|end| end <= self.size) {
+            return Err(Limit::BadChunkData);
+        }
         self.bytes().map(|_| ())
     }
 
     /// Whether this chunk reaches the blob's end.
     pub fn last(&self) -> bool {
-        self.offset + self.len >= self.size
+        self.offset.checked_add(self.len).is_none_or(|end| end >= self.size)
     }
 }
 
@@ -1099,5 +1102,24 @@ mod tests {
         assert!(base64::decode("T===").is_none());
         assert!(base64::decode("TQ==TWFu").is_none());
         assert!(base64::decode("T!==").is_none());
+    }
+
+    #[test]
+    fn blob_chunk_bounds_and_overflow() {
+        let hash = BlobHash::from_bytes([0xab; 32]);
+        let ok = BlobChunk::new(hash.clone(), 4, 10, b"hello");
+        assert!(ok.check().is_ok());
+        assert!(!ok.last());
+
+        let exact_end = BlobChunk::new(hash.clone(), 5, 10, b"hello");
+        assert!(exact_end.check().is_ok());
+        assert!(exact_end.last());
+
+        let past_end = BlobChunk::new(hash.clone(), 6, 10, b"hello");
+        assert_eq!(past_end.check(), Err(Limit::BadChunkData));
+
+        let overflow = BlobChunk::new(hash, u64::MAX - 2, u64::MAX, b"hello");
+        assert_eq!(overflow.check(), Err(Limit::BadChunkData));
+        assert!(overflow.last());
     }
 }

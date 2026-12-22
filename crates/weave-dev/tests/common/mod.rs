@@ -6,8 +6,8 @@
 //!
 //! Each gate file used to carry its own copy of these -- the same `Node` and
 //! `Graph` builders, the same `TempDir`, the same `build_cache` and the same
-//! `crates`/`cargo_tree` pair -- and the copies drifted (the `cargo tree`
-//! in `compile_m7_1` had no online fallback where `compile_m7_2`'s had one).
+//! `crates`/`cargo_tree` pair -- and the copies drifted (one gate's `cargo tree`
+//! had no online fallback where `compile_m7_2`'s had one).
 //! They live here once, and each gate keeps only what is its own: the graph
 //! it compiles and the invariants it holds the result to.
 //!

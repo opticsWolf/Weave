@@ -366,7 +366,9 @@ fn check_fact(kind: &str, name: &str, fact: &J, value: &J) -> Result<(), RpcErro
         "float" | "number" => value.as_f64().is_some(),
         "bool" => value.is_boolean(),
         "string" => value.is_string(),
-        "int_list" => value.as_array().is_some_and(|items| items.iter().all(|v| exact_int(v).is_some())),
+        "int_list" => value.as_array().is_some_and(|items| {
+            items.iter().all(|v| v.as_i64().is_some() || v.as_u64().is_some_and(|n| n <= i64::MAX as u64))
+        }),
         "array" | "list" => value.is_array(),
         "" | "any" | "json" => true,
         _ => false,
@@ -378,7 +380,13 @@ fn check_fact(kind: &str, name: &str, fact: &J, value: &J) -> Result<(), RpcErro
     }
     if let Some(options) = fact.get("options").and_then(J::as_array)
         && !options.is_empty()
-        && !options.iter().any(|option| option == value)
+        && !options.iter().any(|option| {
+            if option.is_number() && value.is_number() {
+                number_cmp(value, option) == Some(std::cmp::Ordering::Equal)
+            } else {
+                option == value
+            }
+        })
     {
         let choices: Vec<String> = options.iter().map(J::to_string).collect();
         return Err(RpcError::params(format!(
@@ -530,5 +538,11 @@ mod tests {
         assert!(check_fact("Demo", "shape", &shape, &json!([2, 3])).is_ok());
         assert!(check_fact("Demo", "shape", &shape, &json!([2, "x"])).is_err());
         assert!(check_fact("Demo", "shape", &shape, &json!(3)).is_err());
+        assert!(check_fact("Demo", "shape", &shape, &json!([u64::MAX])).is_err());
+
+        let num_opt = json!({"type": "number", "options": [1, 2.5]});
+        assert!(check_fact("Demo", "k", &num_opt, &json!(1.0)).is_ok());
+        assert!(check_fact("Demo", "k", &num_opt, &json!(2.5)).is_ok());
+        assert!(check_fact("Demo", "k", &num_opt, &json!(3.0)).is_err());
     }
 }

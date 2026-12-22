@@ -291,6 +291,9 @@ pub struct AgentBodyState {
     pub pending_decisions: usize,
     /// `transcript` frames seen in this run.
     pub frames: usize,
+    /// Malformed `transcript` or `decisions` payloads skipped when reading
+    /// the node's live frames and displays.
+    pub skipped: usize,
 }
 
 /// The latest-output tail an agent body keeps, in bytes.
@@ -317,6 +320,7 @@ impl AgentBodyState {
     ) -> Self {
         let mut latest = String::new();
         let mut frames = 0;
+        let mut skipped = 0;
         for (port, value) in streams {
             if port != agent_ui::TRANSCRIPT_PORT {
                 continue;
@@ -338,13 +342,19 @@ impl AgentBodyState {
                         latest = content.shown().to_string();
                     }
                 }
-                Err(_) => {}
+                Err(_) => skipped += 1,
             }
         }
-        let pending_decisions = displays
-            .get(agent_ui::DECISIONS_DISPLAY)
-            .and_then(|v| serde_json::from_value::<DecisionsEvent>(v.clone()).ok())
-            .map_or(0, |e| e.pending.len());
+        let pending_decisions = match displays.get(agent_ui::DECISIONS_DISPLAY) {
+            None => 0,
+            Some(v) => match serde_json::from_value::<DecisionsEvent>(v.clone()) {
+                Ok(event) => event.pending.len(),
+                Err(_) => {
+                    skipped += 1;
+                    0
+                }
+            },
+        };
         let running =
             matches!(state, "computing" | "running" | "queued") || progress.is_some_and(|p| p < 100);
         AgentBodyState {
@@ -354,6 +364,7 @@ impl AgentBodyState {
             latest: tail(&latest, LATEST_TAIL).to_string(),
             pending_decisions,
             frames,
+            skipped,
         }
     }
 
@@ -365,6 +376,9 @@ impl AgentBodyState {
         }
         if self.pending_decisions > 0 {
             line.push_str(&format!(" · {} waiting on you", self.pending_decisions));
+        }
+        if self.skipped > 0 {
+            line.push_str(&format!(" · {} malformed", self.skipped));
         }
         line
     }

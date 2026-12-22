@@ -170,9 +170,9 @@ impl NativeSession {
     }
 
     /// [`NativeSession::with_plugins`], with *extend* run over the native
-    /// catalog before it is wrapped: another crate's kinds — `weave-silk`'s
-    /// thirty-eight — join the host's in the same document, so a plugin
-    /// set's nodes and a Silk node can be wired to each other.
+    /// catalog before it is wrapped: another crate's kinds join the host's in
+    /// the same document, so a plugin set's nodes and host nodes can be wired
+    /// to each other.
     #[cfg(feature = "plugins")]
     pub fn with_plugins_and(
         roots: Vec<std::path::PathBuf>,
