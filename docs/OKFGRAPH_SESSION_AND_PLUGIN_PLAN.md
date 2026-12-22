@@ -5,6 +5,7 @@
 *Revised again 2026-12-20 after review. Added: crash recovery (§3.5), the M1 latency bar (§4.4), compatibility pairings (§7.5), CodeRadar project eviction and leases (§10.2), and large content in the UI (§9.3).*
 *Names (D8): OKFgraph is Brocart and the CodeRadar plugin is Craie in anything a Weave user sees.*
 *Revised 2026-12-21: Canette (D9, §4.6), one general plugin repo for Craie and `embroider` (D10, §10.1), and one shared ONNX inference host (D11, §10.6, milestone M4a).*
+*Revised 2026-12-22 after cross-repo review: shared loopback `embroider` access (D13, §10.6/§10.8), `weave-plugin 1.3` plugin-declared port types and built-in `dirpath_list` (D14, §7.5), OKFgraph 0.21.2 HTTP embedding backend (0.21.3 for M8), and M4b/M5/M8 status updates.*
 
 | Repo | Base for this plan |
 |---|---|
@@ -52,6 +53,8 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 | D10 | **One general repo for Weave's own plugins, `opticsWolf/weave-plugins` (public, created 2026-12-21).** It holds Craie, `embroider` and bobine, and later first-party plugins, under one roof (§10.1). Silk is not in it: Silk keeps its own repo and ships its own plugin set (§8). Decided 2026-12-21. |
 | D11 | **One inference host: `embroider`, a service plugin in the general repo** (§10.6). It replaces the model half of Silk's `silk-onnx-serve`; bobine's converter becomes its own plugin (O7). These two are the only components that use ONNX Runtime, and they share one copy of the library: both pin `ort =2.0.0-rc.13` with `load-dynamic`, the library ships inside `embroider`'s archive, and the bobine plugin requires that plugin and loads the library from its install directory. Craie and Silk both require `embroider` and reach it over the OpenAI-style `POST /v1/embeddings` (plus rerank and image embeddings) it already serves. Weave, Craie and Silk ban `ort` in their dependency checks. One process means one ONNX Runtime library on disk, one copy of each model in memory, and one embedding model for every vector written into Brocart. Decided 2026-12-21. |
 | D12 | **Brocart (the full OKFgraph server) becomes its own plugin, `opticswolf/brocart`, in `weave-plugins`** (§10.8). It owns the knowledge graphs the way Craie owns code databases: Silk, Craie, the `okf` CLI and IDEs attach to it, and the Brocart node kinds move out of Silk. Its embeddings come from `embroider` over `/v1/embeddings`, not from an ONNX Runtime linked into `okf` (D11). **Canette stays as it is:** a separate lean binary that Silk starts for the session database (transcripts, plans and tasks, run history), shipped next to Silk; it is not linked into Silk. Decided 2026-12-21. |
+| D13 | **Shared loopback `embroider` access** (§10.6, §10.8). On loopback (`127.0.0.1` / `::1`), `embroider`'s admin routes (`/admin/load`, `/admin/unload`) do not require a bearer token, so Silk, Brocart and later Craie can share one running `embroider` process regardless of which client started it. A bearer token (`--token-stdin`) is mandatory whenever `embroider` listens on a non-loopback interface. Idle model eviction runs in `--weave-node` service mode as well as standalone, `POST /admin/shutdown` is refused with `403` in service mode, and Brocart unloads its view pins when a graph closes. Decided 2026-12-22. |
+| D14 | **Plugin-declared port types (`weave-plugin 1.3`) and built-in `dirpath_list`** (§7.5). `dirpath_list` is a built-in `weave-core` type (id 123, base `list`) rather than a Silk-only type. `weave-plugin 1.3` adds `[[port_type]]` so plugins can declare their own typed handles (Brocart declares `okf_graph`, base `dict`). `embroider` and `bobine` stay on `weave-plugin 1.2` (whose schema accepts `weave-node 2.x`) because they declare no custom port types and remain compatible with `1.2` hosts. Until M7 removes `weave-silk`, `TypeRegistry::register_declared` adopts unclaimed host custom types in place so compiled-in Silk and Brocart coexist without a WL330 collision. Decided 2026-12-22. |
 
 **Open questions:**
 
@@ -409,6 +412,10 @@ A set may claim one RPC namespace (`[plugin] rpc = "silk"`, `rpc = "craie"`). Tw
 - **At load**, the host checks the same pairing against the manifest and the handshake. A mismatch is a load error naming both versions, never a silent downgrade.
 - **CI** (in Weave, Silk and `craie`) checks that `plugins.json` is consistent: every `requires` resolves, and every `calls` contract is served by a version in range. The docs get a generated table of which `craie` pairs with which Silk and Weave release.
 
+**Manifest formats (`weave-plugin 1.2` and `1.3`, D14):**
+- `weave-plugin 1.2` accepts both `weave-node 1.4+` and `weave-node 2.x`. Plugins that only use built-in port types (`embroider`, `bobine`) stay on `1.2`.
+- `weave-plugin 1.3` adds `[[port_type]]` (`name`, `base`, `description`, `encoding`, `required_keys`, `schema`), registered in the engine's `TypeRegistry` on load (and unregistered on unload) so plugins like Brocart (`okf_graph`) stay strongly typed without `weave-silk`. Older `1.2`-only hosts fail fast on version mismatch instead of silently degrading ports to `generic`.
+
 ### 7.6 UI surface declarations
 
 A set may declare which native UI it needs (the surfaces are defined in §9):
@@ -630,9 +637,9 @@ What moves: Silk's `bins/silk-onnx-serve` (its HTTP routes, model registry and l
 | `embroider --weave-node` | Weave's plugin host (`mode = "service"`) | the HTTP model wire on a loopback port, published to the sets that require it |
 | `embroider --listen <addr>` | standalone Silk or `craie serve` | the same wire, with no Weave |
 
-- **Wire:** unchanged from `silk-onnx-serve`: `GET /health`, `GET /v1/models`, `POST /v1/embeddings`, `POST /v1/images/embeddings`, `POST /v1/rerank`, the admin routes behind their guard. The converter route leaves (§10.7).
+- **Wire:** unchanged from `silk-onnx-serve`: `GET /health`, `GET /v1/models`, `POST /v1/embeddings`, `POST /v1/images/embeddings`, `POST /v1/rerank`, plus the admin routes. Per D13 (2026-12-22), admin routes are open on loopback (`127.0.0.1` / `::1`) so Silk, Brocart and Craie can share one host without token lock-out, while `--token-stdin` is mandatory on non-loopback binds and `POST /admin/shutdown` returns `403` in `--weave-node` service mode. The converter route leaves (§10.7).
 - **Finding it:** under Weave, the host passes the service's address to sets that require it (a weave-node 1.4 hello field or a `control` call; settled in M4a). Standalone clients look for a running one through a discovery file in the user's state directory, and start one if there is none; a second start finds the first and exits.
-- **Models:** loaded on first request and unloaded after an idle time, so a loaded set with no model in use costs one small process. Both Craie and Silk name the model by its embroider id; a request for a different model than the one Brocart's vectors were built with is refused by the client (CodeRadar's pin check), not silently mixed.
+- **Models:** loaded on first request and unloaded after an idle time in both standalone and `--weave-node` service mode (D13), so a loaded set with no model in use costs one small process. Both Craie and Silk name the model by its embroider id; a request for a different model than the one Brocart's vectors were built with is refused by the client (CodeRadar's pin check), not silently mixed.
 - **ONNX Runtime:** shipped once, inside this plugin's archive, loaded with `load-dynamic`. GPU execution providers are per-platform archive variants, not separate plugins.
 
 Acceptance:
@@ -669,6 +676,12 @@ Acceptance:
 - The moved node kinds pass their `-2` examples (D2) and Silk's knowledge tools pass against the plugin.
 - Release `brocart-v0.1.0` with Windows, Linux and macOS zip archives and SHA-256s.
 
+As built (2026-12-22):
+- **OKFgraph:** `v0.21.2` tagged on `main` with the HTTP embedding backend (`http-embed` feature, zero `ort`); follow-up hardening and polish landed on `dev_weave` (`52c7e80`), so M8 will release **OKFgraph 0.21.3**.
+- **Brocart** (`weave-plugins` `main` @ `0f3dba2`): targets `weave-plugin 1.3` and `weave-node 2.0`, declares `[[port_type]]` `okf_graph` (D14), uses `POST /admin/load` / `POST /admin/unload` with refcounted view pins released on graph close (D13), and shares common service/admin/discovery plumbing in `plugin-common`.
+- **Silk** (`dev_okfgraph` @ `be0f2b2`): `SilkRuntime` owns and shuts down the `Brocart` client, and `silk.okf_tools` wires `agent::knowledge_tools` through it in both agent and orchestrator runs (correcting the earlier M4b report where Brocart was only exercised by the gated live test).
+- **Catalog:** `Weave/packaging/plugins.json` still lists `embroider` and `bobine` 0.1.0 on `weave-node 1.4`; updating it with `brocart 0.1.0` and new zip SHA-256 digests waits for the M8 release tags.
+
 ## 11. Dependency refresh (milestone M0, started)
 
 | Item | State |
@@ -695,12 +708,12 @@ Acceptance:
 | **M2** | Silk, Weave | session store on OKFgraph; Macrame removed (§5). Works with today's compiled-in Silk. | M1 |
 | **M3** | CodeRadar | features, library API, serde types, concurrency; released 0.18.0, then 0.19.0 with multi-project engines (on crates.io 2026-12-21) (§6) | — |
 | **M4a** | weave-plugins, Silk | create the general plugin repo (§10.1); split `silk-onnx-serve` into `embroider` (§10.6) and the bobine plugin (§10.7), both with service and standalone modes and discovery; Silk drops the binary; release both. Repo, both plugins and the Silk side done 2026-12-21; releases wait on zip archives for every platform (Weave's installer unpacks zip only) | M5 |
-| **M4** | weave-plugins (Craie) | Craie v0.1.0 in the general repo: service mode, `rpc = "craie"`, standalone `serve` mode, node kinds, embeddings over `embroider`; CodeRadar multi-project steps 5–6; no MCP (§10) | M3 (CodeRadar 0.19), M4a, M5 |
-| **M4b** | weave-plugins (Brocart), OKFgraph, Silk | Brocart v0.1.0: the knowledge-graph plugin with embeddings over `embroider` (an HTTP embedding backend in OKFgraph), the Brocart node kinds moved out of Silk under `brocart.*`, Silk's knowledge tools over RPC (§10.8, D12) | M4a, M5, D1 |
-| **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5) | — |
+| **M4** | weave-plugins (Craie) | Craie v0.1.0 in the general repo: service mode, `rpc = "craie"`, standalone `serve` mode, node kinds, embeddings over `embroider`; CodeRadar multi-project steps 5–6; no MCP (§10). Easier after 2026-12-22 fixes: MCP `plugin_tool` preserves underscore RPC names (`craie.dead_code`), shared `embroider` works on loopback (D13), and `plugin-common` carries shared service/admin/discovery plumbing | M3 (CodeRadar 0.19), M4a, M5 |
+| **M4b** | weave-plugins (Brocart), OKFgraph, Silk | Brocart v0.1.0: the knowledge-graph plugin with embeddings over `embroider` (`http-embed` in OKFgraph 0.21.2 + `dev_weave` fixes for 0.21.3), Brocart node kinds on `weave-declaration-2` / `weave-plugin 1.3` (`okf_graph` port type, D14), Silk runtime and knowledge tools wired over RPC (§10.8, D12, D13). **Done 2026-12-22** (catalog entry and zip hashes wait for M8 release tags) | M4a, M5, D1 |
+| **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5). **Done**; hardened 2026-12-22 (non-blocking cancel queue, multi-slot pending exchanges, safe `swap` pause/resume, bounded worker pools with FIFO events, explicit `"error": null` handling, MCP underscore routing) | — |
 | **M6** | Weave, Lace-gpui | `weave-agent-ui/1` contract, generic Lace widgets, `crates/weave-agent-ui` with a fake-plugin test (§9.1–§9.4 steps 1–3) | M5 |
-| **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed, the V6 Silk class tables and `WC006` deleted (§8, §9.4 steps 4–5) | M1b, M2, M4, M4a, M5, M6 |
-| **M8** | all | releases: Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.1.x, bobine 0.1.x, brocart 0.1.x, with `packaging/plugins.json` pairing them and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
+| **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed (now port-type safe via D14), the V6 Silk class tables and `WC006` deleted (§8, §9.4 steps 4–5) | M1b, M2, M4, M4a, M5, M6 |
+| **M8** | all | releases: OKFgraph 0.21.3, Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.2.x, bobine 0.2.x, brocart 0.1.0 (`weave-plugin 1.3`), with `packaging/plugins.json` pairing them (updated off `weave-node 1.4` with real zip SHA-256 digests) and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
 
 Dropped from the first version of this plan: the stage-1 `silk-weave-ui` pack, the stage-2 `weave-ui 1` declarative protocol, and the old M8/M9.
 

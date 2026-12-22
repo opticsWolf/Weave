@@ -1,6 +1,6 @@
-# Node declarations for agents: `weave-declaration-2` (draft 2)
+# Node declarations for agents: `weave-declaration-2`
 
-Status: draft 2, 2026-12-21. Goal: an agent (Silk first) can tell what a node is *for* and how to use it correctly, not only how to drive it.
+Status: `weave-declaration 2.0` stable, `weave-node 2.0` stable, `weave-control 1.1` draft (behind `WEAVE_CONTRACT_DRAFTS`), updated 2026-12-22. Goal: an agent (Silk first) can tell what a node is *for* and how to use it correctly, not only how to drive it.
 
 Principle: this is an early preview with no saved graphs to keep, so there is **one path and no shims**. There is one source per declaration, one representation per value, and derived fields are computed when read, never stored. Old readers fail loudly on the new format.
 
@@ -128,12 +128,13 @@ Choices made in this schema, against the proposal it came from:
 | `types.describe` | `only?` | per type: `description`, `encoding` with a literal example, `casts` (`lossless\|lossy\|elementwise` per target), `generic` |
 | `node.set`, `graph.apply` | unchanged | refuse an unknown choice value with the valid `{value, label}` list |
 
-**Silk:** `silk-tools/src/graph.rs` drops the eager full fetch and gains three tools:
-- `find_kinds(query, class?, only?)`;
+**Silk:** `silk-tools/src/graph.rs` drops the eager full fetch and gains four tools:
+- `find_kinds(query?, class?, only?, limit?, offset?, detail?)`;
 - `describe_kind(kind)`;
-- `preview_kind(kind, facts)`.
+- `preview_kind(kind, facts)`;
+- `press_node_action(id, action, approved?)` (enforces `configure` node access control).
 
-Silk refuses unplaceable kinds from `availability`. It asks before running `destructive` nodes or nodes with `writes` set.
+Silk refuses unplaceable kinds from `availability`. Its graph tools (`evaluate`, `read` with `evaluate=true`, and `press_node_action`) refuse `destructive` nodes or nodes with `writes` set (`needs_approval`) unless explicitly overridden with `approved: true`.
 
 ## 5. Examples and verification
 
@@ -151,9 +152,9 @@ Silk refuses unplaceable kinds from `availability`. It asks before running `dest
 | Phase | Scope | Hand work |
 |---|---|---|
 | **D0** | Baseline: a fixed headless task set run by Silk against Weave. It covers 2 dynamic kinds, 1 choice-heavy kind, 1 file-writing kind and 1 unavailable plugin kind. Record pass rate, tokens and invalid-parameter errors. Runs on today's in-tree `crates/weave-silk` toolbox. | none |
-| **D1** | Contract: `weave-declaration-2` schema and reader; weave-node 2.0; weave-control 1.1 methods; choice tokens (282 values renamed by script, reviewed, `samples.json` and `structures.json` rewritten to match); the index default; `kind.describe` and `kind.preview`; `availability`; SDKs and codegen; Silk's three tools; Silk's `silk-nodes` and the weave-plugins skeletons on `-2`. | low |
+| **D1** | **Done (2026-12-22).** Contract: `weave-declaration 2.0` promoted to Stable; `weave-node 2.0` Stable; `weave-control 1.1` draft methods; choice tokens (282 values renamed by script, reviewed, `samples.json` and `structures.json` rewritten to match); the index default; `kind.describe` and `kind.preview`; `availability`; SDKs and codegen; Silk's four tools (`find_kinds`, `describe_kind`, `preview_kind`, `press_node_action`) plus runtime `effects` approval gating with `approved=true` override; Silk's `silk-nodes` and the weave-plugins manifests/declarations on `-2`. | low |
 | **D2** | Examples from samples, with Tier 1 and Tier 2 lint in CI. | none |
-| **D3** | `types.describe` in the engine type registry; `structure.facts` and `shape_doc` for the 23 dynamic kinds. | small |
+| **D3** | **Partly done (2026-12-22).** `types.describe` is implemented in `weave-control 1.1` and covers built-in types (including `dirpath_list`) plus `weave-plugin 1.3` plugin-declared port types (e.g., `okf_graph`). **Still missing:** populating `structure.facts` and `shape_doc` for the 23 dynamic kinds and validating/returning them in `kind.preview`. | small |
 | **D4** | Summaries, descriptions, aliases, port, control, option and action docs; `effects` on the file readers and writers; the doc ratchet. | most (LLM draft, review per crate) |
 | **D5** | Re-run D0 after each phase and compare. | none |
 
