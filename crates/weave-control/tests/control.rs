@@ -3916,3 +3916,17 @@ fn graph_apply_tracks_add_node_and_chained_two_key_fact_changes() {
         .unwrap_err();
     assert_eq!(err.code, RpcError::REFUSED, "{err}");
 }
+
+#[test]
+fn graph_kinds_refuses_non_string_entries_in_only() {
+    let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
+    for bad in [
+        json!({"only": ["weave.core.constant", 42]}),
+        json!({"only": [null]}),
+        json!({"only": [{"kind": "weave.core.constant"}]}),
+    ] {
+        let err = call(&mut c, &mut s, "graph.kinds", bad.clone()).unwrap_err();
+        assert_eq!(err.code, RpcError::INVALID_PARAMS, "{bad}: {err}");
+        assert!(err.message.contains("list of strings"), "{bad}: {err}");
+    }
+}

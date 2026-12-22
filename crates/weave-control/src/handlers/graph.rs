@@ -123,7 +123,13 @@ pub(crate) fn graph_kinds(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
         && !v.is_null()
     {
         let only = v.as_array().ok_or_else(|| RpcError::params("graph.kinds: \"only\" must be a list"))?;
-        let only: Vec<&str> = only.iter().filter_map(J::as_str).collect();
+        let only: Vec<&str> = only
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .ok_or_else(|| RpcError::params("graph.kinds: \"only\" must be a list of strings"))
+            })
+            .collect::<Result<_, _>>()?;
         kinds.retain(|d| d["kind"].as_str().is_some_and(|k| only.contains(&k)));
     }
     if let Some(class) = class.filter(|c| !c.trim().is_empty()) {

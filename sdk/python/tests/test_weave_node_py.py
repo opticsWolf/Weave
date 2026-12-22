@@ -705,5 +705,48 @@ class WeaveCoexistenceTest(unittest.TestCase):
         self.assertTrue(Path(where).is_relative_to(SRC / "weave_node"), where)
 
 
+class PackageServiceWorkerTest(unittest.TestCase):
+    """A package ``__init__.py`` component retains its service hooks."""
+
+    def test_package_init_service_keeps_rpc_handler(self):
+        folder = Path(tempfile.mkdtemp(prefix="weave-node-pkg-svc-"))
+        self.addCleanup(_remove, folder)
+        pkg = folder / "sample_pkg_svc"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text(
+            "WEAVE_CONTRACTS = {'sample': '1.0'}\n"
+            "def weave_rpc(method, params, cancelled, control):\n"
+            "    return {'method': method, 'params': params}\n",
+            encoding="utf-8",
+        )
+        in_buf = io.BytesIO()
+        for header in (
+            {"op": "rpc", "id": 1, "method": "sample.ping", "params": {"ok": True}},
+            {"op": "bye"},
+        ):
+            wire.write_frame(in_buf, header)
+        env = child_env(WEAVE_NODE_SERVICE="1")
+        done = subprocess.run(
+            [sys.executable, "-m", "weave_node.worker", str(pkg / "__init__.py")],
+            input=in_buf.getvalue(),
+            capture_output=True,
+            timeout=30,
+            env=env,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        out_buf = io.BytesIO(done.stdout)
+        headers = []
+        while True:
+            frame = wire.read_frame(out_buf)
+            if frame is None:
+                break
+            headers.append(frame[0])
+        self.assertTrue(any(h.get("op") == "hello" and h.get("contracts") == {"sample": "1.0"} for h in headers), headers)
+        self.assertTrue(
+            any(h.get("op") == "rpc_result" and h.get("id") == 1 and h.get("result") == {"method": "sample.ping", "params": {"ok": True}} for h in headers),
+            headers,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

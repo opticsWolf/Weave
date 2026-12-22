@@ -4,6 +4,11 @@
 //! A fixed-size worker pool for jobs that must not spawn a thread each:
 //! plugin RPC forwarding and cross-plugin control calls wait on a bounded
 //! number of workers instead of letting concurrent requests grow threads.
+//!
+//! Trade-off: the queue is unbounded so submission never blocks the caller
+//! (preventing control-loop stalls), but deep re-entrant cross-plugin call
+//! chains that saturate all worker threads can deadlock if a queued callee
+//! waits on the same pool as its caller.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};

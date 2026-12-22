@@ -219,7 +219,56 @@ pub fn serve_service(plugin: &'static Plugin, options: ServiceOptions) -> ! {
 
 type PendingRpcs = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
+/// Per-compute cancel flags keyed in arrival order so a pipelined `compute`
+/// frame never resets or steals the cancel flag of a prior queued/active run.
+#[derive(Default)]
+struct ComputeCancels {
+    queue: VecDeque<(u64, Arc<AtomicBool>)>,
+}
+
+impl ComputeCancels {
+    fn push(&mut self, instance: u64) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.queue.push_back((instance, flag.clone()));
+        flag
+    }
+
+    fn cancel(&mut self, instance: Option<u64>) -> bool {
+        match instance {
+            Some(id) => {
+                let mut matched = false;
+                for (queued, flag) in &self.queue {
+                    if *queued == id {
+                        flag.store(true, Ordering::Release);
+                        matched = true;
+                    }
+                }
+                matched
+            }
+            None => {
+                if let Some((_, flag)) = self.queue.front() {
+                    flag.store(true, Ordering::Release);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    fn remove(&mut self, flag: &Arc<AtomicBool>) {
+        if let Some(index) = self.queue.iter().position(|(_, entry)| Arc::ptr_eq(entry, flag)) {
+            self.queue.remove(index);
+        }
+    }
+}
+
 /// A fixed-size worker pool for incoming plugin RPCs.
+///
+/// Trade-off: the queue is unbounded so the reader thread never blocks when
+/// submitting incoming RPCs, but deep re-entrant cross-plugin call chains
+/// that occupy all 8 workers can deadlock if a queued callee needs a worker
+/// held by its caller.
 struct WorkPool {
     shared: Arc<(Mutex<VecDeque<Box<dyn FnOnce() + Send + 'static>>>, Condvar)>,
     workers: usize,
@@ -398,18 +447,16 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
     send(&out, &hello, &[]);
 
     // A reader thread, so a cancel arrives while a compute runs.
-    let cancel = Arc::new(AtomicBool::new(false));
-    let active_compute = Arc::new(AtomicU64::new(0));
+    let compute_cancels = Arc::new(Mutex::new(ComputeCancels::default()));
     let detached = PendingRpcs::default();
     let events = service.as_ref().and_then(|options| options.event).map(event_worker);
     let control = ControlClient { out: out.clone(), pending: Default::default(), events };
     let detach_handler = service.as_ref().and_then(|options| options.detached);
-    let (tx, rx) = mpsc::channel::<(Json, Vec<u8>)>();
+    let (tx, rx) = mpsc::channel::<(Json, Vec<u8>, Option<Arc<AtomicBool>>)>();
     {
-        let cancel = cancel.clone();
         let out = out.clone();
         let detached = detached.clone();
-        let active_compute = active_compute.clone();
+        let compute_cancels = compute_cancels.clone();
         let control = control.clone();
         std::thread::spawn(move || {
             let mut input = BufReader::new(io::stdin());
@@ -430,23 +477,26 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                         .and_then(|id| detached.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned())
                     {
                         flag.store(true, Ordering::Release);
-                    } else if instance.is_none_or(|id| id == active_compute.load(Ordering::Acquire)) {
-                        cancel.store(true, Ordering::Release);
+                    } else {
+                        compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).cancel(instance);
                     }
                     continue;
                 }
-                if header["op"] == "compute" {
-                    active_compute.store(instance.unwrap_or(0), Ordering::Release);
-                    cancel.store(false, Ordering::Release);
-                }
-                if tx.send((header, payload)).is_err() || bye {
+                let slot_cancel = if header["op"] == "compute" {
+                    Some(
+                        compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).push(instance.unwrap_or(0)),
+                    )
+                } else {
+                    None
+                };
+                if tx.send((header, payload, slot_cancel)).is_err() || bye {
                     break;
                 }
             }
         });
     }
 
-    while let Ok((header, payload)) = rx.recv() {
+    while let Ok((header, payload, slot_cancel)) = rx.recv() {
         match header["op"].as_str().unwrap_or("") {
             "describe" => {
                 send(&out, &json!({"op": "declarations", "declarations": plugin.declarations()}), &[])
@@ -457,6 +507,7 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                 }
             }
             "compute" => {
+                let cancel = slot_cancel.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
                 let run = || -> Result<Option<(Json, Outgoing)>, String> {
                     let kind = header["kind"].as_str().ok_or("compute without a kind")?;
                     let ports = wire::read_values(&header["inputs"], &payload)?;
@@ -484,7 +535,9 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                     let values = outgoing.values(&outputs.0).inspect_err(|_| outgoing.discard())?;
                     Ok(Some((values, outgoing)))
                 };
-                match run() {
+                let outcome = run();
+                compute_cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&cancel);
+                match outcome {
                     Ok(None) => {}
                     Ok(Some((values, outgoing))) => {
                         send(&out, &json!({"op": "result", "outputs": values}), &outgoing.payload)
@@ -685,5 +738,24 @@ mod tests {
             assert_eq!(header["op"], expected);
             assert_eq!(header["instance"], 42);
         }
+    }
+
+    #[test]
+    fn queued_compute_does_not_reset_or_steal_prior_cancel_flag() {
+        let mut cancels = ComputeCancels::default();
+        let first = cancels.push(1);
+        let second = cancels.push(2);
+
+        // Cancelling instance 1 hits only the first flag, even though 2 was queued.
+        assert!(cancels.cancel(Some(1)));
+        assert!(first.load(Ordering::Acquire));
+        assert!(!second.load(Ordering::Acquire));
+
+        // After instance 1 finishes, an untargeted cancel hits instance 2.
+        cancels.remove(&first);
+        assert!(cancels.cancel(None));
+        assert!(second.load(Ordering::Acquire));
+        cancels.remove(&second);
+        assert!(!cancels.cancel(None));
     }
 }

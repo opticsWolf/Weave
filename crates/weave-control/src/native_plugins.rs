@@ -204,6 +204,7 @@ impl Plugins {
         }
         let mut asker = Answer(self.grant_new);
         let report = self.host.load(&roots, &mut self.components, &mut asker);
+        self.prune_unloaded();
         for s in &report.sets {
             if s.outcome == weave_plugin::Outcome::Refused {
                 self.refused.insert(s.id.clone(), s.to_json());
@@ -302,6 +303,9 @@ impl Plugins {
             .loaded
             .iter()
             .filter_map(|(id, loaded)| {
+                if loaded.granted.control.is_empty() {
+                    return None;
+                }
                 let component = loaded.components.iter().find(|c| c.component.service)?;
                 let endpoint =
                     self.components.backend_for(id, &component.component.id)?.service_endpoint()?;
@@ -338,7 +342,14 @@ impl Plugins {
         };
         let reports: Vec<J> =
             targets.iter().map(|(s, c)| self.host.reload(s, c, &mut self.components).to_json()).collect();
+        self.prune_unloaded();
         Ok(json!({"reports": reports}))
+    }
+
+    fn prune_unloaded(&mut self) {
+        for decl in self.components.registry.declarations() {
+            self.unloaded.remove(&decl.kind);
+        }
     }
 
     pub(crate) fn pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {

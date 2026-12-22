@@ -687,8 +687,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         # A package's __init__.py: a set's ``python`` component (its
         # ``module``) served in a worker, every module of it.
         service = os.environ.get("WEAVE_NODE_SERVICE") == "1"
-        module = None if target.name == "__init__.py" else load(target)
-        defs = package_definitions(target.parent) if module is None else definitions(module)
+        if target.name == "__init__.py":
+            # Import the package once under its real dotted name so relative
+            # imports work, then recover the package module for service hooks.
+            defs = package_definitions(target.parent)
+            pkg = target.parent.resolve()
+            parts = [pkg.name]
+            while (pkg.parent / "__init__.py").is_file():
+                pkg = pkg.parent
+                parts.append(pkg.name)
+            parts.reverse()
+            module = sys.modules.get(".".join(parts))
+        else:
+            module = load(target)
+            defs = definitions(module)
         if not defs and not (service and callable(getattr(module, "weave_rpc", None))):
             print(f"{target}: defines no NodeDef or @node nodes (Qt node classes need the "
                   "Python host)", file=sys.stderr)

@@ -231,7 +231,7 @@ struct PortsDecl {
 }
 
 #[derive(Serialize, Deserialize, Default)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct DeclarationWire {
     format: String,
     kind: String,
@@ -305,13 +305,14 @@ struct DeclarationWireRef<'a> {
 
 impl<'de> Deserialize<'de> for Declaration {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = DeclarationWire::deserialize(deserializer)?;
-        if wire.format != FORMAT {
+        let value = J::deserialize(deserializer)?;
+        let format = value.get("format").and_then(J::as_str).unwrap_or("");
+        if format != FORMAT {
             return Err(serde::de::Error::custom(format!(
-                "unsupported declaration format {:?}: this reader reads {FORMAT:?}",
-                wire.format
+                "unsupported declaration format {format:?}: this reader reads {FORMAT:?}"
             )));
         }
+        let wire: DeclarationWire = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
         Ok(Declaration {
             format: wire.format,
             kind: wire.kind,
@@ -937,6 +938,13 @@ mod tests {
         .to_string();
         assert!(err.contains("weave-declaration-1"), "{err}");
         assert!(err.contains(FORMAT), "{err}");
+
+        let unknown = serde_json::from_str::<Declaration>(
+            r#"{"format":"weave-declaration-2","kind":"New","bogus":true}"#,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(unknown.contains("unknown field") && unknown.contains("bogus"), "{unknown}");
     }
 
     #[test]

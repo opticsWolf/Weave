@@ -627,10 +627,30 @@ impl<'a> Selection<'a> {
     }
 }
 
+fn file_url_path_for(url: &str, windows: bool) -> Option<String> {
+    let rest = url.strip_prefix("file://")?;
+    if !windows {
+        if let Some(local) = rest.strip_prefix("localhost/") {
+            return Some(format!("/{local}"));
+        }
+        return Some(rest.to_string());
+    }
+    let rest = rest.strip_prefix("localhost/").map(|s| format!("/{s}")).unwrap_or_else(|| rest.to_string());
+    if rest.starts_with("//") {
+        return Some(rest);
+    }
+    if let Some(after_slash) = rest.strip_prefix('/') {
+        let bytes = after_slash.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return Some(after_slash.to_string());
+        }
+        return Some(rest);
+    }
+    Some(format!("//{rest}"))
+}
+
 fn fetch(url: &str, file: &Path) -> Result<(), String> {
-    if let Some(path) = url.strip_prefix("file://") {
-        #[cfg(windows)]
-        let path = path.strip_prefix('/').unwrap_or(path);
+    if let Some(path) = file_url_path_for(url, cfg!(windows)) {
         fs::copy(path, file).map_err(|error| format!("{url}: {error}"))?;
         return Ok(());
     }
@@ -726,5 +746,29 @@ mod tests {
         assert!(error.contains("restored the previous installation"), "{error}");
         assert_eq!(fs::read_to_string(install.join("old.txt")).unwrap(), "old install");
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn file_url_path_handles_windows_drive_localhost_and_unc_paths() {
+        assert_eq!(file_url_path_for("file:///C:/tmp/craie.zip", true).as_deref(), Some("C:/tmp/craie.zip"));
+        assert_eq!(
+            file_url_path_for("file://localhost/C:/tmp/craie.zip", true).as_deref(),
+            Some("C:/tmp/craie.zip")
+        );
+        assert_eq!(
+            file_url_path_for("file://server/share/craie.zip", true).as_deref(),
+            Some("//server/share/craie.zip")
+        );
+        assert_eq!(
+            file_url_path_for("file:////server/share/craie.zip", true).as_deref(),
+            Some("//server/share/craie.zip")
+        );
+        assert_eq!(file_url_path_for("file:///tmp/craie.zip", true).as_deref(), Some("/tmp/craie.zip"));
+        assert_eq!(file_url_path_for("file:///tmp/craie.zip", false).as_deref(), Some("/tmp/craie.zip"));
+        assert_eq!(
+            file_url_path_for("file://localhost/tmp/craie.zip", false).as_deref(),
+            Some("/tmp/craie.zip")
+        );
+        assert_eq!(file_url_path_for("https://example.com/craie.zip", true), None);
     }
 }

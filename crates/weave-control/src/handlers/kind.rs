@@ -232,6 +232,7 @@ fn type_encoding(name: &str) -> String {
 
 /// Whether a cast from *source* to *target* widens without losing
 /// information (a numeric widening or a primitive rendered as text).
+/// Note: `("int", "float")` is exact only for `|n| <= 2^53` (IEEE 754 `f64`).
 fn widening(source: &str, target: &str) -> bool {
     matches!(
         (source, target),
@@ -347,6 +348,17 @@ pub(crate) fn kind_describe(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>
     Ok(out)
 }
 
+fn exact_int(value: &J) -> Option<i128> {
+    value.as_i64().map(i128::from).or_else(|| value.as_u64().map(i128::from))
+}
+
+fn number_cmp(value: &J, bound: &J) -> Option<std::cmp::Ordering> {
+    if let (Some(a), Some(b)) = (exact_int(value), exact_int(bound)) {
+        return Some(a.cmp(&b));
+    }
+    value.as_f64()?.partial_cmp(&bound.as_f64()?)
+}
+
 fn check_fact(kind: &str, name: &str, fact: &J, value: &J) -> Result<(), RpcError> {
     let ty = fact["type"].as_str().unwrap_or("");
     let ok_type = match ty {
@@ -361,20 +373,18 @@ fn check_fact(kind: &str, name: &str, fact: &J, value: &J) -> Result<(), RpcErro
             "kind.preview: fact {name:?} of {kind} must be {ty}, got {value}"
         )));
     }
-    if let Some(lo) = fact["minimum"].as_f64()
-        && let Some(x) = value.as_f64()
-        && x < lo
+    if let Some(lo) = fact.get("minimum")
+        && number_cmp(value, lo) == Some(std::cmp::Ordering::Less)
     {
         return Err(RpcError::params(format!(
-            "kind.preview: fact {name:?} of {kind} is {x}, below its declared minimum {lo}"
+            "kind.preview: fact {name:?} of {kind} is {value}, below its declared minimum {lo}"
         )));
     }
-    if let Some(hi) = fact["maximum"].as_f64()
-        && let Some(x) = value.as_f64()
-        && x > hi
+    if let Some(hi) = fact.get("maximum")
+        && number_cmp(value, hi) == Some(std::cmp::Ordering::Greater)
     {
         return Err(RpcError::params(format!(
-            "kind.preview: fact {name:?} of {kind} is {x}, above its declared maximum {hi}"
+            "kind.preview: fact {name:?} of {kind} is {value}, above its declared maximum {hi}"
         )));
     }
     Ok(())
@@ -473,4 +483,26 @@ pub(crate) fn types_describe(_c: &mut Control, s: &mut dyn Session, p: Fields<'_
     })?;
     let sorted: BTreeMap<String, J> = out.into_iter().collect();
     Ok(json!({"types": sorted}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_fact_compares_large_integers_exactly() {
+        let min_fact = json!({"type": "int", "minimum": 9_007_199_254_740_993_i64});
+        assert!(check_fact("Demo", "n", &min_fact, &json!(9_007_199_254_740_993_i64)).is_ok());
+        assert!(
+            check_fact("Demo", "n", &min_fact, &json!(9_007_199_254_740_992_i64)).is_err(),
+            "2^53 must be rejected against minimum 2^53 + 1"
+        );
+
+        let max_fact = json!({"type": "int", "maximum": 9_007_199_254_740_992_i64});
+        assert!(check_fact("Demo", "n", &max_fact, &json!(9_007_199_254_740_992_i64)).is_ok());
+        assert!(
+            check_fact("Demo", "n", &max_fact, &json!(9_007_199_254_740_993_i64)).is_err(),
+            "2^53 + 1 must be rejected against maximum 2^53"
+        );
+    }
 }

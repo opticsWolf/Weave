@@ -18,6 +18,7 @@ use weave_core::node::LiveHandle;
 const TICK: Duration = Duration::from_millis(5);
 const MIN_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
+const CANCEL_GRACE: Duration = Duration::from_secs(5);
 const CONTROL_QUEUE_LIMIT: usize = 256;
 const CONTROL_BATCH_LIMIT: usize = 128;
 
@@ -214,18 +215,34 @@ impl Service {
         let instance = frame.0["instance"].as_u64();
         let active = Active { reply, instance, live };
         self.commands.send(Command::Exchange(frame, active)).map_err(|_| self.unloaded())?;
-        let mut cancelled = false;
+        self.wait_for_reply(replies, instance, &mut host, CANCEL_GRACE)
+    }
+
+    fn wait_for_reply(
+        &self,
+        replies: Receiver<Frame>,
+        instance: Option<u64>,
+        host: &mut Option<&mut dyn Host>,
+        cancel_grace: Duration,
+    ) -> Result<Frame, String> {
+        let mut cancelled_at: Option<Instant> = None;
         loop {
-            if !cancelled && host.as_deref().is_some_and(Host::cancelled) {
+            if cancelled_at.is_none() && host.as_deref().is_some_and(Host::cancelled) {
                 let mut header = json!({"op":"cancel"});
                 if let Some(instance) = instance {
                     header["instance"] = json!(instance);
                 }
                 self.write((header, Vec::new()));
-                cancelled = true;
+                cancelled_at = Some(Instant::now());
+            }
+            if cancelled_at.is_some_and(|at| at.elapsed() >= cancel_grace) {
+                return Err(format!(
+                    "cancelled: plugin service {} did not acknowledge cancellation within {:?}",
+                    self.set, cancel_grace
+                ));
             }
             match replies.recv_timeout(TICK) {
-                Ok(frame) => match io_result(frame, &mut host)? {
+                Ok(frame) => match io_result(frame, host)? {
                     Some(reply) => return Ok(reply),
                     None => continue,
                 },
@@ -279,19 +296,16 @@ impl Running {
     fn new(worker: Worker) -> Self {
         static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
         let Worker { child, mut stdin, frames, .. } = worker;
+        let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
         let (writer, writes) = mpsc::channel::<Frame>();
-        thread::spawn(move || {
+        let _ = thread::Builder::new().name(format!("weave-service-writer-{generation}")).spawn(move || {
             while let Ok((header, payload)) = writes.recv() {
                 if super::wire::write_frame(&mut stdin, &header, &payload).is_err() || header["op"] == "bye" {
                     break;
                 }
             }
         });
-        let peer = ControlPeer {
-            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
-            writer: writer.clone(),
-            live: Arc::new(AtomicBool::new(true)),
-        };
+        let peer = ControlPeer { generation, writer: writer.clone(), live: Arc::new(AtomicBool::new(true)) };
         Self {
             child,
             frames,
@@ -639,6 +653,41 @@ mod tests {
         assert!(
             replies.iter().any(|r| r["id"] == 200 && r["response"]["error"]["code"] == -32800),
             "cancelling a queued request replies cancelled: {replies:?}"
+        );
+    }
+
+    #[test]
+    fn wait_for_reply_stops_after_cancel_grace_when_child_ignores_cancel() {
+        struct CancelledHost;
+        impl Host for CancelledHost {
+            fn display(&mut self, _: &str, _: &weave_protocol::Value) {}
+            fn progress(&mut self, _: f32) {}
+            fn set_state(&mut self, _: &str) {}
+            fn stream(&mut self, _: &str, _: &weave_protocol::Value) {}
+            fn pulse(&mut self, _: &str) {}
+            fn cancelled(&self) -> bool {
+                true
+            }
+        }
+
+        let (commands, inbox) = mpsc::channel();
+        let service = Service {
+            set: "stuck".into(),
+            commands,
+            supervisor: Mutex::new(None),
+            ordinary: Mutex::new(()),
+            control: Arc::new(Mutex::new(ControlQueue::default())),
+        };
+        let (_reply_tx, reply_rx) = mpsc::channel::<Frame>();
+        let mut host_impl = CancelledHost;
+        let mut host: Option<&mut dyn Host> = Some(&mut host_impl);
+        let error = service
+            .wait_for_reply(reply_rx, Some(11), &mut host, Duration::from_millis(30))
+            .expect_err("must stop waiting after cancel grace");
+        assert!(error.contains("cancelled") && error.contains("stuck"), "{error}");
+        let sent = inbox.try_recv().expect("cancel frame queued");
+        assert!(
+            matches!(sent, Command::Write((header, _)) if header["op"] == "cancel" && header["instance"] == 11)
         );
     }
 }

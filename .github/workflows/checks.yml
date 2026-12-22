@@ -286,7 +286,7 @@ jobs:
       # is fixed: the baseline may only shrink. After a fix, rewrite it with
       # `--write-baseline tools/coderadar/spaghetti_baseline.json`.
       - name: install CodeRadar
-        run: python -m pip install "coderadar-rs==0.17.1"
+        run: python -m pip install "coderadar-rs==0.20.0"
 
       - name: spaghetti gate
         run: |

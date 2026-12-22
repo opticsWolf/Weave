@@ -926,9 +926,15 @@ impl Server {
         }
         let Some(method) = msg["method"].as_str() else { return false };
         if matches!(method, "$/cancelRequest" | "notifications/cancelled") {
-            let id = msg["params"].get(if method == "$/cancelRequest" { "id" } else { "requestId" });
-            for routed in self.routed.values().filter(|r| r.connection == conn && r.id.as_ref() == id) {
-                routed.cancelled.store(true, Ordering::Release);
+            if let Some(id) = msg["params"]
+                .get(if method == "$/cancelRequest" { "id" } else { "requestId" })
+                .filter(|id| !id.is_null())
+            {
+                for routed in
+                    self.routed.values().filter(|r| r.connection == conn && r.id.as_ref() == Some(id))
+                {
+                    routed.cancelled.store(true, Ordering::Release);
+                }
             }
             if let Some((batch, index)) = batch {
                 self.batch_result(batch, index, None);
@@ -2660,6 +2666,64 @@ mod tests {
         assert_eq!(routed_nested, "foo_bar.do_thing");
         let (routed_short, _) = plugin_tool(&session, "foo_baz").expect("foo_baz routed");
         assert_eq!(routed_short, "foo.baz");
+    }
+
+    #[test]
+    fn cancel_request_without_id_does_not_cancel_in_flight_notifications() {
+        struct Empty;
+        impl Session for Empty {
+            fn now(&self) -> u64 {
+                0
+            }
+            fn graph(&mut self, _: &mut crate::GraphFn<'_>) -> Result<(), crate::RpcError> {
+                unreachable!()
+            }
+        }
+
+        let mut server = Server::new();
+        let notif_cancelled = Arc::new(AtomicBool::new(false));
+        let req_cancelled = Arc::new(AtomicBool::new(false));
+        server.routed.insert(
+            1,
+            RoutedRequest {
+                connection: 1,
+                id: None,
+                cancelled: notif_cancelled.clone(),
+                mcp: false,
+                batch: None,
+            },
+        );
+        server.routed.insert(
+            2,
+            RoutedRequest {
+                connection: 1,
+                id: Some(json!(7)),
+                cancelled: req_cancelled.clone(),
+                mcp: false,
+                batch: None,
+            },
+        );
+
+        let session = Empty;
+        for msg in [
+            json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{}}),
+            json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":null}}),
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}),
+        ] {
+            assert!(server.route_call(1, Protocol::Control, &msg, &session, None));
+        }
+        assert!(!notif_cancelled.load(Ordering::Acquire), "notification must not be cancelled");
+        assert!(!req_cancelled.load(Ordering::Acquire), "request 7 must not be cancelled");
+
+        assert!(server.route_call(
+            1,
+            Protocol::Control,
+            &json!({"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":7}}),
+            &session,
+            None,
+        ));
+        assert!(!notif_cancelled.load(Ordering::Acquire));
+        assert!(req_cancelled.load(Ordering::Acquire));
     }
 
     #[test]

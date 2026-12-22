@@ -537,3 +537,26 @@ fn a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants() {
     assert!(kept["sets"]["local/scratch_wasm"].get("pins").is_none(), "{kept}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn reloading_a_set_prunes_its_kinds_from_unloaded_availability() {
+    let root = fresh("prune-unloaded");
+    write_set(&root, "demo");
+    let mut c = Control::new().with_drafts(true);
+    let mut s = NativeSession::with_plugins(vec![root.clone()], None, true, None).unwrap();
+
+    ok(&mut c, &mut s, "plugins.load", json!({}));
+    assert_eq!(ok(&mut c, &mut s, "kind.describe", json!({"kind": "DemoGain"}))["availability"], "available");
+
+    ok(&mut c, &mut s, "plugins.unload", json!({"set": "demo"}));
+    assert!(
+        ok(&mut c, &mut s, "kind.describe", json!({"kind": "DemoGain"}))["availability"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("unavailable")
+    );
+
+    ok(&mut c, &mut s, "plugins.load", json!({}));
+    assert_eq!(ok(&mut c, &mut s, "kind.describe", json!({"kind": "DemoGain"}))["availability"], "available");
+    let _ = std::fs::remove_dir_all(&root);
+}

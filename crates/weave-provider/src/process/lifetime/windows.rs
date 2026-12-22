@@ -61,6 +61,10 @@ impl ManagedChild {
 
 pub(in crate::process) fn spawn(mut command: Command, pipe_stderr: bool) -> io::Result<ManagedChild> {
     let job = job()?;
+    // `CommandExt::creation_flags` replaces flags because `std::process::Command`
+    // exposes no getter on Windows; callers of `lifetime::spawn` must not
+    // pre-set custom creation flags (if needed later, pass them in to OR with
+    // `CREATE_SUSPENDED`).
     command
         .creation_flags(CREATE_SUSPENDED)
         .stdin(Stdio::piped())
