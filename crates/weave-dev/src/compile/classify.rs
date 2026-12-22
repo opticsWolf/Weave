@@ -33,12 +33,10 @@ use weave_core::kernels::Catalog;
 use weave_core::node::Role;
 
 use super::ir::{
-    AppSurfaceSpec, BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoManifest, KernelClass, Schedule,
-    StaticPluginSpec, Suite,
+    AppSurfaceSpec, BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoManifest, KernelClass,
+    PluginSetSpec, Schedule, StaticPluginSpec, Suite,
 };
-use super::{
-    AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DecisionPolicy, DiagSeverity, Diagnostic,
-};
+use super::{AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DiagSeverity, Diagnostic};
 
 // --- diagnostic codes (§6) ---------------------------------------------------
 
@@ -47,64 +45,10 @@ const WC_EXTERNAL: &str = "WC002";
 const WC_INTERACTIVE: &str = "WC003";
 const WC_BOUNDARY: &str = "WC004";
 const WC_MIRROR: &str = "WC005";
-const WC_V6_SILK: &str = "WC006";
 const WC_PARSE: &str = "WC_PARSE";
 const WC_CYCLE: &str = "WC_CYCLE";
 const WC_PRUNED: &str = "WC_PRUNED";
-/// §8.1: a note, not a refusal: linking Silk makes the artifact AGPL.
-const WC_LICENSE: &str = "WC_LICENSE";
-
-/// The fix a `silk.*` refusal offers (§6, WC001).
-const SILK_FIX: &str = "run with `weave` / `silk-cli` (or `--target exe --features silk` in M7.1 \
-                        / `--target app --features silk` in M7.2)";
-
 // --- the capability matrix (§3) ----------------------------------------------
-
-/// The 40 V6 Silk class names and the `silk.*` kind that replaces each one
-/// (`silk_nodes::LEGACY_V6_CLASSES`). Embedded rather than imported: a
-/// compiled graph never links a `silk-*` crate.
-pub const LEGACY_V6_SILK_CLASSES: &[(&str, &str)] = &[
-    ("SilkAgentNode", "silk.agent"),
-    ("SilkOrchestratorNode", "silk.orchestrator"),
-    ("SilkWorkerNode", "silk.worker"),
-    ("SilkPromptNode", "silk.prompt"),
-    ("ChatDisplayNode", "silk.chat_display"),
-    ("SilkToolBoxNode", "silk.toolbox"),
-    ("SilkToolSetNode", "silk.toolset"),
-    ("SilkRoleNode", "silk.role"),
-    ("ToolchainNode", "silk.toolchain"),
-    ("SilkTaskNode", "silk.task"),
-    ("SilkTaskHubNode", "silk.task_hub"),
-    ("SilkPlanViewerNode", "silk.plan_viewer"),
-    ("SilkHookMonitorNode", "silk.hook_monitor"),
-    ("GGUFLNode", "silk.gguf_loader"),
-    ("PoolMonitorNode", "silk.pool_monitor"),
-    ("AgentInferenceSettingsNode", "silk.inference_settings"),
-    ("SilkEndpointNode", "silk.endpoint"),
-    ("SilkModelNode", "silk.model"),
-    ("SilkModelEndpointNode", "silk.model_endpoint"),
-    ("SilkOpenCodeZenNode", "silk.opencode_zen"),
-    ("SilkOpenCodeGoNode", "silk.opencode_go"),
-    ("SilkModelFallbackNode", "silk.model_fallback"),
-    ("SilkHFCacheNode", "silk.hf_cache"),
-    ("SilkHFDownloadNode", "silk.hf_download"),
-    ("EmbedderLoaderNode", "silk.embedder_loader"),
-    ("RerankerLoaderNode", "silk.reranker_loader"),
-    ("OnnxLoaderNode", "silk.onnx_loader"),
-    ("SilkOnnxEmbedderNode", "silk.onnx_loader"),
-    ("SilkOnnxRerankerNode", "silk.onnx_loader"),
-    ("ClassifierLoaderNode", "silk.classifier_loader"),
-    ("JevLoaderNode", "silk.jev_loader"),
-    ("SilkClassifierNode", "silk.classifier"),
-    ("SilkEnsembleNode", "silk.ensemble"),
-    ("SilkKnowledgeGraphNode", "brocart.knowledge_graph"),
-    ("SilkMCPServerNode", "silk.mcp_server"),
-    ("SilkMCPAggregatorNode", "silk.mcp_aggregator"),
-    ("SilkDocumentConverterNode", "silk.document_converter"),
-    ("SilkExcelConverterNode", "silk.excel_converter"),
-    ("SilkJatsConverterNode", "silk.jats_converter"),
-    ("SilkConverterSettingsNode", "silk.converter_settings"),
-];
 
 /// Row 3: a display with no downstream consumer is pruned.
 const DISPLAY_SINKS: &[&str] = &[
@@ -121,20 +65,6 @@ const SAVERS: &[&str] = &["TextFileSaveNode", "AdvancedTextSaverNode", "PolarsEx
 
 /// Row 4: wall-clock nodes, refused on every headless target.
 const TIMERS: &[&str] = &["CountdownTimerNode"];
-
-/// Row 5's event sinks: the `silk.*` nodes an agent's `events` wire feeds.
-/// A compiled executable has no canvas and no window, so these are kept only
-/// because they are the graph's readout -- `silk.chat_display`'s log and a
-/// monitor's counts -- and never as dead code (§4 M7.1).
-const SILK_EVENT_SINKS: &[&str] =
-    &["silk.chat_display", "silk.hook_monitor", "silk.plan_viewer", "silk.pool_monitor"];
-
-/// Row 5's drivers: the nodes that run a Silk session, kept even when a
-/// boundary inference would call them unreachable.
-const SILK_DRIVERS: &[&str] = &["silk.agent", "silk.orchestrator", "silk.worker"];
-
-/// The `--policy` a `--target exe --features silk` compile must carry.
-const SILK_POLICY_FIX: &str = "pass `--policy deny-all`, `--policy grants-file:<path>` or `--policy stdio`";
 
 /// Row 2: in-process filesystem and table I/O.
 const FILESYSTEM_KINDS: &[&str] = &[
@@ -536,11 +466,13 @@ struct Verdict {
     suite: Option<Suite>,
     action_to_fire: Option<String>,
     plugin: Option<StaticPluginSpec>,
+    /// The plugin set a compiled app carries for this node (`--target app`).
+    plugin_set: Option<PluginSetSpec>,
 }
 
 impl Verdict {
     fn of(class: KernelClass) -> Verdict {
-        Verdict { class, suite: None, action_to_fire: None, plugin: None }
+        Verdict { class, suite: None, action_to_fire: None, plugin: None, plugin_set: None }
     }
 }
 
@@ -559,20 +491,6 @@ fn classify_node(
 ) -> Verdict {
     let class = raw.class_name.as_str();
 
-    // Row 5, the V6 side: refused by name, with what to build instead.
-    if let Some((_, replacement)) = LEGACY_V6_SILK_CLASSES.iter().find(|(c, _)| *c == class) {
-        diags.push(
-            at_node(
-                raw,
-                Diagnostic::error(WC_V6_SILK, format!("V6 Silk class; in v7 this node is `{replacement}`")),
-            )
-            .fixing("V6 Silk graphs are unsupported in v7; recreate the node using its replacement kind"),
-        );
-        return Verdict::of(KernelClass::LegacyV6Silk);
-    }
-    if class.starts_with("silk.") || class.starts_with("brocart.") {
-        return classify_silk(raw, opts, diags);
-    }
     // Row 6: no nested WASM on any target.
     if class == "WasmFunctionNode" {
         diags.push(
@@ -583,28 +501,10 @@ fn classify_node(
     }
     match info {
         Some(info) => classify_builtin(raw, info, opts, diags),
-        None => classify_plugin(raw, plugins, diags),
+        // Every kind no suite carries -- `silk.*` and `brocart.*` included --
+        // is a plugin set's, or unknown.
+        None => classify_plugin(raw, opts, plugins, diags),
     }
-}
-
-/// Row 5: v7 Silk needs SilkRuntime and its sidecars. An M7.1
-/// `--target exe --features silk` compile links them headlessly and an
-/// M7.2 `--target app --features silk` compile links them in the window;
-/// every other compile refuses the node.
-fn classify_silk(raw: &LoadedNode, opts: &CompileOptions, diags: &mut Vec<Diagnostic>) -> Verdict {
-    if opts.has_silk() && matches!(opts.target, CompileTarget::Exe | CompileTarget::App) {
-        return Verdict {
-            class: KernelClass::Silk,
-            suite: Some(Suite::Silk),
-            action_to_fire: None,
-            plugin: None,
-        };
-    }
-    diags.push(
-        at_node(raw, Diagnostic::error(WC_UNSUPPORTED, "Silk nodes require SilkRuntime and native sidecars"))
-            .fixing(SILK_FIX),
-    );
-    Verdict::of(KernelClass::Silk)
 }
 
 /// The §3 row a built-in class falls in.
@@ -686,10 +586,19 @@ fn check_saver(
     None
 }
 
-/// Row 6: not a built-in class. A plugin set may claim it -- with a Rust
-/// crate to link (`[build.static]`) or with a Python worker, which a
-/// compiled target never runs.
-fn classify_plugin(raw: &LoadedNode, plugins: &mut PluginRoots<'_>, diags: &mut Vec<Diagnostic>) -> Verdict {
+/// Rows 5 and 6: not a built-in class. A plugin set under `--plugin-root`
+/// may claim it -- with a Rust crate to link (`[build.static]`), with a
+/// Python worker, which a compiled target never runs, or with a component
+/// its plugin host runs (a native library, a WASM component, a process
+/// such as the `silk` service), which only a compiled app can carry: the
+/// set is copied next to the window and loaded at start. A kind no set
+/// declares -- an old V6 class name among them -- is unknown.
+fn classify_plugin(
+    raw: &LoadedNode,
+    opts: &CompileOptions,
+    plugins: &mut PluginRoots<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Verdict {
     match plugins.claim(&raw.class_name) {
         Some(Claim::Python { set_id }) => {
             diags.push(
@@ -709,6 +618,25 @@ fn classify_plugin(raw: &LoadedNode, plugins: &mut PluginRoots<'_>, diags: &mut 
             verdict.plugin = Some(spec);
             verdict
         }
+        Some(Claim::Hosted(set)) if opts.target == CompileTarget::App => {
+            Verdict { plugin_set: Some(set), ..Verdict::of(KernelClass::PluginSet) }
+        }
+        Some(Claim::Hosted(set)) => {
+            diags.push(
+                at_node(
+                    raw,
+                    Diagnostic::error(
+                        WC_EXTERNAL,
+                        format!("node of plugin set `{}`, which only its plugin host runs", set.id),
+                    ),
+                )
+                .fixing(
+                    "compile with `--target app` (the set is copied next to the window), declare \
+                     `[build.static]` for a Rust crate, or run the graph in `weave`",
+                ),
+            );
+            Verdict::of(KernelClass::ExternalDynamic)
+        }
         None => {
             diags.push(
                 at_node(
@@ -718,7 +646,10 @@ fn classify_plugin(raw: &LoadedNode, plugins: &mut PluginRoots<'_>, diags: &mut 
                         "external plugin or unknown node class without `[build.static]` Rust crate source",
                     ),
                 )
-                .fixing("provide the crate path in `weave-plugin.toml` `[build.static]`, or run the graph in `weave`"),
+                .fixing(
+                    "pass the `--plugin-root` holding the set that declares it, provide the crate path in \
+                     `weave-plugin.toml` `[build.static]`, or run the graph in `weave`",
+                ),
             );
             Verdict::of(KernelClass::ExternalDynamic)
         }
@@ -733,6 +664,9 @@ enum Claim {
     Python { set_id: String },
     /// A Rust crate to link (row 1).
     Static(StaticPluginSpec),
+    /// A component the plugin host runs: the set travels with a compiled
+    /// app (row 5), and is refused everywhere else.
+    Hosted(PluginSetSpec),
 }
 
 /// The `weave-plugin.toml` files under `--plugin-roots`, read once and only
@@ -765,8 +699,10 @@ impl<'a> PluginRoots<'a> {
                 if component.provider == weave_plugin::ProviderKind::Python {
                     return Some(Claim::Python { set_id: manifest.set_id.clone() });
                 }
-                // A kernel crate to compile in, or nothing a build can use.
-                let crate_path = manifest.static_crate.clone()?;
+                // A kernel crate to compile in, else the set as it is.
+                let Some(crate_path) = manifest.static_crate.clone() else {
+                    return Some(Claim::Hosted(manifest.spec(vec![class.to_string()])));
+                };
                 return Some(Claim::Static(StaticPluginSpec {
                     set_id: manifest.set_id.clone(),
                     crate_name: manifest
@@ -781,16 +717,44 @@ impl<'a> PluginRoots<'a> {
         }
         None
     }
+
+    /// The set *id* names (`publisher/id`, or a bare `id`), as a requirement
+    /// spells it.
+    fn set(&self, id: &str) -> Option<&PluginManifest> {
+        let manifests = self.manifests.as_deref().unwrap_or_default();
+        manifests
+            .iter()
+            .find(|m| m.full_id == id)
+            .or_else(|| (!id.contains('/')).then(|| manifests.iter().find(|m| m.set_id == id)).flatten())
+    }
 }
 
 /// One plugin set, as far as a compile reads it (backed by
 /// `weave_plugin::parse` and [`weave_plugin::StaticBuild`]).
 struct PluginManifest {
     set_id: String,
+    /// `publisher/id`.
+    full_id: String,
+    /// The folder holding its `weave-plugin.toml`.
+    dir: PathBuf,
+    /// The sets it needs loaded beside it (`requires`), as it spells them.
+    requires: Vec<String>,
     components: Vec<PluginComponent>,
     /// `[build.static] path`: the crate root, when it holds a `Cargo.toml`.
     static_crate: Option<PathBuf>,
     static_crate_name: Option<String>,
+}
+
+impl PluginManifest {
+    /// The set as a compiled app carries it, serving *kinds*.
+    fn spec(&self, kinds: Vec<String>) -> PluginSetSpec {
+        PluginSetSpec {
+            id: self.full_id.clone(),
+            root: self.dir.clone(),
+            kinds,
+            requires: self.requires.clone(),
+        }
+    }
 }
 
 struct PluginComponent {
@@ -829,6 +793,7 @@ fn read_manifest(dir: &Path, out: &mut Vec<PluginManifest>) {
 fn parse_manifest(dir: &Path, text: &str) -> Option<PluginManifest> {
     let (manifest, _) = weave_plugin::parse(text, weave_contracts::Policy::default());
     let manifest = manifest?;
+    let full_id = manifest.full_id();
     let (static_crate, static_crate_name) = match manifest.static_build {
         Some(sb) => {
             let raw = dir.join(&sb.path);
@@ -839,7 +804,10 @@ fn parse_manifest(dir: &Path, text: &str) -> Option<PluginManifest> {
         None => (None, None),
     };
     Some(PluginManifest {
+        full_id,
         set_id: manifest.id,
+        dir: dir.to_path_buf(),
+        requires: manifest.requires.into_iter().map(|r| r.id).collect(),
         components: manifest
             .components
             .into_iter()
@@ -952,14 +920,6 @@ fn canonical_datatype(name: &str) -> String {
 
 // --- stage 3a: the app's surfaces (§4 M7.2) ---------------------------------
 
-/// The `silk.*` nodes `--auto-surface` puts in the `inputs` pane: the ones a
-/// person starts a run from.
-const SILK_INPUT_SURFACES: &[&str] = &["silk.prompt", "silk.agent", "silk.orchestrator"];
-
-/// The `silk.*` nodes `--auto-surface` puts in the `outputs` pane: the
-/// readouts a run fills.
-const SILK_OUTPUT_SURFACES: &[&str] = &["silk.chat_display", "silk.hook_monitor", "silk.plan_viewer"];
-
 /// `--target app`'s surfaces: every mirror with the `section` and `order` it
 /// asked for, or -- when the graph has none and `--auto-surface` was passed
 /// -- the deterministic two-pane form. A graph with nothing to show is
@@ -1006,10 +966,11 @@ fn app_surfaces(
 }
 
 /// The two-pane form `--auto-surface` synthesizes: `inputs` holds what a
-/// person drives (top-level inputs, `Action` buttons, timers, Silk's
-/// prompts and drivers), `outputs` what the graph shows (display sinks,
-/// Silk's readouts, and terminal compute nothing consumes). Node order is
-/// the plan's, so two compiles of one graph emit the same surfaces.
+/// person drives (top-level inputs, `Action` buttons, timers), `outputs`
+/// what the graph shows (display sinks, wired nodes with no outputs, and
+/// terminal nodes nothing consumes). A plugin set's node follows the same rules: the compiler
+/// knows no set's kinds by name. Node order is the plan's, so two compiles
+/// of one graph emit the same surfaces.
 fn auto_surfaces(nodes: &[GraphNode], edges: &[GraphEdge]) -> Vec<AppSurfaceSpec> {
     let wired: HashSet<(&str, &str)> = edges.iter().map(|e| (e.dst.as_str(), e.dst_port.as_str())).collect();
     let consumed: HashSet<(&str, &str)> =
@@ -1020,15 +981,15 @@ fn auto_surfaces(nodes: &[GraphNode], edges: &[GraphEdge]) -> Vec<AppSurfaceSpec
     let mut inputs: Vec<AppSurfaceSpec> = Vec::new();
     let mut outputs: Vec<AppSurfaceSpec> = Vec::new();
     for node in nodes {
-        let silk_input = SILK_INPUT_SURFACES.contains(&node.class_name.as_str());
-        let silk_output = SILK_OUTPUT_SURFACES.contains(&node.class_name.as_str());
         let top_level = node.class != KernelClass::DisplaySink
             && !node.inputs.iter().any(|(port, _)| wired.contains(&(node.uid.as_str(), port.as_str())));
         let terminal = node.class != KernelClass::DisplaySink
-            && node.class != KernelClass::Silk
             && !node.outputs.is_empty()
             && !node.outputs.iter().any(|(port, _)| consumed.contains(&(node.uid.as_str(), port.as_str())));
-        if node.class == KernelClass::DisplaySink || silk_output {
+        // A wired node with no outputs is a readout (a plugin set's chat log,
+        // say), unless it is a button a person presses.
+        let readout = !top_level && node.outputs.is_empty() && !interactive(node);
+        if node.class == KernelClass::DisplaySink || readout {
             outputs.push(AppSurfaceSpec {
                 uid: node.uid.clone(),
                 title: node.title.clone(),
@@ -1037,7 +998,7 @@ fn auto_surfaces(nodes: &[GraphNode], edges: &[GraphEdge]) -> Vec<AppSurfaceSpec
             });
             continue;
         }
-        if top_level || interactive(node) || silk_input {
+        if top_level || interactive(node) {
             inputs.push(AppSurfaceSpec {
                 uid: node.uid.clone(),
                 title: node.title.clone(),
@@ -1467,10 +1428,6 @@ fn prune(
     let mut stack: Vec<&str> = outputs.iter().map(|p| p.node_uid.as_str()).collect();
     stack.extend(inputs.iter().map(|p| p.node_uid.as_str()));
     stack.extend(nodes.iter().filter(|n| n.action_to_fire.is_some()).map(|n| n.uid.as_str()));
-    // A Silk run is a boundary of its own: an agent, its prompt and the event
-    // sinks its `events` port feeds are what the executable is for, so a
-    // graph reachable only through them keeps them (§4 M7.1).
-    stack.extend(silk_seeds(nodes, edges));
     while let Some(uid) = stack.pop() {
         if !keep.insert(uid) {
             continue;
@@ -1486,30 +1443,6 @@ fn prune(
         .cloned()
         .collect();
     (surviving, surviving_edges)
-}
-
-/// The `silk.*` nodes a Silk compile always keeps: the drivers, the event
-/// sinks an `events` wire feeds, and the prompts wired into a driver's `run`
-/// port -- what a run is made of, whether or not it is on the way to a
-/// boundary port (§4 M7.1).
-fn silk_seeds<'a>(nodes: &'a [GraphNode], edges: &'a [GraphEdge]) -> Vec<&'a str> {
-    let is = |uid: &str, classes: &[&str]| {
-        nodes.iter().find(|n| n.uid == uid).is_some_and(|n| classes.contains(&n.class_name.as_str()))
-    };
-    let mut seeds: Vec<&str> = nodes
-        .iter()
-        .filter(|n| SILK_DRIVERS.contains(&n.class_name.as_str()))
-        .map(|n| n.uid.as_str())
-        .collect();
-    for edge in edges {
-        if edge.src_port == "events" && is(&edge.dst, SILK_EVENT_SINKS) {
-            seeds.push(edge.dst.as_str());
-        }
-        if edge.dst_port == "run" && is(&edge.src, &["silk.prompt"]) && is(&edge.dst, SILK_DRIVERS) {
-            seeds.push(edge.src.as_str());
-        }
-    }
-    seeds
 }
 
 // --- stage 4: schedule & dep graph ------------------------------------------
@@ -1543,21 +1476,11 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     // Stage 1: load and verify.
     let loaded = load(&opts.graph_path)?;
 
-    // Stage 2: capability check, every node in one pass. Target and feature
-    // gates come before the nodes: without them every node below would be
-    // reported for the wrong reason.
+    // Stage 2: capability check, every node in one pass.
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let (silk_policy, silk_licensed) = check_features(opts, &mut diagnostics);
-    check_policy_flag(opts, &mut diagnostics);
-    let (nodes, plugin_of) = classify_nodes(&loaded, opts, &mut diagnostics);
+    let mut plugins = PluginRoots::new(&opts.plugin_roots);
+    let (nodes, plugin_of, set_of) = classify_nodes(&loaded, opts, &mut plugins, &mut diagnostics);
     let mut diagnostics = refuse_on_error(diagnostics)?;
-    if silk_licensed {
-        diagnostics.push(Diagnostic::new(
-            WC_LICENSE,
-            DiagSeverity::Info,
-            "statically linking silk-* places the compiled executable under AGPL-3.0-only",
-        ));
-    }
 
     // Stage 3: the app's surfaces, then boundary and prune.
     let app_surfaces = if opts.target == CompileTarget::App {
@@ -1599,9 +1522,11 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         );
         return Err(AnalyzeError::Unsupported { diagnostics });
     }
-    let suites = crate_suites(&surviving, opts);
+    let suites = crate_suites(&surviving);
     let needs_fs = needs_fs(&surviving);
     let static_plugins = static_plugins(&surviving, &plugin_of);
+    let plugin_sets = plugin_sets(&surviving, &set_of, &plugins, &mut diagnostics);
+    let diagnostics = refuse_on_error(diagnostics)?;
     let artifact_name = artifact_name(opts);
     let kind_name = crate::struct_name(&artifact_name);
     Ok(CompilePlan {
@@ -1620,8 +1545,8 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         schedule,
         suites,
         static_plugins,
+        plugin_sets,
         needs_fs,
-        silk_policy,
         diagnostics,
     })
 }
@@ -1634,136 +1559,86 @@ fn refuse_on_error(diagnostics: Vec<Diagnostic>) -> Result<Vec<Diagnostic>, Anal
     Ok(diagnostics)
 }
 
-/// Check `--features`: the Silk decision policy an `exe` runs with, and
-/// whether Silk is linked (§8.1's notice is for a graph that compiles: a
-/// refusal lists only what stands in its way).
-fn check_features(opts: &CompileOptions, diags: &mut Vec<Diagnostic>) -> (Option<DecisionPolicy>, bool) {
-    let mut silk_policy: Option<DecisionPolicy> = None;
-    let mut silk_licensed = false;
-    for feature in &opts.features {
-        let name = feature.trim();
-        if name.is_empty() {
-            continue;
-        }
-        if !name.eq_ignore_ascii_case("silk") {
-            diags.push(
-                Diagnostic::error(WC_UNSUPPORTED, format!("unknown `--features` value `{name}`"))
-                    .fixing("omit `--features` for pure-compute M7 v1 compiles"),
-            );
-            continue;
-        }
-        let (policy, licensed) = check_silk_feature(opts, diags);
-        if policy.is_some() {
-            silk_policy = policy;
-        }
-        silk_licensed |= licensed;
-    }
-    (silk_policy, silk_licensed)
-}
+/// The static plugin and the bundled plugin set each plugin-claimed node
+/// needs, by uid.
+type PluginsOf = (HashMap<String, StaticPluginSpec>, HashMap<String, PluginSetSpec>);
 
-/// `--features silk` against the target: the policy it parsed (an `exe`),
-/// and whether the target links Silk.
-fn check_silk_feature(opts: &CompileOptions, diags: &mut Vec<Diagnostic>) -> (Option<DecisionPolicy>, bool) {
-    match opts.target {
-        // M7.1: an `exe` links Silk, and cannot run a tool call without a
-        // decision policy.
-        CompileTarget::Exe => {
-            let Some(text) = opts.policy.as_deref() else {
-                diags.push(
-                    Diagnostic::error(
-                        WC_UNSUPPORTED,
-                        "`--target exe --features silk` requires \
-                         `--policy <deny-all|grants-file:<path>|stdio>`",
-                    )
-                    .fixing(SILK_POLICY_FIX),
-                );
-                return (None, false);
-            };
-            match DecisionPolicy::parse(text) {
-                Ok(policy) => (Some(policy), true),
-                Err(why) => {
-                    diags.push(
-                        Diagnostic::error(WC_UNSUPPORTED, format!("{why} for `--features silk`"))
-                            .fixing(SILK_POLICY_FIX),
-                    );
-                    (None, false)
-                }
-            }
-        }
-        // §3 row 5: only `exe` (M7.1) and `app` (M7.2) link Silk. A
-        // window answers its own tool calls, so no policy is asked for.
-        CompileTarget::App => (None, true),
-        other => {
-            diags.push(
-                Diagnostic::error(
-                    WC_UNSUPPORTED,
-                    format!(
-                        "`--features silk` is only supported for `--target exe` (M7.1) and \
-                         `--target app` (M7.2), not `--target {}`",
-                        other.as_str()
-                    ),
-                )
-                .fixing("compile without `--features silk`, or use `--target exe`"),
-            );
-            (None, false)
-        }
-    }
-}
-
-/// `--policy` is for the headless Silk `exe` alone.
-fn check_policy_flag(opts: &CompileOptions, diags: &mut Vec<Diagnostic>) {
-    if opts.policy.is_some() && !opts.has_silk() {
-        diags.push(
-            Diagnostic::error(WC_UNSUPPORTED, "`--policy` is only meaningful with `--features silk`")
-                .fixing("omit `--policy`, or compile with `--target exe --features silk`"),
-        );
-    }
-    // An app's decisions are answered in the window (`DecisionStrip`,
-    // `DecisionInboxDock`), so a headless policy has nothing to do there.
-    if opts.policy.is_some() && opts.target == CompileTarget::App {
-        diags.push(
-            Diagnostic::error(
-                WC_UNSUPPORTED,
-                "`--policy` is only for the headless `--target exe --features silk` build",
-            )
-            .fixing("omit `--policy`: a compiled app answers its decisions in the window"),
-        );
-    }
-}
-
-/// Every node through the capability check, with the static plugin each
-/// plugin-claimed node links, by uid.
+/// Every node through the capability check, with what each plugin-claimed
+/// node needs from its set.
 fn classify_nodes(
     loaded: &Loaded,
     opts: &CompileOptions,
+    plugins: &mut PluginRoots<'_>,
     diags: &mut Vec<Diagnostic>,
-) -> (Vec<GraphNode>, HashMap<String, StaticPluginSpec>) {
-    let mut plugins = PluginRoots::new(&opts.plugin_roots);
+) -> (Vec<GraphNode>, HashMap<String, StaticPluginSpec>, HashMap<String, PluginSetSpec>) {
     let mut nodes: Vec<GraphNode> = Vec::with_capacity(loaded.nodes.len());
-    let mut plugin_of: HashMap<String, StaticPluginSpec> = HashMap::new();
+    let (mut plugin_of, mut set_of): PluginsOf = Default::default();
     for raw in &loaded.nodes {
         let info = classes().get(&raw.class_name);
-        let verdict = classify_node(raw, info, opts, &mut plugins, diags);
+        let verdict = classify_node(raw, info, opts, plugins, diags);
         if let Some(spec) = &verdict.plugin {
             plugin_of.insert(raw.uid.clone(), spec.clone());
         }
+        if let Some(set) = &verdict.plugin_set {
+            set_of.insert(raw.uid.clone(), set.clone());
+        }
         nodes.push(graph_node(raw, info, verdict));
     }
-    (nodes, plugin_of)
+    (nodes, plugin_of, set_of)
 }
 
 /// The suites the surviving nodes need, Core always.
-fn crate_suites(surviving: &[GraphNode], opts: &CompileOptions) -> BTreeSet<Suite> {
+fn crate_suites(surviving: &[GraphNode]) -> BTreeSet<Suite> {
     let mut suites: BTreeSet<Suite> = BTreeSet::new();
     suites.insert(Suite::Core);
     suites.extend(surviving.iter().filter_map(|node| node.suite));
-    // An `--features silk` compile links the runtime even when the surviving
-    // graph holds no `silk.*` node: the generated `main` drives Silk's
-    // decision policy either way (§4 M7.1).
-    if opts.has_silk() {
-        suites.insert(Suite::Silk);
-    }
     suites
+}
+
+/// The plugin sets a compiled app carries (§8.3 step 7): one per set the
+/// surviving nodes use, with every kind used from it, then each set's
+/// `requires` in turn -- a set the host would refuse without its
+/// requirement (WL306) is no use next to the window alone. A requirement
+/// no `--plugin-root` holds is refused here, before a build.
+fn plugin_sets(
+    surviving: &[GraphNode],
+    set_of: &HashMap<String, PluginSetSpec>,
+    plugins: &PluginRoots<'_>,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<PluginSetSpec> {
+    let mut sets: Vec<PluginSetSpec> = Vec::new();
+    for spec in surviving.iter().filter_map(|node| set_of.get(&node.uid)) {
+        let Some(existing) = sets.iter_mut().find(|s| s.id == spec.id) else {
+            sets.push(spec.clone());
+            continue;
+        };
+        for kind in &spec.kinds {
+            if !existing.kinds.contains(kind) {
+                existing.kinds.push(kind.clone());
+            }
+        }
+    }
+    let mut next = 0;
+    while next < sets.len() {
+        let (owner, requires) = (sets[next].id.clone(), sets[next].requires.clone());
+        next += 1;
+        for wanted in requires {
+            let Some(found) = plugins.set(&wanted) else {
+                diags.push(
+                    Diagnostic::error(
+                        WC_EXTERNAL,
+                        format!("plugin set `{owner}` requires `{wanted}`, which no `--plugin-root` holds"),
+                    )
+                    .fixing(format!("pass the `--plugin-root` holding `{wanted}` too")),
+                );
+                continue;
+            };
+            if !sets.iter().any(|s| s.id == found.full_id) {
+                sets.push(found.spec(Vec::new()));
+            }
+        }
+    }
+    sets
 }
 
 /// A saver is a filesystem write wherever its button is: the caller's

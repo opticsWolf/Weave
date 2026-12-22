@@ -427,6 +427,16 @@ pub trait Session {
         Err(no_plugins())
     }
 
+    /// The `weave-agent-ui/1` surfaces and control kinds the front end draws
+    /// natively: a shell that registered `weave-agent-ui` says so before
+    /// [`Session::plugins_load`], so the load report names only the
+    /// declarations it does not draw as fallbacks (WL328). Until then, every
+    /// declared surface is a fallback. A host without a plugin host ignores
+    /// it.
+    fn set_native_ui(&mut self, surfaces: &[String], controls: &[String]) {
+        let _ = (surfaces, controls);
+    }
+
     /// Reload *set*'s *component*, or every changed component when both are
     /// `None`: `{"reports": [...]}`.
     fn plugins_reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {

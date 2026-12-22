@@ -10,7 +10,7 @@
 //! reads a graph, refuses what the target cannot run (§3), works out the
 //! ports the caller drives it through, and hands code generation a
 //! [`CompilePlan`]. Nothing in it invokes `cargo`, and nothing in it
-//! depends on Silk, GPUI or Python: the whole check must finish in well
+//! depends on a plugin set's code, GPUI or Python: the whole check must finish in well
 //! under 100 ms so a refusal never costs a build.
 //!
 //! [`codegen`] writes the project and [`build`] compiles and packages it;
@@ -31,15 +31,12 @@ pub mod ir;
 
 pub use ir::{
     AppSurfaceSpec, BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoEntry, IoManifest, KernelClass,
-    Schedule, StaticPluginSpec, Suite,
+    PluginSetSpec, Schedule, StaticPluginSpec, Suite,
 };
 
 /// The exit code every refused compile uses (§6): the graph was read and
 /// refused before `cargo` ran.
 pub const EX_UNSUPPORTED: u8 = 2;
-
-/// The licence statically linking `silk-*` places an artifact under (§8.1).
-pub const AGPL_ONLY: &str = "AGPL-3.0-only";
 
 /// What a compiled graph becomes (§7).
 ///
@@ -105,50 +102,6 @@ impl WitContract {
     }
 }
 
-/// How an M7.1 Silk executable answers a tool's `DecisionRequest` without a
-/// person at the window (§4 Phase M7.1, §8.5): `--policy`'s three modes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub enum DecisionPolicy {
-    /// Refuse every request, and never inherit a grants file.
-    DenyAll,
-    /// Refuse what the named grants file does not grant.
-    GrantsFile(PathBuf),
-    /// Ask on the terminal, as `silk-cli run` does.
-    Stdio,
-}
-
-impl DecisionPolicy {
-    /// Parse `"deny-all"`, `"grants-file:<path>"` or `"stdio"`.
-    pub fn parse(text: &str) -> Result<DecisionPolicy, String> {
-        let text = text.trim();
-        if text.eq_ignore_ascii_case("deny-all") {
-            return Ok(DecisionPolicy::DenyAll);
-        }
-        if text.eq_ignore_ascii_case("stdio") {
-            return Ok(DecisionPolicy::Stdio);
-        }
-        let lower = text.to_ascii_lowercase();
-        if lower.starts_with("grants-file:") {
-            let path = text["grants-file:".len()..].trim();
-            if path.is_empty() {
-                return Err("`--policy grants-file:` needs a path".into());
-            }
-            return Ok(DecisionPolicy::GrantsFile(PathBuf::from(path)));
-        }
-        Err(format!("`--policy {text}` is not a policy: deny-all, grants-file:<path> or stdio"))
-    }
-
-    /// The policy as `--policy` spells it, and as the generated graph spec
-    /// saves it.
-    pub fn as_str(&self) -> String {
-        match self {
-            DecisionPolicy::DenyAll => "deny-all".into(),
-            DecisionPolicy::GrantsFile(path) => format!("grants-file:{}", path.display()),
-            DecisionPolicy::Stdio => "stdio".into(),
-        }
-    }
-}
-
 /// Everything the command line says about one compile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
@@ -159,8 +112,6 @@ pub struct CompileOptions {
     pub out: Option<PathBuf>,
     /// The artifact/crate identifier (default the graph file's stem).
     pub name: Option<String>,
-    /// `--features`: only `silk` exists, and it is M7.1/M7.2.
-    pub features: Vec<String>,
     pub wit: WitContract,
     /// An explicit input/output mapping (see [`IoManifest`]).
     pub io_manifest: Option<PathBuf>,
@@ -168,8 +119,6 @@ pub struct CompileOptions {
     pub headless_actions: bool,
     /// `--target app`: expose top-level inputs and displays with no mirror.
     pub auto_surface: bool,
-    /// M7.1 Silk `exe`: `deny-all` | `grants-file:<path>` | `stdio`.
-    pub policy: Option<String>,
     /// Skip LTO and release optimizations.
     pub debug: bool,
     /// Validate and plan only; write nothing.
@@ -180,16 +129,9 @@ pub struct CompileOptions {
     pub json: bool,
     /// Where `cargo` builds (a shared cache by default).
     pub target_dir: Option<PathBuf>,
-    /// Folders holding `weave-plugin.toml` files to resolve unknown classes.
+    /// Folders holding `weave-plugin.toml` files to resolve unknown classes:
+    /// a `[build.static]` crate to link, or (`--target app`) a set to carry.
     pub plugin_roots: Vec<PathBuf>,
-}
-
-impl CompileOptions {
-    /// `true` when `--features` asks for Silk, i.e. an M7.1 headless Silk
-    /// `exe` rather than a pure-compute artifact.
-    pub fn has_silk(&self) -> bool {
-        self.features.iter().any(|feature| feature.trim().eq_ignore_ascii_case("silk"))
-    }
 }
 
 /// How bad a [`Diagnostic`] is.
@@ -215,7 +157,7 @@ impl DiagSeverity {
 /// it names no node).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
-    /// `WC001`..`WC006`, `WC_PARSE`, `WC_CYCLE`, `WC_PRUNED`, ...
+    /// `WC001`..`WC005`, `WC_PARSE`, `WC_CYCLE`, `WC_PRUNED`, ...
     pub code: String,
     pub severity: DiagSeverity,
     pub node_uid: Option<String>,
@@ -277,12 +219,12 @@ pub struct CompilePlan {
     pub suites: std::collections::BTreeSet<Suite>,
     /// The Rust plugin crates compiled in.
     pub static_plugins: Vec<StaticPluginSpec>,
+    /// `--target app` only: the plugin sets copied next to the window, the
+    /// ones its nodes come from and what those require (§8.3 step 7).
+    pub plugin_sets: Vec<PluginSetSpec>,
     /// `true` when a surviving node touches the filesystem (`--target wasm`
     /// declares its preopens).
     pub needs_fs: bool,
-    /// M7.1 only: the decision policy the compiled executable runs under,
-    /// `None` for every pure-compute compile.
-    pub silk_policy: Option<DecisionPolicy>,
     /// Infos and warnings (`WC_PRUNED`), in node order.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -313,7 +255,7 @@ impl AnalyzeError {
         }
     }
 
-    /// The diagnostics this refusal reported (`WC001`-`WC006`, `WC_PARSE`,
+    /// The diagnostics this refusal reported (`WC001`-`WC005`, `WC_PARSE`,
     /// `WC_CYCLE`), empty for an unreadable file.
     pub fn diagnostics(&self) -> &[Diagnostic] {
         match self {
@@ -367,10 +309,8 @@ pub struct CompileResult {
     pub project_dir: Option<PathBuf>,
     /// The kernel suites the artifact links.
     pub suites: Vec<String>,
-    /// Whether the artifact links Silk (`--features silk`).
-    pub silk: bool,
-    /// The licence linking Silk places the artifact under, when it does.
-    pub license: Option<String>,
+    /// The plugin sets carried next to an app (`publisher/id`).
+    pub plugin_sets: Vec<String>,
     /// Whether the graph touches the filesystem (declared for `wasm`).
     pub needs_fs: bool,
     /// The infos and warnings of the analysis (`WC_PRUNED`).
@@ -453,8 +393,7 @@ pub fn compile(opts: &CompileOptions) -> Result<CompileResult, CompileError> {
             sha256: None,
             project_dir: None,
             suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
-            silk: plan.suites.contains(&Suite::Silk),
-            license: plan.suites.contains(&Suite::Silk).then(|| AGPL_ONLY.to_string()),
+            plugin_sets: plan.plugin_sets.iter().map(|s| s.id.clone()).collect(),
             needs_fs: plan.needs_fs,
             diagnostics: plan.diagnostics.clone(),
             notes: Vec::new(),
@@ -473,8 +412,7 @@ pub fn compile(opts: &CompileOptions) -> Result<CompileResult, CompileError> {
             sha256: None,
             project_dir: Some(emitted.dir),
             suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
-            silk: plan.suites.contains(&Suite::Silk),
-            license: plan.suites.contains(&Suite::Silk).then(|| AGPL_ONLY.to_string()),
+            plugin_sets: plan.plugin_sets.iter().map(|s| s.id.clone()).collect(),
             needs_fs: plan.needs_fs,
             diagnostics: plan.diagnostics.clone(),
             notes: Vec::new(),

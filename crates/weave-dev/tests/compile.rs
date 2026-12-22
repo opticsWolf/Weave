@@ -14,8 +14,8 @@ use std::time::Instant;
 use serde_json::{Value as J, json};
 
 use weave_dev::compile::{
-    AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DecisionPolicy, DiagSeverity, EX_UNSUPPORTED,
-    KernelClass, Suite, analyze, format_diagnostics_json, format_diagnostics_text,
+    AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DiagSeverity, EX_UNSUPPORTED, KernelClass,
+    Suite, analyze, format_diagnostics_json, format_diagnostics_text,
 };
 
 // --- a `.weave` file on disk ------------------------------------------------
@@ -212,32 +212,34 @@ fn codes(diags: &[weave_dev::compile::Diagnostic]) -> Vec<&str> {
     diags.iter().map(|d| d.code.as_str()).collect()
 }
 
-// --- 1. the V6 Silk guard ----------------------------------------------------
+// --- 1. no V6 Silk guard ----------------------------------------------------
 
 #[test]
-fn every_v6_silk_class_is_refused_with_its_replacement() {
+fn old_v6_silk_class_names_fail_as_unknown_kinds() {
+    // The V6 class table is gone (OKFGRAPH_SESSION_AND_PLUGIN_PLAN §8.3
+    // step 6): an old class name is a kind nobody declares, with no
+    // replacement hint.
     let tmp = TempDir::new("v6-silk");
-    let mut graph = Graph::new().node(Node::new("n_keep", "Constant").titled("Kept"));
-    for (i, (class, _)) in weave_dev::compile::classify::LEGACY_V6_SILK_CLASSES.iter().enumerate() {
-        graph = graph.node(Node::new(&format!("n_{i:02}"), class));
-    }
+    let graph = Graph::new()
+        .node(Node::new("n_keep", "Constant").titled("Kept"))
+        .node(Node::new("n_agent", "SilkAgentNode"))
+        .node(Node::new("n_gguf", "GGUFLNode"))
+        .node(Node::new("n_kg", "SilkKnowledgeGraphNode"));
     let path = tmp.write("v6.weave", &graph.text());
-    let diags = refusal(&options(&path, CompileTarget::Wasm));
-
-    assert_eq!(diags.len(), 40, "one refusal per V6 class: {diags:#?}");
-    assert!(diags.iter().all(|d| d.code == "WC006"), "{:?}", codes(&diags));
-    assert!(diags.iter().all(|d| d.severity == DiagSeverity::Error));
-    assert!(
-        !diags.iter().any(|d| d.node_uid.as_deref() == Some("n_keep")),
-        "a class that is not V6 Silk is untouched"
-    );
-    for (class, replacement) in weave_dev::compile::classify::LEGACY_V6_SILK_CLASSES {
-        let diag = diags
-            .iter()
-            .find(|d| d.node_class.as_deref() == Some(*class))
-            .unwrap_or_else(|| panic!("{class} is refused"));
-        assert!(diag.message.contains(replacement), "{class} names {replacement}: {}", diag.message);
-        assert!(diag.fix.as_deref().unwrap_or_default().contains("its replacement kind"));
+    for target in [CompileTarget::Wasm, CompileTarget::Exe, CompileTarget::App] {
+        let diags = refusal(&options(&path, target));
+        assert_eq!(codes(&diags), ["WC002", "WC002", "WC002"], "{target:?}: {diags:#?}");
+        let uids: Vec<&str> = diags.iter().map(|d| d.node_uid.as_deref().unwrap_or_default()).collect();
+        assert_eq!(uids, ["n_agent", "n_gguf", "n_kg"], "a class that is not unknown is untouched");
+        for diag in &diags {
+            assert_eq!(diag.severity, DiagSeverity::Error);
+            assert!(diag.message.contains("unknown node class"), "{}", diag.message);
+            assert!(
+                !diag.message.contains("silk.") && !diag.message.contains("brocart."),
+                "{}",
+                diag.message
+            );
+        }
     }
 }
 
@@ -261,28 +263,29 @@ fn one_pass_reports_every_offending_node_in_under_100_ms() {
     let diags = refusal(&opts);
     let elapsed = started.elapsed();
 
-    assert_eq!(codes(&diags), ["WC001", "WC001", "WC003", "WC003", "WC002"], "{diags:#?}");
+    // `silk.agent` is a plugin set's kind, and no `--plugin-root` is given.
+    assert_eq!(codes(&diags), ["WC002", "WC001", "WC003", "WC003", "WC002"], "{diags:#?}");
     let uids: Vec<&str> = diags.iter().map(|d| d.node_uid.as_deref().unwrap_or_default()).collect();
     assert_eq!(uids, ["n_silk", "n_wasm", "n_timer", "n_save", "n_unknown"], "in file order");
     assert!(elapsed.as_millis() < 100, "a refusal is a parse, not a build: {elapsed:?}");
     assert_eq!(AnalyzeError::Unsupported { diagnostics: diags }.exit_code(), EX_UNSUPPORTED);
 }
 
-// --- 3. a real v7 Silk fixture ----------------------------------------------
+// --- 3. a Silk graph with no Silk installed ---------------------------------
 
 #[test]
-fn a_v7_silk_fixture_is_refused() {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../weave-silk/tests/fixtures/v7/prompt_agent_chat.weave");
-    assert!(fixture.is_file(), "{}: the in-repo v7 fixture", fixture.display());
-    let opts = options(&fixture, CompileTarget::Exe);
+fn a_silk_graph_without_its_plugin_set_is_refused_quickly() {
+    let tmp = TempDir::new("silk-no-set");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
+    let opts = options(&path, CompileTarget::Exe);
     // The declaration table is built once per process: the refusal itself is
     // what has to be quick, not a cold start in another test's wake.
     let _ = analyze(&opts);
     let started = Instant::now();
     let diags = refusal(&opts);
     let elapsed = started.elapsed();
-    assert!(diags.iter().any(|d| d.code == "WC001"), "{:?}", codes(&diags));
+    assert_eq!(diags.len(), 6, "every Silk node: {diags:#?}");
+    assert!(diags.iter().all(|d| d.code == "WC002"), "{:?}", codes(&diags));
     assert!(elapsed.as_millis() < 100, "a refusal is a parse, not a build: {elapsed:?}");
 }
 
@@ -725,38 +728,9 @@ fn a_dynamic_node_gets_the_ports_its_saved_facts_describe() {
 // --- the target gates --------------------------------------------------------
 
 #[test]
-fn silk_features_and_every_target_are_gated() {
+fn the_app_target_is_gated_by_its_mirrors() {
     let tmp = TempDir::new("gates");
     let path = tmp.write("sum.weave", &sum_graph().text());
-
-    // M7.1: an `exe` with Silk needs a policy, and refuses to compile without one.
-    let diags =
-        refusal(&CompileOptions { features: vec!["silk".into()], ..options(&path, CompileTarget::Exe) });
-    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
-    assert!(diags[0].message.contains("--policy"), "{}", diags[0].message);
-
-    // With one, the same graph compiles and says what the licence is.
-    let with_policy = CompileOptions {
-        features: vec!["silk".into()],
-        policy: Some("deny-all".into()),
-        ..options(&path, CompileTarget::Exe)
-    };
-    let plan = analyze(&with_policy).expect("a pure-compute graph compiles with Silk linked");
-    assert!(plan.suites.contains(&Suite::Silk), "the runtime is linked: {:?}", plan.suites);
-    assert_eq!(plan.silk_policy, Some(DecisionPolicy::DenyAll));
-    assert!(plan.diagnostics.iter().any(|d| d.code == "WC_LICENSE"));
-
-    // Only `exe` links Silk in M7.1: `lib`, `node` and `wasm` say so.
-    for target in [CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
-        let opts = CompileOptions {
-            features: vec!["silk".into()],
-            policy: Some("deny-all".into()),
-            ..options(&path, target)
-        };
-        let diags = refusal(&opts);
-        assert_eq!(codes(&diags), ["WC001"], "{target:?}: {diags:#?}");
-        assert!(diags[0].message.contains("only supported for `--target exe`"), "{}", diags[0].message);
-    }
 
     // M7.2: the app target is a real one. A graph that mirrors nothing is
     // refused for the mirror (`WC005`), not for the target, and
@@ -767,17 +741,7 @@ fn silk_features_and_every_target_are_gated() {
     let plan = analyze(&auto).expect("`--auto-surface` answers the mirror refusal");
     assert_eq!(plan.target, CompileTarget::App);
     assert!(!plan.graph.app_surfaces.is_empty(), "{:?}", plan.graph.app_surfaces);
-
-    let unknown_feat =
-        CompileOptions { features: vec!["bogus".into()], ..options(&path, CompileTarget::Exe) };
-    assert_eq!(codes(&refusal(&unknown_feat)), ["WC001"], "unknown --features refused");
-
-    // `--policy` without Silk asks for a feature the compile does not have.
-    let stray_policy =
-        CompileOptions { policy: Some("deny-all".into()), ..options(&path, CompileTarget::Exe) };
-    let diags = refusal(&stray_policy);
-    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
-    assert!(diags[0].message.contains("--features silk"), "{}", diags[0].message);
+    assert!(plan.plugin_sets.is_empty(), "a pure-compute app carries no plugin set");
 }
 
 #[test]
@@ -800,7 +764,7 @@ fn a_mirrored_compute_node_feeding_an_unmirrored_display_exposes_its_output() {
 fn the_refusal_reads_as_the_plan_shows_it() {
     let tmp = TempDir::new("format");
     let graph = Graph::new()
-        .node(Node::new("n_04", "silk.agent").titled("Researcher"))
+        .node(Node::new("n_04", "WasmFunctionNode").titled("Researcher"))
         .node(Node::new("n_09", "WasmFunctionNode").titled("Custom Filter"));
     let path = tmp.write("research_pipeline.weave", &graph.text());
     let diags = refusal(&options(&path, CompileTarget::Wasm));
@@ -810,7 +774,7 @@ fn the_refusal_reads_as_the_plan_shows_it() {
         text.contains("error[WC001]: target `wasm` refuses 2 node(s) in `research_pipeline.weave`"),
         "{text}"
     );
-    assert!(text.contains("`n_04` (`silk.agent` — \"Researcher\")"), "{text}");
+    assert!(text.contains("`n_04` (`WasmFunctionNode` — \"Researcher\")"), "{text}");
     assert!(text.contains("    fix: "), "{text}");
 
     let json = format_diagnostics_json(&path, CompileTarget::Wasm, &diags);
@@ -856,11 +820,11 @@ fn a_missing_graph_is_an_io_error() {
     }
 }
 
-// --- M7.1: Silk in a compiled `exe` -----------------------------------------
+// --- plugin sets: Silk is one (§8.3 step 7) ----------------------------------
 
 /// `prompt_agent_chat.weave` as a test graph: endpoint -> model -> agent,
 /// a prompt pulsing the agent's `run`, and the agent's `events` feeding a
-/// chat display and a hook monitor. No panels: an `exe` infers its boundary.
+/// chat display and a hook monitor. Every kind is the `silk` set's.
 fn silk_graph() -> Graph {
     Graph::new()
         .node(
@@ -935,152 +899,127 @@ fn silk_graph() -> Graph {
         .wire("n_agent", "events", "n_hooks", "event")
 }
 
-fn silk_options(graph: &Path, policy: &str) -> CompileOptions {
-    CompileOptions {
-        features: vec!["silk".into()],
-        policy: Some(policy.into()),
-        ..options(graph, CompileTarget::Exe)
+/// The kinds [`silk_graph`] uses.
+const SILK_KINDS: &[&str] =
+    &["silk.endpoint", "silk.model", "silk.agent", "silk.prompt", "silk.chat_display", "silk.hook_monitor"];
+
+/// A `--plugin-root` holding the `silk` set (a service process serving
+/// [`SILK_KINDS`], requiring `craie`) and, unless *lonely*, the `craie` set.
+fn silk_sets(tmp: &TempDir, lonely: bool) -> PathBuf {
+    let list = |items: &[&str]| items.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(", ");
+    let set = |id: &str, nodes: &[&str], requires: &[&str]| {
+        let manifest = format!(
+            "format = \"weave-plugin 1.1\"\n\n[plugin]\npublisher = \"opticswolf\"\nid = \"{id}\"\n\
+             version = \"0.7.0\"\nweave = \"{}\"\nrequires = [{}]\n\n[[component]]\nid = \"{id}.service\"\n\
+             provider = \"process\"\npath = \"bin/{id}-weave-plugin\"\ncontract = \"weave-node 2.0\"\n\
+             nodes = [{}]\n",
+            weave_dev::weave_version_range(),
+            list(requires),
+            list(nodes),
+        );
+        tmp.write(&format!("sets/{id}/weave-plugin.toml"), &manifest);
+        tmp.write(&format!("sets/{id}/bin/{id}-weave-plugin"), "#!binary");
+    };
+    set("silk", SILK_KINDS, &["opticswolf/craie >=0.1"]);
+    if !lonely {
+        set("craie", &["craie.search"], &[]);
+    }
+    tmp.path().join("sets")
+}
+
+#[test]
+fn a_silk_graph_is_refused_on_every_headless_target_even_with_its_set() {
+    let tmp = TempDir::new("silk-headless");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
+    let roots = vec![silk_sets(&tmp, false)];
+    for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
+        let diags = refusal(&CompileOptions { plugin_roots: roots.clone(), ..options(&path, target) });
+        assert_eq!(diags.len(), 6, "{target:?}: {diags:#?}");
+        for diag in &diags {
+            assert_eq!(diag.code, "WC002");
+            assert!(diag.message.contains("opticswolf/silk"), "{}", diag.message);
+            assert!(diag.fix.as_deref().unwrap_or_default().contains("--target app"), "{diag:?}");
+        }
     }
 }
 
 #[test]
-fn a_prompt_agent_chat_graph_compiles_with_silk() {
-    let tmp = TempDir::new("silk-graph");
-    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
-    let plan = analyze(&silk_options(&path, "deny-all")).expect("the fixture compiles with Silk");
-
-    assert!(plan.suites.contains(&Suite::Silk), "{:?}", plan.suites);
-    assert_eq!(plan.silk_policy, Some(DecisionPolicy::DenyAll));
+fn an_app_carries_the_silk_set_and_what_it_requires() {
+    let tmp = TempDir::new("silk-app");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().mirror("n_chat").text());
+    let opts =
+        CompileOptions { plugin_roots: vec![silk_sets(&tmp, false)], ..options(&path, CompileTarget::App) };
+    let plan = analyze(&opts).expect("a Silk graph compiles into an app that carries the set");
     assert!(plan.is_buildable(), "{:?}", plan.diagnostics);
-    let license =
-        plan.diagnostics.iter().find(|d| d.code == "WC_LICENSE").expect("the AGPL notice is emitted");
-    assert_eq!(license.severity, DiagSeverity::Info);
-    assert!(license.message.contains("AGPL-3.0-only"), "{}", license.message);
 
-    // Every node of the fixture survives: nothing is dead code.
-    let uids: Vec<&str> = plan.graph.nodes.iter().map(|n| n.uid.as_str()).collect();
-    assert_eq!(uids, ["n_endpoint", "n_model", "n_agent", "n_prompt", "n_chat", "n_hooks"]);
+    let ids: Vec<&str> = plan.plugin_sets.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["opticswolf/silk", "opticswolf/craie"]);
+    assert_eq!(plan.plugin_sets[0].kinds, SILK_KINDS, "every kind the graph uses, in node order");
+    assert!(plan.plugin_sets[0].root.ends_with(Path::new("sets").join("silk")));
+    // No Silk code is linked: the nodes are the set's, the suites the core's.
+    assert_eq!(plan.suites.iter().copied().collect::<Vec<_>>(), [Suite::Core]);
     for node in &plan.graph.nodes {
-        assert_eq!(node.class, KernelClass::Silk, "{}", node.uid);
-        assert_eq!(node.suite, Some(Suite::Silk), "{}", node.uid);
+        assert_eq!(node.class, KernelClass::PluginSet, "{}", node.uid);
+        assert_eq!(node.suite, None, "{}", node.uid);
     }
+    assert!(plan.graph.app_surfaces.iter().any(|s| s.uid == "n_chat"), "{:?}", plan.graph.app_surfaces);
 
-    // The boundary is inferred: the endpoint's and model's parameters are
-    // inputs, the agent's response and a monitor's counts are outputs.
-    let inputs: Vec<&str> = plan.graph.inputs.iter().map(|p| p.name.as_str()).collect();
-    for wanted in ["provider", "base_url", "credential", "model"] {
-        assert!(inputs.contains(&wanted), "{wanted} in {inputs:?}");
-    }
-    let outputs: Vec<&str> = plan.graph.outputs.iter().map(|p| p.name.as_str()).collect();
-    assert!(outputs.contains(&"response"), "{outputs:?}");
-    assert!(outputs.contains(&"counts"), "{outputs:?}");
-
-    // The schedule runs the config nodes before the agent that reads them.
-    let level = |uid: &str| plan.schedule.level_of(uid).unwrap_or_else(|| panic!("{uid} scheduled"));
-    assert!(level("n_endpoint") < level("n_model"), "{:?}", plan.schedule.levels);
-    assert!(level("n_model") < level("n_agent"), "{:?}", plan.schedule.levels);
+    // Without the set it requires, the app would be refused at load (WL306):
+    // the compile refuses it first.
+    let lonely = TempDir::new("silk-app-lonely");
+    let path = lonely.write("prompt_agent_chat.weave", &silk_graph().mirror("n_chat").text());
+    let opts =
+        CompileOptions { plugin_roots: vec![silk_sets(&lonely, true)], ..options(&path, CompileTarget::App) };
+    let diags = refusal(&opts);
+    assert_eq!(codes(&diags), ["WC002"], "{diags:#?}");
+    assert!(diags[0].message.contains("requires `opticswolf/craie"), "{}", diags[0].message);
 }
 
 #[test]
-fn the_real_prompt_agent_chat_fixture_compiles_with_silk() {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../weave-silk/tests/fixtures/v7/prompt_agent_chat.weave");
-    assert!(fixture.is_file(), "{}: the in-repo v7 fixture", fixture.display());
-    let opts = silk_options(&fixture, "deny-all");
-    let plan = analyze(&opts).expect("the real fixture compiles with Silk");
-    assert!(plan.suites.contains(&Suite::Silk));
-    assert!(plan.diagnostics.iter().any(|d| d.code == "WC_LICENSE"));
-    let classes: Vec<&str> = plan.graph.nodes.iter().map(|n| n.class_name.as_str()).collect();
-    for wanted in
-        ["silk.endpoint", "silk.model", "silk.agent", "silk.prompt", "silk.chat_display", "silk.hook_monitor"]
-    {
-        assert!(classes.contains(&wanted), "{wanted} survives: {classes:?}");
-    }
-}
-
-#[test]
-fn silk_policy_modes_parse_and_the_others_are_refused() {
-    let tmp = TempDir::new("silk-policy");
-    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
-
-    let grants = analyze(&silk_options(&path, "grants-file:grants.json")).expect("a grants file");
-    assert_eq!(grants.silk_policy, Some(DecisionPolicy::GrantsFile(PathBuf::from("grants.json"))));
-
-    let stdio = analyze(&silk_options(&path, "stdio")).expect("stdio is a policy");
-    assert_eq!(stdio.silk_policy, Some(DecisionPolicy::Stdio));
-
-    let diags = refusal(&silk_options(&path, "foo"));
-    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
-    assert!(diags[0].message.contains("deny-all"), "{}", diags[0].message);
-
-    let diags = refusal(&silk_options(&path, "grants-file:  "));
-    assert_eq!(codes(&diags), ["WC001"], "a grants file needs a path: {diags:#?}");
-
-    // The plan serializes its policy the way `--policy` spells it.
-    assert_eq!(DecisionPolicy::DenyAll.as_str(), "deny-all");
-    assert_eq!(DecisionPolicy::GrantsFile(PathBuf::from("g.json")).as_str(), "grants-file:g.json");
-    assert_eq!(DecisionPolicy::parse("STDIO"), Ok(DecisionPolicy::Stdio));
-}
-
-#[test]
-fn v6_silk_classes_stay_refused_with_silk_features() {
-    let tmp = TempDir::new("silk-v6");
-    let graph = Graph::new()
-        .node(Node::new("n_agent", "SilkAgentNode"))
-        .node(Node::new("n_gguf", "GGUFLNode"))
-        .node(Node::new("n_prompt", "silk.prompt").ports(&[], &[("prompt", "string")]));
-    let path = tmp.write("v6.weave", &graph.text());
-    let diags = refusal(&silk_options(&path, "deny-all"));
-    assert_eq!(codes(&diags), ["WC006", "WC006"], "V6 Silk stays refused: {diags:#?}");
-    assert_eq!(diags[0].node_uid.as_deref(), Some("n_agent"));
-    assert!(diags[0].message.contains("silk.agent"), "{}", diags[0].message);
-    assert!(diags[1].message.contains("silk.gguf_loader"), "{}", diags[1].message);
-}
-
-#[test]
-fn an_m7_1_project_links_weave_silk_and_tokio() {
-    let tmp = TempDir::new("silk-manifest");
-    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
-    let opts = silk_options(&path, "deny-all");
-    let plan = analyze(&opts).expect("the fixture compiles");
-    let out = tmp.path().join("silk-proj");
-    let emitted =
-        weave_dev::compile::codegen::emit_project(&plan, &out, &opts).expect("the project is emitted");
-    assert!(emitted.files.iter().any(|f| f.ends_with("src/main.rs")));
+fn an_app_project_with_plugin_sets_loads_them_and_links_no_set() {
+    let tmp = TempDir::new("silk-app-project");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().mirror("n_chat").text());
+    let opts =
+        CompileOptions { plugin_roots: vec![silk_sets(&tmp, false)], ..options(&path, CompileTarget::App) };
+    let plan = analyze(&opts).expect("the app compiles");
+    let out = tmp.path().join("project");
+    weave_dev::compile::codegen::emit_project(&plan, &out, &opts).expect("the project is emitted");
 
     let manifest = fs::read_to_string(out.join("Cargo.toml")).expect("the manifest");
-    assert!(manifest.contains("weave-silk = { path = "), "{manifest}");
-    let silk_line = manifest
-        .lines()
-        .find(|line| line.starts_with("weave-silk"))
-        .unwrap_or_else(|| panic!("a `weave-silk` dependency:\n{manifest}"));
-    assert!(!silk_line.contains("features"), "headless: no feature set is asked for:\n{silk_line}");
-    assert!(manifest.contains("tokio = { version = \"1.53\""), "{manifest}");
-    for absent in ["gpui", "lace", "silk-gpui", "weave-gpui-ext"] {
-        assert!(!manifest.contains(absent), "`{absent}` is not a dependency:\n{manifest}");
+    assert!(!manifest.contains("silk"), "no Silk crate, no Silk feature:\n{manifest}");
+    let control = manifest.lines().find(|l| l.starts_with("weave-control")).expect("weave-control");
+    assert!(control.contains("features = [\"plugins\"]"), "the session's plugin host:\n{control}");
+
+    let engine_run = fs::read_to_string(out.join("src/engine_run.rs")).expect("the runtime");
+    for wanted in [
+        "with_plugins_and",
+        "join(\"plugins\")",
+        "plugins_load(None)",
+        "set_native_ui(&weave_gpui::native_agent_surfaces(), &[])",
+    ] {
+        assert!(engine_run.contains(wanted), "{wanted} in the app's session:\n{engine_run}");
     }
+    assert!(!engine_run.contains("graph.evaluate"), "an agent graph waits for the person at the window");
+    let main = fs::read_to_string(out.join("src/main.rs")).expect("the entry point");
+    assert!(main.contains("register_agent_ui"), "{main}");
+    assert!(main.contains("plugins.list"), "{main}");
 
     let spec: J =
         serde_json::from_str(&fs::read_to_string(out.join("src/graph_spec.json")).expect("the spec"))
             .expect("the spec is JSON");
-    assert_eq!(spec["silk_policy"], json!("deny-all"));
-    assert_eq!(spec["nodes"].as_array().map(|n| n.len()), Some(6));
+    assert_eq!(spec["plugin_sets"], json!(["opticswolf/silk", "opticswolf/craie"]));
 
-    let main = fs::read_to_string(out.join("src/main.rs")).expect("the entry point");
-    for wanted in ["--prompt", "--policy", "--stream", "AGPL-3.0-only", "excluded_tools"] {
-        assert!(main.contains(wanted), "{wanted} in the Silk CLI:\n{main}");
-    }
-
-    // A pure-compute compile is untouched: no `weave-silk`, no `tokio`.
-    let plain_path = tmp.write("sum.weave", &sum_graph().text());
-    let plain_opts = options(&plain_path, CompileTarget::Exe);
-    let plain = analyze(&plain_opts).expect("a pure-compute graph compiles");
+    // A pure-compute app has no plugin host at all.
+    let plain_path = tmp.write("sum.weave", &sum_graph().mirror("n_show").text());
+    let plain_opts = options(&plain_path, CompileTarget::App);
+    let plain = analyze(&plain_opts).expect("a pure-compute app compiles");
     let plain_out = tmp.path().join("plain-proj");
     weave_dev::compile::codegen::emit_project(&plain, &plain_out, &plain_opts).expect("the project");
     let manifest = fs::read_to_string(plain_out.join("Cargo.toml")).expect("the manifest");
-    for absent in ["weave-silk", "tokio", "silk"] {
-        assert!(!manifest.contains(absent), "`{absent}` is not in a pure-compute build:\n{manifest}");
-    }
+    let control = manifest.lines().find(|l| l.starts_with("weave-control")).expect("weave-control");
+    assert!(!control.contains("plugins"), "{control}");
+    let main = fs::read_to_string(plain_out.join("src/main.rs")).expect("the entry point");
+    assert!(!main.contains("register_agent_ui"), "{main}");
 }
 
 // --- M7.2: `--target app` ----------------------------------------------------
@@ -1237,52 +1176,6 @@ fn an_app_surface_keeps_the_section_and_order_a_mirror_asked_for() {
 }
 
 #[test]
-fn an_app_links_silk_only_with_the_feature_and_never_takes_a_policy() {
-    let tmp = TempDir::new("app-silk");
-    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().mirror("n_chat").text());
-
-    // Without the feature the Silk nodes are refused, with the app's own fix.
-    let diags = refusal(&options(&path, CompileTarget::App));
-    assert!(diags.iter().all(|d| d.code == "WC001"), "{diags:#?}");
-    let fix = diags[0].fix.as_deref().unwrap_or_default();
-    assert!(fix.contains("--target app --features silk"), "{fix}");
-
-    // With it, the graph compiles and says what the licence is (§8.1).
-    let with = CompileOptions { features: vec!["silk".into()], ..options(&path, CompileTarget::App) };
-    let plan = analyze(&with).expect("a Silk graph compiles into an app");
-    assert!(plan.suites.contains(&Suite::Silk), "{:?}", plan.suites);
-    let license =
-        plan.diagnostics.iter().find(|d| d.code == "WC_LICENSE").expect("the AGPL notice is emitted");
-    assert_eq!(license.severity, DiagSeverity::Info);
-    assert!(license.message.contains("AGPL-3.0-only"), "{}", license.message);
-    assert!(plan.graph.app_surfaces.iter().any(|s| s.uid == "n_chat"), "{:?}", plan.graph.app_surfaces);
-    assert!(plan.silk_policy.is_none(), "a window bakes in no decision policy");
-
-    // `--policy` is the headless build's: a window answers its own decisions.
-    for policy in ["deny-all", "stdio"] {
-        let opts = CompileOptions {
-            features: vec!["silk".into()],
-            policy: Some(policy.into()),
-            ..options(&path, CompileTarget::App)
-        };
-        let diags = refusal(&opts);
-        assert_eq!(codes(&diags), ["WC001"], "{policy}: {diags:#?}");
-        assert!(diags[0].message.contains("--policy"), "{}", diags[0].message);
-        assert!(diags[0].message.contains("--target exe"), "{}", diags[0].message);
-    }
-
-    // V6 Silk stays refused, feature or not.
-    let v6 = Graph::new()
-        .node(Node::new("n_agent", "SilkAgentNode"))
-        .node(Node::new("n_prompt", "silk.prompt").ports(&[], &[("prompt", "string")]))
-        .mirror("n_prompt");
-    let v6_path = tmp.write("v6.weave", &v6.text());
-    let opts = CompileOptions { features: vec!["silk".into()], ..options(&v6_path, CompileTarget::App) };
-    let diags = refusal(&opts);
-    assert_eq!(codes(&diags), ["WC006"], "{diags:#?}");
-}
-
-#[test]
 fn an_app_project_renders_the_surfaces_it_was_compiled_with() {
     let tmp = TempDir::new("app-project");
     let graph = sum_graph().surface("n_a", "controls", 0).surface("n_show", "outputs", 1000);
@@ -1301,7 +1194,7 @@ fn an_app_project_renders_the_surfaces_it_was_compiled_with() {
         serde_json::from_str(&fs::read_to_string(out.join("src/graph_spec.json")).expect("the spec"))
             .expect("the spec is JSON");
     assert_eq!(spec["target"], json!("app"));
-    assert_eq!(spec["silk"], json!(false));
+    assert_eq!(spec["plugin_sets"], json!([]));
     let surfaces: Vec<&str> = spec["surfaces"]
         .as_array()
         .expect("the surfaces")

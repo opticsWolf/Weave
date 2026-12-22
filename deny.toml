@@ -110,7 +110,7 @@ multiple-versions = "warn"
 # crates — `allow-wildcard-paths` does not apply to a crate that can be
 # published, since crates.io rejects a path dependency. The fix is `publish =
 # false` on the members that are not meant to be published (`weave-dev`,
-# `weave-gpui`, `weave-gpui-ext` and `weave-silk` already say it); until that
+# `weave-gpui`, `weave-gpui-ext` and `weave-agent-ui` already say it); until that
 # lands, denying would fail on 12 crates for a hazard none of them actually
 # has. A wildcard from a *registry* would still print here, so keep the
 # warnings visible in the job's log.
@@ -120,7 +120,7 @@ wildcards = "warn"
 allow-wildcard-paths = true
 deny = [
   { crate = "pyo3", reason = "Weave's Rust has no Python: sdk/python is stdlib-only and never links in" },
-  # ONNX Runtime is Silk's sidecar (`silk-onnx-serve`). Weave has no inference
+  # ONNX Runtime lives in the `embroider` plugin. Weave has no inference
   # host, and `ort` ships prebuilt binaries per platform, so it must not appear
   # here even transitively.
   { crate = "ort", reason = "Weave has no ONNX Runtime host" },
@@ -139,11 +139,10 @@ deny = [
 # decision, not a pull request.
 unknown-registry = "deny"
 unknown-git = "deny"
-# Both are the author's own organization: Lace is the widget layer the GPUI
-# crates build on, and its repository also carries the `gpui-base` and
-# `gpui-fast-windows` patch crates under `patches/` at tag v0.5.0; Silk is the
-# sibling workspace `weave-silk` pins by rev.
+# The author's own organization: Lace is the widget layer the GPUI crates
+# build on, and its repository also carries the `gpui-base` and
+# `gpui-fast-windows` patch crates under `patches/` at tag v0.5.0. Silk is not
+# here: it is a plugin set, and no Weave crate links a `silk-*` crate.
 allow-git = [
   "https://github.com/opticsWolf/Lace-gpui",
-  "https://github.com/opticsWolf/Silk",
 ]

@@ -148,7 +148,7 @@ jobs:
             --exclude weave-dev \
             --exclude weave-gpui \
             --exclude weave-gpui-ext \
-            --exclude weave-silk \
+            --exclude weave-agent-ui \
             --ignore-filename-regex "$COVERAGE_IGNORE"
 
       - name: coverage — weave-dev's fast targets

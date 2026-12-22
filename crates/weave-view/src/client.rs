@@ -208,6 +208,14 @@ impl Local {
             weave_control::native::NativeSession::with_plugins(roots, grants.as_deref(), grant_new, project)?;
         Ok(Local { control: weave_control::Control::new().with_drafts(true), session: Box::new(session) })
     }
+
+    /// The `weave-agent-ui/1` surfaces and control kinds this front end
+    /// draws natively, told to the session's plugin host before its sets
+    /// load (`Session::set_native_ui`): only the rest are reported as
+    /// fallbacks (WL328).
+    pub fn set_native_ui(&mut self, surfaces: &[String], controls: &[String]) {
+        self.session.set_native_ui(surfaces, controls);
+    }
 }
 
 #[cfg(feature = "local")]

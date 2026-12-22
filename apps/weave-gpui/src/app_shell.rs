@@ -62,7 +62,7 @@ pub struct AppSurface {
 pub struct AppShellConfig {
     pub title: String,
     pub surfaces: Vec<AppSurface>,
-    /// `--features silk`'s docks: the decision inbox and the grant manager.
+    /// The registered extension docks (a plugin's `weave-agent-ui` surfaces).
     /// `false` leaves every one of them closed and offers no toggle.
     pub show_ext_docks: bool,
 }
@@ -245,9 +245,7 @@ impl WeaveWindow {
 /// What a generated `--target app` `main` calls: subscribe to the host's
 /// events, open [`WeaveWindow::open_app`] with *extensions*, then run the
 /// application with a 1100x760 centred window polling the host every 25 ms.
-/// There is no `guard_close` prompt (an app is not a document to lose) and,
-/// on exit, Silk is shut down in §4.1's order when the build links it
-/// (`--features silk`).
+/// There is no `guard_close` prompt (an app is not a document to lose).
 pub fn run_app(
     client: Box<dyn Client>,
     config: AppShellConfig,
@@ -279,9 +277,5 @@ pub fn run_app(
         .detach_and_log_err(cx);
         cx.activate(true);
     });
-    // The window closed: §4.1's shutdown, in order and bounded, before the
-    // process goes.
-    #[cfg(feature = "silk")]
-    let _ = weave_silk::runtime::shutdown_attached();
     Ok(())
 }

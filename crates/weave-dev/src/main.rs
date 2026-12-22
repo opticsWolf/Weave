@@ -65,23 +65,16 @@ const USAGE: &str = "usage: weave-dev <command> ...
       time each kind's examples
   compile <graph.weave> --target <exe|lib|node|wasm|app> [OPTIONS]
       compile a .weave graph into a standalone artifact, linking only the
-      kernel crates it needs (no Python; no GPUI unless the target is `app`;
-      Silk only with `--features silk`)
+      kernel crates it needs (no Python; no GPUI unless the target is `app`).
+      A kind a --plugin-root set serves from its plugin host is carried by
+      `app` alone: the set is copied to <out>/plugins/ beside the window
         -o, --out <PATH>     output folder (default ./dist/<graph-stem>)
             --name <IDENT>   artifact/crate/node name (default the graph's stem)
-            --features <LIST>  optional feature sets: `silk` links Silk's runtime,
-                              in a headless `--target exe` (M7.1, which needs
-                              `--policy`) or in a `--target app` window (M7.2)
             --wit <node|fn>  --target wasm's contract (default node)
             --io-manifest <FILE>  explicit input/output port mapping
             --headless-actions    fire each Action-gated saver once per run
             --auto-surface   --target app: show top-level inputs and displays
                               when the graph mirrors none
-            --policy <MODE>  M7.1 `--target exe --features silk` only: how a tool
-                              call is answered without a window -- deny-all |
-                              grants-file:<path> | stdio (required, and the
-                              executable is AGPL-3.0-only). An app answers its
-                              decisions in the window: no policy is taken
             --debug          skip LTO and release optimizations
             --check          validate and plan only; build nothing
             --emit-project <DIR>  write the generated crate without building
@@ -129,7 +122,7 @@ impl From<String> for Usage {
 enum Failure {
     /// The command line is wrong: print the usage, exit 2.
     Usage(String),
-    /// The graph was refused (`WC001`-`WC006`): the diagnostics are already
+    /// The graph was refused (`WC001`-`WC005`): the diagnostics are already
     /// printed, and the exit code is `EX_UNSUPPORTED`.
     Refused,
     /// Anything that went wrong after the input was accepted: exit 1.
@@ -443,16 +436,6 @@ fn compile_options(mut args: Args) -> Result<CompileOptions, Usage> {
             WitContract::parse(&text).ok_or_else(|| Usage(format!("--wit {text:?}: node or fn")))?
         }
     };
-    // `--features` takes a list, and may be given more than once.
-    let mut features: Vec<String> = Vec::new();
-    for value in args.values("--features")? {
-        for part in value.split(',') {
-            let part = part.trim();
-            if !part.is_empty() {
-                features.push(part.to_string());
-            }
-        }
-    }
     let plugin_roots: Vec<PathBuf> = args.values("--plugin-root")?.into_iter().map(PathBuf::from).collect();
     let out = match args.value("--out")? {
         Some(path) => Some(PathBuf::from(path)),
@@ -463,11 +446,9 @@ fn compile_options(mut args: Args) -> Result<CompileOptions, Usage> {
         wit,
         out,
         name: args.value("--name")?,
-        features,
         io_manifest: args.value("--io-manifest")?.map(PathBuf::from),
         headless_actions: args.flag("--headless-actions"),
         auto_surface: args.flag("--auto-surface"),
-        policy: args.value("--policy")?,
         debug: args.flag("--debug"),
         check_only: args.flag("--check"),
         emit_project: args.value("--emit-project")?.map(PathBuf::from),
@@ -501,7 +482,7 @@ fn compile_one(opts: &CompileOptions) -> Result<bool, Failure> {
                         "artifact": plan.artifact_name,
                         "kind": plan.kind_name,
                         "suites": plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect::<Vec<_>>(),
-                        "silk": plan.suites.contains(&weave_dev::compile::Suite::Silk),
+                        "plugin_sets": plan.plugin_sets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
                         "needs_fs": plan.needs_fs,
                         "nodes": plan.graph.nodes.len(),
                         "inputs": plan.graph.inputs,

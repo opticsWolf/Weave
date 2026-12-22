@@ -21,7 +21,7 @@ use std::process::Command;
 use sha2::Digest;
 
 use super::codegen::{EmittedProject, emit_project, lib_ident_of};
-use super::{CompileError, CompileOptions, CompilePlan, CompileResult, CompileTarget, Suite, WitContract};
+use super::{CompileError, CompileOptions, CompilePlan, CompileResult, CompileTarget, WitContract};
 
 /// The shared build cache: `--target-dir`, else `CARGO_TARGET_DIR`, else
 /// `~/.weave/cache/compile-target` (§5.4).
@@ -90,17 +90,14 @@ pub fn build(plan: &CompilePlan, opts: &CompileOptions) -> Result<CompileResult,
 ///
 /// The project is named after what it builds -- target *and* contract, since
 /// `wasm --wit node` and `wasm --wit fn` are different crates that would
-/// otherwise share (and overwrite) a folder. A Silk build of a graph is a
-/// different crate from its pure-compute build of the same stem, so the two
-/// never share a folder -- and so never share cargo's fingerprints either. An
-/// app gets a short name of its own for the same reason: `app` and
-/// `app --features silk` are two windows, not one.
+/// otherwise share (and overwrite) a folder. An app gets a short name of its
+/// own: the window is a different crate from the headless CLI of the same
+/// graph.
 fn project_dir_of(plan: &CompilePlan, cache: &Path) -> PathBuf {
-    let silk = if plan.suites.contains(&Suite::Silk) { "-silk" } else { "" };
     let name = if plan.target == CompileTarget::App {
-        format!("{}-app{silk}", plan.artifact_name)
+        format!("{}-app", plan.artifact_name)
     } else {
-        format!("{}-{}-{}{silk}", plan.artifact_name, plan.target.as_str(), plan.wit.as_str())
+        format!("{}-{}-{}", plan.artifact_name, plan.target.as_str(), plan.wit.as_str())
     };
     cache.join("projects").join(name)
 }
@@ -309,11 +306,12 @@ fn package(
             packaged.push(to);
         }
         CompileTarget::App => {
-            // The window, exactly as `exe` packages its CLI: one executable
-            // that runs from a folder holding nothing else.
+            // The window, exactly as `exe` packages its CLI, with the plugin
+            // sets its nodes come from in `plugins/` beside it (§8.3 step 7).
             let to = out_dir.join(file_name(artifact));
             copy_in(artifact, &to)?;
             packaged.push(to);
+            packaged.extend(bundle_plugin_sets(&plan.plugin_sets, &out_dir)?);
         }
         CompileTarget::Lib => {
             let to = out_dir.join(file_name(artifact));
@@ -394,12 +392,70 @@ fn package(
         sha256,
         project_dir: Some(emitted.dir.clone()),
         suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
-        silk: plan.suites.contains(&Suite::Silk),
-        license: plan.suites.contains(&Suite::Silk).then(|| super::AGPL_ONLY.to_string()),
+        plugin_sets: plan.plugin_sets.iter().map(|s| s.id.clone()).collect(),
         needs_fs: plan.needs_fs,
         diagnostics: plan.diagnostics.clone(),
         notes: built.notes.clone(),
     })
+}
+
+/// The folder a compiled app reads its plugin sets from, beside the
+/// executable.
+pub const PLUGINS_DIR: &str = "plugins";
+
+/// Copy each of *sets* into `<out_dir>/plugins/<publisher>-<id>/`, the root
+/// the generated app hands its plugin host. A stale copy of a set is
+/// replaced whole, so a file the set no longer ships does not linger. Hidden
+/// entries (`.git`, ...) and a `target/` build folder at the set's top are
+/// left behind: neither is part of an installed set. Answers the files
+/// copied, in copy order.
+pub fn bundle_plugin_sets(
+    sets: &[super::PluginSetSpec],
+    out_dir: &Path,
+) -> Result<Vec<PathBuf>, CompileError> {
+    let fail = |path: &Path, e: std::io::Error| CompileError::Build(format!("{}: {e}", path.display()));
+    let mut copied: Vec<PathBuf> = Vec::new();
+    for set in sets {
+        if !set.root.join(weave_plugin::FILE_NAME).is_file() {
+            return Err(CompileError::Build(format!(
+                "plugin set `{}`: no {} in {}",
+                set.id,
+                weave_plugin::FILE_NAME,
+                set.root.display()
+            )));
+        }
+        let to = out_dir.join(PLUGINS_DIR).join(set.folder());
+        if to.exists() {
+            std::fs::remove_dir_all(&to).map_err(|e| fail(&to, e))?;
+        }
+        copy_tree(&set.root, &to, true, &mut copied)
+            .map_err(|e| CompileError::Build(format!("{}: {e}", set.id)))?;
+    }
+    Ok(copied)
+}
+
+/// *from* into *to*, recursively, skipping hidden entries (and `target/` at
+/// the *top*).
+fn copy_tree(from: &Path, to: &Path, top: bool, copied: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(from)?.collect::<Result<_, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if text.starts_with('.') || (top && text == "target") {
+            continue;
+        }
+        let path = entry.path();
+        let dest = to.join(&name);
+        if entry.file_type()?.is_dir() {
+            copy_tree(&path, &dest, false, copied)?;
+        } else {
+            std::fs::copy(&path, &dest)?;
+            copied.push(dest);
+        }
+    }
+    Ok(())
 }
 
 fn file_name(path: &Path) -> String {
@@ -480,8 +536,8 @@ mod tests {
             schedule: Schedule::default(),
             suites: BTreeSet::from([Suite::Core, Suite::Stdlib]),
             static_plugins: Vec::new(),
+            plugin_sets: Vec::new(),
             needs_fs: false,
-            silk_policy: None,
             diagnostics: Vec::new(),
         }
     }
@@ -510,13 +566,7 @@ mod tests {
         let cache = Path::new("/c");
         let app = project_dir_of(&plan(CompileTarget::App, WitContract::Node), cache);
         assert_eq!(app, cache.join("projects").join("my-graph-app"));
-        let silk_app = {
-            let mut p = plan(CompileTarget::App, WitContract::Node);
-            p.suites.insert(Suite::Silk);
-            project_dir_of(&p, cache)
-        };
-        assert_eq!(silk_app, cache.join("projects").join("my-graph-app-silk"));
-        // ... and neither is the headless CLI's, which keeps the contract in
+        // ... and it is the headless CLI's, which keeps the contract in
         // its name.
         let exe = project_dir_of(&plan(CompileTarget::Exe, WitContract::Node), cache);
         assert_eq!(exe, cache.join("projects").join("my-graph-exe-node"));
@@ -533,6 +583,87 @@ mod tests {
         assert!(text.contains("nodes = [\"MyGraph\"]"));
         assert!(text.contains("sha256 = \"abc\""));
         assert!(!text.contains("threads"), "a component has no thread capability: {text}");
+    }
+
+    /// A scratch folder of this test's own, removed when it drops.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("weave-dev-build-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A set folder with a manifest, a component binary in a subfolder, and
+    /// the clutter a source checkout has (`.git`, `target/`).
+    fn fake_set(root: &Path) {
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("target").join("release")).unwrap();
+        std::fs::write(root.join("weave-plugin.toml"), "[plugin]\nid = \"silk\"\n").unwrap();
+        std::fs::write(root.join("bin").join("silk-weave-plugin.exe"), b"\0bin").unwrap();
+        std::fs::write(root.join(".git").join("HEAD"), "ref").unwrap();
+        std::fs::write(root.join("target").join("release").join("junk"), "x").unwrap();
+    }
+
+    fn set_spec(id: &str, root: &Path) -> crate::compile::PluginSetSpec {
+        crate::compile::PluginSetSpec {
+            id: id.into(),
+            root: root.to_path_buf(),
+            kinds: vec!["silk.agent".into()],
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_app_carries_its_plugin_sets_beside_it() {
+        let tmp = Scratch::new("bundle");
+        let src = tmp.path().join("src").join("silk");
+        fake_set(&src);
+        let out = tmp.path().join("out");
+        let copied = bundle_plugin_sets(&[set_spec("opticswolf/silk", &src)], &out).unwrap();
+        let set = out.join(PLUGINS_DIR).join("opticswolf-silk");
+        assert!(set.join("weave-plugin.toml").is_file());
+        assert_eq!(std::fs::read(set.join("bin").join("silk-weave-plugin.exe")).unwrap(), b"\0bin");
+        assert!(!set.join(".git").exists(), "hidden entries stay behind");
+        assert!(!set.join("target").exists(), "a build folder stays behind");
+        assert_eq!(copied.len(), 2, "{copied:?}");
+        // The copy is one the host discovers as a set under `plugins/`.
+        let found = weave_plugin::discover(&[out.join(PLUGINS_DIR)], weave_contracts::Policy::default());
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn a_rebundled_set_drops_what_it_no_longer_ships() {
+        let tmp = Scratch::new("rebundle");
+        let src = tmp.path().join("silk");
+        fake_set(&src);
+        let out = tmp.path().join("out");
+        let stale = out.join(PLUGINS_DIR).join("opticswolf-silk").join("old.dll");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, "old").unwrap();
+        bundle_plugin_sets(&[set_spec("opticswolf/silk", &src)], &out).unwrap();
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn a_set_without_a_manifest_is_not_bundled() {
+        let tmp = Scratch::new("no-manifest");
+        let err = bundle_plugin_sets(&[set_spec("a/b", tmp.path())], &tmp.path().join("out")).unwrap_err();
+        assert!(err.to_string().contains("weave-plugin.toml"), "{err}");
     }
 
     #[test]

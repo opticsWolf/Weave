@@ -260,6 +260,13 @@ impl Session for NativeSession {
     }
 
     #[cfg(feature = "plugins")]
+    fn set_native_ui(&mut self, surfaces: &[String], controls: &[String]) {
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.set_native_ui(surfaces, controls);
+        }
+    }
+
+    #[cfg(feature = "plugins")]
     fn plugins_reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
         self.plugins_mut()?.reload(set, component)
     }

@@ -212,7 +212,7 @@ From the repository root:
 ```bash
 cargo test                                   # the default-members, headless
 cargo test -p weave-gpui --test app_shell    # the app's own shell tests
-cargo test -p weave-gpui --features silk --test silk_shell
+cargo test -p weave-agent-ui                 # native agent surfaces (Silk is a plugin set)
 cargo clippy --workspace --all-targets --no-deps -- -D warnings
 ```
 

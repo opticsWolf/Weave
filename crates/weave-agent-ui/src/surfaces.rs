@@ -27,6 +27,13 @@ pub const NATIVE_SURFACES: &[Surface] = &[
     Surface::Controls,
 ];
 
+/// [`NATIVE_SURFACES`] by wire name: what a shell that registers this crate
+/// tells its plugin host (`Session::set_native_ui`), so the host's load
+/// report agrees with [`crate::register_from_plugins_list`]'s.
+pub fn native_surface_names() -> Vec<String> {
+    NATIVE_SURFACES.iter().map(|s| s.as_str().to_string()).collect()
+}
+
 /// The surfaces drawn as dock panels.
 pub const DOCK_SURFACES: &[Surface] =
     &[Surface::Transcript, Surface::Composer, Surface::Decisions, Surface::RunQueue];

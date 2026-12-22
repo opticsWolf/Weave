@@ -35,6 +35,6 @@ pub mod transcript;
 pub mod views;
 
 pub use client::{AgentUi, AgentUiClient, ClientError, HostClient};
-pub use surfaces::{Placement, Planned, Refused, ReportLine, SurfacePlan};
+pub use surfaces::{Placement, Planned, Refused, ReportLine, SurfacePlan, native_surface_names};
 pub use transcript::{BlobCache, TranscriptBinding, TranscriptSink};
 pub use views::{register, register_from_plugins_list};

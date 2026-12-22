@@ -27,7 +27,8 @@ and drives Silk's own model client. It changes no declarations, control API meth
 Build the two binaries from the Weave worktree:
 
 ```sh
-cargo build -p weave-host --bin weave-control -p agent-eval-driver --bin agent-eval-driver
+cargo build -p weave-host --bin weave-control
+cargo build --manifest-path tools/agent_eval/driver/Cargo.toml --target-dir target --bin agent-eval-driver
 ```
 
 Then from the repo root:

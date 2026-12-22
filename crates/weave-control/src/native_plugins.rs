@@ -122,6 +122,16 @@ impl Plugins {
         })
     }
 
+    /// What the front end draws natively ([`crate::Session::set_native_ui`]):
+    /// the sets loaded from now on bind those surfaces and control kinds
+    /// without a fallback, and only the rest are WL328 lines.
+    pub fn set_native_ui(&mut self, surfaces: &[String], controls: &[String]) {
+        self.host.native_ui = weave_plugin::ui::UiRegistry {
+            surfaces: surfaces.iter().cloned().collect(),
+            controls: controls.iter().cloned().collect(),
+        };
+    }
+
     /// The declarations of the kinds plugin components serve now, and of
     /// the kinds a set left behind on unload (marked unavailable by
     /// [`Plugins::availability`]).

@@ -18,10 +18,6 @@ members = [
   "crates/weave-plugin",
   "crates/weave-protocol",
   "crates/weave-provider",
-  # Silk's kinds, live effects, runtime and `silk.*` control namespace
-  # (SILK_RUST_PLAN §17.1). Left out of `default-members` below, so a headless
-  # CI host builds the default set without Silk.
-  "crates/weave-silk",
   "crates/weave-stdlib",
   "crates/weave-view",
   "plugins/veil-kernels",
@@ -29,10 +25,12 @@ members = [
   "plugins/demo-kernels",
   "sdk/rust/weave-node",
   "sdk/rust/weave-node-macros",
-  # D0 agent-operability baseline harness (tools/agent_eval/run.py); kept out of
-  # default-members so the ordinary headless build does not pull Silk.
-  "tools/agent_eval/driver",
 ]
+# Weave names no `silk-*` crate (OKFGRAPH_SESSION_AND_PLUGIN_PLAN §8.1): Silk
+# is a plugin set. The D0 agent-operability harness driver links Silk's crates
+# directly, so it is its own workspace (`tools/agent_eval/driver`, built with
+# `--manifest-path`), and its Silk tree never enters this lock.
+exclude = ["tools/agent_eval/driver"]
 # Headless default build: excludes `apps/weave-gpui` and `crates/weave-gpui-ext`
 # unless requested via `-p` / `--workspace`, so CI hosts without GUI system
 # libraries can still run `cargo check` / `cargo test` at the workspace root.
@@ -69,11 +67,9 @@ rust-version = "1.100"
 
 [workspace.dependencies]
 # Only dependencies that two or more manifests link live here. `gpui-kit` is
-# the one that drifted:
-# `weave-gpui` and `weave-gpui-ext` carried the caret range `0.8.0` while
-# `weave-silk` pinned `=0.8.0`, so a lock update could have put two GPUI copies
-# in one window. The exact pin is Silk's, adopted here for all three. gpui-kit
-# 1.0 builds no backend by default: each GUI crate selects `gpui-fast`.
+# pinned exactly, so a lock update cannot put two GPUI copies in one window
+# (the GUI crates and Lace must agree). gpui-kit 1.0 builds no backend by
+# default: each GUI crate selects `gpui-fast`.
 gpui-kit = { version = "=1.0.0", default-features = false }
 # Lace's two crates are one workspace and move together, so the tag has one
 # home: a member cannot bump `lace-gpui` and forget `lace-widgets`.

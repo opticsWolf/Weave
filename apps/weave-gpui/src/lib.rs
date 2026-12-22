@@ -362,19 +362,11 @@ fn round_stroke(width: f32) -> PathBuilder {
     }))
 }
 
-/// The extensions a window opens with: Silk's, in a build with `--features
-/// silk` (silk-gpui's three bodies, six `x-silk.*` controls and two docks), and
-/// none in a build without it.
-///
-/// `weave-gpui --features silk` passes this to [`WeaveWindow::with_extensions`];
-/// a build without the feature gets an empty registry, so no Silk crate is
-/// linked at all and every `x-silk.*` row keeps its opaque fallback.
+/// The extensions a window opens with: none compiled in. Agent surfaces
+/// come from loaded plugin sets ([`register_agent_ui`]); no Silk crate is
+/// linked, and an unknown control kind keeps its opaque fallback.
 pub fn default_extensions() -> weave_gpui_ext::ExtensionRegistry {
-    #[allow(unused_mut)]
-    let mut registry = weave_gpui_ext::ExtensionRegistry::new();
-    #[cfg(feature = "silk")]
-    weave_silk::gpui::register_extensions(&mut registry);
-    registry
+    weave_gpui_ext::ExtensionRegistry::new()
 }
 
 /// Weave's native agent surfaces (`weave-agent-ui`) for every loaded set
@@ -383,9 +375,9 @@ pub fn default_extensions() -> weave_gpui_ext::ExtensionRegistry {
 /// as named fallback docks. Returns the load-report lines (refused bindings,
 /// fallbacks), which the shell prints; nothing falls back silently.
 ///
-/// The host's own report (`plugins.load`, WL328) still lists every surface
-/// as a fallback: the plugin host has no UI registry of its own, and this is
-/// where the window decides what it draws.
+/// The host's own report (`plugins.load`) agrees once the session was told
+/// [`native_agent_surfaces`] (`set_native_ui`, before the load): only an
+/// unknown surface is reported as a fallback (WL328) there too.
 pub fn register_agent_ui(
     registry: &mut weave_gpui_ext::ExtensionRegistry,
     plugins_list: &serde_json::Value,
@@ -393,46 +385,11 @@ pub fn register_agent_ui(
     weave_agent_ui::register_from_plugins_list(registry, plugins_list)
 }
 
-/// The process's Silk runtime (`~/.weave/silk`), built once and kept (§4.1):
-/// what [`silk_client`] builds the window's session over.
-///
-/// A test builds its own instead — `SilkHost::new(RuntimeConfig::at(dir)
-/// .environment_only())` — so it never reads the user's pools, grants or pins.
-#[cfg(feature = "silk")]
-pub fn silk_runtime() -> Result<std::sync::Arc<weave_silk::SilkRuntime>, String> {
-    weave_silk::runtime::process_host().map_err(|error| error.to_string())
-}
-
-/// The window's own client, with Silk in it (§17.1 item 1): `weave-view`'s
-/// [`weave_view::Local`] over a session that carries Silk's 53 kinds, its 23
-/// port types and the `silk.*` namespace — `weave_silk::native_session` — so
-/// `weave-view` itself links no Silk and the crates stay acyclic.
-///
-/// *runtime* is the caller's: a shell passes [`silk_runtime`], a test a
-/// temporary one it keeps alive for the session's lifetime.
-#[cfg(feature = "silk")]
-pub fn silk_client(runtime: std::sync::Arc<weave_silk::SilkRuntime>) -> Result<weave_view::Local, String> {
-    let session = weave_silk::native_session(runtime).map_err(|error| error.message)?;
-    Ok(weave_view::Local::with_session(Box::new(session)))
-}
-
-/// [`silk_client`] over the process's runtime: what `weave-gpui --features silk`
-/// opens when it serves its own document.
-#[cfg(feature = "silk")]
-pub fn silk_default_client() -> Result<weave_view::Local, String> {
-    silk_client(silk_runtime()?)
-}
-
-/// [`silk_client`] with a plugin host too: a plugin set's nodes and Silk's are
-/// nodes of one graph (both features on).
-#[cfg(all(feature = "silk", feature = "plugins"))]
-pub fn silk_client_with_plugins(
-    roots: Vec<std::path::PathBuf>,
-    project: Option<std::path::PathBuf>,
-    grant_new: bool,
-) -> Result<weave_view::Local, String> {
-    let session = weave_silk::native_plugins_session(roots, project, grant_new)?;
-    Ok(weave_view::Local::with_session(Box::new(session)))
+/// The `weave-agent-ui/1` surfaces [`register_agent_ui`] draws natively, by
+/// wire name: what a shell tells its session's plugin host before loading
+/// sets, so those surfaces are not WL328 fallbacks in the host's report.
+pub fn native_agent_surfaces() -> Vec<String> {
+    weave_agent_ui::native_surface_names()
 }
 
 /// A Weave window: toolbar, canvas, inspector.
@@ -933,13 +890,13 @@ impl WeaveWindow {
 
     /// Keep the window this view draws in, and hear when it closes.
     ///
-    /// An extension caches what it builds per window — Silk keeps an `Entity`
+    /// An extension caches what it builds per window — `weave-agent-ui` keeps an `Entity`
     /// per body, control and dock, each with the host session behind it — so a
     /// window that closes has to say so, or a shell that opens and closes
     /// documents keeps every closed window's views and sessions until the
-    /// process exits. The registry's window-close hooks are Silk-agnostic
-    /// (`weave_gpui_ext::ExtensionRegistry::register_window_closed`); Silk
-    /// registers `weave_silk::gpui::prune_window` with them.
+    /// process exits. The registry's window-close hooks are extension-agnostic
+    /// (`weave_gpui_ext::ExtensionRegistry::register_window_closed`);
+    /// `weave-agent-ui` registers its `prune_window` with them.
     ///
     /// GPUI runs `App::on_window_closed` observers on this thread, once, after
     /// the window is gone from the app and never inside a frame — in a live

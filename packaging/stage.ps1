@@ -8,7 +8,7 @@
     place:
 
         <bundle>/
-          weave.exe                 compiled from `weave-gpui` (--features silk,plugins-wasm)
+          weave.exe                 compiled from `weave-gpui` (--features plugins-wasm)
           weave-dev.exe             compiled from `weave-dev`
           sidecars/
             sidecars.json           copied from packaging/sidecars.json when present
@@ -153,7 +153,7 @@ $DevSource = Join-Path $TargetDir "weave-dev.exe"
 
 foreach ($required in @($WeaveSource, $DevSource)) {
     if (-not (Test-Path -PathType Leaf $required)) {
-        throw "missing $required. Build first: cargo build --release -p weave-gpui --features silk,plugins-wasm -p weave-dev"
+        throw "missing $required. Build first: cargo build --release -p weave-gpui --features plugins-wasm -p weave-dev"
     }
 }
 

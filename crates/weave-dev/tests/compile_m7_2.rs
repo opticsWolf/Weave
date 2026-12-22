@@ -2,24 +2,22 @@
 
 //! The M7.2 acceptance gate (`docs/M7_COMPILER_PLAN.md` §4 M7.2, §9): a
 //! compiled `--target app` crate is a standalone GPUI window -- no Python, no
-//! Silk unless the feature is asked for, and none of the sidecar crates
-//! (`ort`, `lbug`, `pyo3`, `rusqlite`, `libsqlite3-sys`, `Qt`, `llama*`) in
-//! its tree -- and `--target app --features silk` links `weave-silk` and
-//! `silk-gpui` into that window and nothing heavier.
+//! Silk, and none of the sidecar crates (`ort`, `lbug`, `pyo3`, `rusqlite`,
+//! `libsqlite3-sys`, `Qt`, `llama*`) in its tree. A graph whose kinds come
+//! from a plugin set (Silk's among them) compiles into a window that carries
+//! the set in `plugins/` beside it and loads it at start, linking none of
+//! its code (OKFGRAPH_SESSION_AND_PLUGIN_PLAN §8.3 step 7).
 //!
 //! Two layers:
 //!
 //! * [`pure_compute_app_project_emits_without_silk_or_python`] and
-//!   [`silk_app_project_emits_with_silk_gpui_and_no_forbidden_crates`] need
+//!   [`plugin_set_app_project_emits_with_a_plugin_host_and_no_set_code`] need
 //!   only the compiler: they emit the project, hold its `Cargo.toml`, its
 //!   embedded spec and its `cargo tree` to §8's and §4 M7.2's invariants.
-//!   These two run everywhere.
 //! * [`compiled_pure_compute_app_builds_and_describes`] and
-//!   [`compiled_silk_app_builds_and_describes`] are the full gate: they build
-//!   the real window and run `<exe> --describe` with Python off `PATH`. They
-//!   need `weave_gpui::run_app` and `weave_silk::runtime::finish_compiled_session`
-//!   (the sibling worker's `m72-app-shell` branch), so they are `#[ignore]`d
-//!   on this branch and un-ignored as soon as the two branches merge.
+//!   [`compiled_plugin_set_app_carries_its_sets_and_describes`] are the full
+//!   gate: they build the real window and run `<exe> --describe` with Python
+//!   off `PATH`.
 
 use std::fs;
 use std::path::Path;
@@ -60,7 +58,7 @@ fn compute_app() -> Graph {
 
 /// `prompt_agent_chat.weave`: endpoint -> model -> agent, a prompt pulsing
 /// the agent's `run`, and the agent's `events` feeding the chat display and
-/// the hook monitor.
+/// the hook monitor. Every kind is the `silk` set's ([`silk_sets`]).
 fn prompt_agent_chat() -> Graph {
     Graph::new()
         .node(
@@ -135,6 +133,34 @@ fn prompt_agent_chat() -> Graph {
         .wire("n_agent", "events", "n_hooks", "event")
 }
 
+/// The kinds [`prompt_agent_chat`] uses.
+const SILK_KINDS: &[&str] =
+    &["silk.endpoint", "silk.model", "silk.agent", "silk.prompt", "silk.chat_display", "silk.hook_monitor"];
+
+/// A `--plugin-root` holding a `silk` set (one service process serving
+/// [`SILK_KINDS`], requiring `craie`) and the `craie` set.
+fn silk_sets(tmp: &TempDir) -> std::path::PathBuf {
+    let list = |items: &[&str]| items.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(", ");
+    let set = |id: &str, nodes: &[&str], requires: &[&str]| {
+        let manifest = format!(
+            "format = \"weave-plugin 1.1\"\n\n[plugin]\npublisher = \"opticswolf\"\nid = \"{id}\"\n\
+             version = \"0.7.0\"\nweave = \"{}\"\nrequires = [{}]\n\n[[component]]\nid = \"{id}.service\"\n\
+             provider = \"process\"\npath = \"bin/{id}-weave-plugin\"\ncontract = \"weave-node 2.0\"\n\
+             nodes = [{}]\n",
+            weave_dev::weave_version_range(),
+            list(requires),
+            list(nodes),
+        );
+        let dir = tmp.join("sets").join(id);
+        fs::create_dir_all(dir.join("bin")).expect("a set folder");
+        fs::write(dir.join("weave-plugin.toml"), manifest).expect("the manifest");
+        fs::write(dir.join("bin").join(format!("{id}-weave-plugin")), "#!binary").expect("the component");
+    };
+    set("silk", SILK_KINDS, &["opticswolf/craie >=0.1"]);
+    set("craie", &["craie.search"], &[]);
+    tmp.join("sets")
+}
+
 /// The options an M7.2 compile runs with: `--target app`, a debug build (so
 /// the gate's full run is quick) and the shared cache.
 fn app_options(graph: &Path) -> CompileOptions {
@@ -194,7 +220,7 @@ fn pure_compute_app_project_emits_without_silk_or_python() {
         serde_json::from_str(&fs::read_to_string(out.join("src/graph_spec.json")).expect("the spec"))
             .expect("the spec is JSON");
     assert_eq!(spec["target"], json!("app"));
-    assert_eq!(spec["silk"], json!(false));
+    assert_eq!(spec["plugin_sets"], json!([]));
     assert_eq!(
         surfaces_of(&spec),
         [
@@ -245,69 +271,59 @@ fn pure_compute_app_project_emits_without_silk_or_python() {
     assert!(names.iter().any(|name| name == "lace-gpui"), "the Lace window is drawn: {names:?}");
 }
 
-// --- 2. a Silk app project (runs everywhere) --------------------------------
+// --- 2. a plugin-set app project (runs everywhere) --------------------------
 
 #[test]
-fn silk_app_project_emits_with_silk_gpui_and_no_forbidden_crates() {
-    let tmp = TempDir::new("emit-silk");
+fn plugin_set_app_project_emits_with_a_plugin_host_and_no_set_code() {
+    let tmp = TempDir::new("emit-sets");
     let graph = tmp.write("prompt_agent_chat.weave", &prompt_agent_chat().text());
     let out = tmp.join("project");
     let opts = CompileOptions {
-        features: vec!["silk".into()],
         auto_surface: true,
         emit_project: Some(out.clone()),
+        plugin_roots: vec![silk_sets(&tmp)],
         ..app_options(&graph)
     };
-    let plan = analyze(&opts).expect("the Silk fixture compiles into an app");
-
-    // §8.1: linking Silk says what the licence is, and the surfaces are the
-    // two-pane form `--auto-surface` chose.
-    let license =
-        plan.diagnostics.iter().find(|d| d.code == "WC_LICENSE").expect("the AGPL notice is emitted");
-    assert!(license.message.contains("AGPL-3.0-only"), "{}", license.message);
+    let plan = analyze(&opts).expect("the Silk graph compiles into an app that carries its sets");
     weave_dev::compile::codegen::emit_project(&plan, &out, &opts).expect("the project is emitted");
 
     let spec: J =
         serde_json::from_str(&fs::read_to_string(out.join("src/graph_spec.json")).expect("the spec"))
             .expect("the spec is JSON");
     assert_eq!(spec["target"], json!("app"));
-    assert_eq!(spec["silk"], json!(true));
+    assert_eq!(spec["plugin_sets"], json!(["opticswolf/silk", "opticswolf/craie"]));
+    // `--auto-surface` knows no set's kinds by name: what a person starts
+    // from is what nothing feeds, and the readouts are what nothing reads.
     assert_eq!(
         surfaces_of(&spec),
         [
             ("n_endpoint".to_string(), "inputs".to_string(), 0),
-            ("n_agent".to_string(), "inputs".to_string(), 1),
-            ("n_prompt".to_string(), "inputs".to_string(), 2),
+            ("n_prompt".to_string(), "inputs".to_string(), 1),
             ("n_chat".to_string(), "outputs".to_string(), 1000),
             ("n_hooks".to_string(), "outputs".to_string(), 1001),
         ]
     );
     assert_eq!(spec["nodes"].as_array().map(|n| n.len()), Some(6), "the whole graph travels: {spec}");
 
-    // The window links Silk, and Silk's GPUI half: §4 M7.2's full in-process UI.
+    // The window gets a plugin host, and no plugin set's crate.
     let manifest = fs::read_to_string(out.join("Cargo.toml")).expect("the manifest");
-    let gpui = manifest
+    assert!(!manifest.contains("silk"), "{manifest}");
+    let control = manifest
         .lines()
-        .find(|line| line.starts_with("weave-gpui = "))
-        .unwrap_or_else(|| panic!("a `weave-gpui` dependency:\n{manifest}"));
-    assert!(gpui.contains("features = [\"silk\"]"), "{gpui}");
-    let silk = manifest
-        .lines()
-        .find(|line| line.starts_with("weave-silk = "))
-        .unwrap_or_else(|| panic!("a `weave-silk` dependency:\n{manifest}"));
-    assert!(silk.contains("features = [\"gpui\"]"), "{silk}");
-    // The window's Silk is not the headless CLI's: no tokio of its own.
-    assert!(!manifest.contains("tokio = {"), "a window brings no CLI runtime:\n{manifest}");
+        .find(|line| line.starts_with("weave-control = "))
+        .unwrap_or_else(|| panic!("a `weave-control` dependency:\n{manifest}"));
+    assert!(control.contains("features = [\"plugins\"]"), "{control}");
 
     let main = fs::read_to_string(out.join("src/main.rs")).expect("the entry point");
-    for wanted in ["configure_sidecars_from_exe", "process_host", "default_extensions", "shutdown_attached"] {
+    for wanted in ["plugins.list", "register_agent_ui", "run_app"] {
         assert!(main.contains(wanted), "`{wanted}` in the app's main:\n{main}");
     }
 
-    // The tree resolves, links Silk and its window half, and stays clean.
+    // The tree resolves, and holds no `silk*` crate at all.
     let names = crates(&cargo_tree(&out));
     assert_no_forbidden(&names);
-    for wanted in ["weave-gpui", "weave-silk", "silk-gpui", "silk-runtime"] {
+    assert!(!names.iter().any(|name| name.starts_with("silk")), "no `silk*` crate: {names:?}");
+    for wanted in ["weave-gpui", "weave-plugin", "weave-agent-ui"] {
         assert!(names.iter().any(|name| name == wanted), "`{wanted}` is linked: {names:?}");
     }
 }
@@ -346,7 +362,7 @@ fn compiled_pure_compute_app_builds_and_describes() {
     let described = describe(&exe, &tmp);
     assert_eq!(described["format"], json!("weave-compiled-1"));
     assert_eq!(described["target"], json!("app"));
-    assert_eq!(described["silk"], json!(false));
+    assert_eq!(described["plugin_sets"], json!([]));
     assert_eq!(described["license"], json!("AGPL-3.0-only"));
     let surfaces: Vec<&str> = described["surfaces"]
         .as_array()
@@ -360,21 +376,32 @@ fn compiled_pure_compute_app_builds_and_describes() {
 }
 
 #[test]
-fn compiled_silk_app_builds_and_describes() {
-    let tmp = TempDir::new("build-silk");
+fn compiled_plugin_set_app_carries_its_sets_and_describes() {
+    let tmp = TempDir::new("build-sets");
     let graph = tmp.write("prompt_agent_chat.weave", &prompt_agent_chat().text());
+    let dist = tmp.join("dist");
     let opts = CompileOptions {
-        features: vec!["silk".into()],
         auto_surface: true,
-        out: Some(tmp.join("dist")),
+        out: Some(dist.clone()),
+        plugin_roots: vec![silk_sets(&tmp)],
         ..app_options(&graph)
     };
-    let result = weave_dev::compile::compile(&opts).expect("the Silk app builds");
+    let result = weave_dev::compile::compile(&opts).expect("the app builds");
+    assert_eq!(result.plugin_sets, ["opticswolf/silk", "opticswolf/craie"]);
     let exe = result.artifacts.first().expect("the packaged app").clone();
+
+    // §8.3 step 7: the sets sit beside the window, where it loads them from.
+    for (folder, component) in
+        [("opticswolf-silk", "silk-weave-plugin"), ("opticswolf-craie", "craie-weave-plugin")]
+    {
+        let set = dist.join("plugins").join(folder);
+        assert!(set.join("weave-plugin.toml").is_file(), "{} is carried", set.display());
+        assert!(set.join("bin").join(component).is_file(), "{component} is carried");
+    }
 
     let described = describe(&exe, &tmp);
     assert_eq!(described["target"], json!("app"));
-    assert_eq!(described["silk"], json!(true));
+    assert_eq!(described["plugin_sets"], json!(["opticswolf/silk", "opticswolf/craie"]));
     assert_eq!(described["license"], json!("AGPL-3.0-only"));
     assert_eq!(described["excluded_tools"], json!(["place_node", "connect", "node_dev_*"]));
     let surfaces: Vec<&str> = described["surfaces"]
@@ -383,5 +410,5 @@ fn compiled_silk_app_builds_and_describes() {
         .iter()
         .map(|s| s["uid"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(surfaces, ["n_endpoint", "n_agent", "n_prompt", "n_chat", "n_hooks"]);
+    assert_eq!(surfaces, ["n_endpoint", "n_prompt", "n_chat", "n_hooks"]);
 }

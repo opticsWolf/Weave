@@ -14,7 +14,7 @@
 //!
 //! * **Only what the graph needs.** A `weave-stdlib` + `weave-numpy` graph
 //!   gets a `Cargo.toml` naming neither `weave-polars`, `veil-kernels`,
-//!   Silk, GPUI nor Python (§9.5).
+//!   a plugin set's code, GPUI nor Python (§9.5).
 //! * **No `.weave` file at runtime.** Parameters, saved kernel state,
 //!   dynamic facts and the node states all travel in `graph_spec.json`, so
 //!   the artifact runs from a folder that holds nothing else.
@@ -166,8 +166,7 @@ fn graph_spec(plan: &CompilePlan) -> Json {
         "target": plan.target.as_str(),
         "wit": plan.wit.as_str(),
         "needs_fs": plan.needs_fs,
-        "silk": has_silk(plan),
-        "silk_policy": plan.silk_policy.as_ref().map(|policy| policy.as_str()),
+        "plugin_sets": plan.plugin_sets.iter().map(|set| set.id.as_str()).collect::<Vec<_>>(),
         "nodes": plan.graph.nodes,
         "edges": plan.graph.edges,
         "inputs": plan.graph.inputs,
@@ -177,10 +176,11 @@ fn graph_spec(plan: &CompilePlan) -> Json {
     })
 }
 
-/// Whether this plan links Silk: the M7.1 `exe` target, and only with
-/// `--features silk` (§3 row 5).
-fn has_silk(plan: &CompilePlan) -> bool {
-    plan.suites.contains(&Suite::Silk)
+/// Whether this app carries plugin sets beside it (§8.3 step 7): its
+/// session then has a plugin host, and its window the agent surfaces a set
+/// declares.
+fn has_plugin_sets(plan: &CompilePlan) -> bool {
+    plan.target == CompileTarget::App && !plan.plugin_sets.is_empty()
 }
 
 // --- Cargo.toml -------------------------------------------------------------
@@ -248,53 +248,22 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
     }
     if plan.target == CompileTarget::App {
         // The window: `weave-view`'s in-process client over `weave-control`'s
-        // native session, and the GPUI shell that draws the surfaces.
-        // `weave-gpui`'s own default feature set is empty, so naming the
-        // `silk` feature is the only way to link Silk into the window (§4
-        // M7.2).
+        // native session, and the GPUI shell that draws the surfaces. An app
+        // that carries plugin sets gets the session's plugin host; no plugin
+        // set's code is linked either way (§8.1).
+        let control_features = if has_plugin_sets(plan) { ", features = [\"plugins\"]" } else { "" };
         out.push_str(&format!(
-            "weave-control = {{ path = \"{ws}/crates/weave-control\", default-features = false }}\n",
+            "weave-control = {{ path = \"{ws}/crates/weave-control\", default-features = false{control_features} }}\n",
             ws = normalize_text(ws)
         ));
         out.push_str(&format!(
             "weave-view = {{ path = \"{ws}/crates/weave-view\", default-features = false, features = [\"local\"] }}\n",
             ws = normalize_text(ws)
         ));
-        if has_silk(plan) {
-            out.push_str(&format!(
-                "weave-gpui = {{ path = \"{ws}/apps/weave-gpui\", default-features = false, features = [\"silk\"] }}\n",
-                ws = normalize_text(ws)
-            ));
-        } else {
-            out.push_str(&format!(
-                "weave-gpui = {{ path = \"{ws}/apps/weave-gpui\", default-features = false }}\n",
-                ws = normalize_text(ws)
-            ));
-        }
-    }
-    if has_silk(plan) {
-        if plan.target == CompileTarget::App {
-            // Silk in the window: its bodies, controls and docks in the
-            // registry `run_app` opens with.
-            out.push_str(&format!(
-                "weave-silk = {{ path = \"{}/crates/weave-silk\", features = [\"gpui\"] }}\n",
-                normalize_text(ws)
-            ));
-        } else {
-            // Headless by default: `weave-silk`'s own default feature set is
-            // empty, so nothing here can reach GPUI or `lace` (§8.1).
-            out.push_str(&format!(
-                "weave-silk = {{ path = \"{}/crates/weave-silk\" }}\n",
-                normalize_text(ws)
-            ));
-            // The runtime Silk detaches its runs onto: `rt` for the two executors,
-            // `sync` for the actors, `time` for the bounded waits, `signal` for
-            // the CLI's interrupt.
-            out.push_str(
-                "tokio = { version = \"1.53\", default-features = false, features = \
-                 [\"rt\", \"rt-multi-thread\", \"sync\", \"time\", \"signal\"] }\n",
-            );
-        }
+        out.push_str(&format!(
+            "weave-gpui = {{ path = \"{ws}/apps/weave-gpui\", default-features = false }}\n",
+            ws = normalize_text(ws)
+        ));
     }
     for plugin in &plan.static_plugins {
         let path = normalize(&plugin.crate_path);
@@ -416,11 +385,6 @@ fn engine_run_source(plan: &CompilePlan) -> String {
     } else {
         source = source.replace("{{NODE_VALUES}}", "");
     }
-    if has_silk(plan) && plan.target == CompileTarget::Exe {
-        source = source.replace("{{SILK}}", SILK_RUN);
-    } else {
-        source = source.replace("{{SILK}}", "");
-    }
     if plan.target == CompileTarget::App {
         source = source.replace("{{APP}}", &app_session_source(plan));
         source = source.replace("{{APP_DESCRIBE}}", APP_DESCRIBE);
@@ -508,10 +472,9 @@ pub struct GraphSpec {
     pub target: String,
     pub wit: String,
     pub needs_fs: bool,
+    /// `--target app`: the plugin sets carried in `plugins/` beside it.
     #[serde(default)]
-    pub silk: bool,
-    #[serde(default)]
-    pub silk_policy: Option<String>,
+    pub plugin_sets: Vec<String>,
     pub nodes: Vec<SpecNode>,
     pub edges: Vec<SpecEdge>,
     pub inputs: Vec<SpecPort>,
@@ -763,234 +726,7 @@ fn table_to_json(t: &dyn Table) -> Json {
         "rows": data,
     })
 }
-{{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{SILK}}{{APP}}"#;
-
-/// The M7.1 half of the runtime (`--features silk` only): the compiled
-/// graph is driven through `weave_silk::compiled`, one Silk runtime per
-/// process, shut down on every path out.
-const SILK_RUN: &str = r#"
-
-// --- M7.1: a compiled Silk run ---------------------------------------------
-
-/// What a compiled Silk run produced: the boundary outputs (with each chat
-/// display's log), the native tools this executable answers with, and
-/// whether Silk shut down cleanly.
-pub struct SilkRunOutput {
-    pub outputs: IndexMap<String, Value>,
-    pub native_tools: Vec<String>,
-    pub shutdown_ok: bool,
-}
-
-/// The catalogue a Silk graph runs on: the linked suites, plus Silk's 53
-/// kinds, with the runtime their constructors reach.
-pub fn silk_catalog(runtime: &std::sync::Arc<weave_silk::SilkRuntime>) -> Catalog {
-    let mut catalog = catalog();
-    weave_silk::attach_to_catalog(&mut catalog, runtime.clone());
-    catalog
-}
-
-/// An engine over [`silk_catalog`], with Silk's 23 port types registered.
-pub fn silk_engine() -> Engine {
-    let mut engine = engine();
-    weave_silk::register_types(&mut engine.types);
-    engine
-}
-
-/// A saved `silk.toolbox`'s canvas controls: a compiled executable has no
-/// canvas and no `node_dev_*` tools, so they are disabled rather than
-/// honoured (§8.5).
-fn silence_canvas_tools(node: &SpecNode, params: &mut IndexMap<String, Json>) {
-    if node.class_name != "silk.toolbox" {
-        return;
-    }
-    if params.contains_key("placeable_nodes") {
-        params.insert("placeable_nodes".into(), Json::Array(Vec::new()));
-    }
-    if params.contains_key("node_dev_promote_root") {
-        params.insert("node_dev_promote_root".into(), Json::String(String::new()));
-    }
-}
-
-/// The text a streamed chunk carries, whether it arrives as a plain string
-/// delta (e.g. `silk.agent`'s `response` port) or inside a structured event
-/// (top-level or nested under `body`): `--stream` prints it, and prints nothing
-/// for a chunk that is not text.
-fn delta_text(value: &Value) -> Option<String> {
-    if let Value::Str(text) = value {
-        if !text.is_empty() {
-            return Some(text.to_string());
-        }
-        return None;
-    }
-    let json = value.to_json()?;
-    if let Json::String(text) = &json {
-        return (!text.is_empty()).then(|| text.clone());
-    }
-    for container in [Some(&json), json.get("body")] {
-        let Some(obj) = container else { continue };
-        for field in ["delta", "text", "content", "ai"] {
-            if let Some(Json::String(text)) = obj.get(field) {
-                if !text.is_empty() {
-                    return Some(text.clone());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Evaluate the graph with Silk in it: start the runtime under the
-/// compile-time policy (or *policy_override*), rebuild the graph, drive it,
-/// and shut the runtime down again -- on every path out.
-pub fn evaluate_silk(
-    inputs: IndexMap<String, Value>,
-    prompt: Option<String>,
-    policy_override: Option<String>,
-    stream_to_stderr: bool,
-) -> Result<SilkRunOutput, String> {
-    weave_silk::compiled::configure_sidecars_from_exe();
-    let text = policy_override
-        .or_else(|| spec().silk_policy.clone())
-        .unwrap_or_else(|| "deny-all".to_string());
-    let policy = weave_silk::compiled::CompiledPolicy::parse(&text)?;
-    let host = weave_silk::compiled::CompiledSilkHost::start(policy, None)?;
-    // The runtime is shut down before the run's error is propagated: an
-    // executable that fails still leaves no sidecar or thread behind.
-    let result = run_silk(&host, inputs, prompt, stream_to_stderr);
-    let shutdown = host.shutdown();
-    let mut out = result?;
-    out.shutdown_ok = shutdown.complete;
-    Ok(out)
-}
-
-/// The run itself, between the runtime's start and its shutdown.
-fn run_silk(
-    host: &weave_silk::compiled::CompiledSilkHost,
-    inputs: IndexMap<String, Value>,
-    prompt: Option<String>,
-    stream_to_stderr: bool,
-) -> Result<SilkRunOutput, String> {
-    use std::io::Write as _;
-
-    let graph = spec();
-    let catalog = silk_catalog(host.runtime());
-    let mut engine = silk_engine();
-    let mut ids: IndexMap<String, NodeId> = IndexMap::new();
-    for node in &graph.nodes {
-        let entry = catalog
-            .for_class(&node.class_name)
-            .or_else(|| catalog.get(&node.canonical_kind))
-            .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
-        let id = engine.add_node(&entry.spec, (entry.make)());
-        engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_uid(&node.uid);
-        if !node.facts.is_null() {
-            engine
-                .restore_shape(id, Value::from_json(&node.facts))
-                .map_err(|e| format!("{}: {e}", node.uid))?;
-        }
-        let mut params = node.params.clone();
-        silence_canvas_tools(node, &mut params);
-        for (name, value) in &params {
-            let _ = engine.node_mut(id).and_then(|mut n| n.set_param_quiet(name, Value::from_json(value)));
-        }
-        if !node.kernel_state.is_null() {
-            engine.node_mut(id).map_err(|e| format!("{}: {e}", node.uid))?.set_kernel_state(&Value::from_json(&node.kernel_state));
-        }
-        if node.state != "NORMAL" {
-            if let Some(state) = NodeState::parse(&node.state) {
-                let _ = engine.node_mut(id).map(|mut n| n.set_state_quiet(state));
-            }
-        }
-        ids.insert(node.uid.clone(), id);
-    }
-    for edge in &graph.edges {
-        let (Some(&src), Some(&dst)) = (ids.get(&edge.src), ids.get(&edge.dst)) else {
-            continue;
-        };
-        engine
-            .connect(src, &edge.src_port, dst, &edge.dst_port, false)
-            .map_err(|e| format!("{} -> {}: {e}", edge.src, edge.dst))?;
-    }
-    for port in &graph.inputs {
-        let Some(value) = inputs.get(&port.name).cloned() else {
-            continue;
-        };
-        let Some(&id) = ids.get(&port.node_uid) else {
-            continue;
-        };
-        if port.is_param {
-            engine.set_param(id, &port.port_name, value).map_err(|e| format!("{}: {e}", port.name))?;
-        } else {
-            let entry = catalog.for_class("Constant").ok_or("no Constant kernel to feed an input port")?;
-            let out_port = entry
-                .spec
-                .outputs
-                .first()
-                .map(|p| p.name.clone())
-                .ok_or("the Constant kernel has no output")?;
-            let cid = engine.add_node(&entry.spec, (entry.make)());
-            engine.node_mut(cid).map_err(|e| format!("{}: {e}", port.name))?.set_uid(&format!("__input_{}", port.name));
-            engine.node_mut(cid).and_then(|mut n| n.set_param_quiet("value", value))
-                .map_err(|e| format!("{}: {e}", port.name))?;
-            engine
-                .connect(cid, &out_port, id, &port.port_name, false)
-                .map_err(|e| format!("{}: {e}", port.name))?;
-        }
-    }
-
-    // The run: pulses become `Event::Execute`, and a detached agent's chunks
-    // come back through `on_stream` so `--stream` prints them live (§4 M7.1).
-    let mut stderr = std::io::stderr();
-    weave_silk::compiled::drive_graph(
-        &mut engine,
-        host.runtime(),
-        &weave_silk::compiled::DriveOptions { prompt, timeout: None },
-        |_uid, _port, value| {
-            if !stream_to_stderr {
-                return;
-            }
-            if let Some(text) = delta_text(value) {
-                let _ = write!(stderr, "{text}");
-                let _ = stderr.flush();
-            }
-        },
-    )?;
-
-    let mut out: IndexMap<String, Value> = IndexMap::new();
-    for port in &graph.outputs {
-        let Some(&id) = ids.get(&port.node_uid) else {
-            continue;
-        };
-        // An `exec` boundary port carries a control signal, not a value to
-        // read back: nothing is written for it.
-        if let Ok(value) = engine.request(id, &port.port_name) {
-            out.insert(port.name.clone(), value);
-        }
-    }
-    // A chat display has no output port: its log is the node's `display`
-    // readout, so it is read off the engine and named after the node.
-    for node in &graph.nodes {
-        if node.class_name != "silk.chat_display" {
-            continue;
-        }
-        let Some(&id) = ids.get(&node.uid) else {
-            continue;
-        };
-        let Ok(displays) = engine.node(id).map(|n| n.displays()) else {
-            continue;
-        };
-        let Some(value) = displays.get("display") else {
-            continue;
-        };
-        let mut key = format!("{}.display", node.title);
-        while out.contains_key(&key) {
-            key.push('_');
-        }
-        out.insert(key, value.clone());
-    }
-    Ok(SilkRunOutput { outputs: out, native_tools: host.native_tool_names(), shutdown_ok: false })
-}
-"#;
+{{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{APP}}"#;
 
 /// The `weave-polars` hook in `value_to_json`: a frame keeps its cells'
 /// types, so an output reads back bit for bit.
@@ -1140,10 +876,10 @@ impl weave_core::node::Kernel for PluginKernel {
 
 // --- app (M7.2) -------------------------------------------------------------
 
-/// The `--describe` fields only an app has: whether Silk is in the window,
-/// the licence it carries, the surfaces it renders, and the authoring tools
-/// a canvas-free build never offers (§4 M7.2).
-const APP_DESCRIBE: &str = r#"    value["silk"] = json!(spec.silk);
+/// The `--describe` fields only an app has: the plugin sets it carries,
+/// the licence, the surfaces it renders, and the authoring tools a
+/// canvas-free build never offers (§4 M7.2).
+const APP_DESCRIBE: &str = r#"    value["plugin_sets"] = json!(spec.plugin_sets);
     value["license"] = json!("AGPL-3.0-only");
     value["surfaces"] = json!(spec
         .surfaces
@@ -1188,22 +924,14 @@ pub fn app_config() -> weave_gpui::AppShellConfig {
 }
 
 /// The session the window runs on: the linked suites' kernels, suite port
-/// types, the compiled graph loaded into a native session, and -- in a Silk
-/// build -- Silk's runtime, its port types and its `silk.*` namespace.
-pub fn build_app_session({{SIG}}) -> Result<weave_view::Local, String> {
-    let {{CATALOG_MUT}}catalog = catalog();
-{{CATALOG}}    let declarations: Vec<weave_core::declaration::Declaration> = catalog
-        .kinds()
-        .into_iter()
-        .filter_map(|kind| catalog.get(kind).map(|entry| entry.declaration.clone()))
-        .collect();
-    let {{SESSION_MUT}}session =
-        weave_control::native::NativeSession::new(std::sync::Arc::new(catalog), declarations);
-    {
+/// types, and the compiled graph loaded into a native session -- with, in
+/// an app that carries plugin sets, the sets in `plugins/` loaded first.
+pub fn build_app_session() -> Result<weave_view::Local, String> {
+{{SESSION}}    {
         let mut engine = session.engine.lock().map_err(|_| "the session's engine is poisoned")?;
 {{TYPES}}    }
-{{FINISH}}    use weave_control::Session as _;
-    session
+    use weave_control::Session as _;
+{{LOAD_PLUGINS}}    session
         .load(GRAPH_DOCUMENT)
         .map_err(|e| format!("the compiled graph does not load: {}", e.message))?;
     let {{CLIENT_MUT}}client = weave_view::Local::with_session(Box::new(session));
@@ -1211,9 +939,54 @@ pub fn build_app_session({{SIG}}) -> Result<weave_view::Local, String> {
 }
 "#;
 
+/// A plain app's session: the linked suites' catalogue, nothing else.
+const APP_SESSION_PLAIN: &str = r#"    let catalog = catalog();
+    let declarations: Vec<weave_core::declaration::Declaration> = catalog
+        .kinds()
+        .into_iter()
+        .filter_map(|kind| catalog.get(kind).map(|entry| entry.declaration.clone()))
+        .collect();
+    let mut session =
+        weave_control::native::NativeSession::new(std::sync::Arc::new(catalog), declarations);
+"#;
+
+/// An app's session with a plugin host over the sets carried beside the
+/// executable. The person who compiled the app chose those sets, so what
+/// their manifests ask for is granted; no other folder is read.
+const APP_SESSION_PLUGINS: &str = r#"    let dir = std::env::current_exe()
+        .map_err(|e| format!("where is this executable: {e}"))?
+        .parent()
+        .map(|parent| parent.join("plugins"))
+        .ok_or("this executable has no folder")?;
+    let mut session = weave_control::native::NativeSession::with_plugins_and(
+        vec![dir],
+        None,
+        true,
+        None,
+        |host: &mut Catalog| {
+            let ours = catalog();
+            for kind in ours.kinds() {
+                if let Some(entry) = ours.get(kind) {
+                    host.add(entry.clone());
+                }
+            }
+        },
+    )?;
+"#;
+
+/// Load the carried sets before the graph, so its plugin nodes bind. The
+/// window draws the `weave-agent-ui/1` surfaces natively, so the host's
+/// report names only unknown ones as fallbacks (WL328).
+const APP_LOAD_PLUGINS: &str = r#"    session.set_native_ui(&weave_gpui::native_agent_surfaces(), &[]);
+    session
+        .plugins_load(None)
+        .map_err(|e| format!("the plugin sets beside this app do not load: {}", e.message))?;
+"#;
+
 /// The evaluation an app's session starts with: a pure-compute graph opens
-/// on finished values, and a Silk graph waits for the person at the window
-/// rather than spending an LLM call before the first frame (§4 M7.2).
+/// on finished values, and a graph with plugin-set nodes (an agent, say)
+/// waits for the person at the window rather than spending a call before
+/// the first frame (§4 M7.2).
 const APP_EVALUATE: &str = r#"    use weave_view::Client as _;
     client
         .call("graph.evaluate", json!({"parallel": true}))
@@ -1222,25 +995,15 @@ const APP_EVALUATE: &str = r#"    use weave_view::Client as _;
 
 fn app_session_source(plan: &CompilePlan) -> String {
     let mut source = String::from(APP_SESSION);
-    if has_silk(plan) {
-        source = source.replace("{{SIG}}", "runtime: std::sync::Arc<weave_silk::SilkRuntime>");
-        source = source.replace("{{CATALOG_MUT}}", "mut ");
-        source = source
-            .replace("{{CATALOG}}", "    weave_silk::attach_to_catalog(&mut catalog, runtime.clone());\n");
-        source = source.replace("{{SESSION_MUT}}", "");
-        source = source.replace(
-            "{{FINISH}}",
-            "    let mut session = weave_silk::runtime::finish_compiled_session(session, runtime)\n        .map_err(|e| format!(\"Silk session failed: {}\", e.message))?;\n",
-        );
+    if has_plugin_sets(plan) {
+        source = source.replace("{{SESSION}}", APP_SESSION_PLUGINS);
+        source = source.replace("{{LOAD_PLUGINS}}", APP_LOAD_PLUGINS);
         source = source.replace("{{CLIENT_MUT}}", "");
         source = source.replace("{{EVALUATE}}", "");
         source = source.replace("{{DOCKS}}", "true");
     } else {
-        source = source.replace("{{SIG}}", "");
-        source = source.replace("{{CATALOG_MUT}}", "");
-        source = source.replace("{{CATALOG}}", "");
-        source = source.replace("{{SESSION_MUT}}", "mut ");
-        source = source.replace("{{FINISH}}", "");
+        source = source.replace("{{SESSION}}", APP_SESSION_PLAIN);
+        source = source.replace("{{LOAD_PLUGINS}}", "");
         source = source.replace("{{CLIENT_MUT}}", "mut ");
         source = source.replace("{{EVALUATE}}", APP_EVALUATE);
         source = source.replace("{{DOCKS}}", "false");
@@ -1314,8 +1077,8 @@ fn run() -> Result<(), String> {
 "#;
 
 /// What `run()` does once the arguments are read: open the window over a
-/// fresh session, and in a Silk build start the runtime the graph needs and
-/// shut it down again when the window closes.
+/// fresh session -- in an app that carries plugin sets, with Weave's native
+/// views for the agent surfaces those sets declare.
 const APP_RUN_PLAIN: &str = r#"    let client = engine_run::build_app_session()?;
     weave_gpui::run_app(
         Box::new(client),
@@ -1325,26 +1088,25 @@ const APP_RUN_PLAIN: &str = r#"    let client = engine_run::build_app_session()?
     )
 "#;
 
-const APP_RUN_SILK: &str = r#"    // A `sidecars/` folder beside this executable is found before any path is
-    // needed: local models stay separate binaries (Standing Rule 3).
-    weave_silk::compiled::configure_sidecars_from_exe();
-    let runtime = weave_silk::runtime::process_host().map_err(|e| e.to_string())?;
-    let client = engine_run::build_app_session(runtime)?;
-    let opened = weave_gpui::run_app(
-        Box::new(client),
-        engine_run::app_config(),
-        theme,
-        weave_gpui::default_extensions(),
-    );
-    // The window is gone: Silk's runtime, its actors and its sidecars go with
-    // it, whether the run ended cleanly or not.
-    let _ = weave_silk::runtime::shutdown_attached();
-    opened
+const APP_RUN_PLUGINS: &str = r#"    let mut client = engine_run::build_app_session()?;
+    // A carried set that declares `weave-agent-ui` surfaces gets Weave's own
+    // views for them, bound to its namespace; every fallback is said aloud.
+    let mut extensions = weave_gpui::weave_gpui_ext::ExtensionRegistry::default();
+    {
+        use weave_view::Client as _;
+        let list = client
+            .call("plugins.list", serde_json::json!({}))
+            .map_err(|e| format!("plugins.list: {}", e.message))?;
+        for line in weave_gpui::register_agent_ui(&mut extensions, &list) {
+            eprintln!("{{CRATE}}: agent UI: {line}");
+        }
+    }
+    weave_gpui::run_app(Box::new(client), engine_run::app_config(), theme, extensions)
 "#;
 
 fn app_main_source(plan: &CompilePlan) -> String {
-    let run = if has_silk(plan) { APP_RUN_SILK } else { APP_RUN_PLAIN };
-    APP_MAIN.replace("{{CRATE}}", &plan.artifact_name).replace("{{APP_RUN}}", run)
+    let run = if has_plugin_sets(plan) { APP_RUN_PLUGINS } else { APP_RUN_PLAIN };
+    APP_MAIN.replace("{{APP_RUN}}", run).replace("{{CRATE}}", &plan.artifact_name)
 }
 
 /// The `weave-document-1` an app's window loads: the surviving graph with
@@ -1557,172 +1319,8 @@ fn fail(message: &str) -> ExitCode {
 }
 "#;
 
-/// The M7.1 `exe` entry point: the pure-compute CLI plus a prompt, a
-/// decision policy and `--stream` (§4 M7.1, §7).
-const MAIN_SILK_SOURCE: &str = r#"// Copyright (c) 2026 opticsWolf
-// SPDX-License-Identifier: AGPL-3.0-only
-
-//! `{{CRATE}}`: a compiled Weave graph with Silk in it. Reads its boundary
-//! inputs as a JSON object (or its embedded defaults), drives the graph
-//! headlessly under a decision policy, and writes its boundary outputs as
-//! one.
-
-use std::io::{IsTerminal, Read, Write};
-use std::process::ExitCode;
-
-use indexmap::IndexMap;
-use serde_json::Value as Json;
-use weave_core::value::Value;
-
-mod engine_run;
-
-const USAGE: &str = "usage: {{CRATE}} [--prompt <TEXT>] [--policy <MODE>] [--stream]
-       [--input <PATH|->] [--output <PATH>] [--describe] [<TEXT>]
-
-  --prompt <TEXT>   the prompt to send to the graph's `silk.prompt` (or its agent)
-  --policy <MODE>   deny-all | grants-file:<path> | stdio
-                    (default: the policy this executable was compiled with)
-  --stream          stream the run's deltas to stderr as they arrive
-  --input <PATH|->  a JSON object of the graph's inputs (`-`: stdin)
-  --output <PATH>   write the outputs there (default: stdout)
-  --describe        print the graph's inputs, outputs, policy and native tools
-";
-
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => fail(&message),
-    }
-}
-
-fn run() -> Result<(), String> {
-    let mut argv = std::env::args().skip(1);
-    let mut input: Option<String> = None;
-    let mut output: Option<String> = None;
-    let mut prompt: Option<String> = None;
-    let mut policy: Option<String> = None;
-    let mut describe = false;
-    let mut stream = false;
-    while let Some(arg) = argv.next() {
-        match arg.as_str() {
-            "--input" => input = Some(argv.next().ok_or("--input needs a value")?),
-            "--output" => output = Some(argv.next().ok_or("--output needs a value")?),
-            "--prompt" => prompt = Some(argv.next().ok_or("--prompt needs a value")?),
-            "--policy" => policy = Some(argv.next().ok_or("--policy needs a value")?),
-            "--stream" => stream = true,
-            "--describe" => describe = true,
-            "-h" | "--help" => {
-                println!("{USAGE}");
-                return Ok(());
-            }
-            other if other.starts_with("--") => return Err(format!("unknown argument {other:?}")),
-            // A bare word is the prompt, the way `silk-cli run` takes it.
-            other => {
-                prompt = Some(match prompt {
-                    None => other.to_string(),
-                    Some(existing) => format!("{existing} {other}"),
-                });
-            }
-        }
-    }
-    // The policy this run answers under: `--policy`, else the one the
-    // compile baked in.
-    let effective_policy = policy
-        .clone()
-        .or_else(|| engine_run::spec().silk_policy.clone())
-        .unwrap_or_else(|| "deny-all".to_string());
-    if describe {
-        weave_silk::compiled::configure_sidecars_from_exe();
-        let parsed = weave_silk::compiled::CompiledPolicy::parse(&effective_policy)?;
-        let host = weave_silk::compiled::CompiledSilkHost::start(parsed, None)?;
-        let mut value = engine_run::describe();
-        value["silk"] = serde_json::json!(true);
-        value["policy"] = serde_json::json!(effective_policy);
-        value["license"] = serde_json::json!("AGPL-3.0-only");
-        value["excluded_tools"] = serde_json::json!(["place_node", "connect", "node_dev_*"]);
-        value["native_tools"] = serde_json::json!(host.native_tool_names());
-        println!("{value}");
-        let _ = host.shutdown();
-        return Ok(());
-    }
-    let text = match input.as_deref() {
-        Some("-") => read_stdin()?,
-        Some(path) => std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?,
-        None => {
-            // A pipe is the caller's word; a terminal is nobody's.
-            if std::io::stdin().is_terminal() {
-                String::new()
-            } else {
-                read_stdin()?
-            }
-        }
-    };
-    let args = arguments(&text)?;
-    let out = engine_run::evaluate_silk(args, prompt, policy, stream)?;
-    let mut object = serde_json::Map::new();
-    for (name, value) in &out.outputs {
-        object.insert(name.clone(), engine_run::value_to_json(value));
-    }
-    let text = serde_json::to_string_pretty(&Json::Object(object)).unwrap_or_else(|_| "{}".into());
-    match output {
-        Some(path) => {
-            std::fs::write(&path, format!("{text}\n")).map_err(|e| format!("{path}: {e}"))?;
-        }
-        None => {
-            println!("{text}");
-        }
-    }
-    let _ = std::io::stdout().flush();
-    eprintln!(
-        "silk: {} native tool(s), shutdown {}",
-        out.native_tools.len(),
-        if out.shutdown_ok { "complete" } else { "incomplete" }
-    );
-    Ok(())
-}
-
-/// The caller's values: a JSON object of boundary input names, or -- with
-/// nothing to read -- the graph's own defaults.
-fn arguments(text: &str) -> Result<IndexMap<String, Value>, String> {
-    let mut out = engine_run::default_inputs();
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(out);
-    }
-    let parsed: Json = serde_json::from_str(text).map_err(|e| format!("--input is not JSON: {e}"))?;
-    let Json::Object(map) = parsed else {
-        return Err("--input is a JSON object of the graph's inputs".into());
-    };
-    let spec_inputs = &engine_run::spec().inputs;
-    for (name, value) in map {
-        let Some(port) = spec_inputs.iter().find(|p| p.name == name) else {
-            let known: Vec<&str> = spec_inputs.iter().map(|p| p.name.as_str()).collect();
-            return Err(format!("{name:?} is not an input of this graph; it has {known:?}"));
-        };
-        let converted = engine_run::value_from_json_for_datatype(&value, &port.datatype)?;
-        out.insert(name, converted);
-    }
-    Ok(out)
-}
-
-fn read_stdin() -> Result<String, String> {
-    let mut text = String::new();
-    std::io::stdin().read_to_string(&mut text).map_err(|e| format!("stdin: {e}"))?;
-    Ok(text)
-}
-
-fn fail(message: &str) -> ExitCode {
-    let error = serde_json::json!({"ok": false, "error": message});
-    eprintln!("{error}");
-    eprintln!("{USAGE}");
-    ExitCode::from(1)
-}
-"#;
-
 fn main_source(plan: &CompilePlan) -> String {
-    // An M7.1 executable also takes a prompt, a policy and `--stream`.
-    let source = if has_silk(plan) { MAIN_SILK_SOURCE } else { MAIN_SOURCE };
-    source.replace("{{CRATE}}", &plan.artifact_name)
+    MAIN_SOURCE.replace("{{CRATE}}", &plan.artifact_name)
 }
 
 // --- lib --------------------------------------------------------------------

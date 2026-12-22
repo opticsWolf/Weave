@@ -8,7 +8,7 @@ directory wraps exactly that folder, so a `.zip`, a `.msi`, a `.deb` and a
 
 ```text
 weave-<platform>/
-  weave[.exe]                 the window: `weave-gpui` (--features silk,plugins-wasm) renamed
+  weave[.exe]                 the window: `weave-gpui` (--features plugins-wasm) renamed
   weave-dev[.exe]             the node developer CLI
   sidecars/
     sidecars.json             the pinned sidecar manifest, when packaging/sidecars.json is present
@@ -58,7 +58,7 @@ They are discovered at runtime from `sidecars/` and are never linked into
 Windows (Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
-cargo build --release -p weave-gpui --features silk,plugins-wasm
+cargo build --release -p weave-gpui --features plugins-wasm
 cargo build --release -p weave-dev
 powershell -NoProfile -File packaging/stage.ps1 -Version 1.0.0 -SmokeTest -Zip
 ```
@@ -66,7 +66,7 @@ powershell -NoProfile -File packaging/stage.ps1 -Version 1.0.0 -SmokeTest -Zip
 Linux and macOS:
 
 ```bash
-cargo build --release -p weave-gpui --features silk,plugins-wasm
+cargo build --release -p weave-gpui --features plugins-wasm
 cargo build --release -p weave-dev
 packaging/stage.sh --version 1.0.0 --smoke-test --tarball
 ```
@@ -187,14 +187,14 @@ a download succeed.
 `.github/workflows/rust-ci.yml` runs on `windows-latest`, `ubuntu-latest` and
 `macos-latest`:
 
-- `rust-matrix`: clippy (`weave-dev`, `weave-silk`, `weave-silk --features gpui`),
+- `rust-matrix`: clippy (`weave-dev`, `weave-gpui`, `weave-agent-ui`),
   the headless kernel/control/view suites, `weave-dev --lib --test compile`, the
-  GPUI shell tests (`weave-silk --features gpui`, `weave-gpui --test app_shell`,
-  `weave-gpui --features silk --test silk_app_shell`), and the dependency
+  GPUI shell tests (`weave-gpui`, `weave-agent-ui`), `weave-control --features
+  plugins` (Silk is a plugin set; no silk-* crate is linked), and the dependency
   hygiene gates (`cargo tree --prefix none` with anchored crate-name regexes, so
   `wasmtime-…` cannot false-positive a ban on `ort`).
 - `compiler-gates`: the M7 compiler end-to-end suites (`compile_m7`,
-  `compile_m7_1`, `compile_m7_2`), `bash -n` over the shell scripts, a PowerShell
+  `compile_m7_2`), `bash -n` over the shell scripts, a PowerShell
   5.1 parser check of `stage.ps1`, and a real staging dry run on both platforms
   that stages a folder, smoke-tests it and stages it again.
 

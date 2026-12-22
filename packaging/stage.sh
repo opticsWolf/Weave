@@ -4,7 +4,7 @@
 # The bundle is what the installers wrap and what a user can run in place:
 #
 #   <bundle>/
-#     weave                     compiled from `weave-gpui` (--features silk,plugins-wasm)
+#     weave                     compiled from `weave-gpui` (--features plugins-wasm)
 #     weave-dev                 compiled from `weave-dev`
 #     sidecars/
 #       sidecars.json           copied from packaging/sidecars.json when present
@@ -101,8 +101,8 @@ step "staging Weave ${version} for ${target}"
 weave_source="${target_dir}/weave-gpui"
 dev_source="${target_dir}/weave-dev"
 
-[ -f "${weave_source}" ] || die "missing ${weave_source}. Build first: cargo build --release -p weave-gpui --features silk,plugins-wasm -p weave-dev"
-[ -f "${dev_source}" ]   || die "missing ${dev_source}. Build first: cargo build --release -p weave-gpui --features silk,plugins-wasm -p weave-dev"
+[ -f "${weave_source}" ] || die "missing ${weave_source}. Build first: cargo build --release -p weave-gpui --features plugins-wasm -p weave-dev"
+[ -f "${dev_source}" ]   || die "missing ${dev_source}. Build first: cargo build --release -p weave-gpui --features plugins-wasm -p weave-dev"
 
 license_file="${repo_root}/LICENSE"
 licenses_dir="${repo_root}/LICENSES"

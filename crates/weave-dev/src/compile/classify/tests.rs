@@ -1,7 +1,7 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The compiler frontend's own tables and helpers: the V6 Silk list, the
+//! The compiler frontend's own tables and helpers: plugin-set kinds, the
 //! class table the suites build, the plugin-manifest reader and the port
 //! naming the boundary uses. The stages themselves are exercised through
 //! `analyze` in `tests/compile.rs`.
@@ -10,28 +10,40 @@ use serde_json::json;
 
 use super::*;
 
-#[test]
-fn the_v6_silk_table_holds_forty_distinct_classes() {
-    assert_eq!(LEGACY_V6_SILK_CLASSES.len(), 40);
-    let mut classes: Vec<&str> = LEGACY_V6_SILK_CLASSES.iter().map(|(class, _)| *class).collect();
-    classes.sort_unstable();
-    classes.dedup();
-    assert_eq!(classes.len(), 40, "every class appears once");
-    for (class, replacement) in LEGACY_V6_SILK_CLASSES {
-        assert!(
-            replacement.starts_with("silk.") || replacement.starts_with("brocart."),
-            "{class} -> {replacement}"
-        );
-        assert!(!class.starts_with("silk."), "{class} is a V6 class name, not a kind");
+/// A node of class *class*, as a file saved it.
+fn raw_node(class: &str) -> LoadedNode {
+    LoadedNode {
+        uid: "n_1".into(),
+        class_name: class.into(),
+        title: "Node".into(),
+        state: "NORMAL".into(),
+        params: IndexMap::new(),
+        kernel_state: Json::Null,
+        facts: Json::Null,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
     }
-    // The replacements the plan names by example, and the two the same kind
-    // replaces.
-    let replacement = |class: &str| LEGACY_V6_SILK_CLASSES.iter().find(|(c, _)| *c == class).map(|(_, r)| *r);
-    assert_eq!(replacement("SilkAgentNode"), Some("silk.agent"));
-    assert_eq!(replacement("GGUFLNode"), Some("silk.gguf_loader"));
-    assert_eq!(replacement("SilkOnnxEmbedderNode"), Some("silk.onnx_loader"));
-    // The knowledge-graph node moved to the Brocart plugin (M4b, D12).
-    assert_eq!(replacement("SilkKnowledgeGraphNode"), Some("brocart.knowledge_graph"));
+}
+
+fn options_for(target: CompileTarget) -> CompileOptions {
+    CompileOptions { graph_path: PathBuf::from("graph.weave"), target, ..CompileOptions::default() }
+}
+
+#[test]
+fn an_old_v6_class_name_is_an_unknown_kind() {
+    // No V6 table, no hint: a V6 class name is a kind nobody declares, on
+    // every target, the window's included.
+    for target in [CompileTarget::Exe, CompileTarget::App] {
+        let mut plugins = PluginRoots::new(&[]);
+        let mut diags = Vec::new();
+        let verdict =
+            classify_node(&raw_node("SilkAgentNode"), None, &options_for(target), &mut plugins, &mut diags);
+        assert_eq!(verdict.class, KernelClass::ExternalDynamic);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].code, WC_EXTERNAL);
+        assert!(diags[0].message.contains("unknown node class"), "{:?}", diags[0]);
+        assert!(!diags[0].message.contains("silk."), "no replacement is named: {:?}", diags[0]);
+    }
 }
 
 #[test]
@@ -51,7 +63,7 @@ fn the_class_table_covers_the_plans_suites() {
     assert_eq!(suite("FloatInputNode"), Some(Suite::Stdlib));
     assert_eq!(suite("NumpyArithmeticNode"), Some(Suite::Numpy));
     assert_eq!(suite("PolarsExcelReaderNode"), Some(Suite::Polars));
-    // Nothing from Silk, GPUI or Python is in the table: those are refusals.
+    // No plugin set's kind is in the table: those resolve from `--plugin-root`.
     assert!(!classes.keys().any(|class| class.starts_with("silk.")));
     assert!(classes.get("SilkAgentNode").is_none());
 }
@@ -177,45 +189,170 @@ crate = "acme-kernels"
     )
 }
 
+/// A set served by a host process (the shape of the `silk` service set).
+fn hosted_set_text(id: &str, nodes: &[&str], requires: &[&str]) -> String {
+    let list = |items: &[&str]| items.iter().map(|s| format!("{s:?}")).collect::<Vec<_>>().join(", ");
+    format!(
+        r#"format = "weave-plugin 1.1"
+
+[plugin]
+publisher = "opticswolf"
+id = "{id}"
+version = "0.7.0"
+weave = "{}"
+requires = [{}]
+
+[[component]]
+id = "{id}.service"
+provider = "process"
+path = "bin/{id}-weave-plugin"
+contract = "weave-node 2.0"
+nodes = [{}]
+"#,
+        crate::weave_version_range(),
+        list(requires),
+        list(nodes),
+    )
+}
+
+/// A scratch root of set folders, removed when it drops.
+struct SetRoot(PathBuf);
+
+impl SetRoot {
+    fn new(name: &str, sets: &[(&str, String)]) -> SetRoot {
+        let root = std::env::temp_dir().join(format!("weave-dev-sets-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for (folder, text) in sets {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join(weave_plugin::FILE_NAME), text).unwrap();
+        }
+        SetRoot(root)
+    }
+}
+
+impl Drop for SetRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
-fn brocart_kinds_need_the_silk_runtime_like_silk_kinds() {
-    let raw = |class: &str| LoadedNode {
-        uid: "n_kg".into(),
+fn a_hosted_plugin_kind_is_carried_by_an_app_and_refused_elsewhere() {
+    let root = SetRoot::new(
+        "hosted",
+        &[("silk", hosted_set_text("silk", &["silk.agent", "brocart.knowledge_graph"], &[]))],
+    );
+    let roots = [root.0.clone()];
+
+    // `--target app`: the set travels with the window.
+    let mut plugins = PluginRoots::new(&roots);
+    let mut diags = Vec::new();
+    let verdict = classify_node(
+        &raw_node("brocart.knowledge_graph"),
+        None,
+        &options_for(CompileTarget::App),
+        &mut plugins,
+        &mut diags,
+    );
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(verdict.class, KernelClass::PluginSet);
+    let set = verdict.plugin_set.expect("the set is carried");
+    assert_eq!(set.id, "opticswolf/silk");
+    assert_eq!(set.root, root.0.join("silk"));
+    assert_eq!(set.kinds, ["brocart.knowledge_graph"]);
+    assert_eq!(set.folder(), "opticswolf-silk");
+
+    // Every headless target refuses it, naming the set and the way out.
+    for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
+        let mut diags = Vec::new();
+        let verdict =
+            classify_node(&raw_node("silk.agent"), None, &options_for(target), &mut plugins, &mut diags);
+        assert_eq!(verdict.class, KernelClass::ExternalDynamic, "{target:?}");
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].code, WC_EXTERNAL);
+        assert!(diags[0].message.contains("opticswolf/silk"), "{:?}", diags[0]);
+        assert!(diags[0].fix.as_deref().is_some_and(|fix| fix.contains("--target app")), "{:?}", diags[0]);
+    }
+
+    // Without the root the kind is simply unknown: nothing is compiled in.
+    let mut none = PluginRoots::new(&[]);
+    let mut diags = Vec::new();
+    classify_node(&raw_node("silk.agent"), None, &options_for(CompileTarget::App), &mut none, &mut diags);
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert!(diags[0].message.contains("unknown node class"), "{:?}", diags[0]);
+}
+
+/// A surviving node of a carried set.
+fn hosted_node(uid: &str, class: &str) -> GraphNode {
+    GraphNode {
+        uid: uid.into(),
         class_name: class.into(),
-        title: "Knowledge".into(),
-        state: "NORMAL".into(),
+        canonical_kind: class.into(),
+        title: class.into(),
         params: IndexMap::new(),
         kernel_state: Json::Null,
         facts: Json::Null,
         inputs: Vec::new(),
         outputs: Vec::new(),
-    };
-    let options = |features: Vec<String>| CompileOptions {
-        graph_path: PathBuf::from("graph.weave"),
-        target: CompileTarget::Exe,
-        features,
-        ..CompileOptions::default()
-    };
-    let mut plugins = PluginRoots::new(&[]);
+        state: "NORMAL".into(),
+        class: KernelClass::PluginSet,
+        suite: None,
+        action_to_fire: None,
+    }
+}
 
+#[test]
+fn a_carried_set_brings_what_it_requires() {
+    let root = SetRoot::new(
+        "requires",
+        &[
+            ("silk", hosted_set_text("silk", &["silk.agent", "silk.prompt"], &["opticswolf/craie >=0.1"])),
+            ("craie", hosted_set_text("craie", &["craie.search"], &[])),
+            ("unused", hosted_set_text("unused", &["unused.node"], &[])),
+        ],
+    );
+    let roots = [root.0.clone()];
+    let mut plugins = PluginRoots::new(&roots);
+    let mut set_of: HashMap<String, PluginSetSpec> = HashMap::new();
+    let mut diags = Vec::new();
+    let nodes = [hosted_node("n_agent", "silk.agent"), hosted_node("n_prompt", "silk.prompt")];
+    for node in &nodes {
+        let verdict = classify_node(
+            &raw_node(&node.class_name),
+            None,
+            &options_for(CompileTarget::App),
+            &mut plugins,
+            &mut diags,
+        );
+        set_of.insert(node.uid.clone(), verdict.plugin_set.unwrap());
+    }
+    let sets = plugin_sets(&nodes, &set_of, &plugins, &mut diags);
+    assert!(diags.is_empty(), "{diags:?}");
+    let ids: Vec<&str> = sets.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["opticswolf/silk", "opticswolf/craie"], "one entry per set, requirements after");
+    assert_eq!(sets[0].kinds, ["silk.agent", "silk.prompt"]);
+    assert!(sets[1].kinds.is_empty(), "carried for its dependant, not for a node");
+
+    // A requirement no root holds is refused before any build.
+    let lonely = SetRoot::new(
+        "missing",
+        &[("silk", hosted_set_text("silk", &["silk.agent"], &["opticswolf/craie >=0.1"]))],
+    );
+    let roots = [lonely.0.clone()];
+    let mut plugins = PluginRoots::new(&roots);
     let mut diags = Vec::new();
     let verdict = classify_node(
-        &raw("brocart.knowledge_graph"),
+        &raw_node("silk.agent"),
         None,
-        &options(vec!["silk".into()]),
+        &options_for(CompileTarget::App),
         &mut plugins,
         &mut diags,
     );
-    assert_eq!((verdict.class, verdict.suite), (KernelClass::Silk, Some(Suite::Silk)));
-    assert!(diags.is_empty(), "{diags:?}");
-
-    let mut diags = Vec::new();
-    let verdict = classify_node(&raw("brocart.search"), None, &options(Vec::new()), &mut plugins, &mut diags);
-    assert_eq!((verdict.class, verdict.suite), (KernelClass::Silk, None));
+    let set_of = HashMap::from([("n_agent".to_string(), verdict.plugin_set.unwrap())]);
+    plugin_sets(&nodes[..1], &set_of, &plugins, &mut diags);
     assert_eq!(diags.len(), 1, "{diags:?}");
-    assert_eq!(diags[0].code, WC_UNSUPPORTED);
-    assert!(diags[0].message.contains("SilkRuntime"), "{:?}", diags[0]);
-    assert!(diags[0].fix.as_deref().is_some_and(|fix| fix.contains("--features silk")), "{:?}", diags[0]);
+    assert_eq!(diags[0].code, WC_EXTERNAL);
+    assert!(diags[0].message.contains("opticswolf/craie"), "{:?}", diags[0]);
 }
 
 #[test]

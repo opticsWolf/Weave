@@ -3,8 +3,11 @@ name = "agent-eval-driver"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license.workspace = true
+license = "AGPL-3.0-only"
 description = "D0 harness driver: one Silk agent run with the graph toolbox against a headless weave-control server."
+
+# Its own workspace: it links Silk's crates, which Weave's workspace never does.
+[workspace]
 
 [dependencies]
 async-trait = "0.1"

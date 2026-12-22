@@ -39,13 +39,13 @@ pub enum KernelClass {
     /// A wall-clock node (`CountdownTimerNode`): refused on every headless
     /// target, `--headless-actions` or not.
     InteractiveTimer,
-    /// A `silk.*` node (M7.1 / M7.2 only).
-    Silk,
+    /// A kind a plugin set's host component serves (a native library, a
+    /// WASM component, a process such as the `silk` service): only a
+    /// `--target app` carries it, with the set copied next to the window.
+    PluginSet,
     /// A node whose code is not a static Rust crate: a Python worker, a
     /// nested WASM component, an external plugin without `[build.static]`.
     ExternalDynamic,
-    /// A V6 `Silk*` class, refused by name with its `silk.*` replacement.
-    LegacyV6Silk,
 }
 
 /// The kernel crate a node needs; the compiler links only the ones that
@@ -58,9 +58,6 @@ pub enum Suite {
     Numpy,
     Polars,
     Veil,
-    /// `weave-silk` (M7.1 / M7.2 only): the one suite a pure-compute
-    /// artifact never links.
-    Silk,
 }
 
 /// A third-party Rust plugin crate linked into the build (`weave-plugin.toml`
@@ -75,6 +72,28 @@ pub struct StaticPluginSpec {
     pub crate_path: PathBuf,
     /// The node classes it provides.
     pub kinds: Vec<String>,
+}
+
+/// A plugin set a compiled app carries next to its executable
+/// (`<out>/plugins/<publisher>-<id>/`) and loads when it starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PluginSetSpec {
+    /// `publisher/id` (`opticswolf/silk`).
+    pub id: String,
+    /// The set's folder, holding its `weave-plugin.toml`.
+    pub root: PathBuf,
+    /// The kinds the graph uses from it; empty for a set carried only
+    /// because another one requires it.
+    pub kinds: Vec<String>,
+    /// The sets it requires, as its manifest spells them.
+    pub requires: Vec<String>,
+}
+
+impl PluginSetSpec {
+    /// The folder name the set gets under `<out>/plugins/`.
+    pub fn folder(&self) -> String {
+        self.id.replace(['/', '\\'], "-")
+    }
 }
 
 /// One node of the compiled graph, with the state it runs with embedded.

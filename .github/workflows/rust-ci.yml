@@ -16,9 +16,9 @@
 #            whose `TestAppContext` suites are headless but which still link
 #            the real window stack, which is what makes them worth running on
 #            all three OSes.
-#   Tier 3 — Silk, headless and under GPUI. `weave-silk`'s default build links
-#            none of the window stack and `--features gpui` links all of it, so
-#            both are compiled and both are tested.
+#   Tier 3 — the native agent surfaces (`weave-agent-ui`) and the window
+#            with a plugin host (`weave-gpui --features plugins`). Silk is
+#            a plugin set, never linked: no tier builds a silk-* crate.
 #
 # The second job is `cargo deny` (see `deny.toml`): the licence and source
 # audit that the three tiers above have nothing to do with, cheap enough to be
@@ -134,7 +134,7 @@ jobs:
           --exclude weave-dev
           --exclude weave-gpui
           --exclude weave-gpui-ext
-          --exclude weave-silk
+          --exclude weave-agent-ui
 
       - name: tier 1/2 — bundled declaration lint (examples + docs ratchet)
         shell: bash
@@ -173,25 +173,16 @@ jobs:
         run: cargo test -p weave-gpui
 
       # ====================================================================
-      # Tier 3 — Silk integration (headless and under GPUI)
+      # Tier 3 — native agent surfaces and the window's plugin host
       # ====================================================================
-      - name: tier 3 — clippy (weave-silk, headless)
-        run: cargo clippy -p weave-silk --all-targets --no-deps -- -D warnings
+      - name: tier 3 — clippy (weave-agent-ui, weave-gpui with plugins)
+        run: cargo clippy -p weave-agent-ui -p weave-gpui --features weave-gpui/plugins --all-targets --no-deps -- -D warnings
 
-      - name: tier 3 — clippy (weave-silk with gpui)
-        run: cargo clippy -p weave-silk --features gpui --all-targets --no-deps -- -D warnings
+      - name: tier 3 — cargo test (weave-agent-ui)
+        run: cargo test -p weave-agent-ui
 
-      - name: tier 3 — clippy (weave-gpui with silk)
-        run: cargo clippy -p weave-gpui --features silk --all-targets --no-deps -- -D warnings
-
-      - name: tier 3 — cargo test (weave-silk, headless)
-        run: cargo test -p weave-silk
-
-      - name: tier 3 — cargo test (weave-silk with gpui)
-        run: cargo test -p weave-silk --features gpui
-
-      - name: tier 3 — cargo test (weave-gpui's Silk suites)
-        run: cargo test -p weave-gpui --features silk --test silk_app_shell --test silk_shell
+      - name: tier 3 — cargo test (weave-control's plugin host)
+        run: cargo test -p weave-control --features plugins
 
       # -------------------------------------------------------- dependency gates
       - name: dependency hygiene
@@ -230,14 +221,9 @@ jobs:
           hygiene "weave-dev stays headless" weave-dev \
             '^(silk-.*|weave-silk|gpui|gpui-.*|lace|lace-.*|ort|ort-.*|lbug|pyo3|pyo3-.*)$'
 
-          # weave-gpui without `--features silk` links no Silk.
-          hygiene "weave-gpui without silk" weave-gpui \
-            '^(silk-.*|weave-silk)$'
-
-          # weave-silk's default (headless) build links none of the window stack,
-          # no ML runtime, no database, no Qt, no llama.cpp.
-          hygiene "weave-silk stays headless" weave-silk \
-            '^(gpui|gpui-.*|lace|lace-.*|ort|ort-.*|lbug|pyo3|pyo3-.*|rusqlite|libsqlite3-sys|qt.*|llama.*)$'
+          # weave-gpui links no Silk: Silk is a plugin set (a service process).
+          hygiene "weave-gpui links no silk" weave-gpui \
+            '^(silk-.*|weave-silk)$' --features plugins-wasm
 
   cargo-deny:
     # A dependency audit is a property of `Cargo.lock` and `deny.toml`, so it
@@ -324,10 +310,7 @@ jobs:
       - name: M7 compiler (exe, lib, node, wasm)
         run: cargo test -p weave-dev --test compile_m7
 
-      - name: M7.1 compiler (headless Silk)
-        run: cargo test -p weave-dev --test compile_m7_1
-
-      - name: M7.2 compiler (standalone GPUI app)
+      - name: M7.2 compiler (standalone GPUI app, carried plugin sets)
         run: cargo test -p weave-dev --test compile_m7_2
 
       # ------------------------------------------------- packaging script gates
