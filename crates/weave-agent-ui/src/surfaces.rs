@@ -1,0 +1,227 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Which surfaces a loaded set gets natively, and which fall back.
+//!
+//! A set's `[ui]` table (as `plugins.list` reports it, `sets[].ui`) becomes a
+//! [`SurfacePlan`]: each declared surface bound to its native renderer in the
+//! set's namespace, or to the existing fallback (`render_unknown_dock_fallback`,
+//! `render_unknown_body_fallback`, `render_opaque_fallback`) with a
+//! [`ReportLine`] that names it. Nothing is dropped silently.
+
+use std::fmt;
+
+use serde_json::Value as J;
+use weave_contracts::agent_ui::{self, Surface};
+
+/// The surfaces this crate draws natively. `controls` are the window's own
+/// manifest form bindings, so it is native too; the control *kinds* a set
+/// lists are not (they keep `render_opaque_fallback` until a renderer for
+/// that kind is registered).
+pub const NATIVE_SURFACES: &[Surface] = &[
+    Surface::Transcript,
+    Surface::Composer,
+    Surface::Decisions,
+    Surface::RunQueue,
+    Surface::AgentBody,
+    Surface::Controls,
+];
+
+/// The surfaces drawn as dock panels.
+pub const DOCK_SURFACES: &[Surface] =
+    &[Surface::Transcript, Surface::Composer, Surface::Decisions, Surface::RunQueue];
+
+/// The dock id of *surface* for the set in *namespace*.
+pub fn dock_id(namespace: &str, surface: &str) -> String {
+    format!("agent-ui/{namespace}/{surface}")
+}
+
+/// How a declared kind is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// A dock panel (`dock_id`).
+    Dock { id: String, surface: Surface },
+    /// The agent node body, on the set's kinds.
+    Body,
+    /// The window's manifest form bindings.
+    Form,
+    /// An unknown surface: a dock showing `render_unknown_dock_fallback`.
+    UnknownDock { id: String },
+    /// A control kind with no native renderer: `render_opaque_fallback`.
+    OpaqueControl,
+}
+
+/// One declared surface or control and where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planned {
+    pub kind: String,
+    pub placement: Placement,
+}
+
+/// A load-report line for a kind that falls back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportLine {
+    /// The set's full id.
+    pub set: String,
+    /// `ui.surfaces` or `ui.controls`.
+    pub location: &'static str,
+    pub kind: String,
+    pub message: String,
+}
+
+impl fmt::Display for ReportLine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}: {}", self.set, self.location, self.message)
+    }
+}
+
+/// One set's native surfaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfacePlan {
+    pub set: String,
+    pub namespace: String,
+    pub contract: String,
+    pub surfaces: Vec<Planned>,
+    pub controls: Vec<Planned>,
+    /// The set's kinds (bare or full names): where its agent body goes.
+    pub kinds: Vec<String>,
+    pub report: Vec<ReportLine>,
+}
+
+/// Why a set's `[ui]` was not planned at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub set: String,
+    pub message: String,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.set, self.message)
+    }
+}
+
+impl SurfacePlan {
+    /// The plan for a set declaring *contract* with *surfaces* and
+    /// *controls*, bound to *namespace*.
+    pub fn new(
+        set: &str,
+        namespace: &str,
+        contract: &str,
+        surfaces: &[String],
+        controls: &[String],
+        kinds: &[String],
+    ) -> Result<SurfacePlan, Refused> {
+        if !agent_ui::known_contract(contract) {
+            return Err(Refused {
+                set: set.to_string(),
+                message: format!(
+                    "UI contract {contract:?} is unsupported; this Weave binds {}",
+                    agent_ui::CONTRACT
+                ),
+            });
+        }
+        let mut report = Vec::new();
+        let surfaces = surfaces
+            .iter()
+            .map(|kind| {
+                let placement = match kind.parse::<Surface>() {
+                    Ok(Surface::AgentBody) => Placement::Body,
+                    Ok(Surface::Controls) => Placement::Form,
+                    Ok(surface) if NATIVE_SURFACES.contains(&surface) => {
+                        Placement::Dock { id: dock_id(namespace, kind), surface }
+                    }
+                    _ => {
+                        report.push(ReportLine {
+                            set: set.to_string(),
+                            location: "ui.surfaces",
+                            kind: kind.clone(),
+                            message: format!(
+                                "no native surface {kind:?} ({} defines none such); its dock shows the \
+                                 unknown-dock fallback in {namespace}.*",
+                                agent_ui::CONTRACT
+                            ),
+                        });
+                        Placement::UnknownDock { id: dock_id(namespace, kind) }
+                    }
+                };
+                Planned { kind: kind.clone(), placement }
+            })
+            .collect();
+        let controls = controls
+            .iter()
+            .map(|kind| {
+                report.push(ReportLine {
+                    set: set.to_string(),
+                    location: "ui.controls",
+                    kind: kind.clone(),
+                    message: format!(
+                        "no native control renderer for {kind:?}; its rows use the opaque fallback in {namespace}.*"
+                    ),
+                });
+                Planned { kind: kind.clone(), placement: Placement::OpaqueControl }
+            })
+            .collect();
+        Ok(SurfacePlan {
+            set: set.to_string(),
+            namespace: namespace.to_string(),
+            contract: contract.to_string(),
+            surfaces,
+            controls,
+            kinds: kinds.to_vec(),
+            report,
+        })
+    }
+
+    /// The docks the plan opens (native and unknown), in declaration order.
+    pub fn docks(&self) -> impl Iterator<Item = &Planned> {
+        self.surfaces
+            .iter()
+            .filter(|p| matches!(p.placement, Placement::Dock { .. } | Placement::UnknownDock { .. }))
+    }
+
+    /// Whether the plan puts the agent body on the set's kinds.
+    pub fn has_body(&self) -> bool {
+        self.surfaces.iter().any(|p| p.placement == Placement::Body)
+    }
+
+    /// The plans of every set `plugins.list` reports with a `ui` binding,
+    /// and the sets whose binding was refused.
+    pub fn from_plugins_list(list: &J) -> (Vec<SurfacePlan>, Vec<Refused>) {
+        let mut plans = Vec::new();
+        let mut refused = Vec::new();
+        for set in list["sets"].as_array().into_iter().flatten() {
+            let ui = &set["ui"];
+            if ui.is_null() {
+                continue;
+            }
+            let id = set["id"].as_str().unwrap_or_default();
+            let names = |v: &J| -> Vec<String> {
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|k| k.as_str().or_else(|| k["kind"].as_str()).map(str::to_string))
+                    .collect()
+            };
+            let Some(namespace) = ui["namespace"].as_str() else {
+                refused.push(Refused {
+                    set: id.to_string(),
+                    message: "a UI binding without a namespace".into(),
+                });
+                continue;
+            };
+            match SurfacePlan::new(
+                id,
+                namespace,
+                ui["contract"].as_str().unwrap_or_default(),
+                &names(&ui["surfaces"]),
+                &names(&ui["controls"]),
+                &names(&set["kinds"]),
+            ) {
+                Ok(plan) => plans.push(plan),
+                Err(e) => refused.push(e),
+            }
+        }
+        (plans, refused)
+    }
+}

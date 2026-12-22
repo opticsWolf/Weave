@@ -2,6 +2,9 @@
 resolver = "2"
 members = [
   "apps/weave-gpui",
+  # The native `weave-agent-ui/1` surfaces (GPUI and Lace), so left out of
+  # `default-members` like `weave-gpui-ext`.
+  "crates/weave-agent-ui",
   "crates/weave-array",
   "crates/weave-contracts",
   "crates/weave-control",
@@ -74,8 +77,10 @@ rust-version = "1.100"
 gpui-kit = { version = "=1.0.0", default-features = false }
 # Lace's two crates are one workspace and move together, so the tag has one
 # home: a member cannot bump `lace-gpui` and forget `lace-widgets`.
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.0" }
+# The rev is `feat/agent-widgets` (0.5.1 plus `lace_widgets::agent`: the
+# transcript, composer and decision card `weave-agent-ui` binds).
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "415842365138e2f6d00d63007db0ed84a4f090ee" }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "415842365138e2f6d00d63007db0ed84a4f090ee" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

@@ -301,12 +301,25 @@ fn main() {
         );
         std::process::exit(2);
     }
+    let mut extensions = weave_gpui::default_extensions();
+    // A loaded set that declares `weave-agent-ui` surfaces gets Weave's own
+    // views for them, bound to its namespace (a server's sets as well as the
+    // window's own).
+    match client.call("plugins.list", json!({})) {
+        Ok(list) => {
+            for line in weave_gpui::register_agent_ui(&mut extensions, &list) {
+                eprintln!("weave-gpui: agent UI: {line}");
+            }
+        }
+        Err(e) if !roots.is_empty() => eprintln!("weave-gpui: plugins.list: {e}"),
+        Err(_) => {}
+    }
     let window = WeaveWindow::open(client)
         .unwrap_or_else(|e| {
             eprintln!("weave-gpui: {e}");
             std::process::exit(1)
         })
-        .with_extensions(weave_gpui::default_extensions());
+        .with_extensions(extensions);
     let mut window = window;
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {

@@ -1,0 +1,33 @@
+[package]
+name = "weave-agent-ui"
+description = "Weave's native agent surfaces (weave-agent-ui/1): transcript, composer, decisions, run queue and agent body bound to a plugin's RPC namespace, on Lace's agent widgets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+# No `silk-*` crate, ever (OKFGRAPH_SESSION_AND_PLUGIN_PLAN §9.1): the
+# contract's types are `weave_contracts::agent_ui`, and an agent plugin maps
+# its own values onto them.
+
+[features]
+default = ["markdown"]
+# Message bodies on `lace-markdown-gpui`'s Markdown view (Mordant); plain text
+# with fenced code blocks without it.
+markdown = ["lace-widgets/markdown"]
+
+[dependencies]
+gpui-kit = { workspace = true, features = ["component", "assets", "gpui-fast"] }
+lace-gpui = { workspace = true, features = ["gpui-fast"] }
+lace-widgets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+weave-contracts = { path = "../weave-contracts" }
+weave-gpui-ext = { path = "../weave-gpui-ext", features = ["gpui-fast"] }
+weave-view = { path = "../weave-view", default-features = false }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

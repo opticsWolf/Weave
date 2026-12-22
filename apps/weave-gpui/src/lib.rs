@@ -377,6 +377,22 @@ pub fn default_extensions() -> weave_gpui_ext::ExtensionRegistry {
     registry
 }
 
+/// Weave's native agent surfaces (`weave-agent-ui`) for every loaded set
+/// that declares them, from a `plugins.list` answer: each declared dock
+/// surface and agent body bound to the set's RPC namespace, unknown surfaces
+/// as named fallback docks. Returns the load-report lines (refused bindings,
+/// fallbacks), which the shell prints; nothing falls back silently.
+///
+/// The host's own report (`plugins.load`, WL328) still lists every surface
+/// as a fallback: the plugin host has no UI registry of its own, and this is
+/// where the window decides what it draws.
+pub fn register_agent_ui(
+    registry: &mut weave_gpui_ext::ExtensionRegistry,
+    plugins_list: &serde_json::Value,
+) -> Vec<String> {
+    weave_agent_ui::register_from_plugins_list(registry, plugins_list)
+}
+
 /// The process's Silk runtime (`~/.weave/silk`), built once and kept (§4.1):
 /// what [`silk_client`] builds the window's session over.
 ///

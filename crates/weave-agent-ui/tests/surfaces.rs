@@ -1,0 +1,479 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Every surface against [`FakeAgentPlugin`], without a window: the
+//! transcript on Lace's `TranscriptModel`, the other surfaces on their state,
+//! and the surface plan's fallbacks.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use lace_widgets::agent::{Attachment, Decision, EntryKind, Submission, ToolStatus, TranscriptModel};
+use serde_json::json;
+use weave_agent_ui::fake::{FakeAgentPlugin, plugins_list};
+use weave_agent_ui::state::{self, AgentBodyState, DecisionsState, RunQueueState};
+use weave_agent_ui::surfaces::{Placement, SurfacePlan, dock_id};
+use weave_agent_ui::transcript::Scrollback;
+use weave_agent_ui::{AgentUi, ClientError, TranscriptBinding};
+use weave_contracts::agent_ui::{
+    self, BlobGet, Content, DecisionsEvent, EntryBody, MAX_BLOB_CHUNK, Method, PREVIEW_BYTES, Role,
+    RunAction, RunState, SubmitMode, Surface, TranscriptDelta, Verdict, codes,
+};
+use weave_gpui_ext::ExtensionRegistry;
+
+const NS: &str = "fakeagent";
+
+fn fixture() -> (Rc<FakeAgentPlugin>, AgentUi<Rc<FakeAgentPlugin>>) {
+    let plugin = Rc::new(FakeAgentPlugin::fixture(NS));
+    let api = AgentUi::new(plugin.clone(), NS);
+    (plugin, api)
+}
+
+fn message_text(model: &TranscriptModel, ix: usize) -> String {
+    match &model.get(ix).expect("entry").kind {
+        EntryKind::Message { text, .. } => text.clone(),
+        other => panic!("entry {ix} is not a message: {other:?}"),
+    }
+}
+
+/// A text of *len* bytes, multi-byte characters included, with no repeat
+/// short enough to hide a dropped or doubled piece.
+fn varied_text(len: usize) -> String {
+    let mut out = String::with_capacity(len + 8);
+    let mut n: u64 = 0;
+    while out.len() < len {
+        n += 1;
+        out.push_str(&format!("{n:06}·é→ "));
+        if n.is_multiple_of(7) {
+            out.push('\n');
+        }
+    }
+    let mut cut = len;
+    while !out.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    out.truncate(cut);
+    out
+}
+
+// ---------------------------------------------------------------- transcript
+
+#[test]
+fn history_page_fills_the_transcript_and_folds_results_under_calls() {
+    let (plugin, api) = fixture();
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n-agent");
+    let n = binding.load_older(&api, &mut model).unwrap();
+    assert_eq!(n, 4, "user, call, result, assistant");
+    assert_eq!(model.len(), 3, "the result folds under its call");
+    assert_eq!(message_text(&model, 0), "Summarise the log.");
+    match &model.get(1).unwrap().kind {
+        EntryKind::ToolCall { name, output: Some(output), status, folded, .. } => {
+            assert_eq!(name.as_ref(), "fs.read");
+            assert_eq!(output.preview(), "line 1\nline 2\n");
+            assert_eq!(*status, ToolStatus::Ok);
+            assert!(*folded);
+        }
+        other => panic!("not a tool call: {other:?}"),
+    }
+    assert_eq!(message_text(&model, 2), "The run failed at step 3.");
+    assert_eq!(binding.scrollback(), &Scrollback::Start);
+    assert!(binding.session.is_some());
+    assert_eq!(binding.load_older(&api, &mut model).unwrap(), 0, "nothing older");
+    assert_eq!(plugin.calls_to(Method::HistoryPage).len(), 1, "no call once the start is loaded");
+}
+
+#[test]
+fn scrollback_pages_by_at_most_fifty_and_keeps_order() {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    for i in 0..120 {
+        plugin.add_message("n", Role::User, &format!("m{i:03}"));
+    }
+    let api = AgentUi::new(plugin.clone(), NS);
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n");
+    assert_eq!(binding.load_older(&api, &mut model).unwrap(), 50);
+    assert_eq!(message_text(&model, 0), "m070");
+    assert!(matches!(binding.scrollback(), Scrollback::More(_)));
+    assert_eq!(binding.load_older(&api, &mut model).unwrap(), 50);
+    assert_eq!(binding.load_older(&api, &mut model).unwrap(), 20);
+    assert_eq!(binding.scrollback(), &Scrollback::Start);
+    let texts: Vec<String> = (0..model.len()).map(|ix| message_text(&model, ix)).collect();
+    let want: Vec<String> = (0..120).map(|i| format!("m{i:03}")).collect();
+    assert_eq!(texts, want);
+    for call in plugin.calls_to(Method::HistoryPage) {
+        assert_eq!(call.params["limit"], 50);
+    }
+}
+
+#[test]
+fn ten_thousand_deltas_arrive_byte_exact() {
+    let text = varied_text(240_000);
+    let frames = FakeAgentPlugin::text_frames(&text, 20);
+    assert!(frames.len() >= 10_000, "{} frames", frames.len());
+    let frames = &frames[..10_000];
+    let want: String = frames
+        .iter()
+        .map(|(_, v)| match serde_json::from_value::<TranscriptDelta>(v.clone()).unwrap() {
+            TranscriptDelta::Text(t) => t,
+            _ => unreachable!(),
+        })
+        .collect();
+
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n-agent");
+    // The node's live list grows frame by frame, as `NodeView::streams` does
+    // at up to 30 Hz; each build applies only what is new.
+    let mut applied = 0;
+    for end in (0..=frames.len()).step_by(37).chain([frames.len()]) {
+        applied += binding.apply_streams(&frames[..end], &mut model);
+    }
+    assert_eq!(applied, 10_000);
+    assert_eq!(model.len(), 1);
+    assert_eq!(message_text(&model, 0), want, "byte-exact");
+    assert_eq!(binding.skipped, 0);
+    binding.finish_run(&mut model);
+    assert!(!model.get(0).unwrap().streaming);
+}
+
+#[test]
+fn live_entries_and_updates_land_in_place() {
+    let (plugin, api) = fixture();
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n-agent");
+    binding.load_older(&api, &mut model).unwrap();
+
+    let call = plugin.add_tool_call("n-agent", "c2", "shell", "{\"cmd\": \"ls\"}");
+    let mut frames = vec![FakeAgentPlugin::entry_frame(call)];
+    frames.extend(FakeAgentPlugin::text_frames("Looking", 3));
+    let result = plugin.add_tool_result("n-agent", "c2", "shell", "a\nb\n", false);
+    frames.push(FakeAgentPlugin::entry_frame(result));
+    frames.push(("other".into(), json!(1)));
+    assert_eq!(
+        binding.apply_streams(&frames, &mut model),
+        frames.len() - 1,
+        "other ports are not the transcript's"
+    );
+    // call, then a streamed message, then the result folds under the call.
+    assert_eq!(model.len(), 5);
+    match &model.get(3).unwrap().kind {
+        EntryKind::ToolCall { name, output: Some(o), status, .. } => {
+            assert_eq!(name.as_ref(), "shell");
+            assert_eq!(o.preview(), "a\nb\n");
+            assert_eq!(*status, ToolStatus::Ok);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(message_text(&model, 4), "Looking");
+
+    // A new run: the list starts again.
+    let again = FakeAgentPlugin::text_frames("Next", 2);
+    assert_eq!(binding.apply_streams(&again, &mut model), 2);
+    assert_eq!(message_text(&model, 5), "Next");
+}
+
+#[test]
+fn a_one_mebibyte_result_moves_a_preview_and_then_bounded_chunks() {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let big = varied_text(1 << 20);
+    plugin.add_message("n", Role::User, "dump it");
+    plugin.add_tool_call("n", "c1", "dump", "{}");
+    let result = plugin.add_tool_result("n", "c1", "dump", &big, false);
+    let EntryBody::ToolResult { content: Content::Blob(blob), .. } = &result.body else {
+        panic!("a 1 MiB result is offloaded");
+    };
+    assert_eq!(blob.size, big.len() as u64);
+    assert!(blob.preview.len() <= PREVIEW_BYTES);
+    let api = AgentUi::new(plugin.clone(), NS);
+
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n");
+    binding.load_older(&api, &mut model).unwrap();
+    let page = plugin.calls_to(Method::HistoryPage);
+    assert_eq!(page.len(), 1);
+    assert!(
+        page[0].bytes < 3 * PREVIEW_BYTES,
+        "history.page moved {} bytes: only the 4 KiB preview",
+        page[0].bytes
+    );
+    assert!(plugin.calls_to(Method::BlobGet).is_empty(), "nothing fetched while folded");
+
+    let id = model.get(1).unwrap().id;
+    binding.expand(&api, id, &mut model).unwrap();
+    let mut rounds = 0;
+    while !binding.load_more(&api, id, &mut model).unwrap() {
+        rounds += 1;
+        assert!(rounds < 16);
+    }
+    let gets = plugin.calls_to(Method::BlobGet);
+    assert_eq!(gets.len(), 4, "1 MiB in 256 KiB chunks");
+    for call in &gets {
+        assert!(call.params["len"].as_u64().unwrap() <= MAX_BLOB_CHUNK);
+    }
+    let EntryKind::ToolCall { output: Some(output), .. } = &model.get(1).unwrap().kind else { panic!() };
+    assert!(output.is_complete());
+    assert_eq!(output.loaded(), big.as_bytes(), "byte-exact");
+    assert_eq!(output.expanded_text(), big);
+
+    // Collapse and re-expand: the cache answers, no new blob.get.
+    model.set_folded(id, true).unwrap();
+    model.release_chunks(id).unwrap();
+    binding.expand(&api, id, &mut model).unwrap();
+    while !binding.load_more(&api, id, &mut model).unwrap() {}
+    assert_eq!(plugin.calls_to(Method::BlobGet).len(), 4, "served from the per-hash cache");
+    assert!(binding.cache.hits >= 4);
+
+    // Far from what is visible: the bytes and their cached chunks go.
+    let freed = binding.release_far(500..510, 50, &mut model);
+    assert_eq!(freed, big.len());
+    assert_eq!(binding.cache.bytes(), 0);
+}
+
+#[test]
+fn blob_cache_stays_within_its_budget() {
+    let plugin = Rc::new(FakeAgentPlugin::new(NS));
+    let big = varied_text(3 << 20);
+    plugin.add_tool_call("n", "c1", "dump", "{}");
+    plugin.add_tool_result("n", "c1", "dump", &big, false);
+    let api = AgentUi::new(plugin.clone(), NS);
+    let mut model = TranscriptModel::default();
+    let mut binding = TranscriptBinding::new("n");
+    binding.load_older(&api, &mut model).unwrap();
+    let id = model.get(0).unwrap().id;
+    binding.expand(&api, id, &mut model).unwrap();
+    while !binding.load_more(&api, id, &mut model).unwrap() {}
+    assert_eq!(plugin.calls_to(Method::BlobGet).len(), 12);
+    assert!(binding.cache.bytes() <= weave_agent_ui::BlobCache::DEFAULT_BUDGET);
+}
+
+#[test]
+fn the_client_refuses_out_of_bounds_requests_and_reports_contract_codes() {
+    let (plugin, api) = fixture();
+    let content = plugin.content(&varied_text(10_000), "text/plain");
+    let Content::Blob(blob) = content else { panic!() };
+    let too_big = BlobGet { hash: blob.blob.clone(), offset: 0, len: MAX_BLOB_CHUNK + 1 };
+    assert!(matches!(api.blob_get(&too_big), Err(ClientError::Limit { .. })));
+    assert!(plugin.calls_to(Method::BlobGet).is_empty(), "refused before sending");
+    let all = api.blob_all(&blob.blob, blob.size).unwrap();
+    assert_eq!(all.len(), 10_000);
+    let unknown = BlobGet { hash: weave_agent_ui::fake::blob_key(b"nope"), offset: 0, len: 10 };
+    match api.blob_get(&unknown) {
+        Err(ClientError::Rpc { code, .. }) => assert_eq!(code, codes::UNKNOWN_BLOB),
+        other => panic!("{other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------- composer
+
+#[test]
+fn composer_submits_queues_and_cancels() {
+    let (plugin, api) = fixture();
+    let submission = Submission {
+        text: "Fix the bug".into(),
+        mode: Some(1),
+        attachments: vec![Attachment { id: "a".into(), label: "notes.md".into(), detail: Some("hi".into()) }],
+    };
+    let done = state::submit(&api, "n-agent", &submission).unwrap();
+    assert!(done.queued.is_some(), "a running node queues a Queue submission");
+    let sent = &plugin.submitted()[0];
+    assert_eq!(sent.mode, SubmitMode::Queue);
+    assert_eq!(sent.attachments[0].name, "notes.md");
+    assert_eq!(sent.attachments[0].content, Content::inline("hi"));
+
+    let steer = Submission { text: "now".into(), mode: Some(2), attachments: vec![] };
+    let done = state::submit(&api, "n-agent", &steer).unwrap();
+    assert!(done.run.is_some());
+
+    state::cancel(&api, "n-agent", false).unwrap();
+    state::cancel(&api, "n-agent", true).unwrap();
+    let cancelled = plugin.cancelled();
+    assert_eq!(cancelled.len(), 2);
+    assert!(!cancelled[0].force && cancelled[1].force);
+    match state::cancel(&api, "n-agent", false) {
+        Err(ClientError::Rpc { code, .. }) => assert_eq!(code, codes::REFUSED),
+        other => panic!("an idle run refuses: {other:?}"),
+    }
+    assert_eq!(state::submit_mode_label(state::SUBMIT_MODES[3]), "Interrupt");
+}
+
+// ---------------------------------------------------------------- decisions
+
+#[test]
+fn decisions_list_resolve_and_follow_the_display_event() {
+    let (plugin, api) = fixture();
+    let mut decisions = DecisionsState::default();
+    decisions.refresh(&api).unwrap();
+    assert_eq!(decisions.len(), 1);
+    let card = state::card_request(decisions.pending().next().unwrap());
+    assert_eq!(card.title.as_ref(), "fs.write");
+
+    decisions.resolve(&api, "d-1", state::verdict(Decision::Always), None).unwrap();
+    assert_eq!(plugin.resolved(), vec![("d-1".to_string(), Verdict::Always)]);
+    assert_eq!(
+        decisions.resolved.get("d-1"),
+        Some(&Verdict::Always),
+        "shown resolved until the event drops it"
+    );
+    assert!(plugin.grants().iter().any(|g| g.subject == "fs.write" && g.id == "g-fs.write"));
+
+    // The plugin's `decisions` display for the node, now empty.
+    let mut displays = BTreeMap::new();
+    displays.insert(
+        agent_ui::DECISIONS_DISPLAY.to_string(),
+        serde_json::to_value(plugin.decisions_event("n-agent")).unwrap(),
+    );
+    assert!(decisions.apply_displays(&displays));
+    assert!(decisions.is_empty());
+    assert!(decisions.resolved.is_empty());
+
+    decisions.apply_event(DecisionsEvent {
+        uid: "n-review".into(),
+        pending: vec![weave_contracts::agent_ui::DecisionRequest {
+            id: "d-2".into(),
+            uid: "n-review".into(),
+            agent: "reviewer".into(),
+            tool: "net.get".into(),
+            args: Content::inline("{}"),
+            reason: String::new(),
+            chain: vec![],
+            preview: None,
+        }],
+    });
+    assert_eq!(decisions.len(), 1);
+    match decisions.resolve(&api, "d-2", Verdict::Deny, None) {
+        Err(ClientError::Rpc { code, .. }) => {
+            assert_eq!(code, codes::REFUSED, "the plugin never asked for d-2")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+// ---------------------------------------------------------------- run queue
+
+#[test]
+fn run_queue_lists_runs_stops_with_escalation_and_toggles_access() {
+    let (plugin, api) = fixture();
+    let mut queue = RunQueueState::default();
+    queue.refresh(&api).unwrap();
+    assert_eq!(queue.runs.len(), 2);
+    assert_eq!(queue.focus.as_deref(), Some("n-agent"));
+    assert_eq!(queue.grants.len(), 3, "global rows and the focused node's tool row");
+    assert_eq!(
+        state::outcome_label(queue.run("n-review").unwrap().outcome.as_ref()),
+        "rounds exhausted (40)"
+    );
+
+    queue.stop(&api, "n-agent").unwrap();
+    assert_eq!(queue.run("n-agent").unwrap().state, RunState::Stopping);
+    queue.stop(&api, "n-agent").unwrap();
+    assert_eq!(queue.run("n-agent").unwrap().state, RunState::Idle);
+    let actions: Vec<RunAction> = plugin.actions().into_iter().map(|a| a.action).collect();
+    assert_eq!(actions, vec![RunAction::SoftStop, RunAction::ForceStop]);
+
+    queue.set_grant(&api, "p-1", true).unwrap();
+    assert!(queue.grants.iter().find(|g| g.id == "p-1").unwrap().enabled);
+    queue.set_grant(&api, "t-fs.read", false).unwrap();
+    let set = plugin.calls_to(Method::GrantSet);
+    assert_eq!(set[1].params["uid"], "n-agent", "a tool row is set for its node");
+
+    queue.act(&api, "n-agent", RunAction::Continue).unwrap();
+    assert_eq!(state::run_state_label(queue.run("n-agent").unwrap().state), "running");
+}
+
+// ---------------------------------------------------------------- agent body
+
+#[test]
+fn agent_body_shows_status_latest_output_and_quick_actions() {
+    let frames = FakeAgentPlugin::text_frames(&varied_text(5_000), 50);
+    let mut displays = BTreeMap::new();
+    let plugin = FakeAgentPlugin::fixture(NS);
+    displays.insert(
+        agent_ui::DECISIONS_DISPLAY.to_string(),
+        serde_json::to_value(plugin.decisions_event("n-agent")).unwrap(),
+    );
+    let body = AgentBodyState::from_node("computing", Some(40), &frames, &displays);
+    assert!(body.running);
+    assert_eq!(body.frames, frames.len());
+    assert!(body.latest.len() <= state::LATEST_TAIL);
+    assert!(varied_text(5_000).ends_with(&body.latest));
+    assert_eq!(body.status_line(), "running · 40% · 1 waiting on you");
+    assert_eq!(body.quick_actions()[0].1, RunAction::SoftStop);
+
+    let idle = AgentBodyState::from_node("ok", None, &[], &BTreeMap::new());
+    assert!(!idle.running);
+    assert_eq!(idle.status_line(), "ok");
+    assert_eq!(idle.quick_actions()[0], ("Continue", RunAction::Continue));
+}
+
+// ---------------------------------------------------------------- plan and fallbacks
+
+#[test]
+fn a_plan_binds_native_surfaces_and_names_every_fallback() {
+    let list = plugins_list(
+        "acme.agent",
+        NS,
+        &["transcript", "composer", "decisions", "run_queue", "agent_body", "controls", "flame_graph"],
+        &["x-acme.model_picker"],
+        &["agent"],
+    );
+    let (plans, refused) = SurfacePlan::from_plugins_list(&list);
+    assert!(refused.is_empty());
+    let plan = &plans[0];
+    assert_eq!(plan.docks().count(), 5, "four native docks and the unknown one");
+    assert!(plan.has_body());
+    assert_eq!(
+        plan.surfaces[0].placement,
+        Placement::Dock { id: dock_id(NS, "transcript"), surface: Surface::Transcript }
+    );
+    assert_eq!(plan.surfaces[5].placement, Placement::Form);
+    assert_eq!(plan.surfaces[6].placement, Placement::UnknownDock { id: dock_id(NS, "flame_graph") });
+    assert_eq!(plan.controls[0].placement, Placement::OpaqueControl);
+    let lines: Vec<String> = plan.report.iter().map(ToString::to_string).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("flame_graph") && lines[0].contains("unknown-dock fallback"), "{}", lines[0]);
+    assert!(lines[1].contains("x-acme.model_picker") && lines[1].contains("opaque fallback"), "{}", lines[1]);
+}
+
+#[test]
+fn registration_installs_docks_bodies_and_reports_fallbacks() {
+    let list = plugins_list(
+        "acme.agent",
+        NS,
+        &["transcript", "decisions", "agent_body", "flame_graph"],
+        &[],
+        &["agent"],
+    );
+    let mut registry = ExtensionRegistry::new();
+    let lines = weave_agent_ui::register_from_plugins_list(&mut registry, &list);
+    assert!(registry.has_dock_extension(&dock_id(NS, "transcript")));
+    assert!(registry.has_dock_extension(&dock_id(NS, "decisions")));
+    assert!(
+        registry.has_dock_extension(&dock_id(NS, "flame_graph")),
+        "the unknown surface still gets its named dock"
+    );
+    assert!(!registry.has_dock_extension(&dock_id(NS, "composer")), "only declared surfaces");
+    assert!(registry.has_body_renderer("agent"));
+    assert_eq!(registry.window_closed_hooks(), 1);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("acme.agent ui.surfaces:"), "{}", lines[0]);
+
+    // A kind another extension draws keeps its body, with a line saying so.
+    let mut taken = ExtensionRegistry::new();
+    taken.register_body(weave_agent_ui::views::AgentBodyRenderer::new("agent", "other"));
+    let lines = weave_agent_ui::register_from_plugins_list(&mut taken, &list);
+    assert!(lines.iter().any(|l| l.contains("already draws this body")), "{lines:?}");
+}
+
+#[test]
+fn an_unknown_contract_is_refused_not_guessed() {
+    let mut list = plugins_list("acme.agent", NS, &["transcript"], &[], &[]);
+    list["sets"][0]["ui"]["contract"] = json!("weave-agent-ui/2");
+    let (plans, refused) = SurfacePlan::from_plugins_list(&list);
+    assert!(plans.is_empty());
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].to_string().contains("unsupported"));
+    let mut registry = ExtensionRegistry::new();
+    let lines = weave_agent_ui::register_from_plugins_list(&mut registry, &list);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(registry.window_closed_hooks(), 0);
+}

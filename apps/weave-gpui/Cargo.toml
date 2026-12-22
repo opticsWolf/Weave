@@ -39,6 +39,9 @@ lace-widgets.workspace = true
 # Line caps and joins for the strokes gpui tessellates (its own lyon).
 lyon = "1"
 serde_json.workspace = true
+# Native views for a plugin's `weave-agent-ui` surfaces (transcript, composer,
+# decisions, run queue, agent body). No Silk crate: always linked.
+weave-agent-ui = { path = "../../crates/weave-agent-ui" }
 weave-gpui-ext = { path = "../../crates/weave-gpui-ext" }
 # The window's own session places the kinds this host serves. `weave-view`'s
 # `local` client takes `weave-control` with `default-features = false`, so the
