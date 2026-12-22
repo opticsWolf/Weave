@@ -70,7 +70,15 @@ pub struct TypeRegistry {
     casts: HashMap<(TypeId, TypeId), Cast>,
     meta: HashMap<TypeId, TypeMeta>,
     next_plugin_id: TypeId,
+    /// Host custom types a plugin set adopted through `[[port_type]]`: the
+    /// host's original base and metadata, restored when that set unloads.
+    adopted_host: HashMap<TypeId, (TypeId, Option<TypeMeta>)>,
 }
+
+/// Host custom types live from here up, below plugin-declared types: built-ins
+/// stop at 145, compiled-in suites such as Silk start at 200, and plugin sets
+/// allocate from [`PLUGIN_TYPE_ID_BASE`].
+pub const HOST_TYPE_ID_MIN: TypeId = 200;
 
 /// Plugin-declared port types take ids from here up, away from the
 /// built-in ids and the numbers the standard library uses.
@@ -257,6 +265,7 @@ impl TypeRegistry {
             casts: HashMap::new(),
             meta: HashMap::new(),
             next_plugin_id: PLUGIN_TYPE_ID_BASE,
+            adopted_host: HashMap::new(),
         }
     }
 
@@ -317,9 +326,13 @@ impl TypeRegistry {
         self.lookup(name).unwrap_or(GENERIC)
     }
 
-    /// Register a port type declared by a plugin set (`[[port_type]]`):
-    /// refused when the name is taken (built-in or another set) or the base
-    /// is unknown. A fresh id is allocated from [`PLUGIN_TYPE_ID_BASE`].
+    /// Register or adopt a port type declared by a plugin set (`[[port_type]]`):
+    /// refused when the name is taken by a built-in, another set, or an already
+    /// adopted host type, or when the base is unknown. A fresh id is allocated
+    /// from [`PLUGIN_TYPE_ID_BASE`]; a compiled-in host custom type
+    /// (`[`HOST_TYPE_ID_MIN`]`..[`PLUGIN_TYPE_ID_BASE`]) is adopted in place,
+    /// keeping its exact id so already-compiled kernels keep wiring to it, and
+    /// its base/metadata are restored on [`TypeRegistry::unregister`].
     pub fn register_declared(
         &mut self,
         name: &str,
@@ -332,15 +345,36 @@ impl TypeRegistry {
         {
             return Err(format!("{name:?} is not a port type name (lower-case, as \"okf_graph\")"));
         }
-        let key = name.to_lowercase();
-        if self.by_name.contains_key(&key) {
-            return Err(format!("port type {name:?} is already registered"));
-        }
         let base_id = match base.map(str::trim).filter(|b| !b.is_empty()) {
             None => GENERIC,
             Some(b) if b.eq_ignore_ascii_case("generic") || b.eq_ignore_ascii_case("any") => GENERIC,
             Some(b) => self.lookup(b).ok_or_else(|| format!("unknown base port type {b:?}"))?,
         };
+        let key = name.to_lowercase();
+        if let Some(&existing_id) = self.by_name.get(&key) {
+            if existing_id >= HOST_TYPE_ID_MIN
+                && existing_id < PLUGIN_TYPE_ID_BASE
+                && !self.adopted_host.contains_key(&existing_id)
+            {
+                if base_id == existing_id {
+                    return Err(format!("port type {name:?} cannot be its own base"));
+                }
+                let Some(prior) = self.by_id.get(&existing_id).cloned() else {
+                    return Err(format!("port type {name:?} is already registered"));
+                };
+                let prior_meta = self.meta.get(&existing_id).cloned();
+                let prior_base = prior.base;
+                self.adopted_host.insert(existing_id, (prior_base, prior_meta.clone()));
+                if prior_base == -1 && base_id != GENERIC {
+                    if let Some(ty) = self.by_id.get_mut(&existing_id) {
+                        ty.base = base_id;
+                    }
+                }
+                self.meta.insert(existing_id, meta);
+                return Ok(existing_id);
+            }
+            return Err(format!("port type {name:?} is already registered"));
+        }
         let id = loop {
             let id = self.next_plugin_id;
             self.next_plugin_id = self.next_plugin_id.checked_add(1).ok_or("port type ids exhausted")?;
@@ -355,8 +389,23 @@ impl TypeRegistry {
     }
 
     /// Remove type *id* and every cast that names it; types whose base it
-    /// was go too. Whether it was registered.
+    /// was go too. Whether it was registered. An adopted host type is only
+    /// released: its host base and metadata are restored and it stays
+    /// registered for the compiled-in suite that owns it.
     pub fn unregister(&mut self, id: TypeId) -> bool {
+        if let Some((prior_base, prior_meta)) = self.adopted_host.remove(&id) {
+            let Some(ty) = self.by_id.get_mut(&id) else { return false };
+            ty.base = prior_base;
+            match prior_meta {
+                Some(meta) => {
+                    self.meta.insert(id, meta);
+                }
+                None => {
+                    self.meta.remove(&id);
+                }
+            }
+            return true;
+        }
         let Some(ty) = self.by_id.remove(&id) else { return false };
         self.by_name.remove(&ty.name.to_lowercase());
         self.meta.remove(&id);
@@ -488,6 +537,80 @@ mod tests {
         assert!(r.get(child).is_none());
         assert!(r.conversion(id, r.lookup("string").unwrap()).is_none(), "its casts are gone");
         assert_eq!(r.meta(id), None);
+    }
+
+    #[test]
+    fn plugin_declared_types_do_not_adopt_builtins_or_other_plugin_types() {
+        let mut r = TypeRegistry::builtin();
+        let dict_id = r.lookup("dict").unwrap();
+        let dict_base = r.get(dict_id).unwrap().base;
+        for name in ["dict", "dirpath_list"] {
+            let error = r.register_declared(name, Some("string"), TypeMeta::default()).unwrap_err();
+            assert!(error.contains("already registered"), "{name}: {error}");
+        }
+        assert_eq!(r.get(dict_id).unwrap().base, dict_base, "a refused built-in adoption changes nothing");
+        assert_eq!(r.meta(dict_id), None);
+
+        let id = r.register_declared("plugin_type", Some("dict"), TypeMeta::default()).unwrap();
+        assert!(id >= PLUGIN_TYPE_ID_BASE);
+        let error = r.register_declared("plugin_type", Some("dict"), TypeMeta::default()).unwrap_err();
+        assert!(error.contains("already registered"), "{error}");
+        assert!(r.adopted_host.is_empty(), "fresh plugin types are not host adoptions");
+    }
+
+    #[test]
+    fn plugin_declared_type_adopts_a_host_custom_type_and_restores_it() {
+        let mut r = TypeRegistry::builtin();
+        assert_eq!(r.register(215, "okf_graph", -1), 215);
+        let meta = TypeMeta {
+            description: Some("An OKF graph handle.".into()),
+            encoding: Some("{\"db_path\": \"/path/to/graph.kdb\"}".into()),
+            required_keys: vec!["db_path".into()],
+            schema: Some("schemas/okf_graph.json".into()),
+        };
+
+        // A bad base and a self-cycle fail before mutating the host type.
+        let bad_base = r.register_declared("okf_graph", Some("no_such_base"), meta.clone()).unwrap_err();
+        assert!(bad_base.contains("unknown base"), "{bad_base}");
+        let self_base = r.register_declared("okf_graph", Some("okf_graph"), meta.clone()).unwrap_err();
+        assert!(self_base.contains("own base"), "{self_base}");
+        assert_eq!(r.get(215).unwrap().base, -1);
+        assert_eq!(r.meta(215), None);
+
+        let id = r.register_declared("okf_graph", Some("dict"), meta.clone()).unwrap();
+        assert_eq!(id, 215, "adoption keeps the compiled-in host id");
+        assert_eq!(r.lookup("OKF_GRAPH"), Some(215));
+        assert_eq!(r.name(215), "okf_graph");
+        assert_eq!(r.get(215).unwrap().base, r.lookup("dict").unwrap());
+        assert_eq!(r.meta(215), Some(&meta));
+        assert!(matches!(r.conversion(215, r.lookup("dict").unwrap()), Some(Conversion::Keep)));
+        assert!(matches!(r.conversion(id, id), Some(Conversion::Keep)));
+
+        let second = r.register_declared("okf_graph", Some("dict"), TypeMeta::default()).unwrap_err();
+        assert!(second.contains("already registered"), "{second}");
+        assert_eq!(r.meta(215), Some(&meta), "a refused second plugin leaves the first adoption");
+
+        assert!(r.unregister(215));
+        assert_eq!(r.lookup("okf_graph"), Some(215), "the host type stays registered");
+        assert_eq!(r.name(215), "okf_graph");
+        assert_eq!(r.get(215).unwrap().base, -1, "the host's prior base is restored");
+        assert_eq!(r.meta(215), None, "the plugin's metadata is removed");
+        assert!(r.adopted_host.is_empty());
+    }
+
+    #[test]
+    fn adopting_a_host_type_keeps_an_existing_host_base() {
+        let mut r = TypeRegistry::builtin();
+        let list = r.lookup("list").unwrap();
+        assert_eq!(r.register(216, "host_map", list), 216);
+        let meta = TypeMeta { description: Some("Host map adopted by a set.".into()), ..TypeMeta::default() };
+        let id = r.register_declared("host_map", Some("dict"), meta.clone()).unwrap();
+        assert_eq!(id, 216);
+        assert_eq!(r.get(216).unwrap().base, list, "a host base is not overwritten");
+        assert_eq!(r.meta(216), Some(&meta));
+        assert!(r.unregister(216));
+        assert_eq!(r.get(216).unwrap().base, list);
+        assert_eq!(r.meta(216), None);
     }
 
     #[test]
