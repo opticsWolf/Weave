@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "demo-kernels"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "rayon",
  "weave-node",
@@ -4778,7 +4778,7 @@ dependencies = [
 [[package]]
 name = "lace-gpui"
 version = "0.5.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?rev=70f9254ad9f3f2d47f5541ae452b63b2dbe82aed#70f9254ad9f3f2d47f5541ae452b63b2dbe82aed"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
 dependencies = [
  "gpui-kit",
  "lace-markdown",
@@ -4792,7 +4792,7 @@ dependencies = [
 [[package]]
 name = "lace-markdown"
 version = "0.1.0"
-source = "git+https://github.com/opticsWolf/Lace-gpui?rev=70f9254ad9f3f2d47f5541ae452b63b2dbe82aed#70f9254ad9f3f2d47f5541ae452b63b2dbe82aed"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
 dependencies = [
  "serde",
  "serde_json",
@@ -4801,7 +4801,7 @@ dependencies = [
 [[package]]
 name = "lace-markdown-gpui"
 version = "0.1.0"
-source = "git+https://github.com/opticsWolf/Lace-gpui?rev=70f9254ad9f3f2d47f5541ae452b63b2dbe82aed#70f9254ad9f3f2d47f5541ae452b63b2dbe82aed"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
 dependencies = [
  "gpui-base",
  "gpui-kit",
@@ -4814,7 +4814,7 @@ dependencies = [
 [[package]]
 name = "lace-viz"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?rev=70f9254ad9f3f2d47f5541ae452b63b2dbe82aed#70f9254ad9f3f2d47f5541ae452b63b2dbe82aed"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
 dependencies = [
  "delaunator",
  "smallvec",
@@ -4824,7 +4824,7 @@ dependencies = [
 [[package]]
 name = "lace-viz-gpui"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?rev=70f9254ad9f3f2d47f5541ae452b63b2dbe82aed#70f9254ad9f3f2d47f5541ae452b63b2dbe82aed"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
 dependencies = [
  "gpui-kit",
  "image",
@@ -4834,7 +4834,7 @@ dependencies = [
 [[package]]
 name = "lace-widgets"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?rev=70f9254ad9f3f2d47f5541ae452b63b2dbe82aed#70f9254ad9f3f2d47f5541ae452b63b2dbe82aed"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -9479,7 +9479,7 @@ dependencies = [
 
 [[package]]
 name = "weave-agent-ui"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -9494,14 +9494,14 @@ dependencies = [
 
 [[package]]
 name = "weave-array"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "weave-contracts"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -9512,7 +9512,7 @@ dependencies = [
 
 [[package]]
 name = "weave-control"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "semver",
@@ -9531,7 +9531,7 @@ dependencies = [
 
 [[package]]
 name = "weave-core"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "rayon",
@@ -9546,7 +9546,7 @@ dependencies = [
 
 [[package]]
 name = "weave-dev"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "find-msvc-tools",
  "indexmap",
@@ -9569,7 +9569,7 @@ dependencies = [
 
 [[package]]
 name = "weave-gpui"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -9585,7 +9585,7 @@ dependencies = [
 
 [[package]]
 name = "weave-gpui-ext"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "gpui-kit",
  "serde_json",
@@ -9595,7 +9595,7 @@ dependencies = [
 
 [[package]]
 name = "weave-host"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "weave-control",
@@ -9604,7 +9604,7 @@ dependencies = [
 
 [[package]]
 name = "weave-lint"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -9616,7 +9616,7 @@ dependencies = [
 
 [[package]]
 name = "weave-lint-rust"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "serde_json",
@@ -9625,7 +9625,7 @@ dependencies = [
 
 [[package]]
 name = "weave-node"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "libc",
  "rayon",
@@ -9642,7 +9642,7 @@ dependencies = [
 
 [[package]]
 name = "weave-node-macros"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9651,7 +9651,7 @@ dependencies = [
 
 [[package]]
 name = "weave-numpy"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "num-complex",
@@ -9668,7 +9668,7 @@ dependencies = [
 
 [[package]]
 name = "weave-plugin"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "semver",
  "serde",
@@ -9684,7 +9684,7 @@ dependencies = [
 
 [[package]]
 name = "weave-polars"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "calamine",
  "indexmap",
@@ -9697,7 +9697,7 @@ dependencies = [
 
 [[package]]
 name = "weave-protocol"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "memmap2",
  "serde_json",
@@ -9706,7 +9706,7 @@ dependencies = [
 
 [[package]]
 name = "weave-provider"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -9737,7 +9737,7 @@ dependencies = [
 
 [[package]]
 name = "weave-stdlib"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "markdown",
@@ -9750,7 +9750,7 @@ dependencies = [
 
 [[package]]
 name = "weave-view"
-version = "0.2.6"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "weave-control",

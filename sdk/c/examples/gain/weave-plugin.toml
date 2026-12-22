@@ -16,7 +16,7 @@ format = "weave-plugin 1.1"
 publisher = "local"
 id = "gain_c"
 version = "0.1.0"
-weave = ">=0.2, <0.3"
+weave = ">=0.3, <0.4"
 name = "Gain (C)"
 license = "AGPL-3.0-only"
 

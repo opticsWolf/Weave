@@ -1,12 +1,12 @@
 # Node declarations for agents: `weave-declaration-2`
 
-Status: `weave-declaration 2.0` stable, `weave-node 2.0` stable, `weave-control 1.1` draft (behind `WEAVE_CONTRACT_DRAFTS`), updated 2026-12-22. Goal: an agent (Silk first) can tell what a node is *for* and how to use it correctly, not only how to drive it.
+Status (Weave 0.3.0, 2026-12-22): `weave-declaration 2.0` stable, `weave-node 2.0` stable, `weave-plugin 1.3` stable (`[[port_type]]` plugin-declared port types, built-in `dirpath_list`), `weave-control 1.1` draft (`kind.describe`, `kind.preview`, `types.describe`, behind `WEAVE_CONTRACT_DRAFTS`). All 75 bundled declarations ship on `weave-declaration-2` with examples, docs and effects, and the docs baseline has zero remaining entries. Goal: an agent (Silk first) can tell what a node is *for* and how to use it correctly, not only how to drive it.
 
 Principle: this is an early preview with no saved graphs to keep, so there is **one path and no shims**. There is one source per declaration, one representation per value, and derived fields are computed when read, never stored. Old readers fail loudly on the new format.
 
 ## 1. Where we start
 
-Measured over the 75 bundled `weave-declaration-1` records (`crates/weave-numpy`, `crates/weave-stdlib`, `plugins/weave-polars`):
+Measured at the start over the 75 bundled `weave-declaration-1` records (`crates/weave-numpy`, `crates/weave-stdlib`, `plugins/weave-polars`); in Weave 0.3.0 all 75 are `weave-declaration-2` with complete docs and examples:
 
 | Field | State |
 |---|---|
@@ -27,13 +27,12 @@ Existing material to build on:
 Where the format is wired in (all must move together):
 - `weave_core::declaration` (reader, state signature);
 - the `weave-declaration` schema in `weave-contracts`;
-- the **weave-node contract** (1.0–1.4 name `weave-declaration-1` in `node.wit`, `types.wit`, `process.md`, `weave_node.h`);
+- the **weave-node contract** (1.0–1.4 name `weave-declaration-1`; `2.0` names `weave-declaration-2` in `node.wit`, `types.wit`, `process.md`, `weave_node.h`);
 - the Python, TS, C and Rust SDKs, with `weave-node-macros`;
 - `weave-dev` codegen and templates;
 - `weave-lint`;
-- `crates/weave-silk/src/kinds.rs`;
 - Silk's `silk-nodes` (`declaration.rs`, `contract.rs`, `kernel.rs`, kinds);
-- the weave-plugins skeletons.
+- the weave-plugins skeletons. (`crates/weave-silk/src/kinds.rs` was removed in Weave 0.3.0; Silk is a plugin set on `weave-node 2.0`.)
 
 ## 2. Decisions
 

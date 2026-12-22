@@ -25,7 +25,7 @@ publisher = "fixture"
 id = "agent"
 rpc = "agent"
 version = "1.0.0"
-weave = ">=0.2, <0.3"
+weave = ">=0.3, <0.4"
 
 [ui]
 contract = "weave-agent-ui/1"

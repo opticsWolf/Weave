@@ -75,7 +75,7 @@ format = "weave-plugin 1.1"
 publisher = "acme"
 id = "acme.audio"
 version = "0.1.0"
-weave = ">=0.1, <0.2"
+weave = ">=0.3, <0.4"
 name = "Acme Audio"
 
 [[component]]

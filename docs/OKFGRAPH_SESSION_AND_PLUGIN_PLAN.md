@@ -6,16 +6,17 @@
 *Names (D8): OKFgraph is Brocart and the CodeRadar plugin is Craie in anything a Weave user sees.*
 *Revised 2026-12-21: Canette (D9, §4.6), one general plugin repo for Craie and `embroider` (D10, §10.1), and one shared ONNX inference host (D11, §10.6, milestone M4a).*
 *Revised 2026-12-22 after cross-repo review: shared loopback `embroider` access (D13, §10.6/§10.8), `weave-plugin 1.3` plugin-declared port types and built-in `dirpath_list` (D14, §7.5), OKFgraph 0.21.2 HTTP embedding backend (0.21.3 for M8), and M4b/M5/M8 status updates.*
+*Revised 2026-12-22 for Weave 0.3.0 (M8 Wave 2): Weave 0.3.0 is merged and tagged; M6/M7 are complete and `lace-gpui`/`lace-widgets` are pinned to `v0.5.1`.*
 
 | Repo | Base for this plan |
 |---|---|
-| Weave | `dev_rustify` @ `c11412a` (version 0.2.6) |
+| Weave | `dev_okfgraph` (version 0.3.0) |
 | Silk | `dev_rustify` @ `09e956a` (v0.5.6) |
 | OKFgraph | 0.19.0 |
 | CodeRadar | 0.17.1 |
 | embroider | 0.17.1 |
 | bobine | 0.13.0 |
-| Lace-gpui (`lace-gpui`, `lace-widgets`) | v0.0.12 |
+| Lace-gpui (`lace-gpui`, `lace-widgets`) | v0.5.1 |
 
 This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK_RUST_PLAN.md`](SILK_RUST_PLAN.md) §17.1. It extends [`OKFGRAPH_INTEGRATION_PLAN.md`](OKFGRAPH_INTEGRATION_PLAN.md) with a second use of OKFgraph: Silk's own session data.
 
@@ -45,7 +46,7 @@ This plan supersedes the "Silk is compiled into `weave-gpui`" decision in [`SILK
 | D2 | **No conversion of existing `.macrame` files.** This is early development with no outside users. Old files are ignored. |
 | D3 | **One session database per workspace:** `<workspace>/.silk/session.okf`. It replaces `ledger.macrame`, `history.macrame` and `transcript.macrame`. |
 | D4 | **If the session database's server can't start, the chat refuses to start.** The error says why and what to change. Nothing is ever dropped silently. |
-| D5 | **CodeRadar ships as one Weave service plugin, `craie`,** owning the `craie` RPC namespace (`mode = "service"`, `rpc = "craie"`). Weave's Craie nodes compute on it over weave-node 1.4. Silk calls `craie.*` directly through the host's control channel (§7.3, §7.4). Standalone Silk (ACP, CLI) starts the same binary in `serve` mode and speaks the same RPC (§10.2). **MCP is not used between Weave, Silk and CodeRadar.** CodeRadar's own MCP server stays in the `coderadar` crate for outside clients such as IDEs. Silk's plugin manifest requires `craie`. |
+| D5 | **CodeRadar ships as one Weave service plugin, `craie`,** owning the `craie` RPC namespace (`mode = "service"`, `rpc = "craie"`). Weave's Craie nodes compute on it over weave-node 2.0. Silk calls `craie.*` directly through the host's control channel (§7.3, §7.4). Standalone Silk (ACP, CLI) starts the same binary in `serve` mode and speaks the same RPC (§10.2). **MCP is not used between Weave, Silk and CodeRadar.** CodeRadar's own MCP server stays in the `coderadar` crate for outside clients such as IDEs. Silk's plugin manifest requires `craie`. |
 | D6 | **Silk becomes a Weave runtime plugin in one stage** (§8). It ships no GPUI code, no UI pack and no declarative element tree. It declares the surfaces and controls it needs, and serves a small versioned agent/workbench contract, `weave-agent-ui/1`. Weave implements those surfaces natively as generic addons (§9). The earlier two-stage path (a compiled-in UI pack, then a declarative `weave-ui 1` protocol) is dropped. |
 | D7 | **All of OKFgraph, CodeRadar, embroider, bobine, Lace-gpui, Weave and Silk are ours** and change as this plan needs. OKFgraph's schema grows to v12 for the session data (§4). A new Silk UI control may need a Weave change; that is accepted. |
 | D8 | **Surface names.** In anything a Weave user sees (plugin ids, node kinds, RPC namespaces, UI labels, docs), OKFgraph is **Brocart** and the CodeRadar plugin is **Craie** (in the general plugin repo, D10; plugin id `opticswolf/craie`, namespace `craie.*`). Internals keep their names: the `okfgraph` and `coderadar` crates, `okf serve`, the `okf-ops/1` contract, `coderadar::api`. Renamed from Reticule on 2026-12-21, before the repo existed. |
@@ -713,7 +714,7 @@ As built (2026-12-22):
 | **M5** | Weave | plugin host: service mode, detached computes, control channel, asynchronous plugin-to-plugin RPC routing, provisioning with compatibility pairings, UI surface declarations, orphan-free children (§7, §3.5). **Done**; hardened 2026-12-22 (non-blocking cancel queue, multi-slot pending exchanges, safe `swap` pause/resume, bounded worker pools with FIFO events, explicit `"error": null` handling, MCP underscore routing) | — |
 | **M6** | Weave, Lace-gpui | `weave-agent-ui/1` contract, generic Lace widgets, `crates/weave-agent-ui` with a fake-plugin test (§9.1–§9.4 steps 1–3). **Done 2026-12-22** | M5 |
 | **M7** | Silk, Weave | `silk-weave` and `silk-weave-plugin`, the `code` toolbox over direct RPC, Silk serving `weave-agent-ui/1`, `crates/weave-silk` removed (now port-type safe via D14), the V6 Silk class tables and `WC006` deleted (§8, §9.4 steps 4–5). **Done 2026-12-22**: Weave links no silk-* crate; `weave-dev compile --target app` carries the required plugin sets to `plugins/` beside the app; the host knows the native `weave-agent-ui/1` surfaces, so only unknown ones are WL328 fallbacks | M1b, M2, M4, M4a, M5, M6 |
-| **M8** | all | releases: OKFgraph 0.21.3, Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.2.x, bobine 0.2.x, brocart 0.1.0 (`weave-plugin 1.3`), with `packaging/plugins.json` pairing them (updated off `weave-node 1.4` with real zip SHA-256 digests) and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5) | M7 |
+| **M8** | all | releases: OKFgraph 0.21.3, Silk 0.7.0 (0.6.0 shipped M2's session store), Weave 0.3.0, craie 0.1.x, embroider 0.2.x, bobine 0.2.x, brocart 0.1.0 (`weave-plugin 1.3`), with `packaging/plugins.json` pairing them (updated off `weave-node 1.4` with real zip SHA-256 digests) and its consistency check green in the Weave, Silk and weave-plugins CI (§7.5). **Weave 0.3.0 done 2026-12-22 (Wave 2):** version bumped, `lace-gpui`/`lace-widgets` repinned to `v0.5.1`, tests green, merged to `main` and tagged `v0.3.0`; it carries `weave-declaration 2.0`, `weave-node 2.0`, `weave-plugin 1.3` (`[[port_type]]` + `dirpath_list`), `weave-control 1.1` draft (`kind.describe`, `kind.preview`, `types.describe`), `weave-lint` docs/examples gates (75 declarations, zero baseline gaps), M5 hardening, `weave-agent-ui 1.0-draft` and the M7 Silk decoupling (`crates/weave-silk`/`WC006`/V6 class table removed; `--target app` bundles required plugin sets with SHA-256). Remaining: other repo release tags and the `packaging/plugins.json` catalog update with real zip SHA-256 digests | M7 |
 
 Dropped from the first version of this plan: the stage-1 `silk-weave-ui` pack, the stage-2 `weave-ui 1` declarative protocol, and the old M8/M9.
 

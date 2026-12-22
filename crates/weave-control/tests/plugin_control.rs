@@ -27,7 +27,7 @@ publisher = "fixture"
 id = "{name}"
 rpc = "{name}"
 version = "1.0.0"
-weave = ">=0.2, <0.3"
+weave = ">=0.3, <0.4"
 {scope}
 [[component]]
 id = "{name}.kernels"

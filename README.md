@@ -6,22 +6,21 @@
 pipeline by wiring typed ports in a window built on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui),
 then run it on `weave-core`'s dataflow engine, or hand it to `weave-dev` and
 compile the graph into a standalone artifact. There is no Python and no Qt in
-the core: the window, the engine and the standard library are Rust, and the
-optional **Silk** agent suite is Rust too.
+the core: the window, the engine and the standard library are Rust. Agents such
+as **Silk** ship as plugin sets and are never linked into the window.
 
 - 🧩 **Node graph canvas** — GPUI window, minimap, search, node groups, sixteen node themes, undo
 - ⚙️ **Dataflow engine** — `weave-core`: dirty propagation, lazy pull, caches, parallel scheduling, no GUI
 - 🎛️ **Control API** — `weave-control`: the same graph driven over JSON-RPC or MCP, in process, over TCP or stdio
-- 📦 **Pinned sidecars** — `llama-server` and `okf` fetched from a manifest with SHA-256 pins, never bundled
-- 🔌 **Plugin sets** — Rust compiled-in kernels, WASM components, native libraries, child processes, and Qt-free Python workers
+- 📦 **Pinned sidecars** — `llama-server`, `okf` and `canette` fetched from a manifest with SHA-256 pins, never bundled
+- 🔌 **Plugin sets** — Rust compiled-in kernels, service-mode children, WASM components, native libraries, child processes, and Qt-free Python workers
 - 🏗️ **Native graph compiler** — `weave-dev compile` turns a `.weave` graph into an `exe`, `lib`, node plugin, WASM component or app
-- 🤖 **Optional Silk** — 53 agent, multi-agent topology, knowledge, ACP, and VRAM-orchestration node kinds behind `--features silk`, linked from [opticsWolf/Silk](https://github.com/opticsWolf/Silk) by Cargo git tag (`v0.3.0`)
+- 🤖 **Native agent UI** — `weave-agent-ui 1.0-draft`: transcript, composer, decision, run-queue and agent-body surfaces on Lace, driven over plugin RPC namespaces by plugins such as [Silk](https://github.com/opticsWolf/Silk)
 
 ## Requirements
 
 - [Rust](https://rustup.rs/) — the workspace MSRV is **1.100** and it uses
-  edition 2024; Silk's runtime needs **1.88**. Stable current is what CI builds
-  with.
+  edition 2024. Stable current is what CI builds with.
 - A GPU-capable desktop for the window (GPUI renders through Metal on macOS,
   Vulkan/DX12 on Windows, Vulkan on Linux). Everything headless — `weave-dev`,
   `weave-control`, the engine — builds and runs without GUI system libraries.
@@ -34,24 +33,26 @@ optional **Silk** agent suite is Rust too.
 git clone https://github.com/opticsWolf/Weave.git
 cd Weave
 
-cargo run -p weave-gpui --features silk,plugins-wasm
+cargo run -p weave-gpui --features plugins-wasm
 ```
 
 `weave-gpui` is the app: a canvas and node forms over the control API
-(`weave-view`), in process or over TCP. The two features are what a release
-ships with — `silk` links Silk's node kinds and docks, `plugins-wasm` loads
-WASM component plugin sets alongside them. Drop either for a smaller build:
+(`weave-view`), in process or over TCP. The `plugins-wasm` feature is what a
+release ships with: it enables the plugin host (`--plugins ROOT`) and WASM
+component plugin sets. Drop it, or drop WASM, for a smaller build:
 
 ```bash
 cargo run -p weave-gpui                         # native kernels only
-cargo run -p weave-gpui --features plugins      # + plugin sets, no WASM, no Silk
+cargo run -p weave-gpui --features plugins      # + plugin sets, no WASM
 ```
 
-Build the developer CLI, and the app in release:
+Silk and other agents load as plugin sets through `--plugins ROOT`; no
+`silk-*` crate is linked into the window. Build the developer CLI, and the app
+in release:
 
 ```bash
 cargo build --release -p weave-dev
-cargo build --release -p weave-gpui --features silk,plugins-wasm
+cargo build --release -p weave-gpui --features plugins-wasm
 ```
 
 `weave-dev` is the CLI used below; put `target/release/` on `PATH`, or call
@@ -72,13 +73,13 @@ weave-dev compile graph.weave --target wasm           # a WASM component
 weave-dev compile graph.weave --target app            # a standalone GPUI app
 ```
 
-`--features silk` links Silk's runtime into the artifact: in a headless
-`--target exe` it also needs `--policy` (how a tool call is answered without a
-window — `deny-all`, `grants-file:<path>` or `stdio`), and a `--target app`
-answers its decisions in the window instead. Other useful flags are `--out`,
-`--name`, `--check` (validate and plan only), `--emit-project <DIR>` (write the
-generated crate without building), `--debug` and `--json`. Builds go to
-`~/.weave/cache/compile-target` unless `--target-dir` says otherwise.
+A kind that a `--plugin-root <DIR>` set serves from its plugin host is carried
+by `--target app` alone: the required plugin sets are copied to `<out>/plugins/`
+beside the window and verified by SHA-256. Headless targets refuse hosted
+plugin kinds. Other useful flags are `--out`, `--name`, `--check` (validate
+and plan only), `--emit-project <DIR>` (write the generated crate without
+building), `--debug` and `--json`. Builds go to `~/.weave/cache/compile-target`
+unless `--target-dir` says otherwise.
 
 A refused graph exits `2` with `WC001`–`WC005` diagnostics; `0` is clean and
 `1` is an error finding or a failed build.
@@ -89,9 +90,9 @@ Local inference and document ingestion stay **out of the binary** and out of
 the build: a graph talks to external sidecar processes discovered at runtime, or
 to copies in a sibling `sidecars/` folder. `packaging/sidecars.json` pins each
 release by platform, archive format and 64-hex SHA-256 — `llama-server`
-(GGUF, llama.cpp `b11361`, in Vulkan, CUDA 12, Metal and CPU builds) and `okf`
-(OKFgraph `v0.18.1`). Silk's `silk-onnx-serve` is optional and only present when
-a release built it.
+(GGUF, llama.cpp `b11361`, in Vulkan, CUDA 12, Metal and CPU builds), `okf`
+(OKFgraph `v0.21.1`) and `canette` (the lean session-only server from the same
+OKFgraph release).
 
 ```bash
 weave-dev sidecar list                       # the pinned releases for this platform
@@ -107,16 +108,21 @@ The default target is `~/.weave/silk/bin`; `--dir`, `--manifest`, `--platform`,
 
 ## Plugins
 
-A plugin set is a folder with a `weave-plugin.toml` and the declarations its
-nodes expose. Weave loads four kinds, all through the same declaration contract
-(`weave-node 1.3`):
+A plugin set is a folder with a `weave-plugin.toml` (manifest `weave-plugin
+1.3`, with optional `[[port_type]]` declarations) and the declarations its
+nodes expose (`weave-declaration-2`). Weave loads four kinds, all through the
+same declaration contract (`weave-node 2.0`):
 
 | Kind | Built with | Notes |
 |---|---|---|
 | **Compiled-in kernels** | `sdk/rust/weave-node` | Rust, in process; `plugins/*` are examples |
 | **WASM components** | `sdk/rust/weave-node`, target `wasm32-wasip2` | run on wasmtime, loaded with `--plugins-wasm` |
 | **Native libraries** | `sdk/c`'s `weave_node.h`, or `sdk/rust/weave-node --features library` | `dlopen`ed into the process, in any language |
-| **Child processes** | `sdk/ts`, `sdk/python`, `sdk/rust/weave-node --features process` | survives a crash; optional shared memory |
+| **Child processes** | `sdk/ts`, `sdk/python`, `sdk/rust/weave-node --features process` | ordinary or `mode = "service"`; survives a crash; optional shared memory |
+
+Child-process sets can declare an RPC namespace (`[plugin] rpc = "silk"`),
+`requires` other sets, ask for `control` access back to the host, and declare
+native UI surfaces through `weave-agent-ui/1`.
 
 [`sdk/README.md`](sdk/README.md) is the guide to all four, and to the WIT
 contracts they answer to.
@@ -134,8 +140,8 @@ weave-dev conform .                     # run its examples in the harness
 ### Python worker SDK
 
 Python nodes are **Qt-free** and optional: `sdk/python` is a standalone,
-dependency-free distribution that speaks `weave-declaration-1` and
-`weave-node 1.3`, so a node file written against it runs in any host that does —
+dependency-free distribution that speaks `weave-declaration-2` and
+`weave-node 2.0`, so a node file written against it runs in any host that does —
 `weave-gpui`, `weave-control`, or a Python process of your own.
 
 ```bash
@@ -163,7 +169,7 @@ node sdk/ts/examples/gain/nodes.ts     # a node kind, no build step: Node strips
 cd sdk/c/examples/gain && cmake -S . -B build && cmake --build build   # a shared library
 ```
 
-`sdk/ts` is `@opticswolf/weave-node`, the `weave-node 1.3` stdio binding in
+`sdk/ts` is `@opticswolf/weave-node`, the `weave-node 2.0` stdio binding in
 typed TypeScript with **no runtime dependencies**; `sdk/c` is `weave_node.h` (a
 byte-for-byte copy of the contract, held by `cargo test -p weave-contracts`) and
 a CMake example for C and C++. Both, with the Rust and Python paths and the

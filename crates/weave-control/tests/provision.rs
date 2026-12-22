@@ -33,7 +33,7 @@ publisher = "fixture"
 id = "{id}"
 rpc = "{id}"
 version = "{version}"
-weave = ">=0.2,<0.3"
+weave = ">=0.3,<0.4"
 {extra}
 [[component]]
 id = "{id}.kernel"
@@ -60,7 +60,7 @@ fn entry(root: &Path, id: &str, version: &str, manifest: &str) -> J {
     let path = archive.to_string_lossy().replace('\\', "/");
     let url = if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") };
     json!({
-        "id":format!("fixture/{id}"),"version":version,"weave":">=0.2,<0.3",
+        "id":format!("fixture/{id}"),"version":version,"weave":">=0.3,<0.4",
         "contracts":{"weave-node":"2.0"},
         "platforms":{platform:{"url":url,"sha256":sha256}},
     })
@@ -186,9 +186,9 @@ fn load_refuses_a_mismatched_host_or_child_contract_and_names_both() {
     let (mut control, mut native) = session(&root, vec![release.clone()]);
     let report = control.call(&mut native, "plugins.load", &json!({})).unwrap();
     let text = report.to_string();
-    assert!(text.contains("WL327") && text.contains(">=8.0.0") && text.contains("0.2.6"), "{report}");
+    assert!(text.contains("WL327") && text.contains(">=8.0.0") && text.contains("0.3.0"), "{report}");
 
-    release["weave"] = json!(">=0.2,<0.3");
+    release["weave"] = json!(">=0.3,<0.4");
     release["contracts"]["okf-ops"] = json!("1");
     let (mut control, mut native) = session(&root, vec![release]);
     let report = control.call(&mut native, "plugins.load", &json!({})).unwrap();
@@ -242,7 +242,7 @@ fn a_weave_control_1_1_pairing_binds_only_when_drafts_are_enabled() {
     assert!(findings.is_empty(), "{findings:?}");
     let parsed = parsed.unwrap();
     let provisioning = Provisioning { catalog, root: root.join("installed") };
-    let weave = Version::new(0, 2, 6);
+    let weave = Version::new(0, 3, 0);
     let none = BTreeMap::new();
     let strict = provisioning.ensure(&parsed, &weave, &none, &none, Policy::default()).unwrap_err();
     assert!(strict.contains("weave-control 1.1") && strict.contains("1.0"), "{strict}");

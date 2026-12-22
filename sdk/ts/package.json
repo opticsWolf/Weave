@@ -1,6 +1,6 @@
 {
   "name": "@opticswolf/weave-node",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "weave-node 2.0's child-process binding for TypeScript: declarative node kinds and the stdio worker loop, with no runtime dependencies.",
   "license": "AGPL-3.0-only",
   "author": "opticsWolf",

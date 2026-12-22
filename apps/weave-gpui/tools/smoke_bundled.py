@@ -67,7 +67,7 @@ def SmokePid() -> int:
 MANIFEST = """[plugin]
 id = "smoke"
 version = "0.1.0"
-weave = ">=0.2, <0.3"
+weave = ">=0.3, <0.4"
 
 [[component]]
 id = "smoke.nodes"
