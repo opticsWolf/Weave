@@ -149,8 +149,8 @@ view.select {} => [begin,take_events] err -32601 view.select is in weave-control
 view.focus {} => [begin,take_events] err -32601 view.focus is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 app.request_relaunch {} => [begin,take_events] err -32601 app.request_relaunch is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 # the served tables, byte for byte
-weave.handshake 1.0: 1061 bytes, sha256 d1eeba59108c52545016cc160294ed0923061c92cfb17325f158940712f9315e
-weave.handshake 1.1-draft: 1498 bytes, sha256 98c5dc2b25fb0763603f0cf23bcd6bbc31f78841e488542afc1af16bd512fa31
+weave.handshake 1.0: 1104 bytes, sha256 48d9ec07b1c209a9759401196c9662db99f63b358e17263dbfa1efd13ec5f4c1
+weave.handshake 1.1-draft: 1541 bytes, sha256 996fa21a0022ea4df13f1fa4cb45866f3d0cd361fdc1235f10af0115bcc3dd50
 weave.methods 1.0: 11694 bytes, sha256 83c3e69754a8d480a1448ed27ec281df9b021ba5545b4d8e9f1a6b05063bc2bc
 weave.methods 1.0 + 1.1-draft: 27308 bytes, sha256 7961e2fe7340272562bd3c86ec9755b849c86b523b06c77b05fd5a2aacec69aa
 mcp tools/list 1.0: 13321 bytes, sha256 2c34c36dda37c700db1b04912057b30a549b3cf3335c4c87aafc3d19c0b63ee2

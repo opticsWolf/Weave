@@ -156,8 +156,7 @@ impl PluginControl {
         self.pending
             .insert(key, Pending { peer: peer.clone(), cancelled: cancelled.clone(), done: done.clone() });
         let target = peer.clone();
-        let error_id = json_id.clone();
-        if let Err(error) = std::thread::Builder::new().name("weave-plugin-control".into()).spawn(move || {
+        forwarding_pool().spawn(move || {
             let result = endpoint(&method, &params, &cancelled);
             target.reply(
                 id,
@@ -167,11 +166,13 @@ impl PluginControl {
                 },
             );
             done.store(true, Ordering::Release);
-        }) {
-            self.pending.remove(&key);
-            peer.reply(id, failure(error_id, RpcError::new(RpcError::INTERNAL, error.to_string())));
-        }
+        });
     }
+}
+
+fn forwarding_pool() -> &'static crate::work::WorkPool {
+    static POOL: std::sync::OnceLock<crate::work::WorkPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| crate::work::WorkPool::new("weave-plugin-control", 16))
 }
 
 fn required_scope(method: &str) -> Option<&'static str> {

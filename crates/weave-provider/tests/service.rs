@@ -256,6 +256,25 @@ fn service_rpc_replies_out_of_order_and_receives_cancellation() {
 }
 
 #[test]
+fn service_rpc_treats_a_null_error_as_success() {
+    let root = scratch("m5-null-error");
+    fixture(&root);
+    let (components, report) = load(&mut host(), &[root]);
+    assert_eq!(report.get("fixture/m5").unwrap().outcome, Outcome::Loaded, "{report:?}");
+    let endpoint = components.backend("m5.kernels").unwrap().service_endpoint().unwrap();
+    let result = endpoint
+        .call(
+            "m5.null-error",
+            &serde_json::json!({"ping": 7}),
+            &AtomicBool::new(false),
+            Duration::from_secs(4),
+        )
+        .unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["params"]["ping"], 7, "{result}");
+}
+
+#[test]
 fn a_second_rpc_namespace_claim_is_refused() {
     let root = scratch("m5-duplicate");
     fixture(&root);

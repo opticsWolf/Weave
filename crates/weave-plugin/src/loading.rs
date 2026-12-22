@@ -32,9 +32,12 @@ pub(super) fn load_set(
     adopt_short_grant(&mut host.grants, &planned, &id, grants_dirty);
     let skipped = skipped_components(&planned, &findings);
     let mut line = pending_line(&planned, &id, &skipped);
-    if let Err(message) =
-        host.catalog.check_load(&planned.manifest, &host.info.weave, &loaded_versions(&host.loaded))
-    {
+    if let Err(message) = host.catalog.check_load(
+        &planned.manifest,
+        &host.info.weave,
+        &loaded_versions(&host.loaded),
+        host.info.policy,
+    ) {
         findings.push(finding("WL327", Severity::Error, &id, "plugin.version", message));
         line.findings = findings;
         return line;
@@ -53,19 +56,23 @@ pub(super) fn load_set(
             return line;
         }
     }
-    let staged = match grant(&mut host.grants, &planned, &id, asker, grants_dirty) {
-        Some(refusal) => {
-            findings.push(refusal);
-            None
-        }
-        None => {
-            start_set(&mut host.known_types, &host.loaded, &planned, &id, provider, &mut line, &mut findings)
-                .and_then(|started| {
-                    register_set(&mut host.namespaces, &planned, &id, provider, started, &mut findings)
-                })
-        }
-    };
+    if let Some(refusal) = grant(&mut host.grants, &planned, &id, asker, grants_dirty) {
+        findings.push(refusal);
+        line.findings = findings;
+        return line;
+    }
+    if let Err(error) = provider.register_port_types(&planned, &planned.manifest.port_types) {
+        findings.push(finding("WL330", Severity::Error, &id, "port_type", error));
+        line.findings = findings;
+        return line;
+    }
+    let staged =
+        start_set(&mut host.known_types, &host.loaded, &planned, &id, provider, &mut line, &mut findings)
+            .and_then(|started| {
+                register_set(&mut host.namespaces, &planned, &id, provider, started, &mut findings)
+            });
     let Some((all, registered)) = staged else {
+        provider.unregister_port_types(&planned);
         line.findings = findings;
         return line;
     };
@@ -264,10 +271,12 @@ pub(super) fn check_declarations(
     let known_types = known_types.as_ref().map(|k| {
         let mut k = k.clone();
         k.extend(planned.manifest.types.iter().map(|t| t.name.clone()));
+        k.extend(planned.manifest.port_types.iter().map(|t| t.name.clone()));
         for req in &planned.manifest.requires {
             let target = resolve::requirement_target(&req.id, loaded.keys()).ok().flatten();
             if let Some(s) = target.and_then(|t| loaded.get(&t)) {
                 k.extend(s.manifest.types.iter().map(|t| t.name.clone()));
+                k.extend(s.manifest.port_types.iter().map(|t| t.name.clone()));
             }
         }
         k

@@ -724,6 +724,24 @@ impl Engine {
         self.shape().reshape(id)
     }
 
+    /// The facts *id* would have if structure key *name* held *value*,
+    /// without changing the node. `None` when the node has no hooks or
+    /// its structure keys are not known yet; a control that is not a
+    /// structure key leaves the facts as they are.
+    pub fn facts_after_param(&self, id: NodeId, name: &str, value: &Value) -> Option<Value> {
+        let node = self.topo.node(id).ok()?;
+        if !node.structure_keys.iter().any(|key| key == name) {
+            return Some(node.facts.clone());
+        }
+        let hooks = node.hooks.clone()?;
+        let mut values = shape::effective_values(node)?;
+        let connected = node.inputs.iter().any(|port| port.name == name && port.source.is_some());
+        if !connected || node.gathered.get(name).is_none() {
+            values.insert(name.to_string(), value.clone());
+        }
+        hooks.facts(&values).ok()
+    }
+
     /// Give a dynamic node the shape of saved `facts` outright, with no
     /// comparison and nothing parked (a load, an undone delete). Values
     /// set afterwards land in the controls this makes. A node whose host

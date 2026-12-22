@@ -181,21 +181,53 @@ pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
     }
     // Choice values are refused before any op applies, with the allowed
     // `{value, label}` rows. A node added in the same batch is checked against
-    // its snapshot's kind and facts; an existing one against the graph.
-    let mut targets: Vec<(String, String, J)> = Vec::new();
+    // its snapshot's kind and facts; an existing one against the graph, with
+    // its facts tracked across the batch as SetParam ops change them.
+    let kinds = s.kinds()?;
+    let mut targets: Vec<(String, String, J, bool)> = Vec::new();
+    let update_facts = |s: &mut dyn Session,
+                        targets: &mut Vec<(String, String, J, bool)>,
+                        uid: &str,
+                        name: &str,
+                        value: &Value|
+     -> Result<(), RpcError> {
+        let Some(index) = targets.iter().position(|(u, _, _, _)| u == uid) else { return Ok(()) };
+        if targets[index].3 {
+            return Ok(());
+        }
+        let mut next_facts = None;
+        s.graph(&mut |eng, doc| {
+            if let Ok(id) = doc.resolve(eng, uid)
+                && let Some(facts) = eng.facts_after_param(id, name, value)
+            {
+                next_facts = facts.to_json();
+            }
+            Ok(())
+        })?;
+        if let Some(facts) = next_facts {
+            targets[index].2 = facts;
+        }
+        Ok(())
+    };
     for op in &ops {
         match op {
             Op::AddNode(snap) => {
                 let facts = snap.facts.to_json().unwrap_or(J::Null);
                 for (name, value) in &snap.params {
-                    super::check_choice(s, &snap.class_name, &facts, name, value)?;
+                    super::check_choice_with(s, &kinds, &snap.class_name, &facts, name, value)?;
                 }
+                targets.push((
+                    snap.uid.clone(),
+                    snap.class_name.clone(),
+                    snap.facts.to_json().unwrap_or(J::Null),
+                    true,
+                ));
             }
             Op::SetParam { uid, name, value } => {
-                if let Some((kind, facts)) =
-                    targets.iter().find(|(u, _, _)| u == uid).map(|(_, k, f)| (k.clone(), f.clone()))
-                {
-                    super::check_choice(s, &kind, &facts, name, value)?;
+                if let Some(index) = targets.iter().position(|(u, _, _, _)| u == uid) {
+                    let (kind, facts) = (targets[index].1.clone(), targets[index].2.clone());
+                    super::check_choice_with(s, &kinds, &kind, &facts, name, value)?;
+                    update_facts(s, &mut targets, uid, name, value)?;
                 } else {
                     let mut target = None;
                     s.graph(&mut |eng, doc| {
@@ -206,17 +238,12 @@ pub(crate) fn graph_apply(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) 
                         Ok(())
                     })?;
                     let Some((kind, facts)) = target else { continue };
-                    super::check_choice(s, &kind, &facts, name, value)?;
+                    super::check_choice_with(s, &kinds, &kind, &facts, name, value)?;
+                    targets.push((uid.clone(), kind, facts, false));
+                    update_facts(s, &mut targets, uid, name, value)?;
                 }
             }
             _ => {}
-        }
-        if let Op::AddNode(snap) = op {
-            targets.push((
-                snap.uid.clone(),
-                snap.class_name.clone(),
-                snap.facts.to_json().unwrap_or(J::Null),
-            ));
         }
     }
     let created: Vec<String> = ops

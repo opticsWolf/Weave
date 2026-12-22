@@ -445,6 +445,54 @@ def weave_rpc(method, params, cancelled, control):
         self.assertEqual(cancelled["id"], 1)
         self.assertIn("cancelled", cancelled["error"]["message"])
 
+    def test_control_result_with_a_null_error_is_a_success(self):
+        worker = self.start('''\
+def weave_rpc(method, params, cancelled, control):
+    if method == "null":
+        return control("craie.echo", params)
+    return params
+''', service=True)
+        self.assertEqual(worker.read()[0]["op"], "hello")
+        worker.send({"op": "rpc", "id": 1, "method": "null", "params": {"x": 1}})
+        request = worker.read()[0]
+        self.assertEqual(request["op"], "control")
+        worker.send({"op": "control_result", "id": request["id"], "response": {
+            "jsonrpc": "2.0", "id": request["request"]["id"], "result": {"ok": True}, "error": None,
+        }})
+        reply = worker.read()[0]
+        self.assertEqual((reply["op"], reply["id"]), ("rpc_result", 1))
+        self.assertNotIn("error", reply)
+        self.assertEqual(reply["result"], {"ok": True})
+
+    def test_control_events_run_in_arrival_order(self):
+        import time
+        worker = self.start('''\
+import time
+seen = []
+def weave_event(event):
+    if event.get("n") == 1:
+        time.sleep(0.15)
+    seen.append(event.get("n"))
+def weave_rpc(method, params, cancelled, control):
+    return list(seen)
+''', service=True)
+        self.assertEqual(worker.read()[0]["op"], "hello")
+        worker.send({"op": "control_event", "event": {"n": 1}})
+        worker.send({"op": "control_event", "event": {"n": 2}})
+        deadline = time.monotonic() + 8
+        for ident in range(1, 80):
+            worker.send({"op": "rpc", "id": ident, "method": "seen", "params": {}})
+            reply = worker.read()[0]
+            self.assertEqual((reply["op"], reply["id"]), ("rpc_result", ident))
+            seen = reply["result"]
+            if len(seen) == 2:
+                self.assertEqual(seen, [1, 2], "events ran on one ordered worker")
+                break
+            self.assertLess(time.monotonic(), deadline, f"events did not finish: {seen}")
+            time.sleep(0.02)
+        else:
+            self.fail("events never arrived")
+
     def test_a_failing_compute_reports_an_error_and_the_worker_carries_on(self):
         worker = self.start()
         worker.read()                                    # hello

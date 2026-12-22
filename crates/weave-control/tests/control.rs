@@ -3597,3 +3597,149 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     assert!(types["types"]["ndarray"]["casts"].is_object());
     assert!(call(&mut c, &mut s, "types.describe", json!({"only": ["nope"]})).is_err());
 }
+
+#[test]
+fn kind_describe_uses_type_metadata_and_refuses_an_unknown_port_type() {
+    use weave_core::declaration::Declaration;
+    use weave_core::types::TypeMeta;
+
+    fn decl(kind: &str, port_type: &str) -> Declaration {
+        serde_json::from_value(json!({
+            "format": "weave-declaration-2",
+            "kind": kind,
+            "module": "test",
+            "language": "rust",
+            "provider": "native",
+            "execution": "native",
+            "meta": {"name": kind, "class": "Test", "description": "A test node."},
+            "ports": {
+                "inputs": [{"name": "in", "type": port_type, "description": ""}],
+                "outputs": [],
+            },
+            "controls": [],
+            "capabilities": [],
+            "examples": [],
+            "structure": {"keys": [], "dynamic": false},
+            "state": {"api": 2},
+        }))
+        .unwrap()
+    }
+
+    let mut s = NativeSession::new(
+        Arc::new(tables::Factory),
+        vec![decl("MetaKind", "okf_graph"), decl("AnyKind", "any"), decl("BadKind", "no_such_type")],
+    );
+    s.engine
+        .lock()
+        .unwrap()
+        .types
+        .register_declared(
+            "okf_graph",
+            Some("dict"),
+            TypeMeta {
+                description: Some("An OKF graph handle.".into()),
+                encoding: Some("{\"path\":\"graph.okf\"}".into()),
+                required_keys: vec!["path".into()],
+                schema: Some("schemas/okf_graph.json".into()),
+            },
+        )
+        .unwrap();
+    let mut c = Control::new().with_drafts(true);
+
+    let described = ok(&mut c, &mut s, "kind.describe", json!({"kind": "MetaKind"}));
+    let graph = &described["types"]["okf_graph"];
+    assert_eq!(graph["description"], "An OKF graph handle.");
+    assert_eq!(graph["encoding"], "{\"path\":\"graph.okf\"}");
+    assert_eq!(graph["required_keys"], json!(["path"]));
+    assert_eq!(graph["schema"], "schemas/okf_graph.json");
+    assert_eq!(graph["casts"]["dict"], "lossless");
+    assert_eq!(graph["generic"], false);
+
+    let any = ok(&mut c, &mut s, "kind.describe", json!({"kind": "AnyKind"}));
+    assert_eq!(any["types"]["any"]["generic"], true);
+    assert!(any["types"]["any"]["description"].as_str().unwrap().contains("Any value"));
+
+    let unknown = call(&mut c, &mut s, "kind.describe", json!({"kind": "BadKind"})).unwrap_err();
+    assert_eq!(unknown.code, RpcError::INVALID_PARAMS, "{unknown}");
+    assert!(unknown.message.contains("unknown port type \"no_such_type\""), "{unknown}");
+
+    let dirs = ok(&mut c, &mut s, "types.describe", json!({"only": ["dirpath_list"]}));
+    let dirs = &dirs["types"]["dirpath_list"];
+    assert_eq!(dirs["description"], "List of folder paths.");
+    assert_eq!(dirs["encoding"], "[\"C:/tmp/a\", \"C:/tmp/b\"]");
+    assert_eq!(dirs["casts"]["list"], "lossless");
+    assert_eq!(dirs["casts"]["string"], "lossless");
+
+    let bools = ok(&mut c, &mut s, "types.describe", json!({"only": ["bool"]}));
+    let bools = &bools["types"]["bool"];
+    for target in ["int", "float", "string"] {
+        assert_eq!(bools["casts"][target], "lossless", "{target}: {bools}");
+    }
+    let ints = ok(&mut c, &mut s, "types.describe", json!({"only": ["int"]}));
+    assert_eq!(ints["types"]["int"]["casts"]["ndarray"], "elementwise");
+    let frames = ok(&mut c, &mut s, "types.describe", json!({"only": ["dataframe"]}));
+    assert_eq!(frames["types"]["dataframe"]["casts"]["ndarray"], "lossy");
+}
+
+#[test]
+fn graph_apply_tracks_structure_fact_changes_across_a_batch() {
+    use weave_control::{GraphFn, RpcError, Session};
+
+    struct FactsWatcher {
+        inner: NativeSession,
+        seen: Vec<J>,
+    }
+
+    impl Session for FactsWatcher {
+        fn now(&self) -> u64 {
+            self.inner.now()
+        }
+
+        fn graph(&mut self, f: &mut GraphFn<'_>) -> Result<(), RpcError> {
+            self.inner.graph(f)
+        }
+
+        fn kinds(&mut self) -> Result<Vec<J>, RpcError> {
+            self.inner.kinds()
+        }
+
+        fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+            self.seen.push(json!({"kind": kind, "facts": facts.clone()}));
+            self.inner.controls(kind, facts)
+        }
+    }
+
+    let mut watcher = FactsWatcher { inner: NativeSession::with_catalog(), seen: Vec::new() };
+    let mut c = Control::new().with_drafts(true);
+    let get = |s: &mut FactsWatcher, c: &mut Control, method: &str, params: J| {
+        c.call(s, method, &params).unwrap_or_else(|e| panic!("{method}: {e}"))
+    };
+    let uid = get(&mut watcher, &mut c, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))
+        ["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    watcher.seen.clear();
+    let applied = get(
+        &mut watcher,
+        &mut c,
+        "graph.apply",
+        json!({"ops": [
+            {"op": "set_param", "uid": uid, "name": "dims", "value": 3},
+            {"op": "set_param", "uid": uid, "name": "fill_type", "value": "ones"}
+        ]}),
+    );
+    assert_eq!(applied["applied"], 2, "{applied}");
+    let dims: Vec<J> = watcher
+        .seen
+        .iter()
+        .filter(|s| s["kind"] == "NumpyArrayNode")
+        .map(|s| s["facts"]["dims"].clone())
+        .collect();
+    assert!(dims.contains(&json!(2)) && dims.contains(&json!(3)), "{dims:?}");
+    assert_eq!(dims.last(), Some(&json!(3)), "the second op saw the updated facts: {dims:?}");
+    let node = get(&mut watcher, &mut c, "node.describe", json!({"uid": uid}));
+    let names: Vec<&str> =
+        node["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert!(names.contains(&"dim_2"), "dims 3 reshaped the node: {names:?}");
+}

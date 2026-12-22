@@ -224,45 +224,48 @@ fn build() -> HashMap<&'static str, BuiltinMethod> {
 
 // ── what the handlers share ──────────────────────────────────────────────
 
-/// Refuse *value* when control *name* of *kind* is a `choice` whose declared
-/// options do not include it, naming the allowed `{value, label}` rows. A
-/// dynamic node's current rows (from `Session::controls`) are consulted when
-/// the declaration does not carry the control.
-pub(crate) fn check_choice(
+/// The choice options a control *name* has in declaration *rows*, as
+/// `{value, label}` objects, when the row is a choice.
+fn choice_options(rows: &[J], name: &str) -> Option<J> {
+    let row = rows.iter().find(|r| r["name"].as_str() == Some(name))?;
+    if row["kind"] != "choice" {
+        return None;
+    }
+    let options: Vec<J> = row["options"]
+        .as_array()?
+        .iter()
+        .map(|o| {
+            json!({"value": o.get("value").cloned().unwrap_or(J::Null),
+                        "label": o.get("label").cloned().unwrap_or(J::Null)})
+        })
+        .collect();
+    Some(J::Array(options))
+}
+
+/// Refuse *value* when control *name* of *kind* is a `choice` whose options
+/// do not include it, naming the allowed `{value, label}` rows. A dynamic
+/// node's current rows (from `Session::controls`) take precedence over the
+/// declaration's static row; *kinds* is the cached declaration list.
+pub(crate) fn check_choice_with(
     s: &mut dyn Session,
+    kinds: &[J],
     kind: &str,
     facts: &J,
     name: &str,
     value: &Value,
 ) -> Result<(), RpcError> {
-    let rows_of = |rows: &[J]| -> Option<J> {
-        let row = rows.iter().find(|r| r["name"].as_str() == Some(name))?;
-        if row["kind"] != "choice" {
-            return None;
-        }
-        let options: Vec<J> = row["options"]
-            .as_array()?
-            .iter()
-            .map(|o| {
-                json!({"value": o.get("value").cloned().unwrap_or(J::Null),
-                            "label": o.get("label").cloned().unwrap_or(J::Null)})
-            })
-            .collect();
-        Some(J::Array(options))
-    };
     let mut options = None;
-    let kinds = s.kinds()?;
-    let decl = kinds
-        .iter()
-        .find(|d| d["kind"].as_str() == Some(kind))
-        .or_else(|| kinds.iter().find(|d| d["module"].as_str() == Some(kind)));
-    if let Some(decl) = decl {
-        options = decl.get("controls").and_then(J::as_array).and_then(|rows| rows_of(rows));
+    if let Some(rows) = s.controls(kind, facts)? {
+        options = choice_options(&rows, name);
     }
-    if options.is_none()
-        && let Some(rows) = s.controls(kind, facts)?
-    {
-        options = rows_of(&rows);
+    if options.is_none() {
+        let decl = kinds
+            .iter()
+            .find(|d| d["kind"].as_str() == Some(kind))
+            .or_else(|| kinds.iter().find(|d| d["module"].as_str() == Some(kind)));
+        if let Some(decl) = decl {
+            options = decl.get("controls").and_then(J::as_array).and_then(|rows| choice_options(rows, name));
+        }
     }
     let Some(options) = options else { return Ok(()) };
     let given = value.to_json().unwrap_or(J::Null);
@@ -284,6 +287,18 @@ pub(crate) fn check_choice(
         format!("{kind}.{name}: {given} is not a choice value; allowed: {}", names.join(", ")),
     )
     .with_data(json!({"control": name, "value": given, "options": options})))
+}
+
+/// [`check_choice_with`] with the declaration list fetched for this call.
+pub(crate) fn check_choice(
+    s: &mut dyn Session,
+    kind: &str,
+    facts: &J,
+    name: &str,
+    value: &Value,
+) -> Result<(), RpcError> {
+    let kinds = s.kinds()?;
+    check_choice_with(s, &kinds, kind, facts, name, value)
 }
 
 /// The values with no JSON form met while a closure held the graph, resolved
@@ -437,6 +452,77 @@ mod tests {
         );
         let restarting: Vec<&str> = names.iter().copied().filter(|n| pre_dispatch(n).restart).collect();
         assert_eq!(restarting, ["session.load", "session.clear"], "a load replaces the graph");
+    }
+
+    /// A session whose dynamic control rows are present only for one
+    /// structure-key fact shape.
+    struct DynamicControls;
+
+    impl Session for DynamicControls {
+        fn now(&self) -> u64 {
+            0
+        }
+        fn graph(&mut self, _: &mut crate::GraphFn<'_>) -> Result<(), RpcError> {
+            unreachable!("check_choice_with only asks controls")
+        }
+        fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+            assert_eq!(kind, "DynamicKind");
+            Ok((facts["dynamic"] == true).then(|| {
+                vec![json!({
+                    "name": "mode",
+                    "kind": "choice",
+                    "options": [{"value": "from_facts", "label": "From facts"}],
+                })]
+            }))
+        }
+    }
+
+    #[test]
+    fn dynamic_control_rows_win_over_the_static_choice() {
+        let kinds = vec![json!({
+            "kind": "DynamicKind",
+            "controls": [{
+                "name": "mode",
+                "kind": "choice",
+                "options": [{"value": "static", "label": "Static"}],
+            }],
+        })];
+        let mut session = DynamicControls;
+        let facts = json!({"dynamic": true});
+        assert!(
+            check_choice_with(&mut session, &kinds, "DynamicKind", &facts, "mode", &Value::str("from_facts"))
+                .is_ok()
+        );
+        let refused =
+            check_choice_with(&mut session, &kinds, "DynamicKind", &facts, "mode", &Value::str("static"))
+                .unwrap_err();
+        assert_eq!(refused.code, RpcError::REFUSED);
+        let options = refused.data.as_ref().and_then(|d| d["options"].as_array()).expect("options");
+        assert_eq!(options[0]["value"], "from_facts");
+
+        let static_facts = json!({});
+        assert!(
+            check_choice_with(
+                &mut session,
+                &kinds,
+                "DynamicKind",
+                &static_facts,
+                "mode",
+                &Value::str("static")
+            )
+            .is_ok()
+        );
+        assert!(
+            check_choice_with(
+                &mut session,
+                &kinds,
+                "DynamicKind",
+                &static_facts,
+                "mode",
+                &Value::str("from_facts")
+            )
+            .is_err()
+        );
     }
 
     /// One handler per served method, no handler for anything else, and the

@@ -162,9 +162,10 @@ impl Catalog {
         manifest: &Manifest,
         weave: &Version,
         loaded: &BTreeMap<String, Version>,
+        policy: Policy,
     ) -> Result<(), String> {
         let Some(release) = self.pairing(&manifest.full_id(), &manifest.version) else { return Ok(()) };
-        release.check_manifest(manifest, weave)?;
+        release.check_manifest(manifest, weave, policy)?;
         for (id, range) in &release.requires {
             if let Some(have) = loaded.get(id)
                 && !range.matches(have)
@@ -209,7 +210,7 @@ impl Catalog {
 }
 
 impl Release {
-    fn check_manifest(&self, manifest: &Manifest, weave: &Version) -> Result<(), String> {
+    fn check_manifest(&self, manifest: &Manifest, weave: &Version, policy: Policy) -> Result<(), String> {
         if !self.weave.matches(weave) {
             return Err(format!(
                 "{} {} requires Weave {}, but this Weave is {weave}",
@@ -234,14 +235,38 @@ impl Release {
             }
         }
         for (name, want) in &self.contracts {
+            if name == "weave-node" {
+                if manifest.components.is_empty() {
+                    return Err(format!(
+                        "{} {} pairing requires weave-node {want}, host or manifest has weave-node undeclared",
+                        self.id, self.version
+                    ));
+                }
+                if let Some(component) = manifest.components.iter().find(|component| {
+                    !compatible_revision(
+                        want,
+                        &format!("{}.{}", component.contract.major, component.contract.minor),
+                    )
+                }) {
+                    let have = format!("{}.{}", component.contract.major, component.contract.minor);
+                    return Err(format!(
+                        "{} {} pairing requires weave-node {want}, host or manifest has weave-node {have}",
+                        self.id, self.version
+                    ));
+                }
+                continue;
+            }
             let have = match name.as_str() {
-                "weave-node" => manifest
-                    .components
-                    .iter()
-                    .find(|c| c.service)
-                    .or_else(|| manifest.components.first())
-                    .map(|component| format!("{}.{}", component.contract.major, component.contract.minor)),
-                "weave-control" => Some("1.0".to_string()),
+                "weave-control" => {
+                    let candidates: &[&str] = if policy.drafts { &["1.0", "1.1"] } else { &["1.0"] };
+                    Some(
+                        candidates
+                            .iter()
+                            .find(|have| compatible_revision(want, have))
+                            .map(|have| (*have).to_string())
+                            .unwrap_or_else(|| candidates.last().copied().unwrap_or("1.0").to_string()),
+                    )
+                }
                 "weave-agent-ui" => manifest
                     .ui
                     .as_ref()
@@ -349,7 +374,7 @@ impl Provisioning {
         policy: Policy,
     ) -> Result<Vec<PathBuf>, String> {
         if let Some(release) = self.catalog.pairing(&manifest.full_id(), &manifest.version) {
-            release.check_manifest(manifest, weave)?;
+            release.check_manifest(manifest, weave, policy)?;
         }
         let mut known = installed.keys().cloned().collect::<BTreeSet<_>>();
         known.extend(loaded.keys().cloned());
@@ -430,7 +455,7 @@ impl Provisioning {
                 manifest.version
             ));
         }
-        release.check_manifest(&manifest, weave)?;
+        release.check_manifest(&manifest, weave, policy)?;
         if let Some(version) = installed_version {
             let is_directory = fs::symlink_metadata(&install).is_ok_and(|metadata| metadata.is_dir());
             let previous = is_directory.then(|| FoundSet::read(&install, policy).manifest).flatten();
@@ -537,8 +562,22 @@ impl<'a> Selection<'a> {
             }
             return self.select(constraints, at + 1, selected);
         }
-        if self.installed.get(id).is_some_and(|have| range.matches(have)) {
-            return self.select(constraints, at + 1, selected);
+        if let Some(have) = self.installed.get(id) {
+            if range.matches(have) {
+                // An installed but unloaded plugin still brings its own
+                // transitive requirements: select them too.
+                let mut next = constraints.clone();
+                if let Some(release) = self.catalog.pairing(id, have) {
+                    next.extend(
+                        release
+                            .requires
+                            .iter()
+                            .filter(|(required, _)| *required != id)
+                            .map(|(required, range)| (required.clone(), range.clone())),
+                    );
+                }
+                return self.select(next, at + 1, selected);
+            }
         }
         let mut failure =
             format!("no release of {id} {range} fits Weave {} on {}", self.weave, self.platform);
@@ -561,7 +600,11 @@ impl<'a> Selection<'a> {
     }
 
     fn check_calls(&self, selected: &BTreeMap<String, &Release>) -> Result<(), String> {
-        let existing = self.loaded.iter().filter_map(|(id, version)| self.catalog.pairing(id, version));
+        let existing = self
+            .loaded
+            .iter()
+            .chain(self.installed.iter())
+            .filter_map(|(id, version)| self.catalog.pairing(id, version));
         for entry in selected.values().copied().chain(existing) {
             for (contract, want) in &entry.calls {
                 let compatible = entry.requires.keys().any(|id| {

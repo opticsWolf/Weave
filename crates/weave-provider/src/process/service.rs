@@ -7,9 +7,9 @@ use super::{
     Declaration, Frame, Host, Launch, Version, Worker, detached::Detached, io_result, lifetime::ManagedChild,
 };
 use serde_json::{Value as Json, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -276,22 +276,30 @@ impl Running {
             if matches!(frame.0["op"].as_str(), Some("control" | "control_cancel")) {
                 if let Some(id) = frame.0["id"].as_u64() {
                     if frame.0["op"] == "control_cancel" {
-                        let _ = control.try_send(ControlMessage::Cancel(self.peer.clone(), id));
+                        // A cancellation is never dropped on a full queue:
+                        // wait for the control consumer to make room.
+                        let _ = control.send(ControlMessage::Cancel(self.peer.clone(), id));
                     } else {
                         let request = frame.0["request"].clone();
                         let incoming = ControlMessage::Request(self.peer.clone(), id, request.clone());
-                        if control.try_send(incoming).is_err() {
+                        let reply_error = |message: &str| {
                             self.peer.reply(
                                 id,
-                                json!({"jsonrpc":"2.0","id":request["id"],
-                                "error":rpc_error(-32004, "plugin control queue is full")}),
+                                json!({"jsonrpc":"2.0","id":request["id"],"error":rpc_error(-32004, message)}),
                             );
+                        };
+                        match control.try_send(incoming) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(_)) => reply_error("plugin control queue is full"),
+                            Err(TrySendError::Disconnected(_)) => {
+                                reply_error("plugin control connection is closed")
+                            }
                         }
                     }
                 }
             } else if frame.0["op"] == "rpc_result" {
                 if let Some(reply) = frame.0["id"].as_u64().and_then(|id| self.rpcs.remove(&id)) {
-                    let result = if let Some(error) = frame.0.get("error") {
+                    let result = if let Some(error) = frame.0.get("error").filter(|error| !error.is_null()) {
                         Err(error.clone())
                     } else if let Some(result) = frame.0.get("result") {
                         Ok(result.clone())
@@ -389,6 +397,15 @@ fn reject(reply: Sender<Frame>, message: &str) {
     let _ = reply.send((json!({"op":"error","message":message}), Vec::new()));
 }
 
+/// Hand queued exchanges to *child* while it is free: one at a time
+/// (a refused exchange leaves it free, so the next is tried too).
+fn pump_pending(pending: &mut VecDeque<(Frame, Active)>, child: &mut Running) {
+    while child.active.is_none() {
+        let Some((frame, active)) = pending.pop_front() else { break };
+        child.exchange(frame, active);
+    }
+}
+
 fn supervise(
     set: &str,
     launch: Launch,
@@ -405,7 +422,7 @@ fn supervise(
     };
     let version = worker.version;
     let mut running = Some(Running::new(worker));
-    let mut pending = None;
+    let mut pending: VecDeque<(Frame, Active)> = VecDeque::new();
     let mut retry_at = Instant::now();
     let mut backoff = MIN_BACKOFF;
     let mut paused = false;
@@ -423,18 +440,18 @@ fn supervise(
                 child.stop(true);
                 retry_at = Instant::now() + backoff;
                 backoff = (2 * backoff).min(MAX_BACKOFF);
+            } else {
+                pump_pending(&mut pending, child);
             }
         } else if !paused && Instant::now() >= retry_at {
             match launch.describe() {
                 Ok((worker, _)) => {
                     let mut child = Running::new(worker);
-                    if let Some((frame, active)) = pending.take() {
-                        child.exchange(frame, active);
-                    }
+                    pump_pending(&mut pending, &mut child);
                     running = Some(child);
                 }
                 Err(error) => {
-                    if let Some((_, active)) = pending.take() {
+                    while let Some((_, active)) = pending.pop_front() {
                         reject(active.reply, &format!("plugin service {set} could not restart: {error}"));
                     }
                     retry_at = Instant::now() + backoff;
@@ -444,9 +461,8 @@ fn supervise(
         }
         match inbox.recv_timeout(TICK) {
             Ok(Command::Exchange(frame, active)) => match &mut running {
-                Some(child) => child.exchange(frame, active),
-                None if !paused => pending = Some((frame, active)),
-                None => {}
+                Some(child) if !paused && child.active.is_none() => child.exchange(frame, active),
+                _ => pending.push_back((frame, active)),
             },
             Ok(Command::Write(frame)) => {
                 if let Some(child) = &running {
@@ -475,7 +491,7 @@ fn supervise(
                     if let Some(child) = running.take() {
                         child.stop(false);
                     }
-                    pending = None;
+                    // Pending exchanges stay queued for the resumed service.
                 } else {
                     retry_at = Instant::now();
                 }
@@ -484,6 +500,9 @@ fn supervise(
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => {
                 if let Some(child) = running {
                     child.stop(false);
+                }
+                while let Some((_, active)) = pending.pop_front() {
+                    reject(active.reply, &format!("plugin service {set} is unloaded"));
                 }
                 break;
             }

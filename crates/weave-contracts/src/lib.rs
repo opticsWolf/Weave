@@ -236,7 +236,7 @@ pub const TABLE: &[Revision] = &[
         files: files!(
             "weave-node/2.0": "types.wit", "host.wit", "node.wit", "weave_node.h", "process.md"
         ),
-        frozen: Some("34a3d14dc767f03d726a56ca0ec180bd1dcb028232673f23f683eb4c00dbf663"),
+        frozen: Some("49e3ecc27fc85db3d65e0b6804de76c6e70e173e45679194dd200a8c47471a45"),
         summary: "1.3/1.4's bindings with `weave-declaration-2`: a clean break that refuses declaration-1. \
                   All three providers bind it: WASM component, C library and child process.",
     },
@@ -314,8 +314,20 @@ pub const TABLE: &[Revision] = &[
         status: Status::Stable,
         binders: &[Binder::Manifest],
         files: files!("weave-plugin/1.2": "manifest.schema.json"),
-        frozen: Some("8f290ab85a992bf63fa6e93d1d97f437848ad4fc3be45b2cc3ed3bad6df2402c"),
-        summary: "Service components, process arguments, RPC namespace claims and calls, scoped control, +                  and native UI declarations.",
+        frozen: Some("024f5e7e923765b44a286d40c694378035659949f95eaf62719495ff7f0a1ce6"),
+        summary: "Service components, process arguments, RPC namespace claims and calls, scoped control, \
+                  and native UI declarations.",
+    },
+    Revision {
+        contract: "weave-plugin",
+        major: 1,
+        minor: 3,
+        status: Status::Stable,
+        binders: &[Binder::Manifest],
+        files: files!("weave-plugin/1.3": "manifest.schema.json"),
+        frozen: Some("ea10aa30e848848ec027b7f78ac045aa20aeeed271537493830f24c748abd0c6"),
+        summary: "1.2, plus: [[port_type]] declarations of port types a set registers, with base, \
+                  description, encoding and required keys.",
     },
     Revision {
         contract: "weave-declaration",
@@ -333,10 +345,10 @@ pub const TABLE: &[Revision] = &[
         contract: "weave-declaration",
         major: 2,
         minor: 0,
-        status: Status::Draft,
+        status: Status::Stable,
         binders: &[Binder::Declaration],
-        files: files!("weave-declaration/2.0-draft": "declaration.schema.json"),
-        frozen: None,
+        files: files!("weave-declaration/2.0": "declaration.schema.json"),
+        frozen: Some("587ce71c763394b2cc4714a110c7cb3aba1faeb414855635c9b408fedb3a7ad1"),
         summary: "A node declaration (format weave-declaration-2) as a JSON Schema: nested ports with type and \
                   fallback notes, choice values as stable tokens with display labels, effects, summaries, \
                   aliases, dynamic structure facts and shape docs. A clean break: readers refuse \

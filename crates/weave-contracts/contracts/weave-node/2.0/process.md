@@ -8,7 +8,7 @@ crash restarts it.
 1.3 is 1.2 plus **named/typed displays, streams, pulses, and lifecycle hooks**:
 `display(name, value)`, labeled `progress(done, message)`, `stream(port, value)`,
 `pulse(port)`, and `Hooks` (`facts`, `structure`, `on_action`, `on_finished`).
-The Python worker (`weave.sdk.worker`) and Rust `weave-node` SDK speak it.
+The Python worker (`weave_node.worker`) and Rust `weave-node` SDK speak it.
 
 ## Frames
 

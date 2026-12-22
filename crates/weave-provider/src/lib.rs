@@ -505,6 +505,8 @@ pub struct Components {
     /// New builds staged by a reload.
     staged: HashMap<(String, String), Running>,
     targets: Vec<Arc<dyn SwapTarget>>,
+    /// The port type names each set registered (`[[port_type]]`), by full set id.
+    port_types: HashMap<String, Vec<String>>,
     /// Kinds of sets forgotten ([`Components::forget`]) whose open nodes
     /// still run the old build: a set that provides one again swaps them.
     forgotten: HashSet<String>,
@@ -528,6 +530,7 @@ impl Components {
             pending: HashMap::new(),
             staged: HashMap::new(),
             targets: Vec::new(),
+            port_types: HashMap::new(),
             forgotten: HashSet::new(),
         }
     }
@@ -538,6 +541,7 @@ impl Components {
     /// swaps them to its build (see [`Provider::register`]). Returns the
     /// kinds released.
     pub fn forget(&mut self, set: &str) -> Vec<String> {
+        self.unregister_types_for(set);
         let ids: Vec<_> = self.running.keys().filter(|(owner, _)| owner == set).cloned().collect();
         let mut kinds = Vec::new();
         for id in ids {
@@ -626,6 +630,19 @@ impl Components {
         self.running.get(&(set.to_string(), component.to_string())).map(|r| r.backend.clone())
     }
 
+    fn unregister_types_for(&mut self, set: &str) {
+        let Some(names) = self.port_types.remove(set) else { return };
+        for target in &self.targets {
+            target.with_engine(&mut |eng| {
+                for name in &names {
+                    if let Some(id) = eng.types.lookup(name) {
+                        eng.types.unregister(id);
+                    }
+                }
+            });
+        }
+    }
+
     fn unique_component(&self, component: &str) -> Option<&Running> {
         let mut matches = self.running.iter().filter(|((_, id), _)| id == component);
         let (_, found) = matches.next()?;
@@ -642,6 +659,79 @@ impl Provider for Components {
         let started = r.started();
         self.pending.insert((set.manifest.full_id(), component.id.clone()), r);
         Ok(started)
+    }
+
+    fn register_port_types(
+        &mut self,
+        set: &Planned,
+        types: &[weave_plugin::PortTypeDecl],
+    ) -> Result<(), String> {
+        if types.is_empty() {
+            return Ok(());
+        }
+        let id = set.manifest.full_id();
+        if self.port_types.contains_key(&id) {
+            return Err(format!("{id} already registered its port types"));
+        }
+        let mut seen = HashSet::new();
+        for t in types {
+            if !seen.insert(t.name.to_lowercase()) {
+                return Err(format!("port type {:?} is declared twice", t.name));
+            }
+        }
+        for (owner, names) in &self.port_types {
+            for name in names {
+                if seen.contains(&name.to_lowercase()) {
+                    return Err(format!("port type {name:?} is already registered by {owner}"));
+                }
+            }
+        }
+        let mut added_by_target: Vec<Vec<weave_core::types::TypeId>> = Vec::new();
+        for target in &self.targets {
+            let mut added = Vec::new();
+            let mut failure = None;
+            target.with_engine(&mut |eng| {
+                for t in types {
+                    let meta = weave_core::types::TypeMeta {
+                        description: t.description.clone(),
+                        encoding: t.encoding.clone(),
+                        required_keys: t.required_keys.clone(),
+                        schema: t.schema.clone(),
+                    };
+                    match eng.types.register_declared(&t.name, t.base.as_deref(), meta) {
+                        Ok(type_id) => added.push(type_id),
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    }
+                }
+                if failure.is_some() {
+                    for type_id in added.drain(..) {
+                        eng.types.unregister(type_id);
+                    }
+                }
+            });
+            if let Some(error) = failure {
+                for (index, prior) in added_by_target.iter().enumerate() {
+                    if let Some(target) = self.targets.get(index) {
+                        target.with_engine(&mut |eng| {
+                            for &type_id in prior {
+                                eng.types.unregister(type_id);
+                            }
+                        });
+                    }
+                }
+                return Err(error);
+            }
+            added_by_target.push(added);
+        }
+        self.port_types.insert(id, types.iter().map(|t| t.name.clone()).collect());
+        Ok(())
+    }
+
+    fn unregister_port_types(&mut self, set: &Planned) {
+        self.unregister_types_for(&set.manifest.full_id());
     }
 
     fn register(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<(), String> {
@@ -672,19 +762,7 @@ impl Provider for Components {
 
     fn stage(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
         let key = (set.manifest.full_id(), component.id.clone());
-        let old = self.running.get(&key).map(|component| component.backend.clone());
-        if let Some(old) = &old {
-            old.pause_service(true);
-        }
-        let r = match Running::start(set, component, self.threads, self.project.as_deref()) {
-            Ok(running) => running,
-            Err(error) => {
-                if let Some(old) = old {
-                    old.pause_service(false);
-                }
-                return Err(error);
-            }
-        };
+        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
         let started = r.started();
         self.staged.insert(key, r);
         Ok(started)
@@ -692,8 +770,20 @@ impl Provider for Components {
 
     fn swap(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
         let key = (set.manifest.full_id(), component.id.clone());
-        let staged = self.staged.get(&key).ok_or("nothing is staged")?;
-        self.swap_to(&staged.entries)
+        let old = self.running.get(&key).map(|component| component.backend.clone());
+        if let Some(old) = &old {
+            old.pause_service(true);
+        }
+        let swapped = match self.staged.get(&key) {
+            Some(staged) => self.swap_to(&staged.entries),
+            None => Err("nothing is staged".into()),
+        };
+        if swapped.is_err()
+            && let Some(old) = &old
+        {
+            old.pause_service(false);
+        }
+        swapped
     }
 
     fn commit(&mut self, set: &Planned, component: &Component) {

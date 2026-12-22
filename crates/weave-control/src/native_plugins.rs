@@ -54,6 +54,26 @@ fn providers() -> Vec<ProviderKind> {
     p
 }
 
+/// How long one plugin RPC may wait: 300 s by default, overridable with
+/// `WEAVE_PLUGIN_RPC_TIMEOUT_MS` or `WEAVE_PLUGIN_RPC_TIMEOUT_SECS` (long
+/// indexing or embedding calls legitimately run past the old 30 s cap).
+fn plugin_rpc_timeout() -> std::time::Duration {
+    if let Ok(text) = std::env::var("WEAVE_PLUGIN_RPC_TIMEOUT_MS")
+        && let Ok(ms) = text.trim().parse::<u64>()
+        && ms > 0
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    if let Ok(text) = std::env::var("WEAVE_PLUGIN_RPC_TIMEOUT_SECS")
+        && let Ok(seconds) = text.trim().parse::<f64>()
+        && seconds.is_finite()
+        && seconds > 0.0
+    {
+        return std::time::Duration::from_secs_f64(seconds);
+    }
+    std::time::Duration::from_secs(300)
+}
+
 impl Plugins {
     pub(crate) fn new(
         registry: weave_provider::Registry,
@@ -159,6 +179,7 @@ impl Plugins {
         self.seen_roots.extend(roots.iter().cloned());
         self.seen_roots.sort();
         self.seen_roots.dedup();
+        let mut provision_errors: Vec<J> = Vec::new();
         if self.auto_provision && !self.host.catalog.is_empty() {
             for candidate in weave_plugin::manifest::discover(&roots, self.host.info.policy)
                 .into_iter()
@@ -168,8 +189,13 @@ impl Plugins {
                 if self.host.catalog.pairing(&id, &candidate.version).is_some()
                     && !candidate.requires.is_empty()
                     && !self.host.loaded.contains_key(&id)
+                    && let Err(error) = self.ensure(&id)
                 {
-                    let _ = self.ensure(&id);
+                    provision_errors.push(json!({
+                        "id": id,
+                        "code": error.code,
+                        "message": error.message,
+                    }));
                 }
             }
             if let Some(provisioning) = &self.provisioning {
@@ -185,13 +211,21 @@ impl Plugins {
                 self.refused.remove(&s.id);
             }
         }
-        Ok(report.to_json())
+        let mut out = report.to_json();
+        if !provision_errors.is_empty() {
+            out["provision_errors"] = J::Array(provision_errors);
+        }
+        Ok(out)
     }
 
     pub(crate) fn set_provisioning(&mut self, provisioning: Provisioning) {
         self.host.catalog = provisioning.catalog.clone();
         self.provisioning = Some(provisioning);
         self.auto_provision = false;
+    }
+
+    pub(crate) fn set_auto_provision(&mut self, enabled: bool) {
+        self.auto_provision = enabled;
     }
 
     pub(crate) fn install(&self, id: &str) -> Result<J, RpcError> {
@@ -285,8 +319,9 @@ impl Plugins {
         let owner = self.host.rpc_owner(prefix)?;
         let service = self.host.loaded[owner].components.iter().find(|c| c.component.service)?;
         let endpoint = self.components.backend_for(owner, &service.component.id)?.service_endpoint()?;
+        let timeout = plugin_rpc_timeout();
         Some(Arc::new(move |method, params, cancelled| {
-            endpoint.call(method, params, cancelled, std::time::Duration::from_secs(30)).map_err(|error| {
+            endpoint.call(method, params, cancelled, timeout).map_err(|error| {
                 let code = error["code"].as_i64().unwrap_or(RpcError::INTERNAL);
                 let message = error["message"].as_str().unwrap_or("plugin RPC failed");
                 RpcError { code, message: message.to_string(), data: error.get("data").cloned() }

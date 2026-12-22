@@ -675,6 +675,10 @@ function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
   const queue: Frame[] = [];
   const reader = new FrameReader();
   const pendingRpcs = new Map<number, AbortController>();
+  const rpcQueue: { header: Record<string, any>; abort: AbortController }[] = [];
+  let rpcActive = 0;
+  const RPC_LIMIT = 8;
+  let eventTail: Promise<void> = Promise.resolve();
   const pendingControl = new Map<number, (response: Record<string, any>) => void>();
   let nextControl = 0;
   let cancelled = false;
@@ -820,11 +824,9 @@ function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
     busy = false;
   }
 
-  async function rpc(header: Record<string, any>): Promise<void> {
-    if (!service || !Number.isSafeInteger(header.id) || pendingRpcs.has(header.id)) return;
+  async function rpc(header: Record<string, any>, abort: AbortController): Promise<void> {
+    if (!service) return;
     const id = header.id;
-    const abort = new AbortController();
-    pendingRpcs.set(id, abort);
     try {
       const result = await service.rpc(String(header.method), header.params, abort.signal,
         (method, params) => control(method, params, abort.signal));
@@ -835,6 +837,25 @@ function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
     } finally {
       pendingRpcs.delete(id);
     }
+  }
+
+  function pumpRpc(): void {
+    while (rpcActive < RPC_LIMIT && rpcQueue.length > 0) {
+      const job = rpcQueue.shift()!;
+      rpcActive++;
+      void rpc(job.header, job.abort).finally(() => {
+        rpcActive--;
+        pumpRpc();
+      });
+    }
+  }
+
+  function enqueueRpc(header: Record<string, any>): void {
+    if (!service || !Number.isSafeInteger(header.id) || pendingRpcs.has(header.id)) return;
+    const abort = new AbortController();
+    pendingRpcs.set(header.id, abort);
+    rpcQueue.push({ header, abort });
+    pumpRpc();
   }
 
   function control(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
@@ -869,12 +890,19 @@ function serveNodes(nodes: NodeDef[], service?: ServiceOptions): void {
     for (const frame of reader.push(chunk)) {
       // A cancel arrives while a compute runs: it is noticed at once.
       if (frame.header.op === "cancel") cancelled = true;
-      else if (frame.header.op === "rpc" && service) void rpc(frame.header);
+      else if (frame.header.op === "rpc" && service) enqueueRpc(frame.header);
       else if (frame.header.op === "rpc_cancel" && service) pendingRpcs.get(frame.header.id)?.abort();
       else if (frame.header.op === "control_result" && service) pendingControl.get(frame.header.id)?.(frame.header.response);
       else if (frame.header.op === "control_event" && service?.event) {
-        const event = service.event;
-        void Promise.resolve().then(() => event(frame.header.event)).catch(console.error);
+        const handler = service.event;
+        const value = frame.header.event;
+        eventTail = eventTail.then(async () => {
+          try {
+            await handler(value);
+          } catch (error) {
+            console.error(error);
+          }
+        });
       }
       else queue.push(frame);
     }

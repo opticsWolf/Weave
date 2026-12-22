@@ -189,6 +189,8 @@ class _Channel:
         self._lock = threading.Lock()
         self._rpc_lock = threading.Lock()
         self._rpc: Dict[int, threading.Event] = {}
+        self._rpc_queue: "queue.Queue[Any]" = queue.Queue()
+        self._event_queue: "queue.Queue[Any]" = queue.Queue()
         self.rpc_handler = None
         self.event_handler = None
         self._control_next = 0
@@ -198,9 +200,32 @@ class _Channel:
         with self._lock:
             self.wire.write_frame(self.out, header, payload)
 
-    def start(self) -> None:
+    def start(self, service: bool = False) -> None:
         """Begin reading frames; a ``cancel`` sets :attr:`cancelled` on the way."""
         threading.Thread(target=self._read, name="weave-sdk-reader", daemon=True).start()
+        if service:
+            for index in range(8):
+                threading.Thread(target=self._rpc_loop, name=f"weave-sdk-rpc-{index}",
+                                 daemon=True).start()
+        if self.event_handler is not None:
+            threading.Thread(target=self._event_loop, name="weave-sdk-events", daemon=True).start()
+
+    def _rpc_loop(self) -> None:
+        while True:
+            job = self._rpc_queue.get()
+            if job is None:
+                return
+            self._serve_rpc(*job)
+
+    def _event_loop(self) -> None:
+        while True:
+            value = self._event_queue.get()
+            if value is None:
+                return
+            try:
+                self.event_handler(value)
+            except Exception:  # noqa: BLE001 - one event's failure does not stop delivery
+                traceback.print_exc(file=sys.stderr)
 
     def recv(self) -> Optional[Any]:
         """The next ``(header, payload)`` frame, or ``None`` once input ended."""
@@ -243,7 +268,7 @@ class _Channel:
                 return True
             flag = threading.Event()
             self._rpc[ident] = flag
-        threading.Thread(target=self._serve_rpc, args=(ident, header, flag), daemon=True).start()
+        self._rpc_queue.put((ident, header, flag))
         return True
 
     def _serve_rpc(self, ident: int, header: Dict[str, Any], flag: threading.Event) -> None:
@@ -272,7 +297,7 @@ class _Channel:
             return True
         if op == "control_event":
             if self.event_handler is not None:
-                threading.Thread(target=self.event_handler, args=(header["event"],), daemon=True).start()
+                self._event_queue.put(header.get("event"))
             return True
         return False
 
@@ -291,7 +316,7 @@ class _Channel:
                     response = reply.get(timeout=0.02)
                 except queue.Empty:
                     continue
-                if "error" in response:
+                if response.get("error") is not None:
                     raise RuntimeError(response["error"]["message"])
                 return response["result"]
             self.send({"op": "control_cancel", "id": ident})
@@ -625,7 +650,7 @@ class Worker:
         if self.service and self.contracts is not None:
             hello["contracts"] = self.contracts
         self.send(hello)
-        self.channel.start()
+        self.channel.start(service=self.service)
         try:
             return self._serve()
         finally:

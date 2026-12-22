@@ -105,6 +105,43 @@ test("service RPC and child control replies do not block the frame reader", asyn
   assert.equal(await w.end(), 0);
 });
 
+test("a control reply with a null error is a success", async (t) => {
+  const w = worker(join(here, "service.ts"));
+  t.after(() => w.child.kill());
+  assert.equal((await w.next()).header.revision, "weave-node 2.0");
+  w.send({ op: "rpc", id: 1, method: "silk.null_echo", params: { x: 1 } });
+  const request = (await w.next()).header;
+  assert.equal(request.op, "control");
+  w.send({
+    op: "control_result",
+    id: request.id,
+    response: { jsonrpc: "2.0", id: request.request.id, result: { ok: true }, error: null },
+  });
+  assert.deepEqual((await w.next()).header, { op: "rpc_result", id: 1, result: { ok: true } });
+  assert.equal(await w.end(), 0);
+});
+
+test("control events run in arrival order on one chain", async (t) => {
+  const w = worker(join(here, "service.ts"));
+  t.after(() => w.child.kill());
+  await w.next(); // hello
+  w.send({ op: "control_event", event: { n: 1 } });
+  w.send({ op: "control_event", event: { n: 2 } });
+  const deadline = Date.now() + 8000;
+  let seen = [];
+  for (let id = 1; Date.now() < deadline; id++) {
+    w.send({ op: "rpc", id, method: "events", params: {} });
+    const reply = (await w.next()).header;
+    assert.equal(reply.op, "rpc_result");
+    assert.equal(reply.id, id);
+    seen = reply.result;
+    if (seen.length === 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.deepEqual(seen, [1, 2]);
+  assert.equal(await w.end(), 0);
+});
+
 test("describe answers the kind's declaration", async () => {
   const w = worker(example);
   await w.next(); // hello

@@ -970,12 +970,11 @@ impl Server {
             RoutedRequest { connection: conn, id, cancelled: cancelled.clone(), mcp: is_mcp, batch },
         );
         let tx = self.tx.clone();
-        if let Err(error) = thread::Builder::new().name("weave-plugin-rpc".into()).spawn(move || {
+        let request_id = request;
+        rpc_pool().spawn(move || {
             let result = endpoint(&method, &params, &cancelled);
-            let _ = tx.send(Incoming::Routed { request, result });
-        }) {
-            self.routed_result(request, Err(RpcError::new(RpcError::INTERNAL, error.to_string())));
-        }
+            let _ = tx.send(Incoming::Routed { request: request_id, result });
+        });
         true
     }
 
@@ -1753,11 +1752,20 @@ fn plugin_tool(session: &dyn Session, name: &str) -> Option<(String, PluginRpc)>
     if let Some(endpoint) = plugin_endpoint(session, name) {
         return Some((name.to_string(), endpoint));
     }
-    name.rmatch_indices('_').find_map(|(index, _)| {
+    name.match_indices('_').find_map(|(index, _)| {
         let prefix = &name[..index];
         let endpoint = session.plugin_rpc(prefix)?;
-        Some((format!("{prefix}.{}", name[index + 1..].replace('_', ".")), endpoint))
+        let method = &name[index + 1..];
+        if method.is_empty() {
+            return None;
+        }
+        Some((format!("{prefix}.{method}"), endpoint))
     })
+}
+
+fn rpc_pool() -> &'static crate::work::WorkPool {
+    static POOL: std::sync::OnceLock<crate::work::WorkPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| crate::work::WorkPool::new("weave-plugin-rpc", 16))
 }
 fn error_response(id: J, e: RpcError) -> J {
     json!({"jsonrpc": "2.0", "id": id, "error": e.to_json()})
@@ -2593,6 +2601,39 @@ mod tests {
         let pid = child.id();
         child.wait().expect("the child exits");
         pid
+    }
+
+    #[test]
+    fn mcp_plugin_tool_names_keep_underscores_in_the_plugin_method() {
+        struct Plugins;
+
+        impl Session for Plugins {
+            fn now(&self) -> u64 {
+                0
+            }
+            fn graph(&mut self, _: &mut crate::GraphFn<'_>) -> Result<(), crate::RpcError> {
+                unreachable!("plugin_tool only asks plugin_rpc")
+            }
+            fn plugin_rpc(&self, prefix: &str) -> Option<PluginRpc> {
+                matches!(prefix, "brocart" | "craie" | "my_bro_cart")
+                    .then(|| Arc::new(|method: &str, _: &J, _: &AtomicBool| Ok(json!(method))) as PluginRpc)
+            }
+        }
+
+        let session = Plugins;
+        for (tool, method) in [
+            ("brocart_pin_info", "brocart.pin_info"),
+            ("craie_dead_code", "craie.dead_code"),
+            ("craie_open_items", "craie.open_items"),
+            ("brocart_pin_info_extra", "brocart.pin_info_extra"),
+            ("my_bro_cart_pin_info", "my_bro_cart.pin_info"),
+            ("brocart.pin_info", "brocart.pin_info"),
+        ] {
+            let (found, _) = plugin_tool(&session, tool).unwrap_or_else(|| panic!("{tool} not routed"));
+            assert_eq!(found, method, "{tool}");
+        }
+        assert!(plugin_tool(&session, "brocart_").is_none(), "an empty method is not a tool");
+        assert!(plugin_tool(&session, "nobody_pin_info").is_none());
     }
 
     #[test]

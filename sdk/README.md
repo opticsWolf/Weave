@@ -43,8 +43,8 @@ single source of truth**. The SDKs copy from it, never the other way round:
 | Contract | Revision | What it is | Where the SDKs keep it |
 |---|---|---|---|
 | `weave-node` | **2.0** | what a kernel is: the WIT world, the C ABI, the process frames | `sdk/rust/weave-node/wit/`, `sdk/c/include/weave_node.h`, `sdk/ts/src/index.ts` |
-| `weave-declaration` | 2.0-draft | a node declaration (`weave-declaration-2`) as JSON Schema | the declaration builders in every SDK |
-| `weave-plugin` | 1.1 | `weave-plugin.toml`, a plugin set's manifest | every example set's manifest |
+| `weave-declaration` | **2.0** | a node declaration (`weave-declaration-2`) as JSON Schema | the declaration builders in every SDK |
+| `weave-plugin` | **1.3** | `weave-plugin.toml`, a plugin set's manifest (`[[port_type]]` declarations) | every example set's manifest |
 
 The revision table lives in `crates/weave-contracts/src/lib.rs`: each revision's
 files are embedded with `include_str!`, the digest of a frozen revision is

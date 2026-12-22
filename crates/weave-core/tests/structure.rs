@@ -199,6 +199,14 @@ fn an_edit_of_a_structure_key_reshapes_the_node() {
     eng.events().take_events();
     eng.set_param(m, "count", Value::Int(8)).unwrap();
     assert!(!eng.events().take_events().contains(&Event::Shape(m)), "unchanged facts: no reshape");
+
+    // `facts_after_param` previews another structure key's facts without
+    // touching the node; a key that is not structural leaves its facts as
+    // they are.
+    let current = eng.node(m).unwrap().facts().clone();
+    assert_eq!(eng.facts_after_param(m, "count", &Value::Int(4)), Some(facts(4)));
+    assert_eq!(eng.facts_after_param(m, "other", &Value::Int(4)), Some(current.clone()));
+    assert_eq!(eng.node(m).unwrap().facts(), &current, "the preview did not reshape the node");
 }
 
 #[test]

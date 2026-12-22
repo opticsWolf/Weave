@@ -110,6 +110,25 @@ fn write_set(root: &Path, id: &str) -> PathBuf {
     dir
 }
 
+fn write_typed_set(root: &Path, id: &str, port_types: &str) -> PathBuf {
+    let lib = demo_library();
+    let dir = root.join(id);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let name = lib.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::copy(&lib, dir.join("bin").join(&name)).unwrap();
+    std::fs::write(
+        dir.join("weave-plugin.toml"),
+        format!(
+            "format = \"weave-plugin 1.3\"\n[plugin]\npublisher = \"test\"\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n\n\
+             [capabilities]\nthreads = true\n\n{port_types}\n\
+             [[component]]\nid = \"{id}.kernels\"\nprovider = \"native\"\npath = \"bin/{name}\"\n\
+             contract = \"weave-node 2.0\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
 fn ok(c: &mut Control, s: &mut NativeSession, method: &str, params: J) -> J {
     c.call(s, method, &params).unwrap_or_else(|e| panic!("{method}: {e}"))
 }
@@ -214,6 +233,64 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
         (reports[0]["outcome"].as_str(), reports[0]["swapped"].as_u64()),
         (Some("loaded"), Some(1)),
         "{reports}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn plugin_port_types_register_on_load_unregister_on_unload_and_refuse_a_collision() {
+    let root = fresh("port-types");
+    let port_types = r#"[[port_type]]
+name = "okf_graph"
+base = "dict"
+description = "An OKF graph handle."
+encoding = "{\"path\": \"graph.okf\"}"
+required_keys = ["path"]
+schema = "schemas/okf_graph.json"
+"#;
+    write_typed_set(&root, "typed", port_types);
+    let mut c = Control::new().with_drafts(true);
+    let mut s = NativeSession::with_plugins(vec![root.clone()], None, true, None).unwrap();
+    let report = ok(&mut c, &mut s, "plugins.load", json!({}));
+    assert_eq!(report["loaded"], json!(["test/typed"]), "{report}");
+
+    let types = ok(&mut c, &mut s, "types.describe", json!({"only": ["okf_graph"]}));
+    let graph = &types["types"]["okf_graph"];
+    assert_eq!(graph["description"], "An OKF graph handle.");
+    assert_eq!(graph["encoding"], "{\"path\": \"graph.okf\"}");
+    assert_eq!(graph["required_keys"], json!(["path"]));
+    assert_eq!(graph["schema"], "schemas/okf_graph.json");
+    assert_eq!(graph["casts"]["dict"], "lossless");
+
+    let out = ok(&mut c, &mut s, "plugins.unload", json!({"set": "typed"}));
+    assert_eq!(out["set"], "test/typed", "{out}");
+    assert!(
+        c.call(&mut s, "types.describe", &json!({"only": ["okf_graph"]})).is_err(),
+        "unloading the set takes its port type back"
+    );
+    let report = ok(&mut c, &mut s, "plugins.load", json!({}));
+    assert_eq!(report["loaded"], json!(["test/typed"]), "the unloaded set loads again: {report}");
+    assert!(
+        ok(&mut c, &mut s, "types.describe", json!({"only": ["okf_graph"]}))["types"]
+            .get("okf_graph")
+            .is_some()
+    );
+
+    write_typed_set(&root, "clash", port_types);
+    let report = ok(&mut c, &mut s, "plugins.load", json!({}));
+    let clash = report["sets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|set| set["id"] == "test/clash")
+        .unwrap_or_else(|| panic!("no clash line: {report}"));
+    assert_eq!(clash["outcome"], "refused", "{clash}");
+    let findings = clash["findings"].to_string();
+    assert!(
+        findings.contains("WL330")
+            && findings.contains("okf_graph")
+            && findings.contains("already registered"),
+        "{clash}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

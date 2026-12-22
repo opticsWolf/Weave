@@ -227,6 +227,57 @@ fn process_ops(rev: &weave_contracts::Revision) -> std::collections::BTreeSet<St
 }
 
 #[test]
+fn one_three_adds_port_type_declarations_and_declaration_two_is_stable() {
+    let strict = Policy::default();
+    let plugin = bind_str("weave-plugin 1.3", strict).unwrap().revision;
+    assert_eq!((plugin.status, plugin.frozen.is_some()), (Status::Stable, true));
+    assert!(plugin.file("manifest.schema.json").unwrap().contains("\"port_type\""));
+
+    let schema: serde_json::Value =
+        serde_json::from_str(plugin.file("manifest.schema.json").unwrap()).unwrap();
+    let port_type = &schema["properties"]["port_type"];
+    assert_eq!(port_type["type"], "array");
+    assert_eq!(port_type["items"]["required"], serde_json::json!(["name"]));
+    assert_eq!(port_type["items"]["properties"]["name"]["pattern"], "^[a-z][a-z0-9_]*$");
+
+    let one_two = bind_str("weave-plugin 1.2", strict).unwrap().revision;
+    let pattern = &schema_pattern(one_two.file("manifest.schema.json").unwrap());
+    assert!(pattern.contains(r"2\.[0-9]+"), "1.2 accepts weave-node 2.x: {pattern}");
+
+    let declaration = bind_str("weave-declaration 2.0", strict).unwrap().revision;
+    assert_eq!((declaration.status, declaration.frozen.is_some()), (Status::Stable, true));
+    assert!(declaration.file("declaration.schema.json").is_some());
+}
+
+/// Every `"pattern"` in *schema* that mentions `weave-node` 1.4's old range.
+fn schema_pattern(text: &str) -> String {
+    let schema: serde_json::Value = serde_json::from_str(text).unwrap();
+    let mut found = String::new();
+    fn walk(value: &serde_json::Value, found: &mut String) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(pattern) = map.get("pattern").and_then(serde_json::Value::as_str)
+                    && pattern.contains("weave-node")
+                {
+                    found.push_str(pattern);
+                }
+                for child in map.values() {
+                    walk(child, found);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    walk(child, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&schema, &mut found);
+    found
+}
+
+#[test]
 fn one_four_adds_only_a_process_binding() {
     let revision = bind_str("weave-node 1.4", Policy::default()).unwrap().revision;
     assert_eq!(current("weave-node").unwrap().name(), "weave-node 2.0");

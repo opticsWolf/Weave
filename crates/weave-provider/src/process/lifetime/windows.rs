@@ -3,41 +3,37 @@
 
 //! Create a child directly in its job. A host exit during process creation
 //! cannot leave a running child between spawn and job assignment.
+//!
+//! The child is spawned suspended through `std::process::Command` (so the
+//! command's own `current_dir`, environment and `env_clear` are honoured
+//! exactly as the standard library resolves them), assigned to the job,
+//! then resumed. A host exit before the job assignment leaves only a
+//! suspended process, never a running one.
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
-use std::marker::PhantomData;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::os::windows::process::ExitStatusExt;
-use std::process::{Command, ExitStatus};
-use std::ptr::{null, null_mut};
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command, Stdio};
 
-use windows_sys::Win32::Foundation::{
-    DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
-};
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::JobObjects::{
-    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
-use windows_sys::Win32::System::Pipes::CreatePipe;
-use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-    GetCurrentProcess, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject,
-};
+
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtResumeProcess(process_handle: HANDLE) -> i32;
+}
 
 pub(in crate::process) type ChildInput = File;
 
 pub(in crate::process) struct ManagedChild {
-    process: OwnedHandle,
+    child: Child,
     _job: OwnedHandle,
     pid: u32,
     pub stdin: Option<File>,
@@ -50,81 +46,48 @@ impl ManagedChild {
         self.pid
     }
 
-    pub fn kill(&self) -> io::Result<()> {
-        check(unsafe { TerminateProcess(self.process.as_raw_handle(), 1) })
+    pub fn kill(&mut self) -> io::Result<()> {
+        self.child.kill()
     }
 
-    pub fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
-        self.wait_for(0)
+    pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
     }
 
-    pub fn wait(&self) -> io::Result<ExitStatus> {
-        self.wait_for(INFINITE)?.ok_or_else(|| io::Error::other("process wait timed out"))
-    }
-
-    fn wait_for(&self, timeout: u32) -> io::Result<Option<ExitStatus>> {
-        match unsafe { WaitForSingleObject(self.process.as_raw_handle(), timeout) } {
-            WAIT_OBJECT_0 => {
-                let mut code = 0;
-                check(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) })?;
-                Ok(Some(ExitStatus::from_raw(code)))
-            }
-            WAIT_TIMEOUT => Ok(None),
-            _ => Err(io::Error::last_os_error()),
-        }
+    pub fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+        self.child.wait()
     }
 }
 
-pub(in crate::process) fn spawn(command: Command, pipe_stderr: bool) -> io::Result<ManagedChild> {
+pub(in crate::process) fn spawn(mut command: Command, pipe_stderr: bool) -> io::Result<ManagedChild> {
     let job = job()?;
-    let (child_in, parent_in) = pipe(false)?;
-    let (parent_out, child_out) = pipe(true)?;
-    let (parent_err, child_err) = if pipe_stderr {
-        let (parent, child) = pipe(true)?;
-        (Some(parent), child)
-    } else {
-        (None, inherit_stderr()?)
-    };
-    let jobs = [job.as_raw_handle()];
-    let inherited = [child_in.as_raw_handle(), child_out.as_raw_handle(), child_err.as_raw_handle()];
-    let attributes = Attributes::new(&jobs, &inherited)?;
-    let mut startup = STARTUPINFOEXW::default();
-    startup.StartupInfo.cb = std::mem::size_of_val(&startup) as u32;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    [startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError] =
-        inherited;
-    startup.lpAttributeList = attributes.ptr;
-    let mut process = PROCESS_INFORMATION::default();
-    let mut arguments = command_line(&command)?;
-    let environment = environment(&command);
-    check(unsafe {
-        CreateProcessW(
-            null(),
-            arguments.as_mut_ptr(),
-            null(),
-            null(),
-            1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-            environment.as_ptr().cast(),
-            null(),
-            &startup.StartupInfo,
-            &mut process,
-        )
-    })?;
-    let process_handle = unsafe { OwnedHandle::from_raw_handle(process.hProcess) };
-    drop(unsafe { OwnedHandle::from_raw_handle(process.hThread) });
-    Ok(ManagedChild {
-        process: process_handle,
-        _job: job,
-        pid: process.dwProcessId,
-        stdin: Some(parent_in.into()),
-        stdout: Some(parent_out.into()),
-        stderr: parent_err.map(File::from),
-    })
+    command
+        .creation_flags(CREATE_SUSPENDED)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(if pipe_stderr { Stdio::piped() } else { Stdio::inherit() });
+    let mut child = command.spawn()?;
+    let process = child.as_raw_handle();
+    if let Err(error) = check(unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) }) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
+    let status = unsafe { NtResumeProcess(process) };
+    if status < 0 {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::other(format!("could not resume the child process (NTSTATUS {status:#x})")));
+    }
+    let pid = child.id();
+    let stdin = child.stdin.take().map(|input| File::from(OwnedHandle::from(input)));
+    let stdout = child.stdout.take().map(|output| File::from(OwnedHandle::from(output)));
+    let stderr = child.stderr.take().map(|errors| File::from(OwnedHandle::from(errors)));
+    Ok(ManagedChild { child, _job: job, pid, stdin, stdout, stderr })
 }
 
 fn job() -> io::Result<OwnedHandle> {
-    let raw = unsafe { CreateJobObjectW(null(), null()) };
+    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if raw.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -143,145 +106,46 @@ fn job() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-fn pipe(parent_reads: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
-    let mut read = null_mut();
-    let mut write = null_mut();
-    let inherit = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: null_mut(),
-        bInheritHandle: 1,
-    };
-    check(unsafe { CreatePipe(&mut read, &mut write, &inherit, 0) })?;
-    let read = unsafe { OwnedHandle::from_raw_handle(read) };
-    let write = unsafe { OwnedHandle::from_raw_handle(write) };
-    let parent = if parent_reads { &read } else { &write };
-    check(unsafe { SetHandleInformation(parent.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) })?;
-    Ok((read, write))
-}
-
-fn inherit_stderr() -> io::Result<OwnedHandle> {
-    let stderr = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-    let null_file;
-    let stderr = if stderr.is_null() || stderr == INVALID_HANDLE_VALUE {
-        null_file = OpenOptions::new().write(true).open("NUL")?;
-        null_file.as_raw_handle()
-    } else {
-        stderr
-    };
-    let this = unsafe { GetCurrentProcess() };
-    let mut duplicate = null_mut();
-    check(unsafe { DuplicateHandle(this, stderr, this, &mut duplicate, 0, 1, DUPLICATE_SAME_ACCESS) })?;
-    Ok(unsafe { OwnedHandle::from_raw_handle(duplicate) })
-}
-
-struct Attributes<'a> {
-    _storage: Vec<usize>,
-    _handles: PhantomData<&'a [HANDLE]>,
-    ptr: LPPROC_THREAD_ATTRIBUTE_LIST,
-}
-
-impl<'a> Attributes<'a> {
-    fn new(jobs: &'a [HANDLE], inherited: &'a [HANDLE]) -> io::Result<Self> {
-        let mut bytes = 0;
-        // The size query is expected to return ERROR_INSUFFICIENT_BUFFER.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes) };
-        if bytes == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut storage = vec![0usize; bytes.div_ceil(std::mem::size_of::<usize>())];
-        let ptr = storage.as_mut_ptr().cast();
-        check(unsafe { InitializeProcThreadAttributeList(ptr, 2, 0, &mut bytes) })?;
-        let list = Self { _storage: storage, _handles: PhantomData, ptr };
-        list.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs)?;
-        list.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited)?;
-        Ok(list)
-    }
-
-    fn set(&self, attribute: u32, handles: &'a [HANDLE]) -> io::Result<()> {
-        check(unsafe {
-            UpdateProcThreadAttribute(
-                self.ptr,
-                0,
-                attribute as usize,
-                handles.as_ptr().cast(),
-                std::mem::size_of_val(handles),
-                null_mut(),
-                null(),
-            )
-        })
-    }
-}
-
-impl Drop for Attributes<'_> {
-    fn drop(&mut self) {
-        unsafe { DeleteProcThreadAttributeList(self.ptr) };
-    }
-}
-
-fn command_line(command: &Command) -> io::Result<Vec<u16>> {
-    const QUOTE: u16 = b'"' as u16;
-    const SLASH: u16 = b'\\' as u16;
-    let mut quoted = Vec::new();
-    for argument in std::iter::once(command.get_program()).chain(command.get_args()) {
-        if !quoted.is_empty() {
-            quoted.push(b' ' as u16);
-        }
-        quoted.push(QUOTE);
-        let mut slashes = 0;
-        for unit in argument.encode_wide() {
-            match unit {
-                0 => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "a process argument contains NUL",
-                    ));
-                }
-                SLASH => slashes += 1,
-                _ => {
-                    if unit == QUOTE {
-                        slashes = 2 * slashes + 1;
-                    }
-                    quoted.resize(quoted.len() + slashes, SLASH);
-                    slashes = 0;
-                    quoted.push(unit);
-                }
-            }
-        }
-        quoted.resize(quoted.len() + 2 * slashes, SLASH);
-        quoted.push(QUOTE);
-    }
-    quoted.push(0);
-    Ok(quoted)
-}
-
-fn environment(command: &Command) -> Vec<u16> {
-    let key = |name: &OsStr| name.to_string_lossy().to_uppercase();
-    let mut inherited =
-        std::env::vars_os().map(|(name, value)| (key(&name), (name, value))).collect::<BTreeMap<_, _>>();
-    for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => {
-                inherited.insert(key(name), (name.to_owned(), value.to_owned()));
-            }
-            None => {
-                inherited.remove(&key(name));
-            }
-        }
-    }
-    let mut block = Vec::new();
-    for (name, value) in inherited.into_values() {
-        block.extend(name.encode_wide());
-        block.push(b'=' as u16);
-        block.extend(value.encode_wide());
-        block.push(0);
-    }
-    if block.is_empty() {
-        block.push(0);
-    }
-    block.push(0);
-    block
-}
-
 fn check(result: i32) -> io::Result<()> {
     if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    fn run(command: Command) -> String {
+        let mut child = spawn(command, false).expect("spawn");
+        let mut out = String::new();
+        child.stdout.take().expect("piped stdout").read_to_string(&mut out).expect("read stdout");
+        let status = child.wait().expect("wait");
+        assert!(status.success(), "{status}: {out}");
+        out
+    }
+
+    #[test]
+    fn spawn_honours_current_dir_and_env_clear() {
+        let dir = std::env::temp_dir().join(format!("weave-windows-spawn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut cd = Command::new("cmd");
+        cd.args(["/C", "cd"]);
+        cd.current_dir(&dir).env_clear();
+        let shown = run(cd);
+        let want = dir.to_string_lossy().to_lowercase();
+        assert!(shown.to_lowercase().contains(&want), "current_dir {want:?} not in {shown:?}");
+
+        let mut set = Command::new("cmd");
+        set.args(["/C", "set"]);
+        set.env_clear().env("ONLY_VAR", "yes");
+        let listed = run(set);
+        assert!(listed.lines().any(|line| line == "ONLY_VAR=yes"), "{listed:?}");
+        assert!(
+            !listed.lines().any(|line| line.to_ascii_uppercase().starts_with("PATH=")),
+            "env_clear inherited PATH: {listed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

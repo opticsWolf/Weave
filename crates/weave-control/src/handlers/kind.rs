@@ -195,6 +195,7 @@ fn type_description(name: &str) -> String {
         "bytes" => "Raw byte buffer.".into(),
         "filepath" => "Path to a file.".into(),
         "dirpath" => "Path to a folder.".into(),
+        "dirpath_list" => "List of folder paths.".into(),
         "pathbase" => "Path to a file or a folder.".into(),
         "datetime" => "Date and time.".into(),
         "color" => "Colour value.".into(),
@@ -220,12 +221,25 @@ fn type_encoding(name: &str) -> String {
         "bytes" => "\"aGVsbG8=\"".into(),
         "filepath" => "\"C:/tmp/data.txt\"".into(),
         "dirpath" => "\"C:/tmp\"".into(),
+        "dirpath_list" => "[\"C:/tmp/a\", \"C:/tmp/b\"]".into(),
         "pathbase" => "\"C:/tmp/data.txt\"".into(),
         "datetime" => "\"2026-01-02T03:04:05\"".into(),
         "color" => "\"#336699\"".into(),
         "exec" => "null".into(),
         _ => "null".into(),
     }
+}
+
+/// Whether a cast from *source* to *target* widens without losing
+/// information (a numeric widening or a primitive rendered as text).
+fn widening(source: &str, target: &str) -> bool {
+    matches!(
+        (source, target),
+        ("bool", "int" | "float" | "string")
+            | ("int", "float" | "string")
+            | ("float", "string")
+            | ("filepath" | "dirpath" | "pathbase" | "dirpath_list", "string")
+    )
 }
 
 /// The note `kind.describe`'s `types` and `types.describe` give for one
@@ -242,9 +256,18 @@ pub(crate) fn type_note(types: &TypeRegistry, id: i32) -> J {
         let kind = match conv {
             Conversion::Keep => "lossless",
             Conversion::Cast(Cast::PassThrough) => "lossless",
-            Conversion::Cast(_) => {
-                if target == types.resolve("ndarray") && name != "ndarray" && name != "dataframe" {
+            Conversion::Cast(Cast::Native(_)) => {
+                if target_name == "ndarray" && name != "ndarray" && name != "dataframe" {
                     "elementwise"
+                } else {
+                    "lossless"
+                }
+            }
+            Conversion::Cast(Cast::Host) => {
+                if target_name == "ndarray" && name != "ndarray" && name != "dataframe" {
+                    "elementwise"
+                } else if widening(&name, &target_name) {
+                    "lossless"
                 } else {
                     "lossy"
                 }
@@ -252,12 +275,22 @@ pub(crate) fn type_note(types: &TypeRegistry, id: i32) -> J {
         };
         casts.insert(target_name, json!(kind));
     }
-    json!({
-        "description": type_description(&name),
-        "encoding": type_encoding(&name),
+    let meta = types.meta(id);
+    let description = meta.and_then(|m| m.description.clone()).unwrap_or_else(|| type_description(&name));
+    let encoding = meta.and_then(|m| m.encoding.clone()).unwrap_or_else(|| type_encoding(&name));
+    let mut out = json!({
+        "description": description,
+        "encoding": encoding,
         "casts": casts,
         "generic": id == GENERIC,
-    })
+    });
+    if let Some(meta) = meta {
+        out["required_keys"] = json!(meta.required_keys);
+        if let Some(schema) = &meta.schema {
+            out["schema"] = json!(schema);
+        }
+    }
+    out
 }
 
 fn type_notes(s: &mut dyn Session, names: &[String]) -> Result<J, RpcError> {
@@ -267,7 +300,17 @@ fn type_notes(s: &mut dyn Session, names: &[String]) -> Result<J, RpcError> {
     let mut out = Map::new();
     s.graph(&mut |eng, _doc| {
         for name in names {
-            let id = eng.types.resolve(name);
+            let key = name.to_lowercase();
+            let id = match key.as_str() {
+                "generic" | "any" => GENERIC,
+                _ => eng
+                    .types
+                    .lookup(name)
+                    .ok_or_else(|| RpcError::params(format!("kind.describe: unknown port type {name:?}")))?,
+            };
+            if id != GENERIC && eng.types.name(id).to_lowercase() != key {
+                return Err(RpcError::params(format!("kind.describe: unknown port type {name:?}")));
+            }
             out.insert(name.clone(), type_note(&eng.types, id));
         }
         Ok(())

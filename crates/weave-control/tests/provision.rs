@@ -3,10 +3,13 @@
 
 #![cfg(feature = "plugins")]
 
+use semver::Version;
 use serde_json::{Value as J, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use weave_contracts::Policy;
 use weave_control::Control;
 use weave_control::native::NativeSession;
 use weave_plugin::provision::{Catalog, Provisioning};
@@ -223,4 +226,74 @@ fn load_refuses_a_pairing_that_conflicts_with_another_loaded_set() {
             && text.contains("fixture/craie 0.1.1 provides craie-rpc 2"),
         "{report}"
     );
+}
+
+#[test]
+fn a_weave_control_1_1_pairing_binds_only_when_drafts_are_enabled() {
+    let root = scratch("weave-control-1-1");
+    let craie = manifest("craie", "0.1.1", "");
+    write_set(&root.join("sets"), "craie", &craie);
+    let mut pairing = entry(&root, "craie", "0.1.1", &craie);
+    pairing["contracts"]["weave-control"] = json!("1.1");
+    let catalog =
+        Catalog::parse(&json!({"format":"weave-plugin-catalog-1","plugins":[pairing]}).to_string()).unwrap();
+    catalog.check().unwrap();
+    let (parsed, findings) = weave_plugin::manifest::parse(&craie, Policy::default());
+    assert!(findings.is_empty(), "{findings:?}");
+    let parsed = parsed.unwrap();
+    let provisioning = Provisioning { catalog, root: root.join("installed") };
+    let weave = Version::new(0, 2, 6);
+    let none = BTreeMap::new();
+    let strict = provisioning.ensure(&parsed, &weave, &none, &none, Policy::default()).unwrap_err();
+    assert!(strict.contains("weave-control 1.1") && strict.contains("1.0"), "{strict}");
+    provisioning
+        .ensure(&parsed, &weave, &none, &none, Policy { drafts: true })
+        .expect("with drafts the host serves weave-control 1.1");
+}
+
+#[test]
+fn ensure_installs_transitive_requirements_of_an_installed_unloaded_plugin() {
+    let root = scratch("transitive-installed");
+    let silk = manifest("silk", "0.6.0", "requires = [\"fixture/craie >=0.1,<0.2\"]");
+    write_set(&root.join("sets"), "silk", &silk);
+    let craie = manifest("craie", "0.1.1", "");
+    write_set(&root.join("installed/fixture"), "craie", &craie);
+    let mut craie_entry = entry(&root, "craie", "0.1.1", &craie);
+    craie_entry["requires"] = json!({"fixture/base": ">=0.1,<0.2"});
+    let base = manifest("base", "0.1.1", "");
+    let base_entry = entry(&root, "base", "0.1.1", &base);
+    let (mut control, mut session) = session(&root, vec![craie_entry, base_entry]);
+    let ensured = control.call(&mut session, "plugins.ensure", &json!({"set":"fixture/silk"})).unwrap();
+    assert_eq!(ensured["installed"].as_array().unwrap().len(), 1, "{ensured}");
+    let base_manifest = root.join("installed/fixture/base/weave-plugin.toml");
+    assert!(base_manifest.is_file(), "the installed unloaded set's requirement was installed");
+    assert!(std::fs::read_to_string(base_manifest).unwrap().contains("\"0.1.1\""));
+}
+
+#[test]
+fn load_reports_auto_provision_failures_instead_of_swallowing_them() {
+    let root = scratch("auto-provision-error");
+    let silk = manifest("silk", "0.6.0", "requires = [\"fixture/craie >=0.1,<0.2\"]");
+    write_set(&root.join("sets"), "silk", &silk);
+    let craie = manifest("craie", "0.1.1", "");
+    let craie_entry = entry(&root, "craie", "0.1.1", &craie);
+    let mut silk_entry = entry(&root, "silk", "0.6.0", &silk);
+    silk_entry["requires"] = json!({"fixture/craie": ">=0.1,<0.2"});
+    let archive = root.join("craie-0.1.1.zip");
+    let mut bytes = std::fs::read(&archive).unwrap();
+    bytes.extend_from_slice(b"corrupt");
+    std::fs::write(&archive, bytes).unwrap();
+    let (mut control, mut session) = session(&root, vec![craie_entry, silk_entry]);
+    session.set_plugin_auto_provision(true).unwrap();
+    let report = control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    let errors = report["provision_errors"].as_array().unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        errors.iter().any(|error| {
+            error["id"] == "fixture/silk"
+                && error["message"].as_str().is_some_and(|message| message.contains("SHA-256 mismatch"))
+        }),
+        "{report}"
+    );
+    assert!(report["refused"].as_array().unwrap().contains(&json!("fixture/silk")), "{report}");
+    assert!(report["sets"].to_string().contains("WL306"), "{report}");
 }

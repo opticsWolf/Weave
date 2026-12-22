@@ -68,8 +68,8 @@ pub fn is_scratch(id: &str) -> bool {
 /// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
 pub const UNREVIEWED: &str = "unreviewed";
 pub use manifest::{
-    Component, FILE_NAME, FIRST_PARTY, FoundSet, LOCAL_PUBLISHER, Manifest, ProviderKind, StaticBuild,
-    discover, full_id, parse, split_id,
+    Component, FILE_NAME, FIRST_PARTY, FoundSet, LOCAL_PUBLISHER, Manifest, PortTypeDecl, ProviderKind,
+    StaticBuild, discover, full_id, parse, split_id,
 };
 pub use namespace::Namespaces;
 pub use resolve::{HostInfo, Planned, Resolution, resolve};
@@ -108,6 +108,16 @@ pub trait Provider {
     fn instantiate(&mut self, set: &Planned, component: &Component) -> Result<Started, String>;
     /// Step 5: make *kinds* available (they are claimed already).
     fn register(&mut self, set: &Planned, component: &Component, kinds: &[String]) -> Result<(), String>;
+    /// Register the set's `[[port_type]]` declarations into the attached
+    /// engine(s) before its components start. A collision or unknown base
+    /// refuses the load (`WL330`); [`Provider::unregister_port_types`] takes
+    /// them back when the set is refused.
+    fn register_port_types(&mut self, _set: &Planned, _types: &[PortTypeDecl]) -> Result<(), String> {
+        Ok(())
+    }
+    /// Take back the types [`Provider::register_port_types`] registered for
+    /// *set* (a refused load or an unload).
+    fn unregister_port_types(&mut self, _set: &Planned) {}
     /// Take back what [`Provider::instantiate`] and [`Provider::register`]
     /// did for *component*: its set was refused after it started.
     fn discard(&mut self, set: &Planned, component: &Component);

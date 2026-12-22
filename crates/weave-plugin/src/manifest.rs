@@ -113,6 +113,17 @@ pub struct TypeDecl {
     pub description: Option<String>,
 }
 
+/// A port type the set registers (`[[port_type]]`, `weave-plugin 1.3`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortTypeDecl {
+    pub name: String,
+    pub base: Option<String>,
+    pub description: Option<String>,
+    pub encoding: Option<String>,
+    pub required_keys: Vec<String>,
+    pub schema: Option<String>,
+}
+
 /// The publisher of a 1.0 manifest, which names none.
 pub const LOCAL_PUBLISHER: &str = "local";
 
@@ -142,6 +153,8 @@ pub struct Manifest {
     pub capabilities: Capabilities,
     pub components: Vec<Component>,
     pub types: Vec<TypeDecl>,
+    /// `[[port_type]]` (`weave-plugin 1.3`): types the host registers on load.
+    pub port_types: Vec<PortTypeDecl>,
     pub state_manifest: Option<String>,
     pub provenance: Option<J>,
     /// `[build.static]`: the crate `weave-dev compile` links in instead of
@@ -184,6 +197,10 @@ impl Manifest {
             })).collect::<Vec<_>>(),
             "types": self.types.iter().map(|t| json!({
                 "name": t.name, "schema": t.schema, "arrow": t.arrow, "base": t.base, "description": t.description,
+            })).collect::<Vec<_>>(),
+            "port_types": self.port_types.iter().map(|t| json!({
+                "name": t.name, "base": t.base, "description": t.description,
+                "encoding": t.encoding, "required_keys": t.required_keys, "schema": t.schema,
             })).collect::<Vec<_>>(),
             "state_manifest": self.state_manifest,
             "provenance": self.provenance,
@@ -240,6 +257,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL327", Severity::Error, "the release catalog pairing is incompatible"),
     ("WL328", Severity::Warning, "a native UI surface or control uses its fallback"),
     ("WL329", Severity::Error, "an unsupported UI contract or missing RPC binding"),
+    (
+        "WL330",
+        Severity::Error,
+        "a port type declaration is invalid, or a port type collides with another type",
+    ),
 ];
 
 /// `"acme/tools"`.
@@ -380,6 +402,8 @@ struct RawManifest {
     #[serde(default)]
     types: Raw<BTreeMap<String, Raw<RawType>>>,
     #[serde(default)]
+    port_type: Raw<Vec<Raw<RawPortType>>>,
+    #[serde(default)]
     build: Raw<RawBuild>,
     #[serde(default)]
     lint: Raw<RawLint>,
@@ -475,6 +499,23 @@ struct RawType {
     description: Raw<String>,
 }
 
+/// One `[[port_type]]` (`weave-plugin 1.3`).
+#[derive(Default, Deserialize)]
+struct RawPortType {
+    #[serde(default)]
+    name: Raw<String>,
+    #[serde(default)]
+    base: Raw<String>,
+    #[serde(default)]
+    description: Raw<String>,
+    #[serde(default)]
+    encoding: Raw<String>,
+    #[serde(default)]
+    required_keys: Raw<Vec<Raw<String>>>,
+    #[serde(default)]
+    schema: Raw<String>,
+}
+
 /// `[build]`.
 #[derive(Default, Deserialize)]
 struct RawBuild {
@@ -559,13 +600,14 @@ fn join(at: &str, key: &str) -> String {
 
 /// The keys each table of the format knows. Anything else is `WL301`.
 const ROOT_KEYS: &[&str] =
-    &["format", "plugin", "capabilities", "component", "types", "lint", "provenance", "build"];
+    &["format", "plugin", "capabilities", "component", "types", "port_type", "lint", "provenance", "build"];
 const PLUGIN_KEYS: &[&str] = &["id", "version", "weave", "name", "description", "license", "requires"];
 /// 1.1 adds `publisher`: in a 1.0 manifest the key is unknown, not ignored.
 const PLUGIN_KEYS_V11: &[&str] =
     &["publisher", "id", "version", "weave", "name", "description", "license", "requires"];
 const COMPONENT_KEYS: &[&str] = &["id", "provider", "crate", "path", "module", "contract", "nodes", "sha256"];
 const TYPE_KEYS: &[&str] = &["schema", "arrow", "base", "description"];
+const PORT_TYPE_KEYS: &[&str] = &["name", "base", "description", "encoding", "required_keys", "schema"];
 const BUILD_KEYS: &[&str] = &["static"];
 const BUILD_STATIC_KEYS: &[&str] = &["crate", "path"];
 const LINT_KEYS: &[&str] = &["state_manifest"];
@@ -714,9 +756,13 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
     let mut read = Read::new(&raw.written, &raw.plugin);
     let format = read_format(&mut read, raw, policy);
     let m5 = format.minor >= 2;
+    let v13 = format.contract == "weave-plugin" && format.minor >= 3;
     let mut keys = ROOT_KEYS.to_vec();
     if m5 {
         keys.push("ui");
+    }
+    if !v13 {
+        keys.retain(|key| *key != "port_type");
     }
     read.unknown("", &keys);
     let plugin = read_plugin(&mut read, raw, &format);
@@ -727,6 +773,7 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
         read.error("WL326", "plugin.rpc", "an RPC namespace needs a service component");
     }
     let types = read_types(&mut read, raw);
+    let port_types = read_port_types(&mut read, raw, v13);
     let static_build = read_build(&mut read, raw);
     let state_manifest = read_lint(&mut read, raw);
     let provenance = raw.provenance.as_ref().map(to_json);
@@ -752,6 +799,7 @@ fn validate(raw: &RawManifest, policy: Policy) -> (Option<Manifest>, Vec<Finding
         capabilities,
         components,
         types,
+        port_types,
         state_manifest,
         provenance,
         static_build,
@@ -1133,6 +1181,75 @@ fn read_types(read: &mut Read<'_>, raw: &RawManifest) -> Vec<TypeDecl> {
     types
 }
 
+/// `[[port_type]]` (`weave-plugin 1.3`): the port types the set registers.
+fn read_port_types(read: &mut Read<'_>, raw: &RawManifest, enabled: bool) -> Vec<PortTypeDecl> {
+    let mut out = Vec::new();
+    if !enabled {
+        return out;
+    }
+    let items = match &raw.port_type {
+        Raw::Missing => return out,
+        Raw::Wrong => {
+            read.error("WL302", "port_type", "[[port_type]] is an array of tables");
+            return out;
+        }
+        Raw::Value(items) => items,
+    };
+    let mut seen = BTreeSet::new();
+    for (index, item) in items.iter().enumerate() {
+        let location = format!("port_type[{index}]");
+        let Some(decl) = item.value().filter(|_| read.is_table(&location)) else {
+            read.error("WL302", &location, "a port type is a table ([[port_type]])");
+            continue;
+        };
+        read.unknown(&location, PORT_TYPE_KEYS);
+        let name = match read.str(&decl.name, "name", &location, true) {
+            Some(name) => name,
+            None => continue,
+        };
+        let valid_name = name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !valid_name {
+            read.error(
+                "WL330",
+                &format!("{location}.name"),
+                format!("{name:?} is not a port type name (lower-case, as \"okf_graph\")"),
+            );
+            continue;
+        }
+        if !seen.insert(name.to_lowercase()) {
+            read.error("WL330", &format!("{location}.name"), format!("port type {name:?} is declared twice"));
+            continue;
+        }
+        let base = read.str(&decl.base, "base", &location, false).and_then(|base| {
+            let valid = base.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                && base.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if valid {
+                Some(base)
+            } else {
+                read.error("WL330", &format!("{location}.base"), format!("{base:?} is not a port type name"));
+                None
+            }
+        });
+        let description = read.str(&decl.description, "description", &location, false);
+        let encoding = read.str(&decl.encoding, "encoding", &location, false);
+        let required_keys = read.strings(&decl.required_keys, "required_keys", &location);
+        let mut keys_seen = BTreeSet::new();
+        for key in &required_keys {
+            if key.is_empty() || !keys_seen.insert(key.as_str()) {
+                read.error(
+                    "WL330",
+                    &format!("{location}.required_keys"),
+                    format!("invalid or repeated required key {key:?}"),
+                );
+            }
+        }
+        let schema = read.str(&decl.schema, "schema", &location, false);
+        out.push(PortTypeDecl { name, base, description, encoding, required_keys, schema });
+    }
+    out
+}
+
 /// `[build.static]`: opt-in static Rust crate source for `weave-dev compile`.
 fn read_build(read: &mut Read<'_>, raw: &RawManifest) -> Option<StaticBuild> {
     let build = match &raw.build {
@@ -1442,6 +1559,121 @@ state_manifest = "weave_lint/node_state_manifest.json"
                 findings.iter().find(|f| f.location == at).unwrap_or_else(|| panic!("{at}: {findings:?}"));
             assert_eq!((bad.rule.as_str(), bad.severity), ("WL302", Severity::Error), "{findings:?}");
         }
+    }
+
+    const PORT_TYPE_MANIFEST: &str = r#"
+format = "weave-plugin 1.3"
+[plugin]
+publisher = "acme"
+id = "okf"
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+
+[[port_type]]
+name = "okf_graph"
+base = "dict"
+description = "An OKF graph handle."
+encoding = "{\"path\": \"graph.okf\"}"
+required_keys = ["path"]
+schema = "schemas/okf_graph.json"
+
+[[port_type]]
+name = "aux_type"
+
+[[component]]
+id = "okf.ui"
+provider = "python"
+module = "okf"
+contract = "weave-node 1.0"
+"#;
+
+    #[test]
+    fn a_1_3_manifest_declares_port_types() {
+        let (m, findings) = parse(PORT_TYPE_MANIFEST, Policy::default());
+        assert!(findings.is_empty(), "{findings:?}");
+        let m = m.unwrap();
+        assert_eq!(m.format.to_string(), "weave-plugin 1.3");
+        assert_eq!(m.port_types.len(), 2);
+        let graph = &m.port_types[0];
+        assert_eq!(
+            (
+                graph.name.as_str(),
+                graph.base.as_deref(),
+                graph.description.as_deref(),
+                graph.encoding.as_deref(),
+                graph.schema.as_deref(),
+            ),
+            (
+                "okf_graph",
+                Some("dict"),
+                Some("An OKF graph handle."),
+                Some("{\"path\": \"graph.okf\"}"),
+                Some("schemas/okf_graph.json"),
+            )
+        );
+        assert_eq!(graph.required_keys, ["path"]);
+        assert_eq!(m.port_types[1].base, None);
+        let json = m.to_json();
+        assert_eq!(json["port_types"][0]["name"], "okf_graph");
+        assert_eq!(json["port_types"][0]["base"], "dict");
+        assert_eq!(json["port_types"][0]["required_keys"], serde_json::json!(["path"]));
+        assert_eq!(json["port_types"][0]["schema"], "schemas/okf_graph.json");
+        assert_eq!(json["port_types"][1]["base"], J::Null);
+    }
+
+    #[test]
+    fn invalid_port_type_declarations_are_findings() {
+        let findings_of = |text: &str| parse(text, Policy::default()).1;
+        let bad_name = PORT_TYPE_MANIFEST.replace("name = \"okf_graph\"", "name = \"OKF\"");
+        let found = findings_of(&bad_name);
+        assert!(found.iter().any(|f| f.rule == "WL330" && f.location == "port_type[0].name"), "{found:?}");
+        let duplicate = PORT_TYPE_MANIFEST.replace("name = \"aux_type\"", "name = \"okf_graph\"");
+        let found = findings_of(&duplicate);
+        assert!(found.iter().any(|f| f.rule == "WL330" && f.location == "port_type[1].name"), "{found:?}");
+        let bad_base = PORT_TYPE_MANIFEST.replace("base = \"dict\"", "base = \"Bad-Base\"");
+        let found = findings_of(&bad_base);
+        assert!(found.iter().any(|f| f.rule == "WL330" && f.location == "port_type[0].base"), "{found:?}");
+        for keys in ["[\"path\", \"path\"]", "[\"\"]"] {
+            let bad_keys =
+                PORT_TYPE_MANIFEST.replace("required_keys = [\"path\"]", &format!("required_keys = {keys}"));
+            let found = findings_of(&bad_keys);
+            assert!(
+                found.iter().any(|f| f.rule == "WL330" && f.location == "port_type[0].required_keys"),
+                "{keys}: {found:?}"
+            );
+        }
+        let extra = PORT_TYPE_MANIFEST.replace(
+            "schema = \"schemas/okf_graph.json\"",
+            "schema = \"schemas/okf_graph.json\"\nextra = true",
+        );
+        let (m, found) = parse(&extra, Policy::default());
+        assert!(m.is_some(), "{found:?}");
+        assert!(found.iter().any(|f| f.rule == "WL301" && f.location == "port_type[0].extra"), "{found:?}");
+
+        let malformed = r#"
+format = "weave-plugin 1.3"
+port_type = "later"
+[plugin]
+publisher = "acme"
+id = "okf"
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+[[component]]
+id = "okf.ui"
+provider = "python"
+module = "okf"
+contract = "weave-node 1.0"
+"#;
+        let found = findings_of(malformed);
+        assert!(found.iter().any(|f| f.rule == "WL302" && f.location == "port_type"), "{found:?}");
+
+        // Port types are a 1.3 key: a 1.2 manifest says the key is unknown
+        // and registers none.
+        let in_1_2 = PORT_TYPE_MANIFEST.replacen("weave-plugin 1.3", "weave-plugin 1.2", 1);
+        let (m, found) = parse(&in_1_2, Policy::default());
+        assert!(m.is_some(), "{found:?}");
+        assert!(m.unwrap().port_types.is_empty());
+        assert!(found.iter().any(|f| f.rule == "WL301" && f.location == "port_type"), "{found:?}");
     }
 
     #[test]

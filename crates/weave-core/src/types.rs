@@ -55,12 +55,26 @@ pub enum Conversion {
     Cast(Cast),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypeMeta {
+    pub description: Option<String>,
+    pub encoding: Option<String>,
+    pub required_keys: Vec<String>,
+    pub schema: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct TypeRegistry {
     by_id: HashMap<TypeId, PortType>,
     by_name: HashMap<String, TypeId>,
     casts: HashMap<(TypeId, TypeId), Cast>,
+    meta: HashMap<TypeId, TypeMeta>,
+    next_plugin_id: TypeId,
 }
+
+/// Plugin-declared port types take ids from here up, away from the
+/// built-in ids and the numbers the standard library uses.
+pub const PLUGIN_TYPE_ID_BASE: TypeId = 10_000;
 
 /// `(id, name, base)` of the built-in types, as `setup_default_ports`.
 const BUILTIN: &[(TypeId, &str, TypeId)] = &[
@@ -90,6 +104,7 @@ const BUILTIN: &[(TypeId, &str, TypeId)] = &[
     (120, "PathBase", 0),
     (121, "FilePath", 120),
     (122, "DirPath", 120),
+    (123, "dirpath_list", 41),
     (130, "Enum", -1),
     (140, "Regex", -1),
     (145, "Error", -1),
@@ -110,6 +125,7 @@ const PASS_THROUGH: &[(TypeId, TypeId)] = &[
     (81, 30),
     (103, 30),
     (122, 41),
+    (123, 41),
 ];
 
 /// Pairs whose converter is a Python function.  Values the core knows
@@ -123,6 +139,7 @@ const HOST: &[(TypeId, TypeId)] = &[
     (30, 120),
     (30, 121),
     (30, 122),
+    (30, 123),
     (30, 140),
     (41, 42),
     (41, 43),
@@ -170,6 +187,7 @@ const HOST: &[(TypeId, TypeId)] = &[
     (121, 30),
     (121, 60),
     (122, 30),
+    (123, 30),
     (130, 12),
     (130, 30),
     (140, 30),
@@ -213,6 +231,18 @@ fn bool_to_str(v: &Value) -> Result<Value, String> {
     }
 }
 
+/// `dirpath` -> `dirpath_list`: one folder is a list of one.
+fn dirpath_to_list(v: &Value) -> Result<Value, String> {
+    let items = match v {
+        Value::None | Value::Bool(false) => Vec::new(),
+        Value::Bool(true) => vec![Value::str("True")],
+        Value::Int(0) | Value::Float(0.0) => Vec::new(),
+        Value::Str(s) if s.is_empty() => Vec::new(),
+        other => vec![other.clone()],
+    };
+    Ok(Value::list(items))
+}
+
 impl Default for TypeRegistry {
     fn default() -> Self {
         Self::builtin()
@@ -221,7 +251,13 @@ impl Default for TypeRegistry {
 
 impl TypeRegistry {
     pub fn empty() -> Self {
-        TypeRegistry { by_id: HashMap::new(), by_name: HashMap::new(), casts: HashMap::new() }
+        TypeRegistry {
+            by_id: HashMap::new(),
+            by_name: HashMap::new(),
+            casts: HashMap::new(),
+            meta: HashMap::new(),
+            next_plugin_id: PLUGIN_TYPE_ID_BASE,
+        }
     }
 
     /// The built-in types and casts.
@@ -243,6 +279,8 @@ impl TypeRegistry {
         // Python's `np.asarray` for a float or an int, done here.
         reg.casts.insert((11, 80), Cast::Native(scalar_to_array));
         reg.casts.insert((12, 80), Cast::Native(scalar_to_array));
+        // One folder is a list of one.
+        reg.casts.insert((122, 123), Cast::Native(dirpath_to_list));
         reg
     }
 
@@ -261,10 +299,79 @@ impl TypeRegistry {
         self.casts.insert((source, target), cast);
     }
 
+    /// The id of the type named *name* (case-insensitive), if any.
+    pub fn lookup(&self, name: &str) -> Option<TypeId> {
+        let key = name.to_lowercase();
+        self.by_name
+            .get(&key)
+            .or_else(|| {
+                // V6 spells the folder-list port both ways.
+                (key == "dirpathlist").then(|| self.by_name.get("dirpath_list")).flatten()
+            })
+            .copied()
+    }
+
     /// A type by (case-insensitive) name; unknown names are `Generic`, as
     /// `PortRegistry.get` -- `"any"` included.
     pub fn resolve(&self, name: &str) -> TypeId {
-        self.by_name.get(&name.to_lowercase()).copied().unwrap_or(GENERIC)
+        self.lookup(name).unwrap_or(GENERIC)
+    }
+
+    /// Register a port type declared by a plugin set (`[[port_type]]`):
+    /// refused when the name is taken (built-in or another set) or the base
+    /// is unknown. A fresh id is allocated from [`PLUGIN_TYPE_ID_BASE`].
+    pub fn register_declared(
+        &mut self,
+        name: &str,
+        base: Option<&str>,
+        meta: TypeMeta,
+    ) -> Result<TypeId, String> {
+        if name.is_empty()
+            || !name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+            || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(format!("{name:?} is not a port type name (lower-case, as \"okf_graph\")"));
+        }
+        let key = name.to_lowercase();
+        if self.by_name.contains_key(&key) {
+            return Err(format!("port type {name:?} is already registered"));
+        }
+        let base_id = match base.map(str::trim).filter(|b| !b.is_empty()) {
+            None => GENERIC,
+            Some(b) if b.eq_ignore_ascii_case("generic") || b.eq_ignore_ascii_case("any") => GENERIC,
+            Some(b) => self.lookup(b).ok_or_else(|| format!("unknown base port type {b:?}"))?,
+        };
+        let id = loop {
+            let id = self.next_plugin_id;
+            self.next_plugin_id = self.next_plugin_id.checked_add(1).ok_or("port type ids exhausted")?;
+            if !self.by_id.contains_key(&id) {
+                break id;
+            }
+        };
+        self.by_name.insert(key, id);
+        self.by_id.insert(id, PortType { id, name: name.to_string(), base: base_id });
+        self.meta.insert(id, meta);
+        Ok(id)
+    }
+
+    /// Remove type *id* and every cast that names it; types whose base it
+    /// was go too. Whether it was registered.
+    pub fn unregister(&mut self, id: TypeId) -> bool {
+        let Some(ty) = self.by_id.remove(&id) else { return false };
+        self.by_name.remove(&ty.name.to_lowercase());
+        self.meta.remove(&id);
+        self.casts.retain(|&(source, target), _| source != id && target != id);
+        let dependents: Vec<TypeId> =
+            self.by_id.iter().filter(|(_, ty)| ty.base == id).map(|(id, _)| *id).collect();
+        for dep in dependents {
+            self.unregister(dep);
+        }
+        true
+    }
+
+    /// The metadata a plugin declared for *id*, if any.
+    pub fn meta(&self, id: TypeId) -> Option<&TypeMeta> {
+        self.meta.get(&id)
     }
 
     /// Every registered type, by id.
@@ -319,6 +426,68 @@ mod tests {
         let Value::Array(a) = f(&Value::Int(7)).unwrap() else { panic!("an array") };
         assert_eq!((a.shape().len(), a.len()), (0, 1));
         assert_eq!(a.to_f64(), vec![7.0]);
+    }
+
+    #[test]
+    fn dirpath_list_is_a_builtin_list_with_a_native_cast_from_one_folder() {
+        let r = TypeRegistry::builtin();
+        let list = r.lookup("dirpath_list").expect("dirpath_list is built in");
+        assert_eq!(r.name(list), "dirpath_list");
+        assert_eq!(r.lookup("DirPathList"), Some(list), "the V6 spelling finds it too");
+        assert_eq!(r.get(list).unwrap().base, r.lookup("list").unwrap());
+        let dir = r.lookup("dirpath").unwrap();
+        let Some(Conversion::Cast(Cast::Native(convert))) = r.conversion(dir, list) else {
+            panic!("dirpath -> dirpath_list is a native cast");
+        };
+        assert_eq!(convert(&Value::str("/tmp")).unwrap(), Value::list(vec![Value::str("/tmp")]));
+        assert_eq!(convert(&Value::None).unwrap(), Value::list(Vec::new()));
+        assert!(matches!(r.conversion(list, r.lookup("list").unwrap()), Some(Conversion::Keep)));
+        assert!(matches!(
+            r.conversion(list, r.lookup("string").unwrap()),
+            Some(Conversion::Cast(Cast::Host))
+        ));
+        assert!(r.can_connect(r.lookup("string").unwrap(), list));
+    }
+
+    #[test]
+    fn plugin_declared_types_register_and_unregister_cleanly() {
+        let mut r = TypeRegistry::builtin();
+        let id = r
+            .register_declared(
+                "okf_graph",
+                Some("dict"),
+                TypeMeta {
+                    description: Some("An OKF graph handle.".into()),
+                    encoding: Some("{\"path\":\"g.okf\"}".into()),
+                    required_keys: vec!["path".into()],
+                    schema: Some("schemas/okf_graph.json".into()),
+                },
+            )
+            .unwrap();
+        assert!(id >= PLUGIN_TYPE_ID_BASE);
+        assert_eq!(r.lookup("OKF_GRAPH"), Some(id));
+        assert_eq!(r.name(id), "okf_graph");
+        assert_eq!(r.get(id).unwrap().base, r.lookup("dict").unwrap());
+        let meta = r.meta(id).unwrap();
+        assert_eq!(meta.description.as_deref(), Some("An OKF graph handle."));
+        assert_eq!(meta.encoding.as_deref(), Some("{\"path\":\"g.okf\"}"));
+        assert_eq!(meta.required_keys, ["path"]);
+        assert_eq!(meta.schema.as_deref(), Some("schemas/okf_graph.json"));
+        assert!(matches!(r.conversion(id, r.lookup("dict").unwrap()), Some(Conversion::Keep)));
+        assert_eq!(r.meta(GENERIC), None);
+
+        let child = r.register_declared("okf_graph_node", Some("okf_graph"), TypeMeta::default()).unwrap();
+        r.set_cast(id, r.lookup("string").unwrap(), Cast::Host);
+        assert!(r.register_declared("dict", None, TypeMeta::default()).is_err());
+        assert!(r.register_declared("Bad-Name", None, TypeMeta::default()).is_err());
+        assert!(r.register_declared("okf_other", Some("no_such_base"), TypeMeta::default()).is_err());
+        assert!(r.unregister(id));
+        assert!(!r.unregister(id));
+        assert_eq!(r.lookup("okf_graph"), None);
+        assert_eq!(r.lookup("okf_graph_node"), None, "a dependent type follows its base");
+        assert!(r.get(child).is_none());
+        assert!(r.conversion(id, r.lookup("string").unwrap()).is_none(), "its casts are gone");
+        assert_eq!(r.meta(id), None);
     }
 
     #[test]

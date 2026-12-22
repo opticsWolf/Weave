@@ -57,6 +57,7 @@ pub mod python {
 pub mod ops;
 pub mod server;
 pub mod table;
+mod work;
 
 use std::collections::{BTreeMap, VecDeque};
 

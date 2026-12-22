@@ -126,6 +126,8 @@ function handle(request) {
                     rpcResult(request.id, response);
                 });
                 outgoing.set(request.id, id);
+            } else if (request.method === "m5.null-error") {
+                frame({op: "rpc_result", id: request.id, result: {params: request.params, ok: true}, error: null});
             } else if (request.method === "silk.control") {
                 control(request.params.method, request.params.params, response => rpcResult(request.id, response));
             } else if (request.method === "silk.events") {

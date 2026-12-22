@@ -55,6 +55,12 @@ impl Detached {
             }
             Some("progress") => {
                 if let Some(message) = header["message"].as_str() {
+                    // Keep older coalesced text ahead of this status: flush
+                    // it first so it cannot arrive later and overwrite the
+                    // newer progress message.
+                    for (target, value) in self.pending.drain(..) {
+                        target.send(&self.live, from_sdk(value));
+                    }
                     self.live.display("status", Value::str(message));
                 }
                 let done = header["done"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
@@ -62,21 +68,22 @@ impl Detached {
             }
             Some("pulse") => self.pulses.push((name("port"), Value::Bool(true))),
             Some("finished") => {
-                self.ending = Some(if let Some(error) = header.get("error") {
-                    let code = error["code"].as_str().unwrap_or("failed");
-                    let message = error["message"].as_str().unwrap_or("plugin compute failed");
-                    DetachedOutcome::failed(&KernelError::new(format!("{code}: {message}")))
-                } else {
-                    DetachedOutcome::Complete {
-                        outputs: wire::read_values(&header["outputs"], &bytes)?
-                            .into_iter()
-                            .map(|(name, value)| (name, from_sdk(value)))
-                            .collect(),
-                        pulses: std::mem::take(&mut self.pulses),
-                        displays: Vec::new(),
-                        state: None,
-                    }
-                });
+                self.ending =
+                    Some(if let Some(error) = header.get("error").filter(|error| !error.is_null()) {
+                        let code = error["code"].as_str().unwrap_or("failed");
+                        let message = error["message"].as_str().unwrap_or("plugin compute failed");
+                        DetachedOutcome::failed(&KernelError::new(format!("{code}: {message}")))
+                    } else {
+                        DetachedOutcome::Complete {
+                            outputs: wire::read_values(&header["outputs"], &bytes)?
+                                .into_iter()
+                                .map(|(name, value)| (name, from_sdk(value)))
+                                .collect(),
+                            pulses: std::mem::take(&mut self.pulses),
+                            displays: Vec::new(),
+                            state: None,
+                        }
+                    });
             }
             _ => {}
         }
@@ -124,6 +131,32 @@ mod tests {
     use std::sync::mpsc;
     use weave_core::NodeId;
     use weave_core::node::LiveEffect;
+
+    #[test]
+    fn progress_flushes_older_coalesced_text_before_the_new_status() {
+        use serde_json::json;
+        let (tx, rx) = mpsc::channel();
+        let now = Instant::now();
+        let mut run = Detached::new(LiveHandle::new(NodeId(1), 1, tx), now);
+        run.push(Target::Display("status".into()), SdkValue::Text("old".into()));
+        run.receive((json!({"op":"progress","done":0.5,"message":"new"}), Vec::new())).unwrap();
+        let frames: Vec<_> = rx.try_iter().collect();
+        assert_eq!(frames.len(), 3, "{frames:?}");
+        assert_eq!(frames[0].effect, LiveEffect::Display { name: "status".into(), value: Value::str("old") });
+        assert_eq!(frames[1].effect, LiveEffect::Display { name: "status".into(), value: Value::str("new") });
+        assert_eq!(frames[2].effect, LiveEffect::Progress { percent: 50 });
+        assert!(run.pending.is_empty(), "the old text was flushed before the new status");
+    }
+
+    #[test]
+    fn a_finished_frame_with_a_null_error_is_complete() {
+        use serde_json::json;
+        let (tx, _rx) = mpsc::channel();
+        let now = Instant::now();
+        let mut run = Detached::new(LiveHandle::new(NodeId(1), 1, tx), now);
+        run.receive((json!({"op":"finished","outputs":[],"error":null}), Vec::new())).unwrap();
+        assert!(matches!(run.ending.as_ref(), Some(DetachedOutcome::Complete { .. })), "{:?}", run.ending);
+    }
 
     #[test]
     fn text_flush_respects_the_interval_even_at_completion() {

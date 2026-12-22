@@ -15,11 +15,11 @@
 //! private descriptor and points descriptor 1 at standard error, so a
 //! kernel's `println!` goes to the log instead of corrupting a frame.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
@@ -219,10 +219,77 @@ pub fn serve_service(plugin: &'static Plugin, options: ServiceOptions) -> ! {
 
 type PendingRpcs = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
+/// A fixed-size worker pool for incoming plugin RPCs.
+struct WorkPool {
+    shared: Arc<(Mutex<VecDeque<Box<dyn FnOnce() + Send + 'static>>>, Condvar)>,
+    workers: usize,
+}
+
+impl WorkPool {
+    fn new(name: &str, workers: usize) -> Self {
+        let workers = workers.max(1);
+        let shared: Arc<(Mutex<VecDeque<Box<dyn FnOnce() + Send + 'static>>>, Condvar)> =
+            Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let mut live = 0;
+        for index in 0..workers {
+            let shared = shared.clone();
+            let spawned = std::thread::Builder::new().name(format!("{name}-{index}")).spawn(move || {
+                loop {
+                    let job = {
+                        let (queue, ready) = &*shared;
+                        let mut queue = queue.lock().unwrap_or_else(|error| error.into_inner());
+                        while queue.is_empty() {
+                            queue = ready.wait(queue).unwrap_or_else(|error| error.into_inner());
+                        }
+                        queue.pop_front()
+                    };
+                    if let Some(job) = job {
+                        job();
+                    }
+                }
+            });
+            if spawned.is_ok() {
+                live += 1;
+            }
+        }
+        WorkPool { shared, workers: live }
+    }
+
+    fn spawn(&self, job: impl FnOnce() + Send + 'static) {
+        if self.workers == 0 {
+            job();
+            return;
+        }
+        let (queue, ready) = &*self.shared;
+        queue.lock().unwrap_or_else(|error| error.into_inner()).push_back(Box::new(job));
+        ready.notify_one();
+    }
+}
+
+fn rpc_pool() -> &'static WorkPool {
+    static POOL: OnceLock<WorkPool> = OnceLock::new();
+    POOL.get_or_init(|| WorkPool::new("weave-sdk-rpc", 8))
+}
+
+/// Deliver control events to *event* on one worker, in the order they
+/// arrive; a panicking handler does not stop the next event.
+fn event_worker(event: fn(&Json)) -> mpsc::Sender<Json> {
+    let (sender, receiver) = mpsc::channel::<Json>();
+    if let Err(error) = std::thread::Builder::new().name("weave-sdk-events".into()).spawn(move || {
+        while let Ok(value) = receiver.recv() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| event(&value)));
+        }
+    }) {
+        eprintln!("weave-node: could not start the event worker: {error}");
+    }
+    sender
+}
+
 #[derive(Clone)]
 struct ControlClient {
     out: Out,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Json>>>>,
+    events: Option<mpsc::Sender<Json>>,
 }
 
 impl ControlClient {
@@ -241,7 +308,7 @@ impl ControlClient {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !cancelled.load(Ordering::Acquire) && Instant::now() < deadline {
             if let Ok(response) = responses.recv_timeout(Duration::from_millis(20)) {
-                return match response.get("error") {
+                return match response.get("error").filter(|error| !error.is_null()) {
                     Some(error) => Err(error.clone()),
                     None => Ok(response["result"].clone()),
                 };
@@ -252,7 +319,7 @@ impl ControlClient {
         Err(json!({"code":-32800,"message":"plugin control call cancelled or timed out"}))
     }
 
-    fn receive(&self, header: &Json, event: Option<fn(&Json)>) -> bool {
+    fn receive(&self, header: &Json) -> bool {
         match header["op"].as_str() {
             Some("control_result") => {
                 if let Some(id) = header["id"].as_u64()
@@ -262,9 +329,8 @@ impl ControlClient {
                 }
             }
             Some("control_event") => {
-                if let Some(event) = event {
-                    let value = header["event"].clone();
-                    std::thread::spawn(move || event(&value));
+                if let Some(events) = &self.events {
+                    let _ = events.send(header["event"].clone());
                 }
             }
             _ => return false,
@@ -301,7 +367,7 @@ fn rpc_frame(
             let params = header["params"].clone();
             let handler = options.rpc;
             let control = control.clone();
-            std::thread::spawn(move || {
+            rpc_pool().spawn(move || {
                 let context = RpcContext { cancelled, control };
                 let result = std::panic::catch_unwind(|| handler(&method, &params, &context))
                     .unwrap_or_else(|_| Err(json!({"code":-32603,"message":"plugin RPC handler panicked"})));
@@ -335,7 +401,8 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
     let cancel = Arc::new(AtomicBool::new(false));
     let active_compute = Arc::new(AtomicU64::new(0));
     let detached = PendingRpcs::default();
-    let control = ControlClient { out: out.clone(), pending: Default::default() };
+    let events = service.as_ref().and_then(|options| options.event).map(event_worker);
+    let control = ControlClient { out: out.clone(), pending: Default::default(), events };
     let detach_handler = service.as_ref().and_then(|options| options.detached);
     let (tx, rx) = mpsc::channel::<(Json, Vec<u8>)>();
     {
@@ -353,8 +420,7 @@ fn serve_inner(plugin: &'static Plugin, service: Option<ServiceOptions>) -> ! {
                 };
                 let bye = header["op"] == "bye";
                 if service.as_ref().is_some_and(|options| {
-                    control.receive(&header, options.event)
-                        || rpc_frame(&header, options, &out, &pending, &control)
+                    control.receive(&header) || rpc_frame(&header, options, &out, &pending, &control)
                 }) {
                     continue;
                 }
@@ -548,6 +614,54 @@ mod tests {
         }
     }
 
+    static EVENTS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    fn record_event(value: &Json) {
+        let n = value["n"].as_u64().expect("numbered event");
+        if n == 1 {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push(n);
+    }
+
+    #[test]
+    fn control_events_run_in_arrival_order_on_one_worker() {
+        EVENTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let events = event_worker(record_event);
+        events.send(json!({"n": 1})).unwrap();
+        events.send(json!({"n": 2})).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if EVENTS.lock().unwrap_or_else(|e| e.into_inner()).len() == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "events did not arrive in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*EVENTS.lock().unwrap_or_else(|e| e.into_inner()), vec![1, 2]);
+    }
+
+    fn control_reply(client: &ControlClient, rx: &mpsc::Receiver<Vec<u8>>, mut response: Json) {
+        let frame = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (header, _) = wire::read_frame(&mut frame.as_slice()).unwrap().unwrap();
+        let id = header["id"].as_u64().unwrap();
+        response["id"] = header["request"]["id"].clone();
+        assert!(client.receive(&json!({"op":"control_result","id":id,"response":response})));
+    }
+
+    #[test]
+    fn a_control_result_with_a_null_error_is_success() {
+        let (tx, rx) = mpsc::channel();
+        let out: Out = Arc::new(Mutex::new(Box::new(FramePipe(tx, Vec::new()))));
+        let client = ControlClient { out, pending: Default::default(), events: None };
+        let worker_client = client.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = cancelled.clone();
+        let worker = std::thread::spawn(move || worker_client.call("echo", &json!({}), &flag));
+        control_reply(&client, &rx, json!({"jsonrpc":"2.0","result":{"ok":true},"error":null}));
+        assert_eq!(worker.join().unwrap().unwrap(), json!({"ok": true}));
+    }
+
     #[test]
     fn a_detached_handler_tags_live_frames_and_finishes() {
         let (tx, rx) = mpsc::channel();
@@ -556,7 +670,7 @@ mod tests {
             out: out.clone(),
             instance: 42,
             cancelled: Arc::new(AtomicBool::new(false)),
-            control: ControlClient { out, pending: Default::default() },
+            control: ControlClient { out, pending: Default::default(), events: None },
         };
         let job = |ctx: DetachedContext| {
             assert!(ctx.cancelled());

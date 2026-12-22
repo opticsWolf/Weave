@@ -351,6 +351,13 @@ impl NativeSession {
         Ok(())
     }
 
+    /// Whether `plugins.load` automatically installs a discovered set's
+    /// missing requirements from the provisioned catalog.
+    pub fn set_plugin_auto_provision(&mut self, enabled: bool) -> Result<(), RpcError> {
+        self.plugins_mut()?.set_auto_provision(enabled);
+        Ok(())
+    }
+
     fn plugins_mut(&mut self) -> Result<&mut crate::native_plugins::Plugins, RpcError> {
         self.plugins.as_mut().ok_or_else(|| RpcError::unsupported("this host has no plugin host"))
     }
