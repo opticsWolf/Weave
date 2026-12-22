@@ -18,7 +18,10 @@ fn the_v6_silk_table_holds_forty_distinct_classes() {
     classes.dedup();
     assert_eq!(classes.len(), 40, "every class appears once");
     for (class, replacement) in LEGACY_V6_SILK_CLASSES {
-        assert!(replacement.starts_with("silk."), "{class} -> {replacement}");
+        assert!(
+            replacement.starts_with("silk.") || replacement.starts_with("brocart."),
+            "{class} -> {replacement}"
+        );
         assert!(!class.starts_with("silk."), "{class} is a V6 class name, not a kind");
     }
     // The replacements the plan names by example, and the two the same kind
@@ -27,6 +30,8 @@ fn the_v6_silk_table_holds_forty_distinct_classes() {
     assert_eq!(replacement("SilkAgentNode"), Some("silk.agent"));
     assert_eq!(replacement("GGUFLNode"), Some("silk.gguf_loader"));
     assert_eq!(replacement("SilkOnnxEmbedderNode"), Some("silk.onnx_loader"));
+    // The knowledge-graph node moved to the Brocart plugin (M4b, D12).
+    assert_eq!(replacement("SilkKnowledgeGraphNode"), Some("brocart.knowledge_graph"));
 }
 
 #[test]

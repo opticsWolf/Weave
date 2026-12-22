@@ -97,7 +97,7 @@ pub const LEGACY_V6_SILK_CLASSES: &[(&str, &str)] = &[
     ("JevLoaderNode", "silk.jev_loader"),
     ("SilkClassifierNode", "silk.classifier"),
     ("SilkEnsembleNode", "silk.ensemble"),
-    ("SilkKnowledgeGraphNode", "silk.knowledge_graph"),
+    ("SilkKnowledgeGraphNode", "brocart.knowledge_graph"),
     ("SilkMCPServerNode", "silk.mcp_server"),
     ("SilkMCPAggregatorNode", "silk.mcp_aggregator"),
     ("SilkDocumentConverterNode", "silk.document_converter"),
@@ -131,7 +131,7 @@ const SILK_EVENT_SINKS: &[&str] =
 
 /// Row 5's drivers: the nodes that run a Silk session, kept even when a
 /// boundary inference would call them unreachable.
-const SILK_DRIVERS: &[&str] = &["silk.agent", "silk.orchestrator", "silk.worker", "silk.knowledge_graph"];
+const SILK_DRIVERS: &[&str] = &["silk.agent", "silk.orchestrator", "silk.worker"];
 
 /// The `--policy` a `--target exe --features silk` compile must carry.
 const SILK_POLICY_FIX: &str = "pass `--policy deny-all`, `--policy grants-file:<path>` or `--policy stdio`";
@@ -566,7 +566,7 @@ fn classify_node(
                 raw,
                 Diagnostic::error(WC_V6_SILK, format!("V6 Silk class; in v7 this node is `{replacement}`")),
             )
-            .fixing("V6 Silk graphs are unsupported in v7; recreate the node using its `silk.*` replacement"),
+            .fixing("V6 Silk graphs are unsupported in v7; recreate the node using its replacement kind"),
         );
         return Verdict::of(KernelClass::LegacyV6Silk);
     }

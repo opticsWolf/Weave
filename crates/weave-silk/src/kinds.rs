@@ -3,7 +3,7 @@
 
 //! Every `silk-nodes` kind as a Weave kind (SILK_RUST_PLAN §17.1 item 1).
 //!
-//! `silk-nodes` describes its 53 kinds as data — a `weave-declaration-2` JSON
+//! `silk-nodes` describes its 50 kinds as data — a `weave-declaration-2` JSON
 //! string, a constructor, `facts`/`shape` hooks — and knows nothing about
 //! Weave. This module is the whole adapter:
 //!
@@ -131,7 +131,7 @@ pub fn register_types(types: &mut TypeRegistry) {
     }
 }
 
-/// Register all 53 kinds on *catalog*, with the runtime their kernels reach.
+/// Register all 50 kinds on *catalog*, with the runtime their kernels reach.
 ///
 /// A kind's declaration is parsed, not rebuilt: `Declaration::to_spec` gives the
 /// engine's `NodeSpec` (ports, controls, manual execution, structure keys), so
@@ -210,7 +210,7 @@ macro_rules! silk_makers {
 
 silk_makers!(
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
-    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
 );
 
 /// The kernel for row `I` of `silk_nodes::catalog()`.

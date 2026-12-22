@@ -237,7 +237,7 @@ fn every_v6_silk_class_is_refused_with_its_replacement() {
             .find(|d| d.node_class.as_deref() == Some(*class))
             .unwrap_or_else(|| panic!("{class} is refused"));
         assert!(diag.message.contains(replacement), "{class} names {replacement}: {}", diag.message);
-        assert!(diag.fix.as_deref().unwrap_or_default().contains("`silk.*` replacement"));
+        assert!(diag.fix.as_deref().unwrap_or_default().contains("its replacement kind"));
     }
 }
 
