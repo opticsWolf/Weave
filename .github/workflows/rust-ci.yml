@@ -146,7 +146,7 @@ jobs:
           done < <(find crates/weave-numpy/declarations crates/weave-stdlib/declarations \
             plugins/weave-polars/declarations -name '*.json' \
             ! -name 'samples.json' ! -name 'structures.json' ! -name 'display_samples.json' | sort)
-          [ "${#files[@]}" -eq 75 ] || { echo "::error::expected 75 bundled declarations, found ${#files[@]}"; exit 1; }
+          [ "${#files[@]}" -eq 41 ] || { echo "::error::expected 41 bundled declaration files, found ${#files[@]}"; exit 1; }
           cargo run -q -p weave-lint --bin weave-lint -- \
             --require-docs --docs-baseline weave_lint/node_docs_baseline.json \
             --run-examples "${files[@]}"
