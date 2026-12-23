@@ -72,6 +72,28 @@
           "sha256": "73144cd49f0fd1c39235c86931ebadd7ef7c93ac7ecf628822c93b00de18690e"
         }
       }
+    },
+    {
+      "id": "opticswolf/craie",
+      "version": "0.1.1",
+      "weave": ">=0.3,<0.4",
+      "contracts": {
+        "weave-node": "2.0"
+      },
+      "platforms": {
+        "windows-x86_64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.1.1/craie-v0.1.1-windows-x86_64.zip",
+          "sha256": "76c9b0d32ddaa3489ae1de5ac103ffc11c747bbc381950acad91b00306254865"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.1.1/craie-v0.1.1-linux-x86_64.zip",
+          "sha256": "22ff59dd809ce71fe06b0ec911ece985ff1c075a05c98ffb5c6c258b5a182a73"
+        },
+        "macos-aarch64": {
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.1.1/craie-v0.1.1-macos-aarch64.zip",
+          "sha256": "ce64effdf87d23d806dd41c396735359eca4b70a8939a7bf317f0e3af2c30d53"
+        }
+      }
     }
   ]
 }
