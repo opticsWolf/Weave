@@ -58,7 +58,7 @@ static const char DECLARATIONS[] =
     "],"
     "\"outputs\": ["
     "{\"name\": \"y\", \"type\": \"float\", \"description\": \"x times the gain\"}"
-    "]},""
+    "]},"
     "\"controls\": [{"
     "\"kind\": \"float\", \"name\": \"k\", \"label\": \"Gain\", \"role\": \"INTERNAL\","
     " \"datatype\": \"float\", \"persisted\": true, \"default\": 2.0,"
