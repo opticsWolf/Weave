@@ -5,6 +5,7 @@
 
 # Weave
 
+[![Website](https://img.shields.io/badge/website-opticswolf.github.io%2FWeave-7A5CFF?labelColor=1A1330)](https://opticswolf.github.io/Weave/)
 [![Version](https://img.shields.io/github/v/tag/opticsWolf/Weave?sort=semver&label=version&labelColor=1A1330&color=4B2FE0)](CHANGELOG.md)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-A440EA?labelColor=1A1330)](LICENSE)
 [![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-EE3F7F?labelColor=1A1330&logo=rust&logoColor=white)](#requirements)
