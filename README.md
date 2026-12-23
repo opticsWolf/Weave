@@ -1,6 +1,16 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/banner-dark.svg">
+  <img alt="Weave" src="assets/brand/banner-light.svg" width="100%">
+</picture>
+
 # Weave
 
-<img width="400" height="280" alt="weave_logo" src="https://github.com/user-attachments/assets/fb399758-9079-4db5-8adf-b959256003f8" />
+[![Version](https://img.shields.io/github/v/tag/opticsWolf/Weave?sort=semver&label=version&labelColor=1A1330&color=4B2FE0)](CHANGELOG.md)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-A440EA?labelColor=1A1330)](LICENSE)
+[![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-EE3F7F?labelColor=1A1330&logo=rust&logoColor=white)](#requirements)
+[![Platforms: Windows, macOS, Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-FF7A45?labelColor=1A1330)](#requirements)
+[![Rust CI](https://img.shields.io/github/actions/workflow/status/opticsWolf/Weave/rust-ci.yml?branch=main&label=rust-ci&labelColor=1A1330)](https://github.com/opticsWolf/Weave/actions/workflows/rust-ci.yml)
+[![SDK checks](https://img.shields.io/github/actions/workflow/status/opticsWolf/Weave/checks.yml?branch=main&label=sdk%20checks&labelColor=1A1330)](https://github.com/opticsWolf/Weave/actions/workflows/checks.yml)
 
 **Weave** is a native Rust visual node-graph workspace and compiler. Build a
 pipeline by wiring typed ports in a window built on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui),
