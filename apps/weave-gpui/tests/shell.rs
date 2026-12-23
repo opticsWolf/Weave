@@ -48,6 +48,22 @@ fn open(cx: &mut TestAppContext, client: Box<dyn Client>) -> Shell {
     Shell { view, vcx }
 }
 
+/// The native document, with arithmetic's `op` declared as free text rather
+/// than a choice. A test that redraws `op` as a text, code, list or tree field
+/// needs the session to agree: it refuses a choice value it does not list.
+fn text_op_client() -> Local {
+    use weave_control::native::{NativeSession, host_catalog};
+    let mut catalog = host_catalog();
+    let mut entry = catalog.get("weave.math.arithmetic").expect("arithmetic is listed").clone();
+    let op = entry.declaration.controls.iter_mut().find(|c| c.name.as_deref() == Some("op")).unwrap();
+    op.kind = "text".into();
+    op.options = None;
+    catalog.add(entry);
+    let declarations =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).expect("listed").declaration.clone()).collect();
+    Local::with_session(Box::new(NativeSession::new(std::sync::Arc::new(catalog), declarations)))
+}
+
 fn call(s: &mut Shell, method: &str, params: J) -> J {
     s.view.update(&mut s.vcx, |w, _| w.canvas.client.call(method, params)).expect(method)
 }
@@ -286,7 +302,7 @@ fn a_nodes_form_widgets_scale_with_the_canvas_zoom(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_kit_form_takes_typed_numbers_and_text(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
     click(&mut s, format!("header:{m}"));
     assert!(s.vcx.debug_bounds("field:B:input").is_some(), "a kit input for B");
@@ -312,7 +328,7 @@ fn the_kit_form_takes_typed_numbers_and_text(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_path_field_is_a_text_input_with_a_browse_button(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     // No bundled kind declares a path yet: make arithmetic's text row one.
     let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].kind.clone());
@@ -332,7 +348,7 @@ fn a_path_field_is_a_text_input_with_a_browse_button(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_history_path_field_offers_its_recent_paths(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     // No native kind keeps a path history: declare arithmetic's text row as
     // one, and give it the recent paths a `node.describe` would report.
@@ -370,7 +386,7 @@ fn a_history_path_field_offers_its_recent_paths(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
     // No bundled kind declares Markdown yet: make arithmetic's text row one.
@@ -415,7 +431,7 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
     // No bundled definition declares code yet: make arithmetic's text row
@@ -465,7 +481,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_multiline_text_field_takes_several_lines_and_commits_on_leaving(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
     redeclare_op(&mut s, &m, json!({"kind": "text", "multiline": true, "placeholder": "one per line"}), None);
@@ -508,7 +524,7 @@ fn redeclare_op(s: &mut Shell, m: &str, row: J, extra: Option<J>) {
 fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppContext) {
     use lace_widgets::controls::CheckState;
     use lace_widgets::views::{ModelEvent, Value};
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let tree = json!([{"label": "Math", "value": "math", "children": [
         {"label": "Add", "value": "Add"}, {"label": "Multiply", "value": "Multiply"}]}]);
@@ -964,7 +980,7 @@ fn a_plot_display_draws_its_series_in_a_tall_box(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) {
     use lace_widgets::views::ModelEvent;
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     redeclare_op(&mut s, &m, json!({"kind": "list", "placeholder": "an item", "editable": true}), None);
     let op = param(&mut s, &m, "op");
@@ -1004,7 +1020,7 @@ fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_folder_list_adds_each_picked_folder_once(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     redeclare_op(&mut s, &m, json!({"kind": "list", "mode": "folder", "editable": true}), None);
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:list:browse"))).is_some(), "a browse button");
@@ -1180,8 +1196,10 @@ fn pick(s: &mut Shell, uid: &str, name: &str, i: usize) {
 fn a_dropdown_changes_again_and_again_back_to_its_first_value_too(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
-    let ops = ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)"];
-    let options: Vec<J> = ops.iter().map(|o| json!({"label": o, "value": o})).collect();
+    let ops = ["add", "subtract", "multiply"];
+    let labels = ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)"];
+    let options: Vec<J> =
+        ops.iter().zip(labels).map(|(value, label)| json!({"label": label, "value": value})).collect();
     redeclare_op(&mut s, &m, json!({"kind": "choice", "options": options}), None);
     assert!(
         s.vcx.debug_bounds(leak(format!("node-field:{m}:op:select"))).is_some(),
@@ -1544,7 +1562,7 @@ fn enabled(s: &mut Shell, selector: &str) -> Option<bool> {
 
 #[gpui_kit::test]
 fn a_form_field_has_its_own_menu_to_step_reset_copy_and_paste(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     cx.update(weave_gpui::bind_keys);
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
     let b = add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
@@ -1771,7 +1789,7 @@ fn escape_closes_the_group_dialog_and_gives_the_canvas_its_keys_back(cx: &mut Te
 /// the canvas its keys back.
 #[gpui_kit::test]
 fn an_inspector_text_box_holds_the_keyboard_and_commits_on_enter(cx: &mut TestAppContext) {
-    let mut s = open(cx, Box::new(Local::native()));
+    let mut s = open(cx, Box::new(text_op_client()));
     cx.update(weave_gpui::bind_keys);
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     // A text-kind op (the helper adds a second node to pick the kind up).
@@ -3319,9 +3337,7 @@ fn wired_extension_control_reports_disabled_in_both_node_and_inspector(cx: &mut 
         "kind": "acme.bi_node",
         "execution": "native",
         "meta": {"name": "Bi Node", "class": "BiNode", "description": "Wired control test"},
-        "inputs": [
-            {"name": "x_bi", "datatype": "float"}
-        ],
+        "ports": {"inputs": [{"name": "x_bi", "type": "float"}]},
         "controls": [
             {"kind": "x-acme.bi_slider", "name": "x_bi", "label": "X Bi", "role": "BIDIRECTIONAL", "datatype": "float", "default": 1.0}
         ]
@@ -4024,7 +4040,7 @@ impl Client for Recorded {
 fn open_recorded(cx: &mut TestAppContext) -> (Shell, Calls) {
     let calls: Calls = Default::default();
     let client: Box<dyn Client> =
-        Box::new(Recorded { inner: Box::new(Local::native()), calls: calls.clone() });
+        Box::new(Recorded { inner: Box::new(text_op_client()), calls: calls.clone() });
     (open(cx, client), calls)
 }
 
