@@ -244,10 +244,10 @@ fn facts_json(decl: &Declaration, example: &Map<String, J>) -> J {
 }
 
 fn structure_json(kind: &str, facts: &J) -> Result<J, String> {
-    if weave_numpy::kinds().iter().any(|k| *k == kind) {
+    if weave_numpy::kinds().contains(&kind) {
         return Ok(weave_numpy::structure(kind, facts));
     }
-    if weave_stdlib::kinds().iter().any(|k| *k == kind) {
+    if weave_stdlib::kinds().contains(&kind) {
         return Ok(weave_stdlib::structure(kind, facts));
     }
     Err(format!("{kind} is dynamic, but no bundled suite gives its structure for facts"))
@@ -265,6 +265,9 @@ fn json_float(v: &J) -> Option<f64> {
     }
 }
 
+/// Complex numbers as (real, imaginary) pairs.
+type Pairs = Vec<(f64, f64)>;
+
 fn decode_array(spec: &J) -> Option<Array> {
     let shape: Vec<usize> = spec
         .get("shape")?
@@ -274,7 +277,7 @@ fn decode_array(spec: &J) -> Option<Array> {
         .collect::<Option<Vec<usize>>>()?;
     let data = spec.get("data")?.as_array()?;
     let dtype = DType::from_name(spec.get("dtype")?.as_str()?)?;
-    let floats = || data.iter().map(|x| json_float(x)).collect::<Option<Vec<f64>>>();
+    let floats = || data.iter().map(json_float).collect::<Option<Vec<f64>>>();
     let ints = || {
         data.iter().map(|x| x.as_i64().or_else(|| x.as_u64().map(|n| n as i64))).collect::<Option<Vec<i64>>>()
     };
@@ -358,12 +361,12 @@ fn differ_array(spec: &J, got: &Array, tol: f64) -> Option<String> {
             got.shape()
         ));
     }
-    if want.len() == 0 {
+    if want.is_empty() {
         return None;
     }
     let tol = if matches!(want.dtype(), DType::F32 | DType::C64) { tol.max(2e-6) } else { tol };
     let bad = if want.dtype().is_complex() {
-        let (a, b): (Vec<(f64, f64)>, Vec<(f64, f64)>) = if matches!(want.dtype(), DType::C64) {
+        let (a, b): (Pairs, Pairs) = if matches!(want.dtype(), DType::C64) {
             (
                 want.as_slice::<Complex32>()
                     .unwrap_or(&[])

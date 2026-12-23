@@ -352,8 +352,7 @@ impl TypeRegistry {
         };
         let key = name.to_lowercase();
         if let Some(&existing_id) = self.by_name.get(&key) {
-            if existing_id >= HOST_TYPE_ID_MIN
-                && existing_id < PLUGIN_TYPE_ID_BASE
+            if (HOST_TYPE_ID_MIN..PLUGIN_TYPE_ID_BASE).contains(&existing_id)
                 && !self.adopted_host.contains_key(&existing_id)
             {
                 if base_id == existing_id {
@@ -377,10 +376,11 @@ impl TypeRegistry {
                 let prior_meta = self.meta.get(&existing_id).cloned();
                 let prior_base = prior.base;
                 self.adopted_host.insert(existing_id, (prior_base, prior_meta.clone()));
-                if prior_base == -1 && base_id != GENERIC {
-                    if let Some(ty) = self.by_id.get_mut(&existing_id) {
-                        ty.base = base_id;
-                    }
+                if prior_base == -1
+                    && base_id != GENERIC
+                    && let Some(ty) = self.by_id.get_mut(&existing_id)
+                {
+                    ty.base = base_id;
                 }
                 self.meta.insert(existing_id, meta);
                 return Ok(existing_id);

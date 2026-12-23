@@ -562,22 +562,22 @@ impl<'a> Selection<'a> {
             }
             return self.select(constraints, at + 1, selected);
         }
-        if let Some(have) = self.installed.get(id) {
-            if range.matches(have) {
-                // An installed but unloaded plugin still brings its own
-                // transitive requirements: select them too.
-                let mut next = constraints.clone();
-                if let Some(release) = self.catalog.pairing(id, have) {
-                    next.extend(
-                        release
-                            .requires
-                            .iter()
-                            .filter(|(required, _)| *required != id)
-                            .map(|(required, range)| (required.clone(), range.clone())),
-                    );
-                }
-                return self.select(next, at + 1, selected);
+        if let Some(have) = self.installed.get(id)
+            && range.matches(have)
+        {
+            // An installed but unloaded plugin still brings its own
+            // transitive requirements: select them too.
+            let mut next = constraints.clone();
+            if let Some(release) = self.catalog.pairing(id, have) {
+                next.extend(
+                    release
+                        .requires
+                        .iter()
+                        .filter(|(required, _)| *required != id)
+                        .map(|(required, range)| (required.clone(), range.clone())),
+                );
             }
+            return self.select(next, at + 1, selected);
         }
         let mut failure =
             format!("no release of {id} {range} fits Weave {} on {}", self.weave, self.platform);

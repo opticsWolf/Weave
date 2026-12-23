@@ -131,7 +131,7 @@ pub fn hash_plugin_dir(root: &Path, skip_hidden_and_target: bool) -> Result<(Str
         tree.update(rel.as_bytes());
         tree.update([0]);
         tree.update(digest.as_bytes());
-        tree.update([b'\n']);
+        tree.update(b"\n");
     }
     let tree_sha = tree.finalize().iter().map(|b| format!("{b:02x}")).collect();
     Ok((manifest_sha, tree_sha))

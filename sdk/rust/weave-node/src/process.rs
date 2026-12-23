@@ -263,6 +263,11 @@ impl ComputeCancels {
     }
 }
 
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// The jobs waiting for a worker, and the signal that one was added.
+type JobQueue = (Mutex<VecDeque<Job>>, Condvar);
+
 /// A fixed-size worker pool for incoming plugin RPCs.
 ///
 /// Trade-off: the queue is unbounded so the reader thread never blocks when
@@ -270,15 +275,14 @@ impl ComputeCancels {
 /// that occupy all 8 workers can deadlock if a queued callee needs a worker
 /// held by its caller.
 struct WorkPool {
-    shared: Arc<(Mutex<VecDeque<Box<dyn FnOnce() + Send + 'static>>>, Condvar)>,
+    shared: Arc<JobQueue>,
     workers: usize,
 }
 
 impl WorkPool {
     fn new(name: &str, workers: usize) -> Self {
         let workers = workers.max(1);
-        let shared: Arc<(Mutex<VecDeque<Box<dyn FnOnce() + Send + 'static>>>, Condvar)> =
-            Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let shared: Arc<JobQueue> = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
         let mut live = 0;
         for index in 0..workers {
             let shared = shared.clone();

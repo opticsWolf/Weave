@@ -777,10 +777,8 @@ fn control_value_fits(c: &ControlDecl, value: &J) -> Result<(), String> {
                 return Err(format!("must be a string, got {value}"));
             }
         }
-        "list" | "table" | "permission_tree" | "tree" => {
-            if !value.is_array() {
-                return Err(format!("must be an array, got {value}"));
-            }
+        "list" | "table" | "permission_tree" | "tree" if !value.is_array() => {
+            return Err(format!("must be an array, got {value}"));
         }
         _ => {}
     }
