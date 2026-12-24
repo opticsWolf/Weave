@@ -15,23 +15,21 @@
 //!
 //! The dialog is its own entity, as the Configure Group dialog is: it draws a
 //! [`PluginSnapshot`] and tells the window what to do with a
-//! [`PluginDialogAction`]. The window does the work, then hands it a new
+//! [`PluginDialogAction`]. The window does the work (`plugin_work.rs`), then hands it a new
 //! snapshot. On a window connected to another Weave (`--connect`) the dialog
 //! lists what that Weave loaded, and says that its plugins are managed there.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window, div, prelude::*, px,
 };
 use lace_widgets::controls::{Alert, TabBar, TabWidget, Tag, Tone};
 use serde_json::{Value as J, json};
 use weave_view::{CanvasView, Client as _};
 
-use crate::{SharedClient, WeaveWindow, sel};
+use crate::{SharedClient, sel};
 
 /// The dialog's tabs, in their order.
 pub const PLUGIN_TABS: [&str; 2] = ["Installed", "Catalog"];
@@ -43,9 +41,6 @@ const MARK: u32 = 36;
 pub const PLUGIN_DIALOG_CONTEXT: &str = "WeavePluginDialog";
 /// How many kinds of problem one plugin's row spells out.
 const PROBLEMS_SHOWN: usize = 4;
-/// Long enough for a frame to draw what is about to happen before the window
-/// starts a plugin, which it waits for.
-const DRAW_FIRST: Duration = Duration::from_millis(40);
 
 gpui_kit::actions!(weave_plugin_dialog, [DismissPluginDialog]);
 
@@ -159,7 +154,7 @@ fn text(value: &J) -> String {
 
 /// *findings* by rule, errors first, in the order the rules first appear. The
 /// host's advice to run a command line goes: the dialog has a button for it.
-fn problems(findings: &J, skip: &[&str]) -> Vec<Problem> {
+pub(crate) fn problems(findings: &J, skip: &[&str]) -> Vec<Problem> {
     let mut order: Vec<String> = Vec::new();
     let mut by_rule: BTreeMap<String, Problem> = BTreeMap::new();
     for f in findings.as_array().into_iter().flatten() {
@@ -750,276 +745,6 @@ impl Render for PluginDialog {
                     .child(self.tabs(cx))
                     .child(self.footer(cx)),
             )
-    }
-}
-
-/// What a piece of the dialog's work ends in: what to say, or why not.
-type Said = Result<String, String>;
-
-impl WeaveWindow {
-    /// Run what the Plugins dialog asks for: open or close it, or change what
-    /// is loaded and show how things stand then.
-    pub fn plugin_dialog_action(
-        &mut self,
-        action: PluginDialogAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use PluginDialogAction as A;
-        // The pressed button may be gone once the work is done, and the keyboard
-        // with it: the dialog takes it back, so Escape still closes it.
-        if let Some(dialog) = &self.plugin_dialog {
-            window.focus(&dialog.focus_handle(cx), cx);
-        }
-        match action {
-            A::Open => {
-                crate::ensure_lace(&self.style.theme, cx);
-                let snapshot = PluginSnapshot::of(&mut self.canvas);
-                let dialog = cx.new(|cx| PluginDialog::new(snapshot, cx));
-                cx.subscribe_in(&dialog, window, |w, _, a: &A, window, cx| {
-                    w.plugin_dialog_action(a.clone(), window, cx);
-                })
-                .detach();
-                window.focus(&dialog.focus_handle(cx), cx);
-                self.plugin_dialog = Some(dialog);
-                cx.notify();
-            }
-            A::Close => {
-                self.plugin_dialog = None;
-                self.focus_canvas(window, cx);
-                cx.notify();
-            }
-            A::Rescan => self.show_plugins(None, cx),
-            A::Load(id) => self.plugin_work(
-                format!("Loading {}…", short_name(&id)),
-                move |w| w.load_plugin(&id, false),
-                window,
-                cx,
-            ),
-            A::Allow(id) => self.plugin_work(
-                format!("Loading {}…", short_name(&id)),
-                move |w| w.load_plugin(&id, true),
-                window,
-                cx,
-            ),
-            A::Reload { id, components } => self.plugin_work(
-                format!("Reloading {}…", short_name(&id)),
-                move |w| w.reload_plugin(&id, &components),
-                window,
-                cx,
-            ),
-            A::Unload(id) => self.plugin_work(
-                format!("Unloading {}…", short_name(&id)),
-                move |w| w.unload_plugin(&id),
-                window,
-                cx,
-            ),
-            A::Install(id) => self.install_plugin(id, window, cx),
-        }
-    }
-
-    /// Say what is about to happen, let a frame draw it, then do it here: the
-    /// plugin host lives on this thread, and starting a plugin may take a
-    /// second or two.
-    fn plugin_work(
-        &mut self,
-        doing: String,
-        work: impl FnOnce(&mut Self) -> Said + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.plugins_busy(doing, cx) {
-            return;
-        }
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(DRAW_FIRST).await;
-            let _ = this.update(cx, |w, cx| w.change_plugins(work, cx));
-        })
-        .detach();
-    }
-
-    /// Download plugin *id* off this thread, then load it. A running older
-    /// version stops first, since its files are about to be replaced, and
-    /// runs again if the download fails.
-    fn install_plugin(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let name = short_name(&id);
-        if !self.plugins_busy(format!("Downloading {name}…"), cx) {
-            return;
-        }
-        let was_running = self.plugin_dialog.as_ref().is_some_and(|d| {
-            let mut plugins = d.read(cx).snapshot.plugins.iter();
-            plugins.any(|p| p.id == id && p.state == PluginState::Loaded)
-        });
-        if was_running && let Err(why) = self.unload_plugin(&id) {
-            self.show_plugins(Some(Err(why)), cx);
-            return;
-        }
-        let job = match self.canvas.client.plugins_installer(&id) {
-            Ok(job) => job,
-            Err(e) => {
-                self.show_plugins(Some(Err(e.message)), cx);
-                return;
-            }
-        };
-        let download = cx.background_executor().spawn(async move { job() });
-        cx.spawn_in(window, async move |this, cx| {
-            let installed = download.await;
-            let _ = this.update(cx, |w, cx| {
-                w.change_plugins(
-                    move |w| match installed {
-                        Ok(_) => w.load_plugin(&id, false),
-                        Err(e) => {
-                            if was_running {
-                                let _ = w.load_plugin(&id, false);
-                            }
-                            Err(format!("{name} was not installed: {}", e.message))
-                        }
-                    },
-                    cx,
-                );
-            });
-        })
-        .detach();
-    }
-
-    /// Show what the dialog waits for; `false` while it waits already.
-    fn plugins_busy(&mut self, doing: String, cx: &mut Context<Self>) -> bool {
-        let Some(dialog) = &self.plugin_dialog else { return false };
-        dialog.update(cx, |d, cx| {
-            if d.busy.is_some() {
-                return false;
-            }
-            d.busy = Some(doing);
-            cx.notify();
-            true
-        })
-    }
-
-    /// Do *work* on the plugin host, then have the window follow it: the
-    /// graph and the kinds that can be placed, the plugins' own views, and
-    /// the dialog.
-    fn change_plugins(&mut self, work: impl FnOnce(&mut Self) -> Said, cx: &mut Context<Self>) {
-        self.flush_all_edits(cx);
-        let before = self.plugin_views();
-        let said = work(self);
-        let after = self.plugin_views();
-        let selected = self.canvas.selection.clone();
-        let reread = self.canvas.reread();
-        crate::report(&mut self.status, reread);
-        self.canvas.selection = selected;
-        self.canvas.selection.retain(|uid| self.canvas.graph.nodes.contains_key(uid));
-        if before != after {
-            // The views of the plugins that run now, and only those: a window
-            // opens with no others ([`crate::default_extensions`]).
-            let mut extensions = crate::default_extensions();
-            for line in crate::register_agent_ui(&mut extensions, &after) {
-                eprintln!("weave-gpui: agent UI: {line}");
-            }
-            if let Some(window) = self.host.window_id {
-                self.extensions.notify_window_closed(window);
-            }
-            self.set_extensions(extensions);
-        }
-        self.show_plugins(Some(said), cx);
-    }
-
-    /// The loaded plugins that bring views of their own, as `plugins.list`
-    /// says them.
-    fn plugin_views(&mut self) -> J {
-        let list = self.canvas.client.call("plugins.list", json!({})).unwrap_or_default();
-        let sets = list["sets"].as_array().into_iter().flatten().filter(|s| !s["ui"].is_null());
-        json!({"sets": sets.collect::<Vec<_>>()})
-    }
-
-    /// Count the plugins that wait for a person's OK, for the toolbar's button.
-    pub fn count_waiting_plugins(&mut self) {
-        self.plugins_waiting = PluginSnapshot::of(&mut self.canvas).waiting();
-    }
-
-    /// Give the open dialog the plugins as they are now, and *said*.
-    fn show_plugins(&mut self, said: Option<Said>, cx: &mut Context<Self>) {
-        cx.notify();
-        let snapshot = PluginSnapshot::of(&mut self.canvas);
-        self.plugins_waiting = snapshot.waiting();
-        let Some(dialog) = self.plugin_dialog.clone() else {
-            // Closed meanwhile: a failure still has to reach the person.
-            if let Some(Err(why)) = said {
-                self.status = Some(why);
-            }
-            return;
-        };
-        dialog.update(cx, |d, cx| {
-            d.snapshot = snapshot;
-            d.busy = None;
-            d.notice = said.map(|said| match said {
-                Ok(said) => (true, said),
-                Err(why) => (false, why),
-            });
-            cx.notify();
-        });
-    }
-
-    fn load_plugin(&mut self, id: &str, allow: bool) -> Said {
-        let report = self.canvas.client.plugins_load_set(id, allow).map_err(|e| e.message)?;
-        let name = short_name(id);
-        let sets: Vec<&J> = report["sets"].as_array().into_iter().flatten().collect();
-        let loaded: Vec<String> = sets
-            .iter()
-            .filter(|s| s["outcome"] == "loaded")
-            .map(|s| short_name(s["id"].as_str().unwrap_or_default()))
-            .collect();
-        let own = sets.iter().find(|s| s["id"] == id);
-        if own.is_none_or(|s| s["outcome"] != "refused") {
-            return Ok(match loaded.as_slice() {
-                [] => format!("{name} already runs."),
-                _ => format!("Loaded {}.", loaded.join(", ")),
-            });
-        }
-        let rules: Vec<&str> = own
-            .into_iter()
-            .flat_map(|s| s["findings"].as_array().into_iter().flatten())
-            .filter(|f| f["severity"] == "error")
-            .filter_map(|f| f["rule"].as_str())
-            .collect();
-        // Waiting for a person or for another plugin is no failure.
-        if rules.iter().all(|r| *r == "WL314") {
-            Ok(format!("{name} is installed and needs your OK."))
-        } else if allow && rules.iter().all(|r| *r == "WL306") {
-            Ok(format!("{name} is allowed, and waits for the plugins it uses."))
-        } else {
-            Err(format!("{name} did not load: see its row."))
-        }
-    }
-
-    fn reload_plugin(&mut self, id: &str, components: &[String]) -> Said {
-        for component in components {
-            let params = json!({"set": id, "component": component});
-            let done = self.canvas.client.call("plugins.reload", params).map_err(|e| e.message)?;
-            for report in done["reports"].as_array().into_iter().flatten() {
-                if report["outcome"] == "refused" {
-                    let why = problems(&report["findings"], &[]);
-                    let why = why.first().map(|p| p.example.clone()).unwrap_or_default();
-                    return Err(format!("{} keeps its old build: {why}", short_name(id)));
-                }
-            }
-        }
-        Ok(format!("Reloaded {}.", short_name(id)))
-    }
-
-    fn unload_plugin(&mut self, id: &str) -> Said {
-        let done = self.canvas.client.call("plugins.unload", json!({"set": id})).map_err(|e| e.message)?;
-        let name = short_name(id);
-        let back = "It loads again the next time Weave starts.";
-        Ok(match done["open"].as_u64().unwrap_or(0) {
-            0 => format!("Unloaded {name}. {back}"),
-            1 => format!("Unloaded {name}. {back} Its node in the graph stays."),
-            n => format!("Unloaded {name}. {back} Its {n} nodes in the graph stay."),
-        })
-    }
-
-    /// The dialog's entity, while it is open.
-    pub fn plugin_dialog(&self) -> Option<Entity<PluginDialog>> {
-        self.plugin_dialog.clone()
     }
 }
 

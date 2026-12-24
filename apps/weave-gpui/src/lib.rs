@@ -95,6 +95,7 @@ pub mod map;
 pub mod menu;
 mod menu_run;
 pub mod plugin_dialog;
+mod plugin_work;
 pub mod pulse;
 pub mod theme;
 #[doc(hidden)]
@@ -486,10 +487,10 @@ pub struct WeaveWindow {
     pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
     /// The Configure Group dialog, while it is open (tests read it).
     pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
-    /// The Plugins dialog, while it is open ([`WeaveWindow::plugin_dialog`]).
-    pub(crate) plugin_dialog: Option<Entity<plugin_dialog::PluginDialog>>,
+    /// The Plugins dialog, while it is open.
+    pub plugin_dialog: Option<Entity<plugin_dialog::PluginDialog>>,
     /// How many installed plugins wait for a person's OK: the toolbar says so.
-    pub(crate) plugins_waiting: usize,
+    pub plugins_waiting: usize,
     /// §17.3: an agent's restart request and what a person answered.
     pub(crate) relaunch: Relaunch,
     /// The session file: where it is, Recent Files, the title shown.

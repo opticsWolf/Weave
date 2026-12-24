@@ -4481,7 +4481,7 @@ fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut Te
     // The toolbar says a plugin waits, and opens the dialog too.
     assert!(s.vcx.debug_bounds("tool:plugins-waiting").is_none());
     s.view.update(&mut s.vcx, |w, cx| {
-        w.count_waiting_plugins();
+        w.plugins_waiting = weave_gpui::plugin_dialog::PluginSnapshot::of(&mut w.canvas).waiting();
         cx.notify();
     });
     s.vcx.run_until_parked();
@@ -4497,11 +4497,11 @@ fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut Te
     click(&mut s, "menu:plugins".into());
     assert!(s.vcx.debug_bounds("plugin-dialog").is_some(), "the dialog is open");
     let states = |s: &mut Shell| -> Vec<PluginState> {
-        let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog()).expect("open");
+        let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog.clone()).expect("open");
         dialog.read_with(&s.vcx, |d, _| d.snapshot.plugins.iter().map(|p| p.state.clone()).collect())
     };
     assert_eq!(states(&mut s), [PluginState::Refused, PluginState::NeedsOk]);
-    let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog()).unwrap();
+    let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog.clone()).unwrap();
     let problems = dialog.read_with(&s.vcx, |d, _| d.snapshot.plugins[0].problems.clone());
     assert_eq!((problems.len(), problems[0].count), (1, 2), "one cause, twice");
 
@@ -4542,7 +4542,7 @@ fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut Te
 
     s.vcx.simulate_keystrokes("escape");
     s.vcx.run_until_parked();
-    assert!(s.view.read_with(&s.vcx, |w, _| w.plugin_dialog().is_none()), "Escape closes it");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.plugin_dialog.is_none()), "Escape closes it");
     s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
     s.vcx.simulate_keystrokes("secondary-a");
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()), 1, "the canvas has its keys back");
@@ -4555,10 +4555,10 @@ fn the_plugins_dialog_without_a_plugin_host_says_why(cx: &mut TestAppContext) {
     menu_command(&mut s, MenuCommand::Plugins);
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds("plugin-dialog").is_some());
-    let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog()).unwrap();
+    let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog.clone()).unwrap();
     assert!(dialog.read_with(&s.vcx, |d, _| d.snapshot.elsewhere.is_some()));
     click(&mut s, "plugins:close".into());
-    assert!(s.view.read_with(&s.vcx, |w, _| w.plugin_dialog().is_none()));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.plugin_dialog.is_none()));
 }
 
 #[gpui_kit::test]

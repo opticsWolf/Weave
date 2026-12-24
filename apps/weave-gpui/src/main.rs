@@ -339,7 +339,7 @@ fn main() {
         })
         .with_extensions(extensions);
     let mut window = window;
-    window.count_waiting_plugins();
+    window.plugins_waiting = weave_gpui::plugin_dialog::PluginSnapshot::of(&mut window.canvas).waiting();
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {
         window.minimap_command(weave_gpui::map::MapCommand::UseSettings(path));
