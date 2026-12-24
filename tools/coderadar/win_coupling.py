@@ -8,9 +8,9 @@ hold a `WeaveWindow` borrow (`struct X<'a> { w: &'a mut WeaveWindow }`).
 The numbers are a guide, not a limit: they never stand in the way of a new
 feature or function. A function that is given only the parts it needs (the
 canvas, the dialog) is easier to change safely than one that is given the whole
-window, so `--guide` says when the count passes a guide value. It exits 0 either
-way. When a feature is better off with the window, give it the window, and raise
-the guide value if it no longer fits the code.
+window, so `--guide` warns when the count passes a guide value, with a hint on how
+to follow up. It exits 0 either way. When a feature is better off with the
+window, give it the window, and raise the guide value if it no longer fits.
 
 Usage:
     python win_coupling.py <apps/weave-gpui/src dir> [--guide]
@@ -168,11 +168,34 @@ def guide_notes(report: dict, guide_methods: int, guide_coupled: int) -> list[st
     return notes
 
 
-def print_notes(notes: list[str]) -> None:
-    """Print the notes, on GitHub as notices on the run."""
-    prefix = "::notice title=Window coupling (a guide)::" if os.environ.get("GITHUB_ACTIONS") else "note: "
-    for note in notes:
-        print(f"{prefix}{note}. Fine if the feature needs it; otherwise pass only the parts it uses.")
+HINT = """\
+Nothing is blocked: this is a reminder to look and decide what to do next.
+  1. Keep it, if the feature really works on the whole window, and raise the
+     guide value (the --guide-methods / --guide-coupled defaults).
+  2. Give the new function only the parts it uses, as PluginParts does in
+     apps/weave-gpui/src/plugin_work.rs.
+  3. Free an older function from the window, in one of the files listed here."""
+
+
+def follow_up(report: dict, notes: list[str]) -> str:
+    """The warning's text: what is above the guide, where, and the choices."""
+    coupled = {n: c["method"] + c["param"] + c["carrier"] for n, c in report["counts"].items()}
+    most = sorted((n for n in coupled if coupled[n]), key=lambda n: (-coupled[n], n))[:5]
+    where = ", ".join(f"{name} {coupled[name]}" for name in most)
+    return "\n".join([*notes, f"Most are in: {where}.", HINT])
+
+
+def print_warning(text: str) -> None:
+    """Print the warning; on GitHub also as an annotation and in the summary."""
+    if not os.environ.get("GITHUB_ACTIONS"):
+        print(f"warning: {text}")
+        return
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::warning title=Window coupling is above its guide value::{escaped}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(f"### Window coupling is above its guide value\n\n```text\n{text}\n```\n")
 
 
 SNIPPET_MIXED = """\
@@ -311,7 +334,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Count GPUI functions coupled to WeaveWindow, per file and kind."
     )
     ap.add_argument("src", nargs="?", help="the Rust source directory to scan")
-    ap.add_argument("--guide", action="store_true", help="Note what is above the guide values; exits 0")
+    ap.add_argument("--guide", action="store_true", help="Warn above the guide values; exits 0")
     ap.add_argument(
         "--guide-methods",
         type=int,
@@ -344,7 +367,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print_report(report)
     if args.guide:
-        print_notes(guide_notes(report, args.guide_methods, args.guide_coupled))
+        notes = guide_notes(report, args.guide_methods, args.guide_coupled)
+        if notes:
+            print_warning(follow_up(report, notes))
     return 0
 
 
