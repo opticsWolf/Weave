@@ -472,6 +472,13 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
             &[("kind", s(), true, "from graph.kinds")],
         ),
         m(
+            "kind.icons",
+            "The node icons loaded plugin sets ship in their `icons/` folders: per set its kinds and its \
+           icons by name, as checked SVG. A kind's `meta.icon`, `class_icon` and `subclass_icon` may name one.",
+            true,
+            &[],
+        ),
+        m(
             "kind.preview",
             "A kind's ports and controls for some facts, without placing a node: a dynamic kind's shape \
            for `facts`. Refuses facts outside the ranges its declaration declares.",

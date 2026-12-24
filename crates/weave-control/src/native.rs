@@ -296,6 +296,14 @@ impl Session for NativeSession {
     }
 
     #[cfg(feature = "plugins")]
+    fn kind_icons(&mut self) -> Result<J, RpcError> {
+        if let Some(p) = &self.plugins {
+            return Ok(p.icons());
+        }
+        Ok(serde_json::json!({"sets": []}))
+    }
+
+    #[cfg(feature = "plugins")]
     fn plugins_list(&mut self) -> Result<J, RpcError> {
         self.plugins_mut()?.list()
     }

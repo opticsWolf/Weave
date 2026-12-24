@@ -27,6 +27,12 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   title.
 - The first-party plugins' nodes have their header icons: 19 more Tabler icons
   in `weave/resources/node_icons`.
+- A plugin can ship its own node icons in an `icons/` folder next to its
+  `weave-plugin.toml`; its nodes name them as they name built-in ones. The host
+  checks each file and leaves a bad one out with a warning (`WL331`). See
+  `docs/WRITING_A_PLUGIN.md`.
+- `weave-control 1.1` draft adds `kind.icons`, which sends those icons to a
+  front end.
 - `weave-gpui` has an icon: Weave's logo, in the program and its windows on
   Windows (`weave/resources/app_icon`).
 - The inspector and the panels of extensions have the background Lace gives

@@ -48,6 +48,7 @@ document.reconcile {} => [begin,graph,graph,take_events,graph] ok
 types.connects {} => [begin,graph,take_events] ok
 types.describe {} => [begin,graph,take_events] ok
 kind.describe {} => [begin,take_events] err -32602 kind.describe: "kind" must be a string
+kind.icons {} => [begin,take_events] ok
 kind.preview {} => [begin,take_events] err -32602 kind.preview: "kind" must be a string
 node.timing {} => [begin,take_events,graph] err -32602 node.timing: "uid" must be a string
 node.form {} => [begin,take_events] err -32602 node.form: give "uid" or "kind"
@@ -134,6 +135,7 @@ document.reconcile {} => [begin,take_events] err -32601 document.reconcile is in
 types.connects {} => [begin,take_events] err -32601 types.connects is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 types.describe {} => [begin,take_events] err -32601 types.describe is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 kind.describe {} => [begin,take_events] err -32601 kind.describe is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
+kind.icons {} => [begin,take_events] err -32601 kind.icons is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 kind.preview {} => [begin,take_events] err -32601 kind.preview is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 node.timing {} => [begin,take_events] err -32601 node.timing is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 node.form {} => [begin,take_events] err -32601 node.form is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
@@ -150,8 +152,8 @@ view.focus {} => [begin,take_events] err -32601 view.focus is in weave-control 1
 app.request_relaunch {} => [begin,take_events] err -32601 app.request_relaunch is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 # the served tables, byte for byte
 weave.handshake 1.0: 1104 bytes, sha256 48d9ec07b1c209a9759401196c9662db99f63b358e17263dbfa1efd13ec5f4c1
-weave.handshake 1.1-draft: 1541 bytes, sha256 996fa21a0022ea4df13f1fa4cb45866f3d0cd361fdc1235f10af0115bcc3dd50
+weave.handshake 1.1-draft: 1554 bytes, sha256 26a3c22e1fc8e31076c0c245d73fd2acf81a6f22801acc5d3fafed40387e961f
 weave.methods 1.0: 11694 bytes, sha256 83c3e69754a8d480a1448ed27ec281df9b021ba5545b4d8e9f1a6b05063bc2bc
-weave.methods 1.0 + 1.1-draft: 27308 bytes, sha256 7961e2fe7340272562bd3c86ec9755b849c86b523b06c77b05fd5a2aacec69aa
+weave.methods 1.0 + 1.1-draft: 27660 bytes, sha256 70abd23ea3fc75ca6b727c53e042efd30e0195dbd34a15bb9505d38271edd032
 mcp tools/list 1.0: 13321 bytes, sha256 2c34c36dda37c700db1b04912057b30a549b3cf3335c4c87aafc3d19c0b63ee2
-mcp tools/list 1.0 + 1.1-draft: 28673 bytes, sha256 5727f101b44bab3eb0301caaad31b8e94d4db633c2df9b71f4f935faf5630058
+mcp tools/list 1.0 + 1.1-draft: 29030 bytes, sha256 794bf198523b1fcd4450fd6f2b272b3aa5ff4f717a97d908b16d4130877b6301

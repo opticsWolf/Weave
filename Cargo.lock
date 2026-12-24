@@ -9671,6 +9671,7 @@ dependencies = [
 name = "weave-plugin"
 version = "0.3.0"
 dependencies = [
+ "roxmltree 0.21.2",
  "semver",
  "serde",
  "serde_json",

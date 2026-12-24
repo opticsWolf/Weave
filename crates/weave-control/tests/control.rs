@@ -3249,7 +3249,7 @@ fn pre_dispatch_table() -> String {
     let mut out = String::new();
     let mut s = RecordingSession::new();
     let specs = method_specs().into_iter().chain(weave_control::draft_method_specs()).collect::<Vec<_>>();
-    assert_eq!(specs.len(), 63, "every built-in method is served, and every one has a row here");
+    assert_eq!(specs.len(), 64, "every built-in method is served, and every one has a row here");
 
     out.push_str("# drafts on: every built-in method, then the calls that name nodes\n");
     let mut c = Control::new().with_drafts(true);

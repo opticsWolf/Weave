@@ -4862,3 +4862,54 @@ fn a_hovered_port_still_drags_a_wire_and_shows_no_hint_while_wiring(cx: &mut Tes
     s.vcx.run_until_parked();
     assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "y", b, "x"]]));
 }
+
+/// A server that serves [`described_client`]'s graph, its kind naming an icon
+/// only a plugin has; with no `kind.icons` it is a server from before them.
+struct WithIcons {
+    inner: Local,
+    serves_icons: bool,
+}
+
+impl Client for WithIcons {
+    fn needs_resync(&mut self) -> bool {
+        self.inner.needs_resync()
+    }
+
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        if method == "kind.icons" {
+            if !self.serves_icons {
+                return self.inner.call("kind.no_such_method", params);
+            }
+            let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>"#;
+            return Ok(json!({"sets": [
+                {"set": "acme/a", "kinds": ["acme.described"], "icons": {"acme-only": svg}}
+            ]}));
+        }
+        let mut reply = self.inner.call(method, params)?;
+        if method == "graph.kinds" {
+            for kind in reply["kinds"].as_array_mut().into_iter().flatten() {
+                if kind["kind"] == "acme.described" {
+                    kind["meta"]["icon"] = json!("acme-only");
+                }
+            }
+        }
+        Ok(reply)
+    }
+}
+
+#[gpui_kit::test]
+fn a_header_draws_its_plugins_icon(cx: &mut TestAppContext) {
+    let client = WithIcons { inner: described_client(), serves_icons: true };
+    let mut s = open(cx, Box::new(client));
+    let n = add(&mut s, "acme.described", [60.0, 60.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("icon:{n}"))).is_some(), "no icon on the header");
+}
+
+#[gpui_kit::test]
+fn a_server_without_plugin_icons_opens_as_before(cx: &mut TestAppContext) {
+    let client = WithIcons { inner: described_client(), serves_icons: false };
+    let mut s = open(cx, Box::new(client));
+    let n = add(&mut s, "acme.described", [60.0, 60.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("title:{n}"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("icon:{n}"))).is_none());
+}

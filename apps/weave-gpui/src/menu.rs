@@ -214,7 +214,7 @@ pub struct Entry {
     pub swatch: Option<gpui_kit::Hsla>,
     /// A node icon's stem (a kind's `meta.icon`), or a first-party plugin's
     /// name for its icon, in the icon column.
-    pub node_icon: Option<String>,
+    pub node_icon: Option<Rc<[u8]>>,
 }
 
 impl Entry {
@@ -231,8 +231,8 @@ impl Entry {
         }
     }
 
-    fn node_icon(mut self, stem: Option<String>) -> Self {
-        self.node_icon = stem;
+    fn node_icon(mut self, svg: Option<Rc<[u8]>>) -> Self {
+        self.node_icon = svg;
         self
     }
 
@@ -373,7 +373,7 @@ fn lace_entries(
                 if let Some(stem) = e.icon {
                     a = a.icon_named(stem, cx);
                 }
-                if let Some(svg) = e.node_icon.as_deref().and_then(crate::icons::menu_icon) {
+                if let Some(svg) = e.node_icon.clone() {
                     // Tinted like the item's text, as Qt's `for_menu` tints
                     // to the body text colour.
                     a = a.icon(Rc::new(move |c: gpui_kit::Hsla| {
@@ -1048,7 +1048,7 @@ impl<'a> MenuSnapshot<'a> {
         let all: Vec<&(String, String)> = subs.values().flatten().collect();
         let plugin = crate::icons::one_plugin_of(all.iter().map(|(_, k)| k.as_str()));
         let class_icon = pick(&all, &[&["class_icon"]])
-            .or_else(|| plugin.map(str::to_string))
+            .or_else(|| plugin.and_then(crate::icons::menu_icon))
             .or_else(|| pick(&all, &[&["icon"]]));
         let mut rows = Vec::new();
         if let Some(direct) = subs.remove("") {
@@ -1069,18 +1069,18 @@ impl<'a> MenuSnapshot<'a> {
 
     /// Kind *kind*'s icon in a list of kinds: its own, or its plugin's when
     /// it names none that Weave has.
-    fn row_icon(&self, kind: &str) -> Option<String> {
-        self.kind_icon(kind, &["icon"]).or_else(|| crate::icons::plugin_of(kind).map(str::to_string))
+    fn row_icon(&self, kind: &str) -> Option<Rc<[u8]>> {
+        self.kind_icon(kind, &["icon"])
+            .or_else(|| crate::icons::plugin_of(kind).and_then(crate::icons::menu_icon))
     }
 
-    /// The first of *keys* that kind *kind*'s meta names an icon under,
-    /// when Weave has that icon.
-    pub(crate) fn kind_icon(&self, kind: &str, keys: &[&str]) -> Option<String> {
+    /// The icon of the first of *keys* that kind *kind*'s meta names one
+    /// under, when Weave or the kind's plugin has it.
+    pub(crate) fn kind_icon(&self, kind: &str, keys: &[&str]) -> Option<Rc<[u8]>> {
         let meta = &self.canvas.kinds.get(kind)?["meta"];
         keys.iter()
             .filter_map(|k| meta[*k].as_str().filter(|s| !s.is_empty()))
-            .find(|s| crate::icons::header_icon(s, 400).is_some())
-            .map(str::to_string)
+            .find_map(|s| crate::icons::kind_svg(&self.canvas.plugin_icons, kind, s, 400))
     }
 
     /// The rows of *menu*: its entries, submenus, separators and sections.

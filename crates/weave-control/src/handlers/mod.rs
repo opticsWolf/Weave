@@ -205,6 +205,7 @@ fn build() -> HashMap<&'static str, BuiltinMethod> {
     add("types.describe", true, Pre::NONE, kind::types_describe);
     add("kind.describe", true, Pre::NONE, kind::kind_describe);
     add("kind.preview", true, Pre::NONE, kind::kind_preview);
+    add("kind.icons", true, Pre::NONE, kind::kind_icons);
     add("node.timing", true, Pre::NONE, node::node_timing);
     add("node.form", true, Pre::NONE, node::node_form);
     add("node.table", true, Pre::NONE, node::node_table);
@@ -425,7 +426,7 @@ mod tests {
     #[test]
     fn the_pre_dispatch_policy_is_the_one_the_dispatcher_replaced() {
         let names = served();
-        assert_eq!(names.len(), 63, "every built-in method has a row here");
+        assert_eq!(names.len(), 64, "every built-in method has a row here");
 
         let mut expected: HashMap<&'static str, &'static str> = names.iter().map(|n| (*n, "-")).collect();
         expected.insert("graph.evaluate", "wait:roots");

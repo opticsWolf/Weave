@@ -19,6 +19,7 @@ use crate::client::{Client, ViewError};
 use crate::form::{Field, Form};
 use crate::geometry::{Hit, Layout, Metrics, Point, Rect, RowSize, Viewport, Visible, WireStyle};
 use crate::graph::{GraphModel, NodeView, Stale, WireView};
+use crate::icons::PluginIcons;
 
 mod gesture;
 mod hit;
@@ -272,6 +273,8 @@ pub struct CanvasView<C: Client> {
     pub gesture: Gesture,
     /// Each node kind's declaration (`graph.kinds`), for its form.
     pub kinds: BTreeMap<String, J>,
+    /// The icons plugins ship for their kinds (`kind.icons`).
+    pub plugin_icons: PluginIcons,
     /// Bumped whenever what is drawn changed (a shell repaints on it).
     pub generation: u64,
     /// How wires are drawn.
@@ -309,6 +312,7 @@ impl<C: Client> CanvasView<C> {
         let mut graph = GraphModel::new();
         graph.load(&mut client)?;
         let kinds = read_kinds(&mut client)?;
+        let plugin_icons = PluginIcons::read(&mut client);
         let metrics = Metrics::default();
         let layout = Layout::of(&graph, &metrics);
         let mut view = CanvasView {
@@ -321,6 +325,7 @@ impl<C: Client> CanvasView<C> {
             shake_to_disconnect: true,
             gesture: Gesture::Idle,
             kinds,
+            plugin_icons,
             generation: 0,
             wire_style: WireStyle::Curve,
             grid_snap: false,
@@ -625,6 +630,7 @@ impl<C: Client> CanvasView<C> {
         self.graph.load(&mut self.client)?;
         // A session may come with other kinds bound (a plugin set loaded).
         self.kinds = read_kinds(&mut self.client)?;
+        self.plugin_icons = PluginIcons::read(&mut self.client);
         let uids: Vec<String> = self.graph.ordered().map(|n| n.uid.clone()).collect();
         for uid in uids {
             self.graph.describe(&mut self.client, &uid)?;

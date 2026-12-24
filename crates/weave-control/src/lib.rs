@@ -412,6 +412,13 @@ pub trait Session {
         Ok(json!({"uuid": uid, "members": members, "title": title.unwrap_or("Group")}))
     }
 
+    /// The node icons plugins ship (`kind.icons`, 1.1-draft):
+    /// `{"sets": [{"set", "kinds", "icons": {stem: svg}}]}`. A host without a
+    /// plugin host has none.
+    fn kind_icons(&mut self) -> Result<J, RpcError> {
+        Ok(json!({"sets": []}))
+    }
+
     /// The plugin sets loaded (`plugins.list`, weave-control 1.1-draft):
     /// `{"sets": [...], "providers": [...]}`. A host without a plugin host
     /// refuses (`UNSUPPORTED`).

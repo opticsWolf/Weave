@@ -657,7 +657,8 @@ impl CanvasRenderer<'_> {
     /// as the title's line and `header_item_spacing / 3` before it.
     pub(crate) fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
         let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
-        let svg = icons::header_icon(&stem, if bold { 700 } else { 400 })?;
+        let weight = if bold { 700 } else { 400 };
+        let svg = icons::kind_svg(&self.canvas.plugin_icons, &node.kind, &stem, weight)?;
         let side = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
         Some(
             gpui_kit::svg()
@@ -1810,18 +1811,24 @@ impl CanvasRenderer<'_> {
         let header_h = (self.canvas.metrics.header as f32 * z).min(h);
         let lay = GroupHeaderLayout::new(w, z);
         let icon_size = (TITLE_PX * 1.3 * self.style.font_scale).round() * z;
-        let icon = icons::header_icon(
-            gb.spec.raw["icon"].as_str().unwrap_or("stack-2"),
-            if selected { 700 } else { 400 },
-        )
-        .map(|svg| {
-            gpui_kit::svg()
-                .data(&svg)
-                .flex_none()
-                .size(px(icon_size))
-                .text_color(hsla(pal.title))
-                .into_any_element()
-        });
+        let stem = gb.spec.raw["icon"].as_str().unwrap_or("stack-2");
+        let weight = if selected { 700 } else { 400 };
+        // A group is no kind: a name of a plugin's own is its first member's.
+        let icon = icons::header_icon(stem, weight)
+            .or_else(|| {
+                gb.spec.members.iter().find_map(|m| {
+                    let kind = &self.canvas.graph.nodes.get(m)?.kind;
+                    icons::kind_svg(&self.canvas.plugin_icons, kind, stem, weight)
+                })
+            })
+            .map(|svg| {
+                gpui_kit::svg()
+                    .data(&svg)
+                    .flex_none()
+                    .size(px(icon_size))
+                    .text_color(hsla(pal.title))
+                    .into_any_element()
+            });
         let title = self.cards.title_field(uid, hsla(pal.title), selected, z, cx).unwrap_or_else(|| {
             div()
                 .flex_1()

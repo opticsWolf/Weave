@@ -92,6 +92,9 @@ pub(super) fn load_set(
         )),
     }
 
+    let (icons, warnings) = crate::icons::read(&planned.dir, &id);
+    findings.extend(warnings);
+
     let ui = planned
         .manifest
         .ui
@@ -112,6 +115,7 @@ pub(super) fn load_set(
             skipped,
             granted,
             findings,
+            icons,
         },
     );
     line

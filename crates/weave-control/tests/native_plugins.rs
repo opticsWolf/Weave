@@ -560,3 +560,78 @@ fn reloading_a_set_prunes_its_kinds_from_unloaded_availability() {
     assert_eq!(ok(&mut c, &mut s, "kind.describe", json!({"kind": "DemoGain"}))["availability"], "available");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// One request to a TCP server, and its answer.
+fn over_tcp(stream: &mut std::io::BufReader<std::net::TcpStream>, method: &str) -> J {
+    use std::io::{BufRead, Write};
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": method});
+    writeln!(stream.get_mut(), "{line}").unwrap();
+    let mut answer = String::new();
+    stream.read_line(&mut answer).unwrap();
+    serde_json::from_str(&answer).unwrap_or_else(|e| panic!("{e}: {answer:?}"))
+}
+
+/// A front end of another process gets a set's icons as text, with no leave
+/// to manage plugins; a reload and an unload change what it gets.
+#[test]
+fn a_sets_icons_reach_a_remote_front_end_and_follow_reload_and_unload() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use weave_control::server::{Protocol, Server, TcpConfig};
+
+    let root = fresh("icons");
+    let dir = write_set(&root, "scratch");
+    let svg = |d: &str| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{d}"/></svg>"#)
+    };
+    std::fs::create_dir_all(dir.join("icons")).unwrap();
+    std::fs::write(dir.join("icons/star.svg"), svg("M1 1")).unwrap();
+
+    let mut server = Server::new();
+    let addr = server.listen_tcp(TcpConfig::loopback("127.0.0.1:0"), Protocol::Control).unwrap();
+    let (stop, roots) = (Arc::new(AtomicBool::new(false)), vec![root.clone()]);
+    let (flag, star) = (stop.clone(), dir.join("icons/star.svg"));
+    let (steps, todo) = std::sync::mpsc::channel::<&str>();
+    let (done, waited) = std::sync::mpsc::channel::<()>();
+    let serving = std::thread::spawn(move || {
+        let mut control = Control::new().with_drafts(true);
+        let mut s = NativeSession::with_plugins(roots, None, true, None).unwrap();
+        ok(&mut control, &mut s, "plugins.load", json!({}));
+        done.send(()).unwrap();
+        while !flag.load(Ordering::Acquire) {
+            if let Ok(method) = todo.try_recv() {
+                ok(
+                    &mut control,
+                    &mut s,
+                    method,
+                    if method == "plugins.unload" { json!({"set": "scratch"}) } else { json!({}) },
+                );
+                done.send(()).unwrap();
+            }
+            server.poll(&mut control, &mut s);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    });
+    waited.recv().unwrap();
+    let mut remote = std::io::BufReader::new(std::net::TcpStream::connect(addr).unwrap());
+    let got = over_tcp(&mut remote, "kind.icons");
+    let set = &got["result"]["sets"][0];
+    assert_eq!(set["set"], "local/scratch", "{got}");
+    assert!(set["kinds"].as_array().unwrap().iter().any(|k| k == "DemoGain"), "{got}");
+    assert!(set["icons"]["star"].as_str().unwrap().contains("M1 1"), "{got}");
+
+    std::fs::write(&star, svg("M2 2")).unwrap();
+    steps.send("plugins.reload").unwrap();
+    waited.recv().unwrap();
+    let got = over_tcp(&mut remote, "kind.icons");
+    assert!(got["result"]["sets"][0]["icons"]["star"].as_str().unwrap().contains("M2 2"), "{got}");
+
+    steps.send("plugins.unload").unwrap();
+    waited.recv().unwrap();
+    let sets = over_tcp(&mut remote, "kind.icons")["result"]["sets"].clone();
+    assert!(!sets.as_array().unwrap().iter().any(|s| s["set"] == "local/scratch"), "{sets}");
+
+    stop.store(true, Ordering::Release);
+    serving.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
