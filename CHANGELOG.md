@@ -25,6 +25,8 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - `weave-gpui` shows descriptions on hover: of a control on its caption, checkbox
   or button, of a port on the port and its label, and a node's summary on its
   title.
+- The add-node menu shows a node's summary on hover: under Browse Nodes, in the
+  search results, and in the list a dropped wire opens.
 - The first-party plugins' nodes have their header icons: 19 more Tabler icons
   in `weave/resources/node_icons`.
 - A plugin can ship its own node icons in an `icons/` folder next to its

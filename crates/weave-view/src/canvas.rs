@@ -434,10 +434,15 @@ impl<C: Client> CanvasView<C> {
         said(&port["description"])
     }
 
-    /// What node *node*'s kind says it does: its `meta.summary`, else its
-    /// `meta.description`.
+    /// What node *node*'s kind says it does ([`kind_summary`](Self::kind_summary)).
     pub fn node_summary(&self, node: &str) -> Option<&str> {
-        let meta = &self.kinds.get(&self.graph.nodes.get(node)?.kind)?["meta"];
+        self.kind_summary(&self.graph.nodes.get(node)?.kind)
+    }
+
+    /// What kind *kind* says it does: its `meta.summary`, else its
+    /// `meta.description`.
+    pub fn kind_summary(&self, kind: &str) -> Option<&str> {
+        let meta = &self.kinds.get(kind)?["meta"];
         said(&meta["summary"]).or_else(|| said(&meta["description"]))
     }
 

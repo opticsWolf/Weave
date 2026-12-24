@@ -1996,6 +1996,8 @@ fn a_nodes_and_its_ports_descriptions_reach_the_view() {
     assert_eq!(v.node_summary(&m), Some("Long text"), "a blank summary is no summary");
     v.kinds.get_mut(&name).unwrap()["meta"]["summary"] = json!("Short");
     assert_eq!(v.node_summary(&m), Some("Short"));
+    assert_eq!(v.kind_summary(&name), Some("Short"), "the same text without a node");
+    assert_eq!(v.kind_summary("no.such.kind"), None);
     assert_eq!(v.port_description(&m, "A", false), Some("The first number"));
     assert_eq!(v.port_description(&m, "A", true), None, "A is no output");
     assert_eq!(v.port_description(&m, "result", true), None, "blank says nothing");

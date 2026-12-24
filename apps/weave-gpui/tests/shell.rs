@@ -4913,3 +4913,69 @@ fn a_server_without_plugin_icons_opens_as_before(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds(leak(format!("title:{n}"))).is_some());
     assert!(s.vcx.debug_bounds(leak(format!("icon:{n}"))).is_none());
 }
+
+/// The add-node menu's rows say what their kind does: under Browse Nodes, in
+/// the search results and in a dropped wire's list; other rows say nothing.
+#[gpui_kit::test]
+fn the_add_node_menu_tells_what_a_node_does(cx: &mut TestAppContext) {
+    fn tips<'a>(rows: &'a [menu::Row], out: &mut Vec<(&'a str, Option<&'a str>)>) {
+        for row in rows {
+            if let Some(e) = row.entry() {
+                out.push((&e.selector, e.tooltip.as_deref()));
+            }
+            if let menu::Row::Sub(_, rows) = row {
+                tips(rows, out);
+            }
+        }
+    }
+    let mut s = open(cx, Box::new(described_client()));
+    cx.update(weave_gpui::bind_keys);
+    let n = add(&mut s, "acme.described", [40.0, 40.0], json!({}));
+    let node = center(&mut s, format!("node:{n}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(100.0));
+    right_click(&mut s, empty);
+
+    // A kind's summary, not its description; no other row has a tooltip.
+    let rows = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("the canvas menu");
+        MenuSnapshot::of(w).rows(menu)
+    });
+    let mut all = Vec::new();
+    tips(&rows, &mut all);
+    let told = |selector: &str| all.iter().find(|(s, _)| *s == selector).expect("a row").1;
+    assert_eq!(told("menu:browse:place:acme.described"), Some("What the node does"));
+    assert_eq!(told("menu:browse:Test"), None, "a class");
+    assert_eq!(told("menu:weave.canvas.select-all"), None, "a command");
+
+    // Shown on a search result, beside the menu.
+    s.vcx.simulate_input("Described");
+    s.vcx.run_until_parked();
+    rest_at(&mut s, gpui_kit::point(gpui_kit::px(2.0), gpui_kit::px(2.0)));
+    let result = s.vcx.debug_bounds("menu:place:acme.described").expect("the search lists it");
+    rest_at(&mut s, result.center());
+    let tip = s.vcx.debug_bounds("menu-tip:What the node does").expect("its summary");
+    assert!(tip.left() >= result.right() || tip.right() <= result.left(), "{tip:?} {result:?}");
+
+    // And on the row placing it under Browse Nodes, two submenus in.
+    for row in ["menu:browse", "menu:browse:Test"] {
+        let at = center(&mut s, row.into());
+        rest_at(&mut s, at);
+    }
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_none(), "gone with the pointer");
+    let at = center(&mut s, "menu:browse:place:acme.described".into());
+    rest_at(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_some());
+    s.vcx.simulate_keystrokes("escape escape escape");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("menu").is_none(), "Esc closes the menus");
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_none(), "and the tooltip");
+
+    // The list a dropped wire opens.
+    let c = add(&mut s, "acme.described", [40.0, 300.0], json!({}));
+    let from = center(&mut s, format!("port:{c}:out:y"));
+    let drop = gpui_kit::point(from.x + gpui_kit::px(300.0), from.y);
+    drag(&mut s, from, drop);
+    let at = center(&mut s, "catalog:acme.described".into());
+    rest_at(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_some());
+}

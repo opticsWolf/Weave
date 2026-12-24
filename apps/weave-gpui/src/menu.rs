@@ -212,9 +212,11 @@ pub struct Entry {
     pub checked: Option<bool>,
     /// A colour swatch in the icon column (Set Header Color).
     pub swatch: Option<gpui_kit::Hsla>,
-    /// A node icon's stem (a kind's `meta.icon`), or a first-party plugin's
-    /// name for its icon, in the icon column.
+    /// A node icon's SVG, in the icon column: a kind's own, or its
+    /// first-party plugin's.
     pub node_icon: Option<Rc<[u8]>>,
+    /// What it does, shown on hover: a kind's summary, on a row placing one.
+    pub tooltip: Option<String>,
 }
 
 impl Entry {
@@ -228,6 +230,7 @@ impl Entry {
             checked: None,
             swatch: None,
             node_icon: None,
+            tooltip: None,
         }
     }
 
@@ -369,6 +372,9 @@ fn lace_entries(
                 }
                 if let Some(on) = e.checked {
                     a = a.checked(on);
+                }
+                if let Some(text) = &e.tooltip {
+                    a = a.tooltip(text.clone());
                 }
                 if let Some(stem) = e.icon {
                     a = a.icon_named(stem, cx);
@@ -1032,9 +1038,8 @@ impl<'a> MenuSnapshot<'a> {
         mut subs: std::collections::BTreeMap<String, Vec<(String, String)>>,
     ) -> Row {
         let place = |(label, kind): (String, String)| {
-            Entry::new(label, MenuItem::Place(kind.clone()), format!("menu:browse:place:{kind}"))
-                .node_icon(self.row_icon(&kind))
-                .row()
+            let e = Entry::new(label, MenuItem::Place(kind.clone()), format!("menu:browse:place:{kind}"));
+            self.of_kind(e, &kind).row()
         };
         // A class's (subclass's) icon, as Qt's `_populate_browse_menu`
         // picks it: the first of its kinds naming one, else the first
@@ -1065,6 +1070,13 @@ impl<'a> MenuSnapshot<'a> {
             );
         }
         submenu(&class, &format!("menu:browse:{class}")).node_icon(class_icon).sub(rows)
+    }
+
+    /// *entry*, a row placing a node of kind *kind*, with that kind's icon
+    /// and, as its tooltip, what the kind says it does.
+    fn of_kind(&self, mut entry: Entry, kind: &str) -> Entry {
+        entry.tooltip = self.canvas.kind_summary(kind).map(str::to_string);
+        entry.node_icon(self.row_icon(kind))
     }
 
     /// Kind *kind*'s icon in a list of kinds: its own, or its plugin's when
@@ -1168,10 +1180,8 @@ impl<'a> MenuSnapshot<'a> {
             .map(|k| {
                 let place = weave_view::search::category(c.kinds.get(&k));
                 let label = weave_view::kind_label(&k, c.kinds.get(&k));
-                Entry::new(label, MenuItem::Place(k.clone()), format!("menu:place:{k}"))
-                    .hint(place)
-                    .node_icon(self.row_icon(&k))
-                    .row()
+                let e = Entry::new(label, MenuItem::Place(k.clone()), format!("menu:place:{k}")).hint(place);
+                self.of_kind(e, &k).row()
             })
             .collect();
         if found.is_empty() {
@@ -1289,13 +1299,8 @@ impl<'a> MenuSnapshot<'a> {
             .take(RESULTS)
             .map(|(k, their)| {
                 let text = format!("{} ({their})", weave_view::kind_label(&k, c.kinds.get(&k)));
-                Entry::new(
-                    text,
-                    MenuItem::PlaceConnected { kind: k.clone(), port: their },
-                    format!("catalog:{k}"),
-                )
-                .node_icon(self.row_icon(&k))
-                .row()
+                let item = MenuItem::PlaceConnected { kind: k.clone(), port: their };
+                self.of_kind(Entry::new(text, item, format!("catalog:{k}")), &k).row()
             })
             .collect()
     }
