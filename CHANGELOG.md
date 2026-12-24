@@ -15,6 +15,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   way to give one.
 - `weave-gpui` loads the plugins in `~/.weave/plugins` at start. `--no-plugins`
   turns that off.
+- The catalog has Silk 0.7.2, which brings the plugins it needs along.
 - Each first-party plugin shows its logo in the dialog, and its icon in the
   canvas menu: on its class under Browse Nodes, and on its nodes that name no
   icon of their own.

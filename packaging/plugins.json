@@ -94,6 +94,35 @@
           "sha256": "ce64effdf87d23d806dd41c396735359eca4b70a8939a7bf317f0e3af2c30d53"
         }
       }
+    },
+    {
+      "id": "opticswolf/silk",
+      "version": "0.7.2",
+      "weave": ">=0.3,<0.4",
+      "contracts": {
+        "weave-node": "2.0",
+        "weave-agent-ui": "1"
+      },
+      "requires": {
+        "opticswolf/craie": ">=0.1",
+        "opticswolf/embroider": ">=0.2",
+        "opticswolf/bobine": ">=0.2",
+        "opticswolf/brocart": ">=0.1"
+      },
+      "platforms": {
+        "windows-x86_64": {
+          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.2/silk-v0.7.2-windows-x86_64.zip",
+          "sha256": "ad5d6153c50761ae9b35f38531e8ba7e645e16fcb747299c9c326a271194eb12"
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.2/silk-v0.7.2-linux-x86_64.zip",
+          "sha256": "6c582486fa43f373e6f34213353260d0556dc895bed2f88f8f1017fae005f126"
+        },
+        "macos-aarch64": {
+          "url": "https://github.com/opticsWolf/Silk/releases/download/v0.7.2/silk-v0.7.2-macos-aarch64.zip",
+          "sha256": "3910f9133910ab22202b16b13a5382bb0503093beda5bf3c41b2a8fb46c5f4f3"
+        }
+      }
     }
   ]
 }
