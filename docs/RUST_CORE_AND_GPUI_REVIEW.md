@@ -455,7 +455,7 @@ The limitation is coverage, not architecture.
 | Ghost node body | Partial | Dangling wires are handled; ghost/placeholder bodies are not |
 | Widget-specific context menus | Missing | Qt nodes can have per-widget menus |
 | Some node chrome | Partial | Summary ports when minimized, node tooltips, some badges |
-| Plugin management UI | Partial | CLI/API first; no full in-window plugin manager |
+| Plugin management UI | Done | The Plugins dialog, from the canvas's right-click menu: list, allow, load, unload, install |
 | File-level panels/layout persistence | Partial | Layouts live in GPUI settings, not the graph file, and are not undoable |
 
 ### 7.3 The headless-server limitation

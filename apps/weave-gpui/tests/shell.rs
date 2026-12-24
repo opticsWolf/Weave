@@ -2041,6 +2041,8 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     assert_eq!(nodes(&mut s), 3);
 
     // A port: wire it, then disconnect it from its menu; Esc closes a menu.
+    // The copy lies over the port until its node comes to the front.
+    click(&mut s, format!("header:{a}"));
     call(&mut s, "wire.connect", json!({"src": a, "output": "result", "dst": placed, "input": "A"}));
     refresh(&mut s);
     let at = center(&mut s, format!("port:{a}:out:result"));
@@ -2111,6 +2113,11 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom), 1.0);
     click(&mut s, "minimap:snap".into());
     assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap), "the snap button is grid snapping");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.snap), "and only that");
+    click(&mut s, "minimap:align".into());
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.snap), "the align button is auto-align");
+    click(&mut s, "minimap:snap".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap && !w.canvas.snap), "each on its own");
 
     // Unpinned, it shrinks to an icon once the pointer has left, and a
     // click on the icon brings it back.
@@ -2232,11 +2239,16 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     assert!(matches!(outcome, Some(Outcome::Resized(_))), "{outcome:?}");
     refresh(&mut s);
     let after = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    // As far as the pointer went, to the nearest grid line (snapping is on).
+    let (rect, grid) =
+        s.view.read_with(&s.vcx, |w, _| (w.canvas.layout.node(&a).unwrap().rect, w.canvas.grid));
+    assert_eq!(((rect.x + rect.w) % grid, (rect.y + rect.h) % grid), (0.0, 0.0), "{rect:?}");
+    let half = gpui_kit::px(grid as f32 / 2.0 + 0.5);
     assert!(
-        (after.size.width - before.size.width - gpui_kit::px(60.0)).abs() < gpui_kit::px(1.5),
+        (after.size.width - before.size.width - gpui_kit::px(60.0)).abs() <= half,
         "{before:?} {after:?}"
     );
-    assert!((after.size.height - before.size.height - gpui_kit::px(30.0)).abs() < gpui_kit::px(1.5));
+    assert!((after.size.height - before.size.height - gpui_kit::px(30.0)).abs() <= half);
 
     // A double-click on the title opens a field; Enter keeps what is typed.
     let title = center(&mut s, format!("title:{a}"));
@@ -2349,6 +2361,10 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
     click(&mut s, "menu:view".into());
     click(&mut s, format!("menu:{}", weave_view::actions::GRID_SNAP));
     assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    click(&mut s, format!("menu:{}", weave_view::actions::ALIGN));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.snap));
 
     // Ctrl + right double-click on the node frames it; no menu opens.
     let at = center(&mut s, format!("header:{a}"));
@@ -4374,4 +4390,362 @@ fn grid_frame_cost(cx: &mut TestAppContext) {
         let per = started.elapsed().as_secs_f64() * 1e3 / frames as f64;
         println!("{:<12} {sw}x{sh} zoom {zoom:.3}: {per:.2} ms/frame", style.name());
     }
+}
+
+/// A window's own plugin host, faked: `p/gain` wants a permission, `p/broken`
+/// was refused, `p/store` is in the catalog. The document is a real one.
+struct PluginHost {
+    doc: Local,
+    state: std::rc::Rc<std::cell::RefCell<PluginHostState>>,
+}
+
+#[derive(Default)]
+struct PluginHostState {
+    allowed: bool,
+    running: bool,
+    installed: bool,
+    calls: Vec<String>,
+}
+
+impl Client for PluginHost {
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        if method == "plugins.unload" {
+            let mut state = self.state.borrow_mut();
+            state.calls.push(format!("unload {}", params["set"].as_str().unwrap()));
+            state.running = false;
+            return Ok(json!({"set": params["set"], "kinds": [], "open": 0}));
+        }
+        self.doc.call(method, params)
+    }
+
+    fn needs_resync(&mut self) -> bool {
+        false
+    }
+
+    fn plugins_overview(&mut self) -> Result<J, weave_view::ViewError> {
+        let state = self.state.borrow();
+        let mut sets = vec![
+            json!({"id": "p/broken", "title": "Broken", "version": "0.1.0", "state": "refused",
+                   "kinds": ["a", "b"], "waits": [], "requires": [], "changed": [], "findings": [
+                {"rule": "WL124", "severity": "error", "about": "a kind names no module", "message": "a"},
+                {"rule": "WL124", "severity": "error", "about": "a kind names no module", "message": "b"}]}),
+            json!({"id": "p/gain", "title": "Gain", "version": "1.0.0", "description": "Makes it louder.",
+                   "state": if state.running { "loaded" } else { "off" },
+                   "waits": if state.allowed { json!([]) } else { json!(["use the GPU"]) },
+                   "kinds": ["weave.math.arithmetic"], "requires": [], "changed": [], "findings": []}),
+        ];
+        if state.installed {
+            sets.push(json!({"id": "p/store", "title": "Store", "version": "2.0.0", "state": "loaded",
+                "kinds": [], "waits": [], "requires": [], "changed": [], "findings": []}));
+        }
+        let installed = if state.installed { json!("2.0.0") } else { J::Null };
+        Ok(json!({"sets": sets, "catalog": [{"id": "p/store", "version": "2.0.0", "installed": installed,
+            "newer": false, "available": true, "requires": []}]}))
+    }
+
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, weave_view::ViewError> {
+        let mut state = self.state.borrow_mut();
+        state.calls.push(format!("load {set} {allow}"));
+        if set == "p/gain" {
+            state.allowed |= allow;
+            state.running = state.allowed;
+        }
+        Ok(json!({"sets": [{"id": set, "outcome": "loaded", "findings": []}]}))
+    }
+
+    fn plugins_installer(&mut self, id: &str) -> Result<weave_view::InstallJob, weave_view::ViewError> {
+        let mut state = self.state.borrow_mut();
+        state.calls.push(format!("install {id}"));
+        state.installed = true;
+        Ok(Box::new(|| Ok(json!({"installed": ["there"]}))))
+    }
+}
+
+/// Let the dialog's work run: it waits for a frame to say what it does.
+fn plugin_work_done(s: &mut Shell) {
+    s.vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+    s.vcx.run_until_parked();
+}
+
+/// The Plugins dialog, from the canvas's right-click menu: what is installed,
+/// a person's OK, unloading, the catalog, and the keyboard back at the end.
+#[gpui_kit::test]
+fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut TestAppContext) {
+    use weave_gpui::plugin_dialog::{CATALOG_TAB, PluginState};
+    let state = std::rc::Rc::new(std::cell::RefCell::new(PluginHostState::default()));
+    let mut s = open(cx, Box::new(PluginHost { doc: Local::native(), state: state.clone() }));
+    cx.update(weave_gpui::bind_keys);
+    let uid = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| w.canvas.select_all());
+
+    // The toolbar says a plugin waits, and opens the dialog too.
+    assert!(s.vcx.debug_bounds("tool:plugins-waiting").is_none());
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.count_waiting_plugins();
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    click(&mut s, "tool:plugins-waiting".into());
+    assert!(s.vcx.debug_bounds("plugin-dialog").is_some(), "opened from the toolbar");
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("plugin-dialog").is_none());
+
+    let at = center(&mut s, "canvas".into());
+    let empty = gpui_kit::point(at.x, at.y + gpui_kit::px(120.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:plugins".into());
+    assert!(s.vcx.debug_bounds("plugin-dialog").is_some(), "the dialog is open");
+    let states = |s: &mut Shell| -> Vec<PluginState> {
+        let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog()).expect("open");
+        dialog.read_with(&s.vcx, |d, _| d.snapshot.plugins.iter().map(|p| p.state.clone()).collect())
+    };
+    assert_eq!(states(&mut s), [PluginState::Refused, PluginState::NeedsOk]);
+    let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog()).unwrap();
+    let problems = dialog.read_with(&s.vcx, |d, _| d.snapshot.plugins[0].problems.clone());
+    assert_eq!((problems.len(), problems[0].count), (1, 2), "one cause, twice");
+
+    // A plugin Weave has no logo of keeps the place of one.
+    let place = s.vcx.debug_bounds("plugin-mark:p/gain").expect("a logo's place");
+    assert_eq!(place.size, gpui_kit::size(gpui_kit::px(36.0), gpui_kit::px(36.0)));
+
+    // Which nodes it would add, by the palette's names.
+    assert!(s.vcx.debug_bounds("plugin:p/gain:names").is_none());
+    click(&mut s, "plugin:p/gain:nodes".into());
+    assert!(s.vcx.debug_bounds("plugin:p/gain:names").is_some());
+
+    // Nothing is loaded without the person's OK, given on this one button.
+    assert!(state.borrow().calls.is_empty());
+    assert!(s.vcx.debug_bounds("plugin:p/gain:load").is_none(), "it cannot be loaded past the question");
+    click(&mut s, "plugin:p/gain:allow".into());
+    plugin_work_done(&mut s);
+    assert_eq!(state.borrow().calls, ["load p/gain true"]);
+    assert_eq!(states(&mut s)[1], PluginState::Loaded);
+    assert!(s.vcx.debug_bounds("tool:plugins-waiting").is_none(), "none waits now");
+    let kept = s.view.read_with(&s.vcx, |w, _| w.canvas.selection.contains(&uid));
+    assert!(kept, "the canvas keeps its selection");
+
+    click(&mut s, "plugin:p/gain:unload".into());
+    plugin_work_done(&mut s);
+    assert_eq!(states(&mut s)[1], PluginState::Off);
+    click(&mut s, "plugin:p/gain:load".into());
+    plugin_work_done(&mut s);
+    assert_eq!(state.borrow().calls[1..], ["unload p/gain", "load p/gain false"]);
+
+    // The catalog: install, then load what was installed.
+    dialog.update(&mut s.vcx, |d, cx| d.set_tab(CATALOG_TAB, cx));
+    s.vcx.run_until_parked();
+    click(&mut s, "catalog:p/store:install".into());
+    plugin_work_done(&mut s);
+    assert_eq!(state.borrow().calls[3..], ["install p/store", "load p/store false"]);
+    assert!(s.vcx.debug_bounds("catalog:p/store:install").is_none(), "installed");
+
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.plugin_dialog().is_none()), "Escape closes it");
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    s.vcx.simulate_keystrokes("secondary-a");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()), 1, "the canvas has its keys back");
+}
+
+/// A window with no plugin host of its own says so instead of failing.
+#[gpui_kit::test]
+fn the_plugins_dialog_without_a_plugin_host_says_why(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    menu_command(&mut s, MenuCommand::Plugins);
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("plugin-dialog").is_some());
+    let dialog = s.view.read_with(&s.vcx, |w, _| w.plugin_dialog()).unwrap();
+    assert!(dialog.read_with(&s.vcx, |d, _| d.snapshot.elsewhere.is_some()));
+    click(&mut s, "plugins:close".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.plugin_dialog().is_none()));
+}
+
+#[gpui_kit::test]
+fn a_node_in_front_keeps_clicks_from_the_one_under_it(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let op = center(&mut s, format!("node-field:{a}:op"));
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    // B's header, over A's choice field.
+    let y = 40.0 + f64::from(f32::from(op.y - node.origin.y)) - 10.0;
+    let b = add(&mut s, "weave.math.arithmetic", [70.0, y], json!({}));
+    let head = s.vcx.debug_bounds(leak(format!("header:{b}"))).unwrap();
+    assert!(head.contains(&op), "{head:?} covers {op:?}");
+    s.vcx.simulate_click(op, Modifiers::none());
+    s.vcx.run_until_parked();
+    let selected = |s: &Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.selection.clone());
+    assert!(selected(&s).iter().eq([&b]), "the click is B's");
+    let top = |s: &Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.layout.boxes.last().unwrap().uid.clone());
+    assert_eq!(top(&s), b);
+
+    // Its gestures go on over it: B drags by its header, the wheel zooms.
+    drag(&mut s, op, gpui_kit::point(op.x + gpui_kit::px(300.0), op.y));
+    let pos = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&b].pos);
+    assert!((pos.0 - 370.0).abs() < 12.0, "{pos:?}");
+    // A form's click selects its node, and raises it.
+    let field = center(&mut s, format!("node-field:{a}:op"));
+    s.vcx.simulate_click(field, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert_eq!(top(&s), a, "clicked last");
+}
+
+#[gpui_kit::test]
+fn a_nodes_form_is_drawn_and_shrinks_at_every_zoom(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let mut last = f32::MAX;
+    for zoom in [1.0, 0.5, 0.35, 0.2] {
+        s.view.update(&mut s.vcx, |w, _| w.canvas.viewport.zoom = zoom);
+        refresh(&mut s);
+        let row = s.vcx.debug_bounds(leak(format!("node-field:{a}:op"))).expect("the form is drawn");
+        let h = f32::from(row.size.height);
+        assert!(h < last && (h - weave_gpui::FIELD_ROW as f32 * zoom as f32).abs() < 1.5, "{zoom}: {h}");
+        last = h;
+    }
+}
+
+#[gpui_kit::test]
+fn the_modern_look_is_a_theme_menu_toggle_and_plugins_come_before_browse(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let modern = |s: &mut Shell| s.vcx.update(|_, cx| lace_gpui::skin::modern_look(cx));
+    let node = center(&mut s, format!("node:{a}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(500.0), node.y + gpui_kit::px(150.0));
+    assert!(!modern(&mut s), "off by default");
+    for on in [true, false] {
+        right_click(&mut s, empty);
+        let (plugins, browse) =
+            (s.vcx.debug_bounds("menu:plugins").unwrap(), s.vcx.debug_bounds("menu:browse").unwrap());
+        assert!(plugins.top() < browse.top());
+        click(&mut s, "menu:styles".into());
+        click(&mut s, "menu:themes".into());
+        click(&mut s, "menu:modern-look".into());
+        assert_eq!(s.view.read_with(&s.vcx, |w, _| w.style.modern_look), on);
+        assert_eq!(modern(&mut s), on);
+    }
+}
+
+/// While a dialog is up, the canvas under it gets no wheel and no click.
+#[gpui_kit::test]
+fn an_open_dialog_keeps_the_wheel_and_the_mouse_from_the_canvas(cx: &mut TestAppContext) {
+    use weave_gpui::dock::DockHost;
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    let over_node = center(&mut s, format!("header:{b}"));
+    let wheel = |s: &mut Shell, at| {
+        s.vcx.simulate_event(gpui_kit::ScrollEvent {
+            position: at,
+            delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 3.0)),
+            ..Default::default()
+        });
+        s.vcx.run_until_parked();
+    };
+    let view = |s: &Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.viewport);
+    let was = view(&s);
+    wheel(&mut s, over_node);
+    assert_ne!(view(&s), was, "with no dialog the wheel is the canvas's");
+
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    let shielded = |s: &mut Shell, dialog: &str, boxed: Option<&'static str>| {
+        let was = view(s);
+        let mut spots = vec![over_node];
+        spots.extend(boxed.map(|b| center(s, b.into())));
+        for at in spots {
+            wheel(s, at);
+            assert_eq!(view(s), was, "the wheel over the {dialog} dialog, at {at:?}");
+            right_click(s, at);
+            assert!(s.vcx.debug_bounds("menu:browse").is_none(), "no canvas menu under the {dialog} dialog");
+        }
+        assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()), "nothing selected");
+    };
+
+    menu_command(&mut s, MenuCommand::Plugins);
+    s.vcx.run_until_parked();
+    shielded(&mut s, "plugins", Some("plugin-dialog"));
+    click(&mut s, "plugins:close".into());
+
+    s.vcx.update(|window, cx| {
+        s.view.update(cx, |w, cx| DockHost::manage_layouts(&w.panels, &mut w.inspector, window, cx))
+    });
+    s.vcx.run_until_parked();
+    shielded(&mut s, "layouts", None);
+    click(&mut s, "layouts:ok".into());
+
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection = [a, b].into_iter().collect());
+    menu_command(&mut s, MenuCommand::Action(GROUP));
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    refresh(&mut s);
+    let g = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups[0]["uuid"].as_str().unwrap().to_string());
+    click(&mut s, format!("group-configure:{g}"));
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    shielded(&mut s, "group", Some("group-dialog"));
+}
+
+/// A panel's rows line up as a node's do: one caption column, controls to
+/// the panel's edge, and long read-only text in more lines, not past it.
+#[gpui_kit::test]
+fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use weave_control::{Control, native::NativeSession};
+    use weave_core::declaration::Declaration;
+    use weave_core::kernels::{Catalog, Entry};
+    use weave_core::node::{Kernel, KernelError, KernelOutput};
+    use weave_core::value::ValueMap;
+
+    struct Quiet;
+    impl Kernel for Quiet {
+        fn compute(
+            &mut self,
+            _inputs: &ValueMap,
+            _ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
+            Ok(KernelOutput::Nothing)
+        }
+    }
+
+    let status = "No project: wire a Craie Project node into the project input. ".repeat(4);
+    let decl: Declaration = serde_json::from_value(json!({
+        "format": weave_core::declaration::FORMAT,
+        "kind": "acme.rows",
+        "execution": "native",
+        "meta": {"name": "Rows", "class": "Rows", "description": "Panel rows"},
+        "ports": {"inputs": []},
+        "controls": [
+            {"kind": "int", "name": "n", "label": "N", "role": "INTERNAL", "datatype": "int", "default": 1},
+            {"kind": "text", "name": "base", "label": "Base revision", "role": "INTERNAL",
+             "datatype": "string", "default": "main"},
+            {"kind": "display", "name": "idle", "label": "Idle", "role": "DISPLAY",
+             "datatype": "string", "default": "Idle"},
+            {"kind": "display", "name": "status", "label": "Status", "role": "DISPLAY",
+             "datatype": "string", "default": status}
+        ]
+    }))
+    .unwrap();
+    let mut catalog = Catalog::builtin();
+    catalog.add(Entry::new("acme.rows", decl, || Box::new(Quiet)));
+    let decls: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    let client = Local {
+        control: Control::new().with_drafts(true),
+        session: Box::new(NativeSession::new(Arc::new(catalog), decls)),
+    };
+    let mut s = open(cx, Box::new(client));
+    let uid = add(&mut s, "acme.rows", [40.0, 40.0], json!({}));
+    click(&mut s, format!("header:{uid}"));
+
+    let mut at = |id: &str| s.vcx.debug_bounds(leak(id.to_string())).unwrap_or_else(|| panic!("{id}"));
+    let (n, base) = (at("field:n:input"), at("field:base:input"));
+    let (idle, status, row) = (at("field:idle:value"), at("field:status:value"), at("field:status"));
+    for b in [base, idle, status] {
+        assert_eq!((b.left(), b.right()), (n.left(), n.right()), "one column, all as wide");
+    }
+    assert_eq!(n.right(), row.right(), "to the row's edge");
+    assert!(row.right() <= at("inspector").right());
+    assert!(status.size.height > idle.size.height * 2.0, "wrapped: {status:?} against {idle:?}");
+    assert_eq!(row.size.height, status.size.height, "the row holds every line");
+    // In the node it stays one row high.
+    let node = at(&format!("node-field:{uid}:status"));
+    assert!((f32::from(node.size.height) - weave_gpui::FIELD_ROW as f32).abs() < 1.5);
 }

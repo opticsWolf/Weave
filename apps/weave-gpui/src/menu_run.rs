@@ -313,6 +313,7 @@ fn view_action(parts: &mut MenuParts<'_>, screen: Rect, id: &str) -> Option<Ran>
         }
         actions::GRID_TYPE => canvas.grid_type = canvas.grid_type.next(),
         actions::GRID_SNAP => canvas.grid_snap = !canvas.grid_snap,
+        actions::ALIGN => canvas.snap = !canvas.snap,
         actions::CANCEL => {
             canvas.cancel();
             parts.menus.dismiss();
@@ -321,7 +322,7 @@ fn view_action(parts: &mut MenuParts<'_>, screen: Rect, id: &str) -> Option<Ran>
         _ => return None,
     }
     // The wire style and the grid are kept in the settings.
-    Some(if matches!(id, actions::WIRE_STYLE | actions::GRID_TYPE | actions::GRID_SNAP) {
+    Some(if matches!(id, actions::WIRE_STYLE | actions::GRID_TYPE | actions::GRID_SNAP | actions::ALIGN) {
         Ran::SETTINGS
     } else {
         Ran::PLAIN
@@ -387,6 +388,7 @@ fn hit_target(canvas: &mut CanvasView<SharedClient>, p: Point) -> MenuTarget {
             if !canvas.selection.contains(&uid) {
                 canvas.selection = canvas.layout.whole_groups([uid.clone()]);
             }
+            canvas.raise_selected(&uid);
             MenuTarget::Node(uid)
         }
         weave_view::Hit::Wire(wire) => MenuTarget::Wire(wire),
@@ -547,6 +549,10 @@ fn window_command(
             let ran = effect.ran;
             w.apply_style_effect(effect, window, cx);
             ran
+        }
+        MenuCommand::Plugins => {
+            w.plugin_dialog_action(crate::plugin_dialog::PluginDialogAction::Open, window, cx);
+            true
         }
         MenuCommand::Relaunch { restart } => {
             relaunch(&mut w.relaunch, &mut w.status, restart);

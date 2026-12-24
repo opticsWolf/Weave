@@ -25,6 +25,8 @@ impl ViewError {
     /// `UNAUTHORIZED`: a server that authenticates its sockets refused this
     /// one (no token, or the wrong one) and closed it.
     pub const UNAUTHORIZED: i64 = -32005;
+    /// `UNSUPPORTED`: the host has no such part.
+    pub const UNSUPPORTED: i64 = -32004;
 
     pub fn new(code: i64, message: impl Into<String>) -> Self {
         ViewError { code, message: message.into() }
@@ -44,6 +46,15 @@ impl std::error::Error for ViewError {}
 pub type AsyncRpc =
     std::sync::Arc<dyn Fn(&str, J, &std::sync::atomic::AtomicBool) -> Result<J, ViewError> + Send + Sync>;
 
+/// A plugin installation, ready to run off the UI thread
+/// ([`Client::plugins_installer`]).
+pub type InstallJob = Box<dyn FnOnce() -> Result<J, ViewError> + Send>;
+
+/// What a client that holds no plugin host of its own answers.
+fn no_plugin_host() -> ViewError {
+    ViewError::new(ViewError::UNSUPPORTED, "this window has no plugin host of its own")
+}
+
 /// One call of the control API.
 pub trait Client {
     fn call(&mut self, method: &str, params: J) -> Result<J, ViewError>;
@@ -53,6 +64,28 @@ pub trait Client {
     /// `None` when this client does not expose a direct plugin endpoint.
     fn plugin_rpc(&self, _prefix: &str) -> Option<AsyncRpc> {
         None
+    }
+
+    /// What the plugins dialog shows: the sets on disk and the catalog. This
+    /// and the two methods below are the window's own hold on the plugin host
+    /// it runs, not control calls: a client of another process's Weave has
+    /// none, because only a person at that Weave can allow a plugin.
+    fn plugins_overview(&mut self) -> Result<J, ViewError> {
+        Err(no_plugin_host())
+    }
+
+    /// Load set *set* and what it requires; *allow* is the person's yes to
+    /// everything that one set asks for.
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, ViewError> {
+        let _ = (set, allow);
+        Err(no_plugin_host())
+    }
+
+    /// The download and unpacking of catalog plugin *id*, to run off the UI
+    /// thread; the set is loaded afterwards.
+    fn plugins_installer(&mut self, id: &str) -> Result<InstallJob, ViewError> {
+        let _ = id;
+        Err(no_plugin_host())
     }
 
     /// Events pushed to this client since the last call (`weave.events`
@@ -75,6 +108,15 @@ impl<C: Client + ?Sized> Client for Box<C> {
     }
     fn plugin_rpc(&self, prefix: &str) -> Option<AsyncRpc> {
         (**self).plugin_rpc(prefix)
+    }
+    fn plugins_overview(&mut self) -> Result<J, ViewError> {
+        (**self).plugins_overview()
+    }
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, ViewError> {
+        (**self).plugins_load_set(set, allow)
+    }
+    fn plugins_installer(&mut self, id: &str) -> Result<InstallJob, ViewError> {
+        (**self).plugins_installer(id)
     }
     fn pushed(&mut self) -> Vec<J> {
         (**self).pushed()
@@ -219,9 +261,42 @@ impl Local {
         grant_new: bool,
     ) -> Result<Self, String> {
         let grants = project.as_ref().map(|p| p.join(".weave").join("grants.json"));
-        let session =
-            weave_control::native::NativeSession::with_plugins(roots, grants.as_deref(), grant_new, project)?;
-        Ok(Local { control: weave_control::Control::new().with_drafts(true), session: Box::new(session) })
+        let session = Self::plugin_session(roots, grants, grant_new, project)?;
+        Ok(Self::with_session(Box::new(session)))
+    }
+
+    /// As [`Local::with_plugins`], over the user's own plugin directory
+    /// (`~/.weave/plugins`) and nothing else: what a window opened without
+    /// `--plugins` runs. What the person allowed is kept beside it
+    /// (`~/.weave/grants.json`, or the *project*'s when it has one), a set
+    /// nobody has allowed yet waits for the plugins dialog, and nothing is
+    /// downloaded until the person asks for it there.
+    #[cfg(feature = "plugins")]
+    pub fn with_user_plugins(project: Option<std::path::PathBuf>) -> Result<Self, String> {
+        let user = weave_control::native::user_plugin_dir().and_then(|d| d.parent().map(|p| p.to_path_buf()));
+        let grants = project.as_ref().map(|p| p.join(".weave")).or(user).map(|d| d.join("grants.json"));
+        let mut session = Self::plugin_session(Vec::new(), grants, false, project)?;
+        session.set_plugin_auto_provision(false).map_err(|e| e.message)?;
+        Ok(Self::with_session(Box::new(session)))
+    }
+
+    /// The front end draws `weave-agent-ui`, still a draft, so its plugin
+    /// host binds draft contracts as its control endpoint does.
+    #[cfg(feature = "plugins")]
+    fn plugin_session(
+        roots: Vec<std::path::PathBuf>,
+        grants: Option<std::path::PathBuf>,
+        grant_new: bool,
+        project: Option<std::path::PathBuf>,
+    ) -> Result<weave_control::native::NativeSession, String> {
+        weave_control::native::NativeSession::with_plugins_policy(
+            roots,
+            grants.as_deref(),
+            grant_new,
+            project,
+            weave_control::native::drafts_policy(),
+            |_| {},
+        )
     }
 
     /// The `weave-agent-ui/1` surfaces and control kinds this front end
@@ -239,6 +314,19 @@ impl Client for Local {
         self.control
             .call(self.session.as_mut(), method, &params)
             .map_err(|e| ViewError::new(e.code, e.message))
+    }
+
+    fn plugins_overview(&mut self) -> Result<J, ViewError> {
+        self.session.plugins_overview().map_err(|e| ViewError::new(e.code, e.message))
+    }
+
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, ViewError> {
+        self.session.plugins_load_set(set, allow).map_err(|e| ViewError::new(e.code, e.message))
+    }
+
+    fn plugins_installer(&mut self, id: &str) -> Result<InstallJob, ViewError> {
+        let job = self.session.plugins_installer(id).map_err(|e| ViewError::new(e.code, e.message))?;
+        Ok(Box::new(move || job().map_err(|e| ViewError::new(e.code, e.message))))
     }
 
     fn plugin_rpc(&self, prefix: &str) -> Option<AsyncRpc> {

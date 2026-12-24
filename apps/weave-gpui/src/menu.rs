@@ -136,6 +136,8 @@ pub enum MenuItem {
     LoadTheme,
     /// Draw panels' widgets in their node's header colour, or not.
     PanelAccent,
+    /// Lace's modern look, on or off.
+    ModernLook,
     /// Open the target node's group's Configure Group dialog.
     ConfigureGroup,
     /// Minimize the group the node is in to its header, or open it.
@@ -163,6 +165,8 @@ pub enum MenuItem {
     ReplaceLayout,
     /// Rename, reorder, duplicate or remove layouts.
     ManageLayouts,
+    /// Open the Plugins dialog.
+    Plugins,
     /// A new, empty session.
     NewSession,
     /// Ask for a session file and open it.
@@ -208,7 +212,8 @@ pub struct Entry {
     pub checked: Option<bool>,
     /// A colour swatch in the icon column (Set Header Color).
     pub swatch: Option<gpui_kit::Hsla>,
-    /// A node icon's stem (a kind's `meta.icon`) in the icon column.
+    /// A node icon's stem (a kind's `meta.icon`), or a first-party plugin's
+    /// name for its icon, in the icon column.
     pub node_icon: Option<String>,
 }
 
@@ -368,7 +373,7 @@ fn lace_entries(
                 if let Some(stem) = e.icon {
                     a = a.icon_named(stem, cx);
                 }
-                if let Some(svg) = e.node_icon.as_deref().and_then(|s| crate::icons::header_icon(s, 400)) {
+                if let Some(svg) = e.node_icon.as_deref().and_then(crate::icons::menu_icon) {
                     // Tinted like the item's text, as Qt's `for_menu` tints
                     // to the body text colour.
                     a = a.icon(Rc::new(move |c: gpui_kit::Hsla| {
@@ -679,6 +684,8 @@ pub enum StyleCommand {
     Grid(GridType),
     /// Draw panels' widgets in their node's header colour, or not.
     PanelAccent,
+    /// Lace's modern look, on or off.
+    ModernLook,
     /// Draw wires this way.
     Wires(WireStyle),
     /// The central font scale.
@@ -736,6 +743,8 @@ pub enum MenuCommand {
     Group(GroupCommand),
     Style(StyleCommand),
     Graph(GraphCommand),
+    /// Open the Plugins dialog.
+    Plugins,
     /// The relaunch banner's answers: Restart, or Not now.
     Relaunch {
         restart: bool,
@@ -773,6 +782,7 @@ pub struct MenuSnapshot<'a> {
     pub(crate) extensions: &'a weave_gpui_ext::ExtensionRegistry,
     pub(crate) ext_open: &'a std::collections::BTreeMap<String, bool>,
     pub(crate) panel_accent: bool,
+    pub(crate) modern_look: bool,
     pub(crate) font_scale: f32,
     /// How many things the selection is (`WeaveWindow::selection_units`).
     pub(crate) selection_units: usize,
@@ -794,6 +804,7 @@ impl<'a> MenuSnapshot<'a> {
             extensions: &w.extensions,
             ext_open: &w.docks.ext_open,
             panel_accent: w.style.panel_accent,
+            modern_look: w.style.modern_look,
             font_scale: w.style.font_scale,
             selection_units: DockHost::selection_units(&w.canvas),
             selected_group: DockHost::selected_group(&w.canvas),
@@ -866,6 +877,9 @@ impl<'a> MenuSnapshot<'a> {
             Row::Separator,
             Entry::new("Load Theme from File…", MenuItem::LoadTheme, "menu:load-theme").icon("open").row(),
             Row::Separator,
+            Entry::new("Modern Look", MenuItem::ModernLook, "menu:modern-look")
+                .checked(self.modern_look)
+                .row(),
             Entry::new("Header Colour Accents in Panels", MenuItem::PanelAccent, "menu:panel-accent")
                 .checked(self.panel_accent)
                 .row(),
@@ -1019,12 +1033,12 @@ impl<'a> MenuSnapshot<'a> {
     ) -> Row {
         let place = |(label, kind): (String, String)| {
             Entry::new(label, MenuItem::Place(kind.clone()), format!("menu:browse:place:{kind}"))
-                .node_icon(self.kind_icon(&kind, &["icon"]))
+                .node_icon(self.row_icon(&kind))
                 .row()
         };
         // A class's (subclass's) icon, as Qt's `_populate_browse_menu`
         // picks it: the first of its kinds naming one, else the first
-        // kind's own icon.
+        // kind's own icon. A class that is all one plugin's has its icon.
         let pick = |kinds: &[&(String, String)], keys: &[&[&str]]| {
             keys.iter().find_map(|keys| kinds.iter().find_map(|(_, k)| self.kind_icon(k, keys)))
         };
@@ -1032,7 +1046,10 @@ impl<'a> MenuSnapshot<'a> {
             kinds.sort();
         }
         let all: Vec<&(String, String)> = subs.values().flatten().collect();
-        let class_icon = pick(&all, &[&["class_icon"], &["icon"]]);
+        let plugin = crate::icons::one_plugin_of(all.iter().map(|(_, k)| k.as_str()));
+        let class_icon = pick(&all, &[&["class_icon"]])
+            .or_else(|| plugin.map(str::to_string))
+            .or_else(|| pick(&all, &[&["icon"]]));
         let mut rows = Vec::new();
         if let Some(direct) = subs.remove("") {
             rows.extend(direct.into_iter().map(place));
@@ -1048,6 +1065,12 @@ impl<'a> MenuSnapshot<'a> {
             );
         }
         submenu(&class, &format!("menu:browse:{class}")).node_icon(class_icon).sub(rows)
+    }
+
+    /// Kind *kind*'s icon in a list of kinds: its own, or its plugin's when
+    /// it names none that Weave has.
+    fn row_icon(&self, kind: &str) -> Option<String> {
+        self.kind_icon(kind, &["icon"]).or_else(|| crate::icons::plugin_of(kind).map(str::to_string))
     }
 
     /// The first of *keys* that kind *kind*'s meta names an icon under,
@@ -1102,6 +1125,9 @@ impl<'a> MenuSnapshot<'a> {
             Entry { label: "Snap to Grid".into(), ..self.command(actions::GRID_SNAP, 0) }
                 .checked(self.canvas.grid_snap)
                 .row(),
+            Entry { label: "Auto-Align to Nodes".into(), ..self.command(actions::ALIGN, 0) }
+                .checked(self.canvas.snap)
+                .row(),
         ];
         let mut out = vec![
             submenu("File", "menu:file").icon("file").sub(self.file_rows()),
@@ -1119,6 +1145,7 @@ impl<'a> MenuSnapshot<'a> {
             submenu("Layouts", "menu:layouts").icon("layout").sub(self.layouts_rows()),
             submenu("Styles", "menu:styles").icon("themes").sub(self.styles_rows()),
             Row::Separator,
+            Entry::new("Plugins…", MenuItem::Plugins, "menu:plugins").icon("plug-connected").row(),
             submenu("Browse Nodes", "menu:browse").icon("list-tree").sub(self.browse_rows()),
             Row::Separator,
             Row::Search("menu".into()),
@@ -1143,7 +1170,7 @@ impl<'a> MenuSnapshot<'a> {
                 let label = weave_view::kind_label(&k, c.kinds.get(&k));
                 Entry::new(label, MenuItem::Place(k.clone()), format!("menu:place:{k}"))
                     .hint(place)
-                    .node_icon(self.kind_icon(&k, &["icon"]))
+                    .node_icon(self.row_icon(&k))
                     .row()
             })
             .collect();
@@ -1267,7 +1294,7 @@ impl<'a> MenuSnapshot<'a> {
                     MenuItem::PlaceConnected { kind: k.clone(), port: their },
                     format!("catalog:{k}"),
                 )
-                .node_icon(self.kind_icon(&k, &["icon"]))
+                .node_icon(self.row_icon(&k))
                 .row()
             })
             .collect()
@@ -1436,8 +1463,11 @@ fn picked(
         | M::Mirror
         | M::CloseMirror => (panel_command(item, menu, snap).map(MenuCommand::Panel), Closes::After),
         M::ApplyLayout(_) | M::AddLayout | M::ReplaceLayout | M::ManageLayouts => layout_command(item),
+        M::Plugins => (Some(MenuCommand::Plugins), Closes::Before),
         M::ConfigureGroup | M::MinimizeGroup | M::Color(_) => group_command(item, menu, snap, member),
-        M::Theme(_) | M::LoadTheme | M::Grid(_) | M::PanelAccent | M::Wires(_) => style_command(item),
+        M::Theme(_) | M::LoadTheme | M::Grid(_) | M::PanelAccent | M::ModernLook | M::Wires(_) => {
+            style_command(item)
+        }
         M::Place(_) | M::PlaceConnected { .. } | M::Disconnect | M::DeleteWire => {
             (graph_command(item, menu, snap).map(MenuCommand::Graph), Closes::After)
         }
@@ -1554,6 +1584,7 @@ fn style_command(item: MenuItem) -> (Option<MenuCommand>, Closes) {
         MenuItem::LoadTheme => (StyleCommand::LoadThemeAsking, Closes::Before),
         MenuItem::Grid(g) => (StyleCommand::Grid(g), Closes::After),
         MenuItem::PanelAccent => (StyleCommand::PanelAccent, Closes::After),
+        MenuItem::ModernLook => (StyleCommand::ModernLook, Closes::After),
         MenuItem::Wires(w) => (StyleCommand::Wires(w), Closes::After),
         _ => return (None, Closes::After),
     };
@@ -1942,6 +1973,7 @@ pub(crate) struct MenuBar<'a> {
     unsaved: bool,
     status: Option<&'a str>,
     relaunch: Option<&'a str>,
+    plugins_waiting: usize,
 }
 
 impl<'a> MenuBar<'a> {
@@ -1953,6 +1985,7 @@ impl<'a> MenuBar<'a> {
             unsaved: w.unsaved(),
             status: w.status.as_deref(),
             relaunch: w.relaunch_banner(),
+            plugins_waiting: w.plugins_waiting,
         }
     }
 
@@ -1983,6 +2016,14 @@ impl<'a> MenuBar<'a> {
                 MenuCommand::Style(StyleCommand::ToggleGeometry),
             ),
         ];
+        // It opens a dialog, which keeps the keyboard, so it is no `tool`.
+        let waiting = (self.plugins_waiting > 0).then(|| {
+            let label = match self.plugins_waiting {
+                1 => "1 plugin needs your OK".to_string(),
+                n => format!("{n} plugins need your OK"),
+            };
+            command_button("tool:plugins-waiting", &label, MenuCommand::Plugins, emit.clone())
+        });
         div()
             .h(px(TOOLBAR))
             .w_full()
@@ -2001,6 +2042,7 @@ impl<'a> MenuBar<'a> {
                 self.revision,
                 if self.unsaved { " *" } else { "" }
             )))
+            .children(waiting)
             .children(self.status.map(|s| {
                 div()
                     .text_color(cx.theme().danger)
@@ -2018,8 +2060,9 @@ impl<'a> MenuBar<'a> {
         let reason = self.relaunch?;
         ensure_lace(self.theme, cx);
         let emit = MenuEmitter::of(cx);
-        let restart = banner_button("banner:relaunch:restart", "Restart", true, emit.clone());
-        let dismiss = banner_button("banner:relaunch:dismiss", "Not now", false, emit);
+        let answer = |restart| MenuCommand::Relaunch { restart };
+        let restart = command_button("banner:relaunch:restart", "Restart", answer(true), emit.clone());
+        let dismiss = command_button("banner:relaunch:dismiss", "Not now", answer(false), emit);
         Some(
             div()
                 .id("banner:relaunch")
@@ -2066,11 +2109,12 @@ fn tool(
 }
 
 /// A Lace `PushButton` labelled *label*, under the debug selector *selector*
-/// (the button's own element id is `selector:button`): one of the relaunch
-/// banner's two answers (§17.3), Restart if *restart*.
-fn banner_button(selector: &str, label: &str, restart: bool, emit: MenuEmitter) -> AnyElement {
+/// (the button's own element id is `selector:button`), that sends *command*
+/// and leaves the keyboard where that puts it: the relaunch banner's two
+/// answers (§17.3), and the toolbar's word on waiting plugins.
+fn command_button(selector: &str, label: &str, command: MenuCommand, emit: MenuEmitter) -> AnyElement {
     let button = crate::lace_button(format!("{selector}:button"), label).on_click(move |window, cx| {
-        emit.emit(MenuCommand::Relaunch { restart }, window, cx);
+        emit.emit(command.clone(), window, cx);
     });
     div().debug_selector(sel(selector.to_string())).child(button).into_any_element()
 }

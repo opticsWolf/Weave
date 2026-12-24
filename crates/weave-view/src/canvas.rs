@@ -271,14 +271,15 @@ pub struct CanvasView<C: Client> {
     pub generation: u64,
     /// How wires are drawn.
     pub wire_style: WireStyle,
-    /// Whether a drag snaps to other nodes' edges and centres.
+    /// Whether a drag or a resize aligns to other nodes' edges and centres.
     pub snap: bool,
-    /// Whether a dragged node lands on the grid (Qt's `snapping_enabled`).
+    /// Whether a dragged node, or the edge a resize pulls, lands on the grid
+    /// (Qt's `snapping_enabled`).
     pub grid_snap: bool,
     /// The grid drawn (a shell's) and snapped to, and its spacing.
     pub grid_type: crate::grid::GridType,
     pub grid: f64,
-    /// The guides of the drag in progress.
+    /// The guides of the drag or resize in progress.
     pub guides: Vec<Guide>,
     /// Which port types connect to which (`types.connects`), when the server
     /// says: lower-case source type -> target types.
@@ -286,7 +287,7 @@ pub struct CanvasView<C: Client> {
     /// The last copy.
     pub copied: Option<Copied>,
     /// The modifier keys held (a shell keeps it current): Shift while
-    /// dragging inverts grid snapping, as in Qt.
+    /// dragging or resizing inverts grid snapping, as in Qt.
     pub modifiers: Modifiers,
     /// Whether [`CanvasView::start`] asks the server to evaluate what turned
     /// dirty in the background, as Qt's canvas does by itself. It turns off
@@ -608,6 +609,7 @@ impl<C: Client> CanvasView<C> {
             self.graph.describe(&mut self.client, &uid)?;
         }
         self.selection.clear();
+        self.graph.stack.clear();
         self.gesture = Gesture::Idle;
         self.guides.clear();
         measure::relayout(self);
@@ -752,6 +754,17 @@ impl<C: Client> CanvasView<C> {
         self.sync()?;
         self.selection = BTreeSet::from([uid.clone()]);
         Ok(uid)
+    }
+
+    /// Bring the selection in front of the other nodes, node *uid* (its
+    /// group, as one) in front of all: the last one selected lies on top.
+    pub fn raise_selected(&mut self, uid: &str) {
+        let unit = self.layout.whole_groups([uid.to_string()]);
+        let changed = self.graph.raise(&self.selection) | self.graph.raise(&unit);
+        if changed {
+            self.layout = Layout::styled(&self.graph, &self.metrics, self.wire_style);
+            self.generation += 1;
+        }
     }
 
     /// Select every node.
@@ -1355,7 +1368,7 @@ impl<C: Client> CanvasView<C> {
                 route: Vec::new(),
                 dangling: false,
             }
-            .polyline(32),
+            .polyline(crate::geometry::CURVE_STEPS),
         })
     }
 

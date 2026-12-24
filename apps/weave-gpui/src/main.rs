@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME]
-//! [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]`
+//! [--plugins ROOT ... [--grant-new] | --no-plugins] [--project DIR]
+//! [--python EXE]`
 //!
 //! Python node sets run in workers on the app's own runtime when it has
 //! one (`runtime/python` and `runtime/site-packages` next to the
@@ -19,13 +20,16 @@
 //! asks for a token. `$WEAVE_CONTROL_TOKEN_FILE` is the name Silk knows it by,
 //! so one path in it serves both.
 //! `--session` loads a saved session first.
-//! `--plugins` (built with the `plugins` feature) loads the plugin sets
-//! under ROOT into the window's own session; `--grant-new` says yes to
-//! capabilities the project has not granted. `--theme` picks one of the
-//! sixteen node themes (`dark`, `dark_neo`, `midnight`, ...; default
-//! `dark`), or a theme file (`--theme FILE.json`); the toolbar switches
-//! palette and geometry live, and the canvas menu's Themes entry picks a
-//! theme or loads a file. Without `--theme`, the last one chosen.
+//! Built with the `plugins` feature, the window loads the plugins installed
+//! for this user (`~/.weave/plugins`) into its own session, those the person
+//! allowed in the Plugins dialog (the canvas's right-click menu);
+//! `--no-plugins` loads none. `--plugins` loads the sets under ROOT too, and
+//! `--grant-new` says yes to capabilities the project has not granted.
+//! `--theme` picks one of the sixteen node themes (`dark`, `dark_neo`,
+//! `midnight`, ...; default `dark`), or a theme file (`--theme FILE.json`);
+//! the toolbar switches palette and geometry live, and the canvas menu's
+//! Themes entry picks a theme or loads a file. Without `--theme`, the last
+//! one chosen.
 //!
 //! `--evaluate OUT` opens no window: it evaluates the session (in
 //! parallel, in the same host, plugin sets and Python workers the window
@@ -57,10 +61,32 @@ fn local_with_plugins(
     Box::new(local)
 }
 
-/// The window's own document: the native session (`Local::native`). Silk
-/// and every other agent come in as plugin sets (`--plugins`), never linked.
+/// The window's own document without plugins: the native session
+/// (`Local::native`). Silk and every other agent come in as plugin sets,
+/// never linked.
 fn local_client() -> Box<dyn Client> {
     Box::new(Local::native())
+}
+
+/// The window's own document with the user's installed plugins, or without a
+/// plugin host when that cannot be set up (a grants file that does not read).
+#[cfg(feature = "plugins")]
+fn local_with_user_plugins(project: Option<std::path::PathBuf>) -> (Box<dyn Client>, bool) {
+    match Local::with_user_plugins(project) {
+        Ok(mut local) => {
+            local.set_native_ui(&weave_gpui::native_agent_surfaces(), &[]);
+            (Box::new(local), true)
+        }
+        Err(e) => {
+            eprintln!("weave-gpui: plugins: {e}");
+            (local_client(), false)
+        }
+    }
+}
+
+#[cfg(not(feature = "plugins"))]
+fn local_with_user_plugins(_: Option<std::path::PathBuf>) -> (Box<dyn Client>, bool) {
+    (local_client(), false)
 }
 
 /// The interpreter the plugin sets' Python workers run with, and where it
@@ -194,6 +220,7 @@ fn main() {
     let mut theme: Option<String> = None;
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     let mut python_exe: Option<std::path::PathBuf> = None;
+    let mut no_plugins = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
@@ -206,9 +233,10 @@ fn main() {
             "--plugins" => roots.extend(args.next().map(Into::into)),
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
+            "--no-plugins" => no_plugins = true,
             "-h" | "--help" => {
                 println!(
-                    "weave-gpui [--connect HOST:PORT [--connect-token TOKEN | --connect-token-file PATH]] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]"
+                    "weave-gpui [--connect HOST:PORT [--connect-token TOKEN | --connect-token-file PATH]] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--grant-new] | --no-plugins] [--project DIR] [--python EXE]"
                 );
                 println!(
                     "the token --connect asks for: --connect-token TOKEN, --connect-token-file PATH, $WEAVE_CONTROL_TOKEN_FILE, or $WEAVE_CONTROL_TOKEN"
@@ -222,6 +250,12 @@ fn main() {
             }
         }
     }
+    if no_plugins && !roots.is_empty() {
+        eprintln!("weave-gpui: --plugins and --no-plugins: give one or the other");
+        std::process::exit(2);
+    }
+    // Whether this window runs a plugin host of its own.
+    let mut hosts_plugins = false;
     let mut client: Box<dyn Client> = match connect {
         Some(addr) => {
             let token = remote_token(connect_token, connect_token_file, |key| std::env::var(key).ok())
@@ -234,10 +268,18 @@ fn main() {
                 std::process::exit(1)
             }))
         }
-        None if roots.is_empty() => local_client(),
-        None => local_with_plugins(roots.clone(), project, grant_new),
+        None if no_plugins => local_client(),
+        None if roots.is_empty() => {
+            let (client, hosts) = local_with_user_plugins(project);
+            hosts_plugins = hosts;
+            client
+        }
+        None => {
+            hosts_plugins = true;
+            local_with_plugins(roots.clone(), project, grant_new)
+        }
     };
-    if !roots.is_empty() {
+    if hosts_plugins {
         // Before the sets load: a Python set's workers start with them.
         let python = choose_python(python_exe);
         if !python.is_empty() {
@@ -297,6 +339,7 @@ fn main() {
         })
         .with_extensions(extensions);
     let mut window = window;
+    window.count_waiting_plugins();
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {
         window.minimap_command(weave_gpui::map::MapCommand::UseSettings(path));

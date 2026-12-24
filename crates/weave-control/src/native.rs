@@ -116,6 +116,19 @@ pub fn native_preview(kind: &str, facts: &J) -> Option<J> {
 #[cfg(feature = "plugins")]
 pub use crate::native_plugins::{hash_plugin_dir, verify_bundled_plugins};
 
+/// Where the user's own plugins are installed (`~/.weave/plugins`).
+#[cfg(feature = "plugins")]
+pub fn user_plugin_dir() -> Option<std::path::PathBuf> {
+    weave_plugin::provision::Provisioning::user().map(|p| p.root)
+}
+
+/// The contract policy of a host that binds drafts, for
+/// [`NativeSession::with_plugins_policy`].
+#[cfg(feature = "plugins")]
+pub fn drafts_policy() -> weave_contracts::Policy {
+    weave_contracts::Policy { drafts: true }
+}
+
 impl NativeSession {
     /// Over the native catalog ([`host_catalog`]).
     pub fn with_catalog() -> Self {
@@ -295,6 +308,25 @@ impl Session for NativeSession {
         let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.document.reconcile(&mut engine);
         Ok(report)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_overview(&mut self) -> Result<J, RpcError> {
+        Ok(self.plugins_mut()?.overview())
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, RpcError> {
+        let namespaces = self.namespaces.prefixes();
+        let report = self.plugins_mut()?.load_set(set, allow, &namespaces)?;
+        let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.document.reconcile(&mut engine);
+        Ok(report)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_installer(&mut self, id: &str) -> Result<crate::PluginInstall, RpcError> {
+        self.plugins_mut()?.installer(id)
     }
 
     #[cfg(feature = "plugins")]

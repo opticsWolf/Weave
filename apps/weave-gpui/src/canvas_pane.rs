@@ -407,10 +407,6 @@ fn port_rows(node: &NodeView) -> f64 {
     if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 }
 }
 
-/// The port type index a summary port is drawn in: Qt's visual-only
-/// `Dummy` (`port_registry.py`), not one a port can have.
-const SUMMARY_PORT_TYPE: usize = 1;
-
 /// How a port looks while a wire is drawn (Qt's `set_connection_state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PortWire {
@@ -889,8 +885,8 @@ impl CanvasRenderer<'_> {
     fn card_frame(&self, card: &Card, cx: &mut Context<WeaveWindow>) -> gpui_kit::Stateful<gpui_kit::Div> {
         let (uid, r) = (&card.uid, &card.r);
         let u0 = uid.clone();
-        div()
-            .id(SharedString::from(format!("node:{uid}")))
+        let el = div().id(SharedString::from(format!("node:{uid}")));
+        self.over_canvas(el, cx)
             .absolute()
             .left(px(r.x as f32))
             .top(px(r.y as f32))
@@ -899,12 +895,13 @@ impl CanvasRenderer<'_> {
             .debug_selector(sel(format!("node:{uid}")))
             .opacity(card.opacity)
             .when_some(self.style.font.clone(), |d, f| d.font_family(f))
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if *over {
                     this.cards.hovered = Some(u0.clone());
                 } else if this.cards.hovered.as_deref() == Some(u0.as_str()) {
                     this.cards.hovered = None;
                 }
+                CanvasController::new(this).on_canvas_hover(over, window, cx);
                 cx.notify();
             }))
             .child(self.card_shadow(card.z))
@@ -1169,8 +1166,7 @@ impl CanvasRenderer<'_> {
     /// nothing here knows its kind's rows.
     fn ghost_body(&self, card: &Card) -> Option<AnyElement> {
         let z = card.z;
-        let note =
-            card.ghost.clone().filter(|_| self.canvas.viewport.zoom >= FORM_MIN_ZOOM && !card.folding)?;
+        let note = card.ghost.clone().filter(|_| !card.folding)?;
         let uid = &card.uid;
         let tip = SharedString::from(note.clone());
         let first = note.lines().next().unwrap_or_default().to_string();
@@ -1199,7 +1195,7 @@ impl CanvasRenderer<'_> {
     }
 
     /// The form, in the body under the ports (not a ghost's, nor while the
-    /// card folds or is zoomed too far out).
+    /// card folds), at every zoom.
     fn card_form(
         &mut self,
         card: &Card,
@@ -1207,7 +1203,7 @@ impl CanvasRenderer<'_> {
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) -> Option<AnyElement> {
-        if card.ghost.is_some() || self.canvas.viewport.zoom < FORM_MIN_ZOOM || card.folding {
+        if card.ghost.is_some() || card.folding {
             return None;
         }
         let m = self.canvas.metrics;
@@ -1352,7 +1348,7 @@ impl CanvasRenderer<'_> {
 
     /// A minimized node's summary port on one side (Qt's `_summary_input`
     /// / `_summary_output`): one disc where that side's ports meet, in the
-    /// summary port type's colour, whole once any of them is wired. It
+    /// theme's proxy grey, whole once any of them is wired. It
     /// takes no wire; hovering it lists the ports it stands for.
     fn summary_port_element(
         &self,
@@ -1367,7 +1363,7 @@ impl CanvasRenderer<'_> {
         let z = self.canvas.viewport.zoom as f32;
         let node = self.canvas.graph.nodes.get(uid);
         let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
-        let color = blend(t.traces[SUMMARY_PORT_TYPE % t.traces.len()], overlay);
+        let color = blend(t.proxy_port, overlay);
         let connected = ports.iter().any(|p| p.connected);
         let s = self.canvas.viewport.to_screen(at);
         let rad = (t.geometry.port_radius as f32 * z).max(3.0).round();
@@ -1554,7 +1550,7 @@ impl CanvasRenderer<'_> {
                     } else {
                         self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
                     };
-                    let column = caption_column(&fields, z, window);
+                    let column = caption_column(&fields, px(12.0 * z), window);
                     let mut form = div()
                         .absolute()
                         .top(px(top))
@@ -1580,8 +1576,9 @@ impl CanvasRenderer<'_> {
                                     let sel = std::mem::take(&mut this.canvas.selection);
                                     this.canvas.selection = this.canvas.layout.whole_groups(sel);
                                     this.canvas.generation += 1;
-                                    cx.notify();
                                 }
+                                this.canvas.raise_selected(&u);
+                                cx.notify();
                             })
                         });
                     // A node sized taller than its form needs gives the
@@ -1712,8 +1709,12 @@ impl CanvasRenderer<'_> {
         let state = self.canvas.group_state(&uid).unwrap_or_default();
         let (overlay, opacity) = state_visual(&state, failure.is_some());
         let pal = self.card_palette(self.style.theme.header(gb.color), selected, overlay);
-        let mut el = div()
-            .id(SharedString::from(format!("group:{uid}")))
+        let el = div().id(SharedString::from(format!("group:{uid}")));
+        let mut el = self
+            .over_canvas(el, cx)
+            .on_hover(cx.listener(|this, over: &bool, window, cx| {
+                CanvasController::new(this).on_canvas_hover(over, window, cx);
+            }))
             .absolute()
             .left(px(r.x as f32))
             .top(px(r.y as f32))
@@ -2337,6 +2338,7 @@ impl CanvasController<'_> {
             && self.canvas.graph.nodes.contains_key(uid)
         {
             self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+            self.canvas.raise_selected(uid);
             let screen = self.cards.screen();
             match self.canvas.layout.node(uid).map(|b| b.rect) {
                 // Centre it, keeping the zoom a person chose: an agent pointing

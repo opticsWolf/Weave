@@ -9,6 +9,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::{Image, ImageFormat};
 
 include!(concat!(env!("OUT_DIR"), "/node_icons.rs"));
 
@@ -55,7 +58,52 @@ fn with_stroke(svg: &str, width: f64) -> String {
 
 include!(concat!(env!("OUT_DIR"), "/widget_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/menu_icons.rs"));
+include!(concat!(env!("OUT_DIR"), "/plugin_icons.rs"));
+include!(concat!(env!("OUT_DIR"), "/plugin_marks.rs"));
 include!("button_icons.rs");
+
+/// The first-party plugin that kind *kind* belongs to, by its namespace
+/// (`craie.search` is Craie's); its name is its icon's stem.
+pub fn plugin_of(kind: &str) -> Option<&'static str> {
+    let (plugin, _) = kind.split_once('.')?;
+    PLUGIN_ICONS.iter().find(|(s, _)| *s == plugin).map(|(s, _)| *s)
+}
+
+/// The first-party plugin that all of *kinds* belong to.
+pub fn one_plugin_of<'a>(mut kinds: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    let first = plugin_of(kinds.next()?)?;
+    kinds.all(|k| plugin_of(k) == Some(first)).then_some(first)
+}
+
+/// A menu row's icon: the node icon *stem*, or the plugin of that name's.
+pub fn menu_icon(stem: &str) -> Option<Rc<[u8]>> {
+    header_icon(stem, 400)
+        .or_else(|| PLUGIN_ICONS.iter().find(|(s, _)| *s == stem).map(|(_, svg)| Rc::from(*svg)))
+}
+
+/// The logo of plugin *id* (`opticswolf/craie`) for a light or a *dark*
+/// surface, *side* px wide; `None` for a plugin that is not first-party.
+pub fn plugin_mark(id: &str, dark: bool, side: u32) -> Option<Arc<Image>> {
+    /// The logos already sized, by file stem and side.
+    type Cache = RefCell<HashMap<(String, u32), Arc<Image>>>;
+    thread_local! {
+        static CACHE: Cache = RefCell::new(HashMap::new());
+    }
+    let name = id.strip_prefix("opticswolf/")?;
+    let key = (if dark { format!("{name}-dark") } else { name.to_string() }, side);
+    CACHE.with(|c| {
+        if let Some(mark) = c.borrow().get(&key) {
+            return Some(mark.clone());
+        }
+        let raw = std::str::from_utf8(PLUGIN_MARKS.iter().find(|(s, _)| *s == key.0)?.1).ok()?;
+        // GPUI draws an SVG at its own size, twice over; without one it would
+        // draw these 520 px large and shrink the picture roughly.
+        let sized = raw.replacen("<svg ", &format!("<svg width=\"{side}\" height=\"{side}\" "), 1);
+        let mark = Arc::new(Image::from_bytes(ImageFormat::Svg, sized.into_bytes()));
+        c.borrow_mut().insert(key, mark.clone());
+        Some(mark)
+    })
+}
 
 /// A control's icon (`weave/resources/widget_icons`, Qt's `WidgetIconProvider`).
 pub fn widget_icon(stem: &str) -> Option<&'static [u8]> {
@@ -91,6 +139,28 @@ mod tests {
         }
         assert_eq!(button_icon("Reload").map(|b| b.0), Some("reload"));
         assert_eq!(button_icon("Save"), Some(("device-floppy", Some(0x4CAF50))));
+    }
+
+    #[test]
+    fn every_first_party_plugin_has_an_icon_and_a_logo() {
+        for name in ["bobine", "brocart", "craie", "embroider", "silk"] {
+            let icon = menu_icon(name).unwrap_or_else(|| panic!("{name}: no icon"));
+            let text = std::str::from_utf8(&icon).unwrap();
+            assert!(text.contains("viewBox=\"0 0 24 24\"") && text.contains("currentColor"), "{name}");
+            assert!(header_icon(name, 400).is_none(), "{name}: a node icon has this name");
+            assert_eq!(plugin_of(&format!("{name}.node")), Some(name));
+            for dark in [false, true] {
+                let mark = plugin_mark(&format!("opticswolf/{name}"), dark, 36).expect(name);
+                let text = std::str::from_utf8(mark.bytes()).unwrap();
+                assert!(text.starts_with("<svg width=\"36\" height=\"36\" "), "{name}");
+                assert!(!text.contains("<rect"), "{name}: the logo has a background");
+            }
+        }
+        assert_eq!((plugin_of("silk"), plugin_of("add"), plugin_of("mine.gain")), (None, None, None));
+        assert_eq!(one_plugin_of(["silk.agent", "silk.router"].into_iter()), Some("silk"));
+        assert_eq!(one_plugin_of(["silk.agent", "mine.gain"].into_iter()), None);
+        assert_eq!(one_plugin_of([].into_iter()), None);
+        assert!(plugin_mark("someone/craie", false, 36).is_none(), "another author's plugin");
     }
 
     #[test]

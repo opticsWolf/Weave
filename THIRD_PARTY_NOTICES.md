@@ -65,4 +65,6 @@ catalog a wire opens, port compatibility while wiring) are described in
 - In Weave: `apps/weave-gpui` embeds `weave/resources/node_icons` (node
   header icons, by `build.rs`) and `weave/resources/minimap_icons` (the
   minimap's buttons), unchanged but for the stroke width set at run time.
+- Not Tabler's: `plugin_icons`, `plugin_marks` and `app_icon` there are the
+  project's own artwork (`tools/brand_icons.py`).
 - Licence: MIT, https://github.com/tabler/tabler-icons/blob/main/LICENSE

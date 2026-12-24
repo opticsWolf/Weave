@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use weave_contracts::Policy;
-use weave_control::Control;
 use weave_control::native::NativeSession;
+use weave_control::{Control, Session as _};
 use weave_plugin::provision::{Catalog, Provisioning};
 use zip::write::SimpleFileOptions;
 
@@ -296,4 +296,89 @@ fn load_reports_auto_provision_failures_instead_of_swallowing_them() {
     );
     assert!(report["refused"].as_array().unwrap().contains(&json!("fixture/silk")), "{report}");
     assert!(report["sets"].to_string().contains("WL306"), "{report}");
+}
+
+/// Each set of a [`Session::plugins_overview`], by id.
+fn overview(session: &mut NativeSession) -> BTreeMap<String, J> {
+    let all = session.plugins_overview().unwrap();
+    let sets = all["sets"].as_array().unwrap().iter();
+    sets.map(|s| (s["id"].as_str().unwrap().to_string(), s.clone())).collect()
+}
+
+#[test]
+fn a_person_allows_each_set_and_what_waited_for_it_follows() {
+    let root = scratch("allow");
+    let asks = "\n[capabilities]\nthreads = true\n";
+    let installed = root.join("installed/fixture");
+    let craie = manifest("craie", "0.1.1", asks);
+    let silk = manifest("silk", "0.6.0", &format!("requires = [\"fixture/craie >=0.1,<0.2\"]{asks}"));
+    write_set(&installed, "craie", &craie);
+    write_set(&installed, "silk", &silk);
+    let catalog = json!({"format":"weave-plugin-catalog-1","plugins":[
+        entry(&root, "craie", "0.1.1", &craie), entry(&root, "craie", "0.1.2", &craie)]});
+    let provisioning =
+        Provisioning { catalog: Catalog::parse(&catalog.to_string()).unwrap(), root: root.join("installed") };
+    let grants = root.join("grants.json");
+    let open = || {
+        let mut session = NativeSession::with_plugins(Vec::new(), Some(&grants), false, None).unwrap();
+        session.set_plugin_provisioning(provisioning.clone()).unwrap();
+        session
+    };
+    let mut control = Control::new().with_drafts(true);
+    let mut session = open();
+
+    // On disk and not loaded yet: what each may do, and that nobody said yes.
+    let sets = overview(&mut session);
+    assert_eq!(sets["fixture/craie"]["state"], "off");
+    assert_eq!(sets["fixture/craie"]["waits"], json!(["run threads of its own"]));
+    let all = session.plugins_overview().unwrap();
+    assert_eq!(all["catalog"][0]["version"], "0.1.2", "the newest release: {all}");
+    assert_eq!(all["catalog"][0]["installed"], "0.1.1");
+    assert_eq!(all["catalog"][0]["newer"], true);
+
+    // The API grants nothing, and has no method that would.
+    let report = control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    assert_eq!(report["loaded"], json!([]), "{report}");
+    for method in ["plugins.load_set", "plugins.allow", "plugins.grant", "plugins.overview"] {
+        assert!(control.call(&mut session, method, &json!({"set": "fixture/craie"})).is_err(), "{method}");
+    }
+    assert_eq!(session.plugins_load_set("fixture/craie", false).unwrap()["loaded"], json!([]));
+    let sets = overview(&mut session);
+    assert_eq!(sets["fixture/craie"]["state"], "refused");
+    assert!(sets["fixture/craie"]["findings"][0]["about"].is_string(), "the rule in words");
+
+    // Silk first: allowed, but Craie, which it needs, still waits for its own
+    // yes. One yes never covers another set.
+    let report = session.plugins_load_set("fixture/silk", true).unwrap();
+    assert_eq!(report["loaded"], json!([]), "{report}");
+    let sets = overview(&mut session);
+    assert_eq!(sets["fixture/silk"]["waits"], json!([]));
+    assert_eq!(sets["fixture/craie"]["waits"], json!(["run threads of its own"]));
+    // Craie's yes loads both.
+    let report = session.plugins_load_set("fixture/craie", true).unwrap();
+    assert_eq!(report["loaded"], json!(["fixture/craie", "fixture/silk"]), "{report}");
+    assert_eq!(overview(&mut session)["fixture/silk"]["state"], "loaded");
+
+    // Unloaded, it is still there to load again, alone.
+    control.call(&mut session, "plugins.unload", &json!({"set": "fixture/silk"})).unwrap();
+    assert_eq!(overview(&mut session)["fixture/silk"]["state"], "off");
+    assert_eq!(session.plugins_load_set("fixture/silk", false).unwrap()["loaded"], json!(["fixture/silk"]));
+    drop(session);
+
+    // The answers are kept: the next start loads both without asking.
+    let report = control.call(&mut open(), "plugins.load", &json!({})).unwrap();
+    assert_eq!(report["loaded"], json!(["fixture/craie", "fixture/silk"]), "{report}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_installer_runs_off_the_sessions_thread() {
+    let root = scratch("installer");
+    let release = entry(&root, "craie", "0.1.1", &manifest("craie", "0.1.1", ""));
+    let (_, mut session) = session(&root, vec![release]);
+    let job = session.plugins_installer("fixture/craie").unwrap();
+    std::thread::spawn(job).join().unwrap().unwrap();
+    assert_eq!(overview(&mut session)["fixture/craie"]["state"], "off");
+    assert_eq!(session.plugins_load_set("fixture/craie", false).unwrap()["loaded"], json!(["fixture/craie"]));
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -112,6 +112,11 @@ impl Catalog {
         self.plugins.iter().find(|release| release.id == id && release.version == *version)
     }
 
+    /// Every release the catalog lists, as shipped.
+    pub fn releases(&self) -> &[Release] {
+        &self.plugins
+    }
+
     pub fn check(&self) -> Result<(), String> {
         for release in &self.plugins {
             for (id, range) in &release.requires {
@@ -210,6 +215,13 @@ impl Catalog {
 }
 
 impl Release {
+    /// Whether this release runs on Weave *weave* and has an archive for the
+    /// machine this is.
+    pub fn runs_here(&self, weave: &Version) -> bool {
+        let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        self.weave.matches(weave) && self.platforms.contains_key(&platform)
+    }
+
     fn check_manifest(&self, manifest: &Manifest, weave: &Version, policy: Policy) -> Result<(), String> {
         if !self.weave.matches(weave) {
             return Err(format!(

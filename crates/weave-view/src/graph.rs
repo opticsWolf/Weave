@@ -369,6 +369,9 @@ fn apply_live_streams(node: &mut NodeView, event: &J) {
 #[derive(Clone, Debug, Default)]
 pub struct GraphModel {
     pub order: Vec<String>,
+    /// What lies over what, backmost first, once a node was raised: the
+    /// view's own, never sent. Nodes it does not name lie on top, in order.
+    pub(crate) stack: Vec<String>,
     pub nodes: BTreeMap<String, NodeView>,
     pub wires: Vec<WireView>,
     /// Each group's spec (`GroupSpec.to_dict()`), as the document holds it.
@@ -651,6 +654,26 @@ impl GraphModel {
     /// The nodes in document order.
     pub fn ordered(&self) -> impl Iterator<Item = &NodeView> {
         self.order.iter().filter_map(|u| self.nodes.get(u))
+    }
+
+    /// The nodes as they are painted, backmost first ([`Self::raise`]).
+    pub fn painted(&self) -> impl Iterator<Item = &NodeView> {
+        let known: std::collections::HashSet<&str> = self.stack.iter().map(String::as_str).collect();
+        let rest: Vec<&String> = self.order.iter().filter(|u| !known.contains(u.as_str())).collect();
+        self.stack.iter().chain(rest).filter_map(|u| self.nodes.get(u))
+    }
+
+    /// Paint *uids* over the others, their own order kept; whether that
+    /// changed anything. The document's order stays as it is.
+    pub(crate) fn raise(&mut self, uids: &std::collections::BTreeSet<String>) -> bool {
+        let old: Vec<String> = self.painted().map(|n| n.uid.clone()).collect();
+        let (up, mut new): (Vec<String>, Vec<String>) = old.iter().cloned().partition(|u| uids.contains(u));
+        new.extend(up);
+        if new == old {
+            return false;
+        }
+        self.stack = new;
+        true
     }
 
     /// The wire into `dst.input`, if any.

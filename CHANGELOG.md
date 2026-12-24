@@ -3,6 +3,51 @@
 All notable changes to Weave are recorded in this file. Version numbers refer
 to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
+## Unreleased
+
+### Plugins dialog
+
+- Right-click the canvas and choose **Plugins…**: every installed plugin with
+  its version, its state and the nodes it adds; load, unload and reload; and
+  the catalog, to install more. Problems are grouped by cause.
+- A plugin that asks for permissions waits for an OK in the dialog, given per
+  plugin and remembered in `~/.weave/grants.json`. The control API still has no
+  way to give one.
+- `weave-gpui` loads the plugins in `~/.weave/plugins` at start. `--no-plugins`
+  turns that off.
+- Each first-party plugin shows its logo in the dialog, and its icon in the
+  canvas menu: on its class under Browse Nodes, and on its nodes that name no
+  icon of their own.
+
+### Canvas and themes
+
+- `weave-gpui` has an icon: Weave's logo, in the program and its windows on
+  Windows (`weave/resources/app_icon`).
+- The inspector and the panels of extensions have the background Lace gives
+  its panels. They were a shade darker.
+- The node selected last lies on top, and a node keeps clicks from what it
+  covers: fields, ports and buttons under it are out of reach. The order is the
+  view's; the graph file does not change.
+- Nodes keep their fields at every zoom. They used to disappear below 55 %.
+- Everything in a node scales with the canvas: icons in buttons, check boxes,
+  radio buttons, the arrows of drop-downs and spin boxes, switches, sliders,
+  progress bars, paddings and corners.
+- Curved wires leave an output and reach an input level for longer, also when
+  they are steep.
+- The inspector lines its controls up in one column as a node does, spin boxes
+  and progress bars fill the row, and long status text wraps. In a node it is
+  cut short, with the whole text on hover.
+- While a dialog is open, the wheel and the mouse do not reach the canvas.
+- The Neo themes use Lace's own Neo themes for panels and controls, and
+  **Styles > Themes > Modern Look** turns Lace's modern look on for any theme.
+- The proxy port of a minimized node is a light grey taken from the theme. It
+  was drawn near black.
+- Minimap buttons that are off are readable on every theme.
+- Resizing a node or a group follows grid snapping (Shift inverts it) and
+  aligns to other nodes, with guides, as moving one does.
+- Aligning to other nodes has its own switch, apart from grid snapping: a
+  button in the minimap and **View > Auto-Align to Nodes**. It is remembered.
+
 ## 0.3.0 (2026-12-22)
 
 ### Node declarations and agent contracts

@@ -9,7 +9,7 @@
 //! shrinks to an icon when the pointer leaves it and grows back when the
 //! pointer comes in. A click or a drag on the map centres the canvas there;
 //! the lens is the part of the world the canvas shows. Its buttons, left to
-//! right: pin, grid snap, reset zoom, fit.
+//! right: pin, grid snap, auto-align, reset zoom, fit.
 //!
 //! All of it is maths and state here; a shell draws the frame, the blocks,
 //! the lens and the buttons, and forwards the pointer.
@@ -91,6 +91,8 @@ pub enum MapButton {
     Pin,
     /// Grid snapping on or off.
     Snap,
+    /// Aligning to other nodes on or off.
+    Align,
     /// Zoom 100 %, keeping the middle.
     Reset,
     /// Fit the content.
@@ -99,25 +101,29 @@ pub enum MapButton {
 
 impl MapButton {
     /// Left to right.
-    pub const ALL: [MapButton; 4] = [MapButton::Pin, MapButton::Snap, MapButton::Reset, MapButton::Fit];
+    pub const ALL: [MapButton; 5] =
+        [MapButton::Pin, MapButton::Snap, MapButton::Align, MapButton::Reset, MapButton::Fit];
 
-    /// Its id in a shell (`pin`, `snap`, `reset`, `fit`).
+    /// Its id in a shell (`pin`, `snap`, `align`, `reset`, `fit`).
     pub fn id(self) -> &'static str {
         match self {
             MapButton::Pin => "pin",
             MapButton::Snap => "snap",
+            MapButton::Align => "align",
             MapButton::Reset => "reset",
             MapButton::Fit => "fit",
         }
     }
 
-    /// Its tooltip, given whether the map is pinned and snapping is on.
-    pub fn tooltip(self, pinned: bool, snapping: bool) -> &'static str {
+    /// Its tooltip, given whether what it toggles is *on*.
+    pub fn tooltip(self, on: bool) -> &'static str {
         match self {
-            MapButton::Pin if pinned => "Unpin Minimap",
+            MapButton::Pin if on => "Unpin Minimap",
             MapButton::Pin => "Pin Minimap",
-            MapButton::Snap if snapping => "Disable Grid Snapping",
+            MapButton::Snap if on => "Disable Grid Snapping",
             MapButton::Snap => "Enable Grid Snapping",
+            MapButton::Align if on => "Disable Auto-Align",
+            MapButton::Align => "Enable Auto-Align",
             MapButton::Reset => "Reset Zoom (100%)",
             MapButton::Fit => "Fit to Content",
         }

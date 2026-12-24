@@ -3,7 +3,7 @@
 
 //! The minimap overlay, as Qt's `CanvasMinimap` draws it: a rounded frame
 //! in a corner with each node a block in its header colour, the lens (what
-//! the canvas shows), the pin, snap, reset and fit buttons along the top
+//! the canvas shows), the pin, snap, align, reset and fit buttons on top
 //! and the zoom at the bottom right. Auto-hiding, it shrinks to an icon.
 //! The state and the maths are `weave_view::minimap`'s; this draws them
 //! and forwards the pointer. Its corner and pin, and the grid and wire
@@ -11,7 +11,8 @@
 //!
 //! [`Minimap`] is a component the window owns: it reads the canvas through a
 //! read-only [`MapView`] and answers the pointer with [`MapCommand`]s (pan,
-//! snap, reset, fit, save the settings) that the window runs on itself.
+//! snap, align, reset, fit, save the settings) that the window runs on
+//! itself.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -35,6 +36,7 @@ pub use weave_view::minimap::Minimap as MapState;
 const ICON_PIN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/pin.svg");
 const ICON_UNPIN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/unpin.svg");
 const ICON_SNAP: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/snapping.svg");
+const ICON_ALIGN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/align.svg");
 const ICON_RESET: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/reset-zoom.svg");
 const ICON_FIT: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/fit-to-content.svg");
 const ICON_MAP: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/minimap.svg");
@@ -83,6 +85,8 @@ pub enum MapCommand {
     CenterOn(Point),
     /// The snap button: grid snapping on or off.
     ToggleSnap,
+    /// The align button: aligning to other nodes on or off.
+    ToggleAlign,
     /// The reset button: zoom 1.
     ResetZoom,
     /// The fit button: the whole graph in view.
@@ -183,6 +187,7 @@ impl Minimap {
                 MapCommand::SaveSettings
             }
             MapButton::Snap => MapCommand::ToggleSnap,
+            MapButton::Align => MapCommand::ToggleAlign,
             MapButton::Reset => MapCommand::ResetZoom,
             MapButton::Fit => MapCommand::Fit,
         }
@@ -340,22 +345,26 @@ impl Minimap {
             .into_any_element()
     }
 
-    /// The pin, snap, reset and fit buttons along the top.
+    /// The pin, snap, align, reset and fit buttons along the top.
     fn buttons(&self, view: &MapView, frame: Rect) -> Vec<AnyElement> {
         let c = view.theme.map;
-        let (pinned, snapping) = (self.state.pinned(), view.canvas.grid_snap);
+        let pinned = self.state.pinned();
         let mut out = Vec::new();
         for (b, r) in minimap::buttons(frame, &self.state.size) {
             let (x, y, w, h) = local(r, frame);
             let (icon, on) = match b {
                 MapButton::Pin => (if pinned { ICON_PIN } else { ICON_UNPIN }, pinned),
-                MapButton::Snap => (ICON_SNAP, snapping),
+                MapButton::Snap => (ICON_SNAP, view.canvas.grid_snap),
+                MapButton::Align => (ICON_ALIGN, view.canvas.snap),
                 MapButton::Reset => (ICON_RESET, false),
                 MapButton::Fit => (ICON_FIT, false),
             };
-            let ink = if on { c.active } else { c.border };
-            let ink = if matches!(b, MapButton::Reset | MapButton::Fit) { c.text } else { ink };
-            let tip = SharedString::from(b.tooltip(pinned, snapping));
+            let ink = match b {
+                MapButton::Reset | MapButton::Fit => c.text,
+                _ if on => c.active,
+                _ => c.idle,
+            };
+            let tip = SharedString::from(b.tooltip(on));
             out.push(
                 div()
                     .id(SharedString::from(format!("minimap:{}", b.id())))
@@ -367,7 +376,8 @@ impl Minimap {
                     .h(h)
                     .rounded(px(4.0))
                     .border_1()
-                    .border_color(hsla(c.border))
+                    .border_color(hsla(if on { c.lens_border } else { c.border }))
+                    .when(on, |d| d.bg(hsla(c.lens_fill)))
                     .hover(move |s| s.bg(hsla(c.icon_hover)))
                     .flex()
                     .items_center()

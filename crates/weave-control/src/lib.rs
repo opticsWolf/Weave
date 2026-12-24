@@ -452,6 +452,33 @@ pub trait Session {
         Err(no_plugins())
     }
 
+    /// What a front end's plugins dialog shows: every set on disk under the
+    /// host's roots (loaded, refused, or not loaded, with what it may do and
+    /// what it still waits to be allowed), and the catalog's releases.
+    ///
+    /// Like [`Session::plugins_load_set`] and [`Session::plugins_installer`],
+    /// this is no control method: only the program holding the session can
+    /// call it, never a client of the API.
+    fn plugins_overview(&mut self) -> Result<J, RpcError> {
+        Err(no_plugins())
+    }
+
+    /// Load set *set* and what it requires, and no other. *allow* is a
+    /// person's yes to every capability this one set asks for, recorded in
+    /// the grants. It is why this is not a control method: the API never
+    /// grants, a person at the window does.
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, RpcError> {
+        let _ = (set, allow);
+        Err(no_plugins())
+    }
+
+    /// The download of `plugins.install`, to run off the thread that owns
+    /// the session.
+    fn plugins_installer(&mut self, id: &str) -> Result<PluginInstall, RpcError> {
+        let _ = id;
+        Err(no_plugins())
+    }
+
     /// Install a pinned release of the set into the user plugin directory.
     fn plugins_install(&mut self, id: &str) -> Result<J, RpcError> {
         let _ = id;
@@ -615,6 +642,10 @@ pub trait Session {
         Vec::new()
     }
 }
+
+/// One plugin installation, ready to run on any thread
+/// ([`Session::plugins_installer`]).
+pub type PluginInstall = Box<dyn FnOnce() -> Result<J, RpcError> + Send>;
 
 fn no_plugins() -> RpcError {
     RpcError::unsupported("this host has no plugin host")

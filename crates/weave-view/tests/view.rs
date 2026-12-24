@@ -766,6 +766,58 @@ fn a_drag_snaps_to_another_nodes_edge_and_shows_the_guide() {
 }
 
 #[test]
+fn a_resize_holds_to_the_grid_and_to_other_nodes_each_on_its_own() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (10.0, 0.0), json!({}));
+    // Its left edge is off the grid, right of and below a.
+    let b = add(&mut v, "weave.math.arithmetic", (507.0, 613.0), json!({}));
+    let r = v.layout.node(&a).unwrap().rect;
+    let grip = Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0);
+    // Pull a's right edge to world *x* and its bottom by *dy*; the rect then.
+    let pull = |v: &mut CanvasView<Local>, x: f64, dy: f64, mods: Modifiers| {
+        v.pointer_down(at(v, grip.x, grip.y), Button::Left, mods);
+        let to = at(v, grip.x + x - (r.x + r.w), grip.y + dy);
+        v.pointer_move(to);
+        let (rect, guides) = (v.layout.node(&a).unwrap().rect, v.guides.clone());
+        v.pointer_up(to);
+        assert!(v.guides.is_empty());
+        assert_eq!(v.layout.node(&a).unwrap().rect, rect, "the server keeps what was drawn");
+        if rect != r {
+            v.undo().unwrap();
+        }
+        (rect, guides)
+    };
+    let (plain, shift) = (Modifiers::default(), Modifiers { shift: true, ..Modifiers::default() });
+
+    // Both on: the grid holds an edge no node is near, a near one wins.
+    v.grid_snap = true;
+    let (rect, guides) = pull(&mut v, 448.0, 71.0, plain);
+    assert_eq!((rect.x + rect.w, (rect.y + rect.h) % v.grid), (440.0, 0.0), "edges on the grid");
+    assert!(guides.is_empty(), "{guides:?}");
+    let (rect, guides) = pull(&mut v, 504.0, 0.0, plain);
+    assert_eq!((rect.x + rect.w, rect.h), (507.0, r.h), "b's left edge; the height as it was");
+    assert_eq!(guides, [weave_view::canvas::Guide { vertical: true, at: 507.0 }]);
+    // Widening with an unsteady hand leaves the height alone.
+    assert_eq!(pull(&mut v, 448.0, 2.0, plain).0.h, r.h);
+    // Shift lets the grid go, not the nodes.
+    assert_eq!(pull(&mut v, 448.0, 0.0, shift).0.w, 438.0);
+    assert_eq!(pull(&mut v, 504.0, 0.0, shift).0.w, 497.0);
+
+    // The grid alone, then neither.
+    v.snap = false;
+    assert_eq!(pull(&mut v, 504.0, 0.0, plain).0.w, 490.0);
+    v.grid_snap = false;
+    assert_eq!(pull(&mut v, 504.0, 0.0, plain).0.w, 494.0);
+
+    // Squeezed under its least size it stops there, off the grid, no guide.
+    (v.snap, v.grid_snap) = (true, true);
+    let (rect, guides) = pull(&mut v, 20.0, -400.0, plain);
+    assert_eq!(rect.w, weave_view::canvas::MIN_NODE_WIDTH);
+    assert!(guides.is_empty(), "{guides:?}");
+    let _ = b;
+}
+
+#[test]
 fn arrange_lays_a_chain_out_left_to_right_in_one_undo_step() {
     let mut v = view();
     let c = add(&mut v, "weave.core.constant", (500.0, 500.0), json!({"value": 2.0}));
@@ -1204,7 +1256,7 @@ fn the_minimap_snaps_to_corners_hides_and_pans_the_canvas() {
     assert_eq!((f.x, f.y, f.w, f.h), (780.0, 20.0, 200.0, 150.0));
     let b = buttons(f, &m.size);
     assert_eq!(b.iter().map(|x| x.0).collect::<Vec<_>>(), MapButton::ALL);
-    assert_eq!(b[3].1.x + b[3].1.w, f.x + f.w - 6.0, "fit is rightmost");
+    assert_eq!(b[4].1.x + b[4].1.w, f.x + f.w - 6.0, "fit is rightmost");
 
     // Ctrl-drag toward the bottom left and let go: it lands in that corner.
     let grab = Point::new(f.x + 50.0, f.y + 100.0);
@@ -1391,7 +1443,11 @@ fn the_wire_being_drawn_takes_the_wire_style_and_routes_follow_a_drag() {
     }
     v.set_wire_style(WireStyle::Curve);
     press(&mut v);
-    assert_eq!(v.pending_wire().unwrap().len(), 33, "a curve, in segments");
+    assert_eq!(
+        v.pending_wire().unwrap().len(),
+        weave_view::geometry::CURVE_STEPS + 1,
+        "a curve, in segments"
+    );
     v.cancel();
     v.set_wire_style(WireStyle::Orthogonal);
     press(&mut v);
@@ -1870,4 +1926,59 @@ fn canvas_control_measure_sets_a_rows_height_and_its_widgets_width() {
     v.set_control_measure(None);
     assert!((v.graph.nodes[&a].form_height - plain_h).abs() < 1e-6);
     assert!((v.graph.nodes[&a].form_width - plain_w).abs() < 1e-6);
+}
+
+#[test]
+fn the_last_node_pressed_lies_on_top_and_covers_what_is_under_it() {
+    use weave_view::canvas::{Button, Modifiers};
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let b = add(&mut v, "weave.math.arithmetic", (60.0, 10.0), json!({}));
+    let c = add(&mut v, "weave.math.arithmetic", (900.0, 0.0), json!({}));
+    let top = |v: &CanvasView<Local>| v.layout.boxes.last().unwrap().uid.clone();
+    let press = |v: &mut CanvasView<Local>, x: f64, y: f64| {
+        let p = at(v, x, y);
+        v.pointer_down(p, Button::Left, Modifiers::default());
+        v.pointer_up(p);
+    };
+    let document = v.graph.order.clone();
+
+    // A's output ports lie under B: B is what is there, and no wire snaps
+    // to a port nobody can see.
+    let port = v.layout.node(&a).unwrap().ports.iter().find(|p| p.output).unwrap().at;
+    assert!(v.layout.node(&b).unwrap().rect.contains(port));
+    let hit = v.hit(at(&v, port.x, port.y));
+    assert!(matches!(&hit, weave_view::Hit::Node { uid, .. } if *uid == b), "{hit:?}");
+
+    // A press on what shows of A brings it to the front, its ports too.
+    press(&mut v, 20.0, 5.0);
+    assert_eq!(top(&v), a);
+    let hit = v.hit(at(&v, port.x, port.y));
+    assert!(matches!(&hit, weave_view::Hit::Port { node, .. } if *node == a), "{hit:?}");
+    press(&mut v, 910.0, 5.0);
+    assert_eq!(top(&v), c);
+    let order: Vec<_> = v.layout.boxes.iter().map(|b| b.uid.clone()).collect();
+    assert_eq!(order, [b.clone(), a.clone(), c.clone()], "last selected on top, the rest as they were");
+    assert_eq!(v.graph.order, document, "the document's order is not the view's");
+
+    // A new node lies over all; a change read back keeps the order.
+    let d = add(&mut v, "weave.core.constant", (0.0, 600.0), json!({}));
+    let order: Vec<_> = v.layout.boxes.iter().map(|b| b.uid.clone()).collect();
+    assert_eq!(order, [b, a, c, d]);
+}
+
+#[test]
+fn a_curve_leaves_and_arrives_level_however_steep_it_is() {
+    use weave_view::geometry::{MIN_REACH, Point, REACH, curve};
+    let reach = |x: f64, y: f64| {
+        let [a, b, c, d] = curve(Point::new(0.0, 0.0), Point::new(x, y));
+        assert_eq!((a.y, c.y), (b.y, d.y), "level at both ends");
+        assert_eq!(b.x - a.x, d.x - c.x, "alike at both ends");
+        b.x - a.x
+    };
+    assert_eq!(reach(300.0, 150.0), REACH * 300.0);
+    assert_eq!(reach(0.0, 200.0), MIN_REACH, "straight down");
+    assert_eq!(reach(0.0, 20.0), 10.0, "a short one keeps in proportion");
+    assert!((reach(0.01, 200.0) - reach(-0.01, 200.0)).abs() < 1.0, "no jump where it turns back");
+    assert!(reach(-400.0, 0.0) > MIN_REACH, "a backward one loops around");
 }

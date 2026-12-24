@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only AND MIT
-// (`bezier` follows xyflow's `getBezierPath` as gpui-flow 0.1.0 ports it,
+// (`bezier` began as xyflow's `getBezierPath` as gpui-flow 0.1.0 ports it,
 // both MIT; see THIRD_PARTY_NOTICES.md.)
 
 //! Canvas geometry: where nodes, ports and wires are, what a point hits,
 //! and the viewport that maps the graph's coordinates to the screen.
 //!
 //! Wires are drawn in one of two styles ([`WireStyle`]): curves (xyflow's
-//! Bézier rule, which straightens short wires and loops backward ones) or
+//! Bézier rule with longer ends, which loops backward wires around) or
 //! orthogonal routes around the node boxes ([`route_orthogonal`], the
 //! "subway" router of [`crate::subway`]). A shell paints only what
 //! [`Layout::visible`] says is on screen.
@@ -427,8 +427,19 @@ impl WireCurve {
     }
 }
 
-/// How far xyflow bends a backward wire (its default curvature).
-pub const CURVATURE: f64 = 0.25;
+/// How far a backward wire bends out (xyflow's own is 0.25).
+pub const CURVATURE: f64 = 0.35;
+
+/// How far each end of a forward wire runs out level before it turns, as a
+/// share of the distance across (xyflow's own is 0.5).
+pub const REACH: f64 = 0.7;
+
+/// The least an end runs out, world units, however steep the wire (but never
+/// more than half its length).
+pub const MIN_REACH: f64 = 40.0;
+
+/// The segments a curve is painted and hit in.
+pub const CURVE_STEPS: usize = 48;
 
 /// The curve from an output's spot to an input's: [`bezier`] at
 /// [`CURVATURE`].
@@ -437,13 +448,16 @@ pub fn curve(from: Point, to: Point) -> [Point; 4] {
 }
 
 /// xyflow's Bézier from an output on a node's right edge to an input on a
-/// left edge: each control sits half the horizontal distance out, and a
-/// wire running backward bends out by `curvature * 25 * sqrt(distance)`
-/// instead, so it loops around rather than doubling back on itself.
+/// left edge, with longer ends: each control sits [`REACH`] of the
+/// horizontal distance out, and a wire running backward bends out by
+/// `curvature * 25 * sqrt(distance)` instead, so it loops around rather than
+/// doubling back on itself. Either way an end runs out [`MIN_REACH`], so a
+/// steep wire still leaves and arrives level.
 pub fn bezier(from: Point, to: Point, curvature: f64) -> [Point; 4] {
-    let offset = |d: f64| if d >= 0.0 { 0.5 * d } else { curvature * 25.0 * (-d).sqrt() };
     let d = to.x - from.x;
-    [from, Point::new(from.x + offset(d), from.y), Point::new(to.x - offset(d), to.y), to]
+    let least = MIN_REACH.min(0.5 * d.hypot(to.y - from.y));
+    let offset = if d >= 0.0 { REACH * d } else { curvature * 25.0 * (-d).sqrt() }.max(least);
+    [from, Point::new(from.x + offset, from.y), Point::new(to.x - offset, to.y), to]
 }
 
 /// Orthogonal routes for *wires* (output spot, input spot, the indices of
@@ -794,7 +808,7 @@ impl Layout {
         }
         let mut boxes: Vec<NodeBox> = Vec::new();
         let mut placed = vec![false; group_boxes.len()];
-        for n in graph.ordered() {
+        for n in graph.painted() {
             let Some(&gi) = owner.get(n.uid.as_str()) else {
                 boxes.push(node_box(n, m));
                 continue;
@@ -980,14 +994,21 @@ impl Layout {
     /// What the world point *p* is over, at *zoom* (slop is in screen pixels).
     pub fn hit(&self, p: Point, zoom: f64, m: &Metrics) -> Hit {
         let port_r2 = (m.port_radius.max(m.port_radius / zoom)).powi(2);
-        // Summary ports (a minimized node's, or one with its ports
-        // collapsed) take no wire: a press there is on the node.
-        for b in self.boxes.iter().rev().filter(|b| !b.summary) {
-            if let Some(port) = b.ports.iter().find(|s| s.at.dist2(p) <= port_r2) {
+        // Front to back, each node's ports before its body: what a node
+        // covers is out of reach, its ports with it.
+        for (i, outer) in self.boxes.iter().enumerate().rev().filter(|(_, b)| b.pane.is_none()) {
+            // Summary ports (a minimized node's, or one with its ports
+            // collapsed) take no wire: a press there is on the node.
+            let port = outer.ports.iter().filter(|_| !outer.summary).find(|s| s.at.dist2(p) <= port_r2);
+            if let Some(port) = port {
                 return Hit::Port { node: port.node.clone(), name: port.name.clone(), output: port.output };
             }
-        }
-        if let Some(b) = self.boxes.iter().rev().find(|b| b.rect.contains(p)) {
+            if !outer.rect.contains(p) {
+                continue;
+            }
+            // A group's panes follow its box.
+            let panes = self.boxes[i + 1..].iter().take_while(|b| b.pane.is_some());
+            let b = panes.into_iter().find(|b| b.rect.contains(p)).unwrap_or(outer);
             // A group's own box is its lead member's, to select and drag
             // (the selection takes the rest of the group with it).
             let uid = match b.group {
@@ -998,7 +1019,7 @@ impl Layout {
         }
         let slop2 = (m.wire_slop / zoom).powi(2);
         for w in self.wires.iter().rev() {
-            let line = w.polyline(24);
+            let line = w.polyline(CURVE_STEPS);
             if line.windows(2).any(|s| segment_dist2(p, s[0], s[1]) <= slop2) {
                 return Hit::Wire(w.wire.clone());
             }
@@ -1007,6 +1028,11 @@ impl Layout {
             return Hit::Group(uid.clone());
         }
         Hit::Empty
+    }
+
+    /// Whether a node in front of box *i* lies over the world point *p*.
+    pub fn covered(&self, i: usize, p: Point) -> bool {
+        self.boxes[i + 1..].iter().any(|b| b.pane.is_none() && b.rect.contains(p))
     }
 
     /// The nodes a rubber band (world rect) touches.

@@ -52,6 +52,36 @@ pub(crate) struct Plugins {
     unloaded: BTreeMap<String, weave_core::declaration::Declaration>,
 }
 
+/// What [`Plugins::overview`] says of a set whatever its state: who it is,
+/// what it may do, and what of that nobody has allowed yet.
+fn set_line(manifest: &Manifest, dir: &Path, grants: &Grants) -> J {
+    let id = manifest.full_id();
+    let asks = &manifest.capabilities;
+    json!({
+        "id": id,
+        "title": manifest.title(),
+        "description": manifest.description,
+        "version": manifest.version.to_string(),
+        "dir": dir.display().to_string(),
+        "requires": manifest.requires.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        "asks": asks.describe(),
+        "waits": asks.minus(&grants.granted(&id)).describe(),
+        "changed": [],
+    })
+}
+
+/// *findings* (JSON), each with its rule in words (`about`).
+fn with_about(mut findings: J) -> J {
+    let rules = weave_plugin::rules();
+    for finding in findings.as_array_mut().into_iter().flatten() {
+        let rule = finding["rule"].as_str().unwrap_or_default();
+        if let Some((_, _, about)) = rules.iter().find(|(id, _, _)| *id == rule) {
+            finding["about"] = json!(about);
+        }
+    }
+    findings
+}
+
 fn providers() -> Vec<ProviderKind> {
     // `python` components run in workers (`weave_node.worker`).
     let mut p = vec![ProviderKind::Native, ProviderKind::Process, ProviderKind::Python];
@@ -225,8 +255,17 @@ impl Plugins {
                 roots.extend(provisioning.roots());
             }
         }
+        let mut out = self.load_from(&roots);
+        if !provision_errors.is_empty() {
+            out["provision_errors"] = J::Array(provision_errors);
+        }
+        Ok(out)
+    }
+
+    /// Load the sets under *roots*, as they are, and remember the refusals.
+    fn load_from(&mut self, roots: &[PathBuf]) -> J {
         let mut asker = Answer { grant_new: self.grant_new, allowed: self.allowed_grants.clone() };
-        let report = self.host.load(&roots, &mut self.components, &mut asker);
+        let report = self.host.load(roots, &mut self.components, &mut asker);
         self.prune_unloaded();
         for s in &report.sets {
             if s.outcome == weave_plugin::Outcome::Refused {
@@ -235,11 +274,131 @@ impl Plugins {
                 self.refused.remove(&s.id);
             }
         }
-        let mut out = report.to_json();
-        if !provision_errors.is_empty() {
-            out["provision_errors"] = J::Array(provision_errors);
+        report.to_json()
+    }
+
+    /// Every folder a set may be in: the host's roots, those a load named,
+    /// and the user's plugin directory.
+    fn all_roots(&self) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = self.roots.iter().chain(&self.seen_roots).cloned().collect();
+        roots.extend(self.provisioning.iter().flat_map(Provisioning::roots));
+        roots
+    }
+
+    /// See [`crate::Session::plugins_overview`].
+    pub(crate) fn overview(&mut self) -> J {
+        let changed = self.components.changed();
+        let policy = self.host.info.policy;
+        let mut sets: BTreeMap<String, J> = BTreeMap::new();
+        for found in weave_plugin::manifest::discover(&self.all_roots(), policy) {
+            let Some(manifest) = &found.manifest else {
+                let id = found.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                sets.entry(id.clone()).or_insert_with(|| {
+                    json!({
+                        "id": id, "title": id, "state": "refused", "kinds": [], "asks": [], "waits": [],
+                        "requires": [], "changed": [], "dir": found.dir.display().to_string(),
+                        "findings": with_about(json!(found.findings)),
+                    })
+                });
+                continue;
+            };
+            let id = manifest.full_id();
+            if self.host.loaded.contains_key(&id) || sets.contains_key(&id) {
+                continue;
+            }
+            let refused = self.refused.get(&id).map(|line| line["findings"].clone());
+            let mut line = set_line(manifest, &found.dir, &self.host.grants);
+            line["state"] = json!(if refused.is_some() { "refused" } else { "off" });
+            line["kinds"] =
+                json!(manifest.components.iter().flat_map(|c| c.nodes.clone()).collect::<Vec<_>>());
+            line["findings"] = with_about(refused.unwrap_or_else(|| json!([])));
+            sets.insert(id, line);
         }
-        Ok(out)
+        for (id, set) in &self.host.loaded {
+            let mut line = set_line(&set.manifest, &set.dir, &self.host.grants);
+            line["state"] = json!("loaded");
+            line["kinds"] = json!(set.kinds());
+            line["findings"] = with_about(json!(set.findings));
+            line["changed"] =
+                json!(changed.iter().filter(|(s, _)| s == id).map(|(_, c)| c.clone()).collect::<Vec<_>>());
+            sets.insert(id.clone(), line);
+        }
+        json!({"sets": sets.into_values().collect::<Vec<_>>(), "catalog": self.catalog_lines()})
+    }
+
+    /// The newest release of each plugin the catalog lists, and the version
+    /// the user's plugin directory holds.
+    fn catalog_lines(&self) -> Vec<J> {
+        let Some(provisioning) = &self.provisioning else { return Vec::new() };
+        let installed = self.provisioned_versions(provisioning);
+        let weave = &self.host.info.weave;
+        let mut newest: BTreeMap<&str, &weave_plugin::provision::Release> = BTreeMap::new();
+        for release in provisioning.catalog.releases() {
+            let better = newest.get(release.id.as_str()).is_none_or(|have| {
+                (release.runs_here(weave), &release.version) > (have.runs_here(weave), &have.version)
+            });
+            if better {
+                newest.insert(&release.id, release);
+            }
+        }
+        newest
+            .into_values()
+            .map(|release| {
+                let have = installed.get(&release.id);
+                json!({
+                    "id": release.id,
+                    "version": release.version.to_string(),
+                    "installed": have.map(ToString::to_string),
+                    "newer": have.is_some_and(|have| release.version > *have),
+                    "available": release.runs_here(weave),
+                    "requires": release.requires.keys().collect::<Vec<_>>(),
+                })
+            })
+            .collect()
+    }
+
+    /// See [`crate::Session::plugins_load_set`].
+    pub(crate) fn load_set(&mut self, set: &str, allow: bool, namespaces: &[String]) -> Result<J, RpcError> {
+        self.host.reserved_rpc.extend(namespaces.iter().cloned());
+        let mut found: BTreeMap<String, (PathBuf, Manifest)> = BTreeMap::new();
+        for candidate in weave_plugin::manifest::discover(&self.all_roots(), self.host.info.policy) {
+            if let Some(manifest) = candidate.manifest {
+                found.entry(manifest.full_id()).or_insert((candidate.dir, manifest));
+            }
+        }
+        let target = |id: &str| weave_plugin::resolve::requirement_target(id, found.keys()).ok().flatten();
+        let id = target(set).ok_or_else(|| RpcError::params(format!("no plugin set {set:?}")))?;
+        if allow {
+            let manifest = &found[&id].1;
+            let version = manifest.version.to_string();
+            self.host.grants.answer(&id, &version, &manifest.capabilities, true);
+            self.save_grants()?;
+        }
+        // The set, what it requires, and the refused sets that were waiting
+        // for it and that a person has already allowed.
+        let mut wanted = vec![id.clone()];
+        let mut at = 0;
+        while let Some(next) = wanted.get(at).cloned() {
+            at += 1;
+            for require in &found[&next].1.requires {
+                if let Some(id) = target(&require.id)
+                    && !wanted.contains(&id)
+                {
+                    wanted.push(id);
+                }
+            }
+            for (other, (_, manifest)) in &found {
+                let waited = self.refused.contains_key(other)
+                    && manifest.requires.iter().any(|r| target(&r.id).as_ref() == Some(&next))
+                    && self.host.grants.granted(other).intersect(&manifest.capabilities)
+                        == manifest.capabilities;
+                if waited && !wanted.contains(other) {
+                    wanted.push(other.clone());
+                }
+            }
+        }
+        let dirs: Vec<PathBuf> = wanted.iter().map(|id| found[id].0.clone()).collect();
+        Ok(self.load_from(&dirs))
     }
 
     pub(crate) fn set_provisioning(&mut self, provisioning: Provisioning) {
@@ -253,19 +412,23 @@ impl Plugins {
     }
 
     pub(crate) fn install(&self, id: &str) -> Result<J, RpcError> {
+        self.installer(id)?()
+    }
+
+    /// See [`crate::Session::plugins_installer`].
+    pub(crate) fn installer(&self, id: &str) -> Result<crate::PluginInstall, RpcError> {
         let provisioning =
-            self.provisioning.as_ref().ok_or_else(|| RpcError::unsupported("no user plugin directory"))?;
-        let existing = self.provisioned_versions(provisioning);
-        let installed = provisioning
-            .install(
-                id,
-                &self.host.info.weave,
-                &existing,
-                &self.host.loaded_versions(),
-                self.host.info.policy,
-            )
-            .map_err(|error| RpcError::new(RpcError::REFUSED, error))?;
-        Ok(json!({"installed":installed}))
+            self.provisioning.clone().ok_or_else(|| RpcError::unsupported("no user plugin directory"))?;
+        let existing = self.provisioned_versions(&provisioning);
+        let loaded = self.host.loaded_versions();
+        let (weave, policy) = (self.host.info.weave.clone(), self.host.info.policy);
+        let id = id.to_string();
+        Ok(Box::new(move || {
+            let installed = provisioning
+                .install(&id, &weave, &existing, &loaded, policy)
+                .map_err(|error| RpcError::new(RpcError::REFUSED, error))?;
+            Ok(json!({"installed": installed}))
+        }))
     }
 
     pub(crate) fn ensure(&self, id: &str) -> Result<J, RpcError> {

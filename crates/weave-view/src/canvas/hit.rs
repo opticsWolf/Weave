@@ -92,8 +92,9 @@ impl<'a> HitTester<'a> {
     ) -> Option<(String, String, bool, Point)> {
         let from = self.port_type(node, port, output)?;
         let mut best: Option<(f64, &PortSpot)> = None;
-        for spot in self.layout.boxes.iter().flat_map(|b| b.ports.iter()) {
-            if spot.node == node || spot.output == output {
+        let boxes = self.layout.boxes.iter().enumerate();
+        for (i, spot) in boxes.flat_map(|(i, b)| b.ports.iter().map(move |p| (i, p))) {
+            if spot.node == node || spot.output == output || self.layout.covered(i, spot.at) {
                 continue;
             }
             let s = self.viewport.to_screen(spot.at);

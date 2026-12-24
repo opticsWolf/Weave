@@ -4777,8 +4777,8 @@ dependencies = [
 
 [[package]]
 name = "lace-gpui"
-version = "0.5.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
+version = "0.5.2"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.2#8386ebd0de696931bbcc1fba36d93f7002e64e0c"
 dependencies = [
  "gpui-kit",
  "lace-markdown",
@@ -4792,7 +4792,7 @@ dependencies = [
 [[package]]
 name = "lace-markdown"
 version = "0.1.0"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.2#8386ebd0de696931bbcc1fba36d93f7002e64e0c"
 dependencies = [
  "serde",
  "serde_json",
@@ -4801,7 +4801,7 @@ dependencies = [
 [[package]]
 name = "lace-markdown-gpui"
 version = "0.1.0"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.2#8386ebd0de696931bbcc1fba36d93f7002e64e0c"
 dependencies = [
  "gpui-base",
  "gpui-kit",
@@ -4814,7 +4814,7 @@ dependencies = [
 [[package]]
 name = "lace-viz"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.2#8386ebd0de696931bbcc1fba36d93f7002e64e0c"
 dependencies = [
  "delaunator",
  "smallvec",
@@ -4824,7 +4824,7 @@ dependencies = [
 [[package]]
 name = "lace-viz-gpui"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.2#8386ebd0de696931bbcc1fba36d93f7002e64e0c"
 dependencies = [
  "gpui-kit",
  "image",
@@ -4834,7 +4834,7 @@ dependencies = [
 [[package]]
 name = "lace-widgets"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.1#2984b1cf11c2b9dbe862e67a3528949655ce15e6"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.5.2#8386ebd0de696931bbcc1fba36d93f7002e64e0c"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
@@ -9571,6 +9571,7 @@ dependencies = [
 name = "weave-gpui"
 version = "0.3.0"
 dependencies = [
+ "embed-resource",
  "gpui-kit",
  "lace-gpui",
  "lace-widgets",

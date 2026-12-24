@@ -1422,14 +1422,7 @@ impl DockHost {
                 }),
             ));
         Some(
-            div()
-                .absolute()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            crate::dialog_backdrop()
                 .child(
                     div()
                         .w(px(460.0))
@@ -1479,8 +1472,9 @@ impl CanvasRenderer<'_> {
         let edge = highlight(header_base, -25, -25);
         let cap_h = (b.header.h as f32 * z).round();
         let u0 = uid.clone();
-        let mut el = div()
-            .id(SharedString::from(format!("node:{uid}")))
+        let el = div().id(SharedString::from(format!("node:{uid}")));
+        let mut el = self
+            .over_canvas(el, cx)
             .absolute()
             .left(px(r.x as f32))
             .top(px(r.y as f32))
@@ -1489,12 +1483,13 @@ impl CanvasRenderer<'_> {
             .debug_selector(sel(format!("node:{uid}")))
             .opacity(opacity)
             .when_some(self.style.font.clone(), |d, f| d.font_family(f))
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if *over {
                     this.cards.hovered = Some(u0.clone());
                 } else if this.cards.hovered.as_deref() == Some(u0.as_str()) {
                     this.cards.hovered = None;
                 }
+                CanvasController::new(this).on_canvas_hover(over, window, cx);
                 cx.notify();
             }))
             .child(if cap_h > 0.0 {
@@ -1559,7 +1554,7 @@ impl CanvasRenderer<'_> {
                     }),
             );
         }
-        if vp.zoom >= FORM_MIN_ZOOM && self.canvas.ghost_note(&uid).is_none() {
+        if self.canvas.ghost_note(&uid).is_none() {
             let top = cap_h + ((m.body_padding + FORM_TOP) as f32 * z);
             let natural = b.header.h + 2.0 * m.body_padding + node.form_height;
             if let Some(form) = self.node_form(node, top, b.rect.h - natural, window, cx, shown_fields) {
@@ -1587,12 +1582,12 @@ impl WeaveWindow {
         // The scene and the cards are a renderer's pass over the parts of the
         // window it reads, borrowed field by field; it is gone before the
         // minimap and the menus, which need the window itself, are drawn.
-        let (scene, nodes, gutter) = {
+        let (scene, nodes, (resizing, gutter)) = {
             let mut paint = CanvasRenderer::new(self);
             let scene = paint.canvas_scene(&shown);
-            let gutter = paint.gutter_cursor();
+            let cursor = (paint.resizing(), paint.gutter_cursor());
             let nodes = paint.nodes(&shown.boxes, window, cx);
-            (scene, nodes, gutter)
+            (scene, nodes, cursor)
         };
         let area = self.cards.area.clone();
         let center = self.cards.center_on_open.then(|| cx.weak_entity());
@@ -1629,24 +1624,13 @@ impl WeaveWindow {
         };
         let minimap = self.minimap.overlay(&view, window, on_map_press);
         let catalog = self.menus.overlay(&menu::MenuSnapshot::of(self), cx);
-        let resizing = self.cards.grip_hovered.is_some()
-            || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. });
-        div()
-            .id("canvas")
+        canvas_input(div().id("canvas"), resizing, gutter, cx)
             .debug_selector(sel("canvas".into()))
             .relative()
             .flex_1()
             .h_full()
             .overflow_hidden()
             .bg(hsla(self.style.theme.canvas_bg))
-            .when(resizing, |s| s.cursor_nwse_resize())
-            // A group's splitter handle: along its axis.
-            .when_some(
-                gutter,
-                |s, horizontal| {
-                    if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
-                },
-            )
             .on_hover(
                 cx.listener(|this, ev, window, cx| {
                     CanvasController::new(this).on_canvas_hover(ev, window, cx)
@@ -1656,64 +1640,96 @@ impl WeaveWindow {
             .children(nodes)
             .children(minimap)
             .children(catalog)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, ev, window, cx| {
-                    let effects = CanvasController::new(this).on_canvas_left_down(ev, window, cx);
-                    this.apply_canvas_effects(effects, Some(window), cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, ev, window, cx| {
-                    let effects = CanvasController::new(this).on_canvas_right_down(ev, window, cx);
-                    this.apply_canvas_effects(effects, Some(window), cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, ev, window, cx| {
-                    let effects = CanvasController::new(this).on_canvas_right_up(ev, window, cx);
-                    this.apply_canvas_effects(effects, Some(window), cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_middle_down(ev, window, cx)
-                }),
-            )
             .on_modifiers_changed(cx.listener(|this, ev: &gpui_kit::ModifiersChangedEvent, _w, cx| {
                 this.canvas.modifiers = mods(&ev.modifiers);
                 cx.notify();
             }))
-            .on_mouse_move(cx.listener(|this, ev, window, cx| {
-                let effects = CanvasController::new(this).on_canvas_move(ev, window, cx);
-                this.apply_canvas_effects(effects, Some(window), cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, ev, window, cx| {
-                    let effects = CanvasController::new(this).on_canvas_left_up(ev, window, cx);
-                    this.apply_canvas_effects(effects, Some(window), cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_middle_up(ev, window, cx)
-                }),
-            )
-            .on_scroll(
-                cx.listener(|this, ev, window, cx| {
-                    CanvasController::new(this).on_canvas_wheel(ev, window, cx)
-                }),
-            )
             .into_any_element()
     }
 }
 
+/// The canvas's pointer on *el*: its presses, moves, wheel and grip cursors.
+/// The canvas has it, and so does each card on it: a card keeps the pointer
+/// from what it covers, the canvas included, so it takes the canvas's part.
+fn canvas_input(
+    el: gpui_kit::Stateful<gpui_kit::Div>,
+    resizing: bool,
+    gutter: Option<bool>,
+    cx: &mut Context<WeaveWindow>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    el.when(resizing, |s| s.cursor_nwse_resize())
+        // A group's splitter handle: along its axis.
+        .when_some(
+            gutter,
+            |s, horizontal| {
+                if horizontal { s.cursor_col_resize() } else { s.cursor_row_resize() }
+            },
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, ev, window, cx| {
+                let effects = CanvasController::new(this).on_canvas_left_down(ev, window, cx);
+                this.apply_canvas_effects(effects, Some(window), cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|this, ev, window, cx| {
+                let effects = CanvasController::new(this).on_canvas_right_down(ev, window, cx);
+                this.apply_canvas_effects(effects, Some(window), cx);
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Right,
+            cx.listener(|this, ev, window, cx| {
+                let effects = CanvasController::new(this).on_canvas_right_up(ev, window, cx);
+                this.apply_canvas_effects(effects, Some(window), cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(|this, ev, window, cx| {
+                CanvasController::new(this).on_canvas_middle_down(ev, window, cx)
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, ev, window, cx| {
+            let effects = CanvasController::new(this).on_canvas_move(ev, window, cx);
+            this.apply_canvas_effects(effects, Some(window), cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, ev, window, cx| {
+                let effects = CanvasController::new(this).on_canvas_left_up(ev, window, cx);
+                this.apply_canvas_effects(effects, Some(window), cx);
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Middle,
+            cx.listener(|this, ev, window, cx| {
+                CanvasController::new(this).on_canvas_middle_up(ev, window, cx)
+            }),
+        )
+        .on_scroll(
+            cx.listener(|this, ev, window, cx| CanvasController::new(this).on_canvas_wheel(ev, window, cx)),
+        )
+}
+
 impl CanvasRenderer<'_> {
+    /// Whether a resize grip is under the pointer, or held.
+    fn resizing(&self) -> bool {
+        self.cards.grip_hovered.is_some() || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. })
+    }
+
+    /// Card *el* over the canvas: nothing under it sees the pointer, and the
+    /// canvas's gestures go on over it.
+    pub(crate) fn over_canvas(
+        &self,
+        el: gpui_kit::Stateful<gpui_kit::Div>,
+        cx: &mut Context<WeaveWindow>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        canvas_input(el.occlude(), self.resizing(), self.gutter_cursor(), cx)
+    }
+
     /// What the paint step strokes, layer by layer.
     fn canvas_scene(&self, shown: &weave_view::Visible) -> CanvasScene {
         let vp = self.canvas.viewport;
@@ -1763,7 +1779,7 @@ impl CanvasRenderer<'_> {
     fn wire_stroke(&self, w: &weave_view::geometry::WireCurve) -> [Stroke; 3] {
         let (th, z) = (&self.style.theme, self.canvas.viewport.zoom as f32);
         let g = th.geometry;
-        let line = w.polyline(32);
+        let line = w.polyline(weave_view::geometry::CURVE_STEPS);
         let src = self.canvas.graph.nodes.get(&w.wire.src);
         // A wire from a passthrough, disabled or failed node takes its
         // tint and fades with it.
@@ -1875,9 +1891,16 @@ impl CanvasController<'_> {
         cx.notify();
     }
 
-    /// Off the canvas, no grip is under the pointer.
-    fn on_canvas_hover(&mut self, over: &bool, _: &mut Window, cx: &mut Context<WeaveWindow>) {
-        if !*over && (self.cards.grip_hovered.take().is_some() | self.cards.gutter_hovered.take().is_some()) {
+    /// Off the canvas, no grip is under the pointer. Over a card it has only
+    /// left the canvas's own ground.
+    pub(crate) fn on_canvas_hover(
+        &mut self,
+        over: &bool,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        let over = *over || self.cards.area.get().contains(&window.mouse_position());
+        if !over && (self.cards.grip_hovered.take().is_some() | self.cards.gutter_hovered.take().is_some()) {
             cx.notify();
         }
     }
@@ -2154,8 +2177,9 @@ impl DockHost {
             .flex_col()
             .gap_2()
             .p_2()
-            .bg(cx.theme().sidebar)
-            .text_color(cx.theme().sidebar_foreground)
+            // No fill of its own: the dock paints the theme's panel colour
+            // behind every pane, as Lace's do.
+            .text_color(cx.theme().foreground)
             .debug_selector(sel(format!("ext-panel:{id}")));
         match extensions.resolve_dock_or_fallback(id, cx.theme().muted_foreground, &format!("ext-panel:{id}"))
         {

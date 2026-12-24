@@ -25,7 +25,8 @@
 
 use lace_gpui::ThemeSpec;
 use lace_gpui::color::{contrast_ratio, relative_luminance};
-use lace_gpui::engine::{HoverMode, Rel};
+use lace_gpui::engine::Rel;
+use lace_gpui::themes::BASIC_NEO;
 
 use crate::theme_data::{PORT_TYPES, TRACE_BASE, WARM_HEADER, WARM_TRACE};
 
@@ -197,6 +198,9 @@ pub struct NodeTheme {
     pub port_inner: Rgba,
     pub port_label: Rgba,
     pub port_label_connected_shift: i32,
+    /// The proxy port a minimized node shows for the ports it hides: a light
+    /// grey of the theme's own.
+    pub proxy_port: Rgba,
     /// Trace (and port) colours by port-type colour index.
     pub traces: Vec<Rgba>,
     pub trace_outline: Rgba,
@@ -217,8 +221,10 @@ pub struct MapColors {
     /// Blocks are drawn at this opacity.
     pub node_opacity: f64,
     pub icon_hover: Rgba,
-    /// A button that is on (pinned, snapping), and the zoom label.
+    /// A button that is on (pinned, snapping).
     pub active: Rgba,
+    /// A button that is off: dimmer, and still readable on the map.
+    pub idle: Rgba,
     pub text: Rgba,
     /// The corners a moved map can land in.
     pub snap: Rgba,
@@ -234,7 +240,8 @@ impl MapColors {
             node: mix_rgb(p.border, p.text, 0.25, 255),
             node_opacity: 0.6,
             icon_hover: with_alpha(p.text, 30),
-            active: mix_rgb(p.text, p.surface, 0.3, 255),
+            active: p.text,
+            idle: readable_dim(p),
             text: mix_rgb(p.text, p.surface, 0.3, 255),
             snap: with_alpha(p.accent, 140),
         }
@@ -246,11 +253,18 @@ impl MapColors {
 pub const TITLE_INK: Rgba = [240, 242, 246, 255];
 /// Minimum title-on-header contrast (bold title text, WCAG "large").
 const TITLE_CONTRAST: f64 = 3.0;
+/// How far the proxy port's grey sits from the text toward the body.
+const PROXY_FADE: f64 = 0.25;
+const PROXY_FADE_LIGHT: f64 = 0.5;
+/// Its least contrast on the body and on the canvas.
+const PROXY_CONTRAST: f64 = 2.5;
 /// Neo's lift over basic for header and trace colours.
 const NEO_SATURATION: f64 = 1.12;
 const NEO_VALUE: f64 = 1.03;
 /// Below this HSV saturation a colour counts as grey: its hue is noise.
 const GREY: f64 = 0.08;
+/// Contrast of an off button's icon on the minimap (WCAG asks 3 of icons).
+const IDLE_CONTRAST: f64 = 3.5;
 /// Grid-on-canvas contrast, as Weave's original dark theme had it.
 const GRID_CONTRAST: f64 = 1.335;
 /// Outline from the header (`outline_derive_lightness`, `..._saturation`).
@@ -276,7 +290,10 @@ impl NodeTheme {
         if !BASIC_NAMES.contains(&lace) {
             return None;
         }
-        Some(NodeTheme::build(lace, lace_gpui::by_name(lace)?, neo))
+        let mut theme = NodeTheme::build(lace, lace_gpui::by_name(lace)?, neo);
+        // The chrome is Lace's own theme of that name, Basic or Neo.
+        theme.chrome = *lace_gpui::by_name(&theme.name)?;
+        Some(theme)
     }
 
     /// The theme for Lace palette *lace* (its *spec*) on the Basic or Neo
@@ -321,6 +338,7 @@ impl NodeTheme {
             port_inner: p.base,
             port_label: mix_rgb(p.text, p.surface, 0.2, 255),
             port_label_connected_shift: if p.is_light { -40 } else { 40 },
+            proxy_port: proxy_grey(&p),
             traces,
             trace_outline: shade(if p.is_light { 32 } else { 64 }),
             trace_shadow: shade(if p.is_light { 24 } else { 48 }),
@@ -341,21 +359,25 @@ impl NodeTheme {
     }
 }
 
-/// *spec* on Lace's Neo card chassis, as `lace.dock_custom_theme` builds
-/// `<name>_neo` (lace-gpui carries the classic Basics only): an opaque
-/// border, 10px corners and 8px tab tops, heavier outlines, lighter hovers,
-/// a 32px title strip.
+/// A theme file's *spec* on Lace's Neo chassis ([`BASIC_NEO`]), its colours
+/// placed as Lace's own `<name>_neo` themes place theirs. The built-in themes
+/// use Lace's directly.
 pub fn neo_chassis(spec: &ThemeSpec) -> ThemeSpec {
     let mut border = spec.border.unwrap_or(spec.base);
     border[3] = 255;
     ThemeSpec {
+        name: spec.name,
+        is_light: spec.is_light,
+        base: spec.base,
+        surface: spec.surface,
         border: Some(border),
-        outline_strength: 0.22,
-        hover_mode: HoverMode::Lighter,
-        corner_radius: 10.0,
-        tab_radius: 8.0,
-        title_height: 32.0,
-        ..*spec
+        accent: spec.accent,
+        text: spec.text,
+        focus_border: Some(spec.accent),
+        sidebar_tab_border: Some(border),
+        sidebar_tab_border_active: Some(spec.accent),
+        sidebar_tab_border_hover: Some(with_alpha(spec.accent, 160)),
+        ..BASIC_NEO
     }
 }
 
@@ -420,6 +442,29 @@ fn trace_vivid(lace: &str) -> Option<f64> {
         "neutral" | "cream" | "light" => Some(1.15),
         _ => None,
     }
+}
+
+/// The proxy port's grey: the text faded toward the body, less where it would
+/// not stand out on the body and the canvas both.
+fn proxy_grey(p: &Palette) -> Rgba {
+    let mut fade = if p.is_light { PROXY_FADE_LIGHT } else { PROXY_FADE };
+    loop {
+        let c = mix_rgb(p.text, p.surface, fade.max(0.0), 255);
+        let seen = contrast_ratio(c, p.surface).min(contrast_ratio(c, p.base));
+        if seen >= PROXY_CONTRAST || fade <= 0.0 {
+            return c;
+        }
+        fade -= 0.05;
+    }
+}
+
+/// The dimmest mix of the text into the body that reads at
+/// [`IDLE_CONTRAST`] on it.
+fn readable_dim(p: &Palette) -> Rgba {
+    (1..=100)
+        .map(|i| mix_rgb(p.surface, p.text, i as f64 / 100.0, 255))
+        .find(|c| contrast_ratio(*c, p.surface) >= IDLE_CONTRAST)
+        .unwrap_or(p.text)
 }
 
 fn grid_colour(p: &Palette) -> Rgba {

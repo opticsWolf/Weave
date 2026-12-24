@@ -148,3 +148,22 @@ fn paint_time_adjustments_follow_qcolor() {
     // outline, a channel off QColor's.
     assert_eq!(outline_of([23, 130, 212, 255]), [27, 101, 158, 255]);
 }
+
+#[test]
+fn the_chrome_is_laces_own_theme_and_greys_read_on_the_body() {
+    use lace_gpui::color::{contrast_ratio, relative_luminance};
+    for name in theme_names() {
+        let t = NodeTheme::by_name(&name).unwrap();
+        assert_eq!(&t.chrome, lace_gpui::by_name(&name).unwrap(), "{name}");
+        let body = t.palette.surface;
+        // A minimap button that is off: readable, and dimmer than one on.
+        let (idle, on) = (contrast_ratio(t.map.idle, body), contrast_ratio(t.map.active, body));
+        assert!(idle >= 3.5 && on > idle * 1.4, "{name}: off {idle:.2}, on {on:.2}");
+        // The proxy port stands out from the body and the canvas.
+        assert!(contrast_ratio(t.proxy_port, body) >= 2.5, "{name}: proxy");
+        assert!(contrast_ratio(t.proxy_port, t.canvas_bg) >= 2.5, "{name}: proxy on canvas");
+        if !t.palette.is_light {
+            assert!(relative_luminance(t.proxy_port) > relative_luminance([120, 120, 120, 255]), "{name}");
+        }
+    }
+}

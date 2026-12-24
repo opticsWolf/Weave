@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Embeds Weave's node header icons (`weave/resources/node_icons`, Tabler,
-//! MIT) as `NODE_ICONS`: (stem, SVG) pairs, by stem.
+//! MIT) as `NODE_ICONS`: (stem, SVG) pairs, by stem. The other icon folders
+//! and the plugins' logos go the same way.
 //!
-//! On Windows it also gives the app's main thread an 8 MB stack. Windows
+//! On Windows it gives the program its icon (`weave/resources/app_icon`,
+//! made by `tools/brand_icons.py`). It also gives the app's main thread an 8 MB stack. Windows
 //! gives a main thread 1 MB, and a debug build drawing a tall node (Select
 //! Files: a history path field over a permission tree) needs more; Rust's
 //! test threads get 2 MB, which is why the shell tests never ran out.
@@ -27,7 +29,24 @@ fn main() {
     embed("widget_icons", "WIDGET_ICONS");
     // The icons Qt's canvas and field menus draw.
     embed("menu_icons", "MENU_ICONS");
+    // The first-party plugins: one-colour icons for menus, logos for the dialog.
+    embed("plugin_icons", "PLUGIN_ICONS");
+    embed("plugin_marks", "PLUGIN_MARKS");
+    app_icon();
 }
+
+/// The program's icon, which its windows show too.
+#[cfg(windows)]
+fn app_icon() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../weave/resources/app_icon");
+    println!("cargo:rerun-if-changed={}", dir.join("weave.ico").display());
+    embed_resource::compile(dir.join("weave.rc"), embed_resource::NONE)
+        .manifest_optional()
+        .expect("the app icon compiles");
+}
+
+#[cfg(not(windows))]
+fn app_icon() {}
 
 /// `weave/resources/<folder>`'s SVGs as `<name>`, (stem, SVG) pairs by stem,
 /// in `$OUT_DIR/<folder>.rs`.

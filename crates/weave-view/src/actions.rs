@@ -42,6 +42,7 @@ pub const CANCEL: &str = "weave.canvas.cancel";
 pub const FOCUS: &str = "weave.canvas.focus-selection";
 pub const GRID_TYPE: &str = "weave.canvas.cycle-grid";
 pub const GRID_SNAP: &str = "weave.canvas.toggle-grid-snap";
+pub const ALIGN: &str = "weave.canvas.toggle-align";
 /// Apply the Nth session layout (Ctrl+N or Alt+N, N 1...9).
 pub const LAYOUT_1: &str = "weave.canvas.layout-1";
 pub const LAYOUT_2: &str = "weave.canvas.layout-2";
@@ -76,6 +77,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     a(WIRE_STYLE, "Toggle Wire Style", &[]),
     a(GRID_TYPE, "Cycle Grid", &[]),
     a(GRID_SNAP, "Toggle Grid Snapping", &[]),
+    a(ALIGN, "Toggle Auto-Align", &[]),
     a(CANCEL, "Cancel", &["escape"]),
     a(LAYOUT_1, "Layout 1", &["secondary-1", "alt-1"]),
     a(LAYOUT_2, "Layout 2", &["secondary-2", "alt-2"]),

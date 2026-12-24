@@ -623,17 +623,10 @@ impl Render for GroupDialog {
         let heading = format!("Configure {}", self.was);
         let theme = cx.theme();
         let (border, popover, popover_fg) = (theme.border, theme.popover, theme.popover_foreground);
-        div()
-            .absolute()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
+        crate::dialog_backdrop()
             .key_context(GROUP_DIALOG_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|d, _: &DismissGroupDialog, _, cx| d.cancel(cx)))
-            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .w(px(520.0))

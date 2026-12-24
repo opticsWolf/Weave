@@ -94,6 +94,8 @@ impl<'v, C: Client> GestureController<'v, C> {
             Some(g) => g.members.iter().cloned().collect(),
             None => BTreeSet::from([uid.clone()]),
         };
+        let front = self.view.selection.first().cloned().unwrap_or_else(|| uid.clone());
+        self.view.raise_selected(&front);
         Gesture::Resize { uid, start: world, from }
     }
 
@@ -103,6 +105,8 @@ impl<'v, C: Client> GestureController<'v, C> {
         let g = self.view.layout.group(&group).expect("a gutter's group");
         self.view.selection = g.members.iter().cloned().collect();
         let (gutter, before) = (g.gutters[i].clone(), g.spec.layout.to_json());
+        let front = g.members[0].clone();
+        self.view.raise_selected(&front);
         Gesture::Gutter { group, gutter, start: world, before }
     }
 
@@ -159,6 +163,9 @@ impl<'v, C: Client> GestureController<'v, C> {
             view.selection = unit.into_iter().collect();
         }
         view.selection = view.layout.whole_groups(std::mem::take(&mut view.selection));
+        if view.selection.contains(&uid) {
+            view.raise_selected(&uid);
+        }
         let from =
             view.selection.iter().filter_map(|u| Some((u.clone(), view.graph.nodes.get(u)?.pos))).collect();
         Gesture::Drag { start: world, from, moved: false, anchor: uid, last: world, shake: Shake::default() }
@@ -238,7 +245,7 @@ impl<'v, C: Client> GestureController<'v, C> {
             return d;
         };
         let tol = SNAP_PX / view.viewport.zoom;
-        let others = snap_candidates(&view.layout, from);
+        let others = snap_candidates(&view.layout, |u| from.contains_key(u));
         // The anchor's box (its group's) where this move puts it.
         let mine = Rect::new(b.rect.x + ax + d.0 - now.0, b.rect.y + ay + d.1 - now.1, b.rect.w, b.rect.h);
         let mut d = [d.0, d.1];
@@ -256,7 +263,7 @@ impl<'v, C: Client> GestureController<'v, C> {
     /// its own, but not along an axis a guide holds it to.
     fn move_dragged(&mut self, from: &BTreeMap<String, (f64, f64)>, dx: f64, dy: f64) {
         let view = &mut *self.view;
-        let on_grid = view.grid_snap != view.modifiers.shift && view.grid > 0.0;
+        let on_grid = holds_to_grid(view);
         let held = (view.guides.iter().any(|g| g.vertical), view.guides.iter().any(|g| !g.vertical));
         let grid = view.grid;
         let shifts: Vec<(String, (f64, f64))> = from
@@ -300,21 +307,43 @@ impl<'v, C: Client> GestureController<'v, C> {
     }
 
     /// The `Resize` state's move: the node (or group) grows with the
-    /// pointer, never past what it needs.
+    /// pointer, never past what it needs. The two edges that move hold to
+    /// the guides and then to the grid, as a drag does, each guide shown.
     fn resize_to(&mut self, gesture: &mut Gesture, world: Point) {
         let Gesture::Resize { uid, start, from } = gesture else {
             return;
         };
-        let (w, h) = (from.0 + world.x - start.x, from.1 + world.y - start.y);
         let uid = uid.clone();
         let view = &mut *self.view;
+        view.guides.clear();
+        let (rect, moving) = match view.layout.group(&uid) {
+            Some(g) => (g.rect, g.members.clone()),
+            None => match view.layout.node(&uid) {
+                Some(b) => (b.rect, vec![uid.clone()]),
+                None => return,
+            },
+        };
+        let others = if view.snap {
+            snap_candidates(&view.layout, |u| moving.iter().any(|m| m == u))
+        } else {
+            Vec::new()
+        };
+        let (w, w_line) = held_size(view, &others, true, rect.x, from.0, world.x - start.x);
+        let (h, h_line) = held_size(view, &others, false, rect.y, from.1, world.y - start.y);
         // A group's least height follows its width (its panes restack): the
         // width first, then the height there.
         let least = match view.layout.group(&uid) {
             Some(g) => g.least_at(w),
             None => view.least_size(&uid),
         };
-        let size = (w.max(least.0).round(), h.max(least.1).round());
+        let size =
+            (if w < least.0 { least.0.round() } else { w }, if h < least.1 { least.1.round() } else { h });
+        // A guide only where the edge is on it: not past the least size.
+        for (vertical, line, there) in [(true, w_line, size.0 == w), (false, h_line, size.1 == h)] {
+            if let Some(at) = line.filter(|_| there) {
+                view.guides.push(Guide { vertical, at });
+            }
+        }
         if let Some(n) = view.graph.nodes.get_mut(&uid) {
             n.size = Some(size);
         } else if let Some(g) =
@@ -632,16 +661,55 @@ fn band_to(gesture: &mut Gesture, world: Point) {
     }
 }
 
-/// The boxes a drag snaps to: not what moves -- the dragged nodes, their
-/// groups and the panes in any group.
-fn snap_candidates(layout: &Layout, from: &BTreeMap<String, (f64, f64)>) -> Vec<Rect> {
+/// Whether what moves lands on the grid now: grid snapping, which Shift
+/// inverts while it is held.
+fn holds_to_grid<C: Client>(view: &CanvasView<C>) -> bool {
+    view.grid_snap != view.modifiers.shift && view.grid > 0.0
+}
+
+/// The size along one axis a resize gives a box at *origin* that was *from*
+/// long, its far edge pulled *by* world units: up to the nearest edge or
+/// centre line of *others* within [`SNAP_PX`] (that line comes with it),
+/// else to the grid when it holds. A pull too short to mean the axis leaves
+/// it as it was on the grid, so widening a node does not change its height.
+fn held_size<C: Client>(
+    view: &CanvasView<C>,
+    others: &[Rect],
+    vertical: bool,
+    origin: f64,
+    from: f64,
+    by: f64,
+) -> (f64, Option<f64>) {
+    if by == 0.0 {
+        return (from, None);
+    }
+    let tol = SNAP_PX / view.viewport.zoom;
+    let edge = origin + from + by;
+    let line = others
+        .iter()
+        .flat_map(|o| snap_lines(o, vertical))
+        .filter(|line| (line - edge).abs() <= tol)
+        .min_by(|a, b| (a - edge).abs().total_cmp(&(b - edge).abs()));
+    if let Some(line) = line {
+        return (line - origin, Some(line));
+    }
+    if !holds_to_grid(view) {
+        return ((from + by).round(), None);
+    }
+    if by.abs() <= tol.min(view.grid / 2.0) {
+        return (from, None);
+    }
+    (crate::grid::snap((edge, 0.0), view.grid).0 - origin, None)
+}
+
+/// The boxes a drag or a resize snaps to: not what moves (as *moving* tells
+/// by uid) -- those nodes, their groups and the panes in any group.
+fn snap_candidates(layout: &Layout, moving: impl Fn(&str) -> bool) -> Vec<Rect> {
     layout
         .boxes
         .iter()
-        .filter(|o| o.pane.is_none() && !from.contains_key(&o.uid))
-        .filter(|o| {
-            o.group.is_none_or(|gi| !layout.group_boxes[gi].members.iter().any(|m| from.contains_key(m)))
-        })
+        .filter(|o| o.pane.is_none() && !moving(&o.uid))
+        .filter(|o| o.group.is_none_or(|gi| !layout.group_boxes[gi].members.iter().any(|m| moving(m))))
         .map(|o| o.rect)
         .collect()
 }

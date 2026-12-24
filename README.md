@@ -57,7 +57,11 @@ cargo run -p weave-gpui                         # native kernels only
 cargo run -p weave-gpui --features plugins      # + plugin sets, no WASM
 ```
 
-Silk and other agents load as plugin sets through `--plugins ROOT`; no
+The plugins in `~/.weave/plugins` load at start (`--no-plugins` turns that
+off). Right-click the canvas and choose **Plugins…** to see them, allow what
+they ask for, load and unload them, or install one from the catalog.
+
+Silk and other agents load the same way, or from `--plugins ROOT`; no
 `silk-*` crate is linked into the window. Build the developer CLI, and the app
 in release:
 

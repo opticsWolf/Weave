@@ -94,6 +94,7 @@ pub mod inspector_pane;
 pub mod map;
 pub mod menu;
 mod menu_run;
+pub mod plugin_dialog;
 pub mod pulse;
 pub mod theme;
 #[doc(hidden)]
@@ -148,8 +149,6 @@ pub const SEPARATOR_ROW: f64 = 8.0;
 pub const TALL_ROW: f64 = 156.0;
 pub const FORM_TOP: f64 = 14.0;
 pub const FORM_BOTTOM: f64 = 10.0;
-/// Below this zoom a node's form is not drawn (its widgets keep their size).
-pub const FORM_MIN_ZOOM: f64 = 0.55;
 /// Smooth-scroll pixels that make one zoom notch.
 pub const WHEEL_NOTCH_PX: f32 = 40.0;
 /// A port label's room from its port, and the side inset of the form.
@@ -266,6 +265,7 @@ macro_rules! canvas_actions {
             Focus => FOCUS,
             CycleGrid => GRID_TYPE,
             ToggleGridSnap => GRID_SNAP,
+            ToggleAlign => ALIGN,
             Layout1 => LAYOUT_1,
             Layout2 => LAYOUT_2,
             Layout3 => LAYOUT_3,
@@ -321,6 +321,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     title::bind_title_keys(cx);
     file::bind_file_keys(cx);
     group_dialog::bind_group_dialog_keys(cx);
+    plugin_dialog::bind_plugin_dialog_keys(cx);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -333,25 +334,79 @@ fn hsla(c: Rgba) -> Hsla {
 pub(crate) fn lace_button(id: impl Into<SharedString>, label: &str) -> PushButton {
     let button = PushButton::new(ElementId::Name(id.into()), label.to_string());
     let button = if label.chars().count() == 1 { button.min_width(0.0) } else { button };
-    match label_glyph(label) {
+    match label_glyph(label, 1.0) {
         Some(glyph) => button.icon(glyph),
         None => button,
     }
 }
 
 /// The glyph for a button labelled *label* (Qt's `SEMANTIC_MAP`), or for
-/// `icon:<stem>`, that widget icon itself.
-fn label_glyph(label: &str) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
+/// `icon:<stem>`, that widget icon itself; *k* times its size.
+fn label_glyph(label: &str, k: f32) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
     let (stem, tint) =
         icons::button_icon(label).or_else(|| label.strip_prefix("icon:").map(|s| (s, None)))?;
     let svg = icons::widget_icon(stem)?;
     Some(move |ink: Hsla| {
         let c: Hsla = tint.map_or(ink, |t| gpui_kit::rgb(t).into());
-        gpui_kit::svg().data(svg).flex_none().size(px(14.0)).text_color(c).into_any_element()
+        gpui_kit::svg().data(svg).flex_none().size(px(BUTTON_ICON * k)).text_color(c).into_any_element()
     })
 }
 
-/// Qt's `PortLabel` text: the port and its type.
+/// The shade behind a dialog, which it centres. While it is up the window
+/// under it gets no pointer: no wheel, click, drag or hover.
+pub(crate) fn dialog_backdrop() -> gpui_kit::Div {
+    div()
+        .absolute()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.35))
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+}
+
+/// [`lace_button`] in a node, at scale *k* (zoom times font size): the icon
+/// and the label are drawn together, scaled, as the button's face, centred
+/// on the box Lace gives the icon, whatever its size.
+pub(crate) fn node_button(id: impl Into<SharedString>, label: &str, k: f32) -> PushButton {
+    let Some(glyph) = label_glyph(label, k) else { return lace_button(id, label) };
+    let label = SharedString::from(label.to_string());
+    PushButton::new(ElementId::Name(id.into()), "").min_width(0.0).icon(move |ink| {
+        // Wide enough for any label: the button clips it.
+        let (w, h) = (NODE_FACE_W * k, 24.0 * k);
+        div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .absolute()
+                    .left(gpui_kit::relative(0.5))
+                    .top(gpui_kit::relative(0.5))
+                    .ml(px(-w / 2.0))
+                    .mt(px(-h / 2.0))
+                    .w(px(w))
+                    .h(px(h))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0 * k))
+                    .whitespace_nowrap()
+                    .child(glyph(ink))
+                    .child(label.clone()),
+            )
+            .into_any_element()
+    })
+}
+
+/// The side of a button's icon at scale 1, px (Lace's own).
+pub(crate) const BUTTON_ICON: f32 = 14.0;
+/// The width a node button's icon and label are centred in, at scale 1.
+const NODE_FACE_W: f32 = 1200.0;
+
 /// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
 fn round_stroke(width: f32) -> PathBuilder {
     PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
@@ -431,6 +486,10 @@ pub struct WeaveWindow {
     pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
     /// The Configure Group dialog, while it is open (tests read it).
     pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
+    /// The Plugins dialog, while it is open ([`WeaveWindow::plugin_dialog`]).
+    pub(crate) plugin_dialog: Option<Entity<plugin_dialog::PluginDialog>>,
+    /// How many installed plugins wait for a person's OK: the toolbar says so.
+    pub(crate) plugins_waiting: usize,
     /// §17.3: an agent's restart request and what a person answered.
     pub(crate) relaunch: Relaunch,
     /// The session file: where it is, Recent Files, the title shown.
@@ -459,6 +518,9 @@ pub struct Style {
     /// Panels draw a node's widgets in its header colour (V6's node
     /// palette), as the canvas does; off by default, kept in the settings.
     pub panel_accent: bool,
+    /// Lace's modern look (brighter accents, soft depth on its controls), on
+    /// any theme; off by default, kept in the settings.
+    pub modern_look: bool,
 }
 
 impl Style {
@@ -471,6 +533,7 @@ impl Style {
             saved_theme: None,
             font_scale: 1.0,
             panel_accent: false,
+            modern_look: false,
         }
     }
 
@@ -512,6 +575,15 @@ impl Style {
             C::PanelAccent => {
                 self.panel_accent = !self.panel_accent;
                 StyleEffect { save_settings: true, ..StyleEffect::PLAIN }
+            }
+            C::ModernLook => {
+                self.modern_look = !self.modern_look;
+                // The theme again: installing it is what applies the look.
+                StyleEffect {
+                    theme: Some(self.theme.name.clone()),
+                    save_settings: true,
+                    ..StyleEffect::PLAIN
+                }
             }
             C::Wires(wires) => {
                 canvas.set_wire_style(*wires);
@@ -683,6 +755,18 @@ impl Client for SharedClient {
     fn needs_resync(&mut self) -> bool {
         self.client.borrow_mut().needs_resync()
     }
+
+    fn plugins_overview(&mut self) -> Result<J, weave_view::ViewError> {
+        self.client.borrow_mut().plugins_overview()
+    }
+
+    fn plugins_load_set(&mut self, set: &str, allow: bool) -> Result<J, weave_view::ViewError> {
+        self.client.borrow_mut().plugins_load_set(set, allow)
+    }
+
+    fn plugins_installer(&mut self, id: &str) -> Result<weave_view::InstallJob, weave_view::ViewError> {
+        self.client.borrow_mut().plugins_installer(id)
+    }
 }
 
 struct WeaveHost {
@@ -819,6 +903,8 @@ impl WeaveWindow {
             docks: DockHost::default(),
             extensions: weave_gpui_ext::ExtensionRegistry::new(),
             group_dialog: None,
+            plugin_dialog: None,
+            plugins_waiting: 0,
             relaunch: Relaunch::default(),
             file: file::SessionFile::default(),
             app: None,
@@ -1190,6 +1276,7 @@ impl WeaveWindow {
     pub fn set_theme(&mut self, name: &str, cx: &mut App) -> bool {
         let file = self.style.file_themes.iter().find(|t| t.name == name).cloned();
         let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
+        lace_gpui::skin::set_modern_look(self.style.modern_look, cx);
         lace_gpui::skin::apply_spec(&theme.chrome, cx);
         lace_widgets::install(
             lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)),
@@ -1222,13 +1309,19 @@ impl WeaveWindow {
                 self.canvas.grid_snap = !self.canvas.grid_snap;
                 self.minimap_command(C::SaveSettings);
             }
+            C::ToggleAlign => {
+                self.canvas.snap = !self.canvas.snap;
+                self.minimap_command(C::SaveSettings);
+            }
             C::SaveSettings => self.minimap.save_settings(json!({
                 "grid_type": self.canvas.grid_type.name(),
                 "grid_snap": self.canvas.grid_snap,
+                "auto_align": self.canvas.snap,
                 "wire_style": self.canvas.wire_style.name(),
                 "theme": self.style.theme.name,
                 "font_scale": self.style.font_scale,
                 "panel_node_accent": self.style.panel_accent,
+                "modern_look": self.style.modern_look,
                 "theme_files": self.style.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
                 "recent_files": self.file.recent_json(),
             })),
@@ -1240,6 +1333,9 @@ impl WeaveWindow {
                 }
                 if let Some(on) = saved["grid_snap"].as_bool() {
                     self.canvas.grid_snap = on;
+                }
+                if let Some(on) = saved["auto_align"].as_bool() {
+                    self.canvas.snap = on;
                 }
                 if let Some(w) = saved["wire_style"].as_str().and_then(weave_view::WireStyle::from_name) {
                     self.canvas.set_wire_style(w);
@@ -1259,6 +1355,7 @@ impl WeaveWindow {
                     self.style.font_scale = s as f32;
                 }
                 self.style.panel_accent = saved["panel_node_accent"].as_bool().unwrap_or(false);
+                self.style.modern_look = saved["modern_look"].as_bool().unwrap_or(false);
                 // Layouts live in the graph file (`file.rs`), as the Qt app
                 // keeps them; a settings file from before keeps its `layouts`
                 // unread.
@@ -1314,6 +1411,7 @@ impl Render for WeaveWindow {
         let dock = self.docks.sidebars.clone();
         let dialog = DockHost::layouts_dialog(&mut self.inspector, &self.style, cx);
         let group_dialog = self.group_dialog.clone();
+        let plugin_dialog = self.plugin_dialog.clone();
         let mut root = div()
             .size_full()
             .relative()
@@ -1325,7 +1423,8 @@ impl Render for WeaveWindow {
             .children(banner)
             .child(div().flex_1().w_full().min_h_0().children(dock))
             .children(dialog)
-            .children(group_dialog);
+            .children(group_dialog)
+            .children(plugin_dialog);
         macro_rules! on {
             ($($t:ident => $id:ident,)*) => {$(
                 let f = focus.clone();
