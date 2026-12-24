@@ -5,8 +5,15 @@ A function is window-coupled when it is a `WeaveWindow` method, takes a
 `WeaveWindow` borrow as a parameter, or is a method of a struct whose fields
 hold a `WeaveWindow` borrow (`struct X<'a> { w: &'a mut WeaveWindow }`).
 
+The numbers are a guide, not a limit: they never stand in the way of a new
+feature or function. A function that is given only the parts it needs (the
+canvas, the dialog) is easier to change safely than one that is given the whole
+window, so `--guide` says when the count passes a guide value. It exits 0 either
+way. When a feature is better off with the window, give it the window, and raise
+the guide value if it no longer fits the code.
+
 Usage:
-    python win_coupling.py <apps/weave-gpui/src dir> [--gate]
+    python win_coupling.py <apps/weave-gpui/src dir> [--guide]
     python win_coupling.py --self-test
 """
 from __future__ import annotations
@@ -146,15 +153,26 @@ def print_report(report: dict) -> None:
     print("window-coupled functions:", report["coupled"])
 
 
-def gate_passes(report: dict, max_methods: int, max_coupled: int) -> bool:
-    """Whether a report satisfies the coupling limits."""
+def guide_notes(report: dict, guide_methods: int, guide_coupled: int) -> list[str]:
+    """What a report has above the guide values, one note each."""
+    notes = []
     if report["carriers"]:
-        return False
-    if report["total"]["method"] > max_methods:
-        return False
-    if report["coupled"] > max_coupled:
-        return False
-    return True
+        notes.append(f"structs that hold the whole window: {', '.join(report['carriers'])}")
+    methods = report["total"]["method"]
+    if methods > guide_methods:
+        notes.append(f"{methods} WeaveWindow methods (guide value {guide_methods})")
+    if report["coupled"] > guide_coupled:
+        notes.append(
+            f"{report['coupled']} functions can reach the whole window (guide value {guide_coupled})"
+        )
+    return notes
+
+
+def print_notes(notes: list[str]) -> None:
+    """Print the notes, on GitHub as notices on the run."""
+    prefix = "::notice title=Window coupling (a guide)::" if os.environ.get("GITHUB_ACTIONS") else "note: "
+    for note in notes:
+        print(f"{prefix}{note}. Fine if the feature needs it; otherwise pass only the parts it uses.")
 
 
 SNIPPET_MIXED = """\
@@ -229,22 +247,22 @@ def analyze_snippet(files: dict[str, str]) -> dict:
         return analyze(tmp)
 
 
-def check_gate_cases(mixed: dict, clean: dict) -> int:
-    """Gate expectations over the synthetic reports; returns failure count."""
+def check_guide_cases(mixed: dict, clean: dict) -> int:
+    """Guide expectations over the synthetic reports; returns failure count."""
     methods = analyze_snippet({"window.rs": SNIPPET_TWO_METHODS})
     cases = [
-        ("carrier", mixed, 75, 75, False),
-        ("max-methods", methods, 1, 75, False),
-        ("max-coupled", methods, 75, 1, False),
-        ("at-limit", methods, 2, 2, True),
-        ("clean", clean, 75, 75, True),
+        ("carrier", mixed, 75, 75, 1),
+        ("methods", methods, 1, 75, 1),
+        ("coupled", methods, 75, 1, 1),
+        ("at-guide", methods, 2, 2, 0),
+        ("clean", clean, 75, 75, 0),
     ]
     failures = 0
-    for label, report, max_methods, max_coupled, expected in cases:
-        got = gate_passes(report, max_methods, max_coupled)
+    for label, report, guide_methods, guide_coupled, expected in cases:
+        got = len(guide_notes(report, guide_methods, guide_coupled))
         if got != expected:
             failures += 1
-            print(f"self-test: gate {label}: expected {expected}, got {got}")
+            print(f"self-test: guide {label}: expected {expected} note(s), got {got}")
     return failures
 
 
@@ -268,7 +286,7 @@ def check_empty_cases() -> int:
 
 
 def self_test() -> int:
-    """Check `analyze` and `--gate` against synthetic Rust snippets."""
+    """Check `analyze` and `--guide` against synthetic Rust snippets."""
     failures = 0
     mixed = analyze_snippet({"window.rs": SNIPPET_MIXED})
     if mixed != EXPECTED_MIXED:
@@ -278,12 +296,12 @@ def self_test() -> int:
     if clean != EXPECTED_CLEAN:
         failures += 1
         print(f"self-test: clean snippet: expected {EXPECTED_CLEAN!r}, got {clean!r}")
-    failures += check_gate_cases(mixed, clean) + check_empty_cases()
+    failures += check_guide_cases(mixed, clean) + check_empty_cases()
     if failures:
         print(f"self-test: FAILED ({failures} check(s))")
         return 1
     print("self-test: analyze counts carrier structs, methods, params and clean helpers")
-    print("self-test: --gate rejects carriers, over-limit counts and empty directories")
+    print("self-test: --guide notes carriers and counts above the guide values; empty directories are errors")
     return 0
 
 
@@ -293,21 +311,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Count GPUI functions coupled to WeaveWindow, per file and kind."
     )
     ap.add_argument("src", nargs="?", help="the Rust source directory to scan")
-    ap.add_argument("--gate", action="store_true", help="Exit 1 when a coupling limit is exceeded")
+    ap.add_argument("--guide", action="store_true", help="Note what is above the guide values; exits 0")
     ap.add_argument(
-        "--max-methods",
+        "--guide-methods",
         type=int,
         default=75,
-        help="Maximum WeaveWindow methods allowed by --gate (default 75)",
+        help="WeaveWindow methods above which --guide says so (default 75)",
     )
     ap.add_argument(
-        "--max-coupled",
+        "--guide-coupled",
         type=int,
         default=75,
-        help="Maximum window-coupled functions allowed by --gate (default 75)",
+        help="window-coupled functions above which --guide says so (default 75)",
     )
     ap.add_argument(
-        "--self-test", action="store_true", help="Check analyze and --gate on synthetic snippets"
+        "--self-test", action="store_true", help="Check analyze and --guide on synthetic snippets"
     )
     args = ap.parse_args(argv)
     if not args.self_test and not args.src:
@@ -325,11 +343,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"win_coupling: {err}", file=sys.stderr)
         return 2
     print_report(report)
-    if not args.gate:
-        return 0
-    if gate_passes(report, args.max_methods, args.max_coupled):
-        return 0
-    return 1
+    if args.guide:
+        print_notes(guide_notes(report, args.guide_methods, args.guide_coupled))
+    return 0
 
 
 if __name__ == "__main__":

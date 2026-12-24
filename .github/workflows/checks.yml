@@ -39,9 +39,9 @@
 # drift and quotes the old paths on purpose.
 #
 # `structural-gates` is the fifth job: it runs the CodeRadar structural audit
-# helpers' self-tests, the audit against a pinned CodeRadar, and the
-# `WeaveWindow` coupling gate on `apps/weave-gpui/src`, so schema drift or new
-# window coupling fails CI.
+# helpers' self-tests and the audit against a pinned CodeRadar, so schema drift
+# fails CI. It also reports the `WeaveWindow` coupling of `apps/weave-gpui/src`,
+# which is a guide and never fails.
 
 name: checks
 
@@ -297,5 +297,8 @@ jobs:
       - name: win_coupling self-test
         run: python tools/coderadar/win_coupling.py --self-test
 
-      - name: win_coupling gate
-        run: python tools/coderadar/win_coupling.py apps/weave-gpui/src --gate
+      # A guide, not a gate: it leaves a notice on the run when many functions
+      # can reach the whole window, and never fails for it. New features and
+      # functions are always welcome.
+      - name: window coupling (guide)
+        run: python tools/coderadar/win_coupling.py apps/weave-gpui/src --guide
