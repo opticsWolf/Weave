@@ -106,6 +106,8 @@ Every named control also accepts `description=` (tooltip) and `show_when=("trigg
 
 Labels are written without a trailing colon; the Qt renderer adds it.
 
+In `weave-gpui`, hovering a control's caption (or a checkbox or button) shows its description; a control with no caption shows it anywhere on its row. Ports show theirs, with name and type, on the port and its label. A node's title shows `meta.summary`, else `meta.description`. Long text wraps.
+
 ### What `compute()` may use: `ctx` (any thread)
 
 | call | effect |

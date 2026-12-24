@@ -74,6 +74,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, StrokeOptions, Subscription, Window, canvas, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
+use hint::Hinted;
 use lace_widgets::controls::{
     CheckBox, CheckState, ComboBox, LineEdit, ProgressBar, PushButton, Separator, SpinBox, TextEdit,
     ToolButton,
@@ -89,6 +90,7 @@ pub mod dock;
 pub mod edit_buffer;
 pub mod file;
 pub mod group_dialog;
+mod hint;
 pub mod icons;
 pub mod inspector_pane;
 pub mod map;

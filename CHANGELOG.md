@@ -22,6 +22,11 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Canvas and themes
 
+- `weave-gpui` shows descriptions on hover: of a control on its caption, checkbox
+  or button, of a port on the port and its label, and a node's summary on its
+  title.
+- The first-party plugins' nodes have their header icons: 19 more Tabler icons
+  in `weave/resources/node_icons`.
 - `weave-gpui` has an icon: Weave's logo, in the program and its windows on
   Windows (`weave/resources/app_icon`).
 - The inspector and the panels of extensions have the background Lace gives

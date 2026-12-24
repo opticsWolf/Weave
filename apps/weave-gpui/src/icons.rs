@@ -172,4 +172,27 @@ mod tests {
         assert_eq!(text.matches("stroke-width").count(), 1);
         assert!(header_icon("no-such-icon", 400).is_none());
     }
+
+    #[test]
+    fn every_stem_the_first_party_plugins_name_resolves() {
+        let stems = "folder-code list-search compass radar alert-triangle skull copy refresh \
+                     topology-star message-dots history git-pull-request list-check bug brand-github \
+                     message-plus list database-import refresh-dot arrows-split file-text database \
+                     search markdown";
+        for stem in stems.split_whitespace() {
+            assert!(header_icon(stem, 400).is_some(), "{stem}: no node icon");
+        }
+    }
+
+    #[test]
+    fn every_node_icon_is_drawn_as_the_others() {
+        for (stem, raw) in NODE_ICONS {
+            let text = std::str::from_utf8(raw).unwrap();
+            let open = text.find("<svg").unwrap_or_else(|| panic!("{stem}: no svg"));
+            let root = &text[open..open + text[open..].find('>').unwrap()];
+            for attr in ["viewBox=\"0 0 24 24\"", "currentColor", " stroke-width=\"1.5\""] {
+                assert!(root.contains(attr), "{stem}: no {attr}");
+            }
+        }
+    }
 }

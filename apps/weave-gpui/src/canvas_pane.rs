@@ -1129,7 +1129,10 @@ impl CanvasRenderer<'_> {
             .when(room.is_some(), |d| d.w_full())
             .when(spot.output, |d| d.text_right())
             .child(SharedString::from(port_label(&p.name, &p.datatype)));
+        let side = if spot.output { "out" } else { "in" };
         let label = div()
+            .id(SharedString::from(format!("label:{}:{side}:{}", spot.node, spot.name)))
+            .hint(self.port_hint(spot))
             .absolute()
             .top(px(y - row / 2.0))
             .h(px(row))
@@ -1154,6 +1157,23 @@ impl CanvasRenderer<'_> {
             label.left(px(LABEL_INSET as f32 * z))
         };
         label.into_any_element()
+    }
+
+    /// What a port's and its label's hint say: its name and type over its
+    /// declared description. Nothing while a wire is drawn.
+    fn port_hint(&self, spot: &weave_view::geometry::PortSpot) -> String {
+        if matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. }) {
+            return String::new();
+        }
+        let Some(said) = self.canvas.port_description(&spot.node, &spot.name, spot.output) else {
+            return String::new();
+        };
+        let port = self.canvas.graph.nodes.get(&spot.node).and_then(|n| {
+            let side = if spot.output { &n.outputs } else { &n.inputs };
+            side.iter().find(|p| p.name == spot.name)
+        });
+        let head = port.map_or_else(|| spot.name.clone(), |p| port_label(&p.name, &p.datatype));
+        format!("{head}\n{said}")
     }
 
     /// Where a card's form (or a ghost's note) starts, under its ports.
@@ -1307,7 +1327,10 @@ impl CanvasRenderer<'_> {
         let inner_r = inner_r.round();
         let d = rad * 2.0;
         let disc = |c: Rgba| div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(c));
+        let side = if spot.output { "out" } else { "in" };
         let mut el = div()
+            .id(SharedString::from(format!("port:{}:{side}:{}", spot.node, spot.name)))
+            .hint(self.port_hint(spot))
             .absolute()
             .left(px(((s.x - r.x) as f32 - rad).round()))
             .top(px(((s.y - r.y) as f32 - rad).round()))
@@ -1954,7 +1977,10 @@ impl CanvasRenderer<'_> {
         });
         let color =
             if connected { highlight(t.port_label, t.port_label_connected_shift, 0) } else { t.port_label };
+        let side = if spot.output { "out" } else { "in" };
         let l = div()
+            .id(SharedString::from(format!("label:{}:{side}:{}", spot.node, spot.name)))
+            .hint(self.port_hint(spot))
             .absolute()
             .top(px((s.y - r.y) as f32 - row / 2.0))
             .h(px(row))
@@ -2086,6 +2112,8 @@ impl CanvasRenderer<'_> {
             .children(self.header_icon(node, title, selected, z))
             .child(self.cards.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
                 div()
+                    .id(SharedString::from(format!("title:{uid}")))
+                    .hint(self.canvas.node_summary(&uid).unwrap_or_default().to_string())
                     .flex_1()
                     .min_w(px(0.0))
                     .overflow_hidden()

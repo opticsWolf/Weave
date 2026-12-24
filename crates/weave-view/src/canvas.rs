@@ -233,6 +233,11 @@ fn read_kinds<C: Client>(client: &mut C) -> Result<BTreeMap<String, J>, ViewErro
         .collect())
 }
 
+/// *value*'s text, unless it is missing or blank.
+fn said(value: &J) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
 /// What an extension node body needs on the canvas: its height, its least
 /// width and whether it takes the node's body from its form.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -413,6 +418,22 @@ impl<C: Client> CanvasView<C> {
     pub fn wire_targets(&self) -> BTreeSet<(String, String, bool)> {
         let Gesture::Wire { node, port, output, .. } = &self.gesture else { return BTreeSet::new() };
         HitTester::of(self).wire_targets(node, port, *output)
+    }
+
+    /// The `description` node *node*'s kind declares for its port *port*,
+    /// if it says anything.
+    pub fn port_description(&self, node: &str, port: &str, output: bool) -> Option<&str> {
+        let decl = self.kinds.get(&self.graph.nodes.get(node)?.kind)?;
+        let side = if output { "outputs" } else { "inputs" };
+        let port = decl["ports"][side].as_array()?.iter().find(|p| p["name"].as_str() == Some(port))?;
+        said(&port["description"])
+    }
+
+    /// What node *node*'s kind says it does: its `meta.summary`, else its
+    /// `meta.description`.
+    pub fn node_summary(&self, node: &str) -> Option<&str> {
+        let meta = &self.kinds.get(&self.graph.nodes.get(node)?.kind)?["meta"];
+        said(&meta["summary"]).or_else(|| said(&meta["description"]))
     }
 
     /// The kinds a wire let go from (*node*, *port*, *output*) can be

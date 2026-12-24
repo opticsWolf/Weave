@@ -4749,3 +4749,116 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
     let node = at(&format!("node-field:{uid}:status"));
     assert!((f32::from(node.size.height) - weave_gpui::FIELD_ROW as f32).abs() < 1.5);
 }
+
+/// A node whose kind describes itself, its ports and its controls.
+fn described_client() -> Local {
+    use std::sync::Arc;
+    use weave_control::{Control, native::NativeSession};
+    use weave_core::declaration::Declaration;
+    use weave_core::kernels::{Catalog, Entry};
+    use weave_core::node::{Kernel, KernelError, KernelOutput};
+    use weave_core::value::ValueMap;
+
+    struct Idle;
+    impl Kernel for Idle {
+        fn compute(
+            &mut self,
+            _inputs: &ValueMap,
+            _ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
+            Ok(KernelOutput::Nothing)
+        }
+    }
+
+    let long = "A long description that has to wrap. ".repeat(8);
+    let decl: Declaration = serde_json::from_value(json!({
+        "format": weave_core::declaration::FORMAT,
+        "kind": "acme.described",
+        "execution": "native",
+        "meta": {"name": "Described", "class": "Test", "summary": "What the node does",
+                 "description": "The long account"},
+        "ports": {
+            "inputs": [{"name": "x", "type": "float", "description": "What goes in"}],
+            "outputs": [{"name": "y", "type": "float", "description": "What comes out"}]
+        },
+        "controls": [
+            {"kind": "float", "name": "gain", "label": "Gain", "description": long, "default": 1.0},
+            {"kind": "bool", "name": "on", "label": "On", "text": "Enabled",
+             "description": "Turns it on"},
+            {"kind": "float", "name": "bare", "description": "A field with no caption",
+             "default": 2.0},
+            {"kind": "action", "name": "go", "label": "Go", "description": "Runs it"}
+        ]
+    }))
+    .unwrap();
+    let mut catalog = Catalog::builtin();
+    catalog.add(Entry::new("acme.described", decl, || Box::new(Idle)));
+    let decls: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    Local {
+        control: Control::new().with_drafts(true),
+        session: Box::new(NativeSession::new(Arc::new(catalog), decls)),
+    }
+}
+
+/// Rest the pointer at *at* until a hint would show.
+fn rest_at(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
+    s.vcx.simulate_mouse_move(at, None, Modifiers::none());
+    s.vcx.executor().advance_clock(std::time::Duration::from_millis(700));
+    s.vcx.run_until_parked();
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+}
+
+fn hint_over(s: &mut Shell, over: String, says: &str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    // Away first, so the last hint is gone.
+    rest_at(s, gpui_kit::point(gpui_kit::px(2.0), gpui_kit::px(2.0)));
+    let at = center(s, over.clone());
+    rest_at(s, at);
+    s.vcx.debug_bounds(leak(format!("hint:{says}"))).unwrap_or_else(|| panic!("no hint {says:?} over {over}"))
+}
+
+#[gpui_kit::test]
+fn descriptions_show_on_hover(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(described_client()));
+    let n = add(&mut s, "acme.described", [60.0, 60.0], json!({}));
+    let long = "A long description that has to wrap. ".repeat(8);
+
+    hint_over(&mut s, format!("title:{n}"), "What the node does");
+    hint_over(&mut s, format!("port:{n}:in:x"), "x (float)\nWhat goes in");
+    hint_over(&mut s, format!("label:{n}:out:y"), "y (float)\nWhat comes out");
+
+    let short = hint_over(&mut s, format!("node-field:{n}:on:toggle"), "Turns it on");
+    let wide = hint_over(&mut s, format!("caption:node-field:{n}:gain"), &long);
+    assert!(wide.size.width <= gpui_kit::px(320.0), "{wide:?}");
+    assert!(wide.size.height > short.size.height * 2.0, "wrapped: {wide:?} against {short:?}");
+    hint_over(&mut s, format!("node-field:{n}:bare"), "A field with no caption");
+    hint_over(&mut s, format!("node-field:{n}:go:press"), "Runs it");
+
+    // The inspector, once the node is selected.
+    click(&mut s, format!("header:{n}"));
+    hint_over(&mut s, format!("caption:{n}:field:gain"), &long);
+    hint_over(&mut s, "field:on:toggle".into(), "Turns it on");
+    hint_over(&mut s, "field:bare".into(), "A field with no caption");
+    hint_over(&mut s, "field:go:press".into(), "Runs it");
+}
+
+#[gpui_kit::test]
+fn a_hovered_port_still_drags_a_wire_and_shows_no_hint_while_wiring(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(described_client()));
+    let a = add(&mut s, "acme.described", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "acme.described", [400.0, 40.0], json!({}));
+    let from = center(&mut s, format!("port:{a}:out:y"));
+    let to = center(&mut s, format!("port:{b}:in:x"));
+    hint_over(&mut s, format!("port:{a}:out:y"), "y (float)\nWhat comes out");
+    s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    s.vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    s.vcx.executor().advance_clock(std::time::Duration::from_millis(700));
+    s.vcx.run_until_parked();
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak("hint:x (float)\nWhat goes in".to_string())).is_none());
+    s.vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "y", b, "x"]]));
+}
