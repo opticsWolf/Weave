@@ -75,23 +75,23 @@
     },
     {
       "id": "opticswolf/craie",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "weave": ">=0.3,<0.4",
       "contracts": {
         "weave-node": "2.0"
       },
       "platforms": {
         "windows-x86_64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.1.1/craie-v0.1.1-windows-x86_64.zip",
-          "sha256": "76c9b0d32ddaa3489ae1de5ac103ffc11c747bbc381950acad91b00306254865"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.2.0/craie-v0.2.0-windows-x86_64.zip",
+          "sha256": "1648e1c1484d722ee589817ccc3de59f6f2b92222cda8b611f49f9d5c57d8643"
         },
         "linux-x86_64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.1.1/craie-v0.1.1-linux-x86_64.zip",
-          "sha256": "22ff59dd809ce71fe06b0ec911ece985ff1c075a05c98ffb5c6c258b5a182a73"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.2.0/craie-v0.2.0-linux-x86_64.zip",
+          "sha256": "c2cda223aed369ca051810226830c906881a739b04970e51ab45ad761e099ae7"
         },
         "macos-aarch64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.1.1/craie-v0.1.1-macos-aarch64.zip",
-          "sha256": "ce64effdf87d23d806dd41c396735359eca4b70a8939a7bf317f0e3af2c30d53"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/craie-v0.2.0/craie-v0.2.0-macos-aarch64.zip",
+          "sha256": "12fed42df8096bb397c40037274dd478a997d8234761fa1bca7644e9aae0d645"
         }
       }
     },
