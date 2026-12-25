@@ -284,6 +284,14 @@ AGPL-3.0-only, for every SDK here and for the sets you build with them. See the
 repository's [`LICENSE`](../LICENSE); a set is free to carry its own, and
 `weave-plugin.toml` names it.
 
+## Files a program brings
+
+A program that ships shared libraries puts them in its own folder (`bin/`).
+Weave runs a copy of the program, so that a rebuild can replace the original,
+and copies those libraries with it. For the set's other files, read
+`WEAVE_PLUGIN_DIR`: the folder of `weave-plugin.toml`. The program's own path
+does not lead there.
+
 ## Service processes
 
 The Rust and TypeScript SDKs expose `process::serve_service` and

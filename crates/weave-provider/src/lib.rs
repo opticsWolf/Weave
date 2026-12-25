@@ -328,7 +328,15 @@ fn open_paired(
     if component.provider == ProviderKind::Python {
         // The worker speaks weave-node 2.0's process binding whatever
         // revision the set's in-process kernels are written against.
-        return Ok(Arc::new(process::ProcessBackend::open(&path, process::WORKER_REVISION, 1)?));
+        return Ok(Arc::new(process::ProcessBackend::open_component(
+            &path,
+            Some(&place.set_dir),
+            process::WORKER_REVISION,
+            1,
+            &[],
+            None,
+            Default::default(),
+        )?));
     }
     let ContractRef { contract, major, minor, .. } = &component.contract;
     let rev = weave_contracts::revisions(contract)
@@ -353,6 +361,7 @@ fn open_paired(
         ProviderKind::Native => Arc::new(library::LibraryBackend::open(&path, &revision, threads)?),
         ProviderKind::Process => Arc::new(process::ProcessBackend::open_component(
             &path,
+            Some(&place.set_dir),
             &revision,
             threads,
             &component.args,

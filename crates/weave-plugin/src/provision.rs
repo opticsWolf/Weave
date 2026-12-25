@@ -364,6 +364,8 @@ impl Provisioning {
             .collect()
     }
 
+    /// Install plugin *id*, or bring it to the newest release that runs here.
+    /// Nothing is downloaded when the newest is already installed.
     pub fn install(
         &self,
         id: &str,
@@ -373,8 +375,13 @@ impl Provisioning {
         policy: Policy,
     ) -> Result<Vec<PathBuf>, String> {
         split_full_id(id)?;
-        let constraints = vec![(id.into(), VersionReq::STAR)];
-        self.install_required(constraints, weave, installed, loaded, policy)
+        let mut wanted = VersionReq::STAR;
+        if let Some(have) = loaded.get(id).or_else(|| installed.get(id))
+            && self.catalog.plugins.iter().any(|r| r.id == id && r.version > *have && r.runs_here(weave))
+        {
+            wanted = VersionReq::parse(&format!(">{have}")).map_err(|error| error.to_string())?;
+        }
+        self.install_required(vec![(id.into(), wanted)], weave, installed, loaded, policy)
     }
 
     pub fn ensure(

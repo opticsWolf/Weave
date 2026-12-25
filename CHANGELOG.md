@@ -16,6 +16,17 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - `weave-gpui` loads the plugins in `~/.weave/plugins` at start. `--no-plugins`
   turns that off.
 - The catalog has Silk 0.7.2, which brings the plugins it needs along.
+- **Update** in the dialog, and `plugins.install`, bring an installed plugin to
+  the newest release. Before, any installed version counted as good enough and
+  nothing was downloaded.
+- A plugin's program is started with the shared libraries that lie beside it.
+  Weave runs a copy of the program, and copied it alone: Embroider then found
+  Windows' own, older ONNX Runtime, and could not embed. A program also gets
+  its set's folder in `WEAVE_PLUGIN_DIR`.
+- A plugin's program that cannot run can say why, and the dialog shows it: it
+  answers `describe` with an `error`.
+- On Windows, the copies of a Weave that has ended are removed at the next
+  start, not after a week.
 - Each first-party plugin shows its logo in the dialog, and its icon in the
   canvas menu: on its class under Browse Nodes, and on its nodes that name no
   icon of their own.

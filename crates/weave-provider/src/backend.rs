@@ -182,8 +182,25 @@ fn process_alive(pid: u32, _dir: &Path) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
+/// A process that cannot be asked (another user's) counts as alive.
+#[cfg(windows)]
+fn process_alive(pid: u32, _dir: &Path) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: plain calls; the handle is closed before returning.
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let ended = WaitForSingleObject(handle, 0) == WAIT_OBJECT_0;
+        CloseHandle(handle);
+        !ended
+    }
+}
+
 /// Without a process table to ask: a folder untouched for a week is stale.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn process_alive(_pid: u32, dir: &Path) -> bool {
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
     std::fs::metadata(dir)
@@ -207,8 +224,49 @@ pub fn versioned_copy(path: &Path) -> Result<PathBuf, String> {
     let ext = path.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
     let n = N.fetch_add(1, Ordering::Relaxed);
     let target = cache_dir().join(format!("{stem}-{n}-{}{ext}", &digest[..12]));
-    std::fs::copy(path, &target).map_err(|e| format!("{} -> {}: {e}", path.display(), target.display()))?;
+    copy_file(path, &target)?;
     Ok(target)
+}
+
+/// Copy the executable at *path* into a new folder of [`cache_dir`], with
+/// the shared libraries beside it, and return the copy.
+///
+/// A program finds its libraries next to itself. Without them the system's
+/// search goes on, and may find another version of the same name: Windows
+/// has an old `onnxruntime.dll` of its own in `System32`.
+pub fn versioned_program(path: &Path) -> Result<PathBuf, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let digest = file_digest(path)?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("artefact");
+    let name = path.file_name().ok_or_else(|| format!("{}: no file name", path.display()))?;
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let folder = cache_dir().join(format!("{stem}-{n}-{}", &digest[..12]));
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let beside = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let entries = std::fs::read_dir(beside).map_err(|e| format!("{}: {e}", beside.display()))?;
+    for entry in entries.flatten() {
+        let library = entry.file_name().to_str().is_some_and(is_shared_library);
+        if library && entry.path().is_file() {
+            copy_file(&entry.path(), &folder.join(entry.file_name()))?;
+        }
+    }
+    let target = folder.join(name);
+    copy_file(path, &target)?;
+    Ok(target)
+}
+
+fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::copy(from, to).map(|_| ()).map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
+}
+
+/// `x.dll`, `libx.dylib`, `libx.so` and `libx.so.1.28.0`.
+fn is_shared_library(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let versioned = name.split_once(".so.").is_some_and(|(_, version)| {
+        !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    });
+    versioned || [".dll", ".dylib", ".so"].iter().any(|end| name.ends_with(end))
 }
 
 #[cfg(test)]
@@ -229,8 +287,38 @@ mod tests {
         sweep_cache(&root);
         assert!(own.is_dir(), "this process's folder stays");
         assert!(other.is_dir(), "only pid folders are swept");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         assert!(!gone.exists(), "an ended process's folder goes");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_programs_copy_has_the_libraries_that_were_beside_it() {
+        let set = std::env::temp_dir().join(format!("weave-program-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&set);
+        std::fs::create_dir_all(set.join("lib.dll")).unwrap();
+        let program = set.join("tool.exe");
+        for name in ["tool.exe", "onnxruntime.dll", "libonnxruntime.so.1.28.0", "libz.dylib"] {
+            std::fs::write(set.join(name), name).unwrap();
+        }
+        for name in ["other.exe", "notes.txt", "tool.so.txt"] {
+            std::fs::write(set.join(name), name).unwrap();
+        }
+
+        let (first, second) = (versioned_program(&program).unwrap(), versioned_program(&program).unwrap());
+        assert_ne!(first, second, "every load gets its own copy");
+        assert_eq!(first.file_name(), program.file_name());
+        let mut names: Vec<String> = std::fs::read_dir(first.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["libonnxruntime.so.1.28.0", "libz.dylib", "onnxruntime.dll", "tool.exe"]);
+        let library = first.with_file_name("onnxruntime.dll");
+        assert_eq!(std::fs::read_to_string(library).unwrap(), "onnxruntime.dll");
+        for copy in [first, second] {
+            let _ = std::fs::remove_dir_all(copy.parent().unwrap());
+        }
+        let _ = std::fs::remove_dir_all(&set);
     }
 }

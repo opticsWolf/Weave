@@ -64,7 +64,7 @@ use weave_core::declaration::Declaration;
 use weave_protocol::wire::{self, Outgoing};
 use weave_protocol::{HookKind, Host, UiEffect, Value};
 
-use crate::backend::{Backend, ComputeReply, HookOutcome, LiveCompute, read_declarations, versioned_copy};
+use crate::backend::{Backend, ComputeReply, HookOutcome, LiveCompute, read_declarations, versioned_program};
 
 type Frame = (Json, Vec<u8>);
 
@@ -618,6 +618,8 @@ fn read_stderr<R: std::io::Read>(stderr: R, kept: Arc<Mutex<Vec<u8>>>, _ended: m
 #[derive(Clone)]
 struct Launch {
     source: PathBuf,
+    /// The set's folder, told to the process.
+    set_dir: Option<PathBuf>,
     exe: PathBuf,
     revision: String,
     threads: usize,
@@ -705,18 +707,23 @@ impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
     /// *revision*, with a thread allowance of *threads*, and read its kinds.
     pub fn open(path: &Path, revision: &str, threads: usize) -> Result<ProcessBackend, String> {
-        Self::open_component(path, revision, threads, &[], None, Default::default())
+        Self::open_component(path, None, revision, threads, &[], None, Default::default())
     }
 
+    /// [`ProcessBackend::open`] for a component of the set in *set_dir*,
+    /// which the process finds in `WEAVE_PLUGIN_DIR`.
     pub(crate) fn open_component(
         path: &Path,
+        set_dir: Option<&Path>,
         revision: &str,
         threads: usize,
         args: &[String],
         service_set: Option<&str>,
         contracts: std::collections::BTreeMap<String, String>,
     ) -> Result<ProcessBackend, String> {
-        let launch = Launch::new(path, revision, threads, args, service_set.is_some(), contracts)?;
+        let mut launch = Launch::new(path, revision, threads, args, service_set.is_some(), contracts)?;
+        launch.set_dir =
+            set_dir.map(script_path).transpose().map_err(|e| format!("{}: {e}", path.display()))?;
         let (transport, version, declarations) = ProcessTransport::open(&launch, service_set)?;
         let resident = if has_residents(version.0, version.1) {
             declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect()
@@ -744,10 +751,11 @@ impl Launch {
             }
             script_path(path).map_err(|e| format!("{}: {e}", path.display()))?
         } else {
-            versioned_copy(path)?
+            versioned_program(path)?
         };
         Ok(Self {
             source: path.to_path_buf(),
+            set_dir: None,
             exe,
             revision: revision.to_string(),
             threads: if script { 1 } else { threads.max(1) },
@@ -772,6 +780,12 @@ impl Launch {
         if self.service {
             cmd.env("WEAVE_NODE_SERVICE", "1");
         }
+        // The program runs from a copy, so its own path does not lead to the
+        // set's other files.
+        match &self.set_dir {
+            Some(dir) => cmd.env("WEAVE_PLUGIN_DIR", dir),
+            None => cmd.env_remove("WEAVE_PLUGIN_DIR"),
+        };
         cmd
     }
 
@@ -781,6 +795,10 @@ impl Launch {
             worker.send(&json!({"op": "describe"}), &[])?;
             let (header, _) =
                 worker.recv(Duration::from_secs(30))?.ok_or("timed out waiting for describe")?;
+            // A program that cannot run here says why, in its own words.
+            if let (Some("error"), Some(why)) = (header["op"].as_str(), header["message"].as_str()) {
+                return Err(why.to_string());
+            }
             if header["op"] != "declarations" {
                 return Err(format!("describe: {header}"));
             }
@@ -1341,6 +1359,21 @@ impl Backend for ProcessBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_told_where_its_set_is() {
+        let me = std::env::current_exe().unwrap();
+        let mut launch = Launch::new(&me, "weave-node 2.0", 1, &[], false, Default::default()).unwrap();
+        let told = |launch: &Launch| {
+            let command = launch.command();
+            let mut vars = command.get_envs().filter(|(name, _)| *name == "WEAVE_PLUGIN_DIR");
+            vars.next().map(|(_, value)| value.map(PathBuf::from))
+        };
+        assert_eq!(told(&launch), Some(None), "a stray value is not passed on");
+        launch.set_dir = Some("sets/demo".into());
+        assert_eq!(told(&launch), Some(Some("sets/demo".into())));
+        let _ = std::fs::remove_dir_all(launch.exe.parent().unwrap());
+    }
 
     /// A scratch folder for one test, removed with it.
     fn scratch(name: &str) -> PathBuf {

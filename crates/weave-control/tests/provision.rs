@@ -371,6 +371,46 @@ fn a_person_allows_each_set_and_what_waited_for_it_follows() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What the plugins dialog's Update button runs.
+#[test]
+fn install_brings_an_installed_plugin_to_the_newest_release() {
+    let root = scratch("update");
+    write_set(&root.join("installed/fixture"), "craie", &manifest("craie", "0.1.1", ""));
+    let install = root.join("installed/fixture/craie");
+    std::fs::create_dir(install.join("data")).unwrap();
+    std::fs::write(install.join("data/settings"), "keep").unwrap();
+    let releases =
+        ["0.1.0", "0.1.1", "0.1.2", "0.2.1"].map(|v| entry(&root, "craie", v, &manifest("craie", v, "")));
+    let (mut control, mut session) = session(&root, releases.to_vec());
+    let mut update = |control: &mut Control| {
+        control.call(&mut session, "plugins.install", &json!({"id":"fixture/craie"})).unwrap()["installed"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(update(&mut control), 1);
+    let text = std::fs::read_to_string(install.join("weave-plugin.toml")).unwrap();
+    assert!(text.contains("\"0.2.1\""), "{text}");
+    assert_eq!(std::fs::read_to_string(install.join("data/settings")).unwrap(), "keep");
+    assert_eq!(update(&mut control), 0, "the newest is installed: nothing to download");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn install_asks_to_unload_a_running_older_version_first() {
+    let root = scratch("update-loaded");
+    write_set(&root.join("installed/fixture"), "craie", &manifest("craie", "0.1.1", ""));
+    let release = entry(&root, "craie", "0.2.1", &manifest("craie", "0.2.1", ""));
+    let (mut control, mut session) = session(&root, vec![release]);
+    control.call(&mut session, "plugins.load", &json!({})).unwrap();
+    let error = control.call(&mut session, "plugins.install", &json!({"id":"fixture/craie"})).unwrap_err();
+    assert!(error.message.contains("unload fixture/craie first"), "{error}");
+    control.call(&mut session, "plugins.unload", &json!({"set":"fixture/craie"})).unwrap();
+    let done = control.call(&mut session, "plugins.install", &json!({"id":"fixture/craie"})).unwrap();
+    assert_eq!(done["installed"].as_array().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn an_installer_runs_off_the_sessions_thread() {
     let root = scratch("installer");
