@@ -3,29 +3,29 @@
   "plugins": [
     {
       "id": "opticswolf/embroider",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "weave": ">=0.3,<0.4",
       "contracts": {
         "weave-node": "2.0"
       },
       "platforms": {
         "windows-x86_64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.2.0/embroider-v0.2.0-windows-x86_64.zip",
-          "sha256": "965eba9afaa6c078aeca9b9eed5a94397311aac7e03475f3a3d50cfe444541cd"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.2.1/embroider-v0.2.1-windows-x86_64.zip",
+          "sha256": "877e3299f82e26be6b9f9287f4fe95b35a3932407fd7a97abc77dbec9f863b8e"
         },
         "linux-x86_64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.2.0/embroider-v0.2.0-linux-x86_64.zip",
-          "sha256": "9d832f3ad356f5d1ab72e000577aef7f70dee727a54fc03e1ce1bad71534afb3"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.2.1/embroider-v0.2.1-linux-x86_64.zip",
+          "sha256": "6a1be8f997e64aabaa5af42cb5741a653e0ed3d8eb7fac7350b3637e297f87a3"
         },
         "macos-aarch64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.2.0/embroider-v0.2.0-macos-aarch64.zip",
-          "sha256": "4c7358f0f74ecb52eb90ef4c6835ba6d288ddb821ab7921f8c21ed11d16d2dda"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/embroider-v0.2.1/embroider-v0.2.1-macos-aarch64.zip",
+          "sha256": "b123222acbce297e45c5ebfe946e139e19304b71fa81f88f28cd9ad8c5353027"
         }
       }
     },
     {
       "id": "opticswolf/bobine",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "weave": ">=0.3,<0.4",
       "contracts": {
         "weave-node": "2.0"
@@ -35,16 +35,16 @@
       },
       "platforms": {
         "windows-x86_64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.2.0/bobine-v0.2.0-windows-x86_64.zip",
-          "sha256": "de4a657950aefe0e3f057492d68a80f6c930a02f6c8d16b90ddec521e21baf8e"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.2.1/bobine-v0.2.1-windows-x86_64.zip",
+          "sha256": "7c08a226fd32ddd76f1459ce91665aa388e8b188e0112d6fdebbeee5c4901ecc"
         },
         "linux-x86_64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.2.0/bobine-v0.2.0-linux-x86_64.zip",
-          "sha256": "99427533c4341692c267a9531919868beffcda8979fc365c2a77a26172e5392e"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.2.1/bobine-v0.2.1-linux-x86_64.zip",
+          "sha256": "51209950ead80d51928d78298e70a1a2bdc7b6b0160f87376f07057b6cb79e8c"
         },
         "macos-aarch64": {
-          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.2.0/bobine-v0.2.0-macos-aarch64.zip",
-          "sha256": "201b3252447f71ac27d85851bc3ecbcd1d9fe66b836236f9c54105508bd54976"
+          "url": "https://github.com/opticsWolf/weave-plugins/releases/download/bobine-v0.2.1/bobine-v0.2.1-macos-aarch64.zip",
+          "sha256": "bfcf36bbeafacc56918a0fb910e46789a8f8af27212f69c1a9f360bb5bba5304"
         }
       }
     },
