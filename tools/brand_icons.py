@@ -13,7 +13,7 @@ Writes into `weave/resources`:
   plugin_icons/<plugin>.svg         one colour, 24 x 24, from the favicon (menus)
   menu_icons/weave-plugins.svg      the same, for the Plugins entry itself
   plugin_marks/<plugin>[-dark].svg  the logo without a background (Plugins dialog)
-  app_icon/weave.svg, weave.ico     the app's icon; up to 32 px it is the favicon
+  app_icon/weave.svg, weave.ico     the app's icon; up to 48 px it is the favicon
 """
 import io
 import re
@@ -34,10 +34,10 @@ PLUGINS = {
 }
 BOX, FILL = 24, 20.5  # an icon's square, and how much of it the drawing takes
 SLACK = 0.012  # how far a simplified outline may stray, in the icon's units
-# Up to 32 px, the taskbar's size and what a display at 200 % shows in place of
-# 16, the logo's thin threads blur.
-FAVICON_SIZES = (16, 20, 24, 32)
-LOGO_SIZES = (40, 48, 64, 128, 256)
+# Up to 48 px, the taskbar's size on a display at 200 %, the logo's thin threads
+# blur.
+FAVICON_SIZES = (16, 20, 24, 32, 40, 48)
+LOGO_SIZES = (64, 128, 256)
 
 
 def rings(svg):

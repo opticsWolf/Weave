@@ -85,7 +85,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - `weave-control 1.1` draft adds `kind.icons`, which sends those icons to a
   front end.
 - `weave-gpui` has an icon: Weave's logo, in the program and its windows on
-  Windows (`weave/resources/app_icon`). Up to 32 px it is the bolder favicon.
+  Windows (`weave/resources/app_icon`). Up to 48 px it is the bolder favicon.
 - The inspector and the panels of extensions have the background Lace gives
   its panels. They were a shade darker.
 - The node selected last lies on top, and a node keeps clicks from what it
