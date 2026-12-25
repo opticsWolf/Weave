@@ -42,7 +42,7 @@ use crate::file::SessionFile;
 use crate::inspector_pane::InspectorPanel;
 use crate::menu::{
     FieldPress, GraphCommand, GroupCommand, LayoutCommand, MenuCommand, MenuController, MenuSnapshot,
-    MenuTarget, PanelCommand, SessionCommand, StyleCommand,
+    MenuTarget, PanelCommand, SessionCommand, StyleCommand, TextBox,
 };
 use crate::{DockHost, FieldKey, Relaunch, SharedClient, WeaveWindow, map::MapCommand, report};
 
@@ -394,9 +394,31 @@ fn field_target(parts: &mut MenuParts<'_>, cx: &mut Context<WeaveWindow>) -> Opt
     let FieldPress { node, field, place, without } = parts.menus.right_field.take()?;
     crate::inspector_pane::menu_field(parts.canvas, parts.extensions, &node, &field)?;
     let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
-    let text = parts.edits.text_box(&FieldKey::at(&node, &field, &place), cx);
+    let text = text_box(parts.edits, &FieldKey::at(&node, &field, &place), cx);
     let row = parts.inspector.selected_path(&node, &field, &place, cx);
     Some(MenuTarget::Field { node, field, place, can_paste, text, row, without })
+}
+
+/// What the text box of *key* (a line edit, a multi-line box or a code
+/// editor) allows now; `None` for a field without one.
+fn text_box(edits: &EditBuffer, key: &FieldKey, cx: &gpui_kit::App) -> Option<TextBox> {
+    macro_rules! of {
+        ($states:expr) => {
+            if let Some(state) = $states.get(key) {
+                let s = state.read(cx);
+                let caps = s.context_menu_capabilities();
+                return Some(TextBox {
+                    editable: caps.is_editable(),
+                    copyable: caps.is_copyable(),
+                    has_text: !s.value().is_empty(),
+                });
+            }
+        };
+    }
+    of!(edits.inputs);
+    of!(edits.text_areas);
+    of!(edits.code_editors);
+    None
 }
 
 /// On a group member with its caption showing (not on the group's own

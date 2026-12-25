@@ -119,28 +119,6 @@ impl EditBuffer {
         self.code_dirty.clear();
     }
 
-    /// What the text box of *key* (a line edit, a multi-line box or a code
-    /// editor) allows now; `None` for a field without one.
-    pub(crate) fn text_box(&self, key: &FieldKey, cx: &gpui_kit::App) -> Option<menu::TextBox> {
-        macro_rules! of {
-            ($states:expr) => {
-                if let Some(state) = $states.get(key) {
-                    let s = state.read(cx);
-                    let caps = s.context_menu_capabilities();
-                    return Some(menu::TextBox {
-                        editable: caps.is_editable(),
-                        copyable: caps.is_copyable(),
-                        has_text: !s.value().is_empty(),
-                    });
-                }
-            };
-        }
-        of!(self.inputs);
-        of!(self.text_areas);
-        of!(self.code_editors);
-        None
-    }
-
     /// The text box of *key*, whichever kind it is.
     fn any_text_box(&self, key: &FieldKey) -> Option<AnyInputState> {
         let line = self.inputs.get(key).cloned().map(AnyInputState::from);

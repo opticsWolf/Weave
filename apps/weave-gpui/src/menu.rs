@@ -555,6 +555,26 @@ pub struct CanvasMenu {
 }
 
 impl CanvasMenu {
+    /// What it says when nothing matches.
+    fn empty_text(&self) -> &'static str {
+        match self.target {
+            MenuTarget::Drop { .. } if self.query.is_empty() => "Nothing takes this wire",
+            _ => "No nodes found",
+        }
+    }
+
+    /// How tall it grows, opened at *s* of an area *screen* big. It scrolls
+    /// past MENU_LIST, or past what a short canvas has room for; the canvas
+    /// menu, its search at the bottom, is as tall as the canvas lets it grow.
+    fn max_height(&self, s: Point, screen: Rect) -> f32 {
+        if matches!(self.target, MenuTarget::Canvas) {
+            let top = s.y.min(screen.h - CANVAS_MENU_MIN).max(0.0);
+            ((screen.h - top) as f32 - 8.0).max(96.0)
+        } else {
+            (screen.h as f32 - 72.0).clamp(96.0, MENU_LIST)
+        }
+    }
+
     pub fn new(target: MenuTarget, at: Point) -> Self {
         CanvasMenu {
             target,
@@ -1811,14 +1831,56 @@ pub struct MenuController {
     pub(crate) right_field: Option<FieldPress>,
     /// The panel content it went down on.
     pub(crate) right_panel: Option<PanelPress>,
+    /// The pointer's rest on an entry, before a submenu opens or closes.
+    rest: Rest,
+    /// The group member whose caption the open menu's Set Header Color
+    /// colours (right-clicked with its caption showing).
+    pub(crate) color_member: Option<String>,
+}
+
+/// The pointer coming to rest on a menu's entry: a submenu opens, and another
+/// closes, only once it has stayed there for a moment.
+#[derive(Default)]
+struct Rest {
     /// How often the pointer has moved to another entry: a rest that a later
     /// move ended opens nothing.
     moves: usize,
     /// Where the pointer was when it came to rest (window px, across).
-    rest_x: f32,
-    /// The group member whose caption the open menu's Set Header Color
-    /// colours (right-clicked with its caption showing).
-    pub(crate) color_member: Option<String>,
+    x: f32,
+}
+
+impl Rest {
+    /// Settle on the entry at *path* of menu *serial* after *delay*, unless
+    /// the pointer moves to another before.
+    fn begin(
+        &mut self,
+        serial: usize,
+        path: Vec<usize>,
+        delay: Duration,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        self.x = f32::from(window.mouse_position().x);
+        let (rest, emit) = (self.moves, MenuEmitter::of(cx));
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(delay).await;
+            emit.emit_in(MenuCommand::Menu(MenuOp::Settle { serial, rest, path }), cx);
+        })
+        .detach();
+    }
+
+    /// Whether the pointer has moved sideways since it came to rest: it may
+    /// be on its way over this entry into the open submenu.
+    fn travels(&self, window: &Window) -> bool {
+        (f32::from(window.mouse_position().x) - self.x).abs() >= SUBMENU_TRAVEL
+    }
+}
+
+/// The best result of a query typed into the canvas menu, among its *rows*:
+/// the first entry under the search that can run.
+fn best_result(rows: &[Row]) -> Option<usize> {
+    let search = rows.iter().position(|r| matches!(r, Row::Search(_)))?;
+    (search + 1..rows.len()).find(|&i| matches!(&rows[i], Row::Item(e) if e.item.is_enabled()))
 }
 
 impl MenuController {
@@ -1868,7 +1930,7 @@ impl MenuController {
             }
             MenuOp::Hover(path) => self.hover(path, window, cx),
             MenuOp::Settle { serial, rest, path } => {
-                if rest == self.moves && self.menu.as_ref().is_some_and(|m| m.serial == serial) {
+                if rest == self.rest.moves && self.menu.as_ref().is_some_and(|m| m.serial == serial) {
                     self.settle(path, snap, window, cx);
                 }
             }
@@ -1948,13 +2010,8 @@ impl MenuController {
         let rows = snap.rows(menu);
         let entries = lace_entries(&rows, self.input.as_ref(), &MenuEmitter::of(cx), cx);
         let mut nav = MenuNav::first(&entries);
-        if !menu.query.trim().is_empty() {
-            let result = rows.iter().position(|r| matches!(r, Row::Search(_))).and_then(|s| {
-                (s + 1..rows.len()).find(|&i| matches!(&rows[i], Row::Item(e) if e.item.is_enabled()))
-            });
-            if let Some(i) = result {
-                nav.hover(&[i]);
-            }
+        if let Some(i) = best_result(&rows).filter(|_| !menu.query.trim().is_empty()) {
+            nav.hover(&[i]);
         }
         if let Some(m) = self.menu.as_mut() {
             m.nav = nav;
@@ -1982,27 +2039,8 @@ impl MenuController {
             return;
         }
         let delay = menu.nav.settle_delay(&path);
-        self.moves += 1;
-        self.rest(path, delay, window, cx);
-    }
-
-    /// Settle on the entry at *path* after *delay*, unless the pointer moves
-    /// to another before.
-    fn rest(
-        &mut self,
-        path: Vec<usize>,
-        delay: Duration,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
-    ) {
-        let Some(serial) = self.menu.as_ref().map(|m| m.serial) else { return };
-        self.rest_x = f32::from(window.mouse_position().x);
-        let (rest, emit) = (self.moves, MenuEmitter::of(cx));
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(delay).await;
-            emit.emit_in(MenuCommand::Menu(MenuOp::Settle { serial, rest, path }), cx);
-        })
-        .detach();
+        self.rest.moves += 1;
+        self.rest.begin(menu.serial, path, delay, window, cx);
     }
 
     /// The pointer has been on the entry at *path* for its delay: open its
@@ -2017,9 +2055,8 @@ impl MenuController {
     ) {
         let Some(menu) = self.menu.as_ref() else { return };
         let closes = menu.nav.settle_delay(&path) > SUBMENU_OPEN_DELAY;
-        if closes && (f32::from(window.mouse_position().x) - self.rest_x).abs() >= SUBMENU_TRAVEL {
-            self.rest(path, SUBMENU_GRACE, window, cx);
-            return;
+        if closes && self.rest.travels(window) {
+            return self.rest.begin(menu.serial, path, SUBMENU_GRACE, window, cx);
         }
         self.nav(snap, cx, |nav, entries| nav.settle(entries, &path));
     }
@@ -2110,7 +2147,7 @@ impl MenuController {
         let entries = lace_entries(&snap.rows(menu), self.input.as_ref(), &emit, cx);
         let canvas_menu = matches!(menu.target, MenuTarget::Canvas);
         let search = lace_widgets::icons::named("search", cx);
-        let lace = self.lace_menu(menu, entries, (s, screen), search, &emit);
+        let lace = lace_menu(menu, self.input.as_ref(), entries, (s, screen), search, &emit);
         let focus = (!menu.searchable()).then(|| self.focus.clone()).flatten();
         let key = |op: fn() -> MenuOp| {
             let emit = emit.clone();
@@ -2137,62 +2174,49 @@ impl MenuController {
             .child(lace);
         el.into_any_element()
     }
+}
 
-    /// Lace's menu for *menu*, its *entries* given, opened at the point *s*
-    /// of an area *screen* big; *search* is its search field's icon.
-    fn lace_menu(
-        &self,
-        menu: &CanvasMenu,
-        entries: Vec<MenuEntry>,
-        (s, screen): (Point, Rect),
-        search: Option<Icon>,
-        emit: &MenuEmitter,
-    ) -> Menu {
-        let empty = match menu.target {
-            MenuTarget::Drop { .. } if menu.query.is_empty() => "Nothing takes this wire",
-            _ => "No nodes found",
-        };
-        let canvas_menu = matches!(menu.target, MenuTarget::Canvas);
-        // Scrolls past MENU_LIST, or past what a short canvas has room for;
-        // the canvas menu, its search at the bottom, as tall as the canvas
-        // lets it grow.
-        let max_height = if canvas_menu {
-            let top = s.y.min(screen.h - CANVAS_MENU_MIN).max(0.0);
-            ((screen.h - top) as f32 - 8.0).max(96.0)
-        } else {
-            (screen.h as f32 - 72.0).clamp(96.0, MENU_LIST)
-        };
-        let (hover, click) = (emit.clone(), emit.clone());
-        let mut lace =
-            Menu::new(SharedString::from(format!("weave-menu-{}", menu.serial)), entries, menu.nav.clone())
-                .empty_text(empty)
-                .min_width(160.0)
-                .max_height(max_height)
-                .on_hover(move |path, window, cx| {
-                    hover.emit(MenuCommand::Menu(MenuOp::Hover(path.to_vec())), window, cx);
-                })
-                .on_activate(move |path, window, cx| {
-                    click.emit(MenuCommand::Menu(MenuOp::Click(path.to_vec())), window, cx);
-                });
-        if matches!(menu.target, MenuTarget::Drop { .. }) {
-            lace = lace.title("Add and connect");
-        }
-        // The menu itself one width, its submenus their own.
-        if menu.searchable() {
-            lace = lace.width(SEARCH_MENU_WIDTH);
-        }
-        // A dropped wire's catalog keeps its search on top, over the list it
-        // filters; the canvas menu's is a row of its own at the bottom.
-        if let Some(input) = self.input.clone().filter(|_| menu.searchable() && !canvas_menu) {
-            lace = lace.header(
-                div()
-                    .h(gpui_kit::rems(1.5))
-                    .debug_selector(sel(format!("{}:search", menu.selector())))
-                    .child(search_edit(menu.selector(), &input, search)),
-            );
-        }
-        lace
+/// Lace's menu for *menu*, its *entries* given, opened at the point *s*
+/// of an area *screen* big; *input* is its search field, *search* the icon in it.
+fn lace_menu(
+    menu: &CanvasMenu,
+    input: Option<&Entity<InputState>>,
+    entries: Vec<MenuEntry>,
+    (s, screen): (Point, Rect),
+    search: Option<Icon>,
+    emit: &MenuEmitter,
+) -> Menu {
+    let (hover, click) = (emit.clone(), emit.clone());
+    let mut lace =
+        Menu::new(SharedString::from(format!("weave-menu-{}", menu.serial)), entries, menu.nav.clone())
+            .empty_text(menu.empty_text())
+            .min_width(160.0)
+            .max_height(menu.max_height(s, screen))
+            .on_hover(move |path, window, cx| {
+                hover.emit(MenuCommand::Menu(MenuOp::Hover(path.to_vec())), window, cx);
+            })
+            .on_activate(move |path, window, cx| {
+                click.emit(MenuCommand::Menu(MenuOp::Click(path.to_vec())), window, cx);
+            });
+    let catalog = matches!(menu.target, MenuTarget::Drop { .. });
+    if catalog {
+        lace = lace.title("Add and connect");
     }
+    // The menu itself one width, its submenus their own.
+    if menu.searchable() {
+        lace = lace.width(SEARCH_MENU_WIDTH);
+    }
+    // A dropped wire's catalog keeps its search on top, over the list it
+    // filters; the canvas menu's is a row of its own at the bottom.
+    if let Some(input) = input.filter(|_| catalog) {
+        lace = lace.header(
+            div()
+                .h(gpui_kit::rems(1.5))
+                .debug_selector(sel(format!("{}:search", menu.selector())))
+                .child(search_edit(menu.selector(), input, search)),
+        );
+    }
+    lace
 }
 
 /// *d* placed at the canvas point *s*: opened near the canvas's right or
