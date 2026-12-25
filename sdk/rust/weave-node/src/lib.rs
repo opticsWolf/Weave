@@ -1264,6 +1264,16 @@ pub fn first_choice_value(choices: &Json) -> Option<Json> {
     })
 }
 
+/// The control view the derive reads with `view = "file.json"`.
+///
+/// # Panics
+/// When the file is not JSON, naming it: it is part of the crate, and any
+/// test that reads the declaration finds it.
+#[doc(hidden)]
+pub fn view_json(file: &str, text: &str) -> Json {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("the control view {file} is not JSON: {e}"))
+}
+
 /// A control row for the derive: drops unset keys, turns `choices`
 /// into normalized options, and strips conditional default keys.
 #[doc(hidden)]

@@ -22,9 +22,15 @@ serde_json.workspace = true
 # `weave-protocol` and not `weave-core`, so a guest build of a shell's form
 # code stays free of the engine.
 weave-protocol = { path = "../weave-protocol" }
+# Reading a control a plugin describes; the linter reads it with the same code.
+weave-component = { path = "../weave-component" }
 # The contract only: a view model draws the declarations a session reports, so
 # it needs no catalog of its own. `default-features = false` is what keeps
 # `ndarray`, `calamine`, `rust_xlsxwriter` and `wasmtime` out of this crate's
 # tree; the host that opens the session names the kinds it serves
 # (`weave-host`, `apps/weave-gpui`).
 weave-control = { path = "../weave-control", optional = true, default-features = false }
+
+[dev-dependencies]
+component-lab = { path = "../../plugins/component-lab" }
+weave-core = { path = "../weave-core" }

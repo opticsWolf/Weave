@@ -1,0 +1,27 @@
+[package]
+name = "component-lab"
+description = "Test nodes for controls a plugin describes (weave-control-view-1): one node for each combination worth trying."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+library = []
+process = []
+
+[dependencies]
+weave-node = { path = "../../sdk/rust/weave-node" }
+
+[dev-dependencies]
+weave-core = { path = "../../crates/weave-core" }
+weave-lint = { path = "../../crates/weave-lint" }
+
+[[bin]]
+name = "component-lab-process"
+path = "src/bin/process.rs"
+required-features = ["process"]

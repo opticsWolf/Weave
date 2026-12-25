@@ -1220,6 +1220,43 @@
       }
     },
     {
+      "name": "param.drag",
+      "summary": "One step of a drag: set a control's value as `param.set` does, as part of gesture *gesture*. Every step of one gesture over one node is one undo step, however slow it is and however many controls it moves; another edit in between ends it. `cancel` says the value is the one the drag started with: the gesture's undo step is taken back.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "the control"
+          },
+          "value": {
+            "description": "the value"
+          },
+          "gesture": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "the drag this belongs to: a number the caller uses once"
+          },
+          "cancel": {
+            "type": "boolean",
+            "description": "the drag was given up (default false)"
+          }
+        },
+        "required": [
+          "uid",
+          "name",
+          "value",
+          "gesture"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "param.remember",
       "summary": "A finished pick of a path control with a history (`Path(history=N)`): the path (else the control's value) goes first among its recent paths, which the node saves as `path_history`. Not an undo step and nothing runs. Returns the recent paths; `node.describe` lists them as a parameter's `recent`.",
       "read_only": false,

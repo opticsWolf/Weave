@@ -323,6 +323,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     file::bind_file_keys(cx);
     group_dialog::bind_group_dialog_keys(cx);
     plugin_dialog::bind_plugin_dialog_keys(cx);
+    inspector_pane::bind_point_keys(cx);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -1220,6 +1221,39 @@ impl WeaveWindow {
                 }
                 C::RememberPath { .. } => {}
                 C::TogglePin(key) => DockHost::toggle_pin(&self.canvas, &mut self.panels, &key, cx),
+                C::BeginDrag { uid, commit } => {
+                    let r = self.canvas.begin_drag(&uid, commit);
+                    report(&mut self.status, r);
+                }
+                C::Slide { uid, field, value } if self.canvas.is_held() => {
+                    let value = field.param_value(&field.widget_value(&field.param_value(&value)));
+                    if self.canvas.is_dragging(&uid) {
+                        let r = self.canvas.drag_to(field.name.as_deref().unwrap_or_default(), value);
+                        report(&mut self.status, r);
+                    }
+                }
+                C::Slide { uid, field, value } => self.edit_field(&uid, &field, value, cx),
+                // Every component hears of every release: one with nothing
+                // held is no news.
+                C::EndDrag if !self.canvas.is_held() => return,
+                C::EndDrag => {
+                    let r = self.canvas.end_drag();
+                    report(&mut self.status, r);
+                }
+                C::CancelDrag => {
+                    let r = self.canvas.cancel_drag();
+                    report(&mut self.status, r);
+                }
+                C::ViewState { uid, control, name, value } => {
+                    self.canvas.set_view_state(&uid, &control, &name, value);
+                }
+                C::Choose { uid, choice } => {
+                    let r = self.canvas.choose(&uid, &choice);
+                    report(&mut self.status, r);
+                }
+                C::FieldMenu { uid, name, without } => {
+                    self.menus.right_field = Some((uid, name, without));
+                }
                 other => {
                     let emit = inspector_pane::Emitter::of(cx);
                     queue.extend(self.inspector.handle(other, &self.canvas, &emit, cx));

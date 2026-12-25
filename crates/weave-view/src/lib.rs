@@ -38,6 +38,7 @@ pub mod actions;
 pub mod arrange;
 pub mod canvas;
 pub mod client;
+pub mod component;
 pub mod field_menu;
 pub mod form;
 pub mod geometry;

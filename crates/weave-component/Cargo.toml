@@ -1,0 +1,11 @@
+[package]
+name = "weave-component"
+description = "Controls a plugin describes and Weave draws (weave-control-view-1): reading, checking, evaluating and measuring a view, without a toolkit."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true

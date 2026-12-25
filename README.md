@@ -203,6 +203,7 @@ crates/
 ├── weave-host/             the host composition root: the full catalog and the `weave-control` binary
 ├── weave-provider/         out-of-process and out-of-build providers: WASM, native, child process
 ├── weave-view/             what the canvas needs from a session, local or over TCP
+├── weave-component/        controls a plugin describes: reading, checking, drawing as shapes
 ├── weave-dev/              the node developer CLI and the graph compiler
 ├── weave-agent-ui/         native agent surfaces (`weave-agent-ui/1`) over plugin RPCs
 ├── weave-stdlib/           the standard node library
@@ -213,7 +214,7 @@ crates/
 ├── weave-lint/             tier 1: lint node declarations (WV rules)
 ├── weave-lint-rust/        tier 3: Weave's rules plus clippy over a Rust crate
 └── weave-gpui-ext/         the extension registry the window renders nodes from
-plugins/                    example sets: demo-kernels, veil-kernels, weave-polars
+plugins/                    example sets: demo-kernels, veil-kernels, weave-polars; component-lab to test plugin controls
 sdk/                        the plugin SDKs, one per language (see sdk/README.md)
 ├── rust/weave-node/        the Rust guest SDK: WASM, native library, process, compiled in
 ├── python/                 the Qt-free Python worker SDK and its linters

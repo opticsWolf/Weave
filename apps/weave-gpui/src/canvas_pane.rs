@@ -1587,7 +1587,8 @@ impl CanvasRenderer<'_> {
                     let tall = fields
                         .iter()
                         .filter(|f| {
-                            f.visible
+                            f.has_row()
+                                && f.component.is_none()
                                 && self
                                     .extensions
                                     .control_arc(&f.kind)
@@ -1614,7 +1615,9 @@ impl CanvasRenderer<'_> {
                         {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
-                            let row = match f.name.clone() {
+                            // (a component's parts are each the menu of
+                            // the control they show).
+                            let row = match f.name.clone().filter(|_| f.component.is_none()) {
                                 Some(name) => {
                                     let u = uid.clone();
                                     div()
@@ -1622,7 +1625,8 @@ impl CanvasRenderer<'_> {
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |this, _: &MouseDownEvent, _w, _cx| {
-                                                this.menus.right_field = Some((u.clone(), name.clone()));
+                                                this.menus.right_field =
+                                                    Some((u.clone(), name.clone(), None));
                                             }),
                                         )
                                         .child(row)
@@ -1633,6 +1637,8 @@ impl CanvasRenderer<'_> {
                             form = form.child(row);
                             any = true;
                             shown_fields.push((uid.clone(), f.name.clone().unwrap_or_default()));
+                            let parts = f.component.iter().flat_map(|view| &view.uses);
+                            shown_fields.extend(parts.map(|u| (uid.clone(), u.name.clone())));
                         }
                     }
                     if let Some(renderer) = body_ext {
@@ -2366,6 +2372,12 @@ impl CanvasController<'_> {
     pub fn poll(&mut self, cx: &mut Context<WeaveWindow>) -> CanvasEffects {
         let r = self.canvas.start();
         self.report(r);
+        // The last move of a drag, once it is time to send it.
+        if self.canvas.is_held()
+            && let Err(e) = self.canvas.flush_drag()
+        {
+            *self.status = Some(e.to_string());
+        }
         self.sync(cx)
     }
 

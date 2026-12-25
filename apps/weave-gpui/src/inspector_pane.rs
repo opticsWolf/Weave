@@ -19,6 +19,11 @@
 
 use super::*;
 
+mod component_pane;
+mod component_parts;
+mod drawn_pane;
+pub(crate) use drawn_pane::bind_point_keys;
+
 /// A field as the shell's callers and its tests name it: `(uid, field,
 /// place)`, the place `node` or a panel's key.
 pub type Slot = (String, String, String);
@@ -34,6 +39,26 @@ pub enum InspectorCommand {
     Press { uid: String, name: String },
     /// Pin panel *key* to what it shows, or unpin it.
     TogglePin(String),
+    /// The pointer took hold of a slider, a dial or a handle of node *uid*:
+    /// what it changes until [`EndDrag`](Self::EndDrag) is one undo step.
+    BeginDrag { uid: String, commit: weave_view::component::Commit },
+    /// A slider, dial or handle moved to *value* (a widget value): part of
+    /// the drag under way, or an edit of its own (an arrow key).
+    Slide { uid: String, field: Field, value: J },
+    /// The pointer let go.
+    EndDrag,
+    /// Give the drag up: back to the values it started with.
+    CancelDrag,
+    /// Set view state *name* of component *control*: a section, a tab.
+    ViewState { uid: String, control: String, name: String, value: J },
+    /// A click in a drawing: set these controls, then press that button,
+    /// as one undo step.
+    Choose { uid: String, choice: weave_view::component::Choose },
+    /// The right button went down on what shows field *name*: the menu
+    /// that opens is that field's.
+    /// Its menu also offers to remove the point the press was on: the field's
+    /// value `without` it.
+    FieldMenu { uid: String, name: String, without: Option<J> },
     /// A path field's value set to *path* (the dialog's pick or a recent
     /// path), and remembered when the field keeps a history.
     ChoosePath { uid: String, field: Field, path: String },
@@ -135,6 +160,9 @@ struct FieldRef<'a> {
     place: &'a str,
 }
 
+use component_pane::component;
+use component_parts::Shown;
+
 /// A field of a node drawn in a panel: the node, the field, the place it is
 /// drawn in, and the panel's selector prefix (`""` in the first inspector,
 /// `<key>/` in the others).
@@ -200,7 +228,7 @@ pub(crate) fn caption_column(fields: &[Field], size: Pixels, window: &mut Window
     let font = window.text_style().font();
     fields
         .iter()
-        .filter(|f| f.visible && f.in_caption_column())
+        .filter(|f| f.has_row() && f.in_caption_column())
         .filter_map(|f| f.caption.as_deref())
         .map(|c| {
             let text = caption_text(c);
@@ -1837,8 +1865,15 @@ impl InspectorPanel {
     /// plain control). None for a hidden field.
     fn field_row(&mut self, paint: &mut RenderCx<'_, '_, '_>, target: PanelField<'_>) -> Option<AnyElement> {
         let f = target.f;
-        if !f.visible {
+        if !f.has_row() {
             return None;
+        }
+        let PanelField { uid, prefix, place, .. } = target;
+        let mut rows = |paint: &mut RenderCx<'_, '_, '_>, f: &Field, column: Pixels| {
+            self.field_row(paint, PanelField { uid, f, prefix, place, column })
+        };
+        if let Some(el) = component(paint, target.field(), Shown::panel(prefix), &mut rows) {
+            return Some(el);
         }
         // Qt's `QFormLayout` rows: each at least a control high, so a spin
         // box's row is as far from the next as a label's or a radio's.
@@ -2268,10 +2303,19 @@ impl InspectorPanel {
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) -> Option<AnyElement> {
-        if !f.visible {
+        if !f.has_row() {
             return None;
         }
         ensure_lace(ctx.theme, cx);
+        let whole = FieldRef { uid, f, place: "node" };
+        let mut rows = |paint: &mut RenderCx<'_, '_, '_>, f: &Field, column: Pixels| {
+            let g = RowGeometry { zoom: g.zoom, extra: 0.0, column };
+            self.node_field(paint.ctx, uid, f, g, paint.window, paint.cx)
+        };
+        let paint = &mut RenderCx { ctx, window, cx };
+        if let Some(el) = component(paint, whole, Shown::node(g.zoom), &mut rows) {
+            return Some(el);
+        }
         // A field that backs an input greys out while a wire feeds it.
         let wired = f.name.as_deref().is_some_and(|name| field_wired(ctx.canvas, uid, name));
         let mut f = f.clone();

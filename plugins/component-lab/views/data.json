@@ -1,0 +1,22 @@
+{
+  "format": "weave-control-view-1",
+  "ui": { "tab": 0 },
+  "root": { "column": [
+    { "draw": {
+      "size": [240, 72], "fit": "stretch_x", "label": "Waveform",
+      "shapes": [
+        { "rect": { "at": [0, 0], "size": [240, 72], "radius": 4 }, "fill": "surface" },
+        { "area": { "base": 36, "points": { "data": "display:wave", "x": [0, 240], "y": [68, 4], "range": [-1, 1] } },
+          "fill": "series-1", "opacity": 0.25, "stroke": "series-1", "width": 1.5 },
+        { "line": { "from": [0, 36], "to": [240, 36] }, "stroke": "muted", "dash": [3, 3], "opacity": 0.6 }
+      ]
+    } },
+    { "slider": { "bind": "waves" } },
+    { "tabs": { "bind": "ui:tab", "pages": [
+      { "title": "Table", "children": [ { "field": "points" } ] },
+      { "title": "Meter", "children": [
+        { "draw": { "size": [240, 60], "label": "Meter drawn by the plugin", "scene": "display:scene" } }
+      ] }
+    ] } }
+  ] }
+}

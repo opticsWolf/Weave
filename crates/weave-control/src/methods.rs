@@ -548,6 +548,26 @@ fn build_draft_method_specs() -> Vec<MethodSpec> {
             ],
         ),
         m(
+            "param.drag",
+            "One step of a drag: set a control's value as `param.set` does, as part of gesture \
+           *gesture*. Every step of one gesture over one node is one undo step, however slow it is \
+           and however many controls it moves; another edit in between ends it. `cancel` says the \
+           value is the one the drag started with: the gesture's undo step is taken back.",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "the control"),
+                ("value", any(), true, "the value"),
+                (
+                    "gesture",
+                    json!({"type": "integer", "minimum": 0}),
+                    true,
+                    "the drag this belongs to: a number the caller uses once",
+                ),
+                ("cancel", b(), false, "the drag was given up (default false)"),
+            ],
+        ),
+        m(
             "param.remember",
             "A finished pick of a path control with a history (`Path(history=N)`): the path (else the \
            control's value) goes first among its recent paths, which the node saves as `path_history`. \

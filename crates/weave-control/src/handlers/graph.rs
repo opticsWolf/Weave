@@ -362,14 +362,39 @@ pub(crate) fn wire_disconnect(_c: &mut Control, s: &mut dyn Session, p: Fields<'
 }
 
 pub(crate) fn param_set(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
-    let (uid, name) = (p.str("uid")?, p.str("name")?);
-    let value = p.value("value")?;
     let coalesce = match p.opt_str("coalesce")?.as_deref() {
         None | Some("window") => Coalesce::Window,
         Some("run") => Coalesce::Run,
         Some("run_break") => Coalesce::RunBreak,
         Some(other) => return Err(RpcError::params(format!("param.set: unknown coalesce {other:?}"))),
     };
+    set_param(s, &p, coalesce)
+}
+
+/// `param.drag`: a `param.set` that belongs to a gesture.
+pub(crate) fn param_drag(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
+    let gesture = p
+        .int("gesture")?
+        .and_then(|g| u64::try_from(g).ok())
+        .ok_or_else(|| RpcError::params("param.drag: \"gesture\" must be a number from 0".to_string()))?;
+    let mut out = set_param(s, &p, Coalesce::Gesture(gesture))?;
+    if p.bool_or("cancel", false)? {
+        let mut dropped = false;
+        s.graph(&mut |_, doc| {
+            // The step above is part of the gesture's entry once it is closed.
+            crate::close_step(doc);
+            dropped = doc.history_mut().drop_gesture(gesture);
+            Ok(())
+        })?;
+        out["dropped"] = json!(dropped);
+    }
+    Ok(out)
+}
+
+/// Set one control's value as an edit that folds the way *coalesce* says.
+fn set_param(s: &mut dyn Session, p: &Fields<'_>, coalesce: Coalesce) -> Result<J, RpcError> {
+    let (uid, name) = (p.str("uid")?, p.str("name")?);
+    let value = p.value("value")?;
     let mut same = false;
     let mut kind_name = String::new();
     let mut facts = J::Null;

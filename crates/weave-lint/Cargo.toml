@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 weave-core = { path = "../weave-core" }
+weave-component = { path = "../weave-component" }
 # Tier 2 (`--run-examples`) executes examples through the bundled native
 # kernels. These crates only use `weave-lint` as a dev-dependency, so the
 # dependency graph stays acyclic outside tests.

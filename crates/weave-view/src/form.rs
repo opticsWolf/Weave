@@ -270,9 +270,19 @@ pub struct Field {
     pub show_when: Option<(String, Vec<J>)>,
     /// Full control-schema row for `x-<vendor>.<kind>` extension controls.
     pub schema: Option<J>,
+    /// How an extension control is drawn from the node's other controls,
+    /// when its `view` can be used.
+    pub component: Option<std::sync::Arc<weave_component::View>>,
+    /// A component shows it: it has no row of its own.
+    pub owned: bool,
 }
 
 impl Field {
+    /// Whether it is drawn as a row of the form.
+    pub fn has_row(&self) -> bool {
+        self.visible && !self.owned
+    }
+
     pub fn is_value(&self) -> bool {
         matches!(
             self.widget,
@@ -776,6 +786,8 @@ pub fn field(row: &J) -> Field {
         debounce_ms: row.get("debounce_ms").and_then(J::as_u64).unwrap_or(0),
         show_when,
         schema: ext.then(|| row.clone()),
+        component: None,
+        owned: false,
     };
     f.value = f.widget_value(&default_value(&f.widget, row));
     f

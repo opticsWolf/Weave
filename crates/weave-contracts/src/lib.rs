@@ -365,6 +365,19 @@ pub const TABLE: &[Revision] = &[
                   weave-declaration-1 naming the format.",
     },
     Revision {
+        contract: "weave-declaration",
+        major: 2,
+        minor: 1,
+        status: Status::Draft,
+        binders: &[Binder::Declaration],
+        files: files!("weave-declaration/2.1-draft": "declaration.schema.json"),
+        frozen: None,
+        summary: "2.0, plus what an extension control may say about itself: `view`, how a front end draws it \
+                  from the node's other controls (`weave-control-view-1`), `owns`, the controls it shows in \
+                  place of their rows, and `tall`. All optional; a reader that does not know them shows the \
+                  ordinary rows.",
+    },
+    Revision {
         contract: "weave-agent-ui",
         major: 1,
         minor: 0,

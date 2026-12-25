@@ -133,6 +133,10 @@ pub enum Coalesce {
     /// entry, which later `Run` changes of the same value can fold into
     /// (a `coalesce_undo` callable returning false).
     RunBreak,
+    /// Every change of one gesture (a drag) is one entry, however slow it is
+    /// and however many values of the node it moves. The number names the
+    /// gesture; any other edit in between ends the fold.
+    Gesture(u64),
 }
 
 /// What kind of change, for merging and for the fence wait.
@@ -191,6 +195,17 @@ impl<O: Clone> Entry<O> {
             }
             _ => None,
         }
+    }
+
+    /// The gesture and node this entry belongs to, when one gesture made all
+    /// of it.
+    fn gesture(&self) -> Option<(u64, String)> {
+        let of = |c: &Change<O>| match &c.kind {
+            Kind::Value { node, coalesce: Coalesce::Gesture(g), .. } => Some((*g, node.clone())),
+            _ => None,
+        };
+        let first = of(self.changes.first()?)?;
+        self.changes.iter().all(|c| of(c).as_ref() == Some(&first)).then_some(first)
     }
 
     /// Whether the lead change asked to join a run (as opposed to break it).
@@ -290,6 +305,9 @@ pub struct History<O> {
 
     merge_deadline: Option<u64>,
     run_key: Option<(String, String)>,
+    /// The gesture the top entry may still grow with: any other entry, a
+    /// save, an undo or a redo ends it.
+    gesture_key: Option<(u64, String)>,
 
     phase: Phase,
     deferred: Vec<Change<O>>,
@@ -327,6 +345,7 @@ impl<O: Clone> History<O> {
             restore_wait: FenceWait::default(),
             merge_deadline: None,
             run_key: None,
+            gesture_key: None,
             phase: Phase::Idle,
             deferred: Vec::new(),
             restoring_ops: Vec::new(),
@@ -504,7 +523,7 @@ impl<O: Clone> History<O> {
             changes: entry.changes.len(),
             forced,
         });
-        if self.try_run_fold(&entry) {
+        if self.try_run_fold(&entry) || self.try_gesture_fold(&entry) {
             return;
         }
         if self.try_window_merge_entry(&entry) {
@@ -521,6 +540,7 @@ impl<O: Clone> History<O> {
             self.undo.pop_front();
         }
         self.run_key = entry.run_lead();
+        self.gesture_key = entry.gesture();
         let opens_window = entry.window_key().is_some();
         self.undo.push_back(entry);
         self.commit_revision(dropped);
@@ -546,6 +566,42 @@ impl<O: Clone> History<O> {
             top.changes.extend(entry.changes.iter().cloned());
         }
         self.invalidate_clean_on_merge();
+        true
+    }
+
+    /// Fold an entry into the top one when the same gesture made both: a
+    /// value it moved before keeps what it was and takes the new one, another
+    /// value of the node joins the entry.
+    fn try_gesture_fold(&mut self, entry: &Entry<O>) -> bool {
+        let Some(key) = entry.gesture() else { return false };
+        if self.gesture_key.as_ref() != Some(&key) {
+            return false;
+        }
+        let Some(top) = self.undo.back_mut() else { return false };
+        for change in &entry.changes {
+            match top.changes.iter_mut().find(|c| c.value_key() == change.value_key()) {
+                Some(held) => held.forward.clone_from(&change.forward),
+                None => top.changes.push(change.clone()),
+            }
+        }
+        self.invalidate_clean_on_merge();
+        true
+    }
+
+    /// Take gesture *gesture*'s entry off the undo stack when it is the last
+    /// thing that happened: its values are back where they started, so there
+    /// is nothing to undo and the document is as it was before. Whether it
+    /// was there.
+    pub fn drop_gesture(&mut self, gesture: u64) -> bool {
+        if self.gesture_key.as_ref().map(|k| k.0) != Some(gesture) || self.restoring() || self.in_macro {
+            return false;
+        }
+        self.gesture_key = None;
+        if self.undo.pop_back().is_none() {
+            return false;
+        }
+        self.revision -= 1;
+        self.changed();
         true
     }
 
@@ -606,6 +662,7 @@ impl<O: Clone> History<O> {
         self.close_merge_window();
         self.run_key = None;
         self.force_close_macro();
+        self.gesture_key = None;
         let entry = self.undo.pop_back()?;
         let ops = entry.undo_ops();
         self.restoring_ops = entry.all_ops();
@@ -621,6 +678,7 @@ impl<O: Clone> History<O> {
         self.close_merge_window();
         self.run_key = None;
         self.force_close_macro();
+        self.gesture_key = None;
         let entry = self.redo.pop()?;
         let ops = entry.redo_ops();
         self.restoring_ops = entry.all_ops();
@@ -763,6 +821,7 @@ impl<O: Clone> History<O> {
     pub fn mark_clean(&mut self) {
         self.clean_revision = Some(self.revision);
         self.run_key = None;
+        self.gesture_key = None;
         self.notify();
     }
 
@@ -999,6 +1058,54 @@ mod tests {
         }
         assert_eq!(h.undo_len(), 2, "the rule broke the run once");
         assert_eq!((h.top().unwrap().undo_ops(), h.top().unwrap().redo_ops()), (vec![2], vec![4]));
+    }
+
+    #[test]
+    fn a_gesture_is_one_entry_however_slow_and_over_two_values() {
+        let mut h = H::default();
+        let mut now = 0;
+        let g = Coalesce::Gesture(7);
+        for (name, from, to) in [("x", 0, 1), ("y", 10, 11), ("x", 1, 2), ("y", 11, 12)] {
+            h.push(value("n", name, from, to, g), now);
+            h.force_close_macro();
+            now += 5_000; // a pause far past the merge window
+            h.tick(now, 0);
+        }
+        assert_eq!(h.undo_len(), 1);
+        assert_eq!(h.top().unwrap().redo_ops(), vec![2, 12]);
+        assert_eq!(h.top().unwrap().undo_ops(), vec![10, 0], "what each was before the gesture");
+        // The next gesture is a step of its own.
+        h.push(value("n", "x", 2, 3, Coalesce::Gesture(8)), now);
+        h.force_close_macro();
+        assert_eq!(h.undo_len(), 2);
+    }
+
+    #[test]
+    fn another_edit_in_the_middle_of_a_gesture_is_its_own_step() {
+        let mut h = H::default();
+        let g = Coalesce::Gesture(7);
+        h.push(value("n", "x", 0, 1, g), 0);
+        h.force_close_macro();
+        h.push(value("n", "z", 0, 9, Coalesce::Window), 1); // an agent
+        h.force_close_macro();
+        h.push(value("n", "x", 1, 2, g), 2);
+        h.force_close_macro();
+        assert_eq!(h.undo_len(), 3);
+        assert!(h.undo_entries().all(|e| e.changes.len() == 1));
+    }
+
+    #[test]
+    fn a_dropped_gesture_leaves_no_step_and_a_clean_document() {
+        let mut h = H::default();
+        h.mark_clean();
+        for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+            h.push(value("n", "x", from, to, Coalesce::Gesture(3)), 0);
+            h.force_close_macro();
+        }
+        assert!(!h.drop_gesture(4), "not that one");
+        assert!(h.drop_gesture(3));
+        assert_eq!((h.undo_len(), h.is_dirty()), (0, false));
+        assert!(!h.drop_gesture(3), "only once");
     }
 
     #[test]

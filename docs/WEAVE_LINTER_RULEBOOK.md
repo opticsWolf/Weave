@@ -71,6 +71,9 @@ python -m weave_lint widget path/to/widget.py
 | **WVW7xx** | Context menus & proxy | QMenu, popup positioning |
 | **WVW8xx** | Sizing & layout | Collapsing buttons, splitters (shared with WV605–WV607) |
 
+The `WLxxx` rules are those of the Rust linter, `weave-lint`, which checks node
+declarations. `weave-lint --help` says how to run it.
+
 ---
 
 ## Node Rules (WVxxx)

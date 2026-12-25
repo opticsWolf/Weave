@@ -1,0 +1,15 @@
+{
+  "format": "weave-control-view-1",
+  "root": { "column": [
+    { "row": [
+      { "label": "Range" },
+      { "value": { "text": "{low:.0} – {high:.0} %" }, "align": "end" }
+    ] },
+    { "slider": { "bind": "low" } },
+    { "slider": { "bind": "high" } },
+    { "row": [
+      { "progress": { "bind": "level", "from": [0, 100] }, "grow": 1 },
+      { "button": { "press": "reset" } }
+    ] }
+  ] }
+}

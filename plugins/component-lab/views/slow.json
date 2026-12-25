@@ -1,0 +1,10 @@
+{
+  "format": "weave-control-view-1",
+  "root": { "column": [
+    { "row": [ { "label": "While dragging" }, { "value": "{live:.2}", "align": "end" } ] },
+    { "slider": { "bind": "live" } },
+    { "row": [ { "label": "On release" }, { "value": "{late:.2}", "align": "end" } ] },
+    { "slider": { "bind": "late" }, "commit": "release" },
+    { "row": [ { "label": "Sum" }, { "tag": { "text": "{sum}" }, "align": "end" } ] }
+  ] }
+}

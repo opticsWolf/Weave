@@ -82,8 +82,16 @@ pub enum MenuTarget {
     File,
     /// A form field (`weave_view::field_menu`); *can_paste*: the clipboard
     /// held text when it opened; *text*: its text box, if it has one;
-    /// *row*: a permission tree's selected path, if any.
-    Field { node: String, field: String, can_paste: bool, text: Option<TextBox>, row: Option<String> },
+    /// *row*: a permission tree's selected path, if any; *without*: its value
+    /// without the graph point it opened on.
+    Field {
+        node: String,
+        field: String,
+        can_paste: bool,
+        text: Option<TextBox>,
+        row: Option<String>,
+        without: Option<J>,
+    },
 }
 
 /// What a field's text box allowed when its menu opened.
@@ -118,6 +126,8 @@ pub enum MenuItem {
         kind: String,
         port: String,
     },
+    /// Give the target field this value.
+    SetField(J),
     /// Remove the target port's wires.
     Disconnect,
     /// Remove the target wire.
@@ -731,6 +741,12 @@ pub enum MenuCommand {
         name: String,
         command: FieldCommand,
     },
+    /// A new value for field (*uid*, *name*).
+    SetField {
+        uid: String,
+        name: String,
+        value: J,
+    },
     /// An edit of field (*uid*, *name*)'s text box.
     Text {
         uid: String,
@@ -1093,8 +1109,17 @@ impl<'a> MenuSnapshot<'a> {
                 vec![Entry::new("Delete Wire", MenuItem::DeleteWire, "menu:delete-wire").icon("trash").row()]
             }
             MenuTarget::File => self.file_rows(),
-            MenuTarget::Field { node, field, can_paste, text, row } => {
-                self.field_rows(node, field, *can_paste, *text, row.as_deref())
+            MenuTarget::Field { node, field, can_paste, text, row, without } => {
+                let mut rows = Vec::new();
+                if let Some(value) = without {
+                    let item = MenuItem::SetField(value.clone());
+                    rows.push(
+                        Entry::new("Remove Point", item, "menu:field:remove-point").icon("trash").row(),
+                    );
+                    rows.push(Row::Separator);
+                }
+                rows.extend(self.field_rows(node, field, *can_paste, *text, row.as_deref()));
+                rows
             }
             MenuTarget::Drop { node, port, output } => self.drop_rows(node, port, *output, &menu.query),
         };
@@ -1453,7 +1478,7 @@ fn picked(
         M::NewSession | M::OpenSession | M::SaveSession | M::SaveSessionAs | M::OpenRecent(_) => {
             (session_command(item, snap).map(MenuCommand::Session), Closes::Before)
         }
-        M::Text(_) | M::AddFor | M::Action(_) | M::Field(_) => target_command(item, menu),
+        M::Text(_) | M::AddFor | M::Action(_) | M::Field(_) | M::SetField(_) => target_command(item, menu),
         M::AddInspector
         | M::TogglePanel(_)
         | M::ToggleExtPanel(_)
@@ -1499,6 +1524,9 @@ fn target_command(item: MenuItem, menu: &CanvasMenu) -> (Option<MenuCommand>, Cl
         }
         MenuItem::AddFor => (add_for(menu), Closes::Never),
         MenuItem::Action(id) => (Some(MenuCommand::Action(id)), Closes::Before),
+        MenuItem::SetField(value) => {
+            (field.map(|(uid, name)| MenuCommand::SetField { uid, name, value }), Closes::After)
+        }
         MenuItem::Field(command) => {
             (field.map(|(uid, name)| MenuCommand::Field { uid, name, command }), Closes::After)
         }
@@ -1630,8 +1658,9 @@ pub struct MenuController {
     focus: Option<gpui_kit::FocusHandle>,
     /// Where the right button went down (a click there opens a menu).
     pub(crate) right_down: Option<Point>,
-    /// The form row (node, field) the right button went down on.
-    pub(crate) right_field: Option<(String, String)>,
+    /// The form row (node, field) the right button went down on, and the
+    /// field's value without the graph point the press was on.
+    pub(crate) right_field: Option<(String, String, Option<J>)>,
     /// The group member whose caption the open menu's Set Header Color
     /// colours (right-clicked with its caption showing).
     pub(crate) color_member: Option<String>,

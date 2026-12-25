@@ -98,6 +98,13 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
+    ("WL131", Severity::Warning, "a control view with an unknown format, part, shape or property"),
+    ("WL132", Severity::Error, "a control view that names a missing control, or one of the wrong kind"),
+    ("WL133", Severity::Error, "a component owns a missing control, itself, or one another has"),
+    ("WL134", Severity::Warning, "an owned control its view does not show"),
+    ("WL135", Severity::Error, "a control view types into the same control twice"),
+    ("WL136", Severity::Error, "a control view over a limit, or with values that need each other"),
+    ("WL137", Severity::Warning, "a drawing or handle without a label"),
     ("WL140", Severity::Error, "the dynamic structure contradicts itself"),
     ("WL141", Severity::Error, "a structure fact contradicts the declaration"),
     ("WL150", Severity::Warning, "missing metadata"),
@@ -350,6 +357,7 @@ fn controls(cx: &mut Ctx<'_>) {
             cx.fix("declare it as a control kind (R7) so other front ends can render it");
         }
         role(cx, i, c, name, &inputs);
+        component(cx, i, c, name);
         numbers(cx, i, c);
         choice(cx, i, c);
         default_type(cx, i, c);
@@ -420,6 +428,37 @@ fn controls(cx: &mut Ctx<'_>) {
                     format!("show_when trigger {:?} is not a value control", sw.control),
                 ),
             }
+        }
+    }
+}
+
+/// An extension control's `view` and `owns`. What is wrong with them never
+/// keeps a node from working: it shows its ordinary rows.
+fn component(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl, name: &str) {
+    let loc = control_location(i, c);
+    let Some(view) = &c.view else {
+        if c.owns.is_some() {
+            cx.add("WL134", Severity::Warning, &loc, "owns controls, and has no view to show them in");
+        }
+        return;
+    };
+    if !is_extension_control_kind(&c.kind) {
+        cx.add("WL131", Severity::Warning, &loc, format!("a {} control has no view", c.kind));
+        cx.fix("an extension control's kind is x-<vendor>.<kind>");
+        return;
+    }
+    let (read, mut problems) = weave_component::read(view);
+    if let Some(read) = read {
+        let rows: Vec<J> =
+            cx.decl.controls.iter().map(|c| serde_json::to_value(c).unwrap_or(J::Null)).collect();
+        problems.extend(weave_component::check(&read, name, &rows));
+    }
+    for p in problems {
+        let severity = RULES.iter().find(|r| r.0 == p.rule).map_or(Severity::Error, |r| r.1);
+        let at = if p.path.is_empty() { "view".to_string() } else { format!("view {}", p.path) };
+        cx.add(p.rule, severity, &loc, format!("{at}: {}", p.message));
+        if p.fatal {
+            cx.fix("until then the node shows its ordinary rows");
         }
     }
 }
@@ -1406,6 +1445,31 @@ mod tests {
     #[test]
     fn a_clean_declaration_has_no_findings() {
         assert_eq!(lint(&clean(), &Options::default()), vec![]);
+    }
+
+    #[test]
+    fn a_control_view_is_checked_against_the_node() {
+        let with = |view: J, owns: &[&str]| {
+            let mut d = clean();
+            d.controls.push(ControlDecl {
+                kind: "x-lab.mix".into(),
+                name: Some("mix".into()),
+                role: Some("DISPLAY".into()),
+                datatype: Some("any".into()),
+                persisted: Some(false),
+                view: Some(json!({"format": "weave-control-view-1", "root": view})),
+                owns: Some(owns.iter().map(|s| s.to_string()).collect()),
+                ..Default::default()
+            });
+            d.state.signature = d.signature();
+            lint(&d, &Options::default())
+        };
+        let fine = json!({"column": [{"slider": {"bind": "a"}}, {"segmented": {"bind": "mode"}}]});
+        assert_eq!(with(fine.clone(), &["a", "mode"]), vec![]);
+        assert_eq!(rules(&with(fine, &["a", "mode", "n"])), ["WL134"], "n is not in the view");
+        let wrong = with(json!({"slider": {"bind": "mode"}}), &[]);
+        assert_eq!((rules(&wrong), wrong[0].severity), (vec!["WL132".to_string()], Severity::Error));
+        assert!(wrong[0].message.contains("root.slider"), "{}", wrong[0].message);
     }
 
     #[test]

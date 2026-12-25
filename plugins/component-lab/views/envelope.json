@@ -1,0 +1,40 @@
+{
+  "format": "weave-control-view-1",
+  "ui": { "numbers": false },
+  "let": {
+    "ax":     { "map": "attack",  "from": [0, 2000], "to": [0, 70] },
+    "dx":     { "map": "decay",   "from": [0, 2000], "to": [0, 70] },
+    "rx":     { "map": "release", "from": [0, 5000], "to": [0, 70] },
+    "sy":     { "map": "sustain", "from": [0, 1],    "to": [90, 6] },
+    "dx_end": { "add": ["let:ax", "let:dx"] },
+    "hold":   { "add": ["let:dx_end", 30] },
+    "end":    { "add": ["let:hold", "let:rx"] }
+  },
+  "root": { "column": [
+    { "draw": {
+      "size": [240, 96], "fit": "stretch_x", "label": "Envelope",
+      "shapes": [
+        { "grid": { "x": 40, "y": 28 }, "stroke": "border" },
+        { "area": { "base": 90, "points": [
+            [0, 90], ["let:ax", 6], ["let:dx_end", "let:sy"], ["let:hold", "let:sy"], ["let:end", 90] ] },
+          "fill": "accent", "opacity": 0.2 },
+        { "polyline": { "points": [
+            [0, 90], ["let:ax", 6], ["let:dx_end", "let:sy"], ["let:hold", "let:sy"], ["let:end", 90] ] },
+          "stroke": "accent", "width": 2 }
+      ],
+      "handles": [
+        { "id": "attack", "at": ["let:ax", 6], "label": "Attack",
+          "drag": { "x": { "bind": "attack", "per": [70, 2000] } } },
+        { "id": "decay", "at": ["let:dx_end", "let:sy"], "label": "Decay and sustain",
+          "drag": { "x": { "bind": "decay", "per": [70, 2000] },
+                    "y": { "bind": "sustain", "per": [84, -1.0] } } },
+        { "id": "release", "at": ["let:end", 90], "label": "Release",
+          "drag": { "x": { "bind": "release", "per": [70, 5000] } } }
+      ]
+    } },
+    { "section": { "title": "Numbers", "open": "ui:numbers", "children": [
+      { "row": [ { "number": { "bind": "attack" },  "grow": 1 }, { "number": { "bind": "decay" },   "grow": 1 } ] },
+      { "row": [ { "number": { "bind": "sustain" }, "grow": 1 }, { "number": { "bind": "release" }, "grow": 1 } ] }
+    ] } }
+  ] }
+}

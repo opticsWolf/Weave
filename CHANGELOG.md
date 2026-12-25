@@ -20,6 +20,26 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   canvas menu: on its class under Browse Nodes, and on its nodes that name no
   icon of their own.
 
+### Controls from plugins
+
+- A plugin can bring a control of its own without code in Weave: it describes
+  one (`view` in `weave-declaration 2.1-draft`), and Weave draws it with Lace's
+  widgets, or as a drawing with handles to drag. Its values stay ordinary
+  controls, so undo, wires and agents work as before, and a Weave that does not
+  know the format shows the ordinary rows. See
+  [`docs/PLUGIN_COMPONENTS_PLAN.md`](docs/PLUGIN_COMPONENTS_PLAN.md).
+- A node, its inspector and its mirrors show a component's drag in the same
+  frame, and open its sections and tabs together. Such a drag is one undo step,
+  however slow, and Esc takes it back (`param.drag` in `weave-control
+  1.1-draft`).
+- `weave-lint` checks descriptions (WL131 to WL137). A mistake in one does not
+  stop its plugin from loading.
+- Such a drawing can be a graph with points to edit: drag one, double-click to
+  add one, Delete or right-click to remove it. The points are the rows of an
+  ordinary table control.
+- `plugins/component-lab` has nine nodes to try all this on. It is not part of
+  a release.
+
 ### Canvas and themes
 
 - `weave-gpui` has an icon: Weave's logo, in the program and its windows on

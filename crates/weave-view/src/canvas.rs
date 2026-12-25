@@ -22,6 +22,7 @@ use crate::graph::{GraphModel, NodeView, Stale, WireView};
 
 mod gesture;
 mod hit;
+pub mod live_edit;
 mod measure;
 mod viewport;
 
@@ -296,6 +297,10 @@ pub struct CanvasView<C: Client> {
     pub background: bool,
     body_measure: Option<BodyMeasure>,
     control_measure: Option<ControlMeasure>,
+    /// The components' views, each read once.
+    views: crate::component::Views,
+    /// The value being dragged, and the components' open sections and tabs.
+    live: live_edit::LiveEdits,
 }
 
 impl<C: Client> CanvasView<C> {
@@ -329,6 +334,8 @@ impl<C: Client> CanvasView<C> {
             background: true,
             body_measure: None,
             control_measure: None,
+            views: Default::default(),
+            live: Default::default(),
         };
         // weave-control 1.1-draft; a server without it leaves every port open.
         if let Ok(t) = view.client.call("types.connects", json!({})) {
@@ -612,6 +619,7 @@ impl<C: Client> CanvasView<C> {
         self.graph.stack.clear();
         self.gesture = Gesture::Idle;
         self.guides.clear();
+        self.live = Default::default();
         measure::relayout(self);
         Ok(())
     }
@@ -630,6 +638,7 @@ impl<C: Client> CanvasView<C> {
                 }
             }
             self.selection.retain(|u| self.graph.nodes.contains_key(u));
+            self.retain_live();
             measure::relayout(self);
         }
         Ok(stale)
@@ -661,21 +670,21 @@ impl<C: Client> CanvasView<C> {
     }
 
     /// A node's form: its declaration's rows (a dynamic node's rows for
-    /// its current shape) with its current values and what its displays
-    /// show now.
+    /// its current shape) with its current values, a value being dragged in
+    /// place of the node's, and what its displays show now. Every place the
+    /// node shows in draws this one form.
     pub fn form(&self, uid: &str) -> Option<Form> {
         let node = self.graph.nodes.get(uid)?;
         let decl = self.kinds.get(&node.kind)?;
-        let form = match &node.controls {
-            Some(rows) => {
-                let mut shaped = decl.clone();
-                shaped["controls"] = J::Array(rows.clone());
-                Form::from_declaration(&shaped)
-            }
-            None => Form::from_declaration(decl),
+        let rows = match &node.controls {
+            Some(rows) => rows.as_slice(),
+            None => decl["controls"].as_array().map(Vec::as_slice).unwrap_or_default(),
         };
+        let mut form = Form::from_rows(rows);
+        self.views.fit(&node.kind, rows, &mut form);
+        let dragged = self.live.over(uid, &node.params);
         Some(
-            form.with_params(&node.params)
+            form.with_params(dragged.as_deref().unwrap_or(&node.params))
                 .with_displays(&node.displays, node.described)
                 .with_progress_except(node.progress, &node.explicit_displays),
         )
@@ -1162,10 +1171,13 @@ impl<C: Client> CanvasView<C> {
         crate::minimap::MapTransform::fit(ext, frame)
     }
 
-    /// Drop the gesture under way (a wire being drawn, a band), as Esc does.
+    /// Drop the gesture under way (a wire being drawn, a band, a value being
+    /// dragged), as Esc does.
     pub fn cancel(&mut self) {
         self.gesture = Gesture::Idle;
         self.guides.clear();
+        // Nothing to say it to: the node's own value shows again either way.
+        let _ = self.cancel_drag();
     }
 
     /// Remove the selected nodes (one step).
@@ -1181,12 +1193,14 @@ impl<C: Client> CanvasView<C> {
     }
 
     pub fn undo(&mut self) -> Result<bool, ViewError> {
+        self.cancel_drag()?;
         let done = self.client.call("history.undo", json!({}))?["done"].as_bool().unwrap_or(false);
         self.sync()?;
         Ok(done)
     }
 
     pub fn redo(&mut self) -> Result<bool, ViewError> {
+        self.cancel_drag()?;
         let done = self.client.call("history.redo", json!({}))?["done"].as_bool().unwrap_or(false);
         self.sync()?;
         Ok(done)

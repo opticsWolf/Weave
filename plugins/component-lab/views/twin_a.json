@@ -1,0 +1,7 @@
+{
+  "format": "weave-control-view-1",
+  "ui": { "open": true },
+  "root": { "section": { "title": "First", "open": "ui:open", "children": [
+    { "slider": { "bind": "a" } }, { "value": "first: {a:.2}" }
+  ] } }
+}

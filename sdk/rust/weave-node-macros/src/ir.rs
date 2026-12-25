@@ -154,6 +154,16 @@ pub struct ListHints {
     pub checkable: Option<bool>,
 }
 
+/// How an extension control draws the node's other controls.
+#[derive(Default)]
+pub struct ViewHints {
+    /// The file its `weave-control-view-1` is in, as `include_str!` finds it.
+    pub view: Option<LitStr>,
+    /// The controls it shows in place of their own rows.
+    pub owns: Option<Expr>,
+    pub tall: Option<bool>,
+}
+
 /// The hints only a display control has.
 #[derive(Default)]
 pub struct DisplayHints {
@@ -181,6 +191,7 @@ pub struct ValueControl {
     pub number: NumberHints,
     pub text: TextHints,
     pub list: ListHints,
+    pub view: ViewHints,
     pub enabled: Option<bool>,
     pub on_click: Option<HookTarget>,
 }

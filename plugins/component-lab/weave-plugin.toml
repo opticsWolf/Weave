@@ -1,0 +1,25 @@
+# Component Lab: test nodes for controls a plugin describes and Weave draws.
+#
+# Not for release. To try it, from the repository's root:
+#
+#   cargo build -p component-lab --features process
+#   cargo run -p weave-gpui --features plugins -- --plugins plugins/component-lab
+#
+# then allow it in the Plugins dialog. The nodes are under Component Lab.
+
+format = "weave-plugin 1.1"
+
+[plugin]
+publisher = "local"
+id = "component_lab"
+version = "0.1.0"
+weave = ">=0.3, <0.4"
+name = "Component Lab"
+license = "AGPL-3.0-only"
+
+[[component]]
+id = "component_lab.nodes"
+provider = "process"
+path = "../../target/debug/component-lab-process.exe"
+contract = "weave-node 2.0"
+nodes = ["LabRange", "LabMixer", "LabEnvelope", "LabData", "LabSlow", "LabTwins", "LabPad", "LabCurve", "LabBroken"]

@@ -6,6 +6,7 @@ members = [
   # `default-members` like `weave-gpui-ext`.
   "crates/weave-agent-ui",
   "crates/weave-array",
+  "crates/weave-component",
   "crates/weave-contracts",
   "crates/weave-control",
   "crates/weave-core",
@@ -22,6 +23,7 @@ members = [
   "crates/weave-view",
   "plugins/veil-kernels",
   "plugins/weave-polars",
+  "plugins/component-lab",
   "plugins/demo-kernels",
   "sdk/rust/weave-node",
   "sdk/rust/weave-node-macros",
@@ -38,6 +40,7 @@ exclude = ["tools/agent_eval/driver"]
 # would drag GPUI and Lace into the bare default set.
 default-members = [
   "crates/weave-array",
+  "crates/weave-component",
   "crates/weave-contracts",
   "crates/weave-control",
   "crates/weave-core",
@@ -53,6 +56,7 @@ default-members = [
   "crates/weave-view",
   "plugins/veil-kernels",
   "plugins/weave-polars",
+  "plugins/component-lab",
   "plugins/demo-kernels",
   "sdk/rust/weave-node",
   "sdk/rust/weave-node-macros",

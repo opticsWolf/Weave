@@ -142,6 +142,23 @@ impl Compute for Gain {
 weave_node::export!(Gain);
 ```
 
+#### A control of your own (draft)
+
+A node can show several of its controls as one component: sliders, tabs and
+groups, or a drawing with handles. You describe it in JSON, Weave draws it.
+
+```rust
+#[param(kind = "x-acme.range", role = "DISPLAY",
+        owns = &["low", "high"], view = "../views/range.json")]
+range: Json,
+```
+
+`owns` names the controls that get no row of their own. The format is in
+[`docs/PLUGIN_COMPONENTS_PLAN.md`](../docs/PLUGIN_COMPONENTS_PLAN.md), and
+[`plugins/component-lab`](../plugins/component-lab) has nine nodes to copy from.
+`weave-lint` checks a view (WL131 to WL137). Unlike other errors, one in a view
+does not stop the plugin from loading: the node shows its ordinary rows.
+
 ### Python: `sdk/python`
 
 ```python

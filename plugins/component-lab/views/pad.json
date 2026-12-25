@@ -1,0 +1,44 @@
+{
+  "format": "weave-control-view-1",
+  "let": {
+    "px": { "map": "x", "from": [-1, 1], "to": [10, 190] },
+    "py": { "map": "y", "from": [-1, 1], "to": [110, 10] }
+  },
+  "root": { "row": [
+    { "draw": {
+      "size": [200, 120], "label": "Pad",
+      "shapes": [
+        { "rect": { "at": [0, 0], "size": [200, 120], "radius": 6 }, "stroke": "border", "fill": "surface" },
+        { "line": { "from": [100, 6], "to": [100, 114] }, "stroke": "border" },
+        { "line": { "from": [6, 60], "to": [194, 60] }, "stroke": "border" },
+        { "each": { "in": "display:trail", "shapes": [
+          { "ellipse": { "center": ["item:x", "item:y"], "radius": [2, 2] }, "fill": "muted", "opacity": 0.6 }
+        ] } },
+        { "arc": { "center": ["let:px", "let:py"], "radius": 14, "start": 0, "sweep": { "mul": [{ "map": "size", "from": [0, 1], "to": [0, 360] }, 1] } },
+          "stroke": "accent", "width": 2 },
+        { "text": { "at": [194, 112], "text": "{x:.2}, {y:.2}", "anchor": "end", "size": "small" }, "fill": "muted" }
+      ],
+      "handles": [
+        { "id": "point", "at": ["let:px", "let:py"], "label": "Position",
+          "drag": { "x": { "bind": "x", "per": [180, 2] }, "y": { "bind": "y", "per": [100, -2] } } }
+      ]
+    }, "grow": 1 },
+    { "draw": {
+      "size": [60, 120], "label": "Presets",
+      "shapes": [
+        { "rect": { "at": [2, 2], "size": [56, 56], "radius": 4 }, "stroke": "border", "fill": "surface" },
+        { "rect": { "at": [2, 62], "size": [56, 56], "radius": 4 }, "stroke": "border", "fill": "surface" },
+        { "rect": { "at": [2, 2], "size": [56, 56], "radius": 4 }, "stroke": "accent", "width": 2, "when": { "bind": "preset", "is": "soft" } },
+        { "rect": { "at": [2, 62], "size": [56, 56], "radius": 4 }, "stroke": "accent", "width": 2, "when": { "bind": "preset", "is": "hard" } },
+        { "text": { "at": [30, 30], "text": "Soft", "anchor": "center" } },
+        { "text": { "at": [30, 90], "text": "Hard", "anchor": "center" } }
+      ],
+      "handles": [
+        { "id": "soft", "region": { "rect": { "at": [2, 2], "size": [56, 56] } }, "label": "Soft preset",
+          "on_click": { "set": { "preset": "soft" }, "press": "load" } },
+        { "id": "hard", "region": { "rect": { "at": [2, 62], "size": [56, 56] } }, "label": "Hard preset",
+          "on_click": { "set": { "preset": "hard" }, "press": "load" } }
+      ]
+    } }
+  ] }
+}

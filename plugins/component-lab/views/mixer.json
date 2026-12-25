@@ -1,0 +1,35 @@
+{
+  "format": "weave-control-view-1",
+  "ui": { "tab": 0, "more": false },
+  "min_width": 260,
+  "root": { "column": [
+    { "row": [
+      { "tag": { "text": "muted", "tone": "warning" }, "when": { "bind": "mute", "is": true } },
+      { "tag": { "text": "{mode}", "tone": "accent" }, "when": { "bind": "mute", "is": false } },
+      { "value": { "text": "{name}" }, "align": "end" }
+    ] },
+    { "tabs": { "bind": "ui:tab", "pages": [
+      { "title": "Channels", "children": [
+        { "group": { "title": "Gain", "children": [
+          { "row": [
+            { "column": [ { "dial": { "bind": "left" }, "align": "center" }, { "value": "{left:.1} dB", "align": "center" } ], "grow": 1 },
+            { "column": [ { "dial": { "bind": "right" }, "align": "center" }, { "value": "{right:.1} dB", "align": "center" } ], "grow": 1 },
+            { "progress": { "bind": "peak", "shape": "ring" } }
+          ], "enabled": { "bind": "mute", "is": false } }
+        ] } },
+        { "segmented": { "bind": "mode" } }
+      ] },
+      { "title": "Master", "children": [
+        { "row": [ { "label": "Name" }, { "text": { "bind": "name" }, "grow": 1 } ] },
+        { "row": [ { "switch": { "bind": "mute" } }, { "checkbox": { "bind": "limit" } } ] },
+        { "row": [ { "label": "Ceiling" }, { "number": { "bind": "ceiling" }, "grow": 1 } ],
+          "when": { "bind": "limit", "is": true } }
+      ] }
+    ] } },
+    { "section": { "title": "More", "open": "ui:more", "children": [
+      { "row": [ { "label": "Shape" }, { "choice": { "bind": "shape" }, "grow": 1 } ] },
+      { "separator": {} },
+      { "label": "This place is a {ui:place}." }
+    ] } }
+  ] }
+}

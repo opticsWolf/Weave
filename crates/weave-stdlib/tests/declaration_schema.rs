@@ -18,8 +18,9 @@ use weave_core::declaration::{
 };
 
 fn schema() -> J {
-    let rev = weave_contracts::current("weave-declaration")
-        .or_else(|| weave_contracts::revisions("weave-declaration").last())
+    // The newest one, a draft too: the type is what the next revision has.
+    let rev = weave_contracts::revisions("weave-declaration")
+        .max_by_key(|r| (r.major, r.minor))
         .expect("a weave-declaration revision");
     serde_json::from_str(rev.file("declaration.schema.json").expect("declaration.schema.json")).unwrap()
 }
@@ -114,6 +115,9 @@ fn full() -> Declaration {
             effect: Some("recompute".into()),
             enabled: Some(true),
             widget_class: Some("W".into()),
+            tall: Some(true),
+            view: Some(json!({"format": "weave-control-view-1", "root": {"label": "a"}})),
+            owns: Some(vec!["a".into()]),
         }],
         structure: StructureDecl {
             keys: vec!["c".into()],

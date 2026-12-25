@@ -1367,6 +1367,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 
 [[package]]
+name = "component-lab"
+version = "0.3.0"
+dependencies = [
+ "weave-core",
+ "weave-lint",
+ "weave-node",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9500,6 +9509,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-component"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "weave-contracts"
 version = "0.3.0"
 dependencies = [
@@ -9571,6 +9587,7 @@ dependencies = [
 name = "weave-gpui"
 version = "0.3.0"
 dependencies = [
+ "component-lab",
  "embed-resource",
  "gpui-kit",
  "lace-gpui",
@@ -9609,6 +9626,7 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
+ "weave-component",
  "weave-core",
  "weave-numpy",
  "weave-polars",
@@ -9753,8 +9771,11 @@ dependencies = [
 name = "weave-view"
 version = "0.3.0"
 dependencies = [
+ "component-lab",
  "serde_json",
+ "weave-component",
  "weave-control",
+ "weave-core",
  "weave-protocol",
 ]
 

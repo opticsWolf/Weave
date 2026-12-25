@@ -445,6 +445,18 @@ pub struct ControlDecl {
     /// A probed control's widget class, when its kind is `widget`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub widget_class: Option<String>,
+    /// An extension control drawn in a tall row, as a table is; none is one
+    /// field row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tall: Option<bool>,
+    /// How an extension control is drawn from the node's other controls
+    /// (`weave-control-view-1`): data a front end reads, never code. One that
+    /// does not know it draws the ordinary rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<J>,
+    /// The controls the `view` shows, which get no row of their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owns: Option<Vec<String>>,
 }
 
 impl ControlDecl {

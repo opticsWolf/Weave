@@ -197,7 +197,7 @@ fn required_scope(method: &str) -> Option<&'static str> {
         "graph.apply" | "node.add" | "node.remove" | "wire.connect" | "wire.disconnect" | "param.set"
         | "node.rename" | "node.set_state" | "node.move" | "node.resize" | "node.minimize" | "node.color"
         | "port.add" | "port.remove" | "group.create" | "group.remove" | "group.update"
-        | "param.remember" | "history.undo" | "history.redo" => Some("edit"),
+        | "param.remember" | "param.drag" | "history.undo" | "history.redo" => Some("edit"),
         _ => None,
     }
 }

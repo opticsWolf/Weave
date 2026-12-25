@@ -183,6 +183,13 @@ fn step(
             let then = context_menu(&mut menu_parts!(w), p, cx);
             (true, then)
         }
+        MenuCommand::SetField { uid, name, value } => {
+            let field = crate::inspector_pane::menu_field(&w.canvas, &w.extensions, &uid, &name);
+            if let Some((field, _)) = field {
+                w.edit_field(&uid, &field, value, cx);
+            }
+            (true, Vec::new())
+        }
         // A form edit is one `param.set`, which the canvas sends.
         MenuCommand::Field { uid, name, command } => {
             let edit = field_command(&mut menu_parts!(w), (&uid, &name), &command, cx);
@@ -350,7 +357,7 @@ fn context_menu(parts: &mut MenuParts<'_>, p: Point, cx: &mut Context<WeaveWindo
 /// The field menu's target, when the right button went down on a form row
 /// with a field menu.
 fn field_target(parts: &mut MenuParts<'_>, cx: &mut Context<WeaveWindow>) -> Option<MenuTarget> {
-    let (node, field) = parts.menus.right_field.take()?;
+    let (node, field, without) = parts.menus.right_field.take()?;
     crate::inspector_pane::menu_field(parts.canvas, parts.extensions, &node, &field)?;
     let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
     let text = parts.edits.inputs.get(&FieldKey::node(&node, &field)).map(|state| {
@@ -363,7 +370,7 @@ fn field_target(parts: &mut MenuParts<'_>, cx: &mut Context<WeaveWindow>) -> Opt
         }
     });
     let row = parts.inspector.selected_path(&node, &field, cx);
-    Some(MenuTarget::Field { node, field, can_paste, text, row })
+    Some(MenuTarget::Field { node, field, can_paste, text, row, without })
 }
 
 /// On a group member with its caption showing (not on the group's own

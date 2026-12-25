@@ -202,6 +202,14 @@ fn value_control(control: &ValueControl) -> Tokens {
     let columns = kind_hint_expr(&control.list.columns, kind, &["table"], quote!(::weave_node::json!([])));
     let editable = kind_hint_bool(&control.list.editable, kind, &["table", "list"], true);
     let checkable = kind_hint_bool(&control.list.checkable, kind, &["tree"], false);
+    // Read where the node's source is, so a mistake in the file is found by
+    // the crate's own tests and not by whoever loads the plugin.
+    let view = match &control.view.view {
+        Some(file) => quote!(::weave_node::view_json(#file, include_str!(#file))),
+        None => quote!(::weave_node::Json::Null),
+    };
+    let owns = expr_json(&control.view.owns, quote!(::weave_node::Json::Null));
+    let tall = opt_json_bool(&control.view.tall);
     let enabled = opt_json_bool(&control.enabled);
     let on_click = match &control.on_click {
         Some(target) => {
@@ -220,6 +228,7 @@ fn value_control(control: &ValueControl) -> Tokens {
         "debounce_ms": #debounce_ms, "language": #language, "columns": #columns,
         "editable": #editable, "checkable": #checkable,
         "enabled": #enabled, "on_click": #on_click,
+        "tall": #tall, "owns": #owns, "view": #view,
     }), #choices))
 }
 

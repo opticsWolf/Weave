@@ -49,6 +49,7 @@ embed-resource = "3"
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 weave-core = { path = "../../crates/weave-core" }
+component-lab = { path = "../../plugins/component-lab" }
 
 [[bin]]
 name = "weave-gpui"

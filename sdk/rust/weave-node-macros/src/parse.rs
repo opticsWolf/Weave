@@ -16,7 +16,7 @@ use syn::{Data, DeriveInput, Expr, Fields, Lit, LitBool, LitStr, Type};
 use crate::ir::{
     ActionControl, ControlIr, DefaultIr, DisplayControl, DisplayHints, FieldIr, FieldRole, HookTarget,
     JsonLiteral, Label, LayoutIr, ListHints, NodeIr, NumberHints, PortIr, ProgressControl, ShowWhen,
-    TextHints, ValueControl, is_unit,
+    TextHints, ValueControl, ViewHints, is_unit,
 };
 
 /// Read one `#[derive(Node)]` struct.
@@ -270,6 +270,9 @@ struct FieldAttrs {
     on_click: Option<HookTarget>,
     enabled: Option<bool>,
     show_when: Option<ShowWhen>,
+    view: Option<LitStr>,
+    owns: Option<Expr>,
+    tall: Option<bool>,
     /// Whether a control key was written: `#[input(label = "...")]` is a
     /// bidirectional port, not a plain one.
     has_control: bool,
@@ -311,6 +314,9 @@ const FIELD_KEYS: &[Key<FieldAttrs>] = &[
     ("on_click", |a, m| set(&mut a.on_click, hook(&m)?)),
     ("enabled", |a, m| set(&mut a.enabled, flag(&m)?)),
     ("show_when", |a, m| set(&mut a.show_when, show_when(&m)?)),
+    ("view", |a, m| set(&mut a.view, lit_str(&m)?)),
+    ("owns", |a, m| set(&mut a.owns, expr(&m)?)),
+    ("tall", |a, m| set(&mut a.tall, flag(&m)?)),
 ];
 
 /// The keys that name a control kind, and the hints written inside them.
@@ -382,6 +388,9 @@ const CONTROL_KEYS: &[&str] = &[
     "on_click",
     "enabled",
     "show_when",
+    "view",
+    "owns",
+    "tall",
     "path",
     "code",
     "markdown",
@@ -605,6 +614,7 @@ fn value_control(name: &str, ty: &Type, role: FieldRole, attrs: &FieldAttrs) -> 
             editable: attrs.editable,
             checkable: attrs.checkable,
         },
+        view: ViewHints { view: attrs.view.clone(), owns: attrs.owns.clone(), tall: attrs.tall },
         enabled: attrs.enabled,
         on_click: attrs.on_click.clone(),
     }))

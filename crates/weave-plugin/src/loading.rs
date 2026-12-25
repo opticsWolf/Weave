@@ -288,7 +288,14 @@ pub(super) fn check_declarations(
     });
     let opts = weave_lint::Options { plugin: id.to_string(), known_types };
     let decls: Vec<Declaration> = started.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
-    out.extend(weave_lint::lint_all(&decls, &opts));
+    out.extend(weave_lint::lint_all(&decls, &opts).into_iter().map(|mut f| {
+        // A component that cannot be drawn is no reason to refuse the set:
+        // its node works, and shows its ordinary rows.
+        if matches!(f.rule.as_str(), "WL131" | "WL132" | "WL133" | "WL134" | "WL135" | "WL136" | "WL137") {
+            f.severity = f.severity.max(Severity::Warning);
+        }
+        f
+    }));
     if let Some(rel) = &planned.manifest.state_manifest {
         let file = planned.dir.join(rel);
         let read = std::fs::read_to_string(&file)

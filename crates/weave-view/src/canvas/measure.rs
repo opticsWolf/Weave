@@ -5,7 +5,8 @@
 //! metrics, then the layout rebuilt.
 
 use crate::client::Client;
-use crate::form::{Field, FormWidth};
+use crate::component::{Env, Measure, NodeSource, Place, State, View};
+use crate::form::{Field, Form, FormWidth};
 use crate::geometry::{Layout, Metrics, RowSize};
 
 use super::{BodyExtent, CanvasView};
@@ -70,11 +71,17 @@ impl<C: Client> FormSizer<'_, C> {
     /// widgets, and the rows that span the whole form.
     fn form_extent(&self, uid: &str) -> (f64, f64) {
         let m = self.m;
-        let fields = self.view.form(uid).map(|f| f.fields).unwrap_or_default();
+        let form = self.view.form(uid).unwrap_or_default();
         let mut row_h = 0.0_f64;
         let mut width = FormWidth::default();
-        for f in fields.iter().filter(|f| f.visible) {
-            let (_, row_height, widget_w) = self.field_extent(f);
+        for f in form.fields.iter().filter(|f| f.has_row()) {
+            let (row_height, widget_w) = match &f.component {
+                Some(view) if !self.has_renderer(f) => self.component_extent(uid, &form, f, view),
+                _ => {
+                    let (_, h, w) = self.field_extent(f);
+                    (h, w)
+                }
+            };
             row_h += row_height;
             width.add(f, m.form_char, widget_w);
         }
@@ -104,6 +111,28 @@ impl<C: Client> FormSizer<'_, C> {
             let total_h = if base_h > 0.0 { base_h + body_h } else { body_h + m.form_gap };
             (total_h, base_w.max(body_w))
         }
+    }
+
+    /// Whether the shell draws the extension control itself, whatever its
+    /// view says.
+    fn has_renderer(&self, f: &Field) -> bool {
+        self.view.control_measure.as_ref().is_some_and(|measure| measure(f).is_some())
+    }
+
+    /// How much room the component *f* of node *uid* takes: it depends on
+    /// the values of the other controls and on what is open in it.
+    fn component_extent(&self, uid: &str, form: &Form, f: &Field, view: &View) -> (f64, f64) {
+        let Some(node) = self.view.graph.nodes.get(uid) else { return (0.0, 0.0) };
+        let source = NodeSource { form, displays: &node.displays };
+        let closed = State::new();
+        let state = f.name.as_deref().and_then(|name| self.view.view_state(uid, name)).unwrap_or(&closed);
+        let env = Env::new(view, &source, state, Place::Node);
+        let field = |f: &Field| {
+            let (_, h, w) = self.field_extent(f);
+            (h, w)
+        };
+        Measure { form, env: &env, field_row: self.m.field_row, ch: self.m.form_char, field: &field }
+            .view(view)
     }
 
     /// How tall one visible field's row is, and how wide its widget is: what

@@ -1,0 +1,44 @@
+{
+  "format": "weave-control-view-1",
+  "ui": { "table": false },
+  "let": {
+    "at_x": { "map": "x", "from": [0, 1], "to": [8, 232] },
+    "at_y": { "map": "display:result", "from": [0, 1], "to": [132, 8] }
+  },
+  "root": { "column": [
+    { "draw": {
+        "size": [240, 140], "fit": "stretch_x", "label": "Curve",
+        "shapes": [
+          { "rect": { "at": [0, 0], "size": [240, 140], "radius": 4 }, "fill": "surface" },
+          { "line": { "from": [64, 8], "to": [64, 132] }, "stroke": "border" },
+          { "line": { "from": [120, 8], "to": [120, 132] }, "stroke": "border" },
+          { "line": { "from": [176, 8], "to": [176, 132] }, "stroke": "border" },
+          { "line": { "from": [8, 39], "to": [232, 39] }, "stroke": "border" },
+          { "line": { "from": [8, 70], "to": [232, 70] }, "stroke": "border" },
+          { "line": { "from": [8, 101], "to": [232, 101] }, "stroke": "border" },
+          { "area": { "base": 132, "points": { "each": "curve", "at": [
+              { "map": "item:0", "from": [0, 1], "to": [8, 232] },
+              { "map": "item:1", "from": [0, 1], "to": [132, 8] } ] } },
+            "fill": "accent", "opacity": 0.15 },
+          { "polyline": { "points": { "each": "curve", "at": [
+              { "map": "item:0", "from": [0, 1], "to": [8, 232] },
+              { "map": "item:1", "from": [0, 1], "to": [132, 8] } ] } },
+            "stroke": "accent", "width": 2 },
+          { "line": { "from": ["let:at_x", 132], "to": ["let:at_x", "let:at_y"] }, "stroke": "muted", "dash": [3, 3] },
+          { "ellipse": { "center": ["let:at_x", "let:at_y"], "radius": [3, 3] }, "fill": "text" }
+        ],
+        "handles": [
+          { "id": "curve", "label": "Point", "points": {
+              "in": "curve", "add": true, "remove": true, "min": 2, "max": 32, "lock_ends": true,
+              "x": { "item": 0, "from": [0, 1], "to": [8, 232], "step": 0.01 },
+              "y": { "item": 1, "from": [0, 1], "to": [132, 8], "step": 0.01 } } }
+        ]
+      },
+      "tooltip": "Drag a point. Double-click to add one, Delete or right-click to remove it." },
+    { "row": [
+      { "slider": { "bind": "x" }, "grow": 1 },
+      { "value": "{x:.2} \u2192 {result:.2}", "align": "end" }
+    ] },
+    { "section": { "title": "Points", "open": "ui:table", "children": [ { "field": "curve" } ] } }
+  ] }
+}

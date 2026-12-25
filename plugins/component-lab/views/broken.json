@@ -1,0 +1,7 @@
+{
+  "format": "weave-control-view-1",
+  "root": { "column": [
+    { "slider": { "bind": "no_such_control" } },
+    { "hologram": {} }
+  ] }
+}

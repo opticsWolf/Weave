@@ -55,6 +55,7 @@ node.table {} => [begin,take_events] err -32602 node.table: "uid" must be a stri
 node.collapse_ports {} => [begin,take_events,graph] err -32602 node.collapse_ports: "uid" must be a string
 session.clear {} => [begin,graph,graph,take_events,graph] ok
 group.update {} => [begin,take_events,graph] err -32602 group.update: "uid" must be a string
+param.drag {} => [begin,take_events,graph] err -32602 param.drag: "gesture" must be a number from 0
 param.remember {} => [begin,take_events,graph] err -32602 param.remember: "uid" must be a string
 fs.list {} => [begin,take_events] err -32602 fs.list: "uid" must be a string
 graph.start {} => [begin,runs_jobs,graph,take_events,graph] ok
@@ -95,6 +96,7 @@ node.timing {"uid":"nope"} => [begin,graph,take_events,graph] err -32000 no node
 node.table {"uid":"nope","name":"nope"} => [begin,graph,take_events] err -32000 no node with uid "nope"
 node.collapse_ports {"uid":"nope","collapsed":true} => [begin,graph,take_events,graph] err -32000 no node with uid "nope"
 group.update {"uid":"nope"} => [begin,graph,take_events,graph] err -32602 group.update: no group "nope"
+param.drag {"uid":"nope","name":"nope","value":null,"gesture":0} => [begin,graph,take_events,graph] err -32000 no node with uid "nope"
 param.remember {"uid":"nope","name":"nope"} => [begin,graph,take_events,graph] err -32000 no node with uid "nope"
 fs.list {"uid":"nope","name":"nope","path":"nope"} => [begin,graph,take_events] err -32000 no node with uid "nope"
 node.state {"uid":"nope"} => [begin,graph,take_events] err -32000 no node with uid "nope"
@@ -141,6 +143,7 @@ node.table {} => [begin,take_events] err -32601 node.table is in weave-control 1
 node.collapse_ports {} => [begin,take_events] err -32601 node.collapse_ports is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 session.clear {} => [begin,take_events] err -32601 session.clear is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 group.update {} => [begin,take_events] err -32601 group.update is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
+param.drag {} => [begin,take_events] err -32601 param.drag is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 param.remember {} => [begin,take_events] err -32601 param.remember is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 fs.list {} => [begin,take_events] err -32601 fs.list is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 graph.start {} => [begin,take_events] err -32601 graph.start is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
@@ -150,8 +153,8 @@ view.focus {} => [begin,take_events] err -32601 view.focus is in weave-control 1
 app.request_relaunch {} => [begin,take_events] err -32601 app.request_relaunch is in weave-control 1.1-draft; this server serves drafts only with WEAVE_CONTRACT_DRAFTS=1
 # the served tables, byte for byte
 weave.handshake 1.0: 1104 bytes, sha256 48d9ec07b1c209a9759401196c9662db99f63b358e17263dbfa1efd13ec5f4c1
-weave.handshake 1.1-draft: 1541 bytes, sha256 996fa21a0022ea4df13f1fa4cb45866f3d0cd361fdc1235f10af0115bcc3dd50
+weave.handshake 1.1-draft: 1554 bytes, sha256 c1c4ef0029225d489230258efbda852b0b1bac68ef5b58073433c367bf4029aa
 weave.methods 1.0: 11694 bytes, sha256 83c3e69754a8d480a1448ed27ec281df9b021ba5545b4d8e9f1a6b05063bc2bc
-weave.methods 1.0 + 1.1-draft: 27308 bytes, sha256 7961e2fe7340272562bd3c86ec9755b849c86b523b06c77b05fd5a2aacec69aa
+weave.methods 1.0 + 1.1-draft: 28167 bytes, sha256 e862a976a8e24a9a0639d94e233cb09c03fc409e3663cfa5b65c86c426971c90
 mcp tools/list 1.0: 13321 bytes, sha256 2c34c36dda37c700db1b04912057b30a549b3cf3335c4c87aafc3d19c0b63ee2
-mcp tools/list 1.0 + 1.1-draft: 28673 bytes, sha256 5727f101b44bab3eb0301caaad31b8e94d4db633c2df9b71f4f935faf5630058
+mcp tools/list 1.0 + 1.1-draft: 29561 bytes, sha256 1114750c058d8c4430bf19d4a4a94b922cbbcfb95530f355f0ad90f58c7d2f8e
