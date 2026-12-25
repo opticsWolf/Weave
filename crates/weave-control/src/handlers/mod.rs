@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn the_pre_dispatch_policy_is_the_one_the_dispatcher_replaced() {
         let names = served();
-        assert_eq!(names.len(), 64, "every built-in method has a row here");
+        assert_eq!(names.len(), 65, "every built-in method has a row here");
 
         let mut expected: HashMap<&'static str, &'static str> = names.iter().map(|n| (*n, "-")).collect();
         expected.insert("graph.evaluate", "wait:roots");
