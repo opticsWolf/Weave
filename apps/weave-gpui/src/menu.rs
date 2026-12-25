@@ -35,7 +35,9 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyElement, Context, Entity, MouseButton, SharedString, Window, div, px};
 use lace_widgets::ActiveStyle as _;
-use lace_widgets::controls::{Activation, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, Slider};
+use lace_widgets::controls::{
+    Activation, Icon, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, SUBMENU_OPEN_DELAY, Slider,
+};
 use weave_view::field_menu::{self, FieldCommand};
 use weave_view::grid::GridType;
 use weave_view::{Point, WireStyle, actions, graph::WireView};
@@ -83,10 +85,12 @@ pub enum MenuTarget {
     /// A form field (`weave_view::field_menu`); *can_paste*: the clipboard
     /// held text when it opened; *text*: its text box, if it has one;
     /// *row*: a permission tree's selected path, if any; *without*: its value
-    /// without the graph point it opened on.
+    /// without the graph point it opened on; *place*: where it was clicked,
+    /// `node` or a panel's key (its text box is that place's).
     Field {
         node: String,
         field: String,
+        place: String,
         can_paste: bool,
         text: Option<TextBox>,
         row: Option<String>,
@@ -222,6 +226,9 @@ pub struct Entry {
     pub checked: Option<bool>,
     /// A colour swatch in the icon column (Set Header Color).
     pub swatch: Option<gpui_kit::Hsla>,
+    /// Two overlapping dots in the icon column: a theme's main colour and,
+    /// over it, its highlight colour.
+    pub dots: Option<[gpui_kit::Hsla; 2]>,
     /// A node icon's SVG, in the icon column: a kind's own, or its
     /// first-party plugin's.
     pub node_icon: Option<Rc<[u8]>>,
@@ -239,6 +246,7 @@ impl Entry {
             icon: None,
             checked: None,
             swatch: None,
+            dots: None,
             node_icon: None,
             tooltip: None,
         }
@@ -256,6 +264,11 @@ impl Entry {
 
     fn icon(mut self, stem: &'static str) -> Self {
         self.icon = Some(stem);
+        self
+    }
+
+    fn dots(mut self, dots: Option<[gpui_kit::Hsla; 2]>) -> Self {
+        self.dots = dots;
         self
     }
 
@@ -372,7 +385,9 @@ fn lace_entries(
             Row::Separator => MenuEntry::Separator,
             Row::Section(t) => MenuEntry::section(t.clone()),
             Row::FontSize(scale) => font_size_row(*scale, emit.clone()),
-            Row::Search(selector) => search_row(selector.clone(), input.cloned()),
+            Row::Search(selector) => {
+                search_row(selector.clone(), input.cloned(), lace_widgets::icons::named("search", cx))
+            }
             Row::Item(e) | Row::Sub(e, _) => {
                 let mut a = MenuAction::new(e.label.clone())
                     .disabled(!e.item.is_enabled())
@@ -400,6 +415,9 @@ fn lace_entries(
                             .into_any_element()
                     }));
                 }
+                if let Some(dots) = e.dots {
+                    a = a.icon(two_dots(dots));
+                }
                 if let Some(c) = e.swatch {
                     a = a.icon(Rc::new(move |_: gpui_kit::Hsla| {
                         div()
@@ -418,6 +436,30 @@ fn lace_entries(
             }
         })
         .collect()
+}
+
+/// Two overlapping dots, the second over the first, each with a thin rim
+/// that shows it on a menu of its own colour.
+fn two_dots(dots: [gpui_kit::Hsla; 2]) -> Icon {
+    const DOT: f32 = 10.0;
+    Rc::new(move |ink: gpui_kit::Hsla| {
+        let dot = |c: gpui_kit::Hsla| {
+            div()
+                .absolute()
+                .top(px((lace_widgets::icons::SIZE - DOT) / 2.0))
+                .size(px(DOT))
+                .rounded_full()
+                .bg(c)
+                .border_1()
+                .border_color(ink.opacity(0.45))
+        };
+        div()
+            .relative()
+            .size(px(lace_widgets::icons::SIZE))
+            .child(dot(dots[0]).left_0())
+            .child(dot(dots[1]).right_0())
+            .into_any_element()
+    })
 }
 
 /// The font size row: its name, a slider over the central font scale in
@@ -466,19 +508,29 @@ fn font_size_row(scale: f32, emit: MenuEmitter) -> MenuEntry {
 /// The search field's row: the field across the menu, the keyboard's from
 /// the moment the menu opens (Up, Down and Enter still move through the
 /// menu and pick from it).
-fn search_row(selector: String, input: Option<Entity<InputState>>) -> MenuEntry {
+fn search_row(selector: String, input: Option<Entity<InputState>>, icon: Option<Icon>) -> MenuEntry {
     MenuEntry::widget(0.0, move |_, _| {
         let Some(input) = input.as_ref() else { return div().into_any_element() };
         div()
             .px(px(4.0))
             .py(px(2.0))
             .child(
-                div().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{selector}:search"))).child(
-                    LineEdit::new(SharedString::from(format!("{selector}:search:edit")), input).fill(),
-                ),
+                div()
+                    .h(gpui_kit::rems(1.5))
+                    .debug_selector(sel(format!("{selector}:search")))
+                    .child(search_edit(&selector, input, icon.clone())),
             )
             .into_any_element()
     })
+}
+
+/// A menu's search field over *input*, the magnifier *icon* in front.
+fn search_edit(selector: &str, input: &Entity<InputState>, icon: Option<Icon>) -> LineEdit {
+    let edit = LineEdit::new(SharedString::from(format!("{selector}:search:edit")), input).fill();
+    match icon {
+        Some(icon) => edit.icon(icon),
+        None => edit,
+    }
 }
 
 /// Gives each menu its own element ids, so a new one opens scrolled to its
@@ -491,6 +543,9 @@ pub struct CanvasMenu {
     pub target: MenuTarget,
     /// Where it opened (world).
     pub at: Point,
+    /// Where it opened in the window, for a menu of a panel: it is drawn over
+    /// the whole window, not in the canvas.
+    pub over: Option<Point>,
     /// What its search field holds.
     pub query: String,
     /// Its open submenus and current entries.
@@ -504,6 +559,7 @@ impl CanvasMenu {
         CanvasMenu {
             target,
             at,
+            over: None,
             query: String::new(),
             nav: MenuNav::new(),
             serial: OPENED.fetch_add(1, Ordering::Relaxed),
@@ -541,9 +597,11 @@ const MENU_LIST: f32 = 440.0;
 /// How many search results a menu lists.
 const RESULTS: usize = 40;
 
-/// How long the pointer rests on a submenu's item before it opens (Qt's
-/// Fusion `SH_Menu_SubMenuPopupDelay`).
-const SUBMENU_DELAY: Duration = Duration::from_millis(225);
+/// How far the pointer moves sideways, px, to be on its way into an open
+/// submenu and not resting on the item it crosses.
+const SUBMENU_TRAVEL: f32 = 4.0;
+/// How much longer an open submenu waits for a pointer on its way there.
+const SUBMENU_GRACE: Duration = Duration::from_millis(100);
 
 /// A key in GPUI notation as a menu shows it: `secondary-shift-z` is
 /// "Ctrl+Shift+Z" (Cmd on macOS).
@@ -581,10 +639,33 @@ fn command_icon(id: &str) -> Option<&'static str> {
         actions::FIT => "zoom-scan",
         actions::RESET_ZOOM => "restore",
         actions::ARRANGE => "layout-distribute-vertical",
-        actions::FOCUS => "crosshair",
+        actions::FOCUS => "fit-to-content",
+        actions::GRID_SNAP => "snapping",
+        actions::ALIGN => "align",
         actions::WIRE_STYLE => "trace",
         _ => return None,
     })
+}
+
+/// A grid's icon.
+fn grid_icon(grid: GridType) -> &'static str {
+    match grid {
+        GridType::None => "square",
+        GridType::Lines => "grid-4x4",
+        GridType::Dots => "grid-dots",
+        GridType::LinesAccent => "grid-lines-accent",
+        GridType::DotsAccent => "grid-dots-accent",
+    }
+}
+
+/// A wire style's icon: the shape it draws.
+fn wire_icon(style: WireStyle) -> &'static str {
+    match style {
+        WireStyle::Curve => "wire-curve",
+        WireStyle::Straight => "line",
+        WireStyle::Angular => "wire-angular",
+        WireStyle::Orthogonal => "wire-routed",
+    }
 }
 
 /// "mocha_neo" as Qt titles it: "Mocha Neo".
@@ -608,6 +689,8 @@ pub enum MenuOp {
     /// Open a menu on *target* at the world point *at*; a searchable one
     /// takes the keyboard in its field, another in itself.
     Open { target: MenuTarget, at: Point },
+    /// Open a menu on *target* at the window point *over*: a panel's.
+    OpenOver { target: MenuTarget, over: Point },
     /// Close the open menu and give the canvas the keyboard back.
     Close,
     /// The search field now holds this.
@@ -616,9 +699,9 @@ pub enum MenuOp {
     Step(isize),
     /// The pointer entered the entry at this path.
     Hover(Vec<usize>),
-    /// The pointer rested on the entry at *path* of the *serial*th menu: its
-    /// submenu opens (or another's closes).
-    Settle { serial: usize, path: Vec<usize> },
+    /// The pointer rested on the entry at *path* of the *serial*th menu since
+    /// its *rest*th move: its submenu opens (or another's closes).
+    Settle { serial: usize, rest: usize, path: Vec<usize> },
     /// A click on the entry at this path: open its submenu, or run it.
     Click(Vec<usize>),
     /// Enter: open the current entry's submenu, or run it.
@@ -739,6 +822,12 @@ pub enum MenuCommand {
     Action(&'static str),
     /// The menu a right-click at the canvas point opens.
     ContextMenu(Point),
+    /// The menu a right-click in a panel at the window point *at* opens: the
+    /// pressed field's, or that of the node or group *shown* there.
+    PanelMenu {
+        shown: String,
+        at: Point,
+    },
     /// Give the canvas the keyboard.
     FocusCanvas,
     /// A field menu entry on (*uid*, *name*).
@@ -753,10 +842,12 @@ pub enum MenuCommand {
         name: String,
         value: J,
     },
-    /// An edit of field (*uid*, *name*)'s text box.
+    /// An edit of field (*uid*, *name*)'s text box at *place* (`node`, or a
+    /// panel's key).
     Text {
         uid: String,
         name: String,
+        place: String,
         edit: TextEdit,
     },
     Session(SessionCommand),
@@ -887,7 +978,8 @@ impl<'a> MenuSnapshot<'a> {
                 0
             };
             let e = Entry::new(theme_title(&n), MenuItem::Theme(n.clone()), format!("menu:theme:{n}"))
-                .checked(*current == n);
+                .checked(*current == n)
+                .dots(self.theme_dots(&n));
             sections[section].1.push(e.row());
         }
         let mut themes = Vec::new();
@@ -900,13 +992,33 @@ impl<'a> MenuSnapshot<'a> {
             Entry::new("Load Theme from File…", MenuItem::LoadTheme, "menu:load-theme").icon("open").row(),
             Row::Separator,
             Entry::new("Modern Look", MenuItem::ModernLook, "menu:modern-look")
+                .icon("sparkles")
                 .checked(self.modern_look)
                 .row(),
-            Entry::new("Header Colour Accents in Panels", MenuItem::PanelAccent, "menu:panel-accent")
+            Entry::new("Accent Colour in Panel", MenuItem::PanelAccent, "menu:panel-accent")
+                .icon("color-swatch")
                 .checked(self.panel_accent)
                 .row(),
         ]);
         themes
+    }
+
+    /// Theme *name*'s main colour and its highlight colour.
+    fn theme_dots(&self, name: &str) -> Option<[gpui_kit::Hsla; 2]> {
+        /// The built-in themes' colours, by name: they never change.
+        static BUILT_IN: std::sync::OnceLock<std::collections::HashMap<String, [gpui_kit::Hsla; 2]>> =
+            std::sync::OnceLock::new();
+        let dots = |t: &NodeTheme| [t.palette.base, t.palette.accent].map(crate::hsla);
+        if let Some(t) = self.file_themes.iter().find(|t| t.name == name) {
+            return Some(dots(t));
+        }
+        let built_in = BUILT_IN.get_or_init(|| {
+            theme::theme_names()
+                .into_iter()
+                .filter_map(|n| NodeTheme::by_name(&n).map(|t| (n, dots(&t))))
+                .collect()
+        });
+        built_in.get(name).copied()
     }
 
     /// Qt's Styles submenu: Themes, Grid Style and Trace Style.
@@ -916,6 +1028,7 @@ impl<'a> MenuSnapshot<'a> {
             .into_iter()
             .map(|g| {
                 Entry::new(g.label(), MenuItem::Grid(g), format!("menu:grid:{}", g.name()))
+                    .icon(grid_icon(g))
                     .checked(c.grid_type == g)
                     .row()
             })
@@ -924,6 +1037,7 @@ impl<'a> MenuSnapshot<'a> {
             .into_iter()
             .map(|w| {
                 Entry::new(w.label(), MenuItem::Wires(w), format!("menu:wires:{}", w.name()))
+                    .icon(wire_icon(w))
                     .checked(c.wire_style == w)
                     .row()
             })
@@ -940,9 +1054,14 @@ impl<'a> MenuSnapshot<'a> {
     /// The Dock Panels submenu: each panel and extension panel, checked
     /// while shown.
     fn dock_panel_rows(&self) -> Vec<Row> {
-        // No icon: the check takes the icon column, as in Qt.
+        use weave_view::panels::PanelKind;
         let panels = self.panels.panels.iter().map(|p| {
+            let icon = match p.kind {
+                PanelKind::Inspector { .. } => "eye",
+                PanelKind::Mirror { .. } => "mirror-to-panel",
+            };
             Entry::new(p.title.clone(), MenuItem::TogglePanel(p.key.clone()), format!("menu:panel:{}", p.key))
+                .icon(icon)
                 .checked(!p.hidden)
                 .row()
         });
@@ -953,6 +1072,7 @@ impl<'a> MenuSnapshot<'a> {
                 MenuItem::ToggleExtPanel(ext.id().to_string()),
                 format!("menu:ext-panel:{}", ext.id()),
             )
+            .icon("layout-sidebar-right")
             .checked(open)
             .row()
         });
@@ -1005,6 +1125,7 @@ impl<'a> MenuSnapshot<'a> {
             let hint = key_hint(actions::action(actions::LAYOUTS[i]).map_or("", |a| a.keys[0]));
             Entry::new(l.name.clone(), MenuItem::ApplyLayout(i), format!("menu:layout:{i}"))
                 .hint(hint)
+                .icon("layout-dashboard")
                 .checked(active == Some(l.name.as_str()))
                 .row()
         }));
@@ -1121,7 +1242,7 @@ impl<'a> MenuSnapshot<'a> {
                 vec![Entry::new("Delete Wire", MenuItem::DeleteWire, "menu:delete-wire").icon("trash").row()]
             }
             MenuTarget::File => self.file_rows(),
-            MenuTarget::Field { node, field, can_paste, text, row, without } => {
+            MenuTarget::Field { node, field, can_paste, text, row, without, .. } => {
                 let mut rows = Vec::new();
                 if let Some(value) = without {
                     let item = MenuItem::SetField(value.clone());
@@ -1181,8 +1302,9 @@ impl<'a> MenuSnapshot<'a> {
             Row::Separator,
             submenu("Layouts", "menu:layouts").icon("layout").sub(self.layouts_rows()),
             submenu("Styles", "menu:styles").icon("themes").sub(self.styles_rows()),
+            // With what sets Weave up, not with what adds a node.
+            Entry::new("Plugins…", MenuItem::Plugins, "menu:plugins").icon("weave-plugins").row(),
             Row::Separator,
-            Entry::new("Plugins…", MenuItem::Plugins, "menu:plugins").icon("plug-connected").row(),
             submenu("Browse Nodes", "menu:browse").icon("list-tree").sub(self.browse_rows()),
             Row::Separator,
             Row::Search("menu".into()),
@@ -1525,7 +1647,11 @@ fn target_command(item: MenuItem, menu: &CanvasMenu) -> (Option<MenuCommand>, Cl
     };
     match item {
         MenuItem::Text(edit) => {
-            (field.map(|(uid, name)| MenuCommand::Text { uid, name, edit }), Closes::Before)
+            let place = match &menu.target {
+                MenuTarget::Field { place, .. } => place.clone(),
+                _ => String::new(),
+            };
+            (field.map(|(uid, name)| MenuCommand::Text { uid, name, place, edit }), Closes::Before)
         }
         MenuItem::AddFor => (add_for(menu), Closes::Never),
         MenuItem::Action(id) => (Some(MenuCommand::Action(id)), Closes::Before),
@@ -1649,6 +1775,24 @@ fn graph_command(item: MenuItem, menu: &CanvasMenu, snap: &MenuSnapshot) -> Opti
 // ---------------------------------------------------------------------------
 // The open menu.
 
+/// A right press on a form row: the field, where it was pressed (`node`, or
+/// a panel's key), and its value without the graph point the press was on.
+#[derive(Clone, Debug)]
+pub(crate) struct FieldPress {
+    pub node: String,
+    pub field: String,
+    pub place: String,
+    pub without: Option<J>,
+}
+
+/// A right press in a panel: the node (or group) shown there, and where it
+/// was (window px).
+#[derive(Clone, Debug)]
+pub(crate) struct PanelPress {
+    pub shown: String,
+    pub at: Point,
+}
+
 /// The menus' own state: the open menu, its search field and focus, and
 /// where the right button went down. It draws the menu from a
 /// [`MenuSnapshot`] and turns what is picked into [`MenuCommand`]s for the
@@ -1663,9 +1807,15 @@ pub struct MenuController {
     focus: Option<gpui_kit::FocusHandle>,
     /// Where the right button went down (a click there opens a menu).
     pub(crate) right_down: Option<Point>,
-    /// The form row (node, field) the right button went down on, and the
-    /// field's value without the graph point the press was on.
-    pub(crate) right_field: Option<(String, String, Option<J>)>,
+    /// The form row the right button went down on.
+    pub(crate) right_field: Option<FieldPress>,
+    /// The panel content it went down on.
+    pub(crate) right_panel: Option<PanelPress>,
+    /// How often the pointer has moved to another entry: a rest that a later
+    /// move ended opens nothing.
+    moves: usize,
+    /// Where the pointer was when it came to rest (window px, across).
+    rest_x: f32,
     /// The group member whose caption the open menu's Set Header Color
     /// colours (right-clicked with its caption showing).
     pub(crate) color_member: Option<String>,
@@ -1701,7 +1851,11 @@ impl MenuController {
         cx: &mut Context<WeaveWindow>,
     ) -> Vec<MenuCommand> {
         match op {
-            MenuOp::Open { target, at } => self.open(target, at, snap, window, cx),
+            MenuOp::Open { target, at } => self.open(CanvasMenu::new(target, at), snap, window, cx),
+            MenuOp::OpenOver { target, over } => {
+                let menu = CanvasMenu { over: Some(over), ..CanvasMenu::new(target, Point::new(0.0, 0.0)) };
+                self.open(menu, snap, window, cx);
+            }
             MenuOp::Close => {
                 self.dismiss();
                 return vec![MenuCommand::FocusCanvas];
@@ -1713,9 +1867,9 @@ impl MenuController {
                 self.first(snap, cx);
             }
             MenuOp::Hover(path) => self.hover(path, window, cx),
-            MenuOp::Settle { serial, path } => {
-                if self.menu.as_ref().is_some_and(|m| m.serial == serial) {
-                    self.nav(snap, cx, |nav, entries| nav.settle(entries, &path));
+            MenuOp::Settle { serial, rest, path } => {
+                if rest == self.moves && self.menu.as_ref().is_some_and(|m| m.serial == serial) {
+                    self.settle(path, snap, window, cx);
                 }
             }
             MenuOp::Click(path) => return self.click(path, snap, cx),
@@ -1751,17 +1905,15 @@ impl MenuController {
         Vec::new()
     }
 
-    /// Open a menu on *target* at the world point *at*; a searchable one
-    /// takes the keyboard in its field, another in itself.
+    /// Open *menu*; a searchable one takes the keyboard in its field, another
+    /// in itself.
     fn open(
         &mut self,
-        target: MenuTarget,
-        at: Point,
+        menu: CanvasMenu,
         snap: &MenuSnapshot,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) {
-        let menu = CanvasMenu::new(target, at);
         if menu.searchable() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes…"));
             let sub = cx.subscribe_in(
@@ -1826,17 +1978,50 @@ impl MenuController {
     /// closes).
     fn hover(&mut self, path: Vec<usize>, window: &mut Window, cx: &mut Context<WeaveWindow>) {
         let Some(menu) = self.menu.as_mut() else { return };
-        if menu.nav.current(path.len() - 1) == path.last().copied() {
+        if !menu.nav.hover(&path) {
             return;
         }
-        menu.nav.hover(&path);
-        let serial = menu.serial;
-        let emit = MenuEmitter::of(cx);
+        let delay = menu.nav.settle_delay(&path);
+        self.moves += 1;
+        self.rest(path, delay, window, cx);
+    }
+
+    /// Settle on the entry at *path* after *delay*, unless the pointer moves
+    /// to another before.
+    fn rest(
+        &mut self,
+        path: Vec<usize>,
+        delay: Duration,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        let Some(serial) = self.menu.as_ref().map(|m| m.serial) else { return };
+        self.rest_x = f32::from(window.mouse_position().x);
+        let (rest, emit) = (self.moves, MenuEmitter::of(cx));
         cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(SUBMENU_DELAY).await;
-            emit.emit_in(MenuCommand::Menu(MenuOp::Settle { serial, path }), cx);
+            cx.background_executor().timer(delay).await;
+            emit.emit_in(MenuCommand::Menu(MenuOp::Settle { serial, rest, path }), cx);
         })
         .detach();
+    }
+
+    /// The pointer has been on the entry at *path* for its delay: open its
+    /// submenu and close another's -- unless it is still moving sideways,
+    /// on its way over this entry into the open submenu.
+    fn settle(
+        &mut self,
+        path: Vec<usize>,
+        snap: &MenuSnapshot,
+        window: &mut Window,
+        cx: &mut Context<WeaveWindow>,
+    ) {
+        let Some(menu) = self.menu.as_ref() else { return };
+        let closes = menu.nav.settle_delay(&path) > SUBMENU_OPEN_DELAY;
+        if closes && (f32::from(window.mouse_position().x) - self.rest_x).abs() >= SUBMENU_TRAVEL {
+            self.rest(path, SUBMENU_GRACE, window, cx);
+            return;
+        }
+        self.nav(snap, cx, |nav, entries| nav.settle(entries, &path));
     }
 
     /// A click on the entry at *path*: open its submenu, or run it.
@@ -1873,16 +2058,59 @@ impl MenuController {
         }
     }
 
-    /// The open menu, drawn where it opened.
+    /// The open menu, drawn where it opened on the canvas.
     pub(crate) fn overlay(&self, snap: &MenuSnapshot, cx: &mut Context<WeaveWindow>) -> Option<AnyElement> {
+        let menu = self.menu.as_ref().filter(|m| m.over.is_none())?;
+        let s = snap.canvas.viewport.to_screen(menu.at);
+        Some(self.drawn(menu, snap, s, snap.screen, cx))
+    }
+
+    /// The open menu of a panel, over the whole window (*size* px): a press
+    /// beside it closes it and goes on to what is there, as on the canvas.
+    pub(crate) fn window_overlay(
+        &self,
+        snap: &MenuSnapshot,
+        size: gpui_kit::Size<gpui_kit::Pixels>,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
+        let at = menu.over?;
+        let screen = Rect::new(0.0, 0.0, f64::from(size.width), f64::from(size.height));
+        let el = self.drawn(menu, snap, at, screen, cx);
+        let close = |this: &mut WeaveWindow, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<_>| {
+            this.menus.dismiss();
+            cx.notify();
+        };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .debug_selector(sel("menu:backdrop".into()))
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Middle, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .child(el)
+                .into_any_element(),
+        )
+    }
+
+    /// *menu* opened at *s* of an area *screen* big.
+    fn drawn(
+        &self,
+        menu: &CanvasMenu,
+        snap: &MenuSnapshot,
+        s: Point,
+        screen: Rect,
+        cx: &mut Context<WeaveWindow>,
+    ) -> AnyElement {
         ensure_lace(snap.theme, cx);
         let emit = MenuEmitter::of(cx);
         let entries = lace_entries(&snap.rows(menu), self.input.as_ref(), &emit, cx);
-        let s = snap.canvas.viewport.to_screen(menu.at);
-        let screen = snap.screen;
         let canvas_menu = matches!(menu.target, MenuTarget::Canvas);
-        let lace = self.lace_menu(menu, entries, s, screen, &emit);
+        let search = lace_widgets::icons::named("search", cx);
+        let lace = self.lace_menu(menu, entries, (s, screen), search, &emit);
         let focus = (!menu.searchable()).then(|| self.focus.clone()).flatten();
         let key = |op: fn() -> MenuOp| {
             let emit = emit.clone();
@@ -1907,17 +2135,17 @@ impl MenuController {
             // Esc closes a submenu, then the menu.
             .on_action(move |_: &MenuClose, window, cx| close(window, cx))
             .child(lace);
-        Some(el.into_any_element())
+        el.into_any_element()
     }
 
-    /// Lace's menu for *menu*, its *entries* given, opened at the canvas
-    /// point *s* on a canvas *screen* big.
+    /// Lace's menu for *menu*, its *entries* given, opened at the point *s*
+    /// of an area *screen* big; *search* is its search field's icon.
     fn lace_menu(
         &self,
         menu: &CanvasMenu,
         entries: Vec<MenuEntry>,
-        s: Point,
-        screen: Rect,
+        (s, screen): (Point, Rect),
+        search: Option<Icon>,
         emit: &MenuEmitter,
     ) -> Menu {
         let empty = match menu.target {
@@ -1960,10 +2188,7 @@ impl MenuController {
                 div()
                     .h(gpui_kit::rems(1.5))
                     .debug_selector(sel(format!("{}:search", menu.selector())))
-                    .child(
-                        LineEdit::new(SharedString::from(format!("{}:search:edit", menu.selector())), &input)
-                            .fill(),
-                    ),
+                    .child(search_edit(menu.selector(), &input, search)),
             );
         }
         lace

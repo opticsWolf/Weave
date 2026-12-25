@@ -87,6 +87,7 @@ fn with_stroke(svg: &str, width: f64) -> String {
 
 include!(concat!(env!("OUT_DIR"), "/widget_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/menu_icons.rs"));
+include!(concat!(env!("OUT_DIR"), "/minimap_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/plugin_icons.rs"));
 include!(concat!(env!("OUT_DIR"), "/plugin_marks.rs"));
 include!("button_icons.rs");

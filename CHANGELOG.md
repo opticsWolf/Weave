@@ -51,6 +51,24 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - `plugins/component-lab` has nine nodes to try all this on. It is not part of
   a release.
 
+### Menus and hover
+
+- A port lights up under the pointer, as in the PySide6 app. So do the dot in a
+  node's state switch, the lower half of a half-folded node's minimize button
+  and a group's configure button, whose hover colours rarely showed.
+- A port without a description says its name and type on hover.
+- A panel has the right-click menus of the canvas: a node's on its inspector or
+  mirror panel, and a control's on its row there.
+- A submenu stays open while the pointer is on its way into it. It opens after
+  225 ms, and another entry closes it after 400 ms.
+- Checkable menu entries have icons too. Each theme shows two dots, its main
+  colour and its highlight.
+- The node search has a search icon. **Plugins…** has an icon and stands with
+  Layouts and Styles.
+- The minimap and the menus use the same names and icons: Fit View, Reset Zoom,
+  Snap to Grid, Focus Selection. "Header Colour Accents in Panels" is now
+  "Accent Colour in Panel".
+
 ### Canvas and themes
 
 - `weave-gpui` shows descriptions on hover: of a control on its caption, checkbox

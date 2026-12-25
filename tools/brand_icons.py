@@ -11,6 +11,7 @@
 Writes into `weave/resources`:
 
   plugin_icons/<plugin>.svg         one colour, 24 x 24, from the favicon (menus)
+  menu_icons/weave-plugins.svg      the same, for the Plugins entry itself
   plugin_marks/<plugin>[-dark].svg  the logo without a background (Plugins dialog)
   app_icon/weave.svg, weave.ico     the app's icon; its smallest sizes are the favicon
 """
@@ -130,6 +131,7 @@ def main(brand):
         write(RESOURCES / f"plugin_icons/{name}.svg", mono(read(f"{folder}/favicon/favicon.svg")))
         for tone in ("", "-dark"):
             write(RESOURCES / f"plugin_marks/{name}{tone}.svg", read(f"{folder}/svg/{name}-mark{tone}.svg"))
+    write(RESOURCES / "menu_icons/weave-plugins.svg", mono(read("plugins/weave-plugins/favicon/favicon.svg")))
     logo, favicon = read("weave/svg/weave-icon.svg"), read("weave/favicon/favicon.svg")
     write(RESOURCES / "app_icon/weave.svg", logo)
     write(RESOURCES / "app_icon/weave.ico", ico({**{s: png(favicon, s) for s in FAVICON_SIZES},

@@ -1253,8 +1253,14 @@ impl WeaveWindow {
                     let r = self.canvas.choose(&uid, &choice);
                     report(&mut self.status, r);
                 }
-                C::FieldMenu { uid, name, without } => {
-                    self.menus.right_field = Some((uid, name, without));
+                // The innermost one pressed comes first: a graph's point
+                // before its row, a member before its group.
+                C::FieldMenu { uid: node, name: field, place, without } => {
+                    let press = menu::FieldPress { node, field, place, without };
+                    self.menus.right_field.get_or_insert(press);
+                }
+                C::PanelMenu { shown, at } => {
+                    self.menus.right_panel.get_or_insert(menu::PanelPress { shown, at });
                 }
                 other => {
                     let emit = inspector_pane::Emitter::of(cx);
@@ -1402,6 +1408,29 @@ impl WeaveWindow {
     }
 }
 
+/// The panels' right-click menus on the window's *root*: each press starts
+/// afresh, and a click let go where a panel was pressed opens the menu of
+/// what was there.
+pub(crate) fn panel_menus(root: gpui_kit::Div, cx: &mut Context<WeaveWindow>) -> gpui_kit::Div {
+    root.capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+        if ev.button == MouseButton::Right {
+            this.menus.right_field = None;
+            this.menus.right_panel = None;
+        }
+    }))
+    .on_mouse_up(
+        MouseButton::Right,
+        cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+            let Some(menu::PanelPress { shown, at }) = this.menus.right_panel.take() else { return };
+            let (dx, dy) = (f64::from(ev.position.x) - at.x, f64::from(ev.position.y) - at.y);
+            if dx.hypot(dy) < MENU_CLICK_SLOP {
+                this.dispatch_menu_command(MenuCommand::PanelMenu { shown, at }, window, cx);
+            }
+            this.menus.right_field = None;
+        }),
+    )
+}
+
 impl Render for WeaveWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Telemetry only (the tests count frames); nothing the frame shows
@@ -1459,9 +1488,11 @@ impl Render for WeaveWindow {
             .child(toolbar)
             .children(banner)
             .child(div().flex_1().w_full().min_h_0().children(dock))
+            .children(self.menus.window_overlay(&menu::MenuSnapshot::of(self), window.viewport_size(), cx))
             .children(dialog)
             .children(group_dialog)
             .children(plugin_dialog);
+        root = panel_menus(root, cx);
         macro_rules! on {
             ($($t:ident => $id:ident,)*) => {$(
                 let f = focus.clone();

@@ -41,8 +41,8 @@ use crate::edit_buffer::EditBuffer;
 use crate::file::SessionFile;
 use crate::inspector_pane::InspectorPanel;
 use crate::menu::{
-    GraphCommand, GroupCommand, LayoutCommand, MenuCommand, MenuController, MenuSnapshot, MenuTarget,
-    PanelCommand, SessionCommand, StyleCommand, TextBox,
+    FieldPress, GraphCommand, GroupCommand, LayoutCommand, MenuCommand, MenuController, MenuSnapshot,
+    MenuTarget, PanelCommand, SessionCommand, StyleCommand,
 };
 use crate::{DockHost, FieldKey, Relaunch, SharedClient, WeaveWindow, map::MapCommand, report};
 
@@ -183,6 +183,13 @@ fn step(
             let then = context_menu(&mut menu_parts!(w), p, cx);
             (true, then)
         }
+        MenuCommand::PanelMenu { shown, at } => {
+            // A compiled app shows its panels alone: their fields have menus,
+            // its nodes are not the user's to change.
+            let nodes = w.app.is_none();
+            let then = panel_menu(&mut menu_parts!(w), &shown, at, nodes, cx);
+            (true, then)
+        }
         MenuCommand::SetField { uid, name, value } => {
             let field = crate::inspector_pane::menu_field(&w.canvas, &w.extensions, &uid, &name);
             if let Some((field, _)) = field {
@@ -203,8 +210,8 @@ fn step(
             w.focus_canvas(window, cx);
             (true, Vec::new())
         }
-        MenuCommand::Text { uid, name, edit } => {
-            w.edits.text_edit(&uid, &name, edit, window, cx);
+        MenuCommand::Text { uid, name, place, edit } => {
+            w.edits.text_edit(&FieldKey::at(&uid, &name, &place), edit, window, cx);
             (true, Vec::new())
         }
         // The session, the panels, the layouts, the groups, the theme, the
@@ -354,23 +361,42 @@ fn context_menu(parts: &mut MenuParts<'_>, p: Point, cx: &mut Context<WeaveWindo
     vec![MenuCommand::Menu(crate::menu::MenuOp::Open { target, at })]
 }
 
+/// The menu a right-click in a panel at the window point *over* opens: a
+/// field's (pressed on its row), or, with *nodes*, the one the node or group
+/// *shown* has on the canvas.
+fn panel_menu(
+    parts: &mut MenuParts<'_>,
+    shown: &str,
+    over: Point,
+    nodes: bool,
+    cx: &mut Context<WeaveWindow>,
+) -> Vec<MenuCommand> {
+    let target = field_target(parts, cx).or_else(|| {
+        let canvas = &mut *parts.canvas;
+        if !nodes {
+            return None;
+        }
+        if !canvas.graph.nodes.contains_key(shown) {
+            parts.menus.color_member = None;
+            return Some(group_target(canvas, shown)).filter(|t| matches!(t, MenuTarget::Node(_)));
+        }
+        let captioned = canvas.layout.group_of(shown).is_some_and(|g| g.spec.captions && !g.minimized);
+        parts.menus.color_member = captioned.then(|| shown.to_string());
+        Some(node_target(canvas, shown.to_string()))
+    });
+    let open = target.map(|target| MenuCommand::Menu(crate::menu::MenuOp::OpenOver { target, over }));
+    open.into_iter().collect()
+}
+
 /// The field menu's target, when the right button went down on a form row
 /// with a field menu.
 fn field_target(parts: &mut MenuParts<'_>, cx: &mut Context<WeaveWindow>) -> Option<MenuTarget> {
-    let (node, field, without) = parts.menus.right_field.take()?;
+    let FieldPress { node, field, place, without } = parts.menus.right_field.take()?;
     crate::inspector_pane::menu_field(parts.canvas, parts.extensions, &node, &field)?;
     let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
-    let text = parts.edits.inputs.get(&FieldKey::node(&node, &field)).map(|state| {
-        let s = state.read(cx);
-        let caps = s.context_menu_capabilities();
-        TextBox {
-            editable: caps.is_editable(),
-            copyable: caps.is_copyable(),
-            has_text: !s.value().is_empty(),
-        }
-    });
-    let row = parts.inspector.selected_path(&node, &field, cx);
-    Some(MenuTarget::Field { node, field, can_paste, text, row, without })
+    let text = parts.edits.text_box(&FieldKey::at(&node, &field, &place), cx);
+    let row = parts.inspector.selected_path(&node, &field, &place, cx);
+    Some(MenuTarget::Field { node, field, place, can_paste, text, row, without })
 }
 
 /// On a group member with its caption showing (not on the group's own
@@ -391,19 +417,22 @@ fn caption_member(canvas: &CanvasView<SharedClient>, p: Point, at: Point) -> Opt
 fn hit_target(canvas: &mut CanvasView<SharedClient>, p: Point) -> MenuTarget {
     match canvas.hit(p) {
         weave_view::Hit::Port { node, name, output } => MenuTarget::Port { node, port: name, output },
-        weave_view::Hit::Node { uid, .. } => {
-            if !canvas.selection.contains(&uid) {
-                canvas.selection = canvas.layout.whole_groups([uid.clone()]);
-            }
-            canvas.raise_selected(&uid);
-            MenuTarget::Node(uid)
-        }
+        weave_view::Hit::Node { uid, .. } => node_target(canvas, uid),
         weave_view::Hit::Wire(wire) => MenuTarget::Wire(wire),
         // A group's frame: its members' menu (Qt's group is one node, with a
         // node's menu).
         weave_view::Hit::Group(g) => group_target(canvas, &g),
         _ => MenuTarget::Canvas,
     }
+}
+
+/// Node *uid*'s menu; not in the selection, it becomes it.
+fn node_target(canvas: &mut CanvasView<SharedClient>, uid: String) -> MenuTarget {
+    if !canvas.selection.contains(&uid) {
+        canvas.selection = canvas.layout.whole_groups([uid.clone()]);
+    }
+    canvas.raise_selected(&uid);
+    MenuTarget::Node(uid)
 }
 
 /// Group *g*'s members become the selection, and the menu is its first's.

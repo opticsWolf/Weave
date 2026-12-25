@@ -381,6 +381,7 @@ fn points_of_a_graph_are_moved_added_and_removed_in_every_place(cx: &mut TestApp
 fn the_ends_of_a_graph_stay_and_the_menu_removes_a_point(cx: &mut TestAppContext) {
     let mut s = lab(cx);
     let c = s.add("LabCurve");
+    let mirror = s.mirror(&c);
     let b = s.bounds(&format!("node-field:{c}:graph/1:draw"));
     s.down(on_curve(b, 1.0, 1.0));
     s.to(on_curve(b, 0.5, 0.5), Modifiers::none());
@@ -389,14 +390,21 @@ fn the_ends_of_a_graph_stay_and_the_menu_removes_a_point(cx: &mut TestAppContext
     s.vcx.simulate_keystrokes("delete");
     s.refresh();
     assert_eq!(s.held(&c, "curve").as_array().unwrap().len(), 4, "and it cannot be removed");
-    for (at, offers) in [(on_curve(b, 1.0, 0.5), false), (on_curve(b, 0.35, 0.2), true)] {
+    // The same in the mirror.
+    let m = s.bounds(&format!("{mirror}/field:graph/1:draw"));
+    for (at, offers) in [
+        (on_curve(m, 0.35, 0.2), None),
+        (on_curve(b, 1.0, 0.5), Some(false)),
+        (on_curve(b, 0.35, 0.2), Some(true)),
+    ] {
+        let (offers, only_look) = (offers.unwrap_or(true), offers.is_none());
         s.vcx.simulate_mouse_move(at, None, Modifiers::none());
         s.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         s.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
         s.refresh();
         assert!(s.seen("menu:field:copy").is_some(), "the menu of the points' control");
         assert_eq!(s.seen("menu:field:remove-point").is_some(), offers);
-        if offers {
+        if offers && !only_look {
             s.click("menu:field:remove-point");
             assert_eq!(s.held(&c, "curve"), json!([[0.0, 0.0], [0.65, 0.8], [1.0, 0.5]]));
         } else {

@@ -54,11 +54,6 @@ pub(crate) struct FieldKey {
 }
 
 impl FieldKey {
-    /// A field of node *uid*, in its own body.
-    pub(crate) fn node(uid: &str, field: &str) -> Self {
-        Self { uid: uid.to_string(), field: field.to_string(), part: EditorPart::Node }
-    }
-
     /// A field of node *uid*, wherever *place* shows it.
     pub(crate) fn at(uid: &str, field: &str, place: &str) -> Self {
         Self { uid: uid.to_string(), field: field.to_string(), part: EditorPart::at(place) }
@@ -124,7 +119,36 @@ impl EditBuffer {
         self.code_dirty.clear();
     }
 
-    /// Cut, Copy, Paste or Select All in the text box of (*uid*, *name*):
+    /// What the text box of *key* (a line edit, a multi-line box or a code
+    /// editor) allows now; `None` for a field without one.
+    pub(crate) fn text_box(&self, key: &FieldKey, cx: &gpui_kit::App) -> Option<menu::TextBox> {
+        macro_rules! of {
+            ($states:expr) => {
+                if let Some(state) = $states.get(key) {
+                    let s = state.read(cx);
+                    let caps = s.context_menu_capabilities();
+                    return Some(menu::TextBox {
+                        editable: caps.is_editable(),
+                        copyable: caps.is_copyable(),
+                        has_text: !s.value().is_empty(),
+                    });
+                }
+            };
+        }
+        of!(self.inputs);
+        of!(self.text_areas);
+        of!(self.code_editors);
+        None
+    }
+
+    /// The text box of *key*, whichever kind it is.
+    fn any_text_box(&self, key: &FieldKey) -> Option<AnyInputState> {
+        let line = self.inputs.get(key).cloned().map(AnyInputState::from);
+        line.or_else(|| self.text_areas.get(key).cloned().map(AnyInputState::from))
+            .or_else(|| self.code_editors.get(key).cloned().map(AnyInputState::from))
+    }
+
+    /// Cut, Copy, Paste or Select All in the text box of *key*:
     /// it takes the keyboard back and runs the kit's own action, so the
     /// edit is the text box's (committed on Enter or on leaving it).
     ///
@@ -132,17 +156,14 @@ impl EditBuffer {
     /// (`N16`).
     pub(crate) fn text_edit(
         &mut self,
-        uid: &str,
-        name: &str,
+        key: &FieldKey,
         edit: menu::TextEdit,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) {
         use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
-        let Some(state) = self.inputs.get(&FieldKey::node(uid, name)).cloned() else {
-            return;
-        };
-        let focus = state.read(cx).focus_handle(cx);
+        let Some(state) = self.any_text_box(key) else { return };
+        let focus = state.focus_handle(cx);
         window.focus(&focus, cx);
         let action: Box<dyn gpui_kit::Action> = match edit {
             menu::TextEdit::Cut => Box::new(Cut),
@@ -509,17 +530,14 @@ impl EditBuffer {
             }
             return state;
         }
-        // On the canvas the field's menu holds the text box's edits too, so
-        // the kit's own right-click menu would be a second one.
+        // The field's menu holds the text box's edits too, so the kit's own
+        // right-click menu would be a second one.
         let placeholder = match &f.widget {
             Widget::Text { placeholder, .. } | Widget::Path { placeholder, .. } => placeholder.clone(),
             _ => String::new(),
         };
         let state = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(text)
-                .placeholder(placeholder)
-                .context_menu(place != "node")
+            InputState::new(window, cx).default_value(text).placeholder(placeholder).context_menu(false)
         });
         // A number's text is committed by its spin box (`spin_box`), which
         // also steps it; every other text box commits here.
@@ -672,12 +690,12 @@ impl EditBuffer {
             }
             return state;
         }
-        // No kit menu on a node: the field's menu is the one there.
+        // No kit menu: the field's menu is the one here.
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language.to_string())
                 .default_value(text)
-                .context_menu(place != "node")
+                .context_menu(false)
         });
         if editable {
             let s = slot.clone();
@@ -730,12 +748,12 @@ impl EditBuffer {
                     Widget::Text { placeholder, .. } => placeholder.clone(),
                     _ => String::new(),
                 };
-                // No kit menu on a node: the field's menu is the one there.
+                // No kit menu: the field's menu is the one here.
                 let state = cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .default_value(text)
                         .placeholder(placeholder)
-                        .context_menu(place != "node")
+                        .context_menu(false)
                 });
                 let s = slot.clone();
                 let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| {

@@ -1571,7 +1571,7 @@ fn a_form_field_has_its_own_menu_to_step_reset_copy_and_paste(cx: &mut TestAppCo
     let at = field_row(&mut s, &a, "B");
     right_click(&mut s, at);
     assert!(s.vcx.debug_bounds("menu:field:step-up").is_some(), "the field's menu");
-    assert!(s.vcx.debug_bounds("menu:weave.canvas.duplicate").is_none(), "not the node's");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.duplicate-selection").is_none(), "not the node's");
     click(&mut s, "menu:field:step-up".into());
     let up = param(&mut s, &a, "B").as_f64().unwrap();
     assert!(up > 2.0, "stepped up: {up}");
@@ -4978,4 +4978,192 @@ fn the_add_node_menu_tells_what_a_node_does(cx: &mut TestAppContext) {
     let at = center(&mut s, "catalog:acme.described".into());
     rest_at(&mut s, at);
     assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_some());
+}
+
+/// Move the pointer to *at*, then let *ms* pass.
+fn move_then_wait(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>, ms: u64) {
+    s.vcx.simulate_mouse_move(at, None, Modifiers::none());
+    s.vcx.run_until_parked();
+    s.vcx.executor().advance_clock(std::time::Duration::from_millis(ms));
+    s.vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_submenu_waits_for_the_pointer_on_its_way_into_it(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let node = center(&mut s, format!("node:{a}"));
+    right_click(&mut s, gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(100.0)));
+    let styles = center(&mut s, "menu:styles".into());
+    move_then_wait(&mut s, styles, 100);
+    assert!(s.vcx.debug_bounds("menu:themes").is_none(), "not at once");
+    move_then_wait(&mut s, styles, 200);
+    assert!(s.vcx.debug_bounds("menu:themes").is_some(), "rested on");
+
+    // Over the next item on the way in: it stays, however long after.
+    let plugins = center(&mut s, "menu:plugins".into());
+    move_then_wait(&mut s, plugins, 300);
+    assert!(s.vcx.debug_bounds("menu:themes").is_some(), "not the instant the item is left");
+    let themes = center(&mut s, "menu:themes".into());
+    move_then_wait(&mut s, themes, 100);
+    assert!(s.vcx.debug_bounds("menu:themes").is_some());
+    let grid = center(&mut s, "menu:grid-style".into());
+    move_then_wait(&mut s, grid, 1000);
+    assert!(s.vcx.debug_bounds("menu:grid:dots").is_some(), "in the submenu, which works");
+
+    // Slowly sideways over that item is on the way too; resting there is not.
+    let to = |dx: f32| gpui_kit::point(plugins.x + gpui_kit::px(dx), plugins.y);
+    move_then_wait(&mut s, to(0.0), 390);
+    move_then_wait(&mut s, to(30.0), 60);
+    assert!(s.vcx.debug_bounds("menu:themes").is_some(), "still moving");
+    move_then_wait(&mut s, to(30.0), 200);
+    assert!(s.vcx.debug_bounds("menu:themes").is_none(), "at rest on another item");
+}
+
+/// The entries of the open menu, submenus included, but not those that
+/// belong to the place it opened in.
+fn listed(s: &mut Shell) -> Vec<(String, bool)> {
+    s.view.read_with(&s.vcx, |w, _| {
+        let items = MenuSnapshot::of(w).items(w.menus.menu().expect("a menu is open"));
+        items.into_iter().map(|(label, _, item, _)| (label, item.is_enabled())).collect()
+    })
+}
+
+#[gpui_kit::test]
+fn a_panel_has_the_menus_of_its_node_and_of_its_fields(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(text_op_client()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0, "op": "*"}));
+    let b = add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
+    let mirror = s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &a, cx));
+    s.vcx.run_until_parked();
+    click(&mut s, format!("header:{b}"));
+
+    // A field's row: the menu it has on the node, over the panel.
+    let on_node = field_row(&mut s, &a, "B");
+    right_click(&mut s, on_node);
+    let same = listed(&mut s);
+    s.vcx.simulate_keystrokes("escape");
+    let row = s.vcx.debug_bounds(leak(format!("{mirror}/field:B"))).expect("the mirror's row");
+    let at = gpui_kit::point(row.left() + gpui_kit::px(4.0), row.center().y);
+    right_click(&mut s, at);
+    assert_eq!(listed(&mut s), same);
+    let menu = s.vcx.debug_bounds("menu").expect("drawn");
+    assert!((menu.top() - at.y).abs() < gpui_kit::px(2.0), "at the pointer: {menu:?} {at:?}");
+    let window = s.vcx.update(|w, _| w.viewport_size());
+    assert!(menu.right() <= window.width && menu.bottom() <= window.height, "{menu:?} in {window:?}");
+    click(&mut s, "menu:field:step-up".into());
+    assert_eq!(param(&mut s, &a, "B"), json!(3.0));
+    assert!(s.vcx.debug_bounds("menu").is_none());
+
+    // In a text box: its edits, on the box in the panel.
+    let input = center(&mut s, format!("{mirror}/field:op:input"));
+    right_click(&mut s, input);
+    assert_eq!(enabled(&mut s, "menu:field:copy-text"), Some(false), "nothing selected");
+    click(&mut s, "menu:field:select-all".into());
+    right_click(&mut s, input);
+    click(&mut s, "menu:field:copy-text".into());
+    let text = s.vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(text.as_deref(), Some("*"));
+    s.vcx.update(|_, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("-".into())));
+    right_click(&mut s, input);
+    click(&mut s, "menu:field:paste-text".into());
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &a, "op"), json!("-"));
+
+    // Its title: the node's menu, the node selected as on the canvas.
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.contains(&b)));
+    let title = center(&mut s, format!("{mirror}/panel-title"));
+    right_click(&mut s, title);
+    let from_panel = listed(&mut s);
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.iter().eq([&a])));
+    // A press beside it closes it, and does what it does there.
+    let header = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, header);
+    assert_eq!(listed(&mut s), from_panel, "one menu wherever the node is");
+    s.vcx.simulate_keystrokes("escape");
+    right_click(&mut s, title);
+    click(&mut s, "menu:weave.canvas.duplicate-selection".into());
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+
+    // Dragged off, or let go elsewhere: no menu.
+    s.vcx.simulate_mouse_down(title, MouseButton::Right, Modifiers::none());
+    s.vcx.simulate_mouse_up(input, MouseButton::Right, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("menu").is_none());
+}
+
+#[gpui_kit::test]
+fn a_groups_panel_has_its_members_menus(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection = [a.clone(), b.clone()].into_iter().collect());
+    assert!(menu_command(&mut s, MenuCommand::Action(GROUP)));
+    refresh(&mut s);
+    let title = center(&mut s, "panel-title".into());
+    right_click(&mut s, title);
+    assert!(s.vcx.debug_bounds("menu:configure-group").is_some(), "the group's");
+    s.vcx.simulate_keystrokes("escape");
+    let row = s.vcx.debug_bounds(leak(format!("{b}/field:B"))).expect("a member's row");
+    right_click(&mut s, gpui_kit::point(row.left() + gpui_kit::px(4.0), row.center().y));
+    click(&mut s, "menu:field:step-up".into());
+    assert_ne!(param(&mut s, &b, "B"), param(&mut s, &a, "B"), "that member's");
+}
+
+#[gpui_kit::test]
+fn every_menu_entry_that_names_an_icon_has_one(cx: &mut TestAppContext) {
+    fn check(rows: &[menu::Row], cx: &gpui_kit::App) {
+        for row in rows {
+            if let Some(e) = row.entry() {
+                if let Some(stem) = e.icon {
+                    assert!(lace_widgets::icons::named(stem, cx).is_some(), "{}: no icon {stem}", e.label);
+                }
+                let pictured = e.icon.is_some() || e.dots.is_some();
+                assert!(e.checked.is_none() || pictured, "{} has a check and no icon", e.label);
+            }
+            if let menu::Row::Sub(_, rows) = row {
+                check(rows, cx);
+            }
+        }
+    }
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &a, cx));
+    s.vcx.run_until_parked();
+    let at = weave_view::Point::new(0.0, 0.0);
+    for target in [MenuTarget::Canvas, MenuTarget::Node(a), MenuTarget::File] {
+        let menu = menu::CanvasMenu::new(target, at);
+        let rows = s.view.read_with(&s.vcx, |w, _| MenuSnapshot::of(w).rows(&menu));
+        s.vcx.update(|_, cx| check(&rows, cx));
+        let label = |selector: &str| {
+            let items = s.view.read_with(&s.vcx, |w, _| MenuSnapshot::of(w).items(&menu));
+            items.into_iter().find(|i| i.3 == selector).map(|i| i.0)
+        };
+        if menu.target != MenuTarget::File {
+            assert_eq!(label("menu:panel-accent").as_deref(), Some("Accent Colour in Panel"));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn ports_without_a_description_and_the_minimap_say_what_they_are(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| {
+        let kind = w.canvas.graph.nodes[&a].kind.clone();
+        let decl = w.canvas.kinds.get_mut(&kind).expect("listed");
+        for side in ["inputs", "outputs"] {
+            for port in decl["ports"][side].as_array_mut().into_iter().flatten() {
+                port.as_object_mut().unwrap().remove("description");
+            }
+        }
+    });
+    let datatype = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].inputs[0].datatype.clone());
+    let says = weave_view::geometry::port_label("A", &datatype);
+    hint_over(&mut s, format!("port:{a}:in:A"), &says);
+    hint_over(&mut s, "minimap:fit".into(), "Fit View");
+    hint_over(&mut s, "minimap:snap".into(), "Disable Grid Snapping");
 }

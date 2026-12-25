@@ -125,7 +125,7 @@ impl MapButton {
             MapButton::Align if on => "Disable Auto-Align",
             MapButton::Align => "Enable Auto-Align",
             MapButton::Reset => "Reset Zoom (100%)",
-            MapButton::Fit => "Fit to Content",
+            MapButton::Fit => "Fit View",
         }
     }
 }

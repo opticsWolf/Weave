@@ -29,6 +29,8 @@ fn main() {
     embed("widget_icons", "WIDGET_ICONS");
     // The icons Qt's canvas and field menus draw.
     embed("menu_icons", "MENU_ICONS");
+    // The minimap's, which the menus show for the same commands.
+    embed("minimap_icons", "MINIMAP_ICONS");
     // The first-party plugins: one-colour icons for menus, logos for the dialog.
     embed("plugin_icons", "PLUGIN_ICONS");
     embed("plugin_marks", "PLUGIN_MARKS");

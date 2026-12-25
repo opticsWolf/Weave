@@ -17,7 +17,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     AnyElement, App, FontWeight, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px, svg,
 };
@@ -26,19 +25,21 @@ use weave_view::geometry::Rect;
 use weave_view::minimap::{self, Corner, MapButton, MapPress};
 use weave_view::{CanvasView, Point};
 
+use crate::hint::Hinted as _;
 use crate::theme::{NodeTheme, with_alpha};
 use crate::{SharedClient, hsla, sel};
 
 /// The minimap's own state: corner, pin, size, gesture (`weave_view`'s).
 pub use weave_view::minimap::Minimap as MapState;
 
-/// Qt's minimap icons (`weave/resources/minimap_icons`, Tabler, MIT).
+/// Qt's minimap icons (`weave/resources/minimap_icons`, Tabler, MIT); the
+/// menus' own for the commands that are in both.
 const ICON_PIN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/pin.svg");
 const ICON_UNPIN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/unpin.svg");
 const ICON_SNAP: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/snapping.svg");
 const ICON_ALIGN: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/align.svg");
-const ICON_RESET: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/reset-zoom.svg");
-const ICON_FIT: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/fit-to-content.svg");
+const ICON_RESET: &[u8] = include_bytes!("../../../weave/resources/menu_icons/restore.svg");
+const ICON_FIT: &[u8] = include_bytes!("../../../weave/resources/widget_icons/zoom-scan.svg");
 const ICON_MAP: &[u8] = include_bytes!("../../../weave/resources/minimap_icons/minimap.svg");
 
 /// The zoom label's size (Qt's 10 pt bold) and inset.
@@ -364,7 +365,6 @@ impl Minimap {
                 _ if on => c.active,
                 _ => c.idle,
             };
-            let tip = SharedString::from(b.tooltip(on));
             out.push(
                 div()
                     .id(SharedString::from(format!("minimap:{}", b.id())))
@@ -382,7 +382,7 @@ impl Minimap {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .hint(b.tooltip(on))
                     .child(svg().data(icon).size(px(16.0)).text_color(hsla(ink)))
                     .into_any_element(),
             );

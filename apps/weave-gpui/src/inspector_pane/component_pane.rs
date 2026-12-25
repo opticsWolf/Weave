@@ -362,14 +362,11 @@ fn placed(
     };
     if let Some(name) = bound {
         let (emit, uid, name) = (paint.ctx.emit.clone(), c.uid.to_string(), name.to_string());
-        if c.shown.node {
-            place = place.on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                emit.emit(
-                    InspectorCommand::FieldMenu { uid: uid.clone(), name: name.clone(), without: None },
-                    cx,
-                );
-            });
-        }
+        let shown_in = c.place.to_string();
+        place = place.on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            let (uid, name, place) = (uid.clone(), name.clone(), shown_in.clone());
+            emit.emit(InspectorCommand::FieldMenu { uid, name, place, without: None }, cx);
+        });
     }
     let place = place.child(body);
     // Its own hint, or the control's.

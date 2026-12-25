@@ -78,6 +78,8 @@ struct Hand {
 #[derive(Clone)]
 struct Target {
     uid: String,
+    /// Where it is drawn: `node`, or a panel's key.
+    place: String,
     control: String,
     part: usize,
     values: Rc<Values>,
@@ -281,6 +283,7 @@ pub(super) fn drawing(
     let hand = paint.window.use_keyed_state(key("hand"), paint.cx, |_, _| Hand::default());
     let target = Target {
         uid: c.uid.to_string(),
+        place: c.place.to_string(),
         control: c.control.to_string(),
         part,
         values: c.values.clone(),
@@ -639,12 +642,13 @@ impl Ear {
             }
             // The menu of the control it moves.
             MouseButton::Right => {
+                let (uid, place) = (t.uid.clone(), t.place.clone());
                 if let (Some((list, _, rows)), Some(i)) = (t.rows(h), spot.1) {
-                    let (uid, without) = (t.uid.clone(), list.without(&rows, i));
-                    t.emit.emit(InspectorCommand::FieldMenu { uid, name: list.list, without }, cx);
+                    let without = list.without(&rows, i);
+                    t.emit.emit(InspectorCommand::FieldMenu { uid, name: list.list, place, without }, cx);
                 } else if let Some(axis) = h.drag.x.as_ref().or(h.drag.y.as_ref()) {
-                    let (uid, name) = (t.uid.clone(), axis.bind.clone());
-                    t.emit.emit(InspectorCommand::FieldMenu { uid, name, without: None }, cx);
+                    let name = axis.bind.clone();
+                    t.emit.emit(InspectorCommand::FieldMenu { uid, name, place, without: None }, cx);
                 }
             }
             _ => {}

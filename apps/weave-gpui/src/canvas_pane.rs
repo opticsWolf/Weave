@@ -424,6 +424,18 @@ fn port_label(name: &str, datatype: &str) -> String {
     weave_view::geometry::port_label(name, datatype)
 }
 
+/// A port's disc, *d* px across, brighter while the pointer is on the port
+/// (the group *hovers*), as Qt's `NodePort.hoverEnterEvent` paints it. It has
+/// an id because only an element with one is painted again when its group's
+/// hover changes.
+fn port_disc(c: Rgba, d: f32, hovers: Option<SharedString>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let disc = div().id("disc").absolute().top_0().size(px(d)).rounded_full().bg(hsla(c));
+    match hovers {
+        Some(port) => disc.group_hover(port, move |s| s.bg(hsla(highlight(c, 50, 20)))),
+        None => disc,
+    }
+}
+
 /// A line the canvas strokes: a wire's shadow, outline or core, a guide.
 pub(crate) struct Stroke {
     pub(crate) line: Vec<Point>,
@@ -1160,21 +1172,27 @@ impl CanvasRenderer<'_> {
         label.into_any_element()
     }
 
-    /// What a port's and its label's hint say: its name and type over its
-    /// declared description. Nothing while a wire is drawn.
+    /// Whether a wire is being drawn: the ports then light up by what takes
+    /// it, not under the pointer, and say nothing.
+    fn wiring(&self) -> bool {
+        matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. })
+    }
+
+    /// What a port's and its label's hint say: its name and type, over its
+    /// description when it has one. Nothing while a wire is drawn.
     fn port_hint(&self, spot: &weave_view::geometry::PortSpot) -> String {
-        if matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. }) {
+        if self.wiring() {
             return String::new();
         }
-        let Some(said) = self.canvas.port_description(&spot.node, &spot.name, spot.output) else {
-            return String::new();
-        };
         let port = self.canvas.graph.nodes.get(&spot.node).and_then(|n| {
             let side = if spot.output { &n.outputs } else { &n.inputs };
             side.iter().find(|p| p.name == spot.name)
         });
         let head = port.map_or_else(|| spot.name.clone(), |p| port_label(&p.name, &p.datatype));
-        format!("{head}\n{said}")
+        match self.canvas.port_description(&spot.node, &spot.name, spot.output) {
+            Some(said) => format!("{head}\n{said}"),
+            None => head,
+        }
     }
 
     /// Where a card's form (or a ghost's note) starts, under its ports.
@@ -1327,10 +1345,13 @@ impl CanvasRenderer<'_> {
         let rad = rad.round();
         let inner_r = inner_r.round();
         let d = rad * 2.0;
-        let disc = |c: Rgba| div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(c));
         let side = if spot.output { "out" } else { "in" };
+        let id = SharedString::from(format!("port:{}:{side}:{}", spot.node, spot.name));
+        let hovers = (!self.wiring()).then(|| id.clone());
+        let disc = |c: Rgba| port_disc(c, d, hovers.clone());
         let mut el = div()
-            .id(SharedString::from(format!("port:{}:{side}:{}", spot.node, spot.name)))
+            .id(id.clone())
+            .when_some(hovers.clone(), |d, id| d.group(id).cursor_pointer())
             .hint(self.port_hint(spot))
             .absolute()
             .left(px(((s.x - r.x) as f32 - rad).round()))
@@ -1348,6 +1369,7 @@ impl CanvasRenderer<'_> {
                 None => disc(color).left_0().into_any_element(),
                 // A half: the whole disc, clipped to that side.
                 Some(right) => div()
+                    .id(if right { "right" } else { "left" })
                     .absolute()
                     .top_0()
                     .left(px(if right { rad } else { 0.0 }))
@@ -1396,9 +1418,11 @@ impl CanvasRenderer<'_> {
             if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
         let d = rad * 2.0;
         let side = if output { "out" } else { "in" };
-        let tip = SharedString::from(summary_tip(output, ports));
+        let tip = if self.wiring() { String::new() } else { summary_tip(output, ports) };
+        let id = SharedString::from(format!("summary:{uid}:{side}"));
+        let hovers = (!self.wiring()).then(|| id.clone());
         let disc = if connected {
-            div().absolute().top_0().left_0().size(px(d)).rounded_full().bg(hsla(color)).into_any_element()
+            port_disc(color, d, hovers.clone()).left_0().into_any_element()
         } else {
             // Free: the half inside the node, as a free port's.
             div()
@@ -1408,17 +1432,12 @@ impl CanvasRenderer<'_> {
                 .w(px(rad))
                 .h(px(d))
                 .overflow_hidden()
-                .child(
-                    div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(color)).left(px(if output {
-                        0.0
-                    } else {
-                        -rad
-                    })),
-                )
+                .child(port_disc(color, d, hovers.clone()).left(px(if output { 0.0 } else { -rad })))
                 .into_any_element()
         };
         div()
-            .id(SharedString::from(format!("summary:{uid}:{side}")))
+            .id(id)
+            .when_some(hovers, |d, id| d.group(id))
             .absolute()
             .left(px(((s.x - r.x) as f32 - rad).round()))
             .top(px(((s.y - r.y) as f32 - rad).round()))
@@ -1434,7 +1453,7 @@ impl CanvasRenderer<'_> {
                     .rounded_full()
                     .bg(hsla(inner)),
             )
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .hint(tip)
             .into_any_element()
     }
 
@@ -1649,8 +1668,12 @@ impl CanvasRenderer<'_> {
                                         .on_mouse_down(
                                             MouseButton::Right,
                                             cx.listener(move |this, _: &MouseDownEvent, _w, _cx| {
-                                                this.menus.right_field =
-                                                    Some((u.clone(), name.clone(), None));
+                                                this.menus.right_field = Some(menu::FieldPress {
+                                                    node: u.clone(),
+                                                    field: name.clone(),
+                                                    place: "node".into(),
+                                                    without: None,
+                                                });
                                             }),
                                         )
                                         .child(row)
@@ -2193,6 +2216,7 @@ impl CanvasRenderer<'_> {
             .hover(|s| s.bg(hsla(highlight(body, 5, 0))))
             .child(
                 div()
+                    .id("knob")
                     .absolute()
                     .top(px(inset - edge))
                     .left(px(knob_x - edge))
@@ -2237,6 +2261,7 @@ impl CanvasRenderer<'_> {
                 // lower corners rounded by the radius.
                 d.child(
                     div()
+                        .id("half")
                         .absolute()
                         .left_0()
                         .bottom_0()
@@ -2272,6 +2297,7 @@ impl CanvasRenderer<'_> {
             .child(
                 gpui_kit::svg()
                     .data(DIAMOND_SVG.as_bytes())
+                    .id("diamond")
                     .size(px(mini))
                     .text_color(hsla(t.minimize_normal))
                     .group_hover(group, move |s| s.text_color(hsla(hover))),

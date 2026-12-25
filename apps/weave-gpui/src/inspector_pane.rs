@@ -57,8 +57,12 @@ pub enum InspectorCommand {
     /// The right button went down on what shows field *name*: the menu
     /// that opens is that field's.
     /// Its menu also offers to remove the point the press was on: the field's
-    /// value `without` it.
-    FieldMenu { uid: String, name: String, without: Option<J> },
+    /// value `without` it. *place* is where: `node`, or a panel's key.
+    FieldMenu { uid: String, name: String, place: String, without: Option<J> },
+    /// The right button went down at the window point *at* in a panel, on
+    /// what shows node or group *shown*: the menu that opens is that one's,
+    /// unless a field was pressed.
+    PanelMenu { shown: String, at: weave_view::Point },
     /// A path field's value set to *path* (the dialog's pick or a recent
     /// path), and remembered when the field keeps a history.
     ChoosePath { uid: String, field: Field, path: String },
@@ -766,6 +770,9 @@ pub(crate) fn ensure_lace(theme: &NodeTheme, cx: &mut App) {
         use lace_widgets::icons::{IconSet, register};
         register(IconSet::from_static("weave-menu", icons::MENU_ICONS), cx);
         register(IconSet::from_static("weave-widget", icons::WIDGET_ICONS), cx);
+        // The minimap's buttons and the menus' entries for the same thing
+        // have the same icon.
+        register(IconSet::from_static("weave-minimap", icons::MINIMAP_ICONS), cx);
     }
 }
 
@@ -1231,10 +1238,10 @@ impl InspectorPanel {
         self.item_views.get(&FieldKey::at(uid, name, place)).map(|s| s.view.clone())
     }
 
-    /// The path of the row selected in permission tree (*uid*, *name*) on
-    /// the node, if any (what its menu's level entries act on).
-    pub fn selected_path(&self, uid: &str, name: &str, cx: &App) -> Option<String> {
-        let slot = self.item_views.get(&FieldKey::node(uid, name))?;
+    /// The path of the row selected in permission tree (*uid*, *name*) at
+    /// *place*, if any (what its menu's level entries act on).
+    pub fn selected_path(&self, uid: &str, name: &str, place: &str, cx: &App) -> Option<String> {
+        let slot = self.item_views.get(&FieldKey::at(uid, name, place))?;
         if !matches!(slot.widget, Widget::PermissionTree { .. }) {
             return None;
         }
@@ -2097,10 +2104,32 @@ impl InspectorPanel {
             }
             let field = PanelField { uid, f: &f, prefix: panel.prefix, place: panel.key, column };
             if let Some(row) = self.field_row(paint, field) {
-                rows = rows.child(row);
+                // A right-click on it opens the field's menu, as on the node
+                // (a component's parts each open that of the control they
+                // show).
+                let name = f.name.clone().filter(|_| f.component.is_none());
+                rows = rows.child(match name {
+                    Some(name) => {
+                        let (emit, uid, place) =
+                            (paint.ctx.emit.clone(), uid.to_string(), panel.key.to_string());
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                                let (uid, name, place) = (uid.clone(), name.clone(), place.clone());
+                                emit.emit(
+                                    InspectorCommand::FieldMenu { uid, name, place, without: None },
+                                    cx,
+                                );
+                            })
+                            .child(row)
+                            .into_any_element()
+                    }
+                    None => row,
+                });
             }
         }
-        panel_accented(paint.ctx, uid, rows)
+        panel_accented(paint.ctx, uid, node_menu_on(rows, paint.ctx.emit.clone(), uid))
     }
 
     // ── Panels ────────────────────────────────────────────────────────
@@ -2133,6 +2162,7 @@ impl InspectorPanel {
         let mut paint = RenderCx { ctx, window, cx };
         let mut body = div()
             .size_full()
+            .when_some(target.as_deref(), |d, shown| node_menu_on(d, paint.ctx.emit.clone(), shown))
             .flex()
             .flex_col()
             .gap_2()
@@ -2583,6 +2613,16 @@ fn title_row(
         }));
     }
     row.into_any_element()
+}
+
+/// *el*, showing node or group *shown* in a panel: a right-click on it opens
+/// the menu that has on the canvas.
+fn node_menu_on(el: gpui_kit::Div, emit: Emitter, shown: &str) -> gpui_kit::Div {
+    let shown = shown.to_string();
+    el.on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+        let at = weave_view::Point::new(f64::from(ev.position.x), f64::from(ev.position.y));
+        emit.emit(InspectorCommand::PanelMenu { shown: shown.clone(), at }, cx);
+    })
 }
 
 /// V6's state badge under the title (`PanelHeader.set_state_text`): the
