@@ -58,7 +58,7 @@ cargo run -p weave-gpui --features plugins      # + plugin sets, no WASM
 ```
 
 The plugins in `~/.weave/plugins` load at start (`--no-plugins` turns that
-off). Right-click the canvas and choose **Plugins…** to see them, allow what
+off). Right-click the canvas and choose **Plugins** to see them, allow what
 they ask for, load and unload them, or install one from the catalog.
 
 Silk and other agents load the same way, or from `--plugins ROOT`; no

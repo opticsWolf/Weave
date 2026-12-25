@@ -1061,6 +1061,8 @@ fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: 
     drag(&mut s, from, empty);
     assert!(s.vcx.debug_bounds("catalog").is_some(), "the catalog opens where the wire was let go");
     assert!(s.vcx.debug_bounds("catalog:Constant").is_none(), "a constant takes no wire");
+    s.vcx.simulate_input("arith");
+    s.vcx.run_until_parked();
     click(&mut s, "catalog:PythonArithmeticNode".into());
     let graph = call(&mut s, "graph.describe", json!({}));
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
@@ -2015,8 +2017,8 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
 
     // The empty canvas: its commands, Browse Nodes, and the search field
-    // at the bottom; typing lists results under it, and Enter places the
-    // best match where the menu opened.
+    // at the bottom; typing lists results under it in the menu's place, and
+    // Enter places the best match where the menu opened.
     let node = center(&mut s, format!("node:{a}"));
     let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
     right_click(&mut s, empty);
@@ -2037,7 +2039,10 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     s.vcx.run_until_parked();
     let result = s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).expect("the search lists the kind");
     assert!(result.top() >= search.bottom(), "under the search field");
-    assert!(s.vcx.debug_bounds("menu:weave.canvas.undo").is_some(), "the commands stay");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.undo").is_none(), "the results alone");
+    let field = s.vcx.debug_bounds("menu:search").expect("still there");
+    assert!((field.top() - search.top()).abs() < gpui_kit::px(2.0), "in its place: {field:?} {search:?}");
+    assert!((field.left() - search.left()).abs() < gpui_kit::px(2.0), "in its place: {field:?} {search:?}");
     assert_eq!(s.vcx.debug_bounds("menu").unwrap().size.width, menu_w, "one width, with results or without");
     let best = s.view.read_with(&s.vcx, |w, _| w.menus.current(&MenuSnapshot::of(w))).unwrap_or_default();
     assert!(best.starts_with("menu:place:"), "the best result is current, not a command: {best}");
@@ -4970,7 +4975,12 @@ fn the_add_node_menu_tells_what_a_node_does(cx: &mut TestAppContext) {
     let tip = s.vcx.debug_bounds("menu-tip:What the node does").expect("its summary");
     assert!(tip.left() >= result.right() || tip.right() <= result.left(), "{tip:?} {result:?}");
 
-    // And on the row placing it under Browse Nodes, two submenus in.
+    // And on the row placing it under Browse Nodes, two submenus in: the
+    // menu is back once the search is empty.
+    for _ in "Described".chars() {
+        s.vcx.simulate_keystrokes("backspace");
+    }
+    s.vcx.run_until_parked();
     for row in ["menu:browse", "menu:browse:Test"] {
         let at = center(&mut s, row.into());
         rest_at(&mut s, at);
@@ -5245,4 +5255,120 @@ fn the_minimaps_buttons_are_evenly_spaced(cx: &mut TestAppContext) {
         .collect();
     let steps: Vec<f32> = at.windows(2).map(|w| f32::from(w[1].left() - w[0].left())).collect();
     assert!(steps.iter().all(|d| (d - steps[0]).abs() < 0.01), "{steps:?}");
+}
+
+/// A menu opened anywhere is whole within the window, its submenus too.
+#[gpui_kit::test]
+fn a_menu_at_the_canvas_edge_stays_whole(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    refresh(&mut s);
+    let canvas = s.vcx.debug_bounds("canvas").expect("drawn");
+    let window = s.vcx.update(|w, _| w.viewport_size());
+    let edge = gpui_kit::px(6.0);
+    for at in [
+        gpui_kit::point(canvas.left() + edge, canvas.bottom() - edge),
+        gpui_kit::point(canvas.center().x, canvas.bottom() - edge),
+        gpui_kit::point(canvas.center().x, canvas.center().y),
+        gpui_kit::point(canvas.right() - edge, canvas.bottom() - edge),
+    ] {
+        right_click(&mut s, at);
+        let whole = |s: &mut Shell, what: &str| {
+            let b = s.vcx.debug_bounds(leak(what.to_string())).unwrap_or_else(|| panic!("{what} at {at:?}"));
+            assert!(b.top() >= gpui_kit::px(0.0) && b.left() >= gpui_kit::px(0.0), "{what} at {at:?}: {b:?}");
+            assert!(b.bottom() <= window.height && b.right() <= window.width, "{what} at {at:?}: {b:?}");
+            b
+        };
+        let menu = whole(&mut s, "menu");
+        whole(&mut s, "menu:file");
+        whole(&mut s, "menu:search");
+        // The click is at the menu's edge, not in it, where one side has room.
+        if menu.size.height < at.y {
+            assert!(
+                menu.bottom() <= at.y + gpui_kit::px(1.0) || menu.top() >= at.y - gpui_kit::px(1.0),
+                "{menu:?} {at:?}"
+            );
+        }
+        s.vcx.simulate_input("a");
+        s.vcx.run_until_parked();
+        let found = whole(&mut s, "menu");
+        let field = whole(&mut s, "menu:search");
+        // Fewer results: the field stays where it is.
+        s.vcx.simulate_input("rith");
+        s.vcx.run_until_parked();
+        assert_eq!(s.vcx.debug_bounds("menu:search").unwrap(), field);
+        assert!(s.vcx.debug_bounds("menu").unwrap().size.height < found.size.height, "fewer results");
+        s.vcx.simulate_keystrokes("escape");
+        s.vcx.run_until_parked();
+        if s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_some()) {
+            menu_command(&mut s, MenuCommand::Menu(MenuOp::Close));
+            s.vcx.run_until_parked();
+        }
+    }
+}
+
+/// A search shows twelve nodes at once and scrolls to the rest.
+#[gpui_kit::test]
+fn a_search_shows_twelve_nodes_and_scrolls_to_the_others(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    refresh(&mut s);
+    open_canvas_menu(&mut s);
+    s.vcx.simulate_input("a");
+    s.vcx.run_until_parked();
+    let rows: Vec<String> = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("open");
+        MenuSnapshot::of(w).items(menu).into_iter().map(|i| i.3).collect()
+    });
+    assert!(rows.len() > 14, "{} found", rows.len());
+    let field = s.vcx.debug_bounds("menu:search").expect("on top");
+    let menu = s.vcx.debug_bounds("menu").unwrap();
+    let row = |s: &mut Shell, i: usize| s.vcx.debug_bounds(leak(rows[i].clone())).expect("a row");
+    assert!(row(&mut s, 0).top() >= field.bottom());
+    let tall = row(&mut s, 0).size.height;
+    assert!(row(&mut s, 11).bottom() <= menu.bottom(), "twelve are in view");
+    assert!((menu.bottom() - row(&mut s, 11).bottom()) < tall, "and no more: {menu:?}");
+
+    // The wheel and the keys move the list, not the field.
+    let over = row(&mut s, 5).center();
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: over,
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-60.0))),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    assert!(row(&mut s, 13).bottom() <= menu.bottom() + tall, "scrolled");
+    assert_eq!(s.vcx.debug_bounds("menu:search").unwrap(), field, "the field stays");
+    s.vcx.simulate_keystrokes("up");
+    s.vcx.run_until_parked();
+    refresh(&mut s);
+    assert!(
+        row(&mut s, rows.len() - 1).bottom() <= menu.bottom() + gpui_kit::px(1.0),
+        "Up from the first: the last"
+    );
+}
+
+/// A menu takes the keyboard without putting out the canvas's frame: what it
+/// focuses was on the canvas when that was last drawn.
+#[gpui_kit::test]
+fn a_menu_opened_on_the_canvas_keeps_its_frame_lit(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    refresh(&mut s);
+    let at = weave_view::Point::new(8.0, 8.0);
+    for target in [MenuTarget::Canvas, MenuTarget::Node(a), MenuTarget::Canvas] {
+        let view = s.view.clone();
+        // Before another frame is drawn.
+        s.vcx.update(|window, cx| {
+            let open = MenuCommand::Menu(MenuOp::Open { target: target.clone(), at });
+            assert!(view.read(cx).canvas_focused(window, cx), "to begin with");
+            view.update(cx, |w, cx| w.dispatch_menu_command(open, window, cx));
+            assert!(view.read(cx).canvas_focused(window, cx), "{target:?}: at once");
+        });
+        s.vcx.run_until_parked();
+        assert!(s.vcx.debug_bounds("menu").is_some());
+        let view = s.view.clone();
+        assert!(s.vcx.update(|window, cx| view.read(cx).canvas_focused(window, cx)), "and after");
+        menu_command(&mut s, MenuCommand::Menu(MenuOp::Close));
+        s.vcx.run_until_parked();
+    }
 }

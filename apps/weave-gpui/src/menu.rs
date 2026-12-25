@@ -27,6 +27,7 @@
 //! `WeaveWindow::dispatch_menu_command`, which commits what an editor still
 //! holds first (`09` §A5.2).
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -369,10 +370,10 @@ fn flatten<'a>(rows: &'a [Row], out: &mut Vec<&'a Entry>) {
 }
 
 /// *rows* as Lace's menu entries, icons looked up in the registered sets;
-/// *input* is the search field's state.
+/// *field* is the search field.
 fn lace_entries(
     rows: &[Row],
-    input: Option<&Entity<InputState>>,
+    field: Option<&SearchField>,
     emit: &MenuEmitter,
     cx: &gpui_kit::App,
 ) -> Vec<MenuEntry> {
@@ -385,7 +386,7 @@ fn lace_entries(
                 font_size_row(*scale, lace_widgets::icons::named("text-size", cx), emit.clone())
             }
             Row::Search(selector) => {
-                search_row(selector.clone(), input.cloned(), lace_widgets::icons::named("search", cx))
+                search_row(selector.clone(), field, lace_widgets::icons::named("search", cx))
             }
             Row::Item(e) | Row::Sub(e, _) => {
                 let mut a = MenuAction::new(e.label.clone())
@@ -429,7 +430,7 @@ fn lace_entries(
                     }));
                 }
                 match row {
-                    Row::Sub(_, rows) => MenuEntry::submenu(a, lace_entries(rows, input, emit, cx)),
+                    Row::Sub(_, rows) => MenuEntry::submenu(a, lace_entries(rows, field, emit, cx)),
                     _ => MenuEntry::action(a),
                 }
             }
@@ -520,20 +521,47 @@ fn font_size_row(scale: f32, icon: Option<Icon>, emit: MenuEmitter) -> MenuEntry
     })
 }
 
+/// A menu's search field.
+struct SearchField {
+    input: Entity<InputState>,
+    /// Where it was last drawn as a row of the canvas menu (window px): its
+    /// results open there, so the field stays under the eye.
+    at: Rc<Cell<Option<gpui_kit::Point<gpui_kit::Pixels>>>>,
+    _changes: Subscription,
+}
+
+impl SearchField {
+    fn new(window: &mut Window, cx: &mut Context<WeaveWindow>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes…"));
+        let changes =
+            cx.subscribe_in(&input, window, |this: &mut WeaveWindow, state, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let text = state.read(cx).value().to_string();
+                    this.dispatch_menu_command(MenuCommand::Menu(MenuOp::Query(text)), window, cx);
+                }
+            });
+        SearchField { input, at: Rc::default(), _changes: changes }
+    }
+}
+
 /// The search field's row: the field across the menu, the keyboard's from
 /// the moment the menu opens (Up, Down and Enter still move through the
 /// menu and pick from it).
-fn search_row(selector: String, input: Option<Entity<InputState>>, icon: Option<Icon>) -> MenuEntry {
+fn search_row(selector: String, field: Option<&SearchField>, icon: Option<Icon>) -> MenuEntry {
+    let field = field.map(|f| (f.input.clone(), f.at.clone()));
     MenuEntry::widget(0.0, move |_, _| {
-        let Some(input) = input.as_ref() else { return div().into_any_element() };
+        let Some((input, at)) = field.clone() else { return div().into_any_element() };
+        let here = gpui_kit::canvas(move |b, _, _| at.set(Some(b.origin)), |_, _, _, _| {});
         div()
             .px(px(4.0))
             .py(px(2.0))
             .child(
                 div()
+                    .relative()
                     .h(gpui_kit::rems(1.5))
                     .debug_selector(sel(format!("{selector}:search")))
-                    .child(search_edit(&selector, input, icon.clone())),
+                    .child(here.absolute().size_full())
+                    .child(search_edit(&selector, &input, icon.clone())),
             )
             .into_any_element()
     })
@@ -563,6 +591,8 @@ pub struct CanvasMenu {
     pub over: Option<Point>,
     /// What its search field holds.
     pub query: String,
+    /// Where the canvas menu's results open (window px): on its search field.
+    found_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// Its open submenus and current entries.
     pub nav: MenuNav,
     /// Which opening this is.
@@ -578,16 +608,22 @@ impl CanvasMenu {
         }
     }
 
-    /// How tall it grows, opened at *s* of an area *screen* big. It scrolls
-    /// past MENU_LIST, or past what a short canvas has room for; the canvas
-    /// menu, its search at the bottom, is as tall as the canvas lets it grow.
-    fn max_height(&self, s: Point, screen: Rect) -> f32 {
-        if matches!(self.target, MenuTarget::Canvas) {
-            let top = s.y.min(screen.h - CANVAS_MENU_MIN).max(0.0);
-            ((screen.h - top) as f32 - 8.0).max(96.0)
-        } else {
-            (screen.h as f32 - 72.0).clamp(96.0, MENU_LIST)
+    /// Whether it is a search field over a list of nodes: a dropped wire's
+    /// catalog, and the canvas menu while something is typed into it.
+    pub fn lists_nodes(&self) -> bool {
+        match self.target {
+            MenuTarget::Canvas => !self.query.trim().is_empty(),
+            MenuTarget::Drop { .. } => true,
+            _ => false,
         }
+    }
+
+    /// How tall its list grows before it scrolls, in a window *window* px
+    /// high with rows of *row* px: LISTED nodes, or a menu's every entry as
+    /// long as the window has room.
+    fn max_height(&self, window: f32, row: f32) -> f32 {
+        let room = (window - 2.0 * MENU_MARGIN).max(96.0);
+        if self.lists_nodes() { (LISTED as f32 * row).min(room - 2.0 * row) } else { room }
     }
 
     pub fn new(target: MenuTarget, at: Point) -> Self {
@@ -596,6 +632,7 @@ impl CanvasMenu {
             at,
             over: None,
             query: String::new(),
+            found_at: None,
             nav: MenuNav::new(),
             serial: OPENED.fetch_add(1, Ordering::Relaxed),
         }
@@ -612,25 +649,18 @@ impl CanvasMenu {
     }
 }
 
-/// The room (pixels) a menu needs right of and below where it opens.
-const MENU_ROOM: (f64, f64) = (340.0, 500.0);
+/// Room left between a menu and the window's edges, px.
+const MENU_MARGIN: f32 = 8.0;
 
 /// The canvas menu's (and a dropped wire's) width, px: one width however
 /// its results come and go.
 const SEARCH_MENU_WIDTH: f32 = 330.0;
 
-/// The least height (pixels) the canvas menu keeps below its top: it opens
-/// at the click and scrolls, lifted only when the click leaves less.
-const CANVAS_MENU_MIN: f64 = 200.0;
+/// How many nodes a search shows at once; it scrolls to the others.
+const LISTED: usize = 12;
 
-/// How many search results the canvas menu lists under its commands.
-const INLINE_RESULTS: usize = 12;
-
-/// The tallest a menu's own list grows before it scrolls, px.
-const MENU_LIST: f32 = 440.0;
-
-/// How many search results a menu lists.
-const RESULTS: usize = 40;
+/// How many nodes a search finds.
+const RESULTS: usize = 100;
 
 /// How long the pointer rests on an item before its submenu opens.
 const SUBMENU_OPENS: Duration = Duration::from_millis(150);
@@ -950,8 +980,6 @@ pub struct MenuSnapshot<'a> {
     pub(crate) selection_units: usize,
     /// The group the selection is, if just one (`WeaveWindow::selected_group`).
     pub(crate) selected_group: Option<String>,
-    /// The canvas area, in its own pixels.
-    pub(crate) screen: Rect,
 }
 
 impl<'a> MenuSnapshot<'a> {
@@ -970,7 +998,6 @@ impl<'a> MenuSnapshot<'a> {
             font_scale: w.style.font_scale,
             selection_units: DockHost::selection_units(&w.canvas),
             selected_group: DockHost::selected_group(&w.canvas),
-            screen: w.screen(),
         }
     }
 
@@ -1334,10 +1361,12 @@ impl<'a> MenuSnapshot<'a> {
     }
 
     /// Qt's background menu: the commands, Browse Nodes (every kind by
-    /// class and subclass), then the search field, its results added under
-    /// it so the menu grows downward, as Qt's `SearchMenuController`
-    /// inserts them.
+    /// class and subclass), then the search field. While something is typed
+    /// into it, what it finds, under the field, in the menu's place.
     fn canvas_rows(&self, query: &str) -> Vec<Row> {
+        if !query.trim().is_empty() {
+            return self.search_rows(query);
+        }
         let view = vec![
             self.command(actions::FIT, 0).row(),
             self.command(actions::RESET_ZOOM, 0).row(),
@@ -1350,7 +1379,7 @@ impl<'a> MenuSnapshot<'a> {
                 .checked(self.canvas.snap)
                 .row(),
         ];
-        let mut out = vec![
+        vec![
             submenu("File", "menu:file").icon("file").sub(self.file_rows()),
             submenu("Edit", "menu:edit").icon("pencil").sub(self.edit_rows()),
             Row::Separator,
@@ -1364,39 +1393,27 @@ impl<'a> MenuSnapshot<'a> {
             submenu("Layouts", "menu:layouts").icon("layout").sub(self.layouts_rows()),
             submenu("Styles", "menu:styles").icon("themes").sub(self.styles_rows()),
             // With what sets Weave up, not with what adds a node.
-            Entry::new("Plugins…", MenuItem::Plugins, "menu:plugins").icon("weave-plugins").row(),
+            Entry::new("Plugins", MenuItem::Plugins, "menu:plugins").icon("weave-plugins").row(),
             Row::Separator,
             submenu("Browse Nodes", "menu:browse").icon("list-tree").sub(self.browse_rows()),
             Row::Separator,
             Row::Search("menu".into()),
-        ];
-        out.extend(self.search_rows(query));
-        out
+        ]
     }
 
-    /// The canvas menu's search results for *query* (none while it is
-    /// empty; a greyed-out "No nodes found" when nothing matches).
+    /// The nodes the canvas menu's search finds for *query*, best first.
     fn search_rows(&self, query: &str) -> Vec<Row> {
-        if query.trim().is_empty() {
-            return Vec::new();
-        }
         let c = self.canvas;
-        let found: Vec<Row> = c
-            .search_kinds(query)
+        c.search_kinds(query)
             .into_iter()
-            .take(INLINE_RESULTS)
+            .take(RESULTS)
             .map(|k| {
                 let place = weave_view::search::category(c.kinds.get(&k));
                 let label = weave_view::kind_label(&k, c.kinds.get(&k));
                 let e = Entry::new(label, MenuItem::Place(k.clone()), format!("menu:place:{k}")).hint(place);
                 self.of_kind(e, &k).row()
             })
-            .collect();
-        if found.is_empty() {
-            let none = MenuItem::Disabled(Box::new(MenuItem::Submenu));
-            return vec![Entry::new("No nodes found", none, "menu:no-results").row()];
-        }
-        found
+            .collect()
     }
 
     /// Qt's node menu, in its order.
@@ -1863,9 +1880,8 @@ pub struct MenuController {
     /// The open menu: a right-click's, or the catalog a wire let go over
     /// nothing opened.
     menu: Option<CanvasMenu>,
-    input: Option<Entity<InputState>>,
-    subscription: Option<Subscription>,
-    focus: Option<gpui_kit::FocusHandle>,
+    /// What the open menu, or the next one, gives the keyboard to.
+    keyboard: Keyboard,
     /// Where the right button went down (a click there opens a menu).
     pub(crate) right_down: Option<Point>,
     /// The form row the right button went down on.
@@ -1877,6 +1893,46 @@ pub struct MenuController {
     /// The group member whose caption the open menu's Set Header Color
     /// colours (right-clicked with its caption showing).
     pub(crate) color_member: Option<String>,
+}
+
+/// What a menu gives the keyboard to: its search field, or itself.
+#[derive(Default)]
+struct Keyboard {
+    /// The open menu's search field, or the next one's ([`Self::ready`]).
+    field: Option<SearchField>,
+    /// The keyboard's place in a menu without one.
+    focus: Option<gpui_kit::FocusHandle>,
+}
+
+impl Keyboard {
+    /// Give the keyboard to *menu*: a searchable one takes it in its field,
+    /// another in itself.
+    fn take(&mut self, menu: &CanvasMenu, window: &mut Window, cx: &mut Context<WeaveWindow>) {
+        if menu.searchable() {
+            let field = self.field.get_or_insert_with(|| SearchField::new(window, cx));
+            field.input.update(cx, |s, cx| s.focus(window, cx));
+            return;
+        }
+        self.field = None;
+        // A panel's menu is not the canvas's, where the last one's was.
+        if menu.over.is_some() {
+            self.focus = None;
+        }
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        window.focus(&focus, cx);
+    }
+
+    /// While no menu is open, what the next one on the canvas gives the
+    /// keyboard to, unseen. A panel's frame lights up for a focus that was in
+    /// it when it was last drawn: one the canvas had not drawn yet would put
+    /// its frame out until the frame after.
+    fn ready(&mut self, window: &mut Window, cx: &mut Context<WeaveWindow>) -> AnyElement {
+        let field = self.field.get_or_insert_with(|| SearchField::new(window, cx));
+        let input = field.input.focus_handle(cx).tab_stop(false);
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle());
+        let place = |f: &gpui_kit::FocusHandle| div().absolute().size_0().track_focus(f);
+        div().absolute().size_0().child(place(&input)).child(place(focus)).into_any_element()
+    }
 }
 
 /// The pointer coming to rest on a menu's entry: a submenu opens, and another
@@ -1922,13 +1978,6 @@ fn closes_another(nav: &MenuNav, path: &[usize]) -> bool {
     nav.settle_delay(path) > SUBMENU_OPEN_DELAY
 }
 
-/// The best result of a query typed into the canvas menu, among its *rows*:
-/// the first entry under the search that can run.
-fn best_result(rows: &[Row]) -> Option<usize> {
-    let search = rows.iter().position(|r| matches!(r, Row::Search(_)))?;
-    (search + 1..rows.len()).find(|&i| matches!(&rows[i], Row::Item(e) if e.item.is_enabled()))
-}
-
 impl MenuController {
     /// The open menu, if any.
     pub fn menu(&self) -> Option<&CanvasMenu> {
@@ -1939,8 +1988,7 @@ impl MenuController {
     /// keyboard where it is.
     pub fn dismiss(&mut self) {
         self.menu = None;
-        self.input = None;
-        self.subscription = None;
+        self.keyboard.field = None;
     }
 
     /// The selector of the open menu's current entry (the one Enter picks).
@@ -1970,7 +2018,11 @@ impl MenuController {
             }
             MenuOp::Query(text) => {
                 if let Some(m) = self.menu.as_mut() {
+                    let listed = m.lists_nodes();
                     m.query = text;
+                    if !listed {
+                        m.found_at = self.keyboard.field.as_ref().and_then(|f| f.at.get());
+                    }
                 }
                 self.first(snap, cx);
             }
@@ -2022,43 +2074,18 @@ impl MenuController {
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) {
-        if menu.searchable() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes…"));
-            let sub = cx.subscribe_in(
-                &input,
-                window,
-                |this: &mut WeaveWindow, state, ev: &InputEvent, window, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        let text = state.read(cx).value().to_string();
-                        this.dispatch_menu_command(MenuCommand::Menu(MenuOp::Query(text)), window, cx);
-                    }
-                },
-            );
-            self.subscription = Some(sub);
-            input.update(cx, |s, cx| s.focus(window, cx));
-            self.input = Some(input);
-        } else {
-            self.input = None;
-            self.subscription = None;
-            let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-            window.focus(&focus, cx);
-        }
+        self.keyboard.take(&menu, window, cx);
         self.menu = Some(menu);
         // Enter picks the first entry that can run.
         self.first(snap, cx);
     }
 
     /// Make the open menu's first entry that can run current, its
-    /// submenus closed. A query typed into the canvas menu makes its best
-    /// result current, so Enter places it.
+    /// submenus closed. Of what a search finds that is the best.
     fn first(&mut self, snap: &MenuSnapshot, cx: &Context<WeaveWindow>) {
         let Some(menu) = self.menu.as_ref() else { return };
-        let rows = snap.rows(menu);
-        let entries = lace_entries(&rows, self.input.as_ref(), &MenuEmitter::of(cx), cx);
-        let mut nav = MenuNav::first(&entries);
-        if let Some(i) = best_result(&rows).filter(|_| !menu.query.trim().is_empty()) {
-            nav.hover(&[i]);
-        }
+        let entries = lace_entries(&snap.rows(menu), self.keyboard.field.as_ref(), &MenuEmitter::of(cx), cx);
+        let nav = MenuNav::first(&entries);
         if let Some(m) = self.menu.as_mut() {
             m.nav = nav;
         }
@@ -2072,7 +2099,7 @@ impl MenuController {
         f: impl FnOnce(&mut MenuNav, &[MenuEntry]) -> R,
     ) -> Option<R> {
         let menu = self.menu.as_mut()?;
-        let entries = lace_entries(&snap.rows(menu), self.input.as_ref(), &MenuEmitter::of(cx), cx);
+        let entries = lace_entries(&snap.rows(menu), self.keyboard.field.as_ref(), &MenuEmitter::of(cx), cx);
         Some(f(&mut menu.nav, &entries))
     }
 
@@ -2140,25 +2167,35 @@ impl MenuController {
         }
     }
 
-    /// The open menu, drawn where it opened on the canvas.
-    pub(crate) fn overlay(&self, snap: &MenuSnapshot, cx: &mut Context<WeaveWindow>) -> Option<AnyElement> {
-        let menu = self.menu.as_ref().filter(|m| m.over.is_none())?;
-        let s = snap.canvas.viewport.to_screen(menu.at);
-        Some(self.drawn(menu, snap, s, snap.screen, cx))
+    /// While no menu is open, the next one's place for the keyboard
+    /// ([`Keyboard::ready`]).
+    pub(crate) fn ready(&mut self, window: &mut Window, cx: &mut Context<WeaveWindow>) -> Option<AnyElement> {
+        self.menu.is_none().then(|| self.keyboard.ready(window, cx))
     }
 
-    /// The open menu of a panel, over the whole window (*size* px): a press
+    /// The open menu, drawn where it opened on the canvas.
+    pub(crate) fn overlay(
+        &self,
+        snap: &MenuSnapshot,
+        window: &Window,
+        cx: &mut Context<WeaveWindow>,
+    ) -> Option<AnyElement> {
+        let menu = self.menu.as_ref().filter(|m| m.over.is_none())?;
+        let s = snap.canvas.viewport.to_screen(menu.at);
+        Some(self.drawn(menu, snap, s, window, cx))
+    }
+
+    /// The open menu of a panel, over the whole window: a press
     /// beside it closes it and goes on to what is there, as on the canvas.
     pub(crate) fn window_overlay(
         &self,
         snap: &MenuSnapshot,
-        size: gpui_kit::Size<gpui_kit::Pixels>,
+        window: &Window,
         cx: &mut Context<WeaveWindow>,
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let at = menu.over?;
-        let screen = Rect::new(0.0, 0.0, f64::from(size.width), f64::from(size.height));
-        let el = self.drawn(menu, snap, at, screen, cx);
+        let el = self.drawn(menu, snap, at, window, cx);
         let close = |this: &mut WeaveWindow, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<_>| {
             this.menus.dismiss();
             cx.notify();
@@ -2178,29 +2215,31 @@ impl MenuController {
         )
     }
 
-    /// *menu* opened at *s* of an area *screen* big.
+    /// *menu* opened at *s* of what it is drawn on.
     fn drawn(
         &self,
         menu: &CanvasMenu,
         snap: &MenuSnapshot,
         s: Point,
-        screen: Rect,
+        window: &Window,
         cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         ensure_lace(snap.theme, cx);
         let emit = MenuEmitter::of(cx);
-        let entries = lace_entries(&snap.rows(menu), self.input.as_ref(), &emit, cx);
-        let canvas_menu = matches!(menu.target, MenuTarget::Canvas);
+        let entries = lace_entries(&snap.rows(menu), self.keyboard.field.as_ref(), &emit, cx);
+        let row = cx.lace().control_height;
+        let height = menu.max_height(f32::from(window.viewport_size().height), row);
         let search = lace_widgets::icons::named("search", cx);
-        let lace = lace_menu(menu, self.input.as_ref(), entries, (s, screen), search, &emit);
-        let focus = (!menu.searchable()).then(|| self.focus.clone()).flatten();
+        let input = self.keyboard.field.as_ref().map(|f| &f.input);
+        let lace = lace_menu(menu, input, entries, height, search, &emit);
+        let focus = (!menu.searchable()).then(|| self.keyboard.focus.clone()).flatten();
         let key = |op: fn() -> MenuOp| {
             let emit = emit.clone();
             move |window: &mut Window, cx: &mut gpui_kit::App| emit.emit(MenuCommand::Menu(op()), window, cx)
         };
         let (up, down, enter) = (key(|| MenuOp::Step(-1)), key(|| MenuOp::Step(1)), key(|| MenuOp::Enter));
         let (right, left, close) = (key(|| MenuOp::Right), key(|| MenuOp::Left), key(|| MenuOp::Escape));
-        let el = place_menu(div().absolute(), s, screen, canvas_menu)
+        let el = div()
             // The wheel scrolls the list, not the canvas under it.
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .key_context(MENU_CONTEXT)
@@ -2217,17 +2256,17 @@ impl MenuController {
             // Esc closes a submenu, then the menu.
             .on_action(move |_: &MenuClose, window, cx| close(window, cx))
             .child(lace);
-        el.into_any_element()
+        placed(menu, s, height + 3.0 * row, el)
     }
 }
 
-/// Lace's menu for *menu*, its *entries* given, opened at the point *s*
-/// of an area *screen* big; *input* is its search field, *search* the icon in it.
+/// Lace's menu for *menu*, its *entries* given, its list *height* px at most;
+/// *input* is its search field, *search* the icon in it.
 fn lace_menu(
     menu: &CanvasMenu,
     input: Option<&Entity<InputState>>,
     entries: Vec<MenuEntry>,
-    (s, screen): (Point, Rect),
+    height: f32,
     search: Option<Icon>,
     emit: &MenuEmitter,
 ) -> Menu {
@@ -2236,7 +2275,7 @@ fn lace_menu(
         Menu::new(SharedString::from(format!("weave-menu-{}", menu.serial)), entries, menu.nav.clone())
             .empty_text(menu.empty_text())
             .min_width(160.0)
-            .max_height(menu.max_height(s, screen))
+            .max_height(height)
             .on_hover(move |path, window, cx| {
                 hover.emit(MenuCommand::Menu(MenuOp::Hover(path.to_vec())), window, cx);
             })
@@ -2251,9 +2290,9 @@ fn lace_menu(
     if menu.searchable() {
         lace = lace.width(SEARCH_MENU_WIDTH);
     }
-    // A dropped wire's catalog keeps its search on top, over the list it
-    // filters; the canvas menu's is a row of its own at the bottom.
-    if let Some(input) = input.filter(|_| catalog) {
+    // A search keeps its field on top, over the list it filters, which
+    // scrolls; the canvas menu's is a row of its own at the bottom.
+    if let Some(input) = input.filter(|_| menu.lists_nodes()) {
         lace = lace.header(
             div()
                 .h(gpui_kit::rems(1.5))
@@ -2264,27 +2303,28 @@ fn lace_menu(
     lace
 }
 
-/// *d* placed at the canvas point *s*: opened near the canvas's right or
-/// bottom edge, it opens leftward or upward, so it stays whole.
-fn place_menu(d: gpui_kit::Div, s: Point, screen: Rect, canvas_menu: bool) -> gpui_kit::Div {
-    let d = if s.x + MENU_ROOM.0 > screen.w {
-        d.right(px((screen.w - s.x) as f32))
+/// *menu*, drawn as *el*, at *s* of what it is drawn on, over everything and
+/// whole within the window.
+fn placed(menu: &CanvasMenu, s: Point, room: f32, el: impl IntoElement) -> AnyElement {
+    let at = gpui_kit::point(px(s.x as f32), px(s.y as f32));
+    let popup = gpui_kit::anchored();
+    let popup = if menu.lists_nodes() {
+        // Its list grows and shrinks as it is typed into: it has the *room* of
+        // a full one from the start, so its field does not move.
+        let popup = popup.snap_to_window_with_margin(px(MENU_MARGIN));
+        let popup = match menu.found_at {
+            // The field where it was in the menu: in from the panel's corner
+            // by its border and padding.
+            Some(p) => popup.position(gpui_kit::point(p.x - px(5.0), p.y - px(4.0))),
+            None => popup.position(at).position_mode(gpui_kit::AnchoredPositionMode::Local),
+        };
+        popup.child(div().min_h(px(room)).child(el))
     } else {
-        d.left(px(s.x as f32))
+        // Down and right of the click, else up or left of it; where neither
+        // has room, moved until it fits.
+        popup.position(at).position_mode(gpui_kit::AnchoredPositionMode::Local).child(el)
     };
-    // Below where it opened, else above; on a canvas too short for either (a
-    // panel docked under it), as high as it goes.
-    if canvas_menu {
-        // At the click, results growing it downward; what does not fit below
-        // scrolls. Only a click in the last CANVAS_MENU_MIN px lifts it.
-        d.top(px(s.y.min(screen.h - CANVAS_MENU_MIN).max(0.0) as f32))
-    } else if s.y + MENU_ROOM.1 <= screen.h {
-        d.top(px(s.y as f32))
-    } else if s.y >= MENU_ROOM.1 {
-        d.bottom(px((screen.h - s.y) as f32))
-    } else {
-        d.top(px((screen.h - MENU_ROOM.1).clamp(0.0, s.y) as f32))
-    }
+    div().absolute().top_0().left_0().child(gpui_kit::deferred(popup)).into_any_element()
 }
 
 // ---------------------------------------------------------------------------
@@ -2327,7 +2367,7 @@ impl<'a> Notices<'a> {
                 1 => "1 plugin needs your OK".to_string(),
                 n => format!("{n} plugins need your OK"),
             };
-            let open = command_button("note:plugins:open", "Plugins…", MenuCommand::Plugins, emit.clone());
+            let open = command_button("note:plugins:open", "Plugins", MenuCommand::Plugins, emit.clone());
             note("note:plugins", Alert::new(Tone::Info, label), Some(open), Note::Plugins, &emit, cx)
         });
         let status = self

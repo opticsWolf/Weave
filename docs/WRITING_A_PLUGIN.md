@@ -152,7 +152,7 @@ fail to register. `weave_lint node` flags this as **WV902**. Keep nodes under
 
 The "import it at startup" story above is still the one an *application*
 uses. A person using Weave has a second one: drop the suite folder into
-the user plugin directory and load it from **Plugins…** in the canvas
+the user plugin directory and load it from **Plugins** in the canvas
 menu.
 
 ```

@@ -7,7 +7,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Plugins dialog
 
-- Right-click the canvas and choose **Plugins…**: every installed plugin with
+- Right-click the canvas and choose **Plugins**: every installed plugin with
   its version, its state and the nodes it adds; load, unload and reload; and
   the catalog, to install more. Problems are grouped by cause.
 - A plugin that asks for permissions waits for an OK in the dialog, given per
@@ -67,9 +67,14 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - The canvas menu has an **Edit** submenu: Copy, Paste, Duplicate, Delete,
   Select All and the new **Invert Selection** (Ctrl+Shift+I).
 - The minimap's buttons are evenly spaced at every display scaling.
+- A menu opens where it fits: up or left of the click where there is no room
+  below or right of it. It was cut off near the canvas's bottom.
+- Typing into the canvas menu lists what it finds in the menu's place, twelve
+  nodes at once under the search field, and scrolls to the others.
+- The canvas's frame no longer goes out for a moment when a menu opens.
 - Checkable menu entries have icons too. Each theme shows two dots, its main
   colour and its highlight.
-- The node search has a search icon. **Plugins…** has an icon and stands with
+- The node search has a search icon. **Plugins** has an icon and stands with
   Layouts and Styles.
 - The minimap and the menus use the same names and icons: Fit View, Reset Zoom,
   Snap to Grid, Focus Selection. "Header Colour Accents in Panels" is now

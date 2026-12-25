@@ -1623,7 +1623,8 @@ impl WeaveWindow {
             font: self.style.font.clone(),
         };
         let minimap = self.minimap.overlay(&view, window, on_map_press);
-        let catalog = self.menus.overlay(&menu::MenuSnapshot::of(self), cx);
+        let ready = self.menus.ready(window, cx);
+        let catalog = self.menus.overlay(&menu::MenuSnapshot::of(self), window, cx);
         canvas_input(div().id("canvas"), resizing, gutter, cx)
             .debug_selector(sel("canvas".into()))
             .relative()
@@ -1639,6 +1640,7 @@ impl WeaveWindow {
             .child(painter)
             .children(nodes)
             .children(minimap)
+            .children(ready)
             .children(catalog)
             .on_modifiers_changed(cx.listener(|this, ev: &gpui_kit::ModifiersChangedEvent, _w, cx| {
                 this.canvas.modifiers = mods(&ev.modifiers);

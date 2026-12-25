@@ -147,8 +147,7 @@ impl WeaveWindow {
         // answers it (a compiled app is no more restarted by itself, D79).
         let banner = crate::menu::Notices::of(self).banner(cx);
         let dock = self.docks.sidebars.clone();
-        let menu =
-            self.menus.window_overlay(&crate::menu::MenuSnapshot::of(self), window.viewport_size(), cx);
+        let menu = self.menus.window_overlay(&crate::menu::MenuSnapshot::of(self), window, cx);
         let root = div()
             .size_full()
             .relative()

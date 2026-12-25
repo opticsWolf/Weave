@@ -1291,6 +1291,12 @@ impl WeaveWindow {
         window.focus(&focus, cx);
     }
 
+    /// Whether the keyboard is the canvas's, or that of something on it, as
+    /// of the frame last drawn: what lights up its frame (tests read it).
+    pub fn canvas_focused(&self, window: &Window, cx: &App) -> bool {
+        self.host.focus.as_ref().is_some_and(|f| f.contains_focused(window, cx))
+    }
+
     /// Draw every widget, menu and panel at central font scale *scale*
     /// (clamped to Lace's range), and keep it in the settings. The canvas's
     /// nodes draw their text at it too, times the zoom, their rows grown
@@ -1483,7 +1489,7 @@ impl Render for WeaveWindow {
             .children(banner)
             .child(div().flex_1().w_full().min_h_0().children(dock))
             .children(notes)
-            .children(self.menus.window_overlay(&menu::MenuSnapshot::of(self), window.viewport_size(), cx))
+            .children(self.menus.window_overlay(&menu::MenuSnapshot::of(self), window, cx))
             .children(dialog)
             .children(group_dialog)
             .children(plugin_dialog);
