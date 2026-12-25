@@ -524,8 +524,8 @@ fn font_size_row(scale: f32, icon: Option<Icon>, emit: MenuEmitter) -> MenuEntry
 /// A menu's search field.
 struct SearchField {
     input: Entity<InputState>,
-    /// Where it was last drawn as a row of the canvas menu (window px): its
-    /// results open there, so the field stays under the eye.
+    /// Where the canvas menu it is a row of was last drawn (window px): a
+    /// search opens there, in the menu's place.
     at: Rc<Cell<Option<gpui_kit::Point<gpui_kit::Pixels>>>>,
     _changes: Subscription,
 }
@@ -548,19 +548,16 @@ impl SearchField {
 /// the moment the menu opens (Up, Down and Enter still move through the
 /// menu and pick from it).
 fn search_row(selector: String, field: Option<&SearchField>, icon: Option<Icon>) -> MenuEntry {
-    let field = field.map(|f| (f.input.clone(), f.at.clone()));
+    let field = field.map(|f| f.input.clone());
     MenuEntry::widget(0.0, move |_, _| {
-        let Some((input, at)) = field.clone() else { return div().into_any_element() };
-        let here = gpui_kit::canvas(move |b, _, _| at.set(Some(b.origin)), |_, _, _, _| {});
+        let Some(input) = field.clone() else { return div().into_any_element() };
         div()
             .px(px(4.0))
             .py(px(2.0))
             .child(
                 div()
-                    .relative()
                     .h(gpui_kit::rems(1.5))
                     .debug_selector(sel(format!("{selector}:search")))
-                    .child(here.absolute().size_full())
                     .child(search_edit(&selector, &input, icon.clone())),
             )
             .into_any_element()
@@ -591,7 +588,7 @@ pub struct CanvasMenu {
     pub over: Option<Point>,
     /// What its search field holds.
     pub query: String,
-    /// Where the canvas menu's results open (window px): on its search field.
+    /// Where the canvas menu's results open (window px): where the menu was.
     found_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// Its open submenus and current entries.
     pub nav: MenuNav,
@@ -2232,6 +2229,12 @@ impl MenuController {
         let search = lace_widgets::icons::named("search", cx);
         let input = self.keyboard.field.as_ref().map(|f| &f.input);
         let lace = lace_menu(menu, input, entries, height, search, &emit);
+        // Where the canvas menu is, for a search to open in its place.
+        let at = self.keyboard.field.as_ref().filter(|_| !menu.lists_nodes()).map(|f| f.at.clone());
+        let here = at.map(|at| {
+            let see = gpui_kit::canvas(move |b, _, _| at.set(Some(b.origin)), |_, _, _, _| {});
+            see.absolute().top_0().left_0().size_full()
+        });
         let focus = (!menu.searchable()).then(|| self.keyboard.focus.clone()).flatten();
         let key = |op: fn() -> MenuOp| {
             let emit = emit.clone();
@@ -2255,6 +2258,8 @@ impl MenuController {
             .on_action(move |_: &MenuLeft, window, cx| left(window, cx))
             // Esc closes a submenu, then the menu.
             .on_action(move |_: &MenuClose, window, cx| close(window, cx))
+            .relative()
+            .children(here)
             .child(lace);
         placed(menu, s, height + 3.0 * row, el)
     }
@@ -2313,9 +2318,7 @@ fn placed(menu: &CanvasMenu, s: Point, room: f32, el: impl IntoElement) -> AnyEl
         // a full one from the start, so its field does not move.
         let popup = popup.snap_to_window_with_margin(px(MENU_MARGIN));
         let popup = match menu.found_at {
-            // The field where it was in the menu: in from the panel's corner
-            // by its border and padding.
-            Some(p) => popup.position(gpui_kit::point(p.x - px(5.0), p.y - px(4.0))),
+            Some(p) => popup.position(p),
             None => popup.position(at).position_mode(gpui_kit::AnchoredPositionMode::Local),
         };
         popup.child(div().min_h(px(room)).child(el))

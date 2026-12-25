@@ -2038,10 +2038,11 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     s.vcx.simulate_input("arith");
     s.vcx.run_until_parked();
     let result = s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).expect("the search lists the kind");
-    assert!(result.top() >= search.bottom(), "under the search field");
     assert!(s.vcx.debug_bounds("menu:weave.canvas.undo").is_none(), "the results alone");
     let field = s.vcx.debug_bounds("menu:search").expect("still there");
-    assert!((field.top() - search.top()).abs() < gpui_kit::px(2.0), "in its place: {field:?} {search:?}");
+    assert!(result.top() >= field.bottom(), "under the search field");
+    let now = s.vcx.debug_bounds("menu").unwrap().top();
+    assert_eq!(now, top, "in the menu's place, the field on top");
     assert!((field.left() - search.left()).abs() < gpui_kit::px(2.0), "in its place: {field:?} {search:?}");
     assert_eq!(s.vcx.debug_bounds("menu").unwrap().size.width, menu_w, "one width, with results or without");
     let best = s.view.read_with(&s.vcx, |w, _| w.menus.current(&MenuSnapshot::of(w))).unwrap_or_default();
@@ -5313,6 +5314,7 @@ fn a_search_shows_twelve_nodes_and_scrolls_to_the_others(cx: &mut TestAppContext
     cx.update(weave_gpui::bind_keys);
     refresh(&mut s);
     open_canvas_menu(&mut s);
+    let was = s.vcx.debug_bounds("menu").unwrap();
     s.vcx.simulate_input("a");
     s.vcx.run_until_parked();
     let rows: Vec<String> = s.view.read_with(&s.vcx, |w, _| {
@@ -5322,6 +5324,7 @@ fn a_search_shows_twelve_nodes_and_scrolls_to_the_others(cx: &mut TestAppContext
     assert!(rows.len() > 14, "{} found", rows.len());
     let field = s.vcx.debug_bounds("menu:search").expect("on top");
     let menu = s.vcx.debug_bounds("menu").unwrap();
+    assert_eq!(menu.origin, was.origin, "in the menu's place, the field on top");
     let row = |s: &mut Shell, i: usize| s.vcx.debug_bounds(leak(rows[i].clone())).expect("a row");
     assert!(row(&mut s, 0).top() >= field.bottom());
     let tall = row(&mut s, 0).size.height;

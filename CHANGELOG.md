@@ -70,8 +70,11 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - A menu opens where it fits: up or left of the click where there is no room
   below or right of it. It was cut off near the canvas's bottom.
 - Typing into the canvas menu lists what it finds in the menu's place, twelve
-  nodes at once under the search field, and scrolls to the others.
+  nodes at once under the search field, and scrolls to the others; a thin
+  scrollbar shows where you are.
 - The canvas's frame no longer goes out for a moment when a menu opens.
+- The minimap of an empty canvas shows how much of it is in view, as it does
+  with nodes. The view filled the whole map.
 - Checkable menu entries have icons too. Each theme shows two dots, its main
   colour and its highlight.
 - The node search has a search icon. **Plugins** has an icon and stands with

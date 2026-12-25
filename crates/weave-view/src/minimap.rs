@@ -171,9 +171,12 @@ pub fn nearest_corner(top_left: Point, screen: Rect, size: &MapSize) -> Corner {
 
 /// The world the map shows: the *content* with [`EXTENT_MARGIN`] round it,
 /// at least [`EXTENT_MIN`] about its middle, and what the canvas shows
-/// (*visible*), so the lens is always on the map.
+/// (*visible*), so the lens is always on the map. An empty canvas is as large
+/// a world about the middle of what it shows: the lens has the size it will
+/// have with the first node.
 pub fn extent(content: Option<Rect>, visible: Rect) -> Rect {
-    let Some(c) = content else { return visible };
+    let c = content
+        .unwrap_or_else(|| Rect::new(visible.x + visible.w / 2.0, visible.y + visible.h / 2.0, 0.0, 0.0));
     let (w, h) =
         ((c.w + 2.0 * EXTENT_MARGIN).max(EXTENT_MIN.0), (c.h + 2.0 * EXTENT_MARGIN).max(EXTENT_MIN.1));
     let (mx, my) = (c.x + c.w / 2.0, c.y + c.h / 2.0);

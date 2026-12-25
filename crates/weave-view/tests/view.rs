@@ -1246,6 +1246,20 @@ fn shaking_a_node_disconnects_it_in_one_step() {
     assert_eq!(v.graph.wires.len(), 2);
 }
 
+/// An empty canvas's lens is as large on the map as one with a small node in
+/// the middle of it.
+#[test]
+fn an_empty_canvas_has_its_size_on_the_minimap() {
+    use weave_view::minimap::extent;
+    let visible = Rect::new(100.0, 50.0, 1000.0, 800.0);
+    let empty = extent(None, visible);
+    assert_eq!(empty, Rect::new(-900.0, -550.0, 3000.0, 2000.0));
+    assert_eq!(empty, extent(Some(Rect::new(590.0, 440.0, 20.0, 20.0)), visible));
+    // Zoomed out past that, the map shows all the canvas does.
+    let wide = Rect::new(0.0, 0.0, 9000.0, 7000.0);
+    assert_eq!(extent(None, wide), wide);
+}
+
 #[test]
 fn the_minimap_snaps_to_corners_hides_and_pans_the_canvas() {
     use std::time::{Duration, Instant};
