@@ -63,6 +63,49 @@ requires = ["weave/numpy >=0.1", "veil"]   # full ids, or short ones
 - **`weave` is reserved** for sets shipped with Weave. Until sets are signed, a set may name it only from a first-party root: Weave's own `weave/plugins`, or a folder in `$WEAVE_FIRST_PARTY_ROOTS` (`PluginHost(first_party=...)`). Elsewhere it is refused (`WL323`).
 - **A 1.0 manifest** names no publisher and loads as `local/<id>` (info `WL324`). Capability grants recorded under the short id before publishers existed move to the full id of a `local` or `weave` set.
 
+## Node icons
+
+A set can ship its own icons. Put them in an `icons/` folder next to
+`weave-plugin.toml`; the manifest does not mention them:
+
+```
+tools/
+  weave-plugin.toml
+  icons/
+    gain.svg
+    tools-mixer.svg
+```
+
+A node names one by the file name without `.svg`, in `meta.icon`,
+`class_icon` or `subclass_icon` (in Python, `node_icon = "gain"`). Weave draws
+it wherever it draws a built-in icon: the header, the add-node menu, the dock
+and groups. This needs **Weave 0.3.1** or newer and the `weave-gpui` app; an
+older Weave ignores the folder.
+
+- Your plugin's icon wins over a built-in icon of the same name, for your own
+  nodes only. Another plugin's `gain.svg` is a different icon. (Weave's own
+  plugins are the exception: their icons are built into Weave, and those come
+  first.)
+- **Names** may hold `a-z`, `0-9` and `-`.
+- **Format:** an SVG with `viewBox="0 0 24 24"` and
+  `xmlns="http://www.w3.org/2000/svg"`, drawn in `currentColor` so it takes the
+  theme's colour. Tabler's outline style with `stroke-width="1.5"` matches the
+  built-in icons; Weave thickens the root's stroke for a bold title.
+- **Allowed:** `svg` (the root), `g`, `path`, `circle`, `ellipse`, `line`,
+  `polyline`, `polygon` and `rect`, with their geometry and `transform`,
+  `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin` and
+  `class`; the root also `width` and `height`. `fill` and `stroke` are `none`
+  or `currentColor`.
+- **Refused:** everything else, such as `script`, `style`, `image`, `use`,
+  `foreignObject`, `text`, animation, `id`, event attributes, any `href` or
+  `url()`, a DOCTYPE or entities, and elements nested more than 16 deep.
+- **Limits:** 16 KB a file and 256 files a plugin. Links that lead out of the
+  plugin's folder are not followed.
+
+A file that breaks a rule is left out with a `WL331` warning that names it and
+says why; the plugin still loads. `weave-dev check <folder>` reports the same.
+`plugins.reload` and loading the plugin again read the folder afresh.
+
 ## Wiring
 
 Point the suite's `__init__.py` at the recursive scanner:

@@ -1049,6 +1049,17 @@
       }
     },
     {
+      "name": "kind.icons",
+      "summary": "The node icons loaded plugin sets ship in their `icons/` folders: per set its kinds and its icons by name, as checked SVG. A kind's `meta.icon`, `class_icon` and `subclass_icon` may name one.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "kind.preview",
       "summary": "A kind's ports and controls for some facts, without placing a node: a dynamic kind's shape for `facts`. Refuses facts outside the ranges its declaration declares.",
       "read_only": true,

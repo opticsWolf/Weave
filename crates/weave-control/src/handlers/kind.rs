@@ -450,6 +450,10 @@ fn validated_facts(kind: &str, decl: &J, given: &J) -> Result<J, RpcError> {
     Ok(J::Object(merged))
 }
 
+pub(crate) fn kind_icons(_c: &mut Control, s: &mut dyn Session, _p: Fields<'_>) -> Result<J, RpcError> {
+    s.kind_icons()
+}
+
 pub(crate) fn kind_preview(_c: &mut Control, s: &mut dyn Session, p: Fields<'_>) -> Result<J, RpcError> {
     let kind = p.str("kind")?;
     let decl = declaration_of(s, &kind)?;

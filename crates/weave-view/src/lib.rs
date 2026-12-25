@@ -45,6 +45,7 @@ pub mod geometry;
 pub mod graph;
 pub mod grid;
 pub mod group;
+pub mod icons;
 pub mod minimap;
 pub mod panels;
 pub mod permissions;

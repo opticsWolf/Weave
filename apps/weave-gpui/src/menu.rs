@@ -222,9 +222,11 @@ pub struct Entry {
     pub checked: Option<bool>,
     /// A colour swatch in the icon column (Set Header Color).
     pub swatch: Option<gpui_kit::Hsla>,
-    /// A node icon's stem (a kind's `meta.icon`), or a first-party plugin's
-    /// name for its icon, in the icon column.
-    pub node_icon: Option<String>,
+    /// A node icon's SVG, in the icon column: a kind's own, or its
+    /// first-party plugin's.
+    pub node_icon: Option<Rc<[u8]>>,
+    /// What it does, shown on hover: a kind's summary, on a row placing one.
+    pub tooltip: Option<String>,
 }
 
 impl Entry {
@@ -238,11 +240,12 @@ impl Entry {
             checked: None,
             swatch: None,
             node_icon: None,
+            tooltip: None,
         }
     }
 
-    fn node_icon(mut self, stem: Option<String>) -> Self {
-        self.node_icon = stem;
+    fn node_icon(mut self, svg: Option<Rc<[u8]>>) -> Self {
+        self.node_icon = svg;
         self
     }
 
@@ -380,10 +383,13 @@ fn lace_entries(
                 if let Some(on) = e.checked {
                     a = a.checked(on);
                 }
+                if let Some(text) = &e.tooltip {
+                    a = a.tooltip(text.clone());
+                }
                 if let Some(stem) = e.icon {
                     a = a.icon_named(stem, cx);
                 }
-                if let Some(svg) = e.node_icon.as_deref().and_then(crate::icons::menu_icon) {
+                if let Some(svg) = e.node_icon.clone() {
                     // Tinted like the item's text, as Qt's `for_menu` tints
                     // to the body text colour.
                     a = a.icon(Rc::new(move |c: gpui_kit::Hsla| {
@@ -1048,9 +1054,8 @@ impl<'a> MenuSnapshot<'a> {
         mut subs: std::collections::BTreeMap<String, Vec<(String, String)>>,
     ) -> Row {
         let place = |(label, kind): (String, String)| {
-            Entry::new(label, MenuItem::Place(kind.clone()), format!("menu:browse:place:{kind}"))
-                .node_icon(self.row_icon(&kind))
-                .row()
+            let e = Entry::new(label, MenuItem::Place(kind.clone()), format!("menu:browse:place:{kind}"));
+            self.of_kind(e, &kind).row()
         };
         // A class's (subclass's) icon, as Qt's `_populate_browse_menu`
         // picks it: the first of its kinds naming one, else the first
@@ -1064,7 +1069,7 @@ impl<'a> MenuSnapshot<'a> {
         let all: Vec<&(String, String)> = subs.values().flatten().collect();
         let plugin = crate::icons::one_plugin_of(all.iter().map(|(_, k)| k.as_str()));
         let class_icon = pick(&all, &[&["class_icon"]])
-            .or_else(|| plugin.map(str::to_string))
+            .or_else(|| plugin.and_then(crate::icons::menu_icon))
             .or_else(|| pick(&all, &[&["icon"]]));
         let mut rows = Vec::new();
         if let Some(direct) = subs.remove("") {
@@ -1083,20 +1088,27 @@ impl<'a> MenuSnapshot<'a> {
         submenu(&class, &format!("menu:browse:{class}")).node_icon(class_icon).sub(rows)
     }
 
-    /// Kind *kind*'s icon in a list of kinds: its own, or its plugin's when
-    /// it names none that Weave has.
-    fn row_icon(&self, kind: &str) -> Option<String> {
-        self.kind_icon(kind, &["icon"]).or_else(|| crate::icons::plugin_of(kind).map(str::to_string))
+    /// *entry*, a row placing a node of kind *kind*, with that kind's icon
+    /// and, as its tooltip, what the kind says it does.
+    fn of_kind(&self, mut entry: Entry, kind: &str) -> Entry {
+        entry.tooltip = self.canvas.kind_summary(kind).map(str::to_string);
+        entry.node_icon(self.row_icon(kind))
     }
 
-    /// The first of *keys* that kind *kind*'s meta names an icon under,
-    /// when Weave has that icon.
-    pub(crate) fn kind_icon(&self, kind: &str, keys: &[&str]) -> Option<String> {
+    /// Kind *kind*'s icon in a list of kinds: its own, or its plugin's when
+    /// it names none that Weave has.
+    fn row_icon(&self, kind: &str) -> Option<Rc<[u8]>> {
+        self.kind_icon(kind, &["icon"])
+            .or_else(|| crate::icons::plugin_of(kind).and_then(crate::icons::menu_icon))
+    }
+
+    /// The icon of the first of *keys* that kind *kind*'s meta names one
+    /// under, when Weave or the kind's plugin has it.
+    pub(crate) fn kind_icon(&self, kind: &str, keys: &[&str]) -> Option<Rc<[u8]>> {
         let meta = &self.canvas.kinds.get(kind)?["meta"];
         keys.iter()
             .filter_map(|k| meta[*k].as_str().filter(|s| !s.is_empty()))
-            .find(|s| crate::icons::header_icon(s, 400).is_some())
-            .map(str::to_string)
+            .find_map(|s| crate::icons::kind_svg(&self.canvas.plugin_icons, kind, s, 400))
     }
 
     /// The rows of *menu*: its entries, submenus, separators and sections.
@@ -1193,10 +1205,8 @@ impl<'a> MenuSnapshot<'a> {
             .map(|k| {
                 let place = weave_view::search::category(c.kinds.get(&k));
                 let label = weave_view::kind_label(&k, c.kinds.get(&k));
-                Entry::new(label, MenuItem::Place(k.clone()), format!("menu:place:{k}"))
-                    .hint(place)
-                    .node_icon(self.row_icon(&k))
-                    .row()
+                let e = Entry::new(label, MenuItem::Place(k.clone()), format!("menu:place:{k}")).hint(place);
+                self.of_kind(e, &k).row()
             })
             .collect();
         if found.is_empty() {
@@ -1314,13 +1324,8 @@ impl<'a> MenuSnapshot<'a> {
             .take(RESULTS)
             .map(|(k, their)| {
                 let text = format!("{} ({their})", weave_view::kind_label(&k, c.kinds.get(&k)));
-                Entry::new(
-                    text,
-                    MenuItem::PlaceConnected { kind: k.clone(), port: their },
-                    format!("catalog:{k}"),
-                )
-                .node_icon(self.row_icon(&k))
-                .row()
+                let item = MenuItem::PlaceConnected { kind: k.clone(), port: their };
+                self.of_kind(Entry::new(text, item, format!("catalog:{k}")), &k).row()
             })
             .collect()
     }

@@ -491,6 +491,7 @@ pub fn check(dir: &Path, opts: &CheckOptions) -> Result<Vec<Finding>, String> {
             plugin = set.id();
         }
         out.extend(set.findings.iter().cloned());
+        out.extend(weave_plugin::icons::read(dir, &plugin).1);
         if let Some(manifest) = &set.manifest {
             for c in manifest.components.iter().filter(|c| weave_provider::serves(c)) {
                 let built = c.path.as_deref().map(|p| dir.join(p)).filter(|p| p.exists());

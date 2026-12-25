@@ -628,6 +628,8 @@ mod tests {
     /// the clutter a source checkout has (`.git`, `target/`).
     fn fake_set(root: &Path) {
         std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::create_dir_all(root.join("icons")).unwrap();
+        std::fs::write(root.join("icons").join("agent.svg"), "<svg/>").unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("target").join("release")).unwrap();
         std::fs::write(root.join("weave-plugin.toml"), "[plugin]\nid = \"silk\"\n").unwrap();
@@ -657,7 +659,8 @@ mod tests {
         assert_eq!(std::fs::read(set.join("bin").join("silk-weave-plugin.exe")).unwrap(), b"\0bin");
         assert!(!set.join(".git").exists(), "hidden entries stay behind");
         assert!(!set.join("target").exists(), "a build folder stays behind");
-        assert_eq!(copied.len(), 2, "{copied:?}");
+        assert!(set.join("icons").join("agent.svg").is_file(), "its icons go along");
+        assert_eq!(copied.len(), 3, "{copied:?}");
         // The copy is one the host discovers as a set under `plugins/`.
         let found = weave_plugin::discover(&[out.join(PLUGINS_DIR)], weave_contracts::Policy::default());
         assert_eq!(found.len(), 1);

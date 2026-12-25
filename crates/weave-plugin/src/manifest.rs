@@ -264,6 +264,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
         Severity::Error,
         "a port type declaration is invalid, or a port type collides with another type",
     ),
+    ("WL331", Severity::Warning, "a file in icons/ that Weave does not load"),
 ];
 
 /// `"acme/tools"`.

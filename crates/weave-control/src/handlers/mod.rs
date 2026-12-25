@@ -205,6 +205,7 @@ fn build() -> HashMap<&'static str, BuiltinMethod> {
     add("types.describe", true, Pre::NONE, kind::types_describe);
     add("kind.describe", true, Pre::NONE, kind::kind_describe);
     add("kind.preview", true, Pre::NONE, kind::kind_preview);
+    add("kind.icons", true, Pre::NONE, kind::kind_icons);
     add("node.timing", true, Pre::NONE, node::node_timing);
     add("node.form", true, Pre::NONE, node::node_form);
     add("node.table", true, Pre::NONE, node::node_table);

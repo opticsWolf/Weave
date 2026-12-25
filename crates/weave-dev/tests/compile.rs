@@ -1237,3 +1237,13 @@ fn an_app_project_renders_the_surfaces_it_was_compiled_with() {
     }
     assert!(emitted.files.iter().any(|f| f.ends_with("src/graph_document.json")));
 }
+
+#[test]
+fn a_check_names_an_icon_weave_would_not_load() {
+    let tmp = TempDir::new("icons");
+    tmp.write("weave-plugin.toml", "[plugin]\nid = \"art\"\nversion = \"0.1.0\"\nweave = \">=0.1\"\n");
+    tmp.write("icons/loud.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"/>");
+    let found = weave_dev::check(tmp.path(), &weave_dev::CheckOptions::default()).unwrap();
+    let icon = found.iter().find(|f| f.rule == "WL331").expect("a finding");
+    assert!(icon.message.contains("icons/loud.svg") && icon.message.contains("viewBox"), "{icon:?}");
+}

@@ -19,6 +19,7 @@ use crate::client::{Client, ViewError};
 use crate::form::{Field, Form};
 use crate::geometry::{Hit, Layout, Metrics, Point, Rect, RowSize, Viewport, Visible, WireStyle};
 use crate::graph::{GraphModel, NodeView, Stale, WireView};
+use crate::icons::PluginIcons;
 
 mod gesture;
 mod hit;
@@ -234,6 +235,11 @@ fn read_kinds<C: Client>(client: &mut C) -> Result<BTreeMap<String, J>, ViewErro
         .collect())
 }
 
+/// *value*'s text, unless it is missing or blank.
+fn said(value: &J) -> Option<&str> {
+    value.as_str().filter(|s| !s.trim().is_empty())
+}
+
 /// What an extension node body needs on the canvas: its height, its least
 /// width and whether it takes the node's body from its form.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -268,6 +274,8 @@ pub struct CanvasView<C: Client> {
     pub gesture: Gesture,
     /// Each node kind's declaration (`graph.kinds`), for its form.
     pub kinds: BTreeMap<String, J>,
+    /// The icons plugins ship for their kinds (`kind.icons`).
+    pub plugin_icons: PluginIcons,
     /// Bumped whenever what is drawn changed (a shell repaints on it).
     pub generation: u64,
     /// How wires are drawn.
@@ -309,6 +317,7 @@ impl<C: Client> CanvasView<C> {
         let mut graph = GraphModel::new();
         graph.load(&mut client)?;
         let kinds = read_kinds(&mut client)?;
+        let plugin_icons = PluginIcons::read(&mut client);
         let metrics = Metrics::default();
         let layout = Layout::of(&graph, &metrics);
         let mut view = CanvasView {
@@ -321,6 +330,7 @@ impl<C: Client> CanvasView<C> {
             shake_to_disconnect: true,
             gesture: Gesture::Idle,
             kinds,
+            plugin_icons,
             generation: 0,
             wire_style: WireStyle::Curve,
             grid_snap: false,
@@ -420,6 +430,27 @@ impl<C: Client> CanvasView<C> {
     pub fn wire_targets(&self) -> BTreeSet<(String, String, bool)> {
         let Gesture::Wire { node, port, output, .. } = &self.gesture else { return BTreeSet::new() };
         HitTester::of(self).wire_targets(node, port, *output)
+    }
+
+    /// The `description` node *node*'s kind declares for its port *port*,
+    /// if it says anything.
+    pub fn port_description(&self, node: &str, port: &str, output: bool) -> Option<&str> {
+        let decl = self.kinds.get(&self.graph.nodes.get(node)?.kind)?;
+        let side = if output { "outputs" } else { "inputs" };
+        let port = decl["ports"][side].as_array()?.iter().find(|p| p["name"].as_str() == Some(port))?;
+        said(&port["description"])
+    }
+
+    /// What node *node*'s kind says it does ([`kind_summary`](Self::kind_summary)).
+    pub fn node_summary(&self, node: &str) -> Option<&str> {
+        self.kind_summary(&self.graph.nodes.get(node)?.kind)
+    }
+
+    /// What kind *kind* says it does: its `meta.summary`, else its
+    /// `meta.description`.
+    pub fn kind_summary(&self, kind: &str) -> Option<&str> {
+        let meta = &self.kinds.get(kind)?["meta"];
+        said(&meta["summary"]).or_else(|| said(&meta["description"]))
     }
 
     /// The kinds a wire let go from (*node*, *port*, *output*) can be
@@ -611,6 +642,7 @@ impl<C: Client> CanvasView<C> {
         self.graph.load(&mut self.client)?;
         // A session may come with other kinds bound (a plugin set loaded).
         self.kinds = read_kinds(&mut self.client)?;
+        self.plugin_icons = PluginIcons::read(&mut self.client);
         let uids: Vec<String> = self.graph.ordered().map(|n| n.uid.clone()).collect();
         for uid in uids {
             self.graph.describe(&mut self.client, &uid)?;

@@ -30,6 +30,7 @@
 //! crate runs the steps and keeps the record ([`Report`]).
 
 pub mod capability;
+pub mod icons;
 pub mod manifest;
 pub mod namespace;
 pub mod provision;
@@ -206,6 +207,8 @@ pub struct LoadedSet {
     pub granted: Capabilities,
     /// Warnings and infos it loaded with: its badge.
     pub findings: Vec<Finding>,
+    /// The node icons of its `icons/` folder, by stem, as SVG ([`icons`]).
+    pub icons: BTreeMap<String, String>,
 }
 
 impl LoadedSet {
@@ -607,6 +610,31 @@ impl Host {
         report.added = added;
         report.findings = findings;
         finish(report)
+    }
+
+    /// Read the `icons/` folder of loaded set *set* (full or short id), or
+    /// of every loaded set, again. Its warnings replace the earlier ones.
+    pub fn reload_icons(&mut self, set: Option<&str>) {
+        let only = set.map(|s| self.resolve_set(s).unwrap_or_else(|_| s.to_string()));
+        for (id, held) in &mut self.loaded {
+            if only.as_ref().is_some_and(|o| o != id) {
+                continue;
+            }
+            let (icons, warnings) = icons::read(&held.dir, id);
+            held.findings.retain(|f| f.rule != "WL331");
+            held.findings.extend(warnings);
+            held.icons = icons;
+        }
+    }
+
+    /// The loaded sets that ship icons: `[{set, kinds, icons: {stem: svg}}]`,
+    /// each icon once whatever the number of kinds that name it.
+    pub fn icons(&self) -> Vec<J> {
+        self.loaded
+            .iter()
+            .filter(|(_, set)| !set.icons.is_empty())
+            .map(|(id, set)| json!({"set": id, "kinds": set.kinds(), "icons": set.icons}))
+            .collect()
     }
 
     /// Forget set *id* (full, or a short id naming one loaded set):

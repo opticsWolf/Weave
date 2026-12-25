@@ -516,3 +516,51 @@ fn only_a_loaded_wasm_build_that_is_on_disk_can_be_pinned() {
     assert_eq!(h.unpin("scratch_wasm", None, Some(&one)), 1);
     assert!(h.pins(None).is_empty());
 }
+
+#[test]
+fn each_set_keeps_its_own_icons_and_a_bad_one_does_not_stop_it() {
+    let tmp = Tmp::new("icons");
+    let svg = |d: &str| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{d}"/></svg>"#)
+    };
+    let a = tmp.set("a", &set("a", "", &python("a.nodes", "a")));
+    let b = tmp.set("b", &set("b", "", &python("b.nodes", "b")));
+    std::fs::create_dir_all(a.join("icons")).unwrap();
+    std::fs::create_dir_all(b.join("icons")).unwrap();
+    std::fs::write(a.join("icons/star.svg"), svg("M1 1")).unwrap();
+    std::fs::write(b.join("icons/star.svg"), svg("M2 2")).unwrap();
+    std::fs::write(a.join("icons/bad.svg"), "<svg/>").unwrap();
+    let before = weave_plugin::hash_plugin_dir(&a, true).unwrap();
+    let mut p =
+        Fake::default().with("a.nodes", vec![decl("ANode", &[])]).with("b.nodes", vec![decl("BNode", &[])]);
+    let mut h = host();
+    let report = h.load(std::slice::from_ref(&tmp.0), &mut p, &mut Always(true));
+    assert_eq!(report.loaded(), ["local/a", "local/b"], "{:#?}", report.summary());
+    let warned: Vec<_> = report.findings().into_iter().filter(|f| f.rule == "WL331").collect();
+    assert_eq!(warned.len(), 1, "{:?}", report.summary());
+    assert_eq!((warned[0].location.as_str(), warned[0].severity), ("icons/bad.svg", Severity::Warning));
+    assert!(weave_plugin::rules().iter().any(|(rule, _, _)| *rule == "WL331"));
+
+    let icons = h.icons();
+    assert_eq!(icons.len(), 2);
+    assert_eq!((&icons[0]["set"], &icons[0]["kinds"]), (&json!("local/a"), &json!(["ANode"])), "{icons:?}");
+    let of = |icons: &[serde_json::Value], i: usize| icons[i]["icons"]["star"].as_str().unwrap().to_string();
+    assert!(of(&icons, 0).contains("M1 1") && of(&icons, 1).contains("M2 2"), "{icons:?}");
+
+    // The files are part of the set's digest.
+    std::fs::write(a.join("icons/star.svg"), svg("M3 3")).unwrap();
+    assert_ne!(weave_plugin::hash_plugin_dir(&a, true).unwrap(), before);
+    // Read again, for the set named only; the warning follows the folder.
+    std::fs::write(b.join("icons/star.svg"), svg("M4 4")).unwrap();
+    std::fs::remove_file(a.join("icons/bad.svg")).unwrap();
+    h.reload_icons(Some("a"));
+    let icons = h.icons();
+    assert!(of(&icons, 0).contains("M3 3") && of(&icons, 1).contains("M2 2"), "{icons:?}");
+    assert!(!h.loaded["local/a"].findings.iter().any(|f| f.rule == "WL331"));
+    h.reload_icons(None);
+    assert!(of(&h.icons(), 1).contains("M4 4"));
+
+    h.unload("a");
+    assert_eq!(h.icons().len(), 1);
+    assert_eq!(h.icons()[0]["set"], json!("local/b"));
+}

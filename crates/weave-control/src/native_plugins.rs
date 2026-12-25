@@ -202,6 +202,11 @@ impl Plugins {
         }
     }
 
+    /// See [`crate::Session::kind_icons`].
+    pub(crate) fn icons(&self) -> J {
+        json!({"sets": self.host.icons()})
+    }
+
     pub(crate) fn list(&mut self) -> Result<J, RpcError> {
         let mut state = self.host.to_json();
         let changed = self.components.changed();
@@ -528,6 +533,9 @@ impl Plugins {
         };
         let reports: Vec<J> =
             targets.iter().map(|(s, c)| self.host.reload(s, c, &mut self.components).to_json()).collect();
+        // Icons are no component's artefact, so no change of theirs is noticed:
+        // every reload reads them again, of the set named or of all.
+        self.host.reload_icons(set.filter(|_| component.is_some()));
         self.prune_unloaded();
         Ok(json!({"reports": reports}))
     }

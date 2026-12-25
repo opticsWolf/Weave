@@ -4749,3 +4749,233 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
     let node = at(&format!("node-field:{uid}:status"));
     assert!((f32::from(node.size.height) - weave_gpui::FIELD_ROW as f32).abs() < 1.5);
 }
+
+/// A node whose kind describes itself, its ports and its controls.
+fn described_client() -> Local {
+    use std::sync::Arc;
+    use weave_control::{Control, native::NativeSession};
+    use weave_core::declaration::Declaration;
+    use weave_core::kernels::{Catalog, Entry};
+    use weave_core::node::{Kernel, KernelError, KernelOutput};
+    use weave_core::value::ValueMap;
+
+    struct Idle;
+    impl Kernel for Idle {
+        fn compute(
+            &mut self,
+            _inputs: &ValueMap,
+            _ctx: &mut weave_core::node::Context,
+        ) -> Result<KernelOutput, KernelError> {
+            Ok(KernelOutput::Nothing)
+        }
+    }
+
+    let long = "A long description that has to wrap. ".repeat(8);
+    let decl: Declaration = serde_json::from_value(json!({
+        "format": weave_core::declaration::FORMAT,
+        "kind": "acme.described",
+        "execution": "native",
+        "meta": {"name": "Described", "class": "Test", "summary": "What the node does",
+                 "description": "The long account"},
+        "ports": {
+            "inputs": [{"name": "x", "type": "float", "description": "What goes in"}],
+            "outputs": [{"name": "y", "type": "float", "description": "What comes out"}]
+        },
+        "controls": [
+            {"kind": "float", "name": "gain", "label": "Gain", "description": long, "default": 1.0},
+            {"kind": "bool", "name": "on", "label": "On", "text": "Enabled",
+             "description": "Turns it on"},
+            {"kind": "float", "name": "bare", "description": "A field with no caption",
+             "default": 2.0},
+            {"kind": "action", "name": "go", "label": "Go", "description": "Runs it"}
+        ]
+    }))
+    .unwrap();
+    let mut catalog = Catalog::builtin();
+    catalog.add(Entry::new("acme.described", decl, || Box::new(Idle)));
+    let decls: Vec<Declaration> =
+        catalog.kinds().into_iter().map(|k| catalog.get(k).unwrap().declaration.clone()).collect();
+    Local {
+        control: Control::new().with_drafts(true),
+        session: Box::new(NativeSession::new(Arc::new(catalog), decls)),
+    }
+}
+
+/// Rest the pointer at *at* until a hint would show.
+fn rest_at(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
+    s.vcx.simulate_mouse_move(at, None, Modifiers::none());
+    s.vcx.executor().advance_clock(std::time::Duration::from_millis(700));
+    s.vcx.run_until_parked();
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+}
+
+fn hint_over(s: &mut Shell, over: String, says: &str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    // Away first, so the last hint is gone.
+    rest_at(s, gpui_kit::point(gpui_kit::px(2.0), gpui_kit::px(2.0)));
+    let at = center(s, over.clone());
+    rest_at(s, at);
+    s.vcx.debug_bounds(leak(format!("hint:{says}"))).unwrap_or_else(|| panic!("no hint {says:?} over {over}"))
+}
+
+#[gpui_kit::test]
+fn descriptions_show_on_hover(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(described_client()));
+    let n = add(&mut s, "acme.described", [60.0, 60.0], json!({}));
+    let long = "A long description that has to wrap. ".repeat(8);
+
+    hint_over(&mut s, format!("title:{n}"), "What the node does");
+    hint_over(&mut s, format!("port:{n}:in:x"), "x (float)\nWhat goes in");
+    hint_over(&mut s, format!("label:{n}:out:y"), "y (float)\nWhat comes out");
+
+    let short = hint_over(&mut s, format!("node-field:{n}:on:toggle"), "Turns it on");
+    let wide = hint_over(&mut s, format!("caption:node-field:{n}:gain"), &long);
+    assert!(wide.size.width <= gpui_kit::px(320.0), "{wide:?}");
+    assert!(wide.size.height > short.size.height * 2.0, "wrapped: {wide:?} against {short:?}");
+    hint_over(&mut s, format!("node-field:{n}:bare"), "A field with no caption");
+    hint_over(&mut s, format!("node-field:{n}:go:press"), "Runs it");
+
+    // The inspector, once the node is selected.
+    click(&mut s, format!("header:{n}"));
+    hint_over(&mut s, format!("caption:{n}:field:gain"), &long);
+    hint_over(&mut s, "field:on:toggle".into(), "Turns it on");
+    hint_over(&mut s, "field:bare".into(), "A field with no caption");
+    hint_over(&mut s, "field:go:press".into(), "Runs it");
+}
+
+#[gpui_kit::test]
+fn a_hovered_port_still_drags_a_wire_and_shows_no_hint_while_wiring(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(described_client()));
+    let a = add(&mut s, "acme.described", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "acme.described", [400.0, 40.0], json!({}));
+    let from = center(&mut s, format!("port:{a}:out:y"));
+    let to = center(&mut s, format!("port:{b}:in:x"));
+    hint_over(&mut s, format!("port:{a}:out:y"), "y (float)\nWhat comes out");
+    s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    s.vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    s.vcx.executor().advance_clock(std::time::Duration::from_millis(700));
+    s.vcx.run_until_parked();
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak("hint:x (float)\nWhat goes in".to_string())).is_none());
+    s.vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "y", b, "x"]]));
+}
+
+/// A server that serves [`described_client`]'s graph, its kind naming an icon
+/// only a plugin has; with no `kind.icons` it is a server from before them.
+struct WithIcons {
+    inner: Local,
+    serves_icons: bool,
+}
+
+impl Client for WithIcons {
+    fn needs_resync(&mut self) -> bool {
+        self.inner.needs_resync()
+    }
+
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        if method == "kind.icons" {
+            if !self.serves_icons {
+                return self.inner.call("kind.no_such_method", params);
+            }
+            let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>"#;
+            return Ok(json!({"sets": [
+                {"set": "acme/a", "kinds": ["acme.described"], "icons": {"acme-only": svg}}
+            ]}));
+        }
+        let mut reply = self.inner.call(method, params)?;
+        if method == "graph.kinds" {
+            for kind in reply["kinds"].as_array_mut().into_iter().flatten() {
+                if kind["kind"] == "acme.described" {
+                    kind["meta"]["icon"] = json!("acme-only");
+                }
+            }
+        }
+        Ok(reply)
+    }
+}
+
+#[gpui_kit::test]
+fn a_header_draws_its_plugins_icon(cx: &mut TestAppContext) {
+    let client = WithIcons { inner: described_client(), serves_icons: true };
+    let mut s = open(cx, Box::new(client));
+    let n = add(&mut s, "acme.described", [60.0, 60.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("icon:{n}"))).is_some(), "no icon on the header");
+}
+
+#[gpui_kit::test]
+fn a_server_without_plugin_icons_opens_as_before(cx: &mut TestAppContext) {
+    let client = WithIcons { inner: described_client(), serves_icons: false };
+    let mut s = open(cx, Box::new(client));
+    let n = add(&mut s, "acme.described", [60.0, 60.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("title:{n}"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("icon:{n}"))).is_none());
+}
+
+/// The add-node menu's rows say what their kind does: under Browse Nodes, in
+/// the search results and in a dropped wire's list; other rows say nothing.
+#[gpui_kit::test]
+fn the_add_node_menu_tells_what_a_node_does(cx: &mut TestAppContext) {
+    fn tips<'a>(rows: &'a [menu::Row], out: &mut Vec<(&'a str, Option<&'a str>)>) {
+        for row in rows {
+            if let Some(e) = row.entry() {
+                out.push((&e.selector, e.tooltip.as_deref()));
+            }
+            if let menu::Row::Sub(_, rows) = row {
+                tips(rows, out);
+            }
+        }
+    }
+    let mut s = open(cx, Box::new(described_client()));
+    cx.update(weave_gpui::bind_keys);
+    let n = add(&mut s, "acme.described", [40.0, 40.0], json!({}));
+    let node = center(&mut s, format!("node:{n}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(100.0));
+    right_click(&mut s, empty);
+
+    // A kind's summary, not its description; no other row has a tooltip.
+    let rows = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("the canvas menu");
+        MenuSnapshot::of(w).rows(menu)
+    });
+    let mut all = Vec::new();
+    tips(&rows, &mut all);
+    let told = |selector: &str| all.iter().find(|(s, _)| *s == selector).expect("a row").1;
+    assert_eq!(told("menu:browse:place:acme.described"), Some("What the node does"));
+    assert_eq!(told("menu:browse:Test"), None, "a class");
+    assert_eq!(told("menu:weave.canvas.select-all"), None, "a command");
+
+    // Shown on a search result, beside the menu.
+    s.vcx.simulate_input("Described");
+    s.vcx.run_until_parked();
+    rest_at(&mut s, gpui_kit::point(gpui_kit::px(2.0), gpui_kit::px(2.0)));
+    let result = s.vcx.debug_bounds("menu:place:acme.described").expect("the search lists it");
+    rest_at(&mut s, result.center());
+    let tip = s.vcx.debug_bounds("menu-tip:What the node does").expect("its summary");
+    assert!(tip.left() >= result.right() || tip.right() <= result.left(), "{tip:?} {result:?}");
+
+    // And on the row placing it under Browse Nodes, two submenus in.
+    for row in ["menu:browse", "menu:browse:Test"] {
+        let at = center(&mut s, row.into());
+        rest_at(&mut s, at);
+    }
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_none(), "gone with the pointer");
+    let at = center(&mut s, "menu:browse:place:acme.described".into());
+    rest_at(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_some());
+    s.vcx.simulate_keystrokes("escape escape escape");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("menu").is_none(), "Esc closes the menus");
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_none(), "and the tooltip");
+
+    // The list a dropped wire opens.
+    let c = add(&mut s, "acme.described", [40.0, 300.0], json!({}));
+    let from = center(&mut s, format!("port:{c}:out:y"));
+    let drop = gpui_kit::point(from.x + gpui_kit::px(300.0), from.y);
+    drag(&mut s, from, drop);
+    let at = center(&mut s, "catalog:acme.described".into());
+    rest_at(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu-tip:What the node does").is_some());
+}

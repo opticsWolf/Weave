@@ -629,22 +629,41 @@ fn table_cells(w: &J) -> Vec<Vec<ItemValue>> {
 
 /// *row* with field *f*'s caption: in the caption column (`column` wide,
 /// Qt's `QFormLayout`, so the widgets beside them line up), or beside it.
-fn with_caption(row: gpui_kit::Div, f: &Field, column: Pixels) -> gpui_kit::Div {
+fn with_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str) -> gpui_kit::Div {
     match &f.caption {
-        Some(c) if f.in_caption_column() => row.child(
-            div().flex_none().w(column).whitespace_nowrap().child(SharedString::from(caption_text(c))),
-        ),
-        Some(c) if !c.is_empty() => row.child(div().flex_none().child(SharedString::from(caption_text(c)))),
+        Some(c) if f.in_caption_column() => {
+            row.child(hinted_caption(f, key).flex_none().w(column).whitespace_nowrap().child(caption_text(c)))
+        }
+        Some(c) if !c.is_empty() => row.child(hinted_caption(f, key).flex_none().child(caption_text(c))),
         _ => row,
     }
+}
+
+/// The box a row's caption sits in, which says field *f*'s description.
+/// *key* names the row.
+fn hinted_caption(f: &Field, key: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let id = format!("caption:{key}");
+    div().id(SharedString::from(id.clone())).debug_selector(sel(id)).hint(f.tooltip.clone())
+}
+
+/// *el*, saying field *f*'s description on hover: a checkbox, a button, or a
+/// row that has no caption to say it.
+fn hinted(el: impl IntoElement, f: &Field, key: String) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div().id(SharedString::from(format!("hinted:{key}"))).child(el).hint(f.tooltip.clone())
 }
 
 /// *row* with field *f*'s caption as a panel shows it: as in a node, but
 /// the column takes at most [`PANEL_CAPTION`] of the row, and a longer
 /// caption is cut short. Its line sits level with a control's.
-fn with_panel_caption(row: gpui_kit::Div, f: &Field, column: Pixels, cx: &App) -> gpui_kit::Div {
+fn with_panel_caption(row: gpui_kit::Div, f: &Field, column: Pixels, key: &str, cx: &App) -> gpui_kit::Div {
     let Some(c) = f.caption.as_deref().filter(|c| !c.is_empty()) else { return row };
-    let text = panel_line(cx).truncate().child(SharedString::from(caption_text(c)));
+    let id = format!("caption:{key}");
+    let text = panel_line(cx)
+        .id(SharedString::from(id.clone()))
+        .debug_selector(sel(id))
+        .hint(f.tooltip.clone())
+        .truncate()
+        .child(SharedString::from(caption_text(c)));
     row.child(if f.in_caption_column() {
         text.flex_none().w(column).max_w(gpui_kit::relative(PANEL_CAPTION))
     } else {
@@ -1887,7 +1906,9 @@ impl InspectorPanel {
             .items_center()
             .when(!matches!(f.widget, Widget::Separator), |d| d.min_h(control))
             .debug_selector(sel(panel_field_id(f, target.prefix)));
-        let row = with_panel_caption(row, f, target.column, paint.cx);
+        let key = format!("{}:{}", target.uid, panel_field_id(f, target.prefix));
+        let captioned = f.caption.as_deref().is_some_and(|c| !c.is_empty());
+        let row = with_panel_caption(row, f, target.column, &key, paint.cx);
         let row = match paint.ctx.extensions.control_arc(&f.kind) {
             Some(renderer) => {
                 let built =
@@ -1899,7 +1920,11 @@ impl InspectorPanel {
             None if panel_tall(f) => self.panel_tall_row(paint, row, target),
             None => Self::panel_plain_row(paint, row, target),
         };
-        Some(row.into_any_element())
+        // A checkbox and a button say it themselves.
+        if captioned || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator) {
+            return Some(row.into_any_element());
+        }
+        Some(hinted(row, f, key).w_full().into_any_element())
     }
 
     /// An editable number, text or path field in a panel: a spin box, a
@@ -1993,7 +2018,8 @@ impl InspectorPanel {
         match &f.widget {
             Widget::Bool { text } => {
                 let check = check_box(&paint.ctx.emit, field, format!("{id}:toggle"), text);
-                row.child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
+                let key = format!("{}:{id}", target.uid);
+                row.child(hinted(check, f, key).debug_selector(sel(format!("{id}:toggle"))))
             }
             // A drop-down, as on the node (Qt's `QComboBox` in both).
             Widget::Choice { items } => {
@@ -2011,7 +2037,9 @@ impl InspectorPanel {
                 ensure_lace(paint.ctx.theme, paint.cx);
                 let button = lace_button(format!("{id}:press"), &f.caption_text());
                 let button = press_button(paint.ctx, field, button).fill();
-                row.child(control_box(format!("{id}:press"), button).min_w_0())
+                let key = format!("{}:{id}", target.uid);
+                let boxed = control_box(format!("{id}:press"), button).min_w_0();
+                row.child(hinted(boxed, f, key).flex().flex_1().min_w_0())
             }
             Widget::Progress => {
                 let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
@@ -2326,11 +2354,18 @@ impl InspectorPanel {
         let fr = node_field_row(ctx, uid, f, spec);
         let mut paint = RenderCx { ctx, window, cx };
         let target = FieldRef { uid, f, place: "node" };
+        let key = fr.id.clone();
+        // Whether the row draws the caption that says its description.
+        let captioned = f.caption.as_deref().is_some_and(|c| !c.is_empty())
+            && (ext_renderer.is_some()
+                || !matches!(f.widget, Widget::Heading { .. } | Widget::Progress | Widget::Dynamic));
+        // A checkbox, a button and a read-only value say it themselves.
+        let mut own = false;
         let el = if let Some(renderer) = ext_renderer {
             let built = renderer.build(&field_ctx(paint.ctx, target, fr.z), paint.window, paint.cx);
             // A custom control is never centred in its row, and never spills
             // past it: the row starts at its top and clips what would hang out.
-            with_caption(fr.row.items_start().overflow_hidden(), f, fr.column)
+            with_caption(fr.row.items_start().overflow_hidden(), f, fr.column, &fr.id)
                 .child(div().flex_1().h_full().min_w_0().overflow_hidden().child(built))
                 .into_any_element()
         } else {
@@ -2342,10 +2377,23 @@ impl InspectorPanel {
                     Self::node_field_editor(&mut paint, target, fr)
                 }
                 _ if panel_tall(f) => self.node_field_tall(&mut paint, target, fr),
-                _ => node_field_plain(&mut paint, target, fr),
+                _ => {
+                    own = !matches!(
+                        f.widget,
+                        Widget::Choice { .. }
+                            | Widget::Progress
+                            | Widget::Heading { .. }
+                            | Widget::Dynamic
+                            | Widget::Opaque { .. }
+                    );
+                    node_field_plain(&mut paint, target, fr)
+                }
             }
         };
-        Some(el)
+        if captioned || own {
+            return Some(el);
+        }
+        Some(hinted(el, f, key).w_full().into_any_element())
     }
 
     /// An editable number, text or path field.
@@ -2363,13 +2411,13 @@ impl InspectorPanel {
                     paint.window,
                     paint.cx,
                 );
-                return with_caption(row.items_start(), f, column)
+                return with_caption(row.items_start(), f, column, &id)
                     .child(div().flex_1().min_w_0().child(area))
                     .into_any_element();
             }
             Widget::Path { .. } => {
                 let path = Self::path_field(paint, &id, target, z * fs);
-                return with_caption(row, f, column).child(path).into_any_element();
+                return with_caption(row, f, column, &id).child(path).into_any_element();
             }
             Widget::Text { .. } => {
                 let state = paint.ctx.edits.input_for(uid, f, "node", paint.window, paint.cx);
@@ -2377,7 +2425,9 @@ impl InspectorPanel {
             }
             _ => Self::spin_box(paint, format!("{id}:spin"), target),
         };
-        with_caption(row, f, column).child(control_box(format!("{id}:input"), control)).into_any_element()
+        with_caption(row, f, column, &id)
+            .child(control_box(format!("{id}:input"), control))
+            .into_any_element()
     }
 
     /// A tall field: markdown, code, a plot, a list, or an item view (tree,
@@ -2410,7 +2460,7 @@ impl InspectorPanel {
                 self.item_box(paint, tall, target)
             }
         };
-        with_caption(row.items_start(), f, column)
+        with_caption(row.items_start(), f, column, &id)
             .child(div().flex_1().min_w_0().child(body))
             .into_any_element()
     }
@@ -2616,19 +2666,23 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
             // It fills a row sized in rems, so it zooms with the node, as
             // the spin box does.
             let combo = combo_box(&paint.ctx.emit, target, format!("{id}:combo"), items).fill();
-            with_caption(row, f, column).child(control_box(format!("{id}:select"), combo)).into_any_element()
+            with_caption(row, f, column, &id)
+                .child(control_box(format!("{id}:select"), combo))
+                .into_any_element()
         }
         Widget::Bool { text } => {
             let check = check_box(&paint.ctx.emit, target, format!("{id}:toggle"), text);
-            with_caption(row, f, column)
-                .child(div().debug_selector(sel(format!("{id}:toggle"))).child(check))
+            let toggle = hinted(check, f, format!("{id}:toggle"));
+            with_caption(row, f, column, &id)
+                .child(toggle.debug_selector(sel(format!("{id}:toggle"))))
                 .into_any_element()
         }
         Widget::Action { .. } => {
             ensure_lace(paint.ctx.theme, paint.cx);
             let button = node_button(format!("{id}:press"), &f.caption_text(), z * fs);
             let button = press_button(paint.ctx, target, button).fill();
-            row.child(control_box(format!("{id}:press"), button)).into_any_element()
+            let boxed = control_box(format!("{id}:press"), button);
+            row.child(hinted(boxed, f, format!("{id}:press")).flex().flex_1()).into_any_element()
         }
         Widget::Progress => {
             let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
@@ -2646,7 +2700,7 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
         Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
         Widget::Opaque { class } => {
             let fb = paint.ctx.extensions.resolve_control_or_fallback(opaque_label(f, class), &f.value);
-            with_caption(row, f, column)
+            with_caption(row, f, column, &id)
                 .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
                 .into_any_element()
         }
@@ -2655,9 +2709,16 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
         // A long one is cut short, and shown in full on hover.
         _ => {
             let text = SharedString::from(input_text(f));
-            let tip = text.clone();
             let long = text.chars().count() > SHORT_VALUE;
-            with_caption(row, f, column)
+            // Without a caption, the value says the description too.
+            let said = f.caption.as_deref().is_none_or(str::is_empty).then_some(f.tooltip.as_str());
+            let tip = match (said.filter(|s| !s.is_empty()), long) {
+                (Some(said), true) => format!("{said}\n\n{text}"),
+                (Some(said), false) => said.to_string(),
+                (None, true) => text.to_string(),
+                (None, false) => String::new(),
+            };
+            with_caption(row, f, column, &id)
                 .child(
                     div()
                         .id(SharedString::from(format!("{id}:value")))
@@ -2665,9 +2726,7 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                         .min_w_0()
                         .truncate()
                         .text_color(muted)
-                        .when(long, |d| {
-                            d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                        })
+                        .hint(tip)
                         .child(text),
                 )
                 .into_any_element()

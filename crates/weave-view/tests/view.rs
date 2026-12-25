@@ -1982,3 +1982,23 @@ fn a_curve_leaves_and_arrives_level_however_steep_it_is() {
     assert!((reach(0.01, 200.0) - reach(-0.01, 200.0)).abs() < 1.0, "no jump where it turns back");
     assert!(reach(-400.0, 0.0) > MIN_REACH, "a backward one loops around");
 }
+
+#[test]
+fn a_nodes_and_its_ports_descriptions_reach_the_view() {
+    let mut v = view();
+    let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let name = v.graph.nodes[&m].kind.clone();
+    let kind = v.kinds.get_mut(&name).unwrap();
+    kind["meta"]["description"] = json!("Long text");
+    kind["meta"]["summary"] = json!("");
+    kind["ports"]["inputs"][0]["description"] = json!("The first number");
+    kind["ports"]["outputs"][0]["description"] = json!("  ");
+    assert_eq!(v.node_summary(&m), Some("Long text"), "a blank summary is no summary");
+    v.kinds.get_mut(&name).unwrap()["meta"]["summary"] = json!("Short");
+    assert_eq!(v.node_summary(&m), Some("Short"));
+    assert_eq!(v.kind_summary(&name), Some("Short"), "the same text without a node");
+    assert_eq!(v.kind_summary("no.such.kind"), None);
+    assert_eq!(v.port_description(&m, "A", false), Some("The first number"));
+    assert_eq!(v.port_description(&m, "A", true), None, "A is no output");
+    assert_eq!(v.port_description(&m, "result", true), None, "blank says nothing");
+}
