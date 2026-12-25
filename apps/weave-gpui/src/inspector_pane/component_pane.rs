@@ -484,7 +484,7 @@ fn component_leaf(
             let share =
                 if span == 0.0 { 0.0 } else { ((c.env.number(value) - from.0) / span).clamp(0.0, 1.0) };
             if *ring {
-                ring_of(c, share)
+                ProgressRing::new(share).size(48.0 * c.k).into_any_element()
             } else {
                 div().w_full().child(ProgressBar::new(share * 100.0).disabled(!on)).into_any_element()
             }
@@ -503,28 +503,6 @@ fn component_leaf(
         PartKind::Draw(drawing) => drawn_pane::drawing(paint, c, part.id, drawing, on),
         _ => return None,
     })
-}
-
-/// Lace's progress ring. In text smaller than its label can be (a node
-/// zoomed far out) Lace 0.5's own cannot be drawn: then only its arcs are.
-fn ring_of(c: &Component<'_>, share: f64) -> AnyElement {
-    const LEAST_LABEL: f32 = 9.0;
-    let size = 48.0 * c.k;
-    if c.style.font_size >= LEAST_LABEL {
-        return ProgressRing::new(share).size(size).into_any_element();
-    }
-    let (track, fill) = (c.inks.border, c.inks.accent);
-    let arcs = canvas(
-        |_, _, _| (),
-        move |b, (), window, _| {
-            let middle = (f32::from(b.center().x), f32::from(b.center().y));
-            let pen = (size / 10.0).max(1.0);
-            let r = (size - pen) / 2.0;
-            glyph::paint_arc(window, middle, r, 0.0, 360.0, pen, track);
-            glyph::paint_arc(window, middle, r, 90.0, -360.0 * share as f32, pen, fill);
-        },
-    );
-    arcs.flex_none().size(px(size)).into_any_element()
 }
 
 /// Lace's tag, in the size of the place: its own is in fixed pixels.
