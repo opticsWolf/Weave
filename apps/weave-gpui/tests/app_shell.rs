@@ -8,8 +8,8 @@
 //! testing, simulated input -- on a native document in this process, with no
 //! `silk` feature at all (`cargo test -p weave-gpui --test app_shell`):
 //!
-//! * no canvas chrome is ever built: no `canvas`, no `tool:*` of the editor's
-//!   toolbar, no `rev N *`, only the app bar;
+//! * no canvas chrome is ever built: no `canvas`, no minimap, no inspector,
+//!   only the app bar;
 //! * every mirrored surface is a panel of its own, drawn from the graph's
 //!   forms, so a parameter edited there commits, `Run` evaluates, a
 //!   `MarkdownDisplayNode`'s display updates and a `TextFileSaveNode`'s
@@ -99,19 +99,7 @@ fn click(s: &mut Shell, selector: String) {
 }
 
 fn assert_no_canvas_chrome(s: &mut Shell) {
-    for selector in [
-        "canvas",
-        "tool:undo",
-        "tool:redo",
-        "tool:fit",
-        "tool:arrange",
-        "tool:wires",
-        "tool:copy",
-        "tool:paste",
-        "tool:delete",
-        "tool:theme",
-        "inspector",
-    ] {
+    for selector in ["canvas", "minimap", "inspector"] {
         assert!(s.vcx.debug_bounds(selector).is_none(), "{selector}: drawn in a compiled app");
     }
     assert!(s.vcx.debug_bounds("app-bar").is_some(), "the app bar is the chrome");

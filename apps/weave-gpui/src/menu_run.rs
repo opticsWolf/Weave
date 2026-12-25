@@ -42,7 +42,7 @@ use crate::file::SessionFile;
 use crate::inspector_pane::InspectorPanel;
 use crate::menu::{
     FieldPress, GraphCommand, GroupCommand, LayoutCommand, MenuCommand, MenuController, MenuSnapshot,
-    MenuTarget, PanelCommand, SessionCommand, StyleCommand, TextBox,
+    MenuTarget, Note, PanelCommand, SessionCommand, StyleCommand, TextBox,
 };
 use crate::{DockHost, FieldKey, Relaunch, SharedClient, WeaveWindow, map::MapCommand, report};
 
@@ -68,7 +68,7 @@ pub(crate) struct MenuParts<'a> {
     pub edits: &'a EditBuffer,
     /// The panels' own views: the rows a field menu is about.
     pub inspector: &'a mut InspectorPanel,
-    /// The last refusal or failure, shown in the toolbar.
+    /// The last refusal or failure, shown as a note over the window.
     pub status: &'a mut Option<String>,
 }
 
@@ -245,8 +245,8 @@ impl Ran {
     const PLAIN: Ran = Ran { handled: true, title: false, settings: false };
 }
 
-/// Run the canvas command *id* (`weave_view::actions`): what its key, its
-/// menu entry and its toolbar button do. Not `handled` for an id that is no
+/// Run the canvas command *id* (`weave_view::actions`): what its key and its
+/// menu entry do. Not `handled` for an id that is no
 /// canvas command.
 fn canvas_action(parts: &mut MenuParts<'_>, screen: Rect, id: &str) -> Ran {
     if let Some(ran) = history_action(parts, id) {
@@ -318,9 +318,8 @@ fn view_action(parts: &mut MenuParts<'_>, screen: Rect, id: &str) -> Option<Ran>
         actions::FOCUS => {
             canvas.focus_selection(screen);
         }
-        actions::SELECT_ALL => {
-            canvas.select_all();
-        }
+        actions::SELECT_ALL => canvas.select_all(),
+        actions::INVERT_SELECTION => canvas.invert_selection(),
         actions::WIRE_STYLE => {
             let next = canvas.wire_style.next();
             canvas.set_wire_style(next);
@@ -610,6 +609,14 @@ fn window_command(
         }
         MenuCommand::Plugins => {
             w.plugin_dialog_action(crate::plugin_dialog::PluginDialogAction::Open, window, cx);
+            true
+        }
+        MenuCommand::Dismiss(Note::Status) => {
+            w.status = None;
+            true
+        }
+        MenuCommand::Dismiss(Note::Plugins) => {
+            w.plugins_waiting = 0;
             true
         }
         MenuCommand::Relaunch { restart } => {

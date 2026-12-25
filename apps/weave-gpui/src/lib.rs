@@ -28,12 +28,12 @@
 //!   steppers for numbers and text, checkboxes, drop-downs, buttons,
 //!   progress bars, readouts, each edit one `param.set`) and per-node
 //!   mirrors -- and the session layouts that put them back (Ctrl+1...9);
-//! * the toolbar (kit buttons): undo, redo, evaluate, fit, arrange, wire
-//!   style, copy, paste, delete, and the theme (palette, Basic or Neo).
+//! * the canvas's right-click menu, which has every command, and notes in a
+//!   corner: the last refusal or failure, and plugins that wait for an OK;
 //! * a compiled graph as a standalone desktop application ([`app_shell`],
 //!   M7.2's `weave-dev compile --target app`): the graph's mirrored surfaces
 //!   are the whole UI, in the same dock, with an app bar (title, Run, theme,
-//!   extension-dock toggles) where the editor's toolbar and canvas would be.
+//!   extension-dock toggles) where the editor's canvas would be.
 //!
 //! Each part of that lives in its own module: [`edit_buffer`] (the inline
 //! editors and their flush points), [`canvas_pane`] (the canvas's own hover
@@ -42,7 +42,7 @@
 //! [`CanvasController`] runs its gestures and follows the server, and says
 //! what the window must do about it in [`CanvasEffects`]),
 //! [`inspector_pane`] (the panels and field forms), [`menu`] (the menus and the
-//! toolbar, which send typed [`MenuCommand`]s the window runs through
+//! notices, which send typed [`MenuCommand`]s the window runs through
 //! `dispatch_menu_command`, in `menu_run`) and [`dock`] ([`DockHost`]: the
 //! dock, its panels and the layouts). [`WeaveWindow`] is what holds them
 //! together, and `render` is pure: no frame commits an edit, writes the title
@@ -50,7 +50,7 @@
 //!
 //! Every element a test needs carries a debug selector (`node:<uid>`,
 //! `port:<uid>:<in|out>:<name>`, `field:<name>`, `field:<name>:input`,
-//! `tool:undo`, `catalog:<kind>`, ...), so the headless tests (GPUI's test
+//! `menu:plugins`, `catalog:<kind>`, ...), so the headless tests (GPUI's test
 //! platform) click what a user clicks. With GPUI Fast (the `gpui-fast`
 //! feature) the window notifies whenever the model changed, which is what
 //! retained mode needs.
@@ -131,7 +131,7 @@ use theme::{
     NodeTheme, Rgba, blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha,
 };
 
-/// The toolbar's height, in pixels.
+/// The height of a compiled app's bar, in pixels.
 pub const TOOLBAR: f32 = 36.0;
 /// The right dock's width, where panels open, in pixels.
 pub const INSPECTOR: f32 = 300.0;
@@ -256,6 +256,7 @@ macro_rules! canvas_actions {
             Duplicate => DUPLICATE,
             Delete => DELETE,
             SelectAll => SELECT_ALL,
+            InvertSelection => INVERT_SELECTION,
             Group => GROUP,
             Ungroup => UNGROUP,
             Evaluate => EVALUATE,
@@ -451,14 +452,14 @@ pub fn native_agent_surfaces() -> Vec<String> {
     weave_agent_ui::native_surface_names()
 }
 
-/// A Weave window: toolbar, canvas, inspector.
+/// A Weave window: canvas, inspector.
 pub struct WeaveWindow {
     pub canvas: CanvasView<SharedClient>,
     /// The canvas pane: where it was laid out, what the pointer is over, the
     /// animations its frames ease, the title being renamed in place, and
     /// whether to centre the graph once laid out.
     pub cards: CanvasPane,
-    /// The last refusal or failure, shown in the toolbar.
+    /// The last refusal or failure, shown as a note over the window.
     pub status: Option<String>,
     /// The last gesture's outcome (tests read it).
     pub last_outcome: Option<Outcome>,
@@ -492,7 +493,7 @@ pub struct WeaveWindow {
     pub group_dialog: Option<Entity<group_dialog::GroupDialog>>,
     /// The Plugins dialog, while it is open.
     pub plugin_dialog: Option<Entity<plugin_dialog::PluginDialog>>,
-    /// How many installed plugins wait for a person's OK: the toolbar says so.
+    /// How many installed plugins wait for a person's OK: a note says so.
     pub plugins_waiting: usize,
     /// §17.3: an agent's restart request and what a person answered.
     pub(crate) relaunch: Relaunch,
@@ -600,11 +601,6 @@ impl Style {
                 let name = if self.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
                 StyleEffect { theme: Some(name), ..StyleEffect::PLAIN }
             }
-            C::ToggleGeometry => {
-                let name =
-                    if self.theme.neo { self.theme.lace.clone() } else { format!("{}_neo", self.theme.lace) };
-                StyleEffect { theme: Some(name), ..StyleEffect::PLAIN }
-            }
         }
     }
 }
@@ -662,7 +658,7 @@ pub(crate) struct WindowHost {
     /// Whether the window's cached extension views were released already: the
     /// close event and a later release are one cleanup, never two.
     pub(crate) pruned: Rc<Cell<bool>>,
-    /// The last extension control call's refusal, for the toolbar: written by
+    /// The last extension control call's refusal, for the status note: written by
     /// the host from inside a render, read by [`WeaveWindow::poll_canvas`].
     pub(crate) ext_notice: Rc<std::cell::RefCell<Option<String>>>,
 }
@@ -778,7 +774,7 @@ struct WeaveHost {
     /// The window's client: control calls do not need the window entity (see
     /// [`SharedClient`]).
     client: Rc<std::cell::RefCell<Box<dyn Client>>>,
-    /// The last control call's refusal, for the toolbar: the window itself
+    /// The last control call's refusal, for the status note: the window itself
     /// cannot be written from inside its own render.
     notice: Rc<std::cell::RefCell<Option<String>>>,
 }
@@ -1028,7 +1024,7 @@ impl WeaveWindow {
         self.cards.screen()
     }
 
-    /// One poll, in the window, as a live window runs it: the toolbar's notice
+    /// One poll, in the window, as a live window runs it: the status note
     /// from the frame before (an extension's control call could not write it
     /// from inside a render), the editors' flush (`09` §A5.2 -- a poll reads the
     /// graph, so what an editor still holds goes first), then the server, and
@@ -1271,7 +1267,7 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// Run what a menu, the toolbar, the relaunch banner or a canvas key asks
+    /// Run what a menu, a notice, the relaunch banner or a canvas key asks
     /// for ([`menu`]): the one way a [`MenuCommand`] reaches the window. What
     /// an editor still holds is committed first, once, whatever the command
     /// -- a menu entry reads or replaces the graph, so a pending edit must not
@@ -1289,7 +1285,7 @@ impl WeaveWindow {
         done
     }
 
-    /// Give the canvas the keyboard (a click on it, a toolbar button).
+    /// Give the canvas the keyboard (a click on it, a menu closed).
     pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.host.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         window.focus(&focus, cx);
@@ -1446,7 +1442,7 @@ impl Render for WeaveWindow {
         }
         // M7.2: a compiled app is no editor. Its own frame -- the app bar and
         // the mirrored panels' dock, with no canvas in it -- replaces the
-        // toolbar, the canvas's actions and the file commands below.
+        // canvas's actions and the file commands below.
         if self.app.is_some() {
             return self.render_app(window, cx);
         }
@@ -1468,12 +1464,11 @@ impl Render for WeaveWindow {
         // do not have; see `DockHost::place` (N7).
         let this = cx.entity();
         self.docks.place(&mut dock_parts!(self), &this, window, cx);
-        let file_tool = file::file_tool(&self.style, cx);
-        let bar = menu::MenuBar::of(self);
-        let toolbar = bar.toolbar(file_tool, cx);
+        let notices = menu::Notices::of(self);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (never acted on by itself, D79).
-        let banner = bar.banner(cx);
+        let banner = notices.banner(cx);
+        let notes = notices.notes(cx);
         let dock = self.docks.sidebars.clone();
         let dialog = DockHost::layouts_dialog(&mut self.inspector, &self.style, cx);
         let group_dialog = self.group_dialog.clone();
@@ -1485,9 +1480,9 @@ impl Render for WeaveWindow {
             .flex_col()
             .key_context(KEY_CONTEXT)
             .track_focus(&focus)
-            .child(toolbar)
             .children(banner)
             .child(div().flex_1().w_full().min_h_0().children(dock))
+            .children(notes)
             .children(self.menus.window_overlay(&menu::MenuSnapshot::of(self), window.viewport_size(), cx))
             .children(dialog)
             .children(group_dialog)

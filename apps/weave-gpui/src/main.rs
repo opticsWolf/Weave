@@ -27,8 +27,7 @@
 //! `--grant-new` says yes to capabilities the project has not granted.
 //! `--theme` picks one of the sixteen node themes (`dark`, `dark_neo`,
 //! `midnight`, ...; default `dark`), or a theme file (`--theme FILE.json`);
-//! the toolbar switches palette and geometry live, and the canvas menu's
-//! Themes entry picks a theme or loads a file. Without `--theme`, the last
+//! the canvas menu's Themes entry picks one live or loads a file. Without `--theme`, the last
 //! one chosen.
 //!
 //! `--evaluate OUT` opens no window: it evaluates the session (in

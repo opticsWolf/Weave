@@ -7,7 +7,7 @@
 //!
 //! * `a_saved_veil_graph_opens_evaluates_and_is_edited`: a headless Python
 //!   Weave with Qt blocked; the window loads a saved session (a Veil graph),
-//!   evaluates it from the toolbar, and edits a value in the inspector.
+//!   evaluates it, and edits a value in the inspector.
 //! * `the_window_edits_a_qt_canvas_on_one_engine`: the server is a Qt
 //!   canvas; the window moves a node and sets a value, which the canvas
 //!   shows and can undo (checked by the Python side afterwards).
@@ -85,19 +85,25 @@ fn uid_of(s: &mut Shell, kind: &str) -> String {
     })
 }
 
+/// Run the canvas command *id*, as its menu entry does.
+fn run(s: &mut Shell, id: &'static str) {
+    let view = s.view.clone();
+    let command = weave_gpui::MenuCommand::Action(id);
+    s.vcx.update(|window, cx| view.update(cx, |w, cx| w.dispatch_menu_command(command, window, cx)));
+    s.vcx.run_until_parked();
+}
+
 #[gpui_kit::test]
 fn a_saved_veil_graph_opens_evaluates_and_is_edited(cx: &mut TestAppContext) {
     let Some(addr) = remote() else { return };
     let session = std::env::var("WEAVE_GPUI_SESSION").ok();
     let expect: f64 = std::env::var("WEAVE_GPUI_EXPECT").expect("the expected reflectance").parse().unwrap();
     let mut s = open(cx, &addr, session);
-    let view = s.view.clone();
-    let fit = weave_gpui::MenuCommand::Action(weave_view::actions::FIT);
-    s.vcx.update(|window, cx| view.update(cx, |w, cx| w.dispatch_menu_command(fit, window, cx)));
+    run(&mut s, weave_view::actions::FIT);
     refresh(&mut s);
     let veil = uid_of(&mut s, "VeilSolve");
     assert!(s.vcx.debug_bounds(leak(format!("node:{veil}"))).is_some(), "the saved graph is drawn");
-    click(&mut s, "tool:evaluate".into());
+    run(&mut s, weave_view::actions::EVALUATE);
     let spectra = call(&mut s, "node.cached", json!({"uid": veil, "port": "spectra"}))["value"].clone();
     let r = &spectra["channels"]["R_avg"];
     let r = if r.is_object() { r["data"].clone() } else { r.clone() };
@@ -119,7 +125,7 @@ fn a_saved_veil_graph_opens_evaluates_and_is_edited(cx: &mut TestAppContext) {
         depth + 1,
         "one step on the server"
     );
-    click(&mut s, "tool:evaluate".into());
+    run(&mut s, weave_view::actions::EVALUATE);
     let tilted =
         call(&mut s, "node.cached", json!({"uid": veil, "port": "spectra"}))["value"]["channels"]["R_avg"]
             .clone();

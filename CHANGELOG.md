@@ -60,7 +60,13 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - A panel has the right-click menus of the canvas: a node's on its inspector or
   mirror panel, and a control's on its row there.
 - A submenu stays open while the pointer is on its way into it. It opens after
-  225 ms, and another entry closes it after 400 ms.
+  150 ms, and another entry closes it after 250 ms.
+- The bar of buttons above the canvas is gone. Its commands are in the canvas
+  menu and on their keys. A message, or a plugin that waits for an OK, shows as
+  a note in the bottom left corner, which can be closed.
+- The canvas menu has an **Edit** submenu: Copy, Paste, Duplicate, Delete,
+  Select All and the new **Invert Selection** (Ctrl+Shift+I).
+- The minimap's buttons are evenly spaced at every display scaling.
 - Checkable menu entries have icons too. Each theme shows two dots, its main
   colour and its highlight.
 - The node search has a search icon. **Plugins…** has an icon and stands with

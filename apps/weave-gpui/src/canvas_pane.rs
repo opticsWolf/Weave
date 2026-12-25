@@ -112,7 +112,7 @@ pub struct CanvasRenderer<'a> {
     pub(crate) menus: &'a MenuController,
     /// Where an extension's control call in a frame leaves its refusal (the
     /// window is leased while drawing, so the frame cannot report it itself):
-    /// [`WeaveWindow::poll_canvas`] reads it into the toolbar.
+    /// [`WeaveWindow::poll_canvas`] reads it into the status note.
     pub(crate) notice: Rc<std::cell::RefCell<Option<String>>>,
 }
 
@@ -213,7 +213,7 @@ pub struct CanvasController<'a> {
     pub(crate) menus: &'a mut MenuController,
     /// The minimap in the corner.
     pub(crate) minimap: &'a mut map::Minimap,
-    /// The last refusal or failure, shown in the toolbar.
+    /// The last refusal or failure, shown as a note over the window.
     pub(crate) status: &'a mut Option<String>,
     /// The last gesture's outcome (tests read it).
     pub(crate) last_outcome: &'a mut Option<Outcome>,

@@ -9,9 +9,8 @@
 //! its own (the inspector's panel body draws them exactly as a
 //! mirror does in Weave), around no canvas at all. There is nothing to pan,
 //! nothing to select and nothing to place: the editor's canvas panel is never
-//! built, so `debug_bounds("canvas")` is `None` in an app and its toolbar --
-//! `tool:undo`, `tool:arrange`, the `File` menu, `rev N *` -- is never drawn
-//! either. What replaces it is a compact **app bar**: the app's title, `Run`
+//! built, so `debug_bounds("canvas")` is `None` in an app and its chrome --
+//! the minimap, the canvas's menus -- is never drawn either. What replaces it is a compact **app bar**: the app's title, `Run`
 //! (the graph's evaluation), the theme cycle, a toggle per registered
 //! `DockExtension` (a compiled Silk app's decision inbox and grant manager)
 //! and the last refusal or failure.
@@ -146,7 +145,7 @@ impl WeaveWindow {
         let bar = self.app_bar(cx);
         // §17.3: an agent's restart request, above the dock until a person
         // answers it (a compiled app is no more restarted by itself, D79).
-        let banner = crate::menu::MenuBar::of(self).banner(cx);
+        let banner = crate::menu::Notices::of(self).banner(cx);
         let dock = self.docks.sidebars.clone();
         let menu =
             self.menus.window_overlay(&crate::menu::MenuSnapshot::of(self), window.viewport_size(), cx);

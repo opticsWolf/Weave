@@ -813,6 +813,11 @@ impl<C: Client> CanvasView<C> {
         self.selection = self.graph.order.iter().cloned().collect();
     }
 
+    /// Select every node that is not selected, and no other.
+    pub fn invert_selection(&mut self) {
+        self.selection = self.graph.order.iter().filter(|u| !self.selection.contains(*u)).cloned().collect();
+    }
+
     /// Duplicate the selection beside itself, its wires with it (one
     /// step); the copy becomes the selection and the clipboard is kept.
     pub fn duplicate(&mut self) -> Result<Vec<String>, ViewError> {

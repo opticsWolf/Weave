@@ -235,6 +235,7 @@ impl Minimap {
     ) -> Vec<AnyElement> {
         let now = Instant::now();
         self.state.tick(now);
+        self.state.size = minimap::MAP_SIZE.on_pixels(f64::from(window.scale_factor()));
         if self.state.due().is_some() || self.state.animating(now) {
             window.request_animation_frame();
         }

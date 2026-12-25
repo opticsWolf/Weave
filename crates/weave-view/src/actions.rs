@@ -27,6 +27,7 @@ pub const REDO: &str = "weave.canvas.redo";
 pub const DELETE: &str = "weave.canvas.delete-selection";
 pub const DUPLICATE: &str = "weave.canvas.duplicate-selection";
 pub const SELECT_ALL: &str = "weave.canvas.select-all";
+pub const INVERT_SELECTION: &str = "weave.canvas.invert-selection";
 pub const COPY: &str = "weave.canvas.copy";
 pub const PASTE: &str = "weave.canvas.paste";
 pub const GROUP: &str = "weave.canvas.group-selection";
@@ -66,6 +67,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     a(DUPLICATE, "Duplicate", &["secondary-d"]),
     a(DELETE, "Delete", &["delete", "backspace"]),
     a(SELECT_ALL, "Select All", &["secondary-a"]),
+    a(INVERT_SELECTION, "Invert Selection", &["secondary-shift-i"]),
     a(GROUP, "Group", &["secondary-g"]),
     a(UNGROUP, "Ungroup", &["secondary-shift-g"]),
     a(EVALUATE, "Evaluate", &["f5"]),

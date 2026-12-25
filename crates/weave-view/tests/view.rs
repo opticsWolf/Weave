@@ -984,6 +984,9 @@ fn duplicate_group_ungroup_and_select_all_are_one_step_each() {
         )
         .unwrap();
     v.sync().unwrap();
+    v.selection = [c.clone()].into_iter().collect();
+    v.invert_selection();
+    assert_eq!(v.selection, [m.clone()].into_iter().collect(), "the one that was not");
     v.select_all();
     assert_eq!(v.selection.len(), 2);
 
@@ -1257,6 +1260,12 @@ fn the_minimap_snaps_to_corners_hides_and_pans_the_canvas() {
     let b = buttons(f, &m.size);
     assert_eq!(b.iter().map(|x| x.0).collect::<Vec<_>>(), MapButton::ALL);
     assert_eq!(b[4].1.x + b[4].1.w, f.x + f.w - 6.0, "fit is rightmost");
+    // Whatever the display's scaling, a step is whole device pixels.
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        let b = buttons(f, &m.size.on_pixels(scale));
+        let step = (b[1].1.x - b[0].1.x) * scale;
+        assert!((step - step.round()).abs() < 1e-6, "{scale}: {step}");
+    }
 
     // Ctrl-drag toward the bottom left and let go: it lands in that corner.
     let grab = Point::new(f.x + 50.0, f.y + 100.0);

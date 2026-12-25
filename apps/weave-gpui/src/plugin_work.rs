@@ -35,9 +35,9 @@ struct PluginParts<'a> {
     canvas: &'a mut CanvasView<SharedClient>,
     /// The dialog, while it is open.
     dialog: Option<&'a Entity<PluginDialog>>,
-    /// How many plugins wait for a person's OK, for the toolbar.
+    /// How many plugins wait for a person's OK, for the note.
     waiting: &'a mut usize,
-    /// The last refusal or failure, shown in the toolbar.
+    /// The last refusal or failure, shown as a note over the window.
     status: &'a mut Option<String>,
 }
 

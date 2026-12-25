@@ -72,6 +72,23 @@ pub const MAP_SIZE: MapSize = MapSize {
     icon_spacing: 4.0,
 };
 
+impl MapSize {
+    /// These sizes with the buttons on whole device pixels at *scale* device
+    /// pixels each: a step of half a pixel would make every other gap wider.
+    pub fn on_pixels(self, scale: f64) -> MapSize {
+        if scale <= 0.0 {
+            return self;
+        }
+        let whole = |v: f64| (v * scale).round() / scale;
+        MapSize {
+            icon: whole(self.icon),
+            icon_padding: whole(self.icon_padding),
+            icon_spacing: whole(self.icon_spacing),
+            ..self
+        }
+    }
+}
+
 /// The pointer must rest this long inside a minimized map before it grows.
 pub const ENTER_DELAY: Duration = Duration::from_millis(25);
 /// ... and this long outside an auto-hiding one before it shrinks.

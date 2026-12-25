@@ -9,14 +9,27 @@ use serde_json::{Value as J, json};
 use weave_gpui::inspector_pane::{InspectorCommand, menu_field};
 use weave_gpui::menu::{self, MenuCommand, MenuOp, MenuSnapshot, MenuTarget, StyleCommand};
 use weave_gpui::{CanvasRenderer, DockHost, WeaveWindow};
-use weave_view::actions::{EVALUATE, GROUP, UNDO};
+use weave_view::actions::{self, EVALUATE, GROUP, UNDO};
 use weave_view::{Client, LineClient, Local, Outcome};
 
-/// Run *command* as a menu entry, a toolbar button or a canvas key does:
+/// Run *command* as a menu entry or a canvas key does:
 /// through the window's one menu entry point.
 fn menu_command(s: &mut Shell, command: MenuCommand) -> bool {
     let view = s.view.clone();
     s.vcx.update(|window, cx| view.update(cx, |w, cx| w.dispatch_menu_command(command, window, cx)))
+}
+
+/// Run the canvas command *id*, and let the window draw what it did.
+fn act(s: &mut Shell, id: &'static str) {
+    assert!(menu_command(s, MenuCommand::Action(id)), "{id}");
+    s.vcx.run_until_parked();
+}
+
+/// Open the canvas's own menu, where no node is.
+fn open_canvas_menu(s: &mut Shell) {
+    let open = MenuOp::Open { target: MenuTarget::Canvas, at: weave_view::Point::new(8.0, 8.0) };
+    assert!(menu_command(s, MenuCommand::Menu(open)));
+    s.vcx.run_until_parked();
 }
 
 fn leak(s: String) -> &'static str {
@@ -143,9 +156,9 @@ fn the_shell_draws_the_graph_and_its_inspector_edits_it(cx: &mut TestAppContext)
     assert!(s.vcx.debug_bounds("field:B").is_some(), "the inspector shows the node's form");
     step(&mut s, "field:B:input".into(), true);
     assert_eq!(param(&mut s, &m, "B"), json!(3.0), "a spin box step is a param.set");
-    click(&mut s, "tool:undo".into());
-    assert_eq!(param(&mut s, &m, "B"), json!(2.0), "the toolbar undoes it");
-    click(&mut s, "tool:redo".into());
+    act(&mut s, actions::UNDO);
+    assert_eq!(param(&mut s, &m, "B"), json!(2.0), "undone");
+    act(&mut s, actions::REDO);
     assert_eq!(param(&mut s, &m, "B"), json!(3.0));
 }
 
@@ -177,7 +190,7 @@ fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
     let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());
     assert!(matches!(outcome, Some(Outcome::Connected { .. })), "{outcome:?}");
     assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "result", b, "A"]]));
-    click(&mut s, "tool:evaluate".into());
+    act(&mut s, actions::EVALUATE);
     let first = call(&mut s, "node.cached", json!({"uid": a, "port": "result"}));
     let second = call(&mut s, "node.cached", json!({"uid": b, "port": "result"}));
     assert_eq!(second["value"].as_f64().unwrap(), first["value"].as_f64().unwrap() + 5.0);
@@ -1056,7 +1069,7 @@ fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: 
 }
 
 #[gpui_kit::test]
-fn arrange_copy_paste_and_routed_wires_from_the_toolbar(cx: &mut TestAppContext) {
+fn arrange_copy_paste_and_routed_wires(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let c = add(&mut s, "weave.core.constant", [400.0, 300.0], json!({"value": 1.0}));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
@@ -1066,7 +1079,7 @@ fn arrange_copy_paste_and_routed_wires_from_the_toolbar(cx: &mut TestAppContext)
         json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}),
     );
     refresh(&mut s);
-    click(&mut s, "tool:arrange".into());
+    act(&mut s, actions::ARRANGE);
     let graph = call(&mut s, "graph.describe", json!({}));
     let x = |uid: &str| {
         graph["nodes"].as_array().unwrap().iter().find(|n| n["uid"] == uid).unwrap()["pos"][0]
@@ -1074,16 +1087,16 @@ fn arrange_copy_paste_and_routed_wires_from_the_toolbar(cx: &mut TestAppContext)
             .unwrap()
     };
     assert!(x(&c) < x(&m), "the source comes first");
-    click(&mut s, "tool:wires".into());
+    act(&mut s, actions::WIRE_STYLE);
     assert!(s.view.read_with(&s.vcx, |w, _| !w.canvas.layout.wires[0].route.is_empty()), "routed wires");
     // Select both with a band, copy, paste.
     s.view.update(&mut s.vcx, |w, _| w.canvas.selection = [c.clone(), m.clone()].into_iter().collect());
-    click(&mut s, "tool:copy".into());
-    click(&mut s, "tool:paste".into());
+    act(&mut s, actions::COPY);
+    act(&mut s, actions::PASTE);
     let graph = call(&mut s, "graph.describe", json!({}));
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 4);
     assert_eq!(graph["wires"].as_array().unwrap().len(), 2);
-    click(&mut s, "tool:delete".into());
+    act(&mut s, actions::DELETE);
     assert_eq!(
         call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(),
         2,
@@ -1098,7 +1111,7 @@ fn only_nodes_on_screen_are_drawn(cx: &mut TestAppContext) {
     let far = add(&mut s, "weave.core.constant", [3000.0, 3000.0], json!({}));
     assert!(s.vcx.debug_bounds(leak(format!("node:{near}"))).is_some());
     assert!(s.vcx.debug_bounds(leak(format!("node:{far}"))).is_none(), "culled");
-    click(&mut s, "tool:fit".into());
+    act(&mut s, actions::FIT);
     refresh(&mut s);
     assert!(s.vcx.debug_bounds(leak(format!("node:{far}"))).is_some(), "fitted: both on screen");
 }
@@ -1396,16 +1409,16 @@ fn a_minimized_node_shows_one_summary_port_a_side_which_takes_no_wire(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn the_toolbar_switches_palette_and_geometry(cx: &mut TestAppContext) {
+fn a_theme_switches_palette_and_geometry(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let name = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.style.theme.name.clone());
     assert_eq!(name(&mut s), "dark");
     let row = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics.port_row);
-    click(&mut s, "tool:geometry".into());
+    menu_command(&mut s, MenuCommand::Style(StyleCommand::Theme("dark_neo".into())));
     assert_eq!(name(&mut s), "dark_neo");
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.metrics.port_row) > row, "neo's rows are roomier");
-    click(&mut s, "tool:theme".into());
+    menu_command(&mut s, MenuCommand::Style(StyleCommand::NextPalette));
     assert_eq!(name(&mut s), "mocha_neo", "the next palette, on the same geometry");
     let bg = s.view.read_with(&s.vcx, |w, _| w.style.theme.canvas_bg);
     assert_eq!(bg, lace_gpui::by_name("mocha").unwrap().base, "the canvas is the palette's base");
@@ -2015,16 +2028,16 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
         "it opens at the click: {top:?} vs {:?}",
         empty.y
     );
-    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some());
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.undo").is_some());
     assert!(s.vcx.debug_bounds("menu:browse").is_some(), "Browse Nodes");
     let search = s.vcx.debug_bounds("menu:search").expect("the search field");
-    let select_all = s.vcx.debug_bounds("menu:weave.canvas.select-all").unwrap();
-    assert!(search.top() > select_all.bottom(), "the search sits under the commands");
+    let undo = s.vcx.debug_bounds("menu:weave.canvas.undo").unwrap();
+    assert!(search.top() > undo.bottom(), "the search sits under the commands");
     s.vcx.simulate_input("arith");
     s.vcx.run_until_parked();
     let result = s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).expect("the search lists the kind");
     assert!(result.top() >= search.bottom(), "under the search field");
-    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some(), "the commands stay");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.undo").is_some(), "the commands stay");
     assert_eq!(s.vcx.debug_bounds("menu").unwrap().size.width, menu_w, "one width, with results or without");
     let best = s.view.read_with(&s.vcx, |w, _| w.menus.current(&MenuSnapshot::of(w))).unwrap_or_default();
     assert!(best.starts_with("menu:place:"), "the best result is current, not a command: {best}");
@@ -2764,9 +2777,10 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
         [copy.clone(), foreign.clone(), first.clone()],
         "newest first"
     );
-    // The toolbar's File menu: the commands, Recent Files (a submenu, as
-    // in Qt), and Open.
-    click(&mut s, "tool:file".into());
+    // The File submenu: the commands, Recent Files (a submenu, as in Qt),
+    // and Open.
+    open_canvas_menu(&mut s);
+    click(&mut s, "menu:file".into());
     assert!(s.vcx.debug_bounds("menu:recent:0").is_none(), "Recent Files is closed");
     click(&mut s, "menu:recent".into());
     for entry in [
@@ -3058,7 +3072,7 @@ fn extension_controls_fallback_and_action_press_work_end_to_end(cx: &mut TestApp
     assert!(s.vcx.debug_bounds("ext-slider:inspector:Inspector:gain").is_some());
     click(&mut s, "ext-slider:node:gain".into());
     assert_eq!(param(&mut s, &uid, "gain"), json!(0.85));
-    click(&mut s, "tool:undo".into());
+    act(&mut s, actions::UNDO);
     assert_eq!(param(&mut s, &uid, "gain"), json!(0.25));
 
     // Field menu Reset & Copy/Paste on registered x-* control.
@@ -4266,7 +4280,7 @@ fn every_menu_command_flushes_the_edit_once_and_only_the_window_flushes(cx: &mut
     assert_eq!(since(&calls, before)[0].0, "param.set", "the commit goes first: {:?}", since(&calls, before));
     // With nothing left pending, more commands commit nothing again.
     let before = sent(&calls);
-    let open = MenuOp::Open { target: MenuTarget::File, at: weave_view::Point::new(8.0, 8.0) };
+    let open = MenuOp::Open { target: MenuTarget::Canvas, at: weave_view::Point::new(8.0, 8.0) };
     assert!(menu_command(&mut s, MenuCommand::Menu(open)));
     assert!(menu_command(&mut s, MenuCommand::Menu(MenuOp::Step(1))));
     assert!(menu_command(&mut s, MenuCommand::Menu(MenuOp::Close)));
@@ -4478,15 +4492,15 @@ fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut Te
     let uid = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     s.view.update(&mut s.vcx, |w, _| w.canvas.select_all());
 
-    // The toolbar says a plugin waits, and opens the dialog too.
-    assert!(s.vcx.debug_bounds("tool:plugins-waiting").is_none());
+    // A note says a plugin waits, and opens the dialog too.
+    assert!(s.vcx.debug_bounds("note:plugins").is_none());
     s.view.update(&mut s.vcx, |w, cx| {
         w.plugins_waiting = weave_gpui::plugin_dialog::PluginSnapshot::of(&mut w.canvas).waiting();
         cx.notify();
     });
     s.vcx.run_until_parked();
-    click(&mut s, "tool:plugins-waiting".into());
-    assert!(s.vcx.debug_bounds("plugin-dialog").is_some(), "opened from the toolbar");
+    click(&mut s, "note:plugins:open".into());
+    assert!(s.vcx.debug_bounds("plugin-dialog").is_some(), "opened from the note");
     s.vcx.simulate_keystrokes("escape");
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds("plugin-dialog").is_none());
@@ -4521,7 +4535,7 @@ fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut Te
     plugin_work_done(&mut s);
     assert_eq!(state.borrow().calls, ["load p/gain true"]);
     assert_eq!(states(&mut s)[1], PluginState::Loaded);
-    assert!(s.vcx.debug_bounds("tool:plugins-waiting").is_none(), "none waits now");
+    assert!(s.vcx.debug_bounds("note:plugins").is_none(), "none waits now");
     let kept = s.view.read_with(&s.vcx, |w, _| w.canvas.selection.contains(&uid));
     assert!(kept, "the canvas keeps its selection");
 
@@ -4997,12 +5011,12 @@ fn a_submenu_waits_for_the_pointer_on_its_way_into_it(cx: &mut TestAppContext) {
     let styles = center(&mut s, "menu:styles".into());
     move_then_wait(&mut s, styles, 100);
     assert!(s.vcx.debug_bounds("menu:themes").is_none(), "not at once");
-    move_then_wait(&mut s, styles, 200);
+    move_then_wait(&mut s, styles, 60);
     assert!(s.vcx.debug_bounds("menu:themes").is_some(), "rested on");
 
     // Over the next item on the way in: it stays, however long after.
     let plugins = center(&mut s, "menu:plugins".into());
-    move_then_wait(&mut s, plugins, 300);
+    move_then_wait(&mut s, plugins, 200);
     assert!(s.vcx.debug_bounds("menu:themes").is_some(), "not the instant the item is left");
     let themes = center(&mut s, "menu:themes".into());
     move_then_wait(&mut s, themes, 100);
@@ -5013,7 +5027,7 @@ fn a_submenu_waits_for_the_pointer_on_its_way_into_it(cx: &mut TestAppContext) {
 
     // Slowly sideways over that item is on the way too; resting there is not.
     let to = |dx: f32| gpui_kit::point(plugins.x + gpui_kit::px(dx), plugins.y);
-    move_then_wait(&mut s, to(0.0), 390);
+    move_then_wait(&mut s, to(0.0), 240);
     move_then_wait(&mut s, to(30.0), 60);
     assert!(s.vcx.debug_bounds("menu:themes").is_some(), "still moving");
     move_then_wait(&mut s, to(30.0), 200);
@@ -5134,7 +5148,7 @@ fn every_menu_entry_that_names_an_icon_has_one(cx: &mut TestAppContext) {
     s.view.update(&mut s.vcx, |w, cx| DockHost::mirror_node(&w.canvas, &mut w.panels, &a, cx));
     s.vcx.run_until_parked();
     let at = weave_view::Point::new(0.0, 0.0);
-    for target in [MenuTarget::Canvas, MenuTarget::Node(a), MenuTarget::File] {
+    for target in [MenuTarget::Canvas, MenuTarget::Node(a)] {
         let menu = menu::CanvasMenu::new(target, at);
         let rows = s.view.read_with(&s.vcx, |w, _| MenuSnapshot::of(w).rows(&menu));
         s.vcx.update(|_, cx| check(&rows, cx));
@@ -5142,9 +5156,7 @@ fn every_menu_entry_that_names_an_icon_has_one(cx: &mut TestAppContext) {
             let items = s.view.read_with(&s.vcx, |w, _| MenuSnapshot::of(w).items(&menu));
             items.into_iter().find(|i| i.3 == selector).map(|i| i.0)
         };
-        if menu.target != MenuTarget::File {
-            assert_eq!(label("menu:panel-accent").as_deref(), Some("Accent Colour in Panel"));
-        }
+        assert_eq!(label("menu:panel-accent").as_deref(), Some("Accent Colour in Panel"));
     }
 }
 
@@ -5166,4 +5178,71 @@ fn ports_without_a_description_and_the_minimap_say_what_they_are(cx: &mut TestAp
     hint_over(&mut s, format!("port:{a}:in:A"), &says);
     hint_over(&mut s, "minimap:fit".into(), "Fit View");
     hint_over(&mut s, "minimap:snap".into(), "Disable Grid Snapping");
+}
+
+/// The Edit submenu: what needs a selection is greyed out without one.
+#[gpui_kit::test]
+fn the_edit_submenu_copies_pastes_and_inverts_the_selection(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [340.0, 40.0], json!({}));
+    let pick = |s: &mut Shell, entry: &'static str| {
+        open_canvas_menu(s);
+        click(s, "menu:edit".into());
+        click(s, entry.into());
+    };
+    let selected = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.selection.clone());
+    let enabled = |s: &mut Shell, id: &str| {
+        let menu = menu::CanvasMenu::new(MenuTarget::Canvas, weave_view::Point::new(0.0, 0.0));
+        let items = s.view.read_with(&s.vcx, |w, _| MenuSnapshot::of(w).items(&menu));
+        items.iter().find(|i| i.3 == format!("menu:{id}")).expect("listed").2.is_enabled()
+    };
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    for id in [actions::COPY, actions::PASTE, actions::DUPLICATE, actions::DELETE] {
+        assert!(!enabled(&mut s, id), "{id} with nothing selected or copied");
+    }
+
+    pick(&mut s, "menu:weave.canvas.invert-selection");
+    assert_eq!(selected(&mut s), [a.clone(), b.clone()].into_iter().collect(), "none becomes all");
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection = [a.clone()].into_iter().collect());
+    pick(&mut s, "menu:weave.canvas.invert-selection");
+    assert_eq!(selected(&mut s), [b].into_iter().collect(), "the others");
+
+    pick(&mut s, "menu:weave.canvas.copy");
+    pick(&mut s, "menu:weave.canvas.paste");
+    assert_eq!(call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 3);
+}
+
+/// Weave has no toolbar: a refusal is a note in the corner, over the panels,
+/// until a command works or a person puts it away.
+#[gpui_kit::test]
+fn a_refusal_is_a_note_that_can_be_put_away(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    refresh(&mut s);
+    let canvas = s.vcx.debug_bounds("canvas").expect("drawn");
+    assert!(canvas.top() < gpui_kit::px(36.0), "nothing above the dock: {canvas:?}");
+    assert!(s.vcx.debug_bounds("status").is_none(), "nothing to say");
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.status = Some("no such file".into());
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("status").is_some());
+    assert_eq!(s.vcx.debug_bounds("canvas").unwrap(), canvas, "it moves nothing");
+    click(&mut s, "status:close".into());
+    assert!(s.vcx.debug_bounds("status").is_none(), "put away");
+}
+
+/// The gaps between the minimap's buttons are even in device pixels.
+#[gpui_kit::test]
+fn the_minimaps_buttons_are_evenly_spaced(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    refresh(&mut s);
+    let ids = ["pin", "snap", "align", "reset", "fit"];
+    let at: Vec<_> = ids
+        .map(|b| s.vcx.debug_bounds(leak(format!("minimap:{b}"))).expect("a button"))
+        .into_iter()
+        .collect();
+    let steps: Vec<f32> = at.windows(2).map(|w| f32::from(w[1].left() - w[0].left())).collect();
+    assert!(steps.iter().all(|d| (d - steps[0]).abs() < 0.01), "{steps:?}");
 }

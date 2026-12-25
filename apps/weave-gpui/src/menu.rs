@@ -17,9 +17,8 @@
 //! one undo step. Up, Down, Enter, Right and Left move through it; Esc
 //! closes a submenu, then the menu.
 //!
-//! The toolbar (undo, redo, evaluate, fit, arrange, wire style, copy, paste,
-//! delete, the theme) and the relaunch banner are drawn here too, by
-//! [`MenuBar`].
+//! The notes in the window's corner and the relaunch banner are drawn here
+//! too, by [`Notices`].
 //!
 //! None of it changes the window. The rows are built from a read-only
 //! [`MenuSnapshot`] of it; the open menu's own state (its place, search
@@ -36,7 +35,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyElement, Context, Entity, MouseButton, SharedString, Window, div, px};
 use lace_widgets::ActiveStyle as _;
 use lace_widgets::controls::{
-    Activation, Icon, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, SUBMENU_OPEN_DELAY, Slider,
+    Activation, Alert, Icon, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, SUBMENU_OPEN_DELAY, Slider,
+    Tone, ToolButton,
 };
 use weave_view::field_menu::{self, FieldCommand};
 use weave_view::grid::GridType;
@@ -79,9 +79,6 @@ pub enum MenuTarget {
     Wire(WireView),
     /// A wire let go over nothing: the kinds that take it (the catalog).
     Drop { node: String, port: String, output: bool },
-    /// The session file (the toolbar's File button): New, Save, Save As,
-    /// Recent Files, Open.
-    File,
     /// A form field (`weave_view::field_menu`); *can_paste*: the clipboard
     /// held text when it opened; *text*: its text box, if it has one;
     /// *row*: a permission tree's selected path, if any; *without*: its value
@@ -384,7 +381,9 @@ fn lace_entries(
         .map(|row| match row {
             Row::Separator => MenuEntry::Separator,
             Row::Section(t) => MenuEntry::section(t.clone()),
-            Row::FontSize(scale) => font_size_row(*scale, emit.clone()),
+            Row::FontSize(scale) => {
+                font_size_row(*scale, lace_widgets::icons::named("text-size", cx), emit.clone())
+            }
             Row::Search(selector) => {
                 search_row(selector.clone(), input.cloned(), lace_widgets::icons::named("search", cx))
             }
@@ -462,11 +461,12 @@ fn two_dots(dots: [gpui_kit::Hsla; 2]) -> Icon {
     })
 }
 
-/// The font size row: its name, a slider over the central font scale in
+/// The font size row: its *icon* and name, a slider over the central font scale in
 /// percent (steps of 5) and the percentage. It works live: the menu itself
 /// grows and shrinks as it moves.
-fn font_size_row(scale: f32, emit: MenuEmitter) -> MenuEntry {
-    MenuEntry::widget(240.0 * scale, move |_, cx| {
+fn font_size_row(scale: f32, icon: Option<Icon>, emit: MenuEmitter) -> MenuEntry {
+    use lace_widgets::controls::container::{MENU_INSET, MENU_LEAD};
+    MenuEntry::widget(240.0 * scale + MENU_LEAD, move |_, cx| {
         let style = cx.lace().clone();
         let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
         let pct = (scale * 100.0).round();
@@ -478,10 +478,25 @@ fn font_size_row(scale: f32, emit: MenuEmitter) -> MenuEntry {
             .items_center()
             .gap(px(8.0))
             .h(px(style.control_height + 4.0))
-            .px(px(8.0))
+            .pl(px(MENU_INSET))
+            .pr(px(8.0))
             .text_size(px(style.font_size))
             .debug_selector(sel("menu:font-size".into()))
-            .child(div().flex_none().child("Font Size"))
+            // Icon and name in line with the entries above.
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(MENU_LEAD))
+                            .flex()
+                            .justify_center()
+                            .children(icon.as_ref().map(|icon| icon(cx.theme().foreground))),
+                    )
+                    .child("Font Size"),
+            )
             .child(
                 div().flex_1().min_w_0().child(
                     Slider::new("menu:font-size:slider", pct as f64)
@@ -617,6 +632,10 @@ const MENU_LIST: f32 = 440.0;
 /// How many search results a menu lists.
 const RESULTS: usize = 40;
 
+/// How long the pointer rests on an item before its submenu opens.
+const SUBMENU_OPENS: Duration = Duration::from_millis(150);
+/// How long it rests on another item before the open submenu closes.
+const SUBMENU_CLOSES: Duration = Duration::from_millis(250);
 /// How far the pointer moves sideways, px, to be on its way into an open
 /// submenu and not resting on the item it crosses.
 const SUBMENU_TRAVEL: f32 = 4.0;
@@ -650,6 +669,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         actions::DELETE => "square-minus",
         actions::DUPLICATE => "duplicate",
         actions::SELECT_ALL => "click",
+        actions::INVERT_SELECTION => "arrows-shuffle",
         actions::COPY => "copy",
         actions::PASTE => "clipboard",
         actions::GROUP => "stack-2",
@@ -811,8 +831,6 @@ pub enum StyleCommand {
     FontScale(f32),
     /// The next Lace palette, on the same geometry.
     NextPalette,
-    /// Basic <-> Neo, on the same palette.
-    ToggleGeometry,
 }
 
 /// Placing nodes and taking wires off.
@@ -829,7 +847,7 @@ pub enum GraphCommand {
     DeleteWire(WireView),
 }
 
-/// What a menu, the toolbar or the relaunch banner asks the window to do.
+/// What a menu, a note or the relaunch banner asks the window to do.
 /// The window runs each through [`WeaveWindow::dispatch_menu_command`], which
 /// first commits what an editor still holds (`09` §A5.2); the menus never
 /// change the window themselves.
@@ -878,10 +896,21 @@ pub enum MenuCommand {
     Graph(GraphCommand),
     /// Open the Plugins dialog.
     Plugins,
+    /// Put a note away.
+    Dismiss(Note),
     /// The relaunch banner's answers: Restart, or Not now.
     Relaunch {
         restart: bool,
     },
+}
+
+/// The notes the window shows in its corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Note {
+    /// The last refusal or failure.
+    Status,
+    /// Plugins wait for a person's OK.
+    Plugins,
 }
 
 /// Sends [`MenuCommand`]s to the window from the menus' own handlers.
@@ -1016,7 +1045,7 @@ impl<'a> MenuSnapshot<'a> {
                 .checked(self.modern_look)
                 .row(),
             Entry::new("Accent Colour in Panel", MenuItem::PanelAccent, "menu:panel-accent")
-                .icon("color-swatch")
+                .icon("color-filter")
                 .checked(self.panel_accent)
                 .row(),
         ]);
@@ -1261,7 +1290,6 @@ impl<'a> MenuSnapshot<'a> {
             MenuTarget::Wire(_) => {
                 vec![Entry::new("Delete Wire", MenuItem::DeleteWire, "menu:delete-wire").icon("trash").row()]
             }
-            MenuTarget::File => self.file_rows(),
             MenuTarget::Field { node, field, can_paste, text, row, without, .. } => {
                 let mut rows = Vec::new();
                 if let Some(value) = without {
@@ -1290,6 +1318,21 @@ impl<'a> MenuSnapshot<'a> {
             .collect()
     }
 
+    /// The canvas menu's Edit submenu: the clipboard and the selection.
+    fn edit_rows(&self) -> Vec<Row> {
+        let count = self.canvas.selection.len();
+        let on_selection = |id| self.command(id, count).enabled_if(count > 0).row();
+        vec![
+            on_selection(actions::COPY),
+            self.command(actions::PASTE, 0).row(),
+            on_selection(actions::DUPLICATE),
+            on_selection(actions::DELETE),
+            Row::Separator,
+            self.command(actions::SELECT_ALL, 0).row(),
+            self.command(actions::INVERT_SELECTION, 0).row(),
+        ]
+    }
+
     /// Qt's background menu: the commands, Browse Nodes (every kind by
     /// class and subclass), then the search field, its results added under
     /// it so the menu grows downward, as Qt's `SearchMenuController`
@@ -1309,9 +1352,7 @@ impl<'a> MenuSnapshot<'a> {
         ];
         let mut out = vec![
             submenu("File", "menu:file").icon("file").sub(self.file_rows()),
-            Row::Separator,
-            self.command(actions::PASTE, 0).row(),
-            self.command(actions::SELECT_ALL, 0).row(),
+            submenu("Edit", "menu:edit").icon("pencil").sub(self.edit_rows()),
             Row::Separator,
             self.command(actions::UNDO, 0).row(),
             self.command(actions::REDO, 0).row(),
@@ -1876,6 +1917,11 @@ impl Rest {
     }
 }
 
+/// Whether resting on the item at *path* closes another item's submenu.
+fn closes_another(nav: &MenuNav, path: &[usize]) -> bool {
+    nav.settle_delay(path) > SUBMENU_OPEN_DELAY
+}
+
 /// The best result of a query typed into the canvas menu, among its *rows*:
 /// the first entry under the search that can run.
 fn best_result(rows: &[Row]) -> Option<usize> {
@@ -2038,7 +2084,7 @@ impl MenuController {
         if !menu.nav.hover(&path) {
             return;
         }
-        let delay = menu.nav.settle_delay(&path);
+        let delay = if closes_another(&menu.nav, &path) { SUBMENU_CLOSES } else { SUBMENU_OPENS };
         self.rest.moves += 1;
         self.rest.begin(menu.serial, path, delay, window, cx);
     }
@@ -2054,8 +2100,7 @@ impl MenuController {
         cx: &mut Context<WeaveWindow>,
     ) {
         let Some(menu) = self.menu.as_ref() else { return };
-        let closes = menu.nav.settle_delay(&path) > SUBMENU_OPEN_DELAY;
-        if closes && self.rest.travels(window) {
+        if closes_another(&menu.nav, &path) && self.rest.travels(window) {
             return self.rest.begin(menu.serial, path, SUBMENU_GRACE, window, cx);
         }
         self.nav(snap, cx, |nav, entries| nav.settle(entries, &path));
@@ -2243,96 +2288,63 @@ fn place_menu(d: gpui_kit::Div, s: Point, screen: Rect, canvas_menu: bool) -> gp
 }
 
 // ---------------------------------------------------------------------------
-// The toolbar and the relaunch banner.
+// The notes and the relaunch banner.
 
-/// The menu bar: the toolbar (undo, redo, evaluate, fit, arrange, wire
-/// style, copy, paste, delete, the theme) and the relaunch banner, drawn
-/// from the window's state, read only; each of its buttons sends a
-/// [`MenuCommand`].
-pub(crate) struct MenuBar<'a> {
+/// What the window tells a person outside its menus: notes in its corner (the
+/// last refusal or failure, plugins that wait for an OK) and the relaunch
+/// banner, drawn from the window's state, read only; each of their buttons
+/// sends a [`MenuCommand`].
+pub(crate) struct Notices<'a> {
     theme: &'a NodeTheme,
-    wire_style: WireStyle,
-    revision: i64,
-    unsaved: bool,
     status: Option<&'a str>,
     relaunch: Option<&'a str>,
     plugins_waiting: usize,
 }
 
-impl<'a> MenuBar<'a> {
+/// A note's greatest width, px.
+const NOTE_WIDTH: f32 = 460.0;
+
+impl<'a> Notices<'a> {
     pub(crate) fn of(w: &'a WeaveWindow) -> Self {
-        MenuBar {
+        Notices {
             theme: &w.style.theme,
-            wire_style: w.canvas.wire_style,
-            revision: w.canvas.graph.revision,
-            unsaved: w.unsaved(),
             status: w.status.as_deref(),
             relaunch: w.relaunch_banner(),
             plugins_waiting: w.plugins_waiting,
         }
     }
 
-    /// The toolbar over the dock, the File button (*file_tool*) first.
-    pub(crate) fn toolbar(&self, file_tool: AnyElement, cx: &mut Context<WeaveWindow>) -> AnyElement {
+    /// The notes at the window's bottom left, over what is there; none
+    /// while there is nothing to say.
+    pub(crate) fn notes(&self, cx: &mut Context<WeaveWindow>) -> Option<AnyElement> {
+        if self.status.is_none() && self.plugins_waiting == 0 {
+            return None;
+        }
+        ensure_lace(self.theme, cx);
         let emit = MenuEmitter::of(cx);
-        let theme = self.theme;
-        let mut button =
-            |id: &str, label: &str, command: MenuCommand| tool(theme, id, label, command, &emit, cx);
-        let tools = [
-            button("undo", "Undo", MenuCommand::Action(actions::UNDO)),
-            button("redo", "Redo", MenuCommand::Action(actions::REDO)),
-            button("evaluate", "Evaluate", MenuCommand::Action(actions::EVALUATE)),
-            button("fit", "Fit", MenuCommand::Action(actions::FIT)),
-            button("arrange", "Arrange", MenuCommand::Action(actions::ARRANGE)),
-            button(
-                "wires",
-                &format!("Wires: {}", self.wire_style.label()),
-                MenuCommand::Action(actions::WIRE_STYLE),
-            ),
-            button("copy", "Copy", MenuCommand::Action(actions::COPY)),
-            button("paste", "Paste", MenuCommand::Action(actions::PASTE)),
-            button("delete", "Delete", MenuCommand::Action(actions::DELETE)),
-            button("theme", &format!("Theme: {}", theme.lace), MenuCommand::Style(StyleCommand::NextPalette)),
-            button(
-                "geometry",
-                if theme.neo { "Neo" } else { "Basic" },
-                MenuCommand::Style(StyleCommand::ToggleGeometry),
-            ),
-        ];
-        // It opens a dialog, which keeps the keyboard, so it is no `tool`.
         let waiting = (self.plugins_waiting > 0).then(|| {
             let label = match self.plugins_waiting {
                 1 => "1 plugin needs your OK".to_string(),
                 n => format!("{n} plugins need your OK"),
             };
-            command_button("tool:plugins-waiting", &label, MenuCommand::Plugins, emit.clone())
+            let open = command_button("note:plugins:open", "Plugins…", MenuCommand::Plugins, emit.clone());
+            note("note:plugins", Alert::new(Tone::Info, label), Some(open), Note::Plugins, &emit, cx)
         });
-        div()
-            .h(px(TOOLBAR))
-            .w_full()
+        let status = self
+            .status
+            .map(|s| note("status", Alert::new(Tone::Danger, s.to_string()), None, Note::Status, &emit, cx));
+        let notes = div()
+            .absolute()
+            .left(px(16.0))
+            .bottom(px(16.0))
+            .max_w(px(NOTE_WIDTH))
             .flex()
+            .flex_col()
+            .items_start()
             .gap_2()
-            .items_center()
-            .px_2()
-            .bg(cx.theme().title_bar)
-            .text_color(cx.theme().foreground)
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(file_tool)
-            .children(tools)
-            .child(SharedString::from(format!(
-                "rev {}{}",
-                self.revision,
-                if self.unsaved { " *" } else { "" }
-            )))
             .children(waiting)
-            .children(self.status.map(|s| {
-                div()
-                    .text_color(cx.theme().danger)
-                    .debug_selector(sel("status".into()))
-                    .child(SharedString::from(s.to_string()))
-            }))
-            .into_any_element()
+            .children(status);
+        Some(notes.into_any_element())
     }
 
     /// §17.3's relaunch banner: what an agent asked for, and the two answers
@@ -2372,29 +2384,49 @@ impl<'a> MenuBar<'a> {
     }
 }
 
-/// A toolbar button labelled *label* that sends *command*, then gives the
-/// canvas the keyboard back.
-fn tool(
-    theme: &NodeTheme,
-    id: &str,
-    label: &str,
-    command: MenuCommand,
+/// A note: *alert*, a button of its own, and a cross that puts it away. What
+/// lies under it gets no clicks through it.
+fn note(
+    selector: &'static str,
+    alert: Alert,
+    button: Option<AnyElement>,
+    which: Note,
     emit: &MenuEmitter,
-    cx: &mut gpui_kit::App,
+    cx: &gpui_kit::App,
 ) -> AnyElement {
     let emit = emit.clone();
-    let button =
-        crate::push_button(theme, format!("tool:{id}"), label, true, cx).on_click(move |window, cx| {
-            emit.emit(command.clone(), window, cx);
-            emit.emit(MenuCommand::FocusCanvas, window, cx);
-        });
-    div().debug_selector(sel(format!("tool:{id}"))).child(button).into_any_element()
+    let ink = cx.theme().foreground;
+    let cross = lace_widgets::glyph::painter(move |b, window, _| {
+        lace_widgets::glyph::paint_cross(window, b, ink, 8.0);
+    });
+    let close = ToolButton::new(SharedString::from(format!("{selector}:close:button")), "")
+        .auto_raise()
+        .icon(div().size(px(lace_widgets::icons::SIZE)).child(cross))
+        .on_click(move |window, cx| emit.emit(MenuCommand::Dismiss(which), window, cx));
+    div()
+        .id(selector)
+        .debug_selector(sel(selector.to_string()))
+        .occlude()
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pr_2()
+        .rounded(px(cx.lace().frame_radius))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_md()
+        .child(div().flex_1().min_w_0().child(alert))
+        .children(button)
+        .child(div().debug_selector(sel(format!("{selector}:close"))).child(close))
+        .into_any_element()
 }
 
 /// A Lace `PushButton` labelled *label*, under the debug selector *selector*
 /// (the button's own element id is `selector:button`), that sends *command*
 /// and leaves the keyboard where that puts it: the relaunch banner's two
-/// answers (§17.3), and the toolbar's word on waiting plugins.
+/// answers (§17.3), and the way to the Plugins dialog from its note.
 fn command_button(selector: &str, label: &str, command: MenuCommand, emit: MenuEmitter) -> AnyElement {
     let button = crate::lace_button(format!("{selector}:button"), label).on_click(move |window, cx| {
         emit.emit(command.clone(), window, cx);

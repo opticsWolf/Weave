@@ -17,10 +17,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{AnyElement, App, Context, Entity, PromptLevel, Window, div, prelude::*};
+use gpui_kit::{App, Context, Entity, PromptLevel, Window};
 use serde_json::{Value as J, json};
 
-use crate::{DockHost, KEY_CONTEXT, Style, WeaveWindow, report, sel};
+use crate::{DockHost, KEY_CONTEXT, WeaveWindow, report};
 
 /// How many files Recent Files keeps.
 pub const RECENT_MAX: usize = 10;
@@ -137,23 +137,6 @@ fn write_whole(path: &Path, text: &str) -> Result<(), String> {
 fn fail(status: &mut Option<String>, why: String, cx: &mut Context<WeaveWindow>) {
     *status = Some(why);
     cx.notify();
-}
-
-/// The toolbar's File button: the File menu, at the canvas's corner. It draws
-/// from the style's theme and dispatches through the entity, never the window
-/// (`N16`).
-pub(crate) fn file_tool(style: &Style, cx: &mut Context<WeaveWindow>) -> AnyElement {
-    let handle = cx.entity().downgrade();
-    div()
-        .debug_selector(sel("tool:file".into()))
-        .child(crate::push_button(&style.theme, "tool:file", "File", true, cx).on_click(move |window, cx| {
-            let _ = handle.update(cx, |w, cx| {
-                let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
-                let open = crate::menu::MenuOp::Open { target: crate::menu::MenuTarget::File, at };
-                w.dispatch_menu_command(crate::menu::MenuCommand::Menu(open), window, cx);
-            });
-        }))
-        .into_any_element()
 }
 
 impl WeaveWindow {
