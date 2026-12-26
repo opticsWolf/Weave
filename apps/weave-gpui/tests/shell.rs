@@ -2865,20 +2865,23 @@ fn unsaved_changes_are_asked_about_before_new_and_before_the_window_closes(cx: &
     // New: Cancel keeps everything.
     s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.new_session_asking(window, cx)));
     s.vcx.run_until_parked();
-    assert!(s.vcx.has_pending_prompt(), "asked");
-    s.vcx.simulate_prompt_answer("Cancel");
-    s.vcx.run_until_parked();
+    refresh(&mut s);
+    let bar = s.vcx.debug_bounds("title-bar").expect("the window's own title bar");
+    assert!(s.vcx.debug_bounds("title-bar:modified").is_some(), "with a dot: unsaved");
+    assert!(s.vcx.debug_bounds("prompt").expect("asked").top() >= bar.bottom());
+    click(&mut s, "dialog:close".into());
     assert_eq!(node_count(&mut s), 1);
 
     // New: Save asks where (no file yet), saves, then starts anew.
     s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.new_session_asking(window, cx)));
     s.vcx.run_until_parked();
-    s.vcx.simulate_prompt_answer("Save");
-    s.vcx.run_until_parked();
-    let target = dir.join("kept");
-    let chosen = target.clone();
-    s.vcx.simulate_new_path_selection(move |_| Some(chosen));
-    s.vcx.run_until_parked();
+    refresh(&mut s);
+    click(&mut s, "prompt:Save".into());
+    refresh(&mut s);
+    // Its name field has the keyboard, with the suggested name selected.
+    s.vcx.simulate_input(&dir.join("kept").display().to_string());
+    s.vcx.simulate_keystrokes("enter");
+    refresh(&mut s);
     let kept = dir.join("kept.json");
     assert!(kept.is_file(), "saved, with the .json extension");
     assert_eq!(node_count(&mut s), 0, "then started anew");
@@ -2887,11 +2890,10 @@ fn unsaved_changes_are_asked_about_before_new_and_before_the_window_closes(cx: &
     add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     assert!(dirty(&mut s));
     assert!(!s.vcx.simulate_close(), "not yet: it asks");
-    s.vcx.run_until_parked();
-    assert!(s.vcx.has_pending_prompt());
-    s.vcx.simulate_prompt_answer("Cancel");
-    s.vcx.run_until_parked();
-    assert!(!s.vcx.has_pending_prompt());
+    refresh(&mut s);
+    click(&mut s, "prompt:Cancel".into());
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("prompt").is_none());
     s.view.update(&mut s.vcx, |w, cx| w.save_to(&kept, cx)).unwrap();
     assert!(!dirty(&mut s));
     assert!(s.vcx.simulate_close(), "nothing unsaved: it closes");
@@ -4507,7 +4509,7 @@ fn the_plugins_dialog_opens_from_the_canvas_menu_and_manages_plugins(cx: &mut Te
     s.vcx.run_until_parked();
     click(&mut s, "note:plugins:open".into());
     assert!(s.vcx.debug_bounds("plugin-dialog").is_some(), "opened from the note");
-    s.vcx.simulate_keystrokes("escape");
+    click(&mut s, "dialog:close".into());
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds("plugin-dialog").is_none());
 
@@ -5240,7 +5242,8 @@ fn a_refusal_is_a_note_that_can_be_put_away(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     refresh(&mut s);
     let canvas = s.vcx.debug_bounds("canvas").expect("drawn");
-    assert!(canvas.top() < gpui_kit::px(36.0), "nothing above the dock: {canvas:?}");
+    let bar = s.vcx.debug_bounds("title-bar").expect("drawn");
+    assert!(canvas.top() - bar.bottom() < gpui_kit::px(10.0), "nothing between them: {canvas:?}");
     assert!(s.vcx.debug_bounds("status").is_none(), "nothing to say");
     s.view.update(&mut s.vcx, |w, cx| {
         w.status = Some("no such file".into());

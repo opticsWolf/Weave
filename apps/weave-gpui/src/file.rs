@@ -17,13 +17,18 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{App, Context, Entity, PromptLevel, Window};
+use gpui_kit::{App, Context, Entity, IntoElement, PromptLevel, Styled as _, Window, img, px};
+use lace_widgets::controls::TitleBar;
+use lace_widgets::dialogs::{FileDialogOptions, pick_path};
 use serde_json::{Value as J, json};
 
 use crate::{DockHost, KEY_CONTEXT, WeaveWindow, report};
 
 /// How many files Recent Files keeps.
 pub const RECENT_MAX: usize = 10;
+
+/// The side of the app's icon in the title bar, px.
+const TITLE_ICON: u32 = 18;
 
 /// What a new file is named until it is saved.
 pub const UNTITLED: &str = "Untitled";
@@ -99,13 +104,34 @@ impl SessionFile {
     /// The window title: the file's name, `*` while the session has *unsaved*
     /// changes ([`WeaveWindow::unsaved`]).
     pub fn title_text(&self, unsaved: bool) -> String {
-        let name = self
+        format!("{}{} — Weave", self.name(), if unsaved { " *" } else { "" })
+    }
+
+    /// The file's name, or [`UNTITLED`].
+    pub fn name(&self) -> String {
+        let name = self.path.as_ref().and_then(|p| p.file_name());
+        name.map_or_else(|| UNTITLED.to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// The window's title bar: Weave's icon, the file's name, and a dot while
+    /// the session has *unsaved* changes.
+    pub(crate) fn title_bar(&self, unsaved: bool) -> impl IntoElement + use<> {
+        let icon = img(crate::icons::app_mark(TITLE_ICON)).size(px(TITLE_ICON as f32));
+        TitleBar::new(self.name()).modified(unsaved).icon(icon)
+    }
+
+    /// The dialog for a session file, in the folder of this one, or of the
+    /// last one used.
+    fn dialog(&self, options: FileDialogOptions) -> FileDialogOptions {
+        let folder = |p: &PathBuf| p.parent().map(Path::to_path_buf);
+        let dir = self
             .path
             .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| UNTITLED.to_string());
-        format!("{name}{} — Weave", if unsaved { " *" } else { "" })
+            .and_then(folder)
+            .or_else(|| self.recent.first().and_then(folder))
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_default();
+        options.dir(dir).filter("sessions", ["json"])
     }
 
     /// Show [`SessionFile::title_text`] in *window*'s title bar, when it
@@ -287,12 +313,7 @@ impl WeaveWindow {
             then(self, window, cx);
             return;
         }
-        let name = self
-            .file
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or(UNTITLED.into(), |n| n.to_string_lossy());
+        let name = self.file.name();
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!("Save the changes to {name}?"),
@@ -329,26 +350,12 @@ impl WeaveWindow {
 
     /// Ask where to save, save there, then run *then*.
     pub fn save_as_then(&mut self, then: Option<Then>, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self
-            .file
-            .path
-            .as_ref()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-            .or_else(|| self.file.recent.first().and_then(|p| p.parent().map(Path::to_path_buf)))
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default();
-        let suggested = self
-            .file
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or_else(|| format!("{UNTITLED}.json"), |n| n.to_string_lossy().into_owned());
-        let chosen = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let suggested =
+            self.file.path.as_ref().map_or_else(|| format!("{UNTITLED}.json"), |_| self.file.name());
+        let options = self.file.dialog(FileDialogOptions::save("Save As").name(suggested));
+        let chosen = pick_path(options, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(mut path))) = chosen.await else { return };
-            if path.extension().is_none() {
-                path.set_extension("json");
-            }
+            let Some(path) = chosen.await else { return };
             let _ = this.update_in(cx, move |w, window, cx| match w.save_to(&path, cx) {
                 Ok(()) => {
                     if let Some(then) = then {
@@ -390,16 +397,10 @@ impl WeaveWindow {
     /// Open…: ask about unsaved changes, then for a file.
     pub fn open_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ask_unsaved(
-            Box::new(|_, window, cx| {
-                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some("Open".into()),
-                });
-                cx.spawn_in(window, async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = paths.await else { return };
-                    let Some(path) = paths.into_iter().next() else { return };
+            Box::new(|w, window, cx| {
+                let chosen = pick_path(w.file.dialog(FileDialogOptions::open("Open")), window, cx);
+                cx.spawn(async move |this, cx| {
+                    let Some(path) = chosen.await else { return };
                     let _ = this.update(cx, |w, cx| {
                         if let Err(e) = w.open_path(&path, cx) {
                             fail(&mut w.status, e, cx);

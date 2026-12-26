@@ -480,7 +480,13 @@ impl WeaveWindow {
             return;
         }
         self.file.title = title.clone();
-        window.update(cx, |_, window, _| window.set_window_title(&title)).ok();
+        window
+            .update(cx, |_, window, _| {
+                window.set_window_title(&title);
+                // The title bar in the window says the same.
+                window.refresh();
+            })
+            .ok();
     }
 }
 

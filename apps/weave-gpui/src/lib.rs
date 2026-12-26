@@ -951,6 +951,9 @@ impl WeaveWindow {
     /// and not in the constructor.
     fn first_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.observe_window_close(window, cx);
+        // Questions are asked in the window, in its theme.
+        inspector_pane::ensure_lace(&self.style.theme, cx);
+        lace_widgets::dialogs::init(cx);
         if self.app.is_some() {
             // A compiled app has no saved dock arrangement to apply: its
             // mirrored panels are its whole centre, which `place_app`
@@ -1479,6 +1482,21 @@ impl Render for WeaveWindow {
         let dialog = DockHost::layouts_dialog(&mut self.inspector, &self.style, cx);
         let group_dialog = self.group_dialog.clone();
         let plugin_dialog = self.plugin_dialog.clone();
+        // A dialog shades what is under the title bar: the window can still
+        // be moved.
+        let body = div()
+            .relative()
+            .flex_1()
+            .w_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .children(banner)
+            .child(div().flex_1().w_full().min_h_0().children(dock))
+            .children(notes)
+            .children(dialog)
+            .children(group_dialog)
+            .children(plugin_dialog);
         let mut root = div()
             .size_full()
             .relative()
@@ -1486,13 +1504,9 @@ impl Render for WeaveWindow {
             .flex_col()
             .key_context(KEY_CONTEXT)
             .track_focus(&focus)
-            .children(banner)
-            .child(div().flex_1().w_full().min_h_0().children(dock))
-            .children(notes)
-            .children(self.menus.window_overlay(&menu::MenuSnapshot::of(self), window, cx))
-            .children(dialog)
-            .children(group_dialog)
-            .children(plugin_dialog);
+            .child(self.file.title_bar(self.unsaved()))
+            .child(body)
+            .children(self.menus.window_overlay(&menu::MenuSnapshot::of(self), window, cx));
         root = panel_menus(root, cx);
         macro_rules! on {
             ($($t:ident => $id:ident,)*) => {$(

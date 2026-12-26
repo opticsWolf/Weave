@@ -5,6 +5,17 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Window and dialogs
+
+- The window has a title bar of its own, in the theme's background: Weave's icon,
+  the file's name with a dot for unsaved changes, and the window buttons.
+  Compiled apps have it too.
+- Save, open, load a theme, choose a path for a node, and the question about
+  unsaved changes are dialogs in the window, in its theme. **System Dialog…**
+  still opens the system's. On Windows, files and folders have Explorer's icons.
+- Every dialog has a title bar in the panel tabs' colour, with a close button.
+- A path control's `filters` now apply when browsing; `weave-gpui` ignored them.
+
 ### Plugins dialog
 
 - Right-click the canvas and choose **Plugins**: every installed plugin with

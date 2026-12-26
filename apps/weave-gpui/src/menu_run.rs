@@ -745,15 +745,11 @@ fn relaunch(relaunch: &mut Relaunch, status: &mut Option<String>, restart: bool)
 /// Ask for a theme file, and load it: what the Styles menu's Load Theme does
 /// once the style has said it should ([`crate::Style::apply_command`]).
 pub(crate) fn load_theme_asking(window: &mut Window, cx: &mut Context<WeaveWindow>) {
-    let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some("Load Theme".into()),
-    });
+    use lace_widgets::dialogs::{FileDialogOptions, pick_path};
+    let options = FileDialogOptions::open("Load Theme").accept("Load").filter("themes", ["json"]);
+    let chosen = pick_path(options, window, cx);
     cx.spawn_in(window, async move |this, cx| {
-        let Ok(Ok(Some(paths))) = paths.await else { return };
-        let Some(path) = paths.into_iter().next() else { return };
+        let Some(path) = chosen.await else { return };
         let _ = this.update_in(cx, |w, window, cx| {
             w.dispatch_menu_command(MenuCommand::Style(StyleCommand::LoadThemeFile(path)), window, cx);
         });

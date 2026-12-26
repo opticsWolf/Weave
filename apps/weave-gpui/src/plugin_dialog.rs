@@ -26,6 +26,7 @@ use gpui_kit::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, SharedString, Window, div, prelude::*, px,
 };
 use lace_widgets::controls::{Alert, TabBar, TabWidget, Tag, Tone};
+use lace_widgets::dialogs::DialogFrame;
 use serde_json::{Value as J, json};
 use weave_view::{CanvasView, Client as _};
 
@@ -721,27 +722,18 @@ fn problem_box(p: &Problem) -> impl IntoElement {
 
 impl Render for PluginDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let (border, popover, popover_fg) = (theme.border, theme.popover, theme.popover_foreground);
+        let handle = cx.entity().downgrade();
         crate::dialog_backdrop()
             .key_context(PLUGIN_DIALOG_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &DismissPluginDialog, _, cx| cx.emit(PluginDialogAction::Close)))
             .child(
-                div()
-                    .w(px(640.0))
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border)
-                    .bg(popover)
-                    .text_color(popover_fg)
-                    .shadow_lg()
-                    .debug_selector(sel("plugin-dialog".into()))
-                    .child(div().font_weight(gpui_kit::FontWeight::BOLD).child("Plugins"))
+                DialogFrame::new("Plugins")
+                    .width(px(640.0))
+                    .selector("plugin-dialog")
+                    .on_close(move |_, cx| {
+                        let _ = handle.update(cx, |_, cx| cx.emit(PluginDialogAction::Close));
+                    })
                     .child(self.tabs(cx))
                     .child(self.footer(cx)),
             )

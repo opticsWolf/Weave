@@ -126,13 +126,34 @@ pub fn plugin_mark(id: &str, dark: bool, side: u32) -> Option<Arc<Image>> {
             return Some(mark.clone());
         }
         let raw = std::str::from_utf8(PLUGIN_MARKS.iter().find(|(s, _)| *s == key.0)?.1).ok()?;
-        // GPUI draws an SVG at its own size, twice over; without one it would
-        // draw these 520 px large and shrink the picture roughly.
-        let sized = raw.replacen("<svg ", &format!("<svg width=\"{side}\" height=\"{side}\" "), 1);
-        let mark = Arc::new(Image::from_bytes(ImageFormat::Svg, sized.into_bytes()));
+        let mark = sized(raw, side);
         c.borrow_mut().insert(key, mark.clone());
         Some(mark)
     })
+}
+
+/// Weave's own logo, as small as an icon, *side* px wide.
+pub fn app_mark(side: u32) -> Arc<Image> {
+    thread_local! {
+        static MARK: RefCell<Option<(u32, Arc<Image>)>> = const { RefCell::new(None) };
+    }
+    MARK.with(|m| match &*m.borrow() {
+        Some((s, mark)) if *s == side => Some(mark.clone()),
+        _ => None,
+    })
+    .unwrap_or_else(|| {
+        let mark = sized(include_str!("../../../site/favicon.svg"), side);
+        MARK.with(|m| *m.borrow_mut() = Some((side, mark.clone())));
+        mark
+    })
+}
+
+/// The picture *svg*, *side* px wide. GPUI draws an SVG at its own size, twice
+/// over; without one it would draw a logo as large as its view box and shrink
+/// the picture roughly.
+fn sized(svg: &str, side: u32) -> Arc<Image> {
+    let sized = svg.replacen("<svg ", &format!("<svg width=\"{side}\" height=\"{side}\" "), 1);
+    Arc::new(Image::from_bytes(ImageFormat::Svg, sized.into_bytes()))
 }
 
 /// A control's icon (`weave/resources/widget_icons`, Qt's `WidgetIconProvider`).

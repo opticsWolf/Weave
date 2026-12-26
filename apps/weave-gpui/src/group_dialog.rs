@@ -28,6 +28,7 @@ use gpui_kit::{
     prelude::*, px,
 };
 use lace_widgets::controls::{CheckBox, CheckState, LineEdit, Segmented, TabBar, TabWidget};
+use lace_widgets::dialogs::DialogFrame;
 use serde_json::{Value as J, json};
 use weave_view::CanvasView;
 use weave_view::group::{GroupSpec, Split};
@@ -621,27 +622,18 @@ impl Render for GroupDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = self.pane(cx).unwrap_or_else(|| div().into_any_element());
         let heading = format!("Configure {}", self.was);
-        let theme = cx.theme();
-        let (border, popover, popover_fg) = (theme.border, theme.popover, theme.popover_foreground);
+        let handle = cx.entity().downgrade();
         crate::dialog_backdrop()
             .key_context(GROUP_DIALOG_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|d, _: &DismissGroupDialog, _, cx| d.cancel(cx)))
             .child(
-                div()
-                    .w(px(520.0))
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(border)
-                    .bg(popover)
-                    .text_color(popover_fg)
-                    .shadow_lg()
-                    .debug_selector(sel("group-dialog".into()))
-                    .child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(heading)))
+                DialogFrame::new(heading)
+                    .width(px(520.0))
+                    .selector("group-dialog")
+                    .on_close(move |_, cx| {
+                        let _ = handle.update(cx, |d, cx| d.cancel(cx));
+                    })
                     .child(self.title_row())
                     .child(self.tabs(pane, cx))
                     .child(self.footer(cx)),

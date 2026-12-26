@@ -29,11 +29,12 @@ use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, FontWeight, SharedString, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, div, prelude::*, px,
+    size,
 };
 use serde_json::json;
 
+use lace_widgets::controls::TitleBar;
 use weave_view::{Client, panels};
 
 use crate::menu::{MenuCommand, StyleCommand};
@@ -153,6 +154,7 @@ impl WeaveWindow {
             .relative()
             .flex()
             .flex_col()
+            .child(TitleBar::new(self.file.title.clone()))
             .child(bar)
             .children(banner)
             .child(div().flex_1().w_full().min_h_0().children(dock))
@@ -171,10 +173,9 @@ impl WeaveWindow {
         }
     }
 
-    /// The app bar: the app's title, `Run`, the theme cycle, a toggle per
+    /// The app bar: `Run`, the theme cycle, a toggle per
     /// registered dock extension, and what went wrong last.
     fn app_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let title = self.app.as_ref().map(|app| app.title.clone()).unwrap_or_default();
         let theme = format!("Theme: {}", self.style.theme.lace);
         let mut bar = div()
             .id("app-bar")
@@ -189,12 +190,6 @@ impl WeaveWindow {
             .text_color(cx.theme().foreground)
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(
-                div()
-                    .debug_selector(sel("app-title".into()))
-                    .font_weight(FontWeight::BOLD)
-                    .child(SharedString::from(title)),
-            )
             .child(self.app_button("app-run", "Run", MenuCommand::Action(weave_view::actions::EVALUATE), cx))
             .child(self.app_button("app-theme", &theme, MenuCommand::Style(StyleCommand::NextPalette), cx));
         if self.app.as_ref().is_some_and(|app| app.show_ext_docks) {
@@ -266,7 +261,10 @@ pub fn run_app(
         }
         let bounds = Bounds::centered(None, size(px(1100.0), px(760.0)), cx);
         gpui_kit::open_window(
-            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..TitleBar::window_options()
+            },
             cx,
             move |_win, cx| {
                 cx.new(move |cx| {

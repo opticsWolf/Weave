@@ -1397,7 +1397,7 @@ impl DockHost {
                     .child("No layouts yet: Layouts ▸ Add Layout keeps one."),
             );
         }
-        let (ok, cancel) = (handle.clone(), handle.clone());
+        let (ok, cancel, close) = (handle.clone(), handle.clone(), handle.clone());
         let footer = div()
             .flex()
             .items_center()
@@ -1424,20 +1424,12 @@ impl DockHost {
         Some(
             crate::dialog_backdrop()
                 .child(
-                    div()
-                        .w(px(460.0))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_4()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().popover)
-                        .text_color(cx.theme().popover_foreground)
-                        .shadow_lg()
-                        .debug_selector(sel("layouts-dialog".into()))
-                        .child(div().font_weight(gpui_kit::FontWeight::BOLD).child("Manage Layouts"))
+                    lace_widgets::dialogs::DialogFrame::new("Manage Layouts")
+                        .width(px(460.0))
+                        .selector("layouts-dialog")
+                        .on_close(move |_, cx| {
+                            let _ = close.update(cx, |w, cx| DockHost::cancel_layouts(&mut w.inspector, cx));
+                        })
                         .child(list)
                         .child(footer),
                 )

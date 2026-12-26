@@ -384,7 +384,10 @@ fn main() {
         // GPUI Kit's window: its Root holds the kit's overlays (dialogs,
         // notifications, menus) above the Weave window.
         gpui_kit::open_window(
-            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..lace_widgets::controls::TitleBar::window_options()
+            },
             cx,
             move |win, cx| {
                 let view = cx.new(move |cx| {

@@ -81,9 +81,10 @@ gpui-kit = { version = "=1.0.0", default-features = false }
 # card `weave-agent-ui` binds. v0.5.2 scales whole controls with the canvas,
 # v0.5.3 gives menu items tooltips (`MenuAction::tooltip`), v0.5.4 draws a
 # progress ring at any zoom, and v0.5.5 has icons beside check marks, an icon in
-# a field and the submenu delays; v0.5.7 a scrollbar in long menus.
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.8" }
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.8" }
+# a field and the submenu delays; v0.5.7 a scrollbar in long menus, and v0.5.9 the
+# window's title bar and the dialogs.
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.9" }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.5.9" }
 indexmap = { version = "2", features = ["serde"] }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

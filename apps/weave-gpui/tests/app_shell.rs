@@ -103,7 +103,7 @@ fn assert_no_canvas_chrome(s: &mut Shell) {
         assert!(s.vcx.debug_bounds(selector).is_none(), "{selector}: drawn in a compiled app");
     }
     assert!(s.vcx.debug_bounds("app-bar").is_some(), "the app bar is the chrome");
-    assert!(s.vcx.debug_bounds("app-title").is_some());
+    assert!(s.vcx.debug_bounds("title-bar").is_some());
     assert!(s.vcx.debug_bounds("app-run").is_some());
     assert!(s.vcx.debug_bounds("app-theme").is_some());
 }

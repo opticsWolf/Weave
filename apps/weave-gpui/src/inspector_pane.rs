@@ -17,6 +17,8 @@
 //! which the window runs in its one dispatch method,
 //! [`WeaveWindow::inspector_command`].
 
+use lace_widgets::dialogs::{FileDialogOptions, pick_path};
+
 use super::*;
 
 mod component_pane;
@@ -957,28 +959,28 @@ fn plot_box(id: String, f: &Field, height: Pixels, cx: &App) -> AnyElement {
     plot.into_any_element()
 }
 
-/// A path field's browse button: the system's file dialog (an existing file
-/// or folder, or a file to save), and the chosen path as the value. GPUI's
-/// dialogs take no filters, so a path's `filters` apply in Qt only.
-fn browse_path(emit: Emitter, uid: String, f: Field, cx: &mut App) {
-    let Widget::Path { mode, .. } = &f.widget else { return };
+/// A path field's browse button: the file dialog (an existing file or
+/// folder, or a file to save) where the path points now, with the field's
+/// `filters`, and the chosen path as the value.
+fn browse_path(emit: Emitter, uid: String, f: Field, window: &mut Window, cx: &mut App) {
+    let Widget::Path { mode, filters, .. } = &f.widget else { return };
     let current = std::path::PathBuf::from(input_text(&f));
-    let chosen: gpui_kit::Task<Option<std::path::PathBuf>> = if mode == "save_file" {
-        let dir = current
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(std::path::Path::to_path_buf)
-            .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_default();
-        let suggested = current.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.background_spawn(async move { rx.await.ok().and_then(Result::ok).flatten() })
-    } else {
-        let rx = cx.prompt_for_paths(path_prompt(mode == "folder"));
-        cx.background_spawn(async move {
-            rx.await.ok().and_then(Result::ok).flatten().and_then(|p| p.into_iter().next())
-        })
+    let name = current.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let options = match mode.as_str() {
+        "save_file" => FileDialogOptions::save("Save As").accept("Select").name(name),
+        "folder" => FileDialogOptions::folder("Select Folder"),
+        _ => FileDialogOptions::open("Select File").accept("Select").name(name),
     };
+    let dir = match current.parent().filter(|p| !p.as_os_str().is_empty()) {
+        _ if mode == "folder" && current.is_dir() => Some(current.clone()),
+        Some(parent) => Some(parent.to_path_buf()),
+        None => std::env::current_dir().ok(),
+    };
+    let options = match path_filter(filters) {
+        Some((kinds, extensions)) => options.filter(kinds, extensions),
+        None => options,
+    };
+    let chosen = pick_path(options.dir(dir.unwrap_or_default()), window, cx);
     cx.spawn(async move |cx| {
         let Some(path) = chosen.await else { return };
         let path = path.to_string_lossy().into_owned();
@@ -987,27 +989,53 @@ fn browse_path(emit: Emitter, uid: String, f: Field, cx: &mut App) {
     .detach();
 }
 
-/// A `list`'s browse button: the system's dialog for a file or a *folder*,
-/// then [`InspectorCommand::ListAddPath`] with the choice.
+/// A `list`'s browse button: the dialog for a file or a *folder*, then
+/// [`InspectorCommand::ListAddPath`] with the choice.
 fn browse_list(emit: Emitter, slot: Slot, folder: bool, cx: &mut App) {
-    let rx = cx.prompt_for_paths(path_prompt(folder));
-    cx.spawn(async move |cx| {
-        let chosen = rx.await.ok().and_then(Result::ok).flatten().and_then(|p| p.into_iter().next());
-        let Some(path) = chosen else { return };
-        let path = path.to_string_lossy().replace('\\', "/");
-        emit.emit_async(InspectorCommand::ListAddPath { slot, path }, cx);
-    })
-    .detach();
+    // The button was pressed in the active window; it is being updated now.
+    let Some(window) = cx.active_window() else { return };
+    cx.defer(move |cx| {
+        let ask = window.update(cx, |_, window, cx| {
+            let options = if folder {
+                FileDialogOptions::folder("Select Folder")
+            } else {
+                FileDialogOptions::open("Select File").accept("Select")
+            };
+            pick_path(options.dir(std::env::current_dir().unwrap_or_default()), window, cx)
+        });
+        let Ok(chosen) = ask else { return };
+        cx.spawn(async move |cx| {
+            let Some(path) = chosen.await else { return };
+            let path = path.to_string_lossy().replace('\\', "/");
+            emit.emit_async(InspectorCommand::ListAddPath { slot, path }, cx);
+        })
+        .detach();
+    });
 }
 
-/// The system dialog's options for one existing file, or one *folder*.
-fn path_prompt(folder: bool) -> gpui_kit::PathPromptOptions {
-    gpui_kit::PathPromptOptions {
-        files: !folder,
-        directories: folder,
-        multiple: false,
-        prompt: Some(if folder { "Select Folder" } else { "Select File" }.into()),
+/// What a path field's *filters* (`"Workbooks (*.xlsx *.ods)"`) show: the
+/// first one's name, and the extensions of all; `None` when the first is every
+/// file.
+pub(crate) fn path_filter(filters: &[String]) -> Option<(String, Vec<String>)> {
+    let read = |filter: &str| -> (String, Vec<String>) {
+        let (name, patterns) = match filter.rsplit_once('(') {
+            Some((name, patterns)) => (name.trim(), patterns.trim_end().trim_end_matches(')')),
+            None => ("", filter),
+        };
+        let extensions = patterns
+            .split([' ', ';', ','])
+            .filter_map(|p| p.trim().strip_prefix("*."))
+            .filter(|e| !e.is_empty() && !e.contains(['*', '?', '[']))
+            .map(str::to_string)
+            .collect();
+        (if name.is_empty() { "such files".into() } else { name.to_string() }, extensions)
+    };
+    let (kinds, mut extensions) = read(filters.first()?);
+    if extensions.is_empty() {
+        return None;
     }
+    extensions.extend(filters[1..].iter().flat_map(|f| read(f).1));
+    Some((kinds, extensions))
 }
 
 /// An extension control's context: field *target*, its node's displays and
@@ -1871,8 +1899,8 @@ impl InspectorPanel {
         let (action, tip) = icons::browse_action(mode);
         let (emit, u, fc) = (paint.ctx.emit.clone(), uid.to_string(), f.clone());
         let icon = IconAction { action, tip };
-        let browse = icon_button(format!("{id}:browse"), icon, k, f.enabled, move |_, cx| {
-            browse_path(emit.clone(), u.clone(), fc.clone(), cx);
+        let browse = icon_button(format!("{id}:browse"), icon, k, f.enabled, move |window, cx| {
+            browse_path(emit.clone(), u.clone(), fc.clone(), window, cx);
         });
         div()
             .flex_1()
@@ -2777,6 +2805,17 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_field_filters_by_the_extensions_its_filters_name() {
+        let of = |f: &[&str]| path_filter(&f.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let books = of(&["Workbooks (*.xlsx *.ods)", "Text (*.csv)", "All Files (*)"]).unwrap();
+        assert_eq!(books, ("Workbooks".into(), vec!["xlsx".into(), "ods".into(), "csv".into()]));
+        assert_eq!(of(&["*.csv"]).unwrap().1, ["csv"]);
+        assert_eq!(of(&["All Files (*)", "Text (*.csv)"]), None, "every file is what it starts with");
+        assert_eq!(of(&["*.*"]), None);
+        assert_eq!(of(&[]), None);
+    }
 
     #[test]
     fn a_nodes_lost_chunks_read_as_one_line_and_as_nothing_when_whole() {
