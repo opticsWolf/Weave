@@ -30,13 +30,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyElement, Context, Entity, MouseButton, SharedString, Window, div, px};
 use lace_widgets::ActiveStyle as _;
 use lace_widgets::controls::{
-    Activation, Alert, Icon, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, SUBMENU_OPEN_DELAY, Slider,
+    Activation, Alert, Icon, LineEdit, Menu, MenuAction, MenuEntry, MenuHover, MenuNav, MenuWait, Slider,
     Tone, ToolButton,
 };
 use weave_view::field_menu::{self, FieldCommand};
@@ -659,16 +658,6 @@ const LISTED: usize = 12;
 /// How many nodes a search finds.
 const RESULTS: usize = 100;
 
-/// How long the pointer rests on an item before its submenu opens.
-const SUBMENU_OPENS: Duration = Duration::from_millis(150);
-/// How long it rests on another item before the open submenu closes.
-const SUBMENU_CLOSES: Duration = Duration::from_millis(250);
-/// How far the pointer moves sideways, px, to be on its way into an open
-/// submenu and not resting on the item it crosses.
-const SUBMENU_TRAVEL: f32 = 4.0;
-/// How much longer an open submenu waits for a pointer on its way there.
-const SUBMENU_GRACE: Duration = Duration::from_millis(100);
-
 /// A key in GPUI notation as a menu shows it: `secondary-shift-z` is
 /// "Ctrl+Shift+Z" (Cmd on macOS).
 pub fn key_hint(key: &str) -> String {
@@ -766,9 +755,9 @@ pub enum MenuOp {
     Step(isize),
     /// The pointer entered the entry at this path.
     Hover(Vec<usize>),
-    /// The pointer rested on the entry at *path* of the *serial*th menu since
-    /// its *rest*th move: its submenu opens (or another's closes).
-    Settle { serial: usize, rest: usize, path: Vec<usize> },
+    /// The pointer has been on an entry for a while: its submenu opens (or
+    /// another's closes).
+    Settle(MenuWait),
     /// A click on the entry at this path: open its submenu, or run it.
     Click(Vec<usize>),
     /// Enter: open the current entry's submenu, or run it.
@@ -1886,7 +1875,7 @@ pub struct MenuController {
     /// The panel content it went down on.
     pub(crate) right_panel: Option<PanelPress>,
     /// The pointer's rest on an entry, before a submenu opens or closes.
-    rest: Rest,
+    hover: MenuHover,
     /// The group member whose caption the open menu's Set Header Color
     /// colours (right-clicked with its caption showing).
     pub(crate) color_member: Option<String>,
@@ -1932,47 +1921,14 @@ impl Keyboard {
     }
 }
 
-/// The pointer coming to rest on a menu's entry: a submenu opens, and another
-/// closes, only once it has stayed there for a moment.
-#[derive(Default)]
-struct Rest {
-    /// How often the pointer has moved to another entry: a rest that a later
-    /// move ended opens nothing.
-    moves: usize,
-    /// Where the pointer was when it came to rest (window px, across).
-    x: f32,
-}
-
-impl Rest {
-    /// Settle on the entry at *path* of menu *serial* after *delay*, unless
-    /// the pointer moves to another before.
-    fn begin(
-        &mut self,
-        serial: usize,
-        path: Vec<usize>,
-        delay: Duration,
-        window: &mut Window,
-        cx: &mut Context<WeaveWindow>,
-    ) {
-        self.x = f32::from(window.mouse_position().x);
-        let (rest, emit) = (self.moves, MenuEmitter::of(cx));
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(delay).await;
-            emit.emit_in(MenuCommand::Menu(MenuOp::Settle { serial, rest, path }), cx);
-        })
-        .detach();
-    }
-
-    /// Whether the pointer has moved sideways since it came to rest: it may
-    /// be on its way over this entry into the open submenu.
-    fn travels(&self, window: &Window) -> bool {
-        (f32::from(window.mouse_position().x) - self.x).abs() >= SUBMENU_TRAVEL
-    }
-}
-
-/// Whether resting on the item at *path* closes another item's submenu.
-fn closes_another(nav: &MenuNav, path: &[usize]) -> bool {
-    nav.settle_delay(path) > SUBMENU_OPEN_DELAY
+/// Send *wait* back to the menu once its time is up.
+fn settle_later(wait: MenuWait, window: &mut Window, cx: &mut Context<WeaveWindow>) {
+    let emit = MenuEmitter::of(cx);
+    cx.spawn_in(window, async move |_, cx| {
+        cx.background_executor().timer(wait.after()).await;
+        emit.emit_in(MenuCommand::Menu(MenuOp::Settle(wait)), cx);
+    })
+    .detach();
 }
 
 impl MenuController {
@@ -2024,11 +1980,7 @@ impl MenuController {
                 self.first(snap, cx);
             }
             MenuOp::Hover(path) => self.hover(path, window, cx),
-            MenuOp::Settle { serial, rest, path } => {
-                if rest == self.rest.moves && self.menu.as_ref().is_some_and(|m| m.serial == serial) {
-                    self.settle(path, snap, window, cx);
-                }
-            }
+            MenuOp::Settle(wait) => self.settle(wait, snap, window, cx),
             MenuOp::Click(path) => return self.click(path, snap, cx),
             MenuOp::Run(path) => return self.run(&path, snap),
             key => return self.key(key, snap, cx),
@@ -2080,6 +2032,7 @@ impl MenuController {
     /// Make the open menu's first entry that can run current, its
     /// submenus closed. Of what a search finds that is the best.
     fn first(&mut self, snap: &MenuSnapshot, cx: &Context<WeaveWindow>) {
+        self.hover.cancel();
         let Some(menu) = self.menu.as_ref() else { return };
         let entries = lace_entries(&snap.rows(menu), self.keyboard.field.as_ref(), &MenuEmitter::of(cx), cx);
         let nav = MenuNav::first(&entries);
@@ -2105,29 +2058,27 @@ impl MenuController {
     /// closes).
     fn hover(&mut self, path: Vec<usize>, window: &mut Window, cx: &mut Context<WeaveWindow>) {
         let Some(menu) = self.menu.as_mut() else { return };
-        if !menu.nav.hover(&path) {
-            return;
+        if let Some(wait) = self.hover.enter(&mut menu.nav, &path) {
+            settle_later(wait, window, cx);
         }
-        let delay = if closes_another(&menu.nav, &path) { SUBMENU_CLOSES } else { SUBMENU_OPENS };
-        self.rest.moves += 1;
-        self.rest.begin(menu.serial, path, delay, window, cx);
     }
 
-    /// The pointer has been on the entry at *path* for its delay: open its
-    /// submenu and close another's -- unless it is still moving sideways,
-    /// on its way over this entry into the open submenu.
+    /// The time of *wait* is up: open the submenu of the entry the pointer is
+    /// on and close another's, or wait on for a pointer on its way into that.
     fn settle(
         &mut self,
-        path: Vec<usize>,
+        wait: MenuWait,
         snap: &MenuSnapshot,
         window: &mut Window,
         cx: &mut Context<WeaveWindow>,
     ) {
-        let Some(menu) = self.menu.as_ref() else { return };
-        if closes_another(&menu.nav, &path) && self.rest.travels(window) {
-            return self.rest.begin(menu.serial, path, SUBMENU_GRACE, window, cx);
+        let x = window.mouse_position().x;
+        let mut hover = std::mem::take(&mut self.hover);
+        let again = self.nav(snap, cx, |nav, entries| hover.settle(nav, entries, wait, x));
+        self.hover = hover;
+        if let Some(wait) = again.flatten() {
+            settle_later(wait, window, cx);
         }
-        self.nav(snap, cx, |nav, entries| nav.settle(entries, &path));
     }
 
     /// A click on the entry at *path*: open its submenu, or run it.

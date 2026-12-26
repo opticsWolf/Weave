@@ -5027,7 +5027,7 @@ fn a_submenu_waits_for_the_pointer_on_its_way_into_it(cx: &mut TestAppContext) {
 
     // Over the next item on the way in: it stays, however long after.
     let plugins = center(&mut s, "menu:plugins".into());
-    move_then_wait(&mut s, plugins, 200);
+    move_then_wait(&mut s, plugins, 100);
     assert!(s.vcx.debug_bounds("menu:themes").is_some(), "not the instant the item is left");
     let themes = center(&mut s, "menu:themes".into());
     move_then_wait(&mut s, themes, 100);
@@ -5036,12 +5036,21 @@ fn a_submenu_waits_for_the_pointer_on_its_way_into_it(cx: &mut TestAppContext) {
     move_then_wait(&mut s, grid, 1000);
     assert!(s.vcx.debug_bounds("menu:grid:dots").is_some(), "in the submenu, which works");
 
-    // Slowly sideways over that item is on the way too; resting there is not.
+    // Sideways over that item is on the way too, for as long as it takes.
     let to = |dx: f32| gpui_kit::point(plugins.x + gpui_kit::px(dx), plugins.y);
-    move_then_wait(&mut s, to(0.0), 240);
-    move_then_wait(&mut s, to(30.0), 60);
-    assert!(s.vcx.debug_bounds("menu:themes").is_some(), "still moving");
-    move_then_wait(&mut s, to(30.0), 200);
+    move_then_wait(&mut s, to(0.0), 100);
+    for dx in [10.0, 20.0, 30.0, 40.0] {
+        move_then_wait(&mut s, to(dx), 50);
+        assert!(s.vcx.debug_bounds("menu:themes").is_some(), "still moving");
+    }
+    move_then_wait(&mut s, to(40.0), 50);
+    assert!(s.vcx.debug_bounds("menu:themes").is_none(), "paused on another item");
+
+    // Straight onto another item: no longer than a submenu takes to open.
+    move_then_wait(&mut s, styles, 150);
+    assert!(s.vcx.debug_bounds("menu:themes").is_some());
+    move_then_wait(&mut s, plugins, 100);
+    move_then_wait(&mut s, plugins, 50);
     assert!(s.vcx.debug_bounds("menu:themes").is_none(), "at rest on another item");
 }
 
