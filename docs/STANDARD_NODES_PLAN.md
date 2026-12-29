@@ -1,7 +1,7 @@
 # Standard nodes: clean names, better nodes, sharper linters
 
 **Date:** 2026-12-29
-**Status:** waves 1 to 3 are merged; wave 4 is running.
+**Status:** all four waves are merged on the branch.
 **Branch:** `standard-nodes`. Nothing here is on `main` until the owner says so.
 **Read with:** [`WEAVE_LINTER_RULEBOOK.md`](WEAVE_LINTER_RULEBOOK.md),
 [`DECLARATIVE_NODES.md`](DECLARATIVE_NODES.md)
@@ -293,14 +293,14 @@ an error.
 
 | Task | Nodes | Class |
 |---|---|---|
-| **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
+| **P1** (done) | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
 | **C3** (done) | Working in a chart with the mouse (zoom, move, hide a series) in node, mirror and inspector, and its right-click menu with Tabler icons. The view belongs to the node, is not saved with the graph and makes no undo step | C2 |
-| **C2** | Chart nodes after the first look: inputs of type Array, output of type Dict, x before y in every node, settings in a section that folds | Display, Math |
-| **B1** | Shared table type, then Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table, and the nodes to clean up, reshape and describe a table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
+| **C2** (done) | Chart nodes after the first look: inputs of type Array, output of type Dict, x before y in every node, settings in a section that folds | Display, Math |
+| **B1** (done) | Shared table type, then Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table, and the nodes to clean up, reshape and describe a table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
 | **B1.5** (done) | Calculate Column and the type Duration, after B1 | Table |
-| **T2** | The names of port types in the window, in messages and in the documentation | – |
-| **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
-| **F1** | Document Search with a saved tantivy index | Search |
+| **T2** (done) | The names of port types in the window, in messages and in the documentation | – |
+| **E1** (done) | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
+| **F1** (done) | Document Search with a saved tantivy index | Search |
 | **L3** (done) | Linter improvements from waves 3 and 4 | – |
 
 **Decided for B1:** Weave's own table code. Measured with one million rows, best of five:
