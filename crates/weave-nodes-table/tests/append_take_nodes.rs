@@ -62,13 +62,13 @@ fn append_tables_preserves_visible_numbers_modes_and_waiting() {
     )
     .unwrap();
 
-    // Unconnected middle input (table_1): error message must cite table 1 and table 3.
+    // Unconnected middle input (table_2): error message must cite table 1 and table 3.
     let (res, _) = run_node(
         &mut node,
         map([
             ("count", Value::Int(3)),
-            ("table_0", t1.clone().into_value()),
-            ("table_2", t3_diff_type.into_value()),
+            ("table_1", t1.clone().into_value()),
+            ("table_3", t3_diff_type.into_value()),
         ]),
         false,
     );
@@ -79,8 +79,8 @@ fn append_tables_preserves_visible_numbers_modes_and_waiting() {
         &mut node,
         map([
             ("count", Value::Int(3)),
-            ("table_0", t1.clone().into_value()),
-            ("table_2", t3_ok.clone().into_value()),
+            ("table_1", t1.clone().into_value()),
+            ("table_3", t3_ok.clone().into_value()),
             ("missing_columns", Value::str("fill")),
             ("source_mode", Value::str("number")),
             ("source_column", Value::str("src")),
@@ -99,8 +99,8 @@ fn append_tables_preserves_visible_numbers_modes_and_waiting() {
         &mut node,
         map([
             ("count", Value::Int(3)),
-            ("table_0", t1.clone().into_value()),
-            ("table_2", t3_ok.clone().into_value()),
+            ("table_1", t1.clone().into_value()),
+            ("table_3", t3_ok.clone().into_value()),
             ("source_mode", Value::str("name")),
             ("name_0", Value::str("first")),
         ]),
@@ -117,8 +117,8 @@ fn append_tables_preserves_visible_numbers_modes_and_waiting() {
         &mut node,
         map([
             ("count", Value::Int(3)),
-            ("table_0", t1.clone().into_value()),
-            ("table_2", t3_ok.clone().into_value()),
+            ("table_1", t1.clone().into_value()),
+            ("table_3", t3_ok.clone().into_value()),
             ("missing_columns", Value::str("common")),
         ]),
         false,
@@ -130,8 +130,8 @@ fn append_tables_preserves_visible_numbers_modes_and_waiting() {
         &mut node,
         map([
             ("count", Value::Int(3)),
-            ("table_0", t1.into_value()),
-            ("table_2", t3_ok.into_value()),
+            ("table_1", t1.into_value()),
+            ("table_3", t3_ok.into_value()),
             ("missing_columns", Value::str("error")),
         ]),
         false,

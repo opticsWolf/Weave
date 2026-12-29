@@ -108,11 +108,11 @@
      "count": 2
     },
     "inputs": {
-     "table_0": {
+     "table_1": {
       "id": [1, 2],
       "x": [10, 20]
      },
-     "table_1": {
+     "table_2": {
       "id": [3],
       "y": [30]
      }
@@ -135,10 +135,10 @@
      "count": 3
     },
     "inputs": {
-     "table_0": {
+     "table_1": {
       "id": [1]
      },
-     "table_2": {
+     "table_3": {
       "id": [3]
      }
     },
@@ -161,10 +161,10 @@
      "count": 2
     },
     "inputs": {
-     "table_0": {
+     "table_1": {
       "a": [1]
      },
-     "table_1": {
+     "table_2": {
       "b": [2]
      }
     },

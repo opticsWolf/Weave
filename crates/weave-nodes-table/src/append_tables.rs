@@ -30,7 +30,7 @@ pub(crate) fn append_structure(facts: &Json) -> Json {
         .map(|i| {
             let num = i + 1;
             json!({
-                "name": format!("table_{i}"),
+                "name": format!("table_{num}"),
                 "type": "dataframe",
                 "required": false,
                 "description": format!("Table {num} to append.")
@@ -108,7 +108,7 @@ impl Kernel for AppendTables {
         let mut table_labels: Vec<String> = Vec::with_capacity(count);
 
         for i in 0..count {
-            let port = format!("table_{i}");
+            let port = format!("table_{}", i + 1);
             let num = i + 1;
             match inputs.get(&port) {
                 None | Some(Value::None) => continue,
