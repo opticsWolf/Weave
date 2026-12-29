@@ -1,0 +1,453 @@
+[
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Words, \"exact phrases\", and -excluded terms. Punctuation and operators never cause a parser error.",
+    "kind": "text",
+    "label": "Query",
+    "name": "query",
+    "persisted": true,
+    "placeholder": "Words, \"exact phrase\", -exclude",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Comma-separated glob patterns for files to include (same rules as Find in Files). Leave empty to include all supported text files.",
+    "kind": "text",
+    "label": "Include",
+    "name": "include_patterns",
+    "persisted": true,
+    "placeholder": "*.md, *.rs, *.txt",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Comma-separated glob patterns for files or folders to exclude (same rules as Find in Files).",
+    "kind": "text",
+    "label": "Exclude",
+    "name": "exclude_patterns",
+    "persisted": true,
+    "placeholder": "target/, node_modules/",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Search inside subfolders recursively.",
+    "kind": "bool",
+    "name": "subfolders",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Include subfolders"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Skip ignored and hidden files when walking folders; turning this off also indexes hidden files and .git.",
+    "kind": "bool",
+    "name": "respect_gitignore",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Respect .gitignore & hidden files"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 10,
+    "description": "Maximum number of ranked passages to return (1 to 200).",
+    "kind": "int",
+    "label": "Results",
+    "maximum": 200,
+    "minimum": 1,
+    "name": "max_results",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "datatype": "string",
+    "default": "english",
+    "description": "Language used to match word endings (stemming). Defaults to English because most documentation, notes, and code comments are written in English; choose Off for exact word forms or pick another language.",
+    "kind": "choice",
+    "label": "Word endings",
+    "name": "language",
+    "options": [
+     {
+      "doc": "Keep exact lowercased words without stripping endings.",
+      "label": "Off",
+      "value": "off"
+     },
+     {
+      "doc": "Match English word endings (default).",
+      "label": "English",
+      "value": "english"
+     },
+     {
+      "doc": "Match German word endings.",
+      "label": "German",
+      "value": "german"
+     },
+     {
+      "doc": "Match Arabic word endings.",
+      "label": "Arabic",
+      "value": "arabic"
+     },
+     {
+      "doc": "Match Danish word endings.",
+      "label": "Danish",
+      "value": "danish"
+     },
+     {
+      "doc": "Match Dutch word endings.",
+      "label": "Dutch",
+      "value": "dutch"
+     },
+     {
+      "doc": "Match Finnish word endings.",
+      "label": "Finnish",
+      "value": "finnish"
+     },
+     {
+      "doc": "Match French word endings.",
+      "label": "French",
+      "value": "french"
+     },
+     {
+      "doc": "Match Greek word endings.",
+      "label": "Greek",
+      "value": "greek"
+     },
+     {
+      "doc": "Match Hungarian word endings.",
+      "label": "Hungarian",
+      "value": "hungarian"
+     },
+     {
+      "doc": "Match Italian word endings.",
+      "label": "Italian",
+      "value": "italian"
+     },
+     {
+      "doc": "Match Norwegian word endings.",
+      "label": "Norwegian",
+      "value": "norwegian"
+     },
+     {
+      "doc": "Match Portuguese word endings.",
+      "label": "Portuguese",
+      "value": "portuguese"
+     },
+     {
+      "doc": "Match Romanian word endings.",
+      "label": "Romanian",
+      "value": "romanian"
+     },
+     {
+      "doc": "Match Russian word endings.",
+      "label": "Russian",
+      "value": "russian"
+     },
+     {
+      "doc": "Match Spanish word endings.",
+      "label": "Spanish",
+      "value": "spanish"
+     },
+     {
+      "doc": "Match Swedish word endings.",
+      "label": "Swedish",
+      "value": "swedish"
+     },
+     {
+      "doc": "Match Tamil word endings.",
+      "label": "Tamil",
+      "value": "tamil"
+     },
+     {
+      "doc": "Match Turkish word endings.",
+      "label": "Turkish",
+      "value": "turkish"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "all",
+    "description": "Require all query words in a passage, or match any single word.",
+    "kind": "choice",
+    "label": "Match",
+    "name": "match_mode",
+    "options": [
+     {
+      "doc": "Every positive word or phrase must match the passage (title or text).",
+      "label": "All words",
+      "value": "all"
+     },
+     {
+      "doc": "Any positive word or phrase may match the passage.",
+      "label": "Any word",
+      "value": "any"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 16.0,
+    "description": "Skip files larger than this size in MiB. Set to 0 for no limit.",
+    "kind": "float",
+    "label": "Max file size",
+    "maximum": 1024.0,
+    "minimum": 0.0,
+    "name": "max_file_size_mb",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1.0,
+    "suffix": " MB"
+   },
+   {
+    "datatype": "float",
+    "default": 0.0,
+    "description": "Indexing progress fraction from 0 to 1.",
+    "kind": "progress",
+    "label": null,
+    "name": "progress",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "any",
+    "description": "Run the search, updating the saved index incrementally if needed.",
+    "effect": "search",
+    "enabled": true,
+    "kind": "action",
+    "label": "Search",
+    "name": "search_btn",
+    "on_click": "search",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "any",
+    "description": "Discard and rebuild the saved index for the current folder and settings, then run the search.",
+    "effect": "rebuild",
+    "enabled": true,
+    "kind": "action",
+    "label": "Rebuild index",
+    "name": "rebuild_btn",
+    "on_click": "rebuild",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "Search and indexing status message.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate",
+   "reads": [
+    "fs"
+   ],
+   "writes": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "documents": [
+      {
+       "path": "guide.md",
+       "text": "# Optics\n\nLight bends when passing through glass lenses.",
+       "title": "Optics Guide"
+      },
+      {
+       "path": "notes.md",
+       "text": "# Baking\n\nSourdough bread rises slowly overnight.",
+       "title": "Baking Notes"
+      }
+     ],
+     "query": "glass lenses"
+    },
+    "outputs": {
+     "count": 1,
+     "passages": [
+      "# Optics\n\nLight bends when passing through glass lenses."
+     ]
+    },
+    "params": {
+     "language": "english",
+     "match_mode": "all",
+     "max_results": 10
+    },
+    "title": "Finds the matching passage from inline documents",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "documents": [
+      "Alpha beta gamma recipe",
+      "Alpha delta notes"
+     ],
+     "query": "alpha -delta"
+    },
+    "outputs": {
+     "count": 1,
+     "passages": [
+      "Alpha beta gamma recipe"
+     ]
+    },
+    "params": {
+     "language": "english",
+     "match_mode": "all",
+     "max_results": 10
+    },
+    "title": "Excludes passages matching a negated word",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "documents": [
+      "First document with apples",
+      "Second document with oranges"
+     ],
+     "query": ""
+    },
+    "outputs": {
+     "count": 0,
+     "passages": []
+    },
+    "params": {},
+    "title": "Empty query returns no results",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Documents must be a list of texts or dictionaries, got text.",
+    "facts": {},
+    "inputs": {
+     "documents": "not a list",
+     "query": "hello"
+    },
+    "params": {},
+    "title": "Non-list documents input returns an error"
+   }
+  ],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-2",
+  "kind": "DocumentSearch",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "full text",
+    "index",
+    "find",
+    "retrieve",
+    "rag",
+    "knowledge",
+    "passages",
+    "document search",
+    "search documents",
+    "bm25"
+   ],
+   "class": "Search",
+   "description": "Splits text documents into overlapping passages (with Markdown headings as titles and HTML converted to text) and searches them by full-text ranking using a saved index under ~/.weave/search-index/. Only text formats are indexed (txt, md, code, csv, json, html); PDF, Word, images, and binary files are skipped and counted in the status. Updates incrementally by file size and modification time, keeps up to 512 MiB of saved indexes (oldest unused removed first), and indexes wire-supplied documents in memory only. To remove saved indexes manually, delete the folder ~/.weave/search-index/ (on Windows: %USERPROFILE%\\.weave\\search-index\\). Supports words, \"exact phrases\", and -exclusions; punctuation never fails. Word endings default to English because most documentation and notes are written in English; change to Off for exact word forms or pick another language.",
+   "icon": "list-search",
+   "name": "Document Search",
+   "subclass": "Documents",
+   "summary": "Find ranked passages in documents using a saved full-text index.",
+   "supersedes": [],
+   "tags": [
+    "search",
+    "documents",
+    "passages",
+    "index",
+    "full-text",
+    "rag"
+   ],
+   "title": "Document Search",
+   "version": 1
+  },
+  "module": "weave_nodes_search",
+  "native_kernel": "DocumentSearch",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Folder path, file path, or list of folder and file paths to index and search on disk.",
+     "name": "folder",
+     "required": false,
+     "type": "any"
+    },
+    {
+     "description": "Optional list of texts or dictionaries with keys title, text, and path. Indexed in memory only, searched alone or together with folder.",
+     "name": "documents",
+     "required": false,
+     "type": "list"
+    },
+    {
+     "description": "Words, \"exact phrases\", and -excluded terms; falls back to the Query control.",
+     "fallback": "control:query",
+     "name": "query",
+     "required": false,
+     "type": "string"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table of matching passages with columns rank, score, title, path, line, and passage.",
+     "name": "results",
+     "streams": false,
+     "type": "dataframe"
+    },
+    {
+     "description": "List of matching passage texts in ranked order, ready to wire into a language model node.",
+     "name": "passages",
+     "streams": false,
+     "type": "list"
+    },
+    {
+     "description": "Number of matching passages returned.",
+     "name": "count",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0957e429ce290cf6e162aac788771036d87124d22e83a2bd2588a985418e8a57"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]
