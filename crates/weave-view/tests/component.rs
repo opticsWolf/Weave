@@ -15,7 +15,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::ValueMap;
 use weave_view::canvas::live_edit::SEND_EVERY;
-use weave_view::component::{Commit, FOOT, TITLE};
+use weave_view::component::{Commit, Env, FOOT, Measure, State, TITLE};
 use weave_view::{CanvasView, Client, Local, Metrics};
 
 /// Computes nothing: these tests are about values and rows.
@@ -238,4 +238,42 @@ fn a_node_is_as_tall_as_what_is_open_in_it() {
     // A tab that is not there is the last one that is.
     v.set_view_state(&m, "mixer", "tab", json!(9));
     assert_eq!(height(&v, &m), with - 26.0 - 4.0);
+}
+
+#[test]
+fn a_component_stack_aligns_field_widths_like_a_form() {
+    let mut v = view();
+    let e = add(&mut v, "LabEnvelope");
+    // Build a view with two Field parts whose captions differ in width, and check
+    // that Measure::stack reserves max(caption) + max(widget) rather than
+    // max(caption + widget).
+    let form = v.form(&e).unwrap();
+    let closed = State::new();
+    let node = &v.graph.nodes[&e];
+    let source = weave_view::component::NodeSource { form: &form, displays: &node.displays };
+    let view_def = weave_component::read(&json!({
+        "format": "weave-control-view-1",
+        "ui": { "open": true },
+        "root": {
+            "section": {
+                "title": "Settings",
+                "open": "ui:open",
+                "children": [
+                    { "field": "attack" },
+                    { "field": "release" }
+                ]
+            }
+        }
+    }))
+    .0
+    .unwrap();
+    let env = Env::new(&view_def, &source, &closed, weave_view::component::Place::Node);
+    let field =
+        |f: &weave_view::Field| (34.0, if f.name.as_deref() == Some("attack") { 140.0 } else { 80.0 });
+    let (_, w) = Measure { form: &form, env: &env, field_row: 34.0, ch: 7.0, field: &field }.view(&view_def);
+    let a = form.get("attack").unwrap();
+    let r = form.get("release").unwrap();
+    let max_cap = a.caption_width(7.0).max(r.caption_width(7.0));
+    let expected = max_cap + 140.0;
+    assert_eq!(w, expected, "stack width must reserve max caption + max widget");
 }
