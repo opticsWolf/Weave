@@ -96,11 +96,11 @@
     "polars"
    ],
    "class": "Table",
-   "description": "Reads an xlsx, xlsm, xls, xlsb, or ods workbook with calamine and returns the selected sheet as a DataFrame plus the workbook's sheet names.",
+   "description": "Reads an xlsx, xlsm, xls, xlsb, or ods workbook with calamine and returns the selected sheet as a table plus the workbook's sheet names.",
    "icon": "file-import",
    "name": "Excel Reader",
    "subclass": "Read",
-   "summary": "Read one sheet of an Excel workbook into a DataFrame.",
+   "summary": "Read one sheet of an Excel workbook into a table.",
    "supersedes": [],
    "tags": [
     "dataframe",
@@ -135,7 +135,7 @@
    ],
    "outputs": [
     {
-     "description": "Selected worksheet as a DataFrame, or null on error or missing input.",
+     "description": "Selected worksheet as a table, or null on error or missing input.",
      "name": "table",
      "streams": false,
      "type": "dataframe"
@@ -234,7 +234,7 @@
    },
    {
     "datatype": "any",
-    "description": "Write the input DataFrame to the destination workbook.",
+    "description": "Write the input table to the destination workbook.",
     "effect": "save",
     "enabled": true,
     "kind": "action",
@@ -246,7 +246,7 @@
    },
    {
     "datatype": "string",
-    "default": "Wire a DataFrame, pick a file, press Save.",
+    "default": "Wire a table, pick a file, press Save.",
     "description": "Workbook save status or error message.",
     "kind": "display",
     "label": "Info",
@@ -305,11 +305,11 @@
     "polars"
    ],
    "class": "Table",
-   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input DataFrame to an xlsx workbook using the selected writer and optional column autofit.",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input table to an xlsx workbook using the selected writer and optional column autofit.",
    "icon": "file-export",
    "name": "Excel Writer",
    "subclass": "Write",
-   "summary": "Save a DataFrame as an xlsx workbook on Save.",
+   "summary": "Save a table as an xlsx workbook on Save.",
    "supersedes": [],
    "tags": [
     "dataframe",
@@ -328,7 +328,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "DataFrame to save as a workbook.",
+     "description": "Table to save as a workbook.",
      "name": "table",
      "required": true,
      "type": "dataframe"

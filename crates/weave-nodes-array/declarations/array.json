@@ -328,7 +328,7 @@
    "keys": [
     "dims"
    ],
-   "shape_doc": "One int input and one int control `dim_<d>` (1..9999) for each dimension d from 0 to dims - 1."
+   "shape_doc": "One integer input and one integer control `dim_<d>` (1..9999) for each dimension d from 0 to dims - 1."
   }
  }
 ]

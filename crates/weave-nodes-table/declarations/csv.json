@@ -246,11 +246,11 @@
     "delimited text"
    ],
    "class": "Table",
-   "description": "Streams a delimited text file (CSV, TSV, or pipe-separated) into a DataFrame. Detects encoding, separator, header row, decimal sign, dates, and column types from the whole file while keeping each setting overridable.",
+   "description": "Streams a delimited text file (CSV, TSV, or pipe-separated) into a table. Detects encoding, separator, header row, decimal sign, dates, and column types from the whole file while keeping each setting overridable.",
    "icon": "file-import",
    "name": "CSV Reader",
    "subclass": "Read",
-   "summary": "Read a CSV or TSV file into a DataFrame.",
+   "summary": "Read a CSV or TSV file into a table.",
    "supersedes": [],
    "tags": [
     "dataframe",
@@ -278,7 +278,7 @@
    ],
    "outputs": [
     {
-     "description": "Parsed table as a DataFrame, or null when no file is selected.",
+     "description": "Parsed table, or null when no file is selected.",
      "name": "table",
      "streams": false,
      "type": "dataframe"
@@ -474,7 +474,7 @@
    },
    {
     "datatype": "any",
-    "description": "Write the input DataFrame to the destination CSV file.",
+    "description": "Write the input table to the destination CSV file.",
     "effect": "save",
     "enabled": true,
     "kind": "action",
@@ -486,7 +486,7 @@
    },
    {
     "datatype": "string",
-    "default": "Wire a DataFrame, pick a file, press Save.",
+    "default": "Wire a table, pick a file, press Save.",
     "description": "CSV save status or error message.",
     "kind": "display",
     "label": "Info",
@@ -548,11 +548,11 @@
     "tsv"
    ],
    "class": "Table",
-   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input DataFrame to a CSV file beside the target and move it into place. Text cells starting with =, +, - or @ are written as they are, and spreadsheet programs may run them as formulas.",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input table to a CSV file beside the target and move it into place. Text cells starting with =, +, - or @ are written as they are, and spreadsheet programs may run them as formulas.",
    "icon": "file-export",
    "name": "CSV Writer",
    "subclass": "Write",
-   "summary": "Save a DataFrame as a CSV file on Save.",
+   "summary": "Save a table as a CSV file on Save.",
    "supersedes": [],
    "tags": [
     "dataframe",
@@ -572,7 +572,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "DataFrame to save as a CSV file. Text cells starting with =, +, - or @ are written as they are; spreadsheet programs may evaluate them as formulas.",
+     "description": "Table to save as a CSV file. Text cells starting with =, +, - or @ are written as they are; spreadsheet programs may evaluate them as formulas.",
      "name": "table",
      "required": true,
      "type": "dataframe"

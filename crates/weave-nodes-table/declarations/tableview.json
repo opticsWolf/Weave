@@ -115,7 +115,7 @@
     "viewer"
    ],
    "class": "Table",
-   "description": "Displays a table (DataFrame, dict of lists, list of dicts, or list of lists) or an array (scalar, 1-D, 2-D, 3-D+, or complex) through lazily read table cells without materializing it upfront. For 3-D and higher arrays, the first axis forms rows and trailing axes are flattened into columns.",
+   "description": "Displays a table (dict of lists, list of dicts, or list of lists) or an array (scalar, 1-D, 2-D, 3-D+, or complex) through lazily read table cells without materializing it upfront. For 3-D and higher arrays, the first axis forms rows and trailing axes are flattened into columns.",
    "icon": "table",
    "name": "Table View",
    "subclass": "Show",

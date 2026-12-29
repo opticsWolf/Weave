@@ -78,7 +78,16 @@ Headless, threaded definitions run synchronously in the caller's thread.
 
 ### Ports
 
-`Input(name, datatype="any", description="")` and `Output(...)`. Datatypes are the port-registry identifiers (`float`, `int`, `ndarray`, …).
+`Input(name, datatype="any", description="")` and `Output(...)`. Datatypes are the port-registry identifiers (`float`, `int`, `ndarray`, …). Saved graphs, declarations, plugin manifests and SDKs keep those identifiers.
+
+Four built-in types show a friendlier name in the window and in messages; every other type (including plugin types) shows its registered name:
+
+| Name shown | Identifier to write |
+|---|---|
+| `Any` | `any` or `generic` |
+| `Float` | `float` |
+| `Integer` | `int` |
+| `Table` | `dataframe` |
 
 ### Controls
 

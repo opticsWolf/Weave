@@ -5,6 +5,15 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Port type names
+
+- Built-in port types now read **Integer**, **Float**, **Any**, and **Table** in canvas port
+  labels, tooltips, connection errors, conversion errors, and bundled node descriptions and
+  control labels (including **Multi Integer** outputs), instead of `Int`, `Generic`, or
+  `DataFrame`. Identifiers written in declarations, plugin manifests, SDKs, saved graphs, and
+  the control API (`int`, `float`, `any`, `generic`, `dataframe`) stay unchanged, and a
+  display-only `type_label` field carries the shown name on port summaries.
+
 ### Plot nodes and chart displays
 
 - Added six built-in chart nodes under **Display → Chart**: **Line Chart** (`LineChart`),
