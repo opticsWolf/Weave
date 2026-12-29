@@ -9,20 +9,60 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 - Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`
   (no aliases or migration for saved graphs; unknown kinds still open as placeholder nodes).
-- **Table View** (`TableView`) now accepts any wire and shows both tables and arrays directly
-  (including scalar/0-D, 1-D, 2-D, 3-D+, and complex arrays with the same compact number
-  formatting `ArrayTable` used), reports clear shape text, fails with a real error on unreadable
-  values, and carries `ArrayTable`'s search aliases.
+- **Table View** (`TableView`) now accepts any wire and shows tables, arrays (scalar/0-D, 1-D,
+  2-D, 3-D+, and complex arrays with compact number formatting), flat lists (one column, keeping
+  integers above `2^53` exact), dictionaries of single values (`key` and `value` columns), and
+  ragged lists/dicts (padded with empty cells), fails with a real error on unreadable values, and
+  carries `ArrayTable`'s search aliases.
 - **Text File Reader** (`TextFileReader`) and **Text File Writer** (`TextFileWriter`) replace
   `SimpleTextReader` and `SimpleTextWriter` and carry their search aliases. `TextFileWriter` now
-  defaults **Enable Auto-Save** to off (press **Save Now** to write, and clicking **Save Now**
-  always writes even if the text and path are unchanged).
+  defaults **Enable Auto-Save** to off (press **Save Now** to write, clicking **Save Now** always
+  writes even if the text and path are unchanged, and `0`, `0.0`, and `false` are written instead
+  of becoming empty text).
 - **Demo** nodes are no longer listed in **Browse Nodes** or the canvas menu; node search still
   finds them with their `Demo` category shown beside the name, and `graph.kinds` marks them with
   `"demo": true`.
 - Reworded `py::int` and `py::float` errors in `weave-stdlib` to plain English naming the input
-  or setting (for example, `Start must be a number, got a list.`), sharing `value_type_name`
-  between `weave-stdlib` and `weave-nodes-array`.
+  or setting using the control's visible label (for example, `Start must be a number, got a list.`),
+  sharing `value_type_name` and `type_with_article` between crates.
+
+### Find in Files
+
+- Rebuilt **Find in Files** on ripgrep's libraries (`ignore`, `globset`,
+  `grep-searcher`, `grep-regex`, `grep-matcher`) with no external program.
+  Searches files and folders recursively with text or regular expression mode
+  (with size limits), whole word, match case (off by default), include and
+  exclude glob patterns (`"*.rs, *.md"`), `.gitignore` and hidden-file rules
+  for folders (direct files are always searched), configurable context lines,
+  match limit, and file size limit.
+- Outputs `matches` (list of `{file, line, column, text, match}` dictionaries
+  ready for Table View, with 1-based line and character column numbers),
+  `passages` (merged touching/overlapping context passages), and `summary`
+  (counts, skipped reasons `binary` / `too_large` / `not_readable`,
+  `unreadable_files`, and `limit_reached`).
+- Supports UTF-8 (with or without BOM), UTF-16 LE/BE with BOM, and Windows-1252
+  fallback; skips binary files; cuts very long lines around hits; cancels
+  promptly inside large files; runs deterministically within the engine thread
+  budget; and reports invalid regexes, patterns, or missing paths as node
+  errors (while an empty query returns a hint and no value).
+
+### Exact integer math and real node errors
+
+- `ScalarMath` and `ScalarFunction` now keep 64-bit integers exact for add,
+  subtract, multiply, floor divide, modulo, minimum, maximum, GCD, LCM,
+  non-negative powers, abs, floor, ceil, trunc, round, and factorial. True
+  divide always gives a float, booleans count as 0 or 1, and any float input
+  produces a float result. When `ScalarMath.B` is not wired, a whole number in
+  its field up to `2^53` takes the type of `A`; a wired `B` keeps its own type.
+- Integer overflow, division by zero, invalid domains, float overflow,
+  non-numeric text, and unknown operations now fail the node with a plain
+  English error instead of outputting `0.0`, so downstream nodes no longer
+  compute with a made-up zero. `ScalarMath` and `ScalarFunction` now use
+  `number` ports, connecting to `float`, `int`, `string`, and `ndarray` inputs
+  while keeping integers exact where accepted.
+- `FloatToInteger`, `IntegerRange`, and `FloatRange` now fail the node on
+  errors (including NaN, infinity, out-of-range integers, unknown methods, and
+  a step of zero) instead of returning `0` or an empty list.
 
 ### CSV Reader and CSV Writer
 
@@ -68,8 +108,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - `weave-lint-rust` (WL518) now recognizes error displays inside `map_err`,
   flags error-displaying helper functions returning normal outputs, and flags
   error-text fallbacks in `unwrap_or` / `unwrap_or_else`; CI enforces WL518 as
-  an error on all built-in node crates except `weave-core` (pending task A1)
-  and now checks `weave-provider`.
+  an error on all built-in node crates and now checks `weave-provider`.
 
 ### Markdown
 

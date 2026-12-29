@@ -266,9 +266,14 @@ impl Kernel for AdvancedTextSaver {
         if ctx.is_cancelled() {
             return unchanged();
         }
-        let or_empty = |v: Value| if py::truthy(&v) { py::str(&v) } else { String::new() };
-        let text = or_empty(get_or(inputs, "text", Value::str("")));
-        let path_str = or_empty(get_or(inputs, "filepath", Value::str("")));
+        let text = match get_or(inputs, "text", Value::str("")) {
+            Value::None => String::new(),
+            v => py::str(&v),
+        };
+        let path_str = match get_or(inputs, "filepath", Value::str("")) {
+            v if py::truthy(&v) => py::str(&v),
+            _ => String::new(),
+        };
         let auto_save = py::truthy(&get_or(inputs, "auto_save", Value::Bool(false)));
         if path_str.is_empty() {
             if intent {

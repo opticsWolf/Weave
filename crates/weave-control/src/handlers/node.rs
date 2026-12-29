@@ -20,7 +20,13 @@ pub(crate) fn node_state(c: &mut Control, s: &mut dyn Session, p: Fields<'_>) ->
         let name =
             if state == NodeState::Normal && computing { NodeState::Computing.name() } else { state.name() };
         let error = match eng.node(id)?.last_error() {
-            Some(error) => json!({"message": &error.message, "traceback": &error.traceback}),
+            Some(error) => {
+                let mut obj = json!({"message": &error.message, "traceback": &error.traceback});
+                if error.upstream {
+                    obj["upstream"] = json!(true);
+                }
+                obj
+            }
             None => J::Null,
         };
         out = json!({
@@ -552,7 +558,13 @@ fn node_detail(
         };
         displays.insert(k.clone(), shown);
     }
-    let error = eng.node(id)?.last_error().map(|e| json!({"message": e.message, "traceback": e.traceback}));
+    let error = eng.node(id)?.last_error().map(|e| {
+        let mut obj = json!({"message": e.message, "traceback": e.traceback});
+        if e.upstream {
+            obj["upstream"] = json!(true);
+        }
+        obj
+    });
     out["params"] = J::Array(params);
     out["displays"] = J::Object(displays);
     out["error"] = error.unwrap_or(J::Null);

@@ -407,7 +407,10 @@ impl Flight {
         let run = self.detached.get(&frame.node)?.clone();
         eng.finish_detached(frame.node, frame.run_gen, *outcome).ok()?;
         self.detached.remove(&frame.node);
-        if eng.node(frame.node).map(|n| n.state()).ok() == Some(NodeState::Error) {
+        if eng
+            .node(frame.node)
+            .is_ok_and(|n| n.state() == NodeState::Error && n.last_error().is_some_and(|e| !e.cancelled))
+        {
             self.failed.insert(frame.node);
         }
         Some(run.uid)
@@ -473,7 +476,11 @@ impl Flight {
             self.detached.insert(id, DetachedJob { uid: active.uid.clone(), run_gen, token });
             return Some(active.uid);
         }
-        if !stale && eng.node(id).map(|n| n.state()).ok() == Some(NodeState::Error) {
+        if !stale
+            && eng
+                .node(id)
+                .is_ok_and(|n| n.state() == NodeState::Error && n.last_error().is_some_and(|e| !e.cancelled))
+        {
             self.failed.insert(id);
         }
         Some(active.uid)

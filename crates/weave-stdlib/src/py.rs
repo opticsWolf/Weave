@@ -24,7 +24,9 @@ pub fn value_type_name(v: &Value) -> String {
     }
 }
 
-fn type_with_article(v: &Value) -> String {
+/// A plain-English type phrase with its article (`"a list"`, `"an array"`, `"text"`),
+/// used in user-facing error messages.
+pub fn type_with_article(v: &Value) -> String {
     match v {
         Value::None => "an empty value".into(),
         Value::Bool(_) => "a true/false value".into(),
@@ -71,7 +73,7 @@ pub fn float(v: &Value) -> Result<f64, String> {
     float_for("Value", v)
 }
 
-/// Convert *v* to a whole number, naming *label* in any error message.
+/// Convert *v* to a 64-bit integer, naming *label* in any error message.
 pub fn int_for(label: &str, v: &Value) -> Result<i64, String> {
     match v {
         Value::Int(i) => Ok(*i),
@@ -83,20 +85,21 @@ pub fn int_for(label: &str, v: &Value) -> Result<i64, String> {
             let ok = !t.starts_with('_') && !t.ends_with('_') && !t.contains("__");
             match clean.parse::<i64>() {
                 Ok(i) if ok => Ok(i),
-                _ => Err(format!("{label} must be a whole number, got {}.", str_repr(s))),
+                _ => Err(format!("{label} must be a 64-bit integer, got {}.", str_repr(s))),
             }
         }
         Value::Opaque(_) => match v.native() {
-            Value::Opaque(o) => {
-                Err(format!("{label} must be a whole number, got {}.", type_with_article(&Value::Opaque(o))))
-            }
+            Value::Opaque(o) => Err(format!(
+                "{label} must be a 64-bit integer, got {}.",
+                type_with_article(&Value::Opaque(o))
+            )),
             native => int_for(label, &native),
         },
-        other => Err(format!("{label} must be a whole number, got {}.", type_with_article(other))),
+        other => Err(format!("{label} must be a 64-bit integer, got {}.", type_with_article(other))),
     }
 }
 
-/// Convert *v* to a whole number (`"Value"` in error messages).
+/// Convert *v* to a 64-bit integer (`"Value"` in error messages).
 pub fn int(v: &Value) -> Result<i64, String> {
     int_for("Value", v)
 }
@@ -104,16 +107,16 @@ pub fn int(v: &Value) -> Result<i64, String> {
 /// Truncate float *x* toward zero into an `i64`, naming *label* in any error message.
 pub fn float_to_int_for(label: &str, x: f64) -> Result<i64, String> {
     if x.is_nan() {
-        return Err(format!("{label} must be a whole number, got NaN."));
+        return Err(format!("{label} must be a 64-bit integer, got NaN."));
     }
     if x.is_infinite() {
-        return Err(format!("{label} must be a finite whole number, got infinity."));
+        return Err(format!("{label} must be a finite 64-bit integer, got infinity."));
     }
     let t = x.trunc();
     // i64's range is [-2^63, 2^63).
     const LIMIT: f64 = 9_223_372_036_854_775_808.0;
     if !(-LIMIT..LIMIT).contains(&t) {
-        return Err(format!("{label} is too large to fit in a 64-bit whole number."));
+        return Err(format!("{label} is too large to fit in a 64-bit integer."));
     }
     Ok(t as i64)
 }
@@ -160,43 +163,7 @@ pub fn type_name(v: &Value) -> String {
 
 /// Python's `repr(float)`: the shortest text that reads back as *x*, in
 /// fixed notation for exponents -4..16, else `1e+16` style.
-pub fn float_repr(x: f64) -> String {
-    if x.is_nan() {
-        return "nan".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
-    }
-    // Rust's `{:e}` is the shortest round-trip form: "-1.2345e3".
-    let sci = format!("{x:e}");
-    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
-    let exp: i32 = exp.parse().expect("an integer exponent");
-    let (sign, mantissa) = match mantissa.strip_prefix('-') {
-        Some(m) => ("-", m),
-        None => ("", mantissa),
-    };
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    if (-4..16).contains(&exp) {
-        let point = exp + 1; // digits before the decimal point
-        let text = if point <= 0 {
-            format!("0.{}{}", "0".repeat((-point) as usize), digits)
-        } else if point as usize >= digits.len() {
-            format!("{}{}.0", digits, "0".repeat(point as usize - digits.len()))
-        } else {
-            let (a, b) = digits.split_at(point as usize);
-            format!("{a}.{b}")
-        };
-        format!("{sign}{text}")
-    } else {
-        let (head, tail) = digits.split_at(1);
-        let mant = if tail.is_empty() { head.to_string() } else { format!("{head}.{tail}") };
-        let esign = if exp < 0 { '-' } else { '+' };
-        format!("{sign}{mant}e{esign}{:02}", exp.abs())
-    }
-}
+pub use weave_core::types::format_float as float_repr;
 
 /// A string as Python's `repr` quotes it.
 pub fn str_repr(s: &str) -> String {
@@ -297,15 +264,15 @@ mod tests {
     fn int_and_float_report_plain_english_errors() {
         assert_eq!(int(&Value::Float(-3.9)), Ok(-3));
         assert_eq!(int(&Value::str(" 1_000 ")), Ok(1000));
-        assert_eq!(int(&Value::str("3.5")).unwrap_err(), "Value must be a whole number, got '3.5'.");
+        assert_eq!(int(&Value::str("3.5")).unwrap_err(), "Value must be a 64-bit integer, got '3.5'.");
         assert_eq!(
             int_for("Count", &Value::None).unwrap_err(),
-            "Count must be a whole number, got an empty value."
+            "Count must be a 64-bit integer, got an empty value."
         );
-        assert_eq!(int(&Value::Float(f64::NAN)).unwrap_err(), "Value must be a whole number, got NaN.");
+        assert_eq!(int(&Value::Float(f64::NAN)).unwrap_err(), "Value must be a 64-bit integer, got NaN.");
         assert_eq!(
             int_for("Limit", &Value::Float(f64::INFINITY)).unwrap_err(),
-            "Limit must be a finite whole number, got infinity."
+            "Limit must be a finite 64-bit integer, got infinity."
         );
         assert_eq!(int(&Value::Bool(true)), Ok(1));
         assert_eq!(

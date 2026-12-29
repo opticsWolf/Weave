@@ -610,12 +610,22 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
                 .map_err(|e| format!("{}: {e}", port.name))?;
         }
     }
-{{RUN}}    for node in &graph.nodes {
+{{RUN}}    let mut first_upstream: Option<String> = None;
+    for node in &graph.nodes {
         if let Some(&id) = ids.get(&node.uid) {
             if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
-                return Err(format!("{}: {err}", node.title));
+                let msg = format!("{}: {err}", node.title);
+                if !err.upstream {
+                    return Err(msg);
+                }
+                if first_upstream.is_none() {
+                    first_upstream = Some(msg);
+                }
             }
         }
+    }
+    if let Some(msg) = first_upstream {
+        return Err(msg);
     }
     for node in &graph.nodes {
         let Some(action) = &node.action_to_fire else { continue };
@@ -2040,12 +2050,22 @@ pub fn evaluate_plan(
         }
     }
     engine.run_parallel(None, None);
+    let mut first_upstream: Option<String> = None;
     for node in &plan.graph.nodes {
         if let Some(&id) = ids.get(&node.uid)
             && let Ok(Some(err)) = engine.node(id).map(|n| n.last_error())
         {
-            return Err(format!("{}: {err}", node.title));
+            let msg = format!("{}: {err}", node.title);
+            if !err.upstream {
+                return Err(msg);
+            }
+            if first_upstream.is_none() {
+                first_upstream = Some(msg);
+            }
         }
+    }
+    if let Some(msg) = first_upstream {
+        return Err(msg);
     }
     for node in &plan.graph.nodes {
         let Some(action) = &node.action_to_fire else { continue };

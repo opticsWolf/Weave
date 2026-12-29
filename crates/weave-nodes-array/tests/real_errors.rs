@@ -418,6 +418,58 @@ fn array_errors_use_plain_type_names() {
     );
     assert_eq!(
         run_expect_err("SignalGenerator1D", &[("sample_rate", Value::list(vec![Value::Int(1)]))]),
-        "Sample rate must be a number, got a list."
+        "Sample Rate must be a number, got a list."
+    );
+
+    // Every error message label matches the control's visible declared label.
+    let bad = Value::list(vec![Value::Int(1)]);
+    let array_decl = weave_nodes_array::declaration("ArrayCreate");
+    let array_shape = weave_nodes_array::structure("ArrayCreate", &serde_json::json!({"dims": 2}));
+    let dim0_label =
+        array_shape["controls"].as_array().unwrap().iter().find(|c| c["name"] == "dim_0").unwrap()["label"]
+            .as_str()
+            .unwrap();
+    assert_eq!(
+        run_expect_err("ArrayCreate", &[("dims", Value::Int(2)), ("dim_0", bad.clone())]),
+        format!("{dim0_label} must be a 64-bit integer, got a list.")
+    );
+    assert!(array_decl.controls.iter().any(|c| c.name.as_deref() == Some("fill_value")));
+
+    let mat = f64_2d(2, 3, &[1.0; 6]);
+    let slice_shape = weave_nodes_array::structure("ArraySlice", &serde_json::json!({"shape": [2, 3]}));
+    let label_of = |name: &str| {
+        slice_shape["controls"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap()["label"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        run_expect_err(
+            "ArraySlice",
+            &[("A", mat.clone()), ("mode_0", Value::str("index")), ("idx_0", bad.clone())]
+        ),
+        format!("{} must be a 64-bit integer, got a list.", label_of("idx_0"))
+    );
+    for (param, extra) in [("start_0", "slice"), ("stop_0", "slice"), ("step_0", "slice")] {
+        assert_eq!(
+            run_expect_err(
+                "ArraySlice",
+                &[("A", mat.clone()), ("mode_0", Value::str(extra)), (param, bad.clone())]
+            ),
+            format!("{} must be a 64-bit integer, got a list.", label_of(param))
+        );
+    }
+
+    let sig_decl = weave_nodes_array::declaration("SignalGenerator1D");
+    let sig_label = |name: &str| {
+        sig_decl.controls.iter().find(|c| c.name.as_deref() == Some(name)).unwrap().label.as_deref().unwrap()
+    };
+    assert_eq!(
+        run_expect_err("SignalGenerator1D", &[("sample_rate", bad.clone())]),
+        format!("{} must be a number, got a list.", sig_label("sample_rate"))
+    );
+    assert_eq!(
+        run_expect_err("SignalGenerator1D", &[("frequency", bad)]),
+        format!("{} must be a number, got a list.", sig_label("frequency"))
     );
 }

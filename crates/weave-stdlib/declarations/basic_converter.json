@@ -41,7 +41,7 @@
    {
     "datatype": "string",
     "default": "Waiting for input",
-    "description": "Current conversion status or error text.",
+    "description": "Current conversion status.",
     "kind": "display",
     "label": null,
     "muted": true,
@@ -108,11 +108,11 @@
     "truncate"
    ],
    "class": "Math",
-   "description": "Applies floor, ceil, nearest rounding, or truncation toward zero to the float input val.",
+   "description": "Applies floor, ceil, nearest rounding, or truncation toward zero to the number input val. Integers pass through unchanged.",
    "icon": "number-123",
    "name": "Float to Integer",
    "subclass": "Convert",
-   "summary": "Convert a float to an integer with a rounding rule.",
+   "summary": "Convert a number to an integer with a rounding rule.",
    "supersedes": [],
    "tags": [
     "convert",
@@ -129,10 +129,10 @@
   "ports": {
    "inputs": [
     {
-     "description": "Floating-point value to convert.",
+     "description": "Number to convert.",
      "name": "val",
      "required": true,
-     "type": "float"
+     "type": "number"
     }
    ],
    "outputs": [
@@ -146,8 +146,8 @@
   },
   "provider": "python",
   "state": {
-   "api": 2,
-   "signature": "sha256:09e21aaad051c6f24b4f86823539c287d3243d83088ebac9bbbe56404386de8b"
+   "api": 3,
+   "signature": "sha256:2cf5a19554b1397de5a7718e0273a819a3965b843f5b6e125675020d186fe0e6"
   },
   "structure": {
    "dynamic": false,

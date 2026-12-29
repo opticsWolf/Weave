@@ -1754,6 +1754,42 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
         text,
         "byte-stable"
     );
+
+    // IntegerRange and FloatRange feed TableView directly over real wires.
+    let (mut c4, mut s4) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let ir = ok(
+        &mut c4,
+        &mut s4,
+        "node.add",
+        json!({"kind": "IntegerRange", "params": {"start": 0, "stop": 3, "step": 1}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let fr = ok(
+        &mut c4,
+        &mut s4,
+        "node.add",
+        json!({"kind": "FloatRange", "params": {"start": 0.0, "stop": 1.0, "step": 0.5}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let tv_i =
+        ok(&mut c4, &mut s4, "node.add", json!({"kind": "TableView"}))["uid"].as_str().unwrap().to_string();
+    let tv_f =
+        ok(&mut c4, &mut s4, "node.add", json!({"kind": "TableView"}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c4, &mut s4, "wire.connect", json!({"src": ir, "output": "list", "dst": tv_i, "input": "table"}));
+    ok(&mut c4, &mut s4, "wire.connect", json!({"src": fr, "output": "list", "dst": tv_f, "input": "table"}));
+    ok(&mut c4, &mut s4, "graph.evaluate", json!({}));
+    let ti = ok(&mut c4, &mut s4, "node.table", json!({"uid": tv_i, "name": "table_data"}));
+    assert_eq!(ti["rows"], 3);
+    assert_eq!(ti["cols"], 1);
+    assert_eq!(ti["cells"], json!([["0"], ["1"], ["2"]]));
+    let tf = ok(&mut c4, &mut s4, "node.table", json!({"uid": tv_f, "name": "table_data"}));
+    assert_eq!(tf["rows"], 2);
+    assert_eq!(tf["cols"], 1);
+    assert_eq!(tf["cells"], json!([["0.0"], ["0.5"]]));
 }
 
 // ── §17.3: node.state, the view's select/focus, a relaunch ask ──────

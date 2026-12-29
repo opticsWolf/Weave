@@ -112,8 +112,9 @@ impl Kernel for TextList {
 
 // --- converter ------------------------------------------------------------
 
-/// `FloatToInteger`: floor, ceil, round (half to even, as
-/// Python's `round`) or truncate, with the result in `status`.
+/// `FloatToInteger`: floor, ceil, round (half to even) or truncate.
+/// Invalid input, non-finite numbers, values outside `i64`, and unknown
+/// methods return `Err(KernelError)`.
 #[derive(Default)]
 pub struct FloatToInt;
 impl FloatToInt {
@@ -124,51 +125,79 @@ impl FloatToInt {
         }
         let method = get_or(inputs, "method", Value::str("floor"));
         let op = match &method {
-            Value::Str(s) => s,
+            Value::Str(s) if matches!(&**s, "floor" | "ceil" | "round" | "trunc") => &**s,
             _ => return Err(format!("Unknown method: {}", py::str(&method))),
         };
-        let x = py::float(val)?;
-        let res = match &**op {
+        let x = match val {
+            Value::Int(i) => return Ok(Some(*i)),
+            Value::Bool(b) => return Ok(Some(i64::from(*b))),
+            Value::Float(f) => *f,
+            Value::Str(s) => {
+                let t = s.trim();
+                let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
+                if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return t
+                        .parse::<i64>()
+                        .map(Some)
+                        .map_err(|_| "The result does not fit into a 64-bit integer".into());
+                }
+                t.parse::<f64>().map_err(|_| format!("Not a number: '{s}'"))?
+            }
+            other => return Err(format!("Value must be a number, got {}.", py::type_with_article(other))),
+        };
+        if x.is_nan() {
+            return Err("Cannot convert NaN to an integer".into());
+        }
+        if x.is_infinite() {
+            return Err("Cannot convert infinity to an integer".into());
+        }
+        let res = match op {
             "floor" => x.floor(),
             "ceil" => x.ceil(),
             "round" => x.round_ties_even(),
-            "trunc" => x.trunc(),
-            _ => return Err(format!("Unknown method: {}", py::str(&method))),
+            _ => x.trunc(),
         };
-        // math.floor/ceil/trunc and round already return an int in Python,
-        // so a non-finite x fails here with int()'s message.
-        py::float_to_int(res).map(Some)
+        const I64_BOUND: f64 = 9_223_372_036_854_775_808.0; // 2^63
+        if !(-I64_BOUND..I64_BOUND).contains(&res) {
+            return Err("The result does not fit into a 64-bit integer".into());
+        }
+        Ok(Some(res as i64))
     }
 }
 impl Kernel for FloatToInt {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if ctx.is_cancelled() {
-            return out([("result", Value::Int(0))]);
+            return Err(KernelError::cancelled("Cancelled"));
         }
-        let (status, result) = match Self::convert(inputs) {
-            Ok(None) => ("Waiting for input".to_string(), 0),
-            Ok(Some(i)) => (format!("Converted: {i}"), i),
-            Err(e) => (format!("Error: {e}"), 0),
-        };
-        ctx.display("status", status);
-        out([("result", Value::Int(result))])
+        match Self::convert(inputs) {
+            Ok(None) => {
+                ctx.display("status", "Waiting for input");
+                out([("result", Value::None)])
+            }
+            Ok(Some(i)) => {
+                ctx.display("status", format!("Converted: {i}"));
+                out([("result", Value::Int(i))])
+            }
+            Err(e) => Err(KernelError::new(e)),
+        }
     }
 }
 
 // --- range lists ----------------------------------------------------------
 
-/// `IntegerRange`: `list(range(start, stop, step or 1))`; an error
-/// gives `[]`.
+/// `IntegerRange`: integer sequence from `start` up to (not including) `stop`
+/// stepping by `step`. A step of zero or a range exceeding the size limit
+/// returns `Err(KernelError)`.
 #[derive(Default)]
 pub struct IntRange;
 impl IntRange {
     fn range(inputs: &ValueMap) -> Result<Vec<Value>, String> {
         let start = py::int_for("Start", &get_or(inputs, "start", Value::Int(0)))?;
         let stop = py::int_for("Stop", &get_or(inputs, "stop", Value::Int(10)))?;
-        let step = match py::int_for("Step", &get_or(inputs, "step", Value::Int(1)))? {
-            0 => 1,
-            s => s,
-        };
+        let step = py::int_for("Step", &get_or(inputs, "step", Value::Int(1)))?;
+        if step == 0 {
+            return Err("Step cannot be zero".into());
+        }
         let span = if step > 0 {
             i128::from(stop) - i128::from(start)
         } else {
@@ -176,51 +205,57 @@ impl IntRange {
         };
         let len = if span <= 0 { 0 } else { (span - 1) / i128::from(step.unsigned_abs()) + 1 };
         if len > 100_000_000 {
-            return Err("range too long".into());
+            return Err("Range is too long (maximum 100,000,000 items)".into());
         }
         Ok((0..len).map(|i| Value::Int((i128::from(start) + i * i128::from(step)) as i64)).collect())
     }
 }
 impl Kernel for IntRange {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let list = if ctx.is_cancelled() { Vec::new() } else { Self::range(inputs).unwrap_or_default() };
+        if ctx.is_cancelled() {
+            return Err(KernelError::cancelled("Cancelled"));
+        }
+        let list = Self::range(inputs).map_err(err)?;
         out([("list", Value::list(list))])
     }
 }
 
-/// `numpy.arange(start, stop, step)` for floats.
+/// Float sequence from `start` up to (not including) `stop` stepping by `step`.
 pub(crate) fn arange(start: f64, stop: f64, step: f64) -> Result<Vec<f64>, String> {
+    if step == 0.0 {
+        return Err("Step cannot be zero".into());
+    }
     let len = ((stop - start) / step).ceil();
     if !len.is_finite() {
-        return Err("arange: cannot compute length".into());
+        return Err("Cannot compute range length".into());
     }
     if len > 100_000_000.0 {
-        return Err("Maximum allowed size exceeded".into());
+        return Err("Range is too long (maximum 100,000,000 items)".into());
     }
     let len = if len > 0.0 { len as usize } else { 0 };
-    // numpy steps by (start + step) - start, not step.
     let delta = (start + step) - start;
     Ok((0..len).map(|i| if i == 0 { start } else { start + i as f64 * delta }).collect())
 }
 
-/// `FloatRange`: `np.arange(start, stop, step or 1.0).tolist()`;
-/// an error gives `[]`.
+/// `FloatRange`: float sequence from `start` up to (not including) `stop`
+/// stepping by `step`. A step of zero, non-finite inputs, or a range
+/// exceeding the size limit returns `Err(KernelError)`.
 #[derive(Default)]
 pub struct FloatRange;
 impl FloatRange {
     fn range(inputs: &ValueMap) -> Result<Vec<Value>, String> {
         let start = py::float_for("Start", &get_or(inputs, "start", Value::Float(0.0)))?;
         let stop = py::float_for("Stop", &get_or(inputs, "stop", Value::Float(10.0)))?;
-        let step = match py::float_for("Step", &get_or(inputs, "step", Value::Float(1.0)))? {
-            0.0 => 1.0,
-            s => s,
-        };
+        let step = py::float_for("Step", &get_or(inputs, "step", Value::Float(1.0)))?;
         Ok(arange(start, stop, step)?.into_iter().map(Value::Float).collect())
     }
 }
 impl Kernel for FloatRange {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let list = if ctx.is_cancelled() { Vec::new() } else { Self::range(inputs).unwrap_or_default() };
+        if ctx.is_cancelled() {
+            return Err(KernelError::cancelled("Cancelled"));
+        }
+        let list = Self::range(inputs).map_err(err)?;
         out([("list", Value::list(list))])
     }
 }
@@ -243,7 +278,7 @@ pub(crate) fn is_multi(kind: &str) -> bool {
 
 /// `_MultiOutputBase.clamp`: `int(count)`, 2 when that fails, held to 1..32.
 fn clamp(count: &Value) -> i64 {
-    py::int(count).unwrap_or(INITIAL_COUNT).clamp(1, MAX_OUTPUTS)
+    py::int_for("Count", count).unwrap_or(INITIAL_COUNT).clamp(1, MAX_OUTPUTS)
 }
 
 /// The value control V6 builds for output *i* of the multi node with
@@ -305,7 +340,7 @@ impl Hooks for MultiHooks {
 pub struct Multi<const N: usize>;
 impl<const N: usize> Kernel for Multi<N> {
     fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
-        let (_, stem, _, _) = MULTI[N];
+        let (_, stem, label, _) = MULTI[N];
         let mut result = ValueMap::new();
         for i in 0..clamp(get(inputs, "count")) {
             let default = match stem {
@@ -315,9 +350,10 @@ impl<const N: usize> Kernel for Multi<N> {
                 _ => Value::str("false"),
             };
             let v = get_or(inputs, &format!("internal_{stem}_{i}"), default);
+            let field_label = format!("{label} {i}");
             let converted = match stem {
-                "float" => Value::Float(py::float(&v).map_err(err)?),
-                "int" => Value::Int(py::int(&v).map_err(err)?),
+                "float" => Value::Float(py::float_for(&field_label, &v).map_err(err)?),
+                "int" => Value::Int(py::int_for(&field_label, &v).map_err(err)?),
                 "text" => Value::str(py::str(&v)),
                 _ => Value::Bool(bool_token(&v)),
             };

@@ -222,12 +222,76 @@ fn to_float(v: &Value) -> Result<Value, String> {
         .ok_or_else(|| format!("float() argument must be a number, not '{}'", v.kind()))
 }
 
-fn bool_to_int(v: &Value) -> Result<Value, String> {
+fn to_int(v: &Value) -> Result<Value, String> {
     match v {
         Value::Bool(b) => Ok(Value::Int(*b as i64)),
         Value::Int(i) => Ok(Value::Int(*i)),
-        Value::Float(f) => Ok(Value::Int(f.trunc() as i64)),
-        other => Err(format!("int() argument must be a number, not '{}'", other.kind())),
+        Value::Float(f) => {
+            if f.is_nan() {
+                return Err("Cannot convert NaN to an integer".into());
+            }
+            if f.is_infinite() {
+                return Err("Cannot convert infinity to an integer".into());
+            }
+            let t = f.trunc();
+            const I64_BOUND: f64 = 9_223_372_036_854_775_808.0; // 2^63
+            if !(-I64_BOUND..I64_BOUND).contains(&t) {
+                return Err("The result does not fit into a 64-bit integer".into());
+            }
+            Ok(Value::Int(t as i64))
+        }
+        other => Err(format!("Expected a number, got {}", other.kind())),
+    }
+}
+
+/// Format a float as shortest round-trip text: fixed notation for exponents
+/// `-4..16` (`3.0`, `0.1`, `1234.5`), scientific notation otherwise (`1e+16`,
+/// `1e+300`, `1e-05`), and `nan` / `inf` / `-inf` for non-finite values.
+pub fn format_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    }
+    // Rust's `{:e}` is the shortest round-trip form: "-1.2345e3".
+    let sci = format!("{x:e}");
+    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(m) => ("-", m),
+        None => ("", mantissa),
+    };
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    if (-4..16).contains(&exp) {
+        let point = exp + 1;
+        let text = if point <= 0 {
+            format!("0.{}{}", "0".repeat((-point) as usize), digits)
+        } else if point as usize >= digits.len() {
+            format!("{}{}.0", digits, "0".repeat(point as usize - digits.len()))
+        } else {
+            let (a, b) = digits.split_at(point as usize);
+            format!("{a}.{b}")
+        };
+        format!("{sign}{text}")
+    } else {
+        let (head, tail) = digits.split_at(1);
+        let mant = if tail.is_empty() { head.to_string() } else { format!("{head}.{tail}") };
+        let esign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}{mant}e{esign}{:02}", exp.abs())
+    }
+}
+
+fn number_to_str(v: &Value) -> Result<Value, String> {
+    match v {
+        Value::Int(i) => Ok(Value::str(i.to_string())),
+        Value::Float(f) => Ok(Value::str(format_float(*f))),
+        Value::Bool(b) => Ok(Value::str(if *b { "True" } else { "False" })),
+        Value::Str(s) => Ok(Value::Str(s.clone())),
+        other => Err(format!("Expected a number, got {}", other.kind())),
     }
 }
 
@@ -281,9 +345,14 @@ impl TypeRegistry {
         for &pair in HOST {
             reg.casts.insert(pair, Cast::Host);
         }
+        reg.casts.insert((10, 11), Cast::Native(to_float));
+        reg.casts.insert((10, 12), Cast::Native(to_int));
+        reg.casts.insert((10, 30), Cast::Native(number_to_str));
+        reg.casts.insert((10, 80), Cast::Native(scalar_to_array));
         reg.casts.insert((12, 11), Cast::Native(to_float));
+        reg.casts.insert((20, 10), Cast::PassThrough);
         reg.casts.insert((20, 11), Cast::Native(to_float));
-        reg.casts.insert((20, 12), Cast::Native(bool_to_int));
+        reg.casts.insert((20, 12), Cast::Native(to_int));
         reg.casts.insert((20, 30), Cast::Native(bool_to_str));
         // Python's `np.asarray` for a float or an int, done here.
         reg.casts.insert((11, 80), Cast::Native(scalar_to_array));
@@ -641,6 +710,49 @@ mod tests {
         assert_eq!(r.get(215).unwrap().base, -1, "rejected cycle leaves host_a unchanged");
         assert_eq!(r.meta(215), None);
         assert!(r.adopted_host.is_empty());
+    }
+
+    #[test]
+    fn number_connects_to_float_int_string_and_array_preserving_integers() {
+        let r = TypeRegistry::builtin();
+        let (number, float, int, string, nd, boolean) = (
+            r.resolve("number"),
+            r.resolve("float"),
+            r.resolve("int"),
+            r.resolve("string"),
+            r.resolve("ndarray"),
+            r.resolve("bool"),
+        );
+        let big = (1_i64 << 53) + 1;
+        assert!(matches!(r.conversion(boolean, number), Some(Conversion::Keep)));
+        let Some(Conversion::Cast(Cast::Native(to_i))) = r.conversion(number, int) else {
+            panic!("number -> int is native");
+        };
+        assert!(matches!(to_i(&Value::Int(big)).unwrap(), Value::Int(x) if x == big));
+        assert!(to_i(&Value::Float(f64::NAN)).is_err());
+        assert!(to_i(&Value::Float(f64::INFINITY)).is_err());
+        assert!(to_i(&Value::Float(1e30)).is_err());
+
+        let Some(Conversion::Cast(Cast::Native(to_f))) = r.conversion(number, float) else {
+            panic!("number -> float is native");
+        };
+        assert!(matches!(to_f(&Value::Int(3)).unwrap(), Value::Float(x) if x == 3.0));
+
+        let Some(Conversion::Cast(Cast::Native(to_s))) = r.conversion(number, string) else {
+            panic!("number -> string is native");
+        };
+        assert_eq!(to_s(&Value::Int(big)).unwrap(), Value::str("9007199254740993"));
+        assert_eq!(to_s(&Value::Float(3.0)).unwrap(), Value::str("3.0"));
+        assert_eq!(to_s(&Value::Float(2.5)).unwrap(), Value::str("2.5"));
+        assert_eq!(to_s(&Value::Float(1e300)).unwrap(), Value::str("1e+300"));
+        assert_eq!(to_s(&Value::Bool(true)).unwrap(), Value::str("True"));
+        assert_eq!(to_s(&Value::Bool(false)).unwrap(), Value::str("False"));
+
+        let Some(Conversion::Cast(Cast::Native(to_a))) = r.conversion(number, nd) else {
+            panic!("number -> ndarray is native");
+        };
+        let Value::Array(arr) = to_a(&Value::Int(big)).unwrap() else { panic!("expected array") };
+        assert_eq!(arr.as_slice::<i64>().unwrap(), &[big]);
     }
 
     #[test]

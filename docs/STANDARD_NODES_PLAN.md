@@ -296,6 +296,7 @@ asks the owner.
 
 - A number field that knows integers from floats. Until then a whole number typed into
   Math's B field takes the type of A (decided in A1).
+- A line in the window's status bar that says how many nodes failed, and goes to the first.
 - Lace's own Markdown view needs the same check against malformed frontmatter: `yaml-peg`
   1.0.9 loops forever on an unclosed quote. Weave has the check since M1.
 
@@ -360,3 +361,4 @@ in the window in a dark and a light theme.
 | S1 | missed problem | tier 3 | Does not follow `compute` into a helper module behind `#[cfg(...)]` | L2 |
 | coordinator | missed problem | – | A node whose inputs are not connected returns an empty value, so the next node fails | L2 |
 | coordinator | missed problem | – | A node reports success ("Found 0 matches") when every path was unreadable | review only |
+| coordinator | missed problem | – | Python's own words in an error text: "float() argument must be a string or a real number" | L2, N2 |

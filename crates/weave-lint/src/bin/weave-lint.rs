@@ -106,7 +106,11 @@ fn run() -> Result<bool, String> {
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
         if update {
             let updated = update_manifest(&value, &decls)?;
-            let mut out = serde_json::to_string_pretty(&updated).map_err(|e| e.to_string())?;
+            let mut buf = Vec::new();
+            let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
+            let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
+            serde::Serialize::serialize(&updated, &mut ser).map_err(|e| e.to_string())?;
+            let mut out = String::from_utf8(buf).map_err(|e| e.to_string())?;
             out.push('\n');
             std::fs::write(path, out).map_err(|e| format!("{path}: {e}"))?;
             eprintln!("weave-lint: recorded {} declaration(s) in {path}", decls.len());

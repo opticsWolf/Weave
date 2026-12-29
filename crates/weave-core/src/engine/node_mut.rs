@@ -31,12 +31,14 @@ impl<'a> NodeMut<'a> {
         }
         self.0.hooks = kernel.hooks();
         self.0.kernel = Some(kernel);
+        self.0.failed_unchanged = false;
         Ok(())
     }
 
     pub fn set_kernel_state(&mut self, state: &Value) {
         if let Some(k) = self.0.kernel.as_mut() {
             k.set_state(state);
+            self.0.failed_unchanged = false;
         }
     }
 
@@ -153,5 +155,8 @@ impl<'a> NodeMut<'a> {
     /// Set the dirty flag alone.
     pub fn set_dirty_flag(&mut self, dirty: bool) {
         self.0.dirty = dirty;
+        if dirty {
+            self.0.failed_unchanged = false;
+        }
     }
 }

@@ -88,7 +88,10 @@ fn dynamic_nodes_build_the_v6_facts_and_structures() {
     assert!(checked > 0);
 }
 
-fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
+fn try_run(
+    kind: &str,
+    inputs: &[(&str, Value)],
+) -> Result<(ValueMap, ValueMap), weave_core::node::KernelError> {
     let entry = weave_stdlib::catalog().get(kind).unwrap().clone();
     let mut kernel = (entry.make)();
     let mut ctx = Context::new(
@@ -96,11 +99,15 @@ fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
         entry.spec.outputs.iter().map(|p| p.name.clone()).collect(),
     );
     let inputs: ValueMap = inputs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-    let out = match kernel.compute(&inputs, &mut ctx).unwrap() {
+    let out = match kernel.compute(&inputs, &mut ctx)? {
         KernelOutput::Map(m) => m,
         other => panic!("{kind}: {other:?}"),
     };
-    (out, ctx.displays().iter().cloned().collect())
+    Ok((out, ctx.displays().iter().cloned().collect()))
+}
+
+fn run(kind: &str, inputs: &[(&str, Value)]) -> (ValueMap, ValueMap) {
+    try_run(kind, inputs).unwrap()
 }
 
 #[test]
@@ -154,6 +161,19 @@ fn text_files_save_and_load_as_v6() {
     let mut ctx2 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
     saver.compute(&inputs, &mut ctx2).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n"), "a\nb");
+
+    // Falsy non-None values (0, 0.0, false) are written as text, never dropped as empty.
+    for (val, expected) in [(Value::Int(0), "0"), (Value::Float(0.0), "0.0"), (Value::Bool(false), "False")] {
+        hooks.on_action("btn_save", &mut ui).unwrap();
+        let falsy_inputs: ValueMap =
+            [("text".to_string(), val), ("filepath".to_string(), Value::str(&file_s))].into_iter().collect();
+        let mut ctx3 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+        saver.compute(&falsy_inputs, &mut ctx3).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+    }
+    hooks.on_action("btn_save", &mut ui).unwrap();
+    let mut ctx4 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+    saver.compute(&inputs, &mut ctx4).unwrap();
 
     // The loader reads it back with universal newlines.
     let (o, d) = run("TextFileReader", &[("filepath", Value::str(&file_s))]);
@@ -303,61 +323,66 @@ fn the_converter_reports_as_v6() {
         assert_eq!(o["result"], Value::Int(want), "{method} of {x}");
         assert_eq!(d["status"], Value::str(format!("Converted: {want}")));
     }
-    let (_, d) = run("FloatToInteger", &[]);
+    let (o, d) = run("FloatToInteger", &[]);
+    assert_eq!(o["result"], Value::None);
     assert_eq!(d["status"], Value::str("Waiting for input"));
-    let (_, d) = run("FloatToInteger", &[("val", Value::Float(f64::INFINITY))]);
-    assert_eq!(d["status"], Value::str("Error: Value must be a finite whole number, got infinity."));
-    let (_, d) = run("FloatToInteger", &[("val", Value::Float(1.0)), ("method", Value::str("x"))]);
-    assert_eq!(d["status"], Value::str("Error: Unknown method: x"));
+    let err = try_run("FloatToInteger", &[("val", Value::Float(f64::INFINITY))]).unwrap_err();
+    assert!(err.message.contains("infinity"), "{}", err.message);
+    let err = try_run("FloatToInteger", &[("val", Value::Float(f64::NAN))]).unwrap_err();
+    assert!(err.message.contains("NaN"), "{}", err.message);
+    let err = try_run("FloatToInteger", &[("val", Value::Float(1e30))]).unwrap_err();
+    assert!(err.message.contains("64-bit integer"), "{}", err.message);
+    let err =
+        try_run("FloatToInteger", &[("val", Value::Float(1.0)), ("method", Value::str("x"))]).unwrap_err();
+    assert_eq!(err.message, "Unknown method: x");
+    let big = (1_i64 << 53) + 1;
+    let (o, d) = run("FloatToInteger", &[("val", Value::Int(big)), ("method", Value::str("floor"))]);
+    assert!(matches!(o["result"], Value::Int(x) if x == big));
+    assert_eq!(d["status"], Value::str("Converted: 9007199254740993"));
+    let err = try_run("FloatToInteger", &[("val", Value::str("9223372036854775808"))]).unwrap_err();
+    assert!(err.message.contains("64-bit integer"), "{}", err.message);
+    let err = try_run("FloatToInteger", &[("val", Value::Int(5)), ("method", Value::str("x"))]).unwrap_err();
+    assert_eq!(err.message, "Unknown method: x");
 }
 
 #[test]
-fn the_keyword_search_cuts_passages_as_v6() {
-    use weave_stdlib::files::{extract_context, truncate_to_words};
-    // Recorded from V6's `extract_context` and `truncate_to_words`.
-    let prose = format!(
-        "{}{}{}",
-        "The first sentence is long enough to count as prose for sure. ".repeat(3),
-        "Here the Keyword appears!  And then more text follows here. ",
-        "Another sentence? Yes indeed. Final words with keyword again. ".repeat(2),
-    );
-    assert_eq!(
-        extract_context(&prose, "keyword", 80),
-        [
-            "The first sentence is long enough to count as prose for sure. The first [...]",
-            "Another sentence? Yes indeed. Final words with keyword again. Another sentence? [...]",
-            "Another sentence? Yes indeed. Final words with keyword again. ",
-        ]
-    );
-    let code = "import os\nx = 1\n\ndef keyword():\n    pass\ny = 2\nz = 3\nprint(keyword)\n";
-    assert_eq!(
-        extract_context(code, "KEYWORD", 2000),
-        ["x = 1\n\ndef keyword():\n    pass\ny = 2", "y = 2\nz = 3\nprint(keyword)"]
-    );
-    assert_eq!(truncate_to_words("abcdefghij", 5), "abcde [...]");
-    assert_eq!(truncate_to_words("ab cd ef", 6), "ab cd [...]");
+fn range_nodes_error_on_zero_step_and_keep_empty_ranges() {
+    let err = try_run(
+        "IntegerRange",
+        &[("start", Value::Int(0)), ("stop", Value::Int(5)), ("step", Value::Int(0))],
+    )
+    .unwrap_err();
+    assert!(err.message.contains("zero"), "{}", err.message);
+    let (o, _) =
+        run("IntegerRange", &[("start", Value::Int(5)), ("stop", Value::Int(5)), ("step", Value::Int(1))]);
+    assert_eq!(o["list"], Value::list(vec![]));
+    let (o, _) =
+        run("IntegerRange", &[("start", Value::Int(5)), ("stop", Value::Int(1)), ("step", Value::Int(1))]);
+    assert_eq!(o["list"], Value::list(vec![]));
 
-    let dir = std::env::temp_dir().join(format!("weave-stdlib-kw-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (hit, miss, binary) = (dir.join("hit.txt"), dir.join("miss.txt"), dir.join("bin.dat"));
-    std::fs::write(&hit, "alpha\r\nbeta needle\r\ngamma\r\n").unwrap();
-    std::fs::write(&miss, "nothing here\n").unwrap();
-    std::fs::write(&binary, b"needle\0\x01").unwrap();
-    let files = Value::list(
-        [&hit, &miss, &binary, &dir.join("gone.txt")]
-            .iter()
-            .map(|p| Value::str(p.display().to_string()))
-            .collect(),
+    let err = try_run(
+        "FloatRange",
+        &[("start", Value::Float(0.0)), ("stop", Value::Float(5.0)), ("step", Value::Float(0.0))],
+    )
+    .unwrap_err();
+    assert!(err.message.contains("zero"), "{}", err.message);
+    let (o, _) = run(
+        "FloatRange",
+        &[("start", Value::Float(5.0)), ("stop", Value::Float(5.0)), ("step", Value::Float(1.0))],
     );
-    let (o, d) = run("FindInFiles", &[("files", files), ("keyword", Value::str(" Needle "))]);
-    let Value::Map(results) = &o["results"] else { panic!("{:?}", o["results"]) };
-    assert_eq!(results.keys().collect::<Vec<_>>(), [&hit.display().to_string()]);
-    assert_eq!(results[0], Value::list(vec![Value::str("alpha\nbeta needle\ngamma")]));
-    assert_eq!(d["status"], Value::str("Search complete."));
-    assert_eq!(d["progress"], Value::Float(1.0));
-    let (_, d) = run("FindInFiles", &[("keyword", Value::str("x"))]);
-    assert_eq!(d["status"], Value::str("No files or keyword provided."));
-    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(o["list"], Value::list(vec![]));
+    let (o, _) = run(
+        "FloatRange",
+        &[("start", Value::Float(5.0)), ("stop", Value::Float(1.0)), ("step", Value::Float(1.0))],
+    );
+    assert_eq!(o["list"], Value::list(vec![]));
+    assert!(
+        try_run(
+            "FloatRange",
+            &[("start", Value::Float(0.0)), ("stop", Value::Float(1e9)), ("step", Value::Float(1.0))]
+        )
+        .is_err()
+    );
 }
 
 #[test]

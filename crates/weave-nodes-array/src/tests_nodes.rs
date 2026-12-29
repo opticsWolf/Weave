@@ -117,10 +117,10 @@ pub struct TTest;
 impl TTest {
     fn build(inputs: &ValueMap) -> Result<Result<Tested, &'static str>, String> {
         let Some(a) = input(inputs, "A")? else { return Ok(Err("Waiting for A")) };
-        let axis = test_axis(&a, get_i64(inputs, "axis", -1)?)?;
+        let axis = test_axis(&a, get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?)?;
         let op = get_str(inputs, "op", "independent_two_sample");
         if op == "one_sample" {
-            let popmean = get_f64(inputs, "popmean", 0.0)?;
+            let popmean = get_f64(inputs, "popmean", "Pop. Mean", 0.0)?;
             let (arrays, ax) = along(&[&a], axis);
             return per_lane(&arrays, ax, |l| ttest_1samp(&l[0], popmean)).map(Ok);
         }
@@ -297,7 +297,7 @@ impl NormalityTest {
             let (w, p) = shapiro(&flat);
             return Ok(Ok((Vec::new(), vec![w], vec![p])));
         }
-        let axis = test_axis(&a, get_i64(inputs, "axis", -1)?)?;
+        let axis = test_axis(&a, get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?)?;
         let obs = match axis {
             None => a.size(),
             Some(ax) => a.shape.get(ax).copied().unwrap_or(1),
@@ -376,7 +376,7 @@ impl Anova {
         if arrays.len() < 2 {
             return Ok(Err(format!("Need >=2 groups (Found {})", arrays.len())));
         }
-        let axis_val = get_i64(inputs, "axis", -1)?;
+        let axis_val = get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?;
         let refs: Vec<&Nd> = arrays.iter().collect();
         let (arrays, ax) =
             if axis_val == -1 { along(&refs, None) } else { along(&refs, test_axis(&arrays[0], axis_val)?) };

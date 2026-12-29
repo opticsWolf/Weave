@@ -82,12 +82,12 @@ impl ArrayNode {
         for d in 0..clamp_dims(get(inputs, "dims")) {
             let size = match get(inputs, &format!("dim_{d}")) {
                 Value::None => 3,
-                v => weave_stdlib::py::int_for(&format!("Dimension {}", d + 1), v)?,
+                v => weave_stdlib::py::int_for(&format!("Dim {d}"), v)?,
             };
             shape.push(size.max(1) as usize);
         }
         let dtype = dtype_of(&get_str(inputs, "dtype", "float64"))?;
-        let fill = get_f64(inputs, "fill_value", 0.0)?;
+        let fill = get_f64(inputs, "fill_value", "Value", 0.0)?;
         Ok(build_array(&shape, &get_str(inputs, "fill_type", "zeros"), dtype, fill))
     }
 }
@@ -314,11 +314,15 @@ fn range_status(a: &Nd) -> String {
 }
 
 fn range_inputs(inputs: &ValueMap, ax: &str) -> Result<(f64, f64, f64, i64), String> {
+    let suffix = match ax.strip_prefix('_') {
+        Some(d) => format!(" {d}"),
+        None => String::new(),
+    };
     Ok((
-        get_f64(inputs, &format!("start{ax}"), 0.0)?,
-        get_f64(inputs, &format!("stop{ax}"), 10.0)?,
-        get_f64(inputs, &format!("step{ax}"), 1.0)?,
-        get_i64(inputs, &format!("num{ax}"), 50)?,
+        get_f64(inputs, &format!("start{ax}"), &format!("Start{suffix}"), 0.0)?,
+        get_f64(inputs, &format!("stop{ax}"), &format!("Stop{suffix}"), 10.0)?,
+        get_f64(inputs, &format!("step{ax}"), &format!("Step{suffix}"), 1.0)?,
+        get_i64(inputs, &format!("num{ax}"), &format!("Num{suffix}"), 50)?,
     ))
 }
 
@@ -389,15 +393,15 @@ impl RangeND {
         let mut arrays = Vec::new();
         let mut sizes = Vec::new();
         for d in 0..dims {
-            let start = get_f64(inputs, &format!("Start {d}"), 0.0)?;
-            let stop = get_f64(inputs, &format!("Stop {d}"), 10.0)?;
+            let start = get_f64(inputs, &format!("Start {d}"), &format!("Start {d}"), 0.0)?;
+            let stop = get_f64(inputs, &format!("Stop {d}"), &format!("Stop {d}"), 10.0)?;
             if gen_mode == "arange" {
-                let step = get_f64(inputs, &format!("Step {d}"), 1.0)?.max(1e-9);
+                let step = get_f64(inputs, &format!("Step {d}"), &format!("Step {d}"), 1.0)?.max(1e-9);
                 let size = if stop > start { ((stop - start) / step).ceil() as i64 } else { 1 };
                 arrays.push(arange(start, stop, step, dtype)?);
                 sizes.push(size.max(1) as usize);
             } else {
-                let num = get_i64(inputs, &format!("Num {d}"), 10)?.max(2);
+                let num = get_i64(inputs, &format!("Num {d}"), &format!("Num {d}"), 10)?.max(2);
                 arrays.push(linspace(start, stop, num, dtype)?);
                 sizes.push(num as usize);
             }
@@ -424,7 +428,7 @@ impl RangeND {
             }
         }
         let n: usize = sizes.iter().product();
-        let fill = get_f64(inputs, "fill_value", 0.0)?;
+        let fill = get_f64(inputs, "fill_value", "Value", 0.0)?;
         let v = match fill_type.as_str() {
             "ones" => vec![1.0; n],
             "full" => vec![fill; n],
@@ -577,7 +581,8 @@ fn to_float64(v: &Value, imag: bool) -> Result<Nd, String> {
     match v {
         Value::None => Ok(Nd::floats(vec![1], vec![0.0])),
         Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
-            Ok(Nd::floats(vec![1], vec![weave_stdlib::py::float(v)?]))
+            let label = if imag { "Imag Fallback" } else { "Real Fallback" };
+            Ok(Nd::floats(vec![1], vec![weave_stdlib::py::float_for(label, v)?]))
         }
         Value::List(_) => {
             let a = Nd::from_value(v)?.astype(DType::F64);
@@ -713,12 +718,12 @@ impl Wave {
     fn read(inputs: &ValueMap) -> Result<Wave, String> {
         Ok(Wave {
             kind: get_str(inputs, "signal_type", "sine"),
-            freq: get_f64(inputs, "frequency", 1.0)?,
-            duty: get_f64(inputs, "duty_cycle", 0.5)?,
-            width: get_f64(inputs, "width", 0.1)?,
-            f_end: get_f64(inputs, "f_end", 100.0)?,
-            amplitude: get_f64(inputs, "amplitude", 1.0)?,
-            offset: get_f64(inputs, "offset", 0.0)?,
+            freq: get_f64(inputs, "frequency", "Freq (Hz)", 1.0)?,
+            duty: get_f64(inputs, "duty_cycle", "Duty Cycle", 0.5)?,
+            width: get_f64(inputs, "width", "Width (0-1)", 0.1)?,
+            f_end: get_f64(inputs, "f_end", "End Freq", 100.0)?,
+            amplitude: get_f64(inputs, "amplitude", "Amplitude", 1.0)?,
+            offset: get_f64(inputs, "offset", "Offset", 0.0)?,
         })
     }
 
@@ -841,13 +846,15 @@ pub struct SignalGenerator<const TWO_D: bool>;
 impl<const TWO_D: bool> SignalGenerator<TWO_D> {
     fn build(inputs: &ValueMap) -> Result<(Nd, Nd, String), String> {
         let wave = Wave::read(inputs)?;
-        let rows = if TWO_D { get_i64(inputs, "n_signals", 8)? } else { 1 };
-        let n = get_i64(inputs, "n_samples", 1000)?;
-        let sr = get_f64(inputs, "sample_rate", 1000.0)?;
+        let rows = if TWO_D { get_i64(inputs, "n_signals", "N Signals (Rows)", 8)? } else { 1 };
+        let n_label = if TWO_D { "N Samples (Cols)" } else { "N Samples" };
+        let n = get_i64(inputs, "n_samples", n_label, 1000)?;
+        let sr = get_f64(inputs, "sample_rate", "Sample Rate", 1000.0)?;
         let t = linspace_f64(0.0, (n - 1) as f64 / sr, n)?;
-        let phase = get_f64(inputs, "phase", 0.0)?;
+        let phase_label = if TWO_D { "Base Phase (rad)" } else { "Phase (rad)" };
+        let phase = get_f64(inputs, "phase", phase_label, 0.0)?;
         let phases: Vec<f64> = if TWO_D {
-            let shift = get_f64(inputs, "phase_shift_row", 0.0)?;
+            let shift = get_f64(inputs, "phase_shift_row", "Phase Shift/Row (rad)", 0.0)?;
             (0..rows.max(0)).map(|r| phase + r as f64 * shift).collect()
         } else {
             vec![phase]

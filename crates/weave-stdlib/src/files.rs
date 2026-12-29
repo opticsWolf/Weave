@@ -10,14 +10,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Ui};
 use weave_core::value::{Value, ValueMap};
 
-use crate::basic::splitlines;
 use crate::paths::PyPath;
 use crate::{entry, get, out, py};
 
@@ -306,178 +304,6 @@ impl Kernel for FolderList {
     }
 }
 
-// --- FindInFiles ------------------------------------------------
-
-/// At most this many status and progress updates a second.
-const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
-
-/// `is_text_file`: no NUL in the first KiB (and it reads).
-pub fn is_text_file(path: &str) -> bool {
-    use std::io::Read;
-    let Ok(mut f) = std::fs::File::open(path) else { return false };
-    let mut chunk = [0u8; 1024];
-    match f.read(&mut chunk) {
-        // Latin-1 decodes anything, so a chunk without NUL is text.
-        Ok(n) => !chunk[..n].contains(&0),
-        Err(_) => false,
-    }
-}
-
-/// `truncate_to_words`: at most *limit* characters, not breaking a word.
-pub fn truncate_to_words(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    let mut truncated: String = text.chars().take(limit).collect();
-    if let Some(i) = truncated.rfind(' ').filter(|i| *i > 0) {
-        truncated.truncate(i);
-    }
-    truncated + " [...]"
-}
-
-/// `re.split(r'(?<=[.!?])\s+', text)`.
-fn split_sentences(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut prev: Option<char> = None;
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c.is_whitespace() && matches!(prev, Some('.' | '!' | '?')) {
-            out.push(&text[start..i]);
-            let mut end = i + c.len_utf8();
-            while let Some(&(j, d)) = chars.peek() {
-                if !d.is_whitespace() {
-                    break;
-                }
-                end = j + d.len_utf8();
-                chars.next();
-            }
-            start = end;
-            prev = None;
-            continue;
-        }
-        prev = Some(c);
-    }
-    out.push(&text[start..]);
-    out
-}
-
-/// `extract_context`: the passages around each hit, each once. Code
-/// (short lines) is cut into lines, prose into sentences, two either side.
-pub fn extract_context(text: &str, keyword: &str, limit: usize) -> Vec<String> {
-    let lines = splitlines(text);
-    let needle = keyword.to_lowercase();
-    let (units, joiner) = if (text.chars().count() as f64 / lines.len().max(1) as f64) < 120.0 {
-        (lines, "\n")
-    } else {
-        (split_sentences(text), " ")
-    };
-    let mut blocks: Vec<String> = Vec::new();
-    for (i, unit) in units.iter().enumerate() {
-        if unit.to_lowercase().contains(&needle) {
-            let chunk = units[i.saturating_sub(2)..(i + 3).min(units.len())].join(joiner);
-            let block = truncate_to_words(&chunk, limit);
-            if !blocks.contains(&block) {
-                blocks.push(block);
-            }
-        }
-    }
-    blocks
-}
-
-/// The text of a file as the search reads it: UTF-8, else Latin-1.
-fn read_any(path: &str) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let text = match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
-    };
-    Some(if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text })
-}
-
-/// `FindInFiles`: each file with a hit, mapped to the passages
-/// around its hits; progress counts bytes.
-#[derive(Default)]
-pub struct FileKeywordSearch;
-impl Kernel for FileKeywordSearch {
-    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let report = |ctx: &mut Context, msg: String, fraction: f64| {
-            ctx.display("status", Value::str(msg));
-            ctx.display("progress", Value::Float(fraction.clamp(0.0, 1.0)));
-        };
-        let empty = || Value::Map(Arc::new(ValueMap::new()));
-        let files = items(get(inputs, "files"));
-        let raw_kw = get(inputs, "keyword");
-        let keyword = if py::truthy(raw_kw) { py::str(raw_kw).trim().to_string() } else { String::new() };
-        let raw_limit = get(inputs, "char_limit");
-        let limit = if py::truthy(raw_limit) {
-            py::int_for("Character limit", raw_limit).map_err(KernelError::new)?
-        } else {
-            2000
-        };
-        let limit = usize::try_from(limit).unwrap_or(0);
-
-        if files.is_empty() || keyword.is_empty() {
-            report(ctx, "No files or keyword provided.".into(), 0.0);
-            return out([("results", empty())]);
-        }
-        report(ctx, "Calculating workload...".into(), 0.0);
-        let mut total_bytes = 0u64;
-        let mut valid = Vec::new();
-        for f in files {
-            let path = PyPath::of(f).to_string();
-            if let Ok(meta) = std::fs::metadata(&path)
-                && meta.is_file()
-            {
-                total_bytes += meta.len();
-                valid.push(path);
-            }
-        }
-        if valid.is_empty() || total_bytes == 0 {
-            report(ctx, "No valid files to search.".into(), 1.0);
-            return out([("results", empty())]);
-        }
-
-        let mut results = ValueMap::new();
-        let total = valid.len();
-        let mut processed = 0u64;
-        let mut last_emit = Instant::now();
-        let needle = keyword.to_lowercase();
-        report(ctx, "Starting search...".into(), 0.0);
-        for (i, path) in valid.iter().enumerate() {
-            if ctx.is_cancelled() {
-                report(ctx, "Search cancelled.".into(), 0.0);
-                return out([("results", Value::Map(Arc::new(results)))]);
-            }
-            let Ok(meta) = std::fs::metadata(path) else { continue };
-            // A binary file is skipped, but its bytes count as done.
-            if is_text_file(path)
-                && let Some(text) = read_any(path)
-                && text.to_lowercase().contains(&needle)
-            {
-                let contexts = extract_context(&text, &keyword, limit);
-                if !contexts.is_empty() {
-                    results.insert(path.clone(), Value::list(contexts.into_iter().map(Value::str).collect()));
-                }
-            }
-            processed += meta.len();
-            if last_emit.elapsed() >= UPDATE_INTERVAL || i == total - 1 {
-                report(
-                    ctx,
-                    format!("Searching file {}/{total}...", i + 1),
-                    processed as f64 / total_bytes as f64,
-                );
-                last_emit = Instant::now();
-            }
-        }
-        report(ctx, "Search complete.".into(), 1.0);
-        out([("results", Value::Map(Arc::new(results)))])
-    }
-    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
-        Some(Arc::new(ExecuteOn("search_btn")))
-    }
-}
-
 /// Hooks whose one action runs the node.
 pub(crate) struct ExecuteOn(pub &'static str);
 impl Hooks for ExecuteOn {
@@ -491,7 +317,7 @@ impl Hooks for ExecuteOn {
 
 pub(crate) fn entries() -> Vec<Entry> {
     vec![
-        entry::<FileKeywordSearch>("FindInFiles"),
+        entry::<crate::find_in_files::FindInFiles>("FindInFiles"),
         entry::<FileSelector>("FileTree"),
         entry::<FolderList>("FolderList"),
         entry::<FilePermission>("LimitPermissions"),
@@ -501,14 +327,6 @@ pub(crate) fn entries() -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn context_is_cut_as_v6_cuts_it() {
-        assert_eq!(truncate_to_words("hello big world", 9), "hello [...]");
-        assert_eq!(split_sentences("A b. C d!  E? f"), vec!["A b.", "C d!", "E?", "f"]);
-        let code = "a\nb\nc\nkey\nd\ne\nf";
-        assert_eq!(extract_context(code, "KEY", 100), vec!["b\nc\nkey\nd\ne"]);
-    }
 
     #[test]
     fn a_downselect_never_raises_a_grant() {
