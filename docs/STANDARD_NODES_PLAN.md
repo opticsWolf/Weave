@@ -297,7 +297,7 @@ an error.
 | **C3** (done) | Working in a chart with the mouse (zoom, move, hide a series) in node, mirror and inspector, and its right-click menu with Tabler icons. The view belongs to the node, is not saved with the graph and makes no undo step | C2 |
 | **C2** | Chart nodes after the first look: inputs of type Array, output of type Dict, x before y in every node, settings in a section that folds | Display, Math |
 | **B1** | Shared table type, then Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table, and the nodes to clean up, reshape and describe a table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
-| **B1.5** | Calculate Column, after B1 | Table |
+| **B1.5** (done) | Calculate Column and the type Duration, after B1 | Table |
 | **T2** | The names of port types in the window, in messages and in the documentation | – |
 | **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
 | **F1** | Document Search with a saved tantivy index | Search |
@@ -416,4 +416,7 @@ in the window in a dark and a light theme.
 | B1f | missed problem | – | `meta.icon` names an icon that is not in `weave/resources/node_icons` | L3 |
 | B1b | false alarm | WL519 | `if let Ok(..) = table.column_index(..)` used only to ask whether a column exists | L3 |
 | coordinator | missed problem | – | Input names that count from 0 (`table_0`) beside texts that count from 1 | L3 |
+| B1.5 | missed problem | – | A checked type and the value it stands for differ (`if(true, 1, 2.5)` is a Float but gave an Integer), and the next step crashes | Review, random test in the node |
+| B1.5 | missed problem | – | A function that calls itself for every part of a typed text: a long formula overflows the stack | Review |
+| B1.5 | missed problem | – | A long error text in a node is drawn over the rows below it | Fixed in the window |
 | coordinator | review only | – | An error text that names a type the node does not take; row numbers in messages that start at 0 | Review |

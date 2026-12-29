@@ -4,13 +4,13 @@ Status: 2026-12-29. Belongs to task B1 of [STANDARD_NODES_PLAN.md](STANDARD_NODE
 
 **In short:** Weave uses its own table code, not Polars. Reading, writing and showing tables
 works. Working *with* a table (choose, filter, sort, group, join, clean up, reshape) is task
-B1. The calculated column follows as its own task, B1.5. All questions are decided (section 6).
+B1. The calculated column was its own task, B1.5. Both are done. All questions are decided (section 6).
 
 | Mark | Meaning |
 |---|---|
 | Done | In the code today, tested |
 | Planned | Decided, part of task B1 |
-| B1.5 | Decided, starts when steps 1 to 6 are merged |
+| B1.5 | Done, after steps 1 to 6 |
 | Deferred | Useful, but not now; the reason is given |
 | Left out | Not planned, on purpose |
 
@@ -55,7 +55,7 @@ A table has named columns of equal length. Each column has one type:
 | Text | | Done |
 | Date | a day | Done |
 | Date and time | to the millisecond, no time zone | Done |
-| Duration | the difference of two times | B1.5, with the calculated column |
+| Duration | the difference of two times | Done |
 | Category | a few texts that repeat often, stored once | Deferred: saves memory, no new ability |
 | Decimal (exact, for money) | | Deferred: needs its own arithmetic in every node |
 | Time of day | | Deferred: rare |
@@ -138,7 +138,7 @@ Shared work in B1, before the nodes:
 5. **Cells as people read them.** `true`, `false`, and a greyed mark for missing, so a missing
    cell looks different from an empty text. Files do not change.
 
-### 3.3 Task B1: cleaning and reshaping (done), and the calculated column (B1.5, next)
+### 3.3 Task B1: cleaning and reshaping (done), and the calculated column (B1.5, done)
 
 | Group | Nodes | Why |
 |---|---|---|
@@ -184,8 +184,8 @@ full copy of the Polars or pandas functions. A Python node covers special cases.
 ### 3.6 The formula of Calculate Column (B1.5)
 
 **Columns.** A simple name (letters, digits, `_`, no digit first) is written as it is:
-`price * amount`. Any other name, and one that is also a word of the language, goes in
-brackets: `[Unit Price] * [Tax %]`. A `]` inside a name is written `]]`. Unknown names are
+`price * amount`. Letters of any language count (`größe`). Any other name, and one that
+is also a word of the language, goes in brackets: `[Unit Price] * [Tax %]`. A `]` inside a name is written `]]`. Unknown names are
 marked while typing.
 
 **Values.** `42` (Integer), `3.14` (Float), `"text"` (with `\"` and `\\`), `true`, `false`,
@@ -237,6 +237,9 @@ dates.
 | `and`, `or` | Stop as soon as the answer is certain. `false and missing` is false, `true or missing` is true, in either order. Otherwise a missing value gives missing. |
 | Division by zero | An error that names the column and the row, for Integer and Float, also for `%`. |
 | Types | Checked once against the columns, before the first row. Both branches of `if` must fit together: Integer and Float give Float, Integer and text is an error. `missing` fits every type. |
+| Comparing with `missing` | `x == missing` is an error that points to `is_missing(x)`; it could never be true. |
+| `is_nan` | False for a missing value and for every Integer. |
+| Size | Up to 64 levels of nesting and 1,000 steps in one chain such as `a + b + ...`; more is an error. |
 | Integer overflow | An error that names the column, as everywhere. |
 | NaN | A comparison with NaN is false, `!=` too, as in a filter. |
 
@@ -263,7 +266,7 @@ the inside can change without changing a single graph.
 
 ## 5. Order of work
 
-Steps 1 to 6 are done and merged. Step 7 is next.
+All steps are done and merged.
 
 | Step | Content | Depends on |
 |---|---|---|
