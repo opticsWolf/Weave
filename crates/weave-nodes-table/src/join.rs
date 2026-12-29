@@ -16,9 +16,13 @@
 //!   matches in right table order), with `Full` appending unmatched right rows
 //!   in right table order. `Right` follows the right table (left matches in
 //!   left table order).
-//! - Key pairs appear once under the left column name; duplicate non-key right
-//!   column names receive `suffix` (for example `"_right"`), then all names
-//!   follow [`normalize_column_names`].
+//! - Columns: `Anti` returns only the left columns. All other kinds return
+//!   left columns first, then non-key right columns with `suffix` on collisions,
+//!   normalized with [`normalize_column_names`].
+//! - Key column type does not depend on data: `Inner`, `Left`, and `Anti` keep
+//!   the left column's type and values; `Right` keeps the right column's type
+//!   and values under the left name; `Full` with `Integer` and `Float` is
+//!   always `Float` (erroring if an output integer does not fit losslessly).
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -26,7 +30,7 @@ use std::sync::Arc;
 
 use weave_core::table::{Column, Table, canonical_float_bits, normalize_column_names};
 
-use crate::group::{CANCEL_MASK, CANCELLED_MSG, FastBuildHasher, FastHasher, friendly_dtype};
+use crate::group::{FastBuildHasher, FastHasher, check_cancel, friendly_dtype};
 
 /// Default maximum number of rows a join may produce.
 pub const DEFAULT_MAX_JOIN_ROWS: usize = 10_000_000;
@@ -42,7 +46,7 @@ pub enum JoinKind {
     Right,
     /// All left rows (with matches), then unmatched right rows.
     Full,
-    /// Left rows that have no match on the right.
+    /// Left rows that have no match on the right (left columns only).
     Anti,
 }
 
@@ -109,14 +113,6 @@ impl NumJoinKey {
             None => Some(NumJoinKey::Float(canonical_float_bits(f))),
         }
     }
-}
-
-#[inline]
-fn check_cancel(idx: usize, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
-    if idx & CANCEL_MASK == 0 && cancelled() {
-        return Err(CANCELLED_MSG.into());
-    }
-    Ok(())
 }
 
 /// Intrusive linked-list entry for one distinct join key on the build side.
@@ -187,31 +183,262 @@ fn check_pair_types(l_name: &str, l_col: &Column, r_name: &str, r_col: &Column) 
     }
 }
 
+/// Shared overflow-free counter used by all three probe strategies.
+struct JoinCounter {
+    include_matches: bool,
+    include_unmatched_probe: bool,
+    total_rows: u128,
+    probe_matched: usize,
+    probe_unmatched: usize,
+    build_matched: usize,
+    probe_heads: Vec<usize>,
+}
+
+impl JoinCounter {
+    fn new(kind: JoinKind, probe_len: usize) -> Self {
+        Self {
+            include_matches: kind != JoinKind::Anti,
+            include_unmatched_probe: matches!(
+                kind,
+                JoinKind::Left | JoinKind::Right | JoinKind::Full | JoinKind::Anti
+            ),
+            total_rows: 0,
+            probe_matched: 0,
+            probe_unmatched: 0,
+            build_matched: 0,
+            probe_heads: Vec::with_capacity(probe_len),
+        }
+    }
+
+    #[inline]
+    fn record(&mut self, hit: Option<&mut Bucket>) {
+        match hit {
+            Some(b) => {
+                self.probe_heads.push(b.head);
+                self.probe_matched += 1;
+                let cnt = b.count();
+                if b.mark_matched() {
+                    self.build_matched += cnt;
+                }
+                if self.include_matches {
+                    self.total_rows += cnt as u128;
+                }
+            }
+            None => {
+                self.probe_heads.push(usize::MAX);
+                self.probe_unmatched += 1;
+                if self.include_unmatched_probe {
+                    self.total_rows += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Pair of matched indices produced by the join pass (`usize::MAX` means missing).
+struct JoinPlan {
+    left_rows: Vec<usize>,
+    right_rows: Vec<usize>,
+    left_matched: usize,
+    left_unmatched: usize,
+    right_matched: usize,
+    right_unmatched: usize,
+}
+
+fn exceeds_limit_error(total: u128, max_rows: usize) -> String {
+    format!(
+        "Join would produce {total} rows, which exceeds the limit of {max_rows} rows. \
+         Check whether the join key repeats on both sides."
+    )
+}
+
+/// Single shared finalizer that enforces `max_rows` and materializes row pairs
+/// from the cached probe chain heads produced by any lookup strategy.
+fn emit_join_plan(
+    counter: JoinCounter,
+    next: Vec<usize>,
+    probe_is_left: bool,
+    kind: JoinKind,
+    max_rows: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<JoinPlan, String> {
+    let build_len = next.len();
+    let build_unmatched = build_len - counter.build_matched;
+    let total_rows = if kind == JoinKind::Full {
+        counter.total_rows + build_unmatched as u128
+    } else {
+        counter.total_rows
+    };
+
+    if total_rows > max_rows as u128 {
+        return Err(exceeds_limit_error(total_rows, max_rows));
+    }
+
+    let cap = total_rows as usize;
+    let mut left_rows = Vec::with_capacity(cap);
+    let mut right_rows = Vec::with_capacity(cap);
+    let mut build_seen = if kind == JoinKind::Full { vec![false; build_len] } else { Vec::new() };
+    let mut written = 0_usize;
+
+    for (p, head) in counter.probe_heads.into_iter().enumerate() {
+        check_cancel(p, cancelled)?;
+        if head != usize::MAX {
+            if counter.include_matches {
+                let mut cur = head;
+                while cur != usize::MAX {
+                    check_cancel(written, cancelled)?;
+                    written += 1;
+                    if kind == JoinKind::Full {
+                        build_seen[cur] = true;
+                    }
+                    if probe_is_left {
+                        left_rows.push(p);
+                        right_rows.push(cur);
+                    } else {
+                        left_rows.push(cur);
+                        right_rows.push(p);
+                    }
+                    cur = next[cur];
+                }
+            }
+        } else if counter.include_unmatched_probe {
+            check_cancel(written, cancelled)?;
+            written += 1;
+            if probe_is_left {
+                left_rows.push(p);
+                right_rows.push(usize::MAX);
+            } else {
+                left_rows.push(usize::MAX);
+                right_rows.push(p);
+            }
+        }
+    }
+
+    if kind == JoinKind::Full {
+        for (r, seen) in build_seen.into_iter().enumerate() {
+            check_cancel(r, cancelled)?;
+            if !seen {
+                check_cancel(written, cancelled)?;
+                written += 1;
+                left_rows.push(usize::MAX);
+                right_rows.push(r);
+            }
+        }
+    }
+
+    let (left_matched, left_unmatched, right_matched, right_unmatched) = if probe_is_left {
+        (counter.probe_matched, counter.probe_unmatched, counter.build_matched, build_unmatched)
+    } else {
+        (counter.build_matched, build_unmatched, counter.probe_matched, counter.probe_unmatched)
+    };
+
+    Ok(JoinPlan { left_rows, right_rows, left_matched, left_unmatched, right_matched, right_unmatched })
+}
+
+/// Strategy 1: single-column hash map lookup.
+#[allow(clippy::too_many_arguments)]
+fn probe_single_map<K, FBuild, FProbe>(
+    build_len: usize,
+    probe_len: usize,
+    kind: JoinKind,
+    cancelled: &dyn Fn() -> bool,
+    mut build_key: FBuild,
+    mut probe_key: FProbe,
+) -> Result<(JoinCounter, Vec<usize>), String>
+where
+    K: Eq + Hash,
+    FBuild: FnMut(usize) -> Option<K>,
+    FProbe: FnMut(usize) -> Option<K>,
+{
+    let mut next = vec![usize::MAX; build_len];
+    let mut map: HashMap<K, Bucket, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(build_len, FastBuildHasher);
+
+    // Insert in reverse so walking head -> next visits build rows in ascending order.
+    for r in (0..build_len).rev() {
+        check_cancel(r, cancelled)?;
+        if let Some(k) = build_key(r) {
+            map.entry(k)
+                .and_modify(|b| {
+                    next[r] = b.head;
+                    b.head = r;
+                    b.inc();
+                })
+                .or_insert(Bucket::new(r));
+        }
+    }
+
+    let mut counter = JoinCounter::new(kind, probe_len);
+    for p in 0..probe_len {
+        check_cancel(p, cancelled)?;
+        counter.record(probe_key(p).and_then(|k| map.get_mut(&k)));
+    }
+    Ok((counter, next))
+}
+
+/// Strategy 2: two-slot lookup for boolean keys.
+fn probe_bool(
+    build_col: &[Option<bool>],
+    probe_col: &[Option<bool>],
+    kind: JoinKind,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(JoinCounter, Vec<usize>), String> {
+    let build_len = build_col.len();
+    let mut next = vec![usize::MAX; build_len];
+    let mut slots: [Option<Bucket>; 2] = [None, None];
+
+    for r in (0..build_len).rev() {
+        check_cancel(r, cancelled)?;
+        if let Some(b) = build_col[r] {
+            let s = usize::from(b);
+            match &mut slots[s] {
+                Some(entry) => {
+                    next[r] = entry.head;
+                    entry.head = r;
+                    entry.inc();
+                }
+                None => slots[s] = Some(Bucket::new(r)),
+            }
+        }
+    }
+
+    let mut counter = JoinCounter::new(kind, probe_col.len());
+    for (p, item) in probe_col.iter().enumerate() {
+        check_cancel(p, cancelled)?;
+        counter.record(item.and_then(|b| slots[usize::from(b)].as_mut()));
+    }
+    Ok((counter, next))
+}
+
 /// Small open-addressing hash table for multi-column join keys with zero
-/// per-row heap allocation.
+/// per-row heap allocation. Uses [`FastHasher`] so high bits are mixed into
+/// the low bits before masking. Empty slots use `head == usize::MAX` so each
+/// slot is 24 bytes instead of 32.
 struct MultiKeyIndex {
-    slots: Vec<Option<(u64, Bucket)>>,
+    slots: Vec<(u64, Bucket)>,
     mask: usize,
     len: usize,
     next: Vec<usize>,
 }
 
+const EMPTY_BUCKET: (u64, Bucket) = (0, Bucket { head: usize::MAX, count_and_matched: 0 });
+
 impl MultiKeyIndex {
     fn new(build_len: usize) -> Self {
         let cap = (build_len.saturating_mul(2).max(16)).next_power_of_two();
-        Self { slots: vec![None; cap], mask: cap - 1, len: 0, next: vec![usize::MAX; build_len] }
+        Self { slots: vec![EMPTY_BUCKET; cap], mask: cap - 1, len: 0, next: vec![usize::MAX; build_len] }
     }
 
     fn grow(&mut self) {
         let new_cap = self.slots.len() * 2;
         let new_mask = new_cap - 1;
-        let mut new_slots = vec![None; new_cap];
-        for entry in self.slots.drain(..).flatten() {
+        let mut new_slots = vec![EMPTY_BUCKET; new_cap];
+        for entry in self.slots.drain(..).filter(|e| e.1.head != usize::MAX) {
             let mut idx = (entry.0 as usize) & new_mask;
-            while new_slots[idx].is_some() {
+            while new_slots[idx].1.head != usize::MAX {
                 idx = (idx + 1) & new_mask;
             }
-            new_slots[idx] = Some(entry);
+            new_slots[idx] = entry;
         }
         self.slots = new_slots;
         self.mask = new_mask;
@@ -224,20 +451,20 @@ impl MultiKeyIndex {
         }
         let mut idx = (hash as usize) & self.mask;
         loop {
-            match &mut self.slots[idx] {
-                Some((h, b)) if *h == hash && rows_equal(build_cols, b.head, build_cols, row) => {
-                    self.next[row] = b.head;
-                    b.head = row;
-                    b.inc();
-                    return;
-                }
-                None => {
-                    self.slots[idx] = Some((hash, Bucket::new(row)));
-                    self.len += 1;
-                    return;
-                }
-                _ => idx = (idx + 1) & self.mask,
+            let (h, b) = &mut self.slots[idx];
+            if b.head == usize::MAX {
+                *h = hash;
+                *b = Bucket::new(row);
+                self.len += 1;
+                return;
             }
+            if *h == hash && rows_equal(build_cols, b.head, build_cols, row) {
+                self.next[row] = b.head;
+                b.head = row;
+                b.inc();
+                return;
+            }
+            idx = (idx + 1) & self.mask;
         }
     }
 
@@ -251,13 +478,14 @@ impl MultiKeyIndex {
     ) -> Option<&mut Bucket> {
         let mut idx = (hash as usize) & self.mask;
         loop {
-            match &self.slots[idx] {
-                Some((h, b)) if *h == hash && rows_equal(build_cols, b.head, probe_cols, row) => {
-                    return self.slots[idx].as_mut().map(|(_, b)| b);
-                }
-                None => return None,
-                _ => idx = (idx + 1) & self.mask,
+            let (h, b) = &self.slots[idx];
+            if b.head == usize::MAX {
+                return None;
             }
+            if *h == hash && rows_equal(build_cols, b.head, probe_cols, row) {
+                return Some(&mut self.slots[idx].1);
+            }
+            idx = (idx + 1) & self.mask;
         }
     }
 }
@@ -268,30 +496,12 @@ fn hash_join_row(cols: &[&Column], row: usize) -> Option<u64> {
     let mut hasher = FastHasher::default();
     for col in cols {
         match col {
-            Column::Int(v) => {
-                let x = v[row]?;
-                NumJoinKey::from_i64(x).hash(&mut hasher);
-            }
-            Column::Float(v) => {
-                let x = v[row]?;
-                NumJoinKey::from_f64(x)?.hash(&mut hasher);
-            }
-            Column::Bool(v) => {
-                let x = v[row]?;
-                x.hash(&mut hasher);
-            }
-            Column::Str(v) => {
-                let x = v[row].as_deref()?;
-                x.hash(&mut hasher);
-            }
-            Column::Date(v) => {
-                let x = v[row]?;
-                x.hash(&mut hasher);
-            }
-            Column::Datetime(v) => {
-                let x = v[row]?;
-                x.hash(&mut hasher);
-            }
+            Column::Int(v) => NumJoinKey::from_i64(v[row]?).hash(&mut hasher),
+            Column::Float(v) => NumJoinKey::from_f64(v[row]?)?.hash(&mut hasher),
+            Column::Bool(v) => v[row]?.hash(&mut hasher),
+            Column::Str(v) => v[row].as_deref()?.hash(&mut hasher),
+            Column::Date(v) => v[row]?.hash(&mut hasher),
+            Column::Datetime(v) => v[row]?.hash(&mut hasher),
         }
     }
     Some(hasher.finish())
@@ -336,304 +546,13 @@ fn rows_equal(cols_a: &[&Column], ra: usize, cols_b: &[&Column], rb: usize) -> b
     true
 }
 
-/// Pair of matched indices produced by the join pass (`usize::MAX` means missing).
-/// For `Right` joins, `build` is the left table and `probe` is the right table;
-/// for all other kinds, `build` is the right table and `probe` is the left table.
-struct JoinPlan {
-    left_rows: Vec<usize>,
-    right_rows: Vec<usize>,
-    left_matched: usize,
-    left_unmatched: usize,
-    right_matched: usize,
-    right_unmatched: usize,
-}
-
-fn exceeds_limit_error(total: u128, max_rows: usize) -> String {
-    format!(
-        "Join would produce {total} rows, which exceeds the limit of {max_rows} rows. \
-         Check whether the join key repeats on both sides."
-    )
-}
-
-/// Core single-column hash join runner specialized per key type.
-#[allow(clippy::too_many_arguments)]
-fn execute_single_map<K, FBuild, FProbe>(
-    build_len: usize,
-    probe_len: usize,
-    probe_is_left: bool,
-    kind: JoinKind,
-    max_rows: usize,
-    cancelled: &dyn Fn() -> bool,
-    mut build_key: FBuild,
-    mut probe_key: FProbe,
-) -> Result<JoinPlan, String>
-where
-    K: Eq + Hash,
-    FBuild: FnMut(usize) -> Option<K>,
-    FProbe: FnMut(usize) -> Option<K>,
-{
-    let mut next = vec![usize::MAX; build_len];
-    let mut map: HashMap<K, Bucket, FastBuildHasher> =
-        HashMap::with_capacity_and_hasher(build_len, FastBuildHasher);
-
-    // Insert in reverse so walking head -> next visits build rows in ascending order.
-    for r in (0..build_len).rev() {
-        check_cancel(r, cancelled)?;
-        if let Some(k) = build_key(r) {
-            map.entry(k)
-                .and_modify(|b| {
-                    next[r] = b.head;
-                    b.head = r;
-                    b.inc();
-                })
-                .or_insert(Bucket::new(r));
-        }
-    }
-
-    // Pass 1: exact overflow-free row counting and match statistics.
-    // Cache the matched build-chain head per probe row so Pass 2 avoids
-    // hashing and probing the map a second time. (Sized by probe input, not
-    // by the join result.)
-    let mut probe_heads = Vec::with_capacity(probe_len);
-    let mut total_rows: u128 = 0;
-    let mut probe_matched: usize = 0;
-    let mut probe_unmatched: usize = 0;
-    let mut build_matched: usize = 0;
-    let include_unmatched_probe =
-        matches!(kind, JoinKind::Left | JoinKind::Right | JoinKind::Full | JoinKind::Anti);
-    let include_matches = kind != JoinKind::Anti;
-
-    for p in 0..probe_len {
-        check_cancel(p, cancelled)?;
-        let hit = probe_key(p).and_then(|k| map.get_mut(&k));
-        match hit {
-            Some(b) => {
-                probe_heads.push(b.head);
-                probe_matched += 1;
-                let cnt = b.count();
-                if b.mark_matched() {
-                    build_matched += cnt;
-                }
-                if include_matches {
-                    total_rows += cnt as u128;
-                }
-            }
-            None => {
-                probe_heads.push(usize::MAX);
-                probe_unmatched += 1;
-                if include_unmatched_probe {
-                    total_rows += 1;
-                }
-            }
-        }
-    }
-
-    drop(map);
-
-    let build_unmatched = build_len - build_matched;
-    if kind == JoinKind::Full {
-        total_rows += build_unmatched as u128;
-    }
-
-    if total_rows > max_rows as u128 {
-        return Err(exceeds_limit_error(total_rows, max_rows));
-    }
-
-    // Pass 2: materialize output index pairs using cached chain heads.
-    let cap = total_rows as usize;
-    let mut left_rows = Vec::with_capacity(cap);
-    let mut right_rows = Vec::with_capacity(cap);
-    let mut build_seen = if kind == JoinKind::Full { vec![false; build_len] } else { Vec::new() };
-
-    for (p, head) in probe_heads.into_iter().enumerate() {
-        check_cancel(p, cancelled)?;
-        if head != usize::MAX {
-            if include_matches {
-                let mut cur = head;
-                let mut step = 0usize;
-                while cur != usize::MAX {
-                    check_cancel(step, cancelled)?;
-                    step += 1;
-                    if kind == JoinKind::Full {
-                        build_seen[cur] = true;
-                    }
-                    if probe_is_left {
-                        left_rows.push(p);
-                        right_rows.push(cur);
-                    } else {
-                        left_rows.push(cur);
-                        right_rows.push(p);
-                    }
-                    cur = next[cur];
-                }
-            }
-        } else if include_unmatched_probe {
-            if probe_is_left {
-                left_rows.push(p);
-                right_rows.push(usize::MAX);
-            } else {
-                left_rows.push(usize::MAX);
-                right_rows.push(p);
-            }
-        }
-    }
-
-    if kind == JoinKind::Full {
-        for (r, seen) in build_seen.into_iter().enumerate() {
-            check_cancel(r, cancelled)?;
-            if !seen {
-                left_rows.push(usize::MAX);
-                right_rows.push(r);
-            }
-        }
-    }
-
-    let (left_matched, left_unmatched, right_matched, right_unmatched) = if probe_is_left {
-        (probe_matched, probe_unmatched, build_matched, build_unmatched)
-    } else {
-        (build_matched, build_unmatched, probe_matched, probe_unmatched)
-    };
-
-    Ok(JoinPlan { left_rows, right_rows, left_matched, left_unmatched, right_matched, right_unmatched })
-}
-
-fn execute_bool_join(
-    build_col: &[Option<bool>],
-    probe_col: &[Option<bool>],
-    probe_is_left: bool,
-    kind: JoinKind,
-    max_rows: usize,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<JoinPlan, String> {
-    let build_len = build_col.len();
-    let mut next = vec![usize::MAX; build_len];
-    let mut slots: [Option<Bucket>; 2] = [None, None];
-
-    for r in (0..build_len).rev() {
-        check_cancel(r, cancelled)?;
-        if let Some(b) = build_col[r] {
-            let s = usize::from(b);
-            match &mut slots[s] {
-                Some(entry) => {
-                    next[r] = entry.head;
-                    entry.head = r;
-                    entry.inc();
-                }
-                None => slots[s] = Some(Bucket::new(r)),
-            }
-        }
-    }
-
-    let mut total_rows: u128 = 0;
-    let mut probe_matched = 0usize;
-    let mut probe_unmatched = 0usize;
-    let mut build_matched = 0usize;
-    let include_unmatched_probe =
-        matches!(kind, JoinKind::Left | JoinKind::Right | JoinKind::Full | JoinKind::Anti);
-    let include_matches = kind != JoinKind::Anti;
-
-    for (p, item) in probe_col.iter().enumerate() {
-        check_cancel(p, cancelled)?;
-        let hit = item.and_then(|b| slots[usize::from(b)].as_mut());
-        match hit {
-            Some(entry) => {
-                probe_matched += 1;
-                let cnt = entry.count();
-                if entry.mark_matched() {
-                    build_matched += cnt;
-                }
-                if include_matches {
-                    total_rows += cnt as u128;
-                }
-            }
-            None => {
-                probe_unmatched += 1;
-                if include_unmatched_probe {
-                    total_rows += 1;
-                }
-            }
-        }
-    }
-
-    let build_unmatched = build_len - build_matched;
-    if kind == JoinKind::Full {
-        total_rows += build_unmatched as u128;
-    }
-    if total_rows > max_rows as u128 {
-        return Err(exceeds_limit_error(total_rows, max_rows));
-    }
-
-    let cap = total_rows as usize;
-    let mut left_rows = Vec::with_capacity(cap);
-    let mut right_rows = Vec::with_capacity(cap);
-    let mut build_seen = if kind == JoinKind::Full { vec![false; build_len] } else { Vec::new() };
-
-    for (p, item) in probe_col.iter().enumerate() {
-        check_cancel(p, cancelled)?;
-        let hit = item.and_then(|b| slots[usize::from(b)]);
-        match hit {
-            Some(entry) => {
-                if include_matches {
-                    let mut cur = entry.head;
-                    let mut step = 0usize;
-                    while cur != usize::MAX {
-                        check_cancel(step, cancelled)?;
-                        step += 1;
-                        if kind == JoinKind::Full {
-                            build_seen[cur] = true;
-                        }
-                        if probe_is_left {
-                            left_rows.push(p);
-                            right_rows.push(cur);
-                        } else {
-                            left_rows.push(cur);
-                            right_rows.push(p);
-                        }
-                        cur = next[cur];
-                    }
-                }
-            }
-            None => {
-                if include_unmatched_probe {
-                    if probe_is_left {
-                        left_rows.push(p);
-                        right_rows.push(usize::MAX);
-                    } else {
-                        left_rows.push(usize::MAX);
-                        right_rows.push(p);
-                    }
-                }
-            }
-        }
-    }
-
-    if kind == JoinKind::Full {
-        for (r, seen) in build_seen.into_iter().enumerate() {
-            check_cancel(r, cancelled)?;
-            if !seen {
-                left_rows.push(usize::MAX);
-                right_rows.push(r);
-            }
-        }
-    }
-
-    let (left_matched, left_unmatched, right_matched, right_unmatched) = if probe_is_left {
-        (probe_matched, probe_unmatched, build_matched, build_unmatched)
-    } else {
-        (build_matched, build_unmatched, probe_matched, probe_unmatched)
-    };
-
-    Ok(JoinPlan { left_rows, right_rows, left_matched, left_unmatched, right_matched, right_unmatched })
-}
-
-fn execute_multi_join(
+/// Strategy 3: open-addressing multi-column lookup.
+fn probe_multi(
     build_cols: &[&Column],
     probe_cols: &[&Column],
-    probe_is_left: bool,
     kind: JoinKind,
-    max_rows: usize,
     cancelled: &dyn Fn() -> bool,
-) -> Result<JoinPlan, String> {
+) -> Result<(JoinCounter, Vec<usize>), String> {
     let build_len = build_cols[0].len();
     let probe_len = probe_cols[0].len();
     let mut index = MultiKeyIndex::new(build_len);
@@ -644,113 +563,24 @@ fn execute_multi_join(
         }
     }
 
-    let mut total_rows: u128 = 0;
-    let mut probe_matched = 0usize;
-    let mut probe_unmatched = 0usize;
-    let mut build_matched = 0usize;
-    let include_unmatched_probe =
-        matches!(kind, JoinKind::Left | JoinKind::Right | JoinKind::Full | JoinKind::Anti);
-    let include_matches = kind != JoinKind::Anti;
-
-    let mut probe_heads = Vec::with_capacity(probe_len);
+    let mut counter = JoinCounter::new(kind, probe_len);
     for p in 0..probe_len {
         check_cancel(p, cancelled)?;
         let hit = hash_join_row(probe_cols, p).and_then(|h| index.get_mut(build_cols, probe_cols, p, h));
-        match hit {
-            Some(b) => {
-                probe_heads.push(b.head);
-                probe_matched += 1;
-                let cnt = b.count();
-                if b.mark_matched() {
-                    build_matched += cnt;
-                }
-                if include_matches {
-                    total_rows += cnt as u128;
-                }
-            }
-            None => {
-                probe_heads.push(usize::MAX);
-                probe_unmatched += 1;
-                if include_unmatched_probe {
-                    total_rows += 1;
-                }
-            }
-        }
+        counter.record(hit);
     }
-
-    let build_unmatched = build_len - build_matched;
-    if kind == JoinKind::Full {
-        total_rows += build_unmatched as u128;
-    }
-    if total_rows > max_rows as u128 {
-        return Err(exceeds_limit_error(total_rows, max_rows));
-    }
-
-    let cap = total_rows as usize;
-    let mut left_rows = Vec::with_capacity(cap);
-    let mut right_rows = Vec::with_capacity(cap);
-    let mut build_seen = if kind == JoinKind::Full { vec![false; build_len] } else { Vec::new() };
-
-    for (p, head) in probe_heads.into_iter().enumerate() {
-        check_cancel(p, cancelled)?;
-        if head != usize::MAX {
-            if include_matches {
-                let mut cur = head;
-                let mut step = 0usize;
-                while cur != usize::MAX {
-                    check_cancel(step, cancelled)?;
-                    step += 1;
-                    if kind == JoinKind::Full {
-                        build_seen[cur] = true;
-                    }
-                    if probe_is_left {
-                        left_rows.push(p);
-                        right_rows.push(cur);
-                    } else {
-                        left_rows.push(cur);
-                        right_rows.push(p);
-                    }
-                    cur = index.next[cur];
-                }
-            }
-        } else if include_unmatched_probe {
-            if probe_is_left {
-                left_rows.push(p);
-                right_rows.push(usize::MAX);
-            } else {
-                left_rows.push(usize::MAX);
-                right_rows.push(p);
-            }
-        }
-    }
-
-    if kind == JoinKind::Full {
-        for (r, seen) in build_seen.into_iter().enumerate() {
-            check_cancel(r, cancelled)?;
-            if !seen {
-                left_rows.push(usize::MAX);
-                right_rows.push(r);
-            }
-        }
-    }
-
-    let (left_matched, left_unmatched, right_matched, right_unmatched) = if probe_is_left {
-        (probe_matched, probe_unmatched, build_matched, build_unmatched)
-    } else {
-        (build_matched, build_unmatched, probe_matched, probe_unmatched)
-    };
-
-    Ok(JoinPlan { left_rows, right_rows, left_matched, left_unmatched, right_matched, right_unmatched })
+    Ok((counter, index.next))
 }
 
-fn gather_optional(col: &Column, indices: &[usize]) -> Column {
+fn gather_optional(col: &Column, indices: &[usize], cancelled: &dyn Fn() -> bool) -> Result<Column, String> {
     macro_rules! go {
         ($v:expr, $wrap:expr) => {{
             let mut out = Vec::with_capacity(indices.len());
-            for &idx in indices {
+            for (i, &idx) in indices.iter().enumerate() {
+                check_cancel(i, cancelled)?;
                 out.push(if idx == usize::MAX { None } else { $v[idx].clone() });
             }
-            $wrap(out)
+            Ok($wrap(out))
         }};
     }
     match col {
@@ -768,11 +598,13 @@ fn coalesce_same_type(
     right_col: &Column,
     left_rows: &[usize],
     right_rows: &[usize],
-) -> Column {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Column, String> {
     macro_rules! go {
         ($lv:expr, $rv:expr, $wrap:expr) => {{
             let mut out = Vec::with_capacity(left_rows.len());
-            for (&lr, &rr) in left_rows.iter().zip(right_rows.iter()) {
+            for (i, (&lr, &rr)) in left_rows.iter().zip(right_rows.iter()).enumerate() {
+                check_cancel(i, cancelled)?;
                 let cell = if lr != usize::MAX {
                     $lv[lr].clone()
                 } else if rr != usize::MAX {
@@ -782,7 +614,7 @@ fn coalesce_same_type(
                 };
                 out.push(cell);
             }
-            $wrap(out)
+            Ok($wrap(out))
         }};
     }
     match (left_col, right_col) {
@@ -796,85 +628,59 @@ fn coalesce_same_type(
     }
 }
 
-/// Merge an `Integer` and a `Float` key column without losing precision.
-/// Uses `Float` if every output integer fits losslessly in `f64`, otherwise
-/// `Integer` if every output float fits losslessly in `i64`; returns an error
-/// if neither holds without loss.
-fn coalesce_int_float(
+/// Merge an `Integer` and a `Float` key column for a `Full` join. Always
+/// produces `Float`; returns an error naming both columns if any output integer
+/// cannot be represented exactly in `f64`.
+fn coalesce_full_int_float(
     l_name: &str,
     r_name: &str,
     left_col: &Column,
     right_col: &Column,
     left_rows: &[usize],
     right_rows: &[usize],
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Column, String> {
-    let n = left_rows.len();
-    let mut all_fit_f64 = true;
-    let mut all_fit_i64 = true;
-
-    let read_cell = |lr: usize, rr: usize| -> (Option<i64>, Option<f64>) {
-        if lr != usize::MAX {
+    let mut out = Vec::with_capacity(left_rows.len());
+    for (idx, (&lr, &rr)) in left_rows.iter().zip(right_rows.iter()).enumerate() {
+        check_cancel(idx, cancelled)?;
+        let val = if lr != usize::MAX {
             match left_col {
-                Column::Int(li) => (li[lr], None),
-                Column::Float(lf) => (None, lf[lr]),
-                _ => (None, None),
+                Column::Int(li) => match li[lr] {
+                    Some(i) => Some(exact_i64_to_f64(i).ok_or_else(|| {
+                        format!(
+                            "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) as Float: \
+                             integer {i} cannot be represented exactly as a float.",
+                            friendly_dtype(left_col),
+                            friendly_dtype(right_col)
+                        )
+                    })?),
+                    None => None,
+                },
+                Column::Float(lf) => lf[lr],
+                _ => unreachable!("types validated"),
             }
         } else if rr != usize::MAX {
             match right_col {
-                Column::Int(ri) => (ri[rr], None),
-                Column::Float(rf) => (None, rf[rr]),
-                _ => (None, None),
+                Column::Int(ri) => match ri[rr] {
+                    Some(i) => Some(exact_i64_to_f64(i).ok_or_else(|| {
+                        format!(
+                            "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) as Float: \
+                             integer {i} cannot be represented exactly as a float.",
+                            friendly_dtype(left_col),
+                            friendly_dtype(right_col)
+                        )
+                    })?),
+                    None => None,
+                },
+                Column::Float(rf) => rf[rr],
+                _ => unreachable!("types validated"),
             }
         } else {
-            (None, None)
-        }
-    };
-
-    for (&lr, &rr) in left_rows.iter().zip(right_rows.iter()) {
-        match read_cell(lr, rr) {
-            (Some(i), _) => {
-                if all_fit_f64 && exact_i64_to_f64(i).is_none() {
-                    all_fit_f64 = false;
-                }
-            }
-            (_, Some(f)) => {
-                if all_fit_i64 && exact_f64_to_i64(f).is_none() {
-                    all_fit_i64 = false;
-                }
-            }
-            (None, None) => {}
-        }
-        if !all_fit_f64 && !all_fit_i64 {
-            return Err(format!(
-                "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) without losing precision: \
-                 the result contains both an integer above 2^53 and a float that is not a whole 64-bit integer.",
-                friendly_dtype(left_col),
-                friendly_dtype(right_col)
-            ));
-        }
+            None
+        };
+        out.push(val);
     }
-
-    if all_fit_f64 {
-        let mut out = Vec::with_capacity(n);
-        for (&lr, &rr) in left_rows.iter().zip(right_rows.iter()) {
-            out.push(match read_cell(lr, rr) {
-                (Some(i), _) => Some(i as f64),
-                (_, Some(f)) => Some(f),
-                (None, None) => None,
-            });
-        }
-        Ok(Column::Float(out))
-    } else {
-        let mut out = Vec::with_capacity(n);
-        for (&lr, &rr) in left_rows.iter().zip(right_rows.iter()) {
-            out.push(match read_cell(lr, rr) {
-                (Some(i), _) => Some(i),
-                (_, Some(f)) => exact_f64_to_i64(f),
-                (None, None) => None,
-            });
-        }
-        Ok(Column::Int(out))
-    }
+    Ok(Column::Float(out))
 }
 
 /// Join *left* and *right* on *keys* (pairs of `(left_column, right_column)`).
@@ -909,7 +715,7 @@ pub fn join_tables(
     }
 
     let probe_is_left = kind != JoinKind::Right;
-    let plan = if key_pairs.len() == 1 {
+    let (counter, next) = if key_pairs.len() == 1 {
         let (li, ri, pk) = key_pairs[0];
         let (build_col, probe_col) = if probe_is_left {
             (right.columns()[ri].as_ref(), left.columns()[li].as_ref())
@@ -919,53 +725,24 @@ pub fn join_tables(
         match pk {
             PairKind::Int => {
                 let (Column::Int(b), Column::Int(p)) = (build_col, probe_col) else { unreachable!() };
-                execute_single_map(
-                    b.len(),
-                    p.len(),
-                    probe_is_left,
-                    kind,
-                    max_rows,
-                    cancelled,
-                    |r| b[r],
-                    |r| p[r],
-                )?
+                probe_single_map(b.len(), p.len(), kind, cancelled, |r| b[r], |r| p[r])?
             }
             PairKind::Datetime => {
                 let (Column::Datetime(b), Column::Datetime(p)) = (build_col, probe_col) else {
                     unreachable!()
                 };
-                execute_single_map(
-                    b.len(),
-                    p.len(),
-                    probe_is_left,
-                    kind,
-                    max_rows,
-                    cancelled,
-                    |r| b[r],
-                    |r| p[r],
-                )?
+                probe_single_map(b.len(), p.len(), kind, cancelled, |r| b[r], |r| p[r])?
             }
             PairKind::Date => {
                 let (Column::Date(b), Column::Date(p)) = (build_col, probe_col) else { unreachable!() };
-                execute_single_map(
-                    b.len(),
-                    p.len(),
-                    probe_is_left,
-                    kind,
-                    max_rows,
-                    cancelled,
-                    |r| b[r],
-                    |r| p[r],
-                )?
+                probe_single_map(b.len(), p.len(), kind, cancelled, |r| b[r], |r| p[r])?
             }
             PairKind::Float => {
                 let (Column::Float(b), Column::Float(p)) = (build_col, probe_col) else { unreachable!() };
-                execute_single_map(
+                probe_single_map(
                     b.len(),
                     p.len(),
-                    probe_is_left,
                     kind,
-                    max_rows,
                     cancelled,
                     |r| b[r].filter(|f| !f.is_nan()).map(canonical_float_bits),
                     |r| p[r].filter(|f| !f.is_nan()).map(canonical_float_bits),
@@ -973,38 +750,25 @@ pub fn join_tables(
             }
             PairKind::Str => {
                 let (Column::Str(b), Column::Str(p)) = (build_col, probe_col) else { unreachable!() };
-                execute_single_map(
-                    b.len(),
-                    p.len(),
-                    probe_is_left,
-                    kind,
-                    max_rows,
-                    cancelled,
-                    |r| b[r].as_deref(),
-                    |r| p[r].as_deref(),
-                )?
+                probe_single_map(b.len(), p.len(), kind, cancelled, |r| b[r].as_deref(), |r| p[r].as_deref())?
             }
             PairKind::Bool => {
                 let (Column::Bool(b), Column::Bool(p)) = (build_col, probe_col) else { unreachable!() };
-                execute_bool_join(b, p, probe_is_left, kind, max_rows, cancelled)?
+                probe_bool(b, p, kind, cancelled)?
             }
             PairKind::IntFloat => match (build_col, probe_col) {
-                (Column::Int(b), Column::Float(p)) => execute_single_map(
+                (Column::Int(b), Column::Float(p)) => probe_single_map(
                     b.len(),
                     p.len(),
-                    probe_is_left,
                     kind,
-                    max_rows,
                     cancelled,
                     |r| b[r].map(NumJoinKey::from_i64),
                     |r| p[r].and_then(NumJoinKey::from_f64),
                 )?,
-                (Column::Float(b), Column::Int(p)) => execute_single_map(
+                (Column::Float(b), Column::Int(p)) => probe_single_map(
                     b.len(),
                     p.len(),
-                    probe_is_left,
                     kind,
-                    max_rows,
                     cancelled,
                     |r| b[r].and_then(NumJoinKey::from_f64),
                     |r| p[r].map(NumJoinKey::from_i64),
@@ -1020,10 +784,26 @@ pub fn join_tables(
         } else {
             (l_cols.as_slice(), r_cols.as_slice())
         };
-        execute_multi_join(build_cols, probe_cols, probe_is_left, kind, max_rows, cancelled)?
+        probe_multi(build_cols, probe_cols, kind, cancelled)?
     };
 
-    // Map left key index -> right key index for coalescing key columns in place.
+    let plan = emit_join_plan(counter, next, probe_is_left, kind, max_rows, cancelled)?;
+
+    if kind == JoinKind::Anti {
+        let mut out_cols = Vec::with_capacity(left.width());
+        for l_col in left.columns() {
+            out_cols.push(Arc::new(gather_optional(l_col, &plan.left_rows, cancelled)?));
+        }
+        let table = Table::from_columns(left.names().to_vec(), out_cols)?;
+        return Ok(JoinResult {
+            table,
+            left_matched: plan.left_matched,
+            left_unmatched: plan.left_unmatched,
+            right_matched: plan.right_matched,
+            right_unmatched: plan.right_unmatched,
+        });
+    }
+
     let left_to_right_key: HashMap<usize, (usize, PairKind)> =
         key_pairs.iter().map(|&(li, ri, pk)| (li, (ri, pk))).collect();
     let right_key_set: HashSet<usize> = key_pairs.iter().map(|&(_, ri, _)| ri).collect();
@@ -1037,13 +817,29 @@ pub fn join_tables(
         let col = if let Some(&(ri, pk)) = left_to_right_key.get(&li) {
             let r_col = right.columns()[ri].as_ref();
             let r_name = &right.names()[ri];
-            if pk == PairKind::IntFloat {
-                coalesce_int_float(l_name, r_name, l_col, r_col, &plan.left_rows, &plan.right_rows)?
-            } else {
-                coalesce_same_type(l_col, r_col, &plan.left_rows, &plan.right_rows)
+            match kind {
+                JoinKind::Inner | JoinKind::Left | JoinKind::Anti => {
+                    gather_optional(l_col, &plan.left_rows, cancelled)?
+                }
+                JoinKind::Right => gather_optional(r_col, &plan.right_rows, cancelled)?,
+                JoinKind::Full => {
+                    if pk == PairKind::IntFloat {
+                        coalesce_full_int_float(
+                            l_name,
+                            r_name,
+                            l_col,
+                            r_col,
+                            &plan.left_rows,
+                            &plan.right_rows,
+                            cancelled,
+                        )?
+                    } else {
+                        coalesce_same_type(l_col, r_col, &plan.left_rows, &plan.right_rows, cancelled)?
+                    }
+                }
             }
         } else {
-            gather_optional(l_col, &plan.left_rows)
+            gather_optional(l_col, &plan.left_rows, cancelled)?
         };
         out_cols.push(Arc::new(col));
     }
@@ -1058,7 +854,7 @@ pub fn join_tables(
             r_name.clone()
         };
         raw_names.push(name);
-        out_cols.push(Arc::new(gather_optional(r_col, &plan.right_rows)));
+        out_cols.push(Arc::new(gather_optional(r_col, &plan.right_rows, cancelled)?));
     }
 
     let (names, _, _) = normalize_column_names(raw_names);
@@ -1154,6 +950,24 @@ mod tests {
             }
         }
 
+        let left_matched = l_seen.iter().filter(|&&x| x).count();
+        let right_matched = r_seen.iter().filter(|&&x| x).count();
+
+        if kind == JoinKind::Anti {
+            let cols = left
+                .columns()
+                .iter()
+                .map(|c| Arc::new(gather_optional(c, &left_rows, &never_cancelled).unwrap()))
+                .collect();
+            return JoinResult {
+                table: Table::from_columns(left.names().to_vec(), cols).unwrap(),
+                left_matched,
+                left_unmatched: left.height() - left_matched,
+                right_matched,
+                right_unmatched: right.height() - right_matched,
+            };
+        }
+
         let l_to_r: HashMap<usize, usize> = pairs.iter().copied().collect();
         let r_set: HashSet<usize> = pairs.iter().map(|&(_, ri)| ri).collect();
         let l_names: HashSet<&str> = left.names().iter().map(String::as_str).collect();
@@ -1163,16 +977,33 @@ mod tests {
             raw_names.push(ln.clone());
             let c = if let Some(&ri) = l_to_r.get(&li) {
                 let rc = &right.columns()[ri];
-                if matches!(
-                    (lc.as_ref(), rc.as_ref()),
-                    (Column::Int(_), Column::Float(_)) | (Column::Float(_), Column::Int(_))
-                ) {
-                    coalesce_int_float(ln, &right.names()[ri], lc, rc, &left_rows, &right_rows).unwrap()
-                } else {
-                    coalesce_same_type(lc, rc, &left_rows, &right_rows)
+                match kind {
+                    JoinKind::Inner | JoinKind::Left | JoinKind::Anti => {
+                        gather_optional(lc, &left_rows, &never_cancelled).unwrap()
+                    }
+                    JoinKind::Right => gather_optional(rc, &right_rows, &never_cancelled).unwrap(),
+                    JoinKind::Full => {
+                        if matches!(
+                            (lc.as_ref(), rc.as_ref()),
+                            (Column::Int(_), Column::Float(_)) | (Column::Float(_), Column::Int(_))
+                        ) {
+                            coalesce_full_int_float(
+                                ln,
+                                &right.names()[ri],
+                                lc,
+                                rc,
+                                &left_rows,
+                                &right_rows,
+                                &never_cancelled,
+                            )
+                            .unwrap()
+                        } else {
+                            coalesce_same_type(lc, rc, &left_rows, &right_rows, &never_cancelled).unwrap()
+                        }
+                    }
                 }
             } else {
-                gather_optional(lc, &left_rows)
+                gather_optional(lc, &left_rows, &never_cancelled).unwrap()
             };
             cols.push(Arc::new(c));
         }
@@ -1181,11 +1012,9 @@ mod tests {
                 continue;
             }
             raw_names.push(if l_names.contains(rn.as_str()) { format!("{rn}{suffix}") } else { rn.clone() });
-            cols.push(Arc::new(gather_optional(rc, &right_rows)));
+            cols.push(Arc::new(gather_optional(rc, &right_rows, &never_cancelled).unwrap()));
         }
         let (names, _, _) = normalize_column_names(raw_names);
-        let left_matched = l_seen.iter().filter(|&&x| x).count();
-        let right_matched = r_seen.iter().filter(|&&x| x).count();
         JoinResult {
             table: Table::from_columns(names, cols).unwrap(),
             left_matched,
@@ -1230,10 +1059,24 @@ mod tests {
         assert_eq!(inner.table.columns()[2].value(0), Value::Int(300));
         assert_eq!((inner.left_matched, inner.left_unmatched), (1, 3));
         assert_eq!((inner.right_matched, inner.right_unmatched), (1, 3));
+
+        // Anti join returns only left columns.
+        let anti = join_tables(
+            &left,
+            &right,
+            &[("k", "rk")],
+            JoinKind::Anti,
+            "_right",
+            DEFAULT_MAX_JOIN_ROWS,
+            &never_cancelled,
+        )
+        .unwrap();
+        assert_eq!(anti.table.names(), ["k", "lv"]);
+        assert_eq!(anti.table.height(), 3);
     }
 
     #[test]
-    fn int_float_exact_matching_and_output_type() {
+    fn int_float_exact_matching_and_fixed_output_types() {
         let big_exact = 1_i64 << 53; // 9007199254740992
         let big_odd = big_exact + 1; // 9007199254740993 (rounds to big_exact in f64)
         let left =
@@ -1245,7 +1088,7 @@ mod tests {
         )
         .unwrap();
 
-        // Inner: big_exact matches big_exact as f64, 0 matches -0.0, big_odd MUST NOT match.
+        // Inner: keeps left type (Int64) and values; big_odd must not match.
         let inner = join_tables(
             &left,
             &right,
@@ -1257,11 +1100,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(inner.table.height(), 2);
-        assert_eq!(inner.table.columns()[0].dtype(), "Float64");
-        assert_eq!(inner.table.columns()[0].value(0), Value::Float(big_exact as f64));
-        assert_eq!(inner.table.columns()[0].value(1), Value::Float(0.0));
+        assert_eq!(inner.table.columns()[0].dtype(), "Int64");
+        assert_eq!(inner.table.columns()[0].value(0), Value::Int(big_exact));
+        assert_eq!(inner.table.columns()[0].value(1), Value::Int(0));
 
-        // Left: big_odd is unmatched; all right values in output are exact ints -> output is Int64!
+        // Left: keeps left type (Int64) and values.
         let ljoin = join_tables(
             &left,
             &right,
@@ -1276,10 +1119,45 @@ mod tests {
         assert_eq!(ljoin.table.columns()[0].dtype(), "Int64");
         assert_eq!(ljoin.table.columns()[0].value(1), Value::Int(big_odd));
 
-        // Full: output contains both big_odd (not lossless in f64) AND 1.5 (not lossless in i64) -> error.
-        let err = join_tables(
+        // Right: keeps right type (Float64) and values under left name.
+        let rjoin = join_tables(
             &left,
             &right,
+            &[("id", "rid")],
+            JoinKind::Right,
+            "_right",
+            DEFAULT_MAX_JOIN_ROWS,
+            &never_cancelled,
+        )
+        .unwrap();
+        assert_eq!(rjoin.table.names(), ["id"]);
+        assert_eq!(rjoin.table.height(), 3);
+        assert_eq!(rjoin.table.columns()[0].dtype(), "Float64");
+        assert_eq!(rjoin.table.columns()[0].value(0), Value::Float(big_exact as f64));
+        assert_eq!(rjoin.table.columns()[0].value(1), Value::Float(-0.0));
+        assert_eq!(rjoin.table.columns()[0].value(2), Value::Float(1.5));
+
+        // Anti: keeps left type (Int64) and values.
+        let anti = join_tables(
+            &left,
+            &right,
+            &[("id", "rid")],
+            JoinKind::Anti,
+            "_right",
+            DEFAULT_MAX_JOIN_ROWS,
+            &never_cancelled,
+        )
+        .unwrap();
+        assert_eq!(anti.table.columns()[0].dtype(), "Int64");
+        assert_eq!(anti.table.columns()[0].value(0), Value::Int(big_odd));
+
+        // Full: always Float64; big_odd does not fit losslessly in f64 -> error even if right is all whole numbers!
+        let right_whole =
+            Table::new(vec!["rid".into()], vec![Column::Float(vec![Some(big_exact as f64), Some(-0.0)])])
+                .unwrap();
+        let err = join_tables(
+            &left,
+            &right_whole,
             &[("id", "rid")],
             JoinKind::Full,
             "_right",
@@ -1288,6 +1166,22 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("id") && err.contains("rid"), "{err}");
+
+        // Full when all integers fit losslessly -> Float64.
+        let left_exact =
+            Table::new(vec!["id".into()], vec![Column::Int(vec![Some(big_exact), Some(0)])]).unwrap();
+        let full = join_tables(
+            &left_exact,
+            &right,
+            &[("id", "rid")],
+            JoinKind::Full,
+            "_right",
+            DEFAULT_MAX_JOIN_ROWS,
+            &never_cancelled,
+        )
+        .unwrap();
+        assert_eq!(full.table.columns()[0].dtype(), "Float64");
+        assert_eq!(full.table.height(), 3);
     }
 
     #[test]
@@ -1379,7 +1273,6 @@ mod tests {
             ]
         );
 
-        // Right join follows right table order!
         let rjoin = join_tables(
             &left,
             &right,
@@ -1410,20 +1303,34 @@ mod tests {
     }
 
     #[test]
-    fn cancellation_is_checked_within_stride() {
-        let n = 150_000;
+    fn cancellation_is_checked_once_per_stride_not_per_row() {
+        let n = 10_000;
         let l = Table::new(vec!["k".into()], vec![Column::Int((0..n).map(Some).collect())]).unwrap();
         let r = Table::new(vec!["k".into()], vec![Column::Int((0..n).map(Some).collect())]).unwrap();
         let calls = Cell::new(0usize);
+        let _ = join_tables(&l, &r, &[("k", "k")], JoinKind::Inner, "_right", DEFAULT_MAX_JOIN_ROWS, &|| {
+            calls.set(calls.get() + 1);
+            false
+        })
+        .unwrap();
+        // With 10k rows (less than one 65,536 stride), the callback should only run a handful
+        // of times (once at index 0 of each phase), never once per row.
+        assert!(calls.get() < 20, "cancelled called too often: {}", calls.get());
+
+        // Large input cancels within two strides.
+        let n2 = 150_000;
+        let l2 = Table::new(vec!["k".into()], vec![Column::Int((0..n2).map(Some).collect())]).unwrap();
+        let r2 = Table::new(vec!["k".into()], vec![Column::Int((0..n2).map(Some).collect())]).unwrap();
+        let calls2 = Cell::new(0usize);
         let err =
-            join_tables(&l, &r, &[("k", "k")], JoinKind::Inner, "_right", DEFAULT_MAX_JOIN_ROWS, &|| {
-                let c = calls.get() + 1;
-                calls.set(c);
+            join_tables(&l2, &r2, &[("k", "k")], JoinKind::Inner, "_right", DEFAULT_MAX_JOIN_ROWS, &|| {
+                let c = calls2.get() + 1;
+                calls2.set(c);
                 c >= 2
             })
             .unwrap_err();
         assert!(err.contains("cancelled"), "{err}");
-        assert_eq!(calls.get(), 2);
+        assert_eq!(calls2.get(), 2);
     }
 
     struct Rng(u64);
@@ -1518,6 +1425,11 @@ mod tests {
                 assert_eq!(actual.table.names(), expected.table.names(), "trial {trial} {kind:?}");
                 assert_eq!(actual.table.height(), expected.table.height(), "trial {trial} {kind:?}");
                 for c in 0..actual.table.width() {
+                    assert_eq!(
+                        actual.table.columns()[c].dtype(),
+                        expected.table.columns()[c].dtype(),
+                        "trial {trial} {kind:?} col {c}"
+                    );
                     for r in 0..actual.table.height() {
                         let av = actual.table.columns()[c].value(r);
                         let ev = expected.table.columns()[c].value(r);

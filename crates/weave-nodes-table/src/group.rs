@@ -3,16 +3,16 @@
 
 //! Grouping and aggregation calculations over [`Table`].
 //!
-//! Calculations (`AggKind`, `validate_agg`, `aggregate_groups`) are kept
-//! separate from grouping so Pivot can reuse them. Rules follow
-//! `docs/TABLES_PLAN.md` section 2:
+//! Calculations (`AggKind`, `validate_agg`, `GroupIndex`, `aggregate`) are kept
+//! separate from grouping so Pivot can assign its own group numbers and reuse
+//! them directly. Rules follow `docs/TABLES_PLAN.md` section 2:
 //! - Missing keys form their own group; all NaN keys form one group;
 //!   `-0.0` equals `+0.0`.
 //! - Groups appear in the order in which they first occur.
 //! - Without grouping columns, the whole table is one group (even when empty).
 //! - Calculations leave missing cells out, except `First` and `Last`.
-//! - A group with only missing cells gives `0` for `Count` and `CountDistinct`,
-//!   and missing for everything else.
+//! - A group with only missing cells (or no rows) gives `0` for `Count` and
+//!   `CountDistinct`, and missing for everything else.
 //! - `Std` is the sample standard deviation (`N - 1`), missing for `< 2` values.
 //! - Integer sums accumulate in `i128`; overflow is an error only when the
 //!   final sum does not fit in `i64`.
@@ -28,8 +28,11 @@ use weave_core::table::{Column, Table, canonical_float_bits, cmp_floats, normali
 pub(crate) const CANCEL_MASK: usize = 65_536 - 1;
 pub(crate) const CANCELLED_MSG: &str = "Operation was cancelled.";
 
-/// Fast non-cryptographic hasher (FxHash-style) for in-memory table keys.
-/// Equality checks still compare full key values, so collisions only affect speed.
+/// Fast non-cryptographic hasher for in-memory table keys.
+///
+/// `finish` applies an avalanche mixer so high bits reach the low bits; whole
+/// numbers stored as `f64` and integers that are multiples of large powers of
+/// two spread evenly across power-of-two hash tables.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct FastBuildHasher;
 
@@ -57,7 +60,13 @@ impl FastHasher {
 impl Hasher for FastHasher {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0
+        // SplitMix64 finalizer: mixes high bits into low bits cheaply.
+        let mut h = self.0;
+        h ^= h >> 30;
+        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 27;
+        h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+        h ^ (h >> 31)
     }
 
     #[inline]
@@ -162,7 +171,7 @@ impl AggKind {
     pub fn label(self) -> &'static str {
         match self {
             AggKind::Count => "count",
-            AggKind::CountDistinct => "distinct count",
+            AggKind::CountDistinct => "different values",
             AggKind::Sum => "sum",
             AggKind::Mean => "average",
             AggKind::Median => "median",
@@ -244,23 +253,43 @@ pub fn validate_agg(kind: AggKind, col_name: Option<&str>, col: Option<&Column>)
     Ok(())
 }
 
-/// Grouping result mapping every input row to its group id in `0..n_groups`.
-struct GroupMap {
-    n_groups: usize,
-    /// Group id for each input row; empty when `single_group` is `true`.
-    row_group: Vec<usize>,
-    single_group: bool,
-    /// First row index belonging to each group.
-    first_row: Vec<usize>,
-    /// Last row index belonging to each group.
-    last_row: Vec<usize>,
-    /// Total rows in each group.
-    counts: Vec<usize>,
+/// Row-to-group assignment used by [`aggregate`], [`group_by`], and Pivot.
+///
+/// Groups are numbered `0..n_groups`. When `single_group` is `true`, every row
+/// belongs to group `0` and `row_group` may be empty. Empty groups (for example
+/// missing cells in a pivot table) have `None` in `first_row` and `last_row`
+/// and `0` in `counts`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupIndex {
+    pub n_groups: usize,
+    pub row_group: Vec<usize>,
+    pub single_group: bool,
+    pub first_row: Vec<Option<usize>>,
+    pub last_row: Vec<Option<usize>>,
+    pub counts: Vec<usize>,
 }
 
-impl GroupMap {
+impl GroupIndex {
+    /// Build a [`GroupIndex`] from per-row group ids in `0..n_groups`.
+    pub fn from_row_groups(n_groups: usize, row_group: Vec<usize>) -> Result<Self, String> {
+        let mut first_row = vec![None; n_groups];
+        let mut last_row = vec![None; n_groups];
+        let mut counts = vec![0_usize; n_groups];
+        for (r, &gid) in row_group.iter().enumerate() {
+            if gid >= n_groups {
+                return Err(format!("Group id {gid} is out of range for {n_groups} groups."));
+            }
+            if first_row[gid].is_none() {
+                first_row[gid] = Some(r);
+            }
+            last_row[gid] = Some(r);
+            counts[gid] += 1;
+        }
+        Ok(Self { n_groups, row_group, single_group: false, first_row, last_row, counts })
+    }
+
     #[inline]
-    fn group_of(&self, row: usize) -> usize {
+    pub fn group_of(&self, row: usize) -> usize {
         if self.single_group { 0 } else { self.row_group[row] }
     }
 }
@@ -310,23 +339,24 @@ impl Hash for RowKey<'_> {
     }
 }
 
-fn check_cancel(idx: usize, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+#[inline]
+pub(crate) fn check_cancel(idx: usize, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     if idx & CANCEL_MASK == 0 && cancelled() {
         return Err(CANCELLED_MSG.into());
     }
     Ok(())
 }
 
-fn build_group_map(
+fn build_group_index(
     n_rows: usize,
     key_cols: &[&Column],
     cancelled: &dyn Fn() -> bool,
-) -> Result<GroupMap, String> {
+) -> Result<GroupIndex, String> {
     if key_cols.is_empty() {
         // Without grouping columns, the whole table is one group even when empty.
-        let first_row = if n_rows > 0 { vec![0] } else { Vec::new() };
-        let last_row = if n_rows > 0 { vec![n_rows - 1] } else { Vec::new() };
-        return Ok(GroupMap {
+        let (first_row, last_row) =
+            if n_rows > 0 { (vec![Some(0)], vec![Some(n_rows - 1)]) } else { (vec![None], vec![None]) };
+        return Ok(GroupIndex {
             n_groups: 1,
             row_group: Vec::new(),
             single_group: true,
@@ -337,7 +367,7 @@ fn build_group_map(
     }
 
     if n_rows == 0 {
-        return Ok(GroupMap {
+        return Ok(GroupIndex {
             n_groups: 0,
             row_group: Vec::new(),
             single_group: false,
@@ -358,21 +388,19 @@ fn build_group_map(
             for (r, item) in $slice.iter().enumerate() {
                 check_cancel(r, cancelled)?;
                 let key = $key_fn(item);
-                let gid = match map.get(&key) {
-                    Some(&id) => {
-                        last_row[id] = r;
+                let gid = *map
+                    .entry(key)
+                    .and_modify(|&mut id| {
+                        last_row[id] = Some(r);
                         counts[id] += 1;
-                        id
-                    }
-                    None => {
+                    })
+                    .or_insert_with(|| {
                         let id = first_row.len();
-                        map.insert(key, id);
-                        first_row.push(r);
-                        last_row.push(r);
+                        first_row.push(Some(r));
+                        last_row.push(Some(r));
                         counts.push(1);
                         id
-                    }
-                };
+                    });
                 row_group.push(gid);
             }
         }};
@@ -389,21 +417,19 @@ fn build_group_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     let key = item.as_deref();
-                    let gid = match map.get(&key) {
-                        Some(&id) => {
-                            last_row[id] = r;
+                    let gid = *map
+                        .entry(key)
+                        .and_modify(|&mut id| {
+                            last_row[id] = Some(r);
                             counts[id] += 1;
-                            id
-                        }
-                        None => {
+                        })
+                        .or_insert_with(|| {
                             let id = first_row.len();
-                            map.insert(key, id);
-                            first_row.push(r);
-                            last_row.push(r);
+                            first_row.push(Some(r));
+                            last_row.push(Some(r));
                             counts.push(1);
                             id
-                        }
-                    };
+                        });
                     row_group.push(gid);
                 }
             }
@@ -419,14 +445,14 @@ fn build_group_map(
                     };
                     let gid = if slots[slot] != usize::MAX {
                         let id = slots[slot];
-                        last_row[id] = r;
+                        last_row[id] = Some(r);
                         counts[id] += 1;
                         id
                     } else {
                         let id = first_row.len();
                         slots[slot] = id;
-                        first_row.push(r);
-                        last_row.push(r);
+                        first_row.push(Some(r));
+                        last_row.push(Some(r));
                         counts.push(1);
                         id
                     };
@@ -439,26 +465,24 @@ fn build_group_map(
         for r in 0..n_rows {
             check_cancel(r, cancelled)?;
             let key = RowKey { cols: key_cols, row: r };
-            let gid = match map.get(&key) {
-                Some(&id) => {
-                    last_row[id] = r;
+            let gid = *map
+                .entry(key)
+                .and_modify(|&mut id| {
+                    last_row[id] = Some(r);
                     counts[id] += 1;
-                    id
-                }
-                None => {
+                })
+                .or_insert_with(|| {
                     let id = first_row.len();
-                    map.insert(key, id);
-                    first_row.push(r);
-                    last_row.push(r);
+                    first_row.push(Some(r));
+                    last_row.push(Some(r));
                     counts.push(1);
                     id
-                }
-            };
+                });
             row_group.push(gid);
         }
     }
 
-    Ok(GroupMap { n_groups: first_row.len(), row_group, single_group: false, first_row, last_row, counts })
+    Ok(GroupIndex { n_groups: first_row.len(), row_group, single_group: false, first_row, last_row, counts })
 }
 
 // --- shared numeric helpers -------------------------------------------------
@@ -519,6 +543,26 @@ impl IntWelford {
     }
 }
 
+fn count_bool_ones(
+    vals: &[Option<bool>],
+    groups: &GroupIndex,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<usize>, Vec<usize>), String> {
+    let mut ones = vec![0_usize; groups.n_groups];
+    let mut counts = vec![0_usize; groups.n_groups];
+    for (r, item) in vals.iter().enumerate() {
+        check_cancel(r, cancelled)?;
+        if let Some(b) = item {
+            let gid = groups.group_of(r);
+            if *b {
+                ones[gid] += 1;
+            }
+            counts[gid] += 1;
+        }
+    }
+    Ok((ones, counts))
+}
+
 #[inline]
 fn bool_sample_std(count: usize, ones: usize) -> Option<f64> {
     if count < 2 {
@@ -568,7 +612,8 @@ fn median_f64(vals: &mut [f64]) -> Option<f64> {
     } else {
         let lower =
             vals[..mid].iter().copied().max_by(|&a, &b| cmp_floats(a, b)).expect("non-empty left half");
-        Some((lower + upper) / 2.0)
+        // Halve before adding so very large floats (e.g. f64::MAX) do not overflow to inf.
+        if lower == upper { Some(lower) } else { Some(lower / 2.0 + upper / 2.0) }
     }
 }
 
@@ -588,7 +633,6 @@ fn median_bool(count: usize, ones: usize) -> Option<f64> {
     }
 }
 
-/// Build an empty typed output column for `kind` on `col`.
 fn empty_agg_column(kind: AggKind, col: Option<&Column>) -> Column {
     match kind {
         AggKind::Count | AggKind::CountDistinct => Column::Int(Vec::new()),
@@ -609,46 +653,46 @@ fn empty_agg_column(kind: AggKind, col: Option<&Column>) -> Column {
     }
 }
 
-/// Build a 1-row all-missing column (used when `by` is empty and input has 0 rows).
-fn single_null_agg_column(kind: AggKind, col: Option<&Column>) -> Column {
-    match kind {
-        AggKind::Count | AggKind::CountDistinct => Column::Int(vec![Some(0)]),
-        AggKind::Sum => match col {
-            Some(Column::Float(_)) => Column::Float(vec![None]),
-            _ => Column::Int(vec![None]),
-        },
-        AggKind::Mean | AggKind::Median | AggKind::Std => Column::Float(vec![None]),
-        AggKind::JoinText => Column::Str(vec![None]),
-        AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => match col.expect("validated") {
-            Column::Int(_) => Column::Int(vec![None]),
-            Column::Float(_) => Column::Float(vec![None]),
-            Column::Bool(_) => Column::Bool(vec![None]),
-            Column::Str(_) => Column::Str(vec![None]),
-            Column::Date(_) => Column::Date(vec![None]),
-            Column::Datetime(_) => Column::Datetime(vec![None]),
-        },
+fn gather_optional_rows(
+    col: &Column,
+    indices: &[Option<usize>],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Column, String> {
+    macro_rules! go {
+        ($v:expr, $wrap:expr) => {{
+            let mut out = Vec::with_capacity(indices.len());
+            for (i, &idx) in indices.iter().enumerate() {
+                check_cancel(i, cancelled)?;
+                out.push(idx.and_then(|r| $v[r].clone()));
+            }
+            Ok($wrap(out))
+        }};
+    }
+    match col {
+        Column::Int(v) => go!(v, Column::Int),
+        Column::Float(v) => go!(v, Column::Float),
+        Column::Bool(v) => go!(v, Column::Bool),
+        Column::Str(v) => go!(v, Column::Str),
+        Column::Date(v) => go!(v, Column::Date),
+        Column::Datetime(v) => go!(v, Column::Datetime),
     }
 }
 
-// --- CSR aggregation (fast path used by group_by) ---------------------------
-
-fn aggregate_with_map(
+/// Compute `kind` over `col` (or row count when `col` is `None`) using the
+/// group numbering in `groups`. Groups with zero rows produce `0` for `Count`
+/// and `CountDistinct` and missing for every other calculation.
+pub fn aggregate(
     kind: AggKind,
     col_name: Option<&str>,
     col: Option<&Column>,
-    map: &GroupMap,
+    groups: &GroupIndex,
     separator: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Column, String> {
     validate_agg(kind, col_name, col)?;
-    let ng = map.n_groups;
+    let ng = groups.n_groups;
     if ng == 0 {
         return Ok(empty_agg_column(kind, col));
-    }
-    let n_rows = col.map_or(0, Column::len);
-    if col.is_some() && n_rows == 0 {
-        // Only possible when `by` is empty (single empty group).
-        return Ok(single_null_agg_column(kind, col));
     }
     let name = col_name.unwrap_or("<unnamed>");
 
@@ -656,7 +700,7 @@ fn aggregate_with_map(
         AggKind::Count => {
             let Some(col) = col else {
                 let mut out = Vec::with_capacity(ng);
-                for (gid, &c) in map.counts.iter().enumerate() {
+                for (gid, &c) in groups.counts.iter().enumerate() {
                     check_cancel(gid, cancelled)?;
                     out.push(Some(
                         i64::try_from(c)
@@ -669,7 +713,7 @@ fn aggregate_with_map(
             for r in 0..col.len() {
                 check_cancel(r, cancelled)?;
                 if !col.is_null(r) {
-                    counts[map.group_of(r)] += 1;
+                    counts[groups.group_of(r)] += 1;
                 }
             }
             Ok(Column::Int(counts.into_iter().map(Some).collect()))
@@ -684,7 +728,7 @@ fn aggregate_with_map(
                     for (r, item) in $vals.iter().enumerate() {
                         check_cancel(r, cancelled)?;
                         if let Some(x) = item {
-                            sets[map.group_of(r)].insert($key_fn(x));
+                            sets[groups.group_of(r)].insert($key_fn(x));
                         }
                     }
                     for (gid, s) in sets.into_iter().enumerate() {
@@ -703,7 +747,7 @@ fn aggregate_with_map(
                     for (r, item) in v.iter().enumerate() {
                         check_cancel(r, cancelled)?;
                         if let Some(s) = item.as_deref() {
-                            sets[map.group_of(r)].insert(s);
+                            sets[groups.group_of(r)].insert(s);
                         }
                     }
                     for (gid, s) in sets.into_iter().enumerate() {
@@ -716,7 +760,7 @@ fn aggregate_with_map(
                     for (r, item) in v.iter().enumerate() {
                         check_cancel(r, cancelled)?;
                         if let Some(b) = item {
-                            seen[map.group_of(r)] |= if *b { 2 } else { 1 };
+                            seen[groups.group_of(r)] |= if *b { 2 } else { 1 };
                         }
                     }
                     for (gid, mask) in seen.into_iter().enumerate() {
@@ -735,7 +779,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        let gid = map.group_of(r);
+                        let gid = groups.group_of(r);
                         sums[gid] += i128::from(*x);
                         has[gid] = true;
                     }
@@ -748,22 +792,11 @@ fn aggregate_with_map(
                 Ok(Column::Int(out))
             }
             Column::Bool(v) => {
-                let mut sums = vec![0_i128; ng];
-                let mut has = vec![false; ng];
-                for (r, item) in v.iter().enumerate() {
-                    check_cancel(r, cancelled)?;
-                    if let Some(b) = item {
-                        let gid = map.group_of(r);
-                        if *b {
-                            sums[gid] += 1;
-                        }
-                        has[gid] = true;
-                    }
-                }
+                let (ones, counts) = count_bool_ones(v, groups, cancelled)?;
                 let mut out = Vec::with_capacity(ng);
-                for gid in 0..ng {
+                for (gid, (o, c)) in ones.into_iter().zip(counts).enumerate() {
                     check_cancel(gid, cancelled)?;
-                    out.push(finalize_int_sum(name, sums[gid], has[gid])?);
+                    out.push(finalize_int_sum(name, o as i128, c > 0)?);
                 }
                 Ok(Column::Int(out))
             }
@@ -772,7 +805,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        let gid = map.group_of(r);
+                        let gid = groups.group_of(r);
                         match &mut sums[gid] {
                             Some(acc) => *acc += *x,
                             None => sums[gid] = Some(*x),
@@ -791,7 +824,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        let gid = map.group_of(r);
+                        let gid = groups.group_of(r);
                         sums[gid] += i128::from(*x);
                         counts[gid] += 1;
                     }
@@ -804,18 +837,7 @@ fn aggregate_with_map(
                 Ok(Column::Float(out))
             }
             Column::Bool(v) => {
-                let mut ones = vec![0_usize; ng];
-                let mut counts = vec![0_usize; ng];
-                for (r, item) in v.iter().enumerate() {
-                    check_cancel(r, cancelled)?;
-                    if let Some(b) = item {
-                        let gid = map.group_of(r);
-                        if *b {
-                            ones[gid] += 1;
-                        }
-                        counts[gid] += 1;
-                    }
-                }
+                let (ones, counts) = count_bool_ones(v, groups, cancelled)?;
                 let out = ones
                     .into_iter()
                     .zip(counts)
@@ -829,7 +851,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        let gid = map.group_of(r);
+                        let gid = groups.group_of(r);
                         if counts[gid] == 0 {
                             sums[gid] = *x;
                         } else {
@@ -854,7 +876,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        buckets[map.group_of(r)].push(*x);
+                        buckets[groups.group_of(r)].push(*x);
                     }
                 }
                 let mut out = Vec::with_capacity(ng);
@@ -869,7 +891,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        buckets[map.group_of(r)].push(*x);
+                        buckets[groups.group_of(r)].push(*x);
                     }
                 }
                 let mut out = Vec::with_capacity(ng);
@@ -880,18 +902,7 @@ fn aggregate_with_map(
                 Ok(Column::Float(out))
             }
             Column::Bool(v) => {
-                let mut ones = vec![0_usize; ng];
-                let mut counts = vec![0_usize; ng];
-                for (r, item) in v.iter().enumerate() {
-                    check_cancel(r, cancelled)?;
-                    if let Some(b) = item {
-                        let gid = map.group_of(r);
-                        if *b {
-                            ones[gid] += 1;
-                        }
-                        counts[gid] += 1;
-                    }
-                }
+                let (ones, counts) = count_bool_ones(v, groups, cancelled)?;
                 let out = ones.into_iter().zip(counts).map(|(o, c)| median_bool(c, o)).collect();
                 Ok(Column::Float(out))
             }
@@ -904,24 +915,13 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        acc[map.group_of(r)].push(*x);
+                        acc[groups.group_of(r)].push(*x);
                     }
                 }
                 Ok(Column::Float(acc.into_iter().map(IntWelford::finish).collect()))
             }
             Column::Bool(v) => {
-                let mut ones = vec![0_usize; ng];
-                let mut counts = vec![0_usize; ng];
-                for (r, item) in v.iter().enumerate() {
-                    check_cancel(r, cancelled)?;
-                    if let Some(b) = item {
-                        let gid = map.group_of(r);
-                        if *b {
-                            ones[gid] += 1;
-                        }
-                        counts[gid] += 1;
-                    }
-                }
+                let (ones, counts) = count_bool_ones(v, groups, cancelled)?;
                 Ok(Column::Float(ones.into_iter().zip(counts).map(|(o, c)| bool_sample_std(c, o)).collect()))
             }
             Column::Float(v) => {
@@ -929,7 +929,7 @@ fn aggregate_with_map(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     if let Some(x) = item {
-                        acc[map.group_of(r)].push(*x);
+                        acc[groups.group_of(r)].push(*x);
                     }
                 }
                 Ok(Column::Float(acc.into_iter().map(Welford::finish).collect()))
@@ -945,7 +945,7 @@ fn aggregate_with_map(
                     for (r, item) in $vals.iter().enumerate() {
                         check_cancel(r, cancelled)?;
                         if let Some(x) = item {
-                            let gid = map.group_of(r);
+                            let gid = groups.group_of(r);
                             let replace = match &out[gid] {
                                 None => true,
                                 Some(cur) => {
@@ -975,7 +975,7 @@ fn aggregate_with_map(
                     for (r, item) in v.iter().enumerate() {
                         check_cancel(r, cancelled)?;
                         if let Some(x) = item {
-                            let gid = map.group_of(r);
+                            let gid = groups.group_of(r);
                             let replace = match out[gid] {
                                 None => true,
                                 Some(cur) => {
@@ -997,8 +997,8 @@ fn aggregate_with_map(
             }
         }
 
-        AggKind::First => col.expect("validated").take(&map.first_row),
-        AggKind::Last => col.expect("validated").take(&map.last_row),
+        AggKind::First => gather_optional_rows(col.expect("validated"), &groups.first_row, cancelled),
+        AggKind::Last => gather_optional_rows(col.expect("validated"), &groups.last_row, cancelled),
 
         AggKind::JoinText => {
             let col = col.expect("validated");
@@ -1006,7 +1006,7 @@ fn aggregate_with_map(
             for r in 0..col.len() {
                 check_cancel(r, cancelled)?;
                 if let Some(s) = col.text(r) {
-                    let gid = map.group_of(r);
+                    let gid = groups.group_of(r);
                     match &mut out[gid] {
                         Some(buf) => {
                             buf.push_str(separator);
@@ -1021,404 +1021,6 @@ fn aggregate_with_map(
     }
 }
 
-/// Compute `kind` over `col` (or row count when `col` is `None`) for each slice
-/// of row indices in `groups`. Reusable by Pivot.
-pub fn aggregate_groups(
-    kind: AggKind,
-    col_name: Option<&str>,
-    col: Option<&Column>,
-    groups: &[Vec<usize>],
-    separator: &str,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<Column, String> {
-    validate_agg(kind, col_name, col)?;
-    let ng = groups.len();
-    if ng == 0 {
-        return Ok(empty_agg_column(kind, col));
-    }
-    let name = col_name.unwrap_or("<unnamed>");
-    let mut seen = 0_usize;
-    let mut tick = || {
-        seen += 1;
-        check_cancel(seen, cancelled)
-    };
-
-    match kind {
-        AggKind::Count => {
-            let mut out = Vec::with_capacity(ng);
-            match col {
-                None => {
-                    for g in groups {
-                        tick()?;
-                        out.push(Some(g.len() as i64));
-                    }
-                }
-                Some(col) => {
-                    for g in groups {
-                        let mut c = 0_i64;
-                        for &r in g {
-                            tick()?;
-                            if !col.is_null(r) {
-                                c += 1;
-                            }
-                        }
-                        out.push(Some(c));
-                    }
-                }
-            }
-            Ok(Column::Int(out))
-        }
-        AggKind::CountDistinct => {
-            let col = col.expect("validated");
-            let mut out = Vec::with_capacity(ng);
-            for g in groups {
-                let mut set = HashSet::with_hasher(FastBuildHasher);
-                for &r in g {
-                    tick()?;
-                    if !col.is_null(r) {
-                        set.insert(col.group_key(r));
-                    }
-                }
-                out.push(Some(set.len() as i64));
-            }
-            Ok(Column::Int(out))
-        }
-        AggKind::Sum => match col.expect("validated") {
-            Column::Int(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut sum = 0_i128;
-                    let mut has = false;
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            sum += i128::from(x);
-                            has = true;
-                        }
-                    }
-                    out.push(finalize_int_sum(name, sum, has)?);
-                }
-                Ok(Column::Int(out))
-            }
-            Column::Bool(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut sum = 0_i128;
-                    let mut has = false;
-                    for &r in g {
-                        tick()?;
-                        if let Some(b) = v[r] {
-                            if b {
-                                sum += 1;
-                            }
-                            has = true;
-                        }
-                    }
-                    out.push(finalize_int_sum(name, sum, has)?);
-                }
-                Ok(Column::Int(out))
-            }
-            Column::Float(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut acc: Option<f64> = None;
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            acc = Some(match acc {
-                                Some(s) => s + x,
-                                None => x,
-                            });
-                        }
-                    }
-                    out.push(acc);
-                }
-                Ok(Column::Float(out))
-            }
-            _ => unreachable!("validated"),
-        },
-        AggKind::Mean => match col.expect("validated") {
-            Column::Int(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut sum = 0_i128;
-                    let mut count = 0_usize;
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            sum += i128::from(x);
-                            count += 1;
-                        }
-                    }
-                    out.push(if count == 0 { None } else { Some(sum as f64 / count as f64) });
-                }
-                Ok(Column::Float(out))
-            }
-            Column::Bool(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut ones = 0_usize;
-                    let mut count = 0_usize;
-                    for &r in g {
-                        tick()?;
-                        if let Some(b) = v[r] {
-                            if b {
-                                ones += 1;
-                            }
-                            count += 1;
-                        }
-                    }
-                    out.push(if count == 0 { None } else { Some(ones as f64 / count as f64) });
-                }
-                Ok(Column::Float(out))
-            }
-            Column::Float(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut sum = 0.0_f64;
-                    let mut count = 0_usize;
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            sum = if count == 0 { x } else { sum + x };
-                            count += 1;
-                        }
-                    }
-                    out.push(if count == 0 { None } else { Some(sum / count as f64) });
-                }
-                Ok(Column::Float(out))
-            }
-            _ => unreachable!("validated"),
-        },
-        AggKind::Median => match col.expect("validated") {
-            Column::Int(v) => {
-                let mut out = Vec::with_capacity(ng);
-                let mut buf = Vec::new();
-                for g in groups {
-                    buf.clear();
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            buf.push(x);
-                        }
-                    }
-                    out.push(median_i64(&mut buf));
-                }
-                Ok(Column::Float(out))
-            }
-            Column::Float(v) => {
-                let mut out = Vec::with_capacity(ng);
-                let mut buf = Vec::new();
-                for g in groups {
-                    buf.clear();
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            buf.push(x);
-                        }
-                    }
-                    out.push(median_f64(&mut buf));
-                }
-                Ok(Column::Float(out))
-            }
-            Column::Bool(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut ones = 0_usize;
-                    let mut count = 0_usize;
-                    for &r in g {
-                        tick()?;
-                        if let Some(b) = v[r] {
-                            if b {
-                                ones += 1;
-                            }
-                            count += 1;
-                        }
-                    }
-                    out.push(median_bool(count, ones));
-                }
-                Ok(Column::Float(out))
-            }
-            _ => unreachable!("validated"),
-        },
-        AggKind::Std => match col.expect("validated") {
-            Column::Int(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut w = IntWelford::default();
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            w.push(x);
-                        }
-                    }
-                    out.push(w.finish());
-                }
-                Ok(Column::Float(out))
-            }
-            Column::Bool(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut ones = 0_usize;
-                    let mut count = 0_usize;
-                    for &r in g {
-                        tick()?;
-                        if let Some(b) = v[r] {
-                            if b {
-                                ones += 1;
-                            }
-                            count += 1;
-                        }
-                    }
-                    out.push(bool_sample_std(count, ones));
-                }
-                Ok(Column::Float(out))
-            }
-            Column::Float(v) => {
-                let mut out = Vec::with_capacity(ng);
-                for g in groups {
-                    let mut w = Welford::default();
-                    for &r in g {
-                        tick()?;
-                        if let Some(x) = v[r] {
-                            w.push(x);
-                        }
-                    }
-                    out.push(w.finish());
-                }
-                Ok(Column::Float(out))
-            }
-            _ => unreachable!("validated"),
-        },
-        AggKind::Min | AggKind::Max => {
-            let take_max = kind == AggKind::Max;
-            macro_rules! ext {
-                ($v:expr, $wrap:expr) => {{
-                    let mut out = Vec::with_capacity(ng);
-                    for g in groups {
-                        let mut best = None;
-                        for &r in g {
-                            tick()?;
-                            if let Some(x) = &$v[r] {
-                                let replace = match &best {
-                                    None => true,
-                                    Some(cur) => {
-                                        if take_max {
-                                            x > cur
-                                        } else {
-                                            x < cur
-                                        }
-                                    }
-                                };
-                                if replace {
-                                    best = Some(x.clone());
-                                }
-                            }
-                        }
-                        out.push(best);
-                    }
-                    Ok($wrap(out))
-                }};
-            }
-            match col.expect("validated") {
-                Column::Int(v) => ext!(v, Column::Int),
-                Column::Datetime(v) => ext!(v, Column::Datetime),
-                Column::Date(v) => ext!(v, Column::Date),
-                Column::Bool(v) => ext!(v, Column::Bool),
-                Column::Str(v) => ext!(v, Column::Str),
-                Column::Float(v) => {
-                    let mut out = Vec::with_capacity(ng);
-                    for g in groups {
-                        let mut best: Option<f64> = None;
-                        for &r in g {
-                            tick()?;
-                            if let Some(x) = v[r] {
-                                let replace = match best {
-                                    None => true,
-                                    Some(cur) => {
-                                        let ord = cmp_floats(x, cur);
-                                        if take_max {
-                                            ord == std::cmp::Ordering::Greater
-                                        } else {
-                                            ord == std::cmp::Ordering::Less
-                                        }
-                                    }
-                                };
-                                if replace {
-                                    best = Some(x);
-                                }
-                            }
-                        }
-                        out.push(best);
-                    }
-                    Ok(Column::Float(out))
-                }
-            }
-        }
-        AggKind::First | AggKind::Last => {
-            let col = col.expect("validated");
-            let is_first = kind == AggKind::First;
-            let mut indices = Vec::with_capacity(ng);
-            let mut empty_mask = Vec::with_capacity(ng);
-            let mut any_empty = false;
-            for g in groups {
-                tick()?;
-                match if is_first { g.first() } else { g.last() } {
-                    Some(&r) => {
-                        indices.push(r);
-                        empty_mask.push(false);
-                    }
-                    None => {
-                        indices.push(0);
-                        empty_mask.push(true);
-                        any_empty = true;
-                    }
-                }
-            }
-            if !any_empty {
-                return col.take(&indices);
-            }
-            if col.is_empty() {
-                return Ok(single_null_agg_column(kind, Some(col)));
-            }
-            let mut taken = col.take(&indices)?;
-            for (gid, is_empty) in empty_mask.into_iter().enumerate() {
-                if is_empty {
-                    match &mut taken {
-                        Column::Int(v) | Column::Datetime(v) => v[gid] = None,
-                        Column::Float(v) => v[gid] = None,
-                        Column::Bool(v) => v[gid] = None,
-                        Column::Str(v) => v[gid] = None,
-                        Column::Date(v) => v[gid] = None,
-                    }
-                }
-            }
-            Ok(taken)
-        }
-        AggKind::JoinText => {
-            let col = col.expect("validated");
-            let mut out = Vec::with_capacity(ng);
-            for g in groups {
-                let mut buf: Option<String> = None;
-                for &r in g {
-                    tick()?;
-                    if let Some(s) = col.text(r) {
-                        match &mut buf {
-                            Some(b) => {
-                                b.push_str(separator);
-                                b.push_str(&s);
-                            }
-                            None => buf = Some(s),
-                        }
-                    }
-                }
-                out.push(buf.map(Arc::from));
-            }
-            Ok(Column::Str(out))
-        }
-    }
-}
-
 /// Group *table* by the columns listed in *by* (or treat the whole table as a
 /// single group when *by* is empty, even with zero rows) and compute *aggs*.
 pub fn group_by(
@@ -1427,7 +1029,6 @@ pub fn group_by(
     aggs: &[Agg],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Table, String> {
-    // Validate grouping columns (exist, no duplicates).
     let mut seen_by = HashSet::with_capacity(by.len());
     let mut key_indices = Vec::with_capacity(by.len());
     for &name in by {
@@ -1437,7 +1038,6 @@ pub fn group_by(
         key_indices.push(table.column_index(name)?);
     }
 
-    // Resolve and validate every aggregation before scanning rows.
     let mut resolved = Vec::with_capacity(aggs.len());
     for agg in aggs {
         let col_idx = match &agg.column {
@@ -1450,21 +1050,20 @@ pub fn group_by(
     }
 
     let key_cols: Vec<&Column> = key_indices.iter().map(|&i| table.columns()[i].as_ref()).collect();
-    let map = build_group_map(table.height(), &key_cols, cancelled)?;
+    let groups = build_group_index(table.height(), &key_cols, cancelled)?;
 
     let mut raw_names = Vec::with_capacity(by.len() + aggs.len());
     let mut out_cols = Vec::with_capacity(by.len() + aggs.len());
 
     for &idx in &key_indices {
         raw_names.push(table.names()[idx].clone());
-        out_cols.push(Arc::new(table.columns()[idx].take(&map.first_row)?));
+        out_cols.push(Arc::new(gather_optional_rows(&table.columns()[idx], &groups.first_row, cancelled)?));
     }
 
     for (agg, col_idx) in resolved {
         raw_names.push(agg.output_name());
         let col_ref = col_idx.map(|i| table.columns()[i].as_ref());
-        let col =
-            aggregate_with_map(agg.kind, agg.column.as_deref(), col_ref, &map, &agg.separator, cancelled)?;
+        let col = aggregate(agg.kind, agg.column.as_deref(), col_ref, &groups, &agg.separator, cancelled)?;
         out_cols.push(Arc::new(col));
     }
 
@@ -1483,72 +1082,263 @@ mod tests {
         false
     }
 
-    /// Simple, obviously correct reference implementation of `group_by`
-    /// using `Table::group_key` and straightforward per-group loops.
-    fn ref_group_by(table: &Table, by: &[&str], aggs: &[Agg]) -> Result<Table, String> {
-        let key_indices: Vec<usize> = by.iter().map(|n| table.column_index(n)).collect::<Result<_, _>>()?;
-        let mut group_order: Vec<Vec<usize>> = Vec::new();
-        if key_indices.is_empty() {
-            group_order.push((0..table.height()).collect());
-        } else {
-            let mut map = HashMap::new();
-            for r in 0..table.height() {
-                let k = table.group_key(&key_indices, r);
-                let gid = *map.entry(k).or_insert_with(|| {
-                    let id = group_order.len();
-                    group_order.push(Vec::new());
-                    id
-                });
-                group_order[gid].push(r);
-            }
-        }
-        let mut raw_names = Vec::new();
-        let mut cols = Vec::new();
-        for &idx in &key_indices {
-            raw_names.push(table.names()[idx].clone());
-            let firsts: Vec<usize> = group_order.iter().map(|g| g[0]).collect();
-            cols.push(Arc::new(table.columns()[idx].take(&firsts)?));
-        }
-        for agg in aggs {
-            raw_names.push(agg.output_name());
-            let col_ref = match &agg.column {
-                Some(n) => Some(table.column(n)?.as_ref()),
-                None => None,
-            };
-            cols.push(Arc::new(aggregate_groups(
-                agg.kind,
-                agg.column.as_deref(),
-                col_ref,
-                &group_order,
-                &agg.separator,
-                &never_cancelled,
-            )?));
-        }
-        let (names, _, _) = normalize_column_names(raw_names);
-        Table::from_columns(names, cols)
+    fn hash_one<T: Hash>(value: T) -> u64 {
+        FastBuildHasher.hash_one(&value)
     }
 
-    fn assert_columns_close(actual: &Column, expected: &Column, label: &str) {
-        assert_eq!(actual.len(), expected.len(), "{label}: length mismatch");
-        assert_eq!(actual.dtype(), expected.dtype(), "{label}: dtype mismatch");
-        for r in 0..actual.len() {
-            match (actual, expected) {
-                (Column::Float(a), Column::Float(b)) => match (a[r], b[r]) {
-                    (None, None) => {}
-                    (Some(x), Some(y)) if x.is_nan() && y.is_nan() => {}
-                    (Some(x), Some(y)) if x == 0.0 && y == 0.0 => {}
-                    (Some(x), Some(y)) if x == y => {}
-                    (Some(x), Some(y)) => {
-                        let denom = x.abs().max(y.abs()).max(1e-12);
-                        assert!(
-                            (x - y).abs() / denom <= 1e-12,
-                            "{label} row {r}: actual={x:?}, expected={y:?}"
-                        );
+    /// Reference single-group calculation using simple loops directly over row slices.
+    fn ref_agg(
+        kind: AggKind,
+        col_name: Option<&str>,
+        col: Option<&Column>,
+        rows: &[usize],
+        sep: &str,
+    ) -> Value {
+        match kind {
+            AggKind::Count => match col {
+                None => Value::Int(rows.len() as i64),
+                Some(c) => Value::Int(rows.iter().filter(|&&r| !c.is_null(r)).count() as i64),
+            },
+            AggKind::CountDistinct => {
+                let c = col.unwrap();
+                let mut set = HashSet::new();
+                for &r in rows {
+                    if !c.is_null(r) {
+                        set.insert(c.group_key(r));
                     }
-                    other => panic!("{label} row {r}: {other:?}"),
-                },
-                _ => assert_eq!(actual.value(r), expected.value(r), "{label} row {r}"),
+                }
+                Value::Int(set.len() as i64)
             }
+            AggKind::Sum => match col.unwrap() {
+                Column::Int(v) => {
+                    let vals: Vec<i64> = rows.iter().filter_map(|&r| v[r]).collect();
+                    if vals.is_empty() {
+                        Value::None
+                    } else {
+                        let s: i128 = vals.into_iter().map(i128::from).sum();
+                        Value::Int(finalize_int_sum(col_name.unwrap_or(""), s, true).unwrap().unwrap())
+                    }
+                }
+                Column::Bool(v) => {
+                    let vals: Vec<bool> = rows.iter().filter_map(|&r| v[r]).collect();
+                    if vals.is_empty() {
+                        Value::None
+                    } else {
+                        Value::Int(vals.into_iter().filter(|&b| b).count() as i64)
+                    }
+                }
+                Column::Float(v) => {
+                    let mut acc: Option<f64> = None;
+                    for &r in rows {
+                        if let Some(x) = v[r] {
+                            acc = Some(acc.map_or(x, |s| s + x));
+                        }
+                    }
+                    acc.map_or(Value::None, Value::Float)
+                }
+                _ => unreachable!(),
+            },
+            AggKind::Mean => match col.unwrap() {
+                Column::Int(v) => {
+                    let vals: Vec<i128> = rows.iter().filter_map(|&r| v[r].map(i128::from)).collect();
+                    if vals.is_empty() {
+                        Value::None
+                    } else {
+                        Value::Float(vals.iter().sum::<i128>() as f64 / vals.len() as f64)
+                    }
+                }
+                Column::Bool(v) => {
+                    let vals: Vec<f64> =
+                        rows.iter().filter_map(|&r| v[r].map(|b| if b { 1.0 } else { 0.0 })).collect();
+                    if vals.is_empty() {
+                        Value::None
+                    } else {
+                        Value::Float(vals.iter().sum::<f64>() / vals.len() as f64)
+                    }
+                }
+                Column::Float(v) => {
+                    let vals: Vec<f64> = rows.iter().filter_map(|&r| v[r]).collect();
+                    if vals.is_empty() {
+                        Value::None
+                    } else {
+                        Value::Float(vals.iter().sum::<f64>() / vals.len() as f64)
+                    }
+                }
+                _ => unreachable!(),
+            },
+            AggKind::Median => match col.unwrap() {
+                Column::Int(v) => {
+                    let mut vals: Vec<i64> = rows.iter().filter_map(|&r| v[r]).collect();
+                    vals.sort();
+                    if vals.is_empty() {
+                        Value::None
+                    } else if vals.len() % 2 == 1 {
+                        Value::Float(vals[vals.len() / 2] as f64)
+                    } else {
+                        let m = vals.len() / 2;
+                        Value::Float((i128::from(vals[m - 1]) + i128::from(vals[m])) as f64 / 2.0)
+                    }
+                }
+                Column::Float(v) => {
+                    let mut vals: Vec<f64> = rows.iter().filter_map(|&r| v[r]).collect();
+                    vals.sort_by(|&a, &b| cmp_floats(a, b));
+                    if vals.is_empty() {
+                        Value::None
+                    } else if vals.len() % 2 == 1 {
+                        Value::Float(vals[vals.len() / 2])
+                    } else {
+                        let m = vals.len() / 2;
+                        let (lo, hi) = (vals[m - 1], vals[m]);
+                        Value::Float(if lo == hi { lo } else { lo / 2.0 + hi / 2.0 })
+                    }
+                }
+                Column::Bool(v) => {
+                    let mut vals: Vec<u8> = rows.iter().filter_map(|&r| v[r].map(u8::from)).collect();
+                    vals.sort();
+                    if vals.is_empty() {
+                        Value::None
+                    } else if vals.len() % 2 == 1 {
+                        Value::Float(f64::from(vals[vals.len() / 2]))
+                    } else {
+                        let m = vals.len() / 2;
+                        Value::Float(f64::from(vals[m - 1] + vals[m]) / 2.0)
+                    }
+                }
+                _ => unreachable!(),
+            },
+            AggKind::Std => {
+                let vals: Vec<f64> = match col.unwrap() {
+                    Column::Int(v) => rows.iter().filter_map(|&r| v[r].map(|x| x as f64)).collect(),
+                    Column::Float(v) => rows.iter().filter_map(|&r| v[r]).collect(),
+                    Column::Bool(v) => {
+                        rows.iter().filter_map(|&r| v[r].map(|b| if b { 1.0 } else { 0.0 })).collect()
+                    }
+                    _ => unreachable!(),
+                };
+                if vals.len() < 2 {
+                    Value::None
+                } else {
+                    let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+                    let var =
+                        vals.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (vals.len() - 1) as f64;
+                    Value::Float(var.sqrt())
+                }
+            }
+            AggKind::Min | AggKind::Max => {
+                let c = col.unwrap();
+                let mut best: Option<usize> = None;
+                for &r in rows {
+                    if c.is_null(r) {
+                        continue;
+                    }
+                    best = Some(match best {
+                        None => r,
+                        Some(cur) => {
+                            let ord = c.cmp_rows(r, cur, false, false);
+                            if (kind == AggKind::Max && ord == std::cmp::Ordering::Greater)
+                                || (kind == AggKind::Min && ord == std::cmp::Ordering::Less)
+                            {
+                                r
+                            } else {
+                                cur
+                            }
+                        }
+                    });
+                }
+                best.map_or(Value::None, |r| c.value(r))
+            }
+            AggKind::First => rows.first().map_or(Value::None, |&r| col.unwrap().value(r)),
+            AggKind::Last => rows.last().map_or(Value::None, |&r| col.unwrap().value(r)),
+            AggKind::JoinText => {
+                let c = col.unwrap();
+                let parts: Vec<String> = rows.iter().filter_map(|&r| c.text(r)).collect();
+                if parts.is_empty() { Value::None } else { Value::str(parts.join(sep)) }
+            }
+        }
+    }
+
+    fn assert_values_close(actual: &Value, expected: &Value, label: &str) {
+        match (actual, expected) {
+            (Value::Float(a), Value::Float(b)) => {
+                if a.is_nan() && b.is_nan() {
+                    return;
+                }
+                if *a == 0.0 && *b == 0.0 {
+                    return;
+                }
+                let denom = a.abs().max(b.abs()).max(1e-12);
+                assert!((a - b).abs() / denom <= 1e-12, "{label}: actual={a:?}, expected={b:?}");
+            }
+            (a, b) => assert_eq!(a, b, "{label}"),
+        }
+    }
+
+    #[test]
+    fn fast_hasher_mixes_float_integers_and_power_of_two_multiples() {
+        let mut float_low16 = HashSet::new();
+        let mut int_low16 = HashSet::new();
+        for i in 0..100_000_i64 {
+            let f_bits = canonical_float_bits(i as f64);
+            float_low16.insert(hash_one(f_bits) & 0xFFFF);
+            let big = i << 40;
+            int_low16.insert(hash_one(big) & 0xFFFF);
+        }
+        // Ideal random draw of 100k into 65,536 buckets hits ~51,328 distinct values.
+        assert!(
+            float_low16.len() > 40_000,
+            "poor low-16-bit distribution for Float whole numbers: {} distinct",
+            float_low16.len()
+        );
+        assert!(
+            int_low16.len() > 40_000,
+            "poor low-16-bit distribution for multiples of 2^40: {} distinct",
+            int_low16.len()
+        );
+    }
+
+    #[test]
+    fn median_of_large_floats_does_not_overflow() {
+        let t =
+            Table::new(vec!["x".into()], vec![Column::Float(vec![Some(f64::MAX), Some(f64::MAX)])]).unwrap();
+        let out = group_by(&t, &[], &[Agg::new("x", AggKind::Median)], &never_cancelled).unwrap();
+        assert_eq!(out.columns()[0].value(0), Value::Float(f64::MAX));
+    }
+
+    #[test]
+    fn empty_group_in_group_index_returns_empty_group_values() {
+        let col = Column::Int(vec![Some(10), Some(20)]);
+        // Group 0 has rows [0, 1], group 1 has NO rows (for example an empty Pivot cell).
+        let idx = GroupIndex::from_row_groups(2, vec![0, 0]).unwrap();
+        assert_eq!(idx.first_row, vec![Some(0), None]);
+        assert_eq!(idx.last_row, vec![Some(1), None]);
+        assert_eq!(idx.counts, vec![2, 0]);
+        assert_eq!(
+            aggregate(AggKind::Count, None, None, &idx, "", &never_cancelled).unwrap().value(1),
+            Value::Int(0)
+        );
+        assert_eq!(
+            aggregate(AggKind::Count, Some("x"), Some(&col), &idx, "", &never_cancelled).unwrap().value(1),
+            Value::Int(0)
+        );
+        assert_eq!(
+            aggregate(AggKind::CountDistinct, Some("x"), Some(&col), &idx, "", &never_cancelled)
+                .unwrap()
+                .value(1),
+            Value::Int(0)
+        );
+        for kind in [
+            AggKind::Sum,
+            AggKind::Mean,
+            AggKind::Median,
+            AggKind::Min,
+            AggKind::Max,
+            AggKind::First,
+            AggKind::Last,
+            AggKind::Std,
+            AggKind::JoinText,
+        ] {
+            let res = aggregate(kind, Some("x"), Some(&col), &idx, ",", &never_cancelled).unwrap();
+            assert!(res.is_null(1), "{kind:?} should be missing for empty group");
         }
     }
 
@@ -1564,11 +1354,15 @@ mod tests {
             ],
         )
         .unwrap();
-        let out = group_by(&t, &["k"], &[Agg::count_rows(), Agg::new("v", AggKind::Sum)], &never_cancelled)
-            .unwrap();
-        assert_eq!(out.names(), ["k", "count of rows", "sum of v"]);
+        let out = group_by(
+            &t,
+            &["k"],
+            &[Agg::count_rows(), Agg::new("v", AggKind::Sum), Agg::new("v", AggKind::CountDistinct)],
+            &never_cancelled,
+        )
+        .unwrap();
+        assert_eq!(out.names(), ["k", "count of rows", "sum of v", "different values of v"]);
         assert_eq!(out.height(), 4);
-        // Group order follows first appearance: 0.0, NaN, missing, 1.0.
         let Column::Float(ks) = out.columns()[0].as_ref() else { unreachable!() };
         assert_eq!(ks[0], Some(-0.0));
         assert!(ks[1].unwrap().is_nan());
@@ -1730,7 +1524,6 @@ mod tests {
             &never_cancelled,
         )
         .unwrap();
-        // Group 1: [1.0, NaN, 3.0] -> sorted [1.0, 3.0, NaN]
         assert!(matches!(out.columns()[1].value(0), Value::Float(f) if f.is_nan()));
         assert!(matches!(out.columns()[2].value(0), Value::Float(f) if f.is_nan()));
         assert_eq!(out.columns()[3].value(0), Value::Float(3.0));
@@ -1738,12 +1531,9 @@ mod tests {
         assert!(matches!(out.columns()[5].value(0), Value::Float(f) if f.is_nan()));
         assert!(matches!(out.columns()[6].value(0), Value::Float(f) if f.is_nan()));
         assert_eq!(out.columns()[7].value(0), Value::Int(3));
-        // Group 2: [1.0, NaN] -> median (1.0 + NaN)/2 = NaN
         assert!(matches!(out.columns()[3].value(1), Value::Float(f) if f.is_nan()));
-        // Group 3: single value [5.0] -> std is missing (N - 1 = 0).
         assert!(out.columns()[6].is_null(2));
 
-        // Check N - 1 sample std on [2, 4, 4, 4, 5, 5, 7, 9] -> sqrt(32/7).
         let t2 = Table::new(
             vec!["x".into()],
             vec![Column::Int(vec![Some(2), Some(4), Some(4), Some(4), Some(5), Some(5), Some(7), Some(9)])],
@@ -1850,7 +1640,7 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.contains("cancelled"), "{err}");
-        assert!(calls.get() == 2);
+        assert_eq!(calls.get(), 2);
     }
 
     struct Rng(u64);
@@ -1939,6 +1729,22 @@ mod tests {
                 2 => &["kf"],
                 _ => &["ki", "kf"],
             };
+            let key_indices: Vec<usize> = by_choice.iter().map(|n| t.column_index(n).unwrap()).collect();
+            let mut group_order: Vec<Vec<usize>> = Vec::new();
+            if key_indices.is_empty() {
+                group_order.push((0..t.height()).collect());
+            } else {
+                let mut map = HashMap::new();
+                for r in 0..t.height() {
+                    let k = t.group_key(&key_indices, r);
+                    let gid = *map.entry(k).or_insert_with(|| {
+                        let id = group_order.len();
+                        group_order.push(Vec::new());
+                        id
+                    });
+                    group_order[gid].push(r);
+                }
+            }
             let aggs = vec![
                 Agg::count_rows(),
                 Agg::new("vi", AggKind::Count),
@@ -1964,15 +1770,18 @@ mod tests {
                 Agg::join_text("vf", ", "),
             ];
             let actual = group_by(&t, by_choice, &aggs, &never_cancelled).unwrap();
-            let expected = ref_group_by(&t, by_choice, &aggs).unwrap();
-            assert_eq!(actual.names(), expected.names(), "trial {trial}");
-            assert_eq!(actual.height(), expected.height(), "trial {trial}");
-            for c in 0..actual.width() {
-                assert_columns_close(
-                    &actual.columns()[c],
-                    &expected.columns()[c],
-                    &format!("trial {trial} col {}", actual.names()[c]),
-                );
+            assert_eq!(actual.height(), group_order.len(), "trial {trial}");
+            for (ai, agg) in aggs.iter().enumerate() {
+                let col_out = &actual.columns()[key_indices.len() + ai];
+                let col_in = agg.column.as_deref().map(|n| t.column(n).unwrap().as_ref());
+                for (gid, rows) in group_order.iter().enumerate() {
+                    let exp = ref_agg(agg.kind, agg.column.as_deref(), col_in, rows, &agg.separator);
+                    assert_values_close(
+                        &col_out.value(gid),
+                        &exp,
+                        &format!("trial {trial} agg {} gid {gid}", actual.names()[key_indices.len() + ai]),
+                    );
+                }
             }
         }
     }

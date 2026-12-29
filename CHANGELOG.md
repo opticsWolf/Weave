@@ -5,13 +5,6 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
-### Table group and join calculations
-
-- Added the underlying calculations for **Group** (`weave_nodes_table::group`) and **Join Tables**
-  (`weave_nodes_table::join`), with reusable aggregation functions for **Pivot**, exact
-  integer/float join matching, overflow-free result row counting before allocating memory,
-  cancellation checks, and a standalone `tools/table-compare` check against Polars.
-
 ### Shared table type and table repairs
 
 - Moved the native table type to `weave-core` as `weave_core::table::Table` (renaming the

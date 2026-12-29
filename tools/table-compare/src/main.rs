@@ -26,10 +26,6 @@ const INTENTIONAL_DIFFERENCES: &[(&str, &str)] = &[
         "Right join key column position",
         "Weave keeps left columns first; Polars 0.55.2 places coalesced key at right column's position.",
     ),
-    (
-        "Anti join right columns",
-        "Per spec Weave includes all-missing right columns; Polars 0.55.2 returns only left columns.",
-    ),
     ("Sum, average, standard deviation of Float", "Compared with a relative tolerance of 1e-9."),
 ];
 
@@ -299,16 +295,38 @@ fn check_sort(rng: &mut Rng, trial: usize) -> Result<(), String> {
 
 fn check_group_by(rng: &mut Rng, trial: usize) -> Result<(), String> {
     let n = 1 + rng.pick(60);
-    let k: Vec<Option<i64>> = (0..n)
+    let ki: Vec<Option<i64>> = (0..n)
         .map(|_| match rng.pick(5) {
             0 => None,
             x => Some(x as i64 - 2),
         })
         .collect();
+    let ks: Vec<Option<Arc<str>>> = (0..n)
+        .map(|_| match rng.pick(5) {
+            0 => None,
+            1 => Some(Arc::from("alpha")),
+            2 => Some(Arc::from("beta")),
+            3 => Some(Arc::from("")),
+            _ => Some(Arc::from("é")),
+        })
+        .collect();
+    // Float key includes -0.0 and NaN (NaN is allowed in group keys).
+    let kf: Vec<Option<f64>> = (0..n)
+        .map(|_| match rng.pick(7) {
+            0 => None,
+            1 => Some(-0.0),
+            2 => Some(0.0),
+            3 => Some(f64::NAN),
+            4 => Some(1.5),
+            5 => Some(-2.5),
+            _ => Some(f64::from_bits(0x7ff8_0000_0000_0007)),
+        })
+        .collect();
     let vi: Vec<Option<i64>> = (0..n)
         .map(|_| if rng.pick(4) == 0 { None } else { Some((rng.next_u64() % 100) as i64 - 50) })
         .collect();
-    // Avoid NaN and all-null groups in the randomized check (both measured/noted separately).
+    // Avoid NaN inside the aggregated Float value column for min/max comparison
+    // (Polars 0.55.2 ignores NaN in max, measured separately below).
     let vf: Vec<Option<f64>> = (0..n)
         .map(|_| match rng.pick(5) {
             0 => None,
@@ -318,16 +336,17 @@ fn check_group_by(rng: &mut Rng, trial: usize) -> Result<(), String> {
         })
         .collect();
     let vs: Vec<Option<Arc<str>>> = (0..n)
-        .map(|_| match rng.pick(4) {
+        .map(|_| match rng.pick(5) {
             0 => None,
             1 => Some(Arc::from("x")),
             2 => Some(Arc::from("y")),
+            3 => Some(Arc::from("A")),
             _ => Some(Arc::from("")),
         })
         .collect();
     let t = WTable::new(
-        vec!["k".into(), "vi".into(), "vf".into(), "vs".into()],
-        vec![WCol::Int(k), WCol::Int(vi), WCol::Float(vf), WCol::Str(vs)],
+        vec!["ki".into(), "ks".into(), "kf".into(), "vi".into(), "vf".into(), "vs".into()],
+        vec![WCol::Int(ki), WCol::Str(ks), WCol::Float(kf), WCol::Int(vi), WCol::Float(vf), WCol::Str(vs)],
     )?;
     let aggs = vec![
         Agg::count_rows().with_name("n_rows"),
@@ -341,70 +360,83 @@ fn check_group_by(rng: &mut Rng, trial: usize) -> Result<(), String> {
         Agg::new("vf", AggKind::Median).with_name("med_vf"),
         Agg::new("vi", AggKind::Min).with_name("min_vi"),
         Agg::new("vi", AggKind::Max).with_name("max_vi"),
+        Agg::new("vf", AggKind::Min).with_name("min_vf"),
+        Agg::new("vf", AggKind::Max).with_name("max_vf"),
+        Agg::new("vs", AggKind::Min).with_name("min_vs"),
+        Agg::new("vs", AggKind::Max).with_name("max_vs"),
         Agg::new("vi", AggKind::First).with_name("first_vi"),
         Agg::new("vi", AggKind::Last).with_name("last_vi"),
         Agg::new("vi", AggKind::Std).with_name("std_vi"),
         Agg::new("vf", AggKind::Std).with_name("std_vf"),
         Agg::join_text("vs", ",").with_name("join_vs"),
     ];
-    let w_out = w_group_by(&t, &["k"], &aggs, &never)?;
+    let key_sets: &[(&str, &[&str])] =
+        &[("int", &["ki"]), ("text", &["ks"]), ("float", &["kf"]), ("float+text", &["kf", "ks"])];
     let df = to_polars_df(&t);
-    let p_out = df
-        .lazy()
-        .group_by_stable([col("k")])
-        .agg([
-            len().alias("n_rows"),
-            col("vi").count().alias("cnt_vi"),
-            col("vi").drop_nulls().n_unique().alias("nd_vi"),
-            col("vi").sum().alias("sum_vi"),
-            col("vf").sum().alias("sum_vf"),
-            col("vi").mean().alias("mean_vi"),
-            col("vf").mean().alias("mean_vf"),
-            col("vi").median().alias("med_vi"),
-            col("vf").median().alias("med_vf"),
-            col("vi").min().alias("min_vi"),
-            col("vi").max().alias("max_vi"),
-            col("vi").first().alias("first_vi"),
-            col("vi").last().alias("last_vi"),
-            col("vi").std(1).alias("std_vi"),
-            col("vf").std(1).alias("std_vf"),
-            col("vs").str().join(",", true).alias("join_vs"),
-        ])
-        .collect()
-        .map_err(|e| e.to_string())?;
+    for &(klabel, by) in key_sets {
+        let w_out = w_group_by(&t, by, &aggs, &never)?;
+        let by_exprs: Vec<Expr> = by.iter().map(|&k| col(k)).collect();
+        let p_out = df
+            .clone()
+            .lazy()
+            .group_by_stable(by_exprs)
+            .agg([
+                len().alias("n_rows"),
+                col("vi").count().alias("cnt_vi"),
+                col("vi").drop_nulls().n_unique().alias("nd_vi"),
+                col("vi").sum().alias("sum_vi"),
+                col("vf").sum().alias("sum_vf"),
+                col("vi").mean().alias("mean_vi"),
+                col("vf").mean().alias("mean_vf"),
+                col("vi").median().alias("med_vi"),
+                col("vf").median().alias("med_vf"),
+                col("vi").min().alias("min_vi"),
+                col("vi").max().alias("max_vi"),
+                col("vf").min().alias("min_vf"),
+                col("vf").max().alias("max_vf"),
+                col("vs").min().alias("min_vs"),
+                col("vs").max().alias("max_vs"),
+                col("vi").first().alias("first_vi"),
+                col("vi").last().alias("last_vi"),
+                col("vi").std(1).alias("std_vi"),
+                col("vf").std(1).alias("std_vf"),
+                col("vs").str().join(",", true).alias("join_vs"),
+            ])
+            .collect()
+            .map_err(|e| e.to_string())?;
 
-    // Check every column, skipping intentional all-missing sum difference (Weave=null, Polars=0).
-    if w_out.height() != p_out.height() || w_out.width() != p_out.width() {
-        return Err(format!(
-            "group_by trial {trial}: shape mismatch Weave={}x{} Polars={}x{}",
-            w_out.height(),
-            w_out.width(),
-            p_out.height(),
-            p_out.width()
-        ));
-    }
-    for c in 0..w_out.width() {
-        let cname = &w_out.names()[c];
-        let is_float_tol = matches!(cname.as_str(), "sum_vf" | "mean_vi" | "mean_vf" | "std_vi" | "std_vf");
-        let tol = if is_float_tol { FLOAT_REL_TOL } else { 0.0 };
-        for r in 0..w_out.height() {
-            let a = read_w_cell(&w_out.columns()[c], r);
-            let b = read_p_cell(&p_out.columns()[c], r);
-            // Intentional difference: sum of an all-missing group is null in Weave, 0 in Polars.
-            if matches!(cname.as_str(), "sum_vi" | "sum_vf")
-                && matches!(a, Cell::Null)
-                && matches!(b, Cell::Int(0) | Cell::Float(0.0))
-            {
-                continue;
-            }
-            // Intentional difference: join_text of an all-missing group is null in Weave, "" in Polars.
-            if cname == "join_vs" && matches!(a, Cell::Null) && matches!(&b, Cell::Str(s) if s.is_empty()) {
-                continue;
-            }
-            if !cells_equal(&a, &b, tol) {
-                return Err(format!(
-                    "group_by trial {trial}: mismatch at col {cname} row {r}: Weave={a:?} Polars={b:?}"
-                ));
+        if w_out.height() != p_out.height() || w_out.width() != p_out.width() {
+            return Err(format!(
+                "group_by ({klabel}) trial {trial}: shape mismatch Weave={}x{} Polars={}x{}",
+                w_out.height(),
+                w_out.width(),
+                p_out.height(),
+                p_out.width()
+            ));
+        }
+        for c in 0..w_out.width() {
+            let cname = &w_out.names()[c];
+            let is_float_tol =
+                matches!(cname.as_str(), "sum_vf" | "mean_vi" | "mean_vf" | "std_vi" | "std_vf");
+            let tol = if is_float_tol { FLOAT_REL_TOL } else { 0.0 };
+            for r in 0..w_out.height() {
+                let a = read_w_cell(&w_out.columns()[c], r);
+                let b = read_p_cell(&p_out.columns()[c], r);
+                if matches!(cname.as_str(), "sum_vi" | "sum_vf")
+                    && matches!(a, Cell::Null)
+                    && matches!(b, Cell::Int(0) | Cell::Float(0.0))
+                {
+                    continue;
+                }
+                if cname == "join_vs" && matches!(a, Cell::Null) && matches!(&b, Cell::Str(s) if s.is_empty())
+                {
+                    continue;
+                }
+                if !cells_equal(&a, &b, tol) {
+                    return Err(format!(
+                        "group_by ({klabel}) trial {trial}: mismatch at col {cname} row {r}: Weave={a:?} Polars={b:?}"
+                    ));
+                }
             }
         }
     }
@@ -416,13 +448,37 @@ fn check_join(rng: &mut Rng, trial: usize) -> Result<(), String> {
     let nr = rng.pick(25);
     let make = |rng: &mut Rng, n: usize, pfx: &str| {
         WTable::new(
-            vec!["k".into(), "v".into()],
+            vec!["ki".into(), "ks".into(), "kf".into(), "v".into()],
             vec![
                 WCol::Int(
                     (0..n)
                         .map(|_| match rng.pick(6) {
                             0 => None,
                             x => Some(x as i64 - 2),
+                        })
+                        .collect(),
+                ),
+                WCol::Str(
+                    (0..n)
+                        .map(|_| match rng.pick(4) {
+                            0 => None,
+                            1 => Some(Arc::from("a")),
+                            2 => Some(Arc::from("b")),
+                            _ => Some(Arc::from("")),
+                        })
+                        .collect(),
+                ),
+                // Float join keys include -0.0; omit NaN because NaN join matching
+                // is an intentional difference measured separately below.
+                WCol::Float(
+                    (0..n)
+                        .map(|_| match rng.pick(6) {
+                            0 => None,
+                            1 => Some(-0.0),
+                            2 => Some(0.0),
+                            3 => Some(1.0),
+                            4 => Some(2.0),
+                            _ => Some(-1.0),
                         })
                         .collect(),
                 ),
@@ -436,37 +492,43 @@ fn check_join(rng: &mut Rng, trial: usize) -> Result<(), String> {
     let ldf = to_polars_df(&left);
     let rdf = to_polars_df(&right);
 
-    for (wkind, pkind, name) in [
-        (JoinKind::Inner, JoinType::Inner, "inner"),
-        (JoinKind::Left, JoinType::Left, "left"),
-        (JoinKind::Right, JoinType::Right, "right"),
-        (JoinKind::Full, JoinType::Full, "full"),
-        (JoinKind::Anti, JoinType::Anti, "anti"),
-    ] {
-        let w_out =
-            w_join_tables(&left, &right, &[("k", "k")], wkind, "_right", DEFAULT_MAX_JOIN_ROWS, &never)?
-                .table;
-        let mut args = JoinArgs::new(pkind).with_coalesce(JoinCoalesce::CoalesceColumns);
-        args.nulls_equal = false;
-        args.maintain_order = if wkind == JoinKind::Right {
-            MaintainOrderJoin::RightLeft
-        } else {
-            MaintainOrderJoin::LeftRight
-        };
-        let mut lp = ldf.clone().lazy().join(rdf.clone().lazy(), [col("k")], [col("k")], args);
-        if wkind != JoinKind::Anti {
-            // Polars Right join places the coalesced key column at the right
-            // table's position; align by name so values and row order are checked.
-            lp = lp.select(w_out.names().iter().map(|n| col(n.as_str())).collect::<Vec<_>>());
+    let key_sets: &[(&str, &[(&str, &str)])] = &[
+        ("int", &[("ki", "ki")]),
+        ("text", &[("ks", "ks")]),
+        ("float", &[("kf", "kf")]),
+        ("float+text", &[("kf", "kf"), ("ks", "ks")]),
+    ];
+
+    for &(klabel, keys) in key_sets {
+        let l_exprs: Vec<Expr> = keys.iter().map(|&(l, _)| col(l)).collect();
+        let r_exprs: Vec<Expr> = keys.iter().map(|&(_, r)| col(r)).collect();
+        for (wkind, pkind, name) in [
+            (JoinKind::Inner, JoinType::Inner, "inner"),
+            (JoinKind::Left, JoinType::Left, "left"),
+            (JoinKind::Right, JoinType::Right, "right"),
+            (JoinKind::Full, JoinType::Full, "full"),
+            (JoinKind::Anti, JoinType::Anti, "anti"),
+        ] {
+            let w_out =
+                w_join_tables(&left, &right, keys, wkind, "_right", DEFAULT_MAX_JOIN_ROWS, &never)?.table;
+            let mut args = JoinArgs::new(pkind).with_coalesce(JoinCoalesce::CoalesceColumns);
+            args.nulls_equal = false;
+            args.maintain_order = if wkind == JoinKind::Right {
+                MaintainOrderJoin::RightLeft
+            } else {
+                MaintainOrderJoin::LeftRight
+            };
+            let p_out = ldf
+                .clone()
+                .lazy()
+                .join(rdf.clone().lazy(), l_exprs.clone(), r_exprs.clone(), args)
+                // Polars Right join places the coalesced key column at the right
+                // table's position; align by name so values and row order are checked.
+                .select(w_out.names().iter().map(|n| col(n.as_str())).collect::<Vec<_>>())
+                .collect()
+                .map_err(|e| e.to_string())?;
+            cmp_tables(&format!("join {name} ({klabel}) trial {trial}"), &w_out, &p_out, &[])?;
         }
-        let p_out = lp.collect().map_err(|e| e.to_string())?;
-        let w_cmp = if wkind == JoinKind::Anti {
-            let left_names: Vec<&str> = left.names().iter().map(String::as_str).collect();
-            w_out.select_columns(&left_names)?
-        } else {
-            w_out
-        };
-        cmp_tables(&format!("join {name} trial {trial}"), &w_cmp, &p_out, &[])?;
     }
     Ok(())
 }
@@ -474,7 +536,6 @@ fn check_join(rng: &mut Rng, trial: usize) -> Result<(), String> {
 fn measure_nan_and_signed_zero() {
     println!("\n=== Measured Polars 0.55.2 behavior for NaN, -0.0, and all-missing ===");
 
-    // Sort with NaN and -0.0
     let s_df = df!(
         "x" => &[None, Some(f64::NAN), Some(f64::INFINITY), Some(1.0), Some(-0.0), Some(0.0), Some(-1.0)],
         "tag" => &["null", "nan", "inf", "1", "-0.0", "+0.0", "-1"],
@@ -505,7 +566,6 @@ fn measure_nan_and_signed_zero() {
     println!("| Sort (asc, nulls_last=true) | {:?} |", tags(&asc));
     println!("| Sort (desc, nulls_last=true) | {:?} |", tags(&desc));
 
-    // Filter with NaN and -0.0
     let f_df = df!("x" => &[None, Some(f64::NAN), Some(-0.0), Some(0.0), Some(1.0)]).unwrap();
     let count_match = |pred: Expr| -> usize { f_df.clone().lazy().filter(pred).collect().unwrap().height() };
     println!(
@@ -527,7 +587,6 @@ fn measure_nan_and_signed_zero() {
     println!("| Filter x.is_nan() | {} rows |", count_match(col("x").is_nan()));
     println!("| Filter x.is_null() | {} rows |", count_match(col("x").is_null()));
 
-    // Group by key with NaN, -0.0, +0.0, null
     let g_df = df!(
         "k" => &[Some(-0.0), Some(0.0), Some(f64::NAN), Some(f64::NAN), None, None],
         "v" => &[1i64, 2, 3, 4, 5, 6],
@@ -536,7 +595,6 @@ fn measure_nan_and_signed_zero() {
     let g_res = g_df.lazy().group_by_stable([col("k")]).agg([len().alias("n")]).collect().unwrap();
     println!("| Group by [-0.0, +0.0, NaN, NaN, null, null] | {} groups |", g_res.height());
 
-    // Join on NaN, -0.0, +0.0, null
     let jl = df!("k" => &[Some(-0.0), Some(f64::NAN), None]).unwrap();
     let jr = df!("k" => &[Some(0.0), Some(f64::NAN), None]).unwrap();
     let j_res =
@@ -546,7 +604,6 @@ fn measure_nan_and_signed_zero() {
         (0..j_res.height()).map(|r| format!("{:?}", j_res.column("k").unwrap().get(r).unwrap())).collect();
     println!("| Join inner matched keys | {:?} |", j_res_vals);
 
-    // Aggregations with NaN
     let a_df = df!("x" => &[Some(1.0), Some(f64::NAN), Some(3.0)]).unwrap();
     let a_res = a_df
         .lazy()
@@ -564,7 +621,6 @@ fn measure_nan_and_signed_zero() {
         println!("| Agg {name} on [1.0, NaN, 3.0] | {:?} |", a_res.column(name).unwrap().get(0).unwrap());
     }
 
-    // All-null group
     let n_df = df!(
         "g" => &["a", "a"],
         "i" => &[None::<i64>, None],
