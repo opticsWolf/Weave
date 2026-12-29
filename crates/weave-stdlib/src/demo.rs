@@ -18,7 +18,7 @@ fn float(v: &Value) -> Result<f64, KernelError> {
     py::float(v).map_err(KernelError::new)
 }
 
-// --- CountdownTimerNode ---------------------------------------------------
+// --- CountdownTimer ---------------------------------------------------
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -106,7 +106,7 @@ fn format_time(seconds: f64) -> String {
     format!("{mins:02}:{secs:05.2} left")
 }
 
-/// `CountdownTimerNode`: start, pause and stop a timer that streams its
+/// `CountdownTimer`: start, pause and stop a timer that streams its
 /// remaining time and progress while it runs.
 #[derive(Default)]
 pub struct CountdownTimer {
@@ -163,9 +163,9 @@ impl Kernel for CountdownTimer {
     }
 }
 
-// --- LongRunningTaskNode --------------------------------------------------
+// --- LongRunningTask --------------------------------------------------
 
-/// `LongRunningTaskNode`: sleeps for a while, reporting progress, then
+/// `LongRunningTask`: sleeps for a while, reporting progress, then
 /// passes its input through (or fails on purpose).
 #[derive(Default)]
 pub struct LongRunningTask;
@@ -196,7 +196,7 @@ impl Kernel for LongRunningTask {
         if fail_at_end {
             ctx.display("status_text", Value::str("Failed ⚠"));
             return Err(KernelError::new(format!(
-                "LongRunningTaskNode: intentional failure after {duration:.1}s"
+                "LongRunningTask: intentional failure after {duration:.1}s"
             )));
         }
         ctx.display("status_text", Value::str("Done ✓"));
@@ -206,7 +206,7 @@ impl Kernel for LongRunningTask {
 }
 
 pub(crate) fn entries() -> Vec<Entry> {
-    vec![entry::<CountdownTimer>("CountdownTimerNode"), entry::<LongRunningTask>("LongRunningTaskNode")]
+    vec![entry::<CountdownTimer>("CountdownTimer"), entry::<LongRunningTask>("LongRunningTask")]
 }
 
 #[cfg(test)]

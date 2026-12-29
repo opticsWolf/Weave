@@ -135,8 +135,8 @@ pub(crate) fn code_structure(kind: &str, facts: &Json) -> Json {
         })
     };
     let control = match kind {
-        "CodeDisplayNode" => display("rendered_code", "code"),
-        "CodeDiffNode" => display("rendered_diff", "diff"),
+        "CodeDisplay" => display("rendered_code", "code"),
+        "CodeDiff" => display("rendered_diff", "diff"),
         _ => json!({
             "datatype": "string", "debounce_ms": 100, "default": "", "description": "", "kind": "code",
             "label": null, "language": lang, "name": "internal_code", "persisted": true, "role": "INTERNAL",
@@ -145,8 +145,7 @@ pub(crate) fn code_structure(kind: &str, facts: &Json) -> Json {
     json!({"controls": [control], "inputs": [], "outputs": []})
 }
 
-pub(crate) const CODE_KINDS: [&str; 4] =
-    ["CodeDisplayNode", "CodeInputNode", "CodeEditInputNode", "CodeDiffNode"];
+pub(crate) const CODE_KINDS: [&str; 4] = ["CodeDisplay", "CodeInput", "CodeEdit", "CodeDiff"];
 
 struct LanguageHooks {
     kind: &'static str,
@@ -206,7 +205,7 @@ impl Overwrite {
     }
 }
 
-/// `CodeDisplayNode`: shows the code; passes it and the language on.
+/// `CodeDisplay`: shows the code; passes it and the language on.
 #[derive(Default)]
 pub struct CodeDisplay;
 impl Kernel for CodeDisplay {
@@ -216,11 +215,11 @@ impl Kernel for CodeDisplay {
         out([("code", Value::str(code)), ("language", Value::str(language_of(inputs)))])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
-        Some(Arc::new(LanguageHooks { kind: "CodeDisplayNode", edit: None }))
+        Some(Arc::new(LanguageHooks { kind: "CodeDisplay", edit: None }))
     }
 }
 
-/// `CodeInputNode`: the editor's text.
+/// `CodeInput`: the editor's text.
 #[derive(Default)]
 pub struct CodeInput;
 impl Kernel for CodeInput {
@@ -231,11 +230,11 @@ impl Kernel for CodeInput {
         ])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
-        Some(Arc::new(LanguageHooks { kind: "CodeInputNode", edit: None }))
+        Some(Arc::new(LanguageHooks { kind: "CodeInput", edit: None }))
     }
 }
 
-/// `CodeEditInputNode`: new upstream text replaces the editor's and goes
+/// `CodeEdit`: new upstream text replaces the editor's and goes
 /// out; until it changes again, local edits go out.
 pub struct CodeEditInput(Arc<Overwrite>);
 impl Default for CodeEditInput {
@@ -253,7 +252,7 @@ impl Kernel for CodeEditInput {
         out([("code_out", text), ("language", language)])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
-        Some(Arc::new(LanguageHooks { kind: "CodeEditInputNode", edit: Some(self.0.clone()) }))
+        Some(Arc::new(LanguageHooks { kind: "CodeEdit", edit: Some(self.0.clone()) }))
     }
 }
 
@@ -262,7 +261,7 @@ pub fn make_unified_diff(old: &str, new: &str) -> String {
     difflib::unified_diff(&splitlines(old), &splitlines(new), "before", "after", 3).join("\n")
 }
 
-/// `CodeDiffNode`: the unified diff of `old` and `new`.
+/// `CodeDiff`: the unified diff of `old` and `new`.
 #[derive(Default)]
 pub struct CodeDiff;
 impl Kernel for CodeDiff {
@@ -272,7 +271,7 @@ impl Kernel for CodeDiff {
         out([("diff", Value::str(diff)), ("language", Value::str(language_of(inputs)))])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
-        Some(Arc::new(LanguageHooks { kind: "CodeDiffNode", edit: None }))
+        Some(Arc::new(LanguageHooks { kind: "CodeDiff", edit: None }))
     }
 }
 
@@ -496,7 +495,7 @@ pub fn markdown_to_html(md: &str) -> Result<String, String> {
     Ok(html)
 }
 
-/// `MarkdownDisplayNode`: shows the Markdown and puts out its HTML.
+/// `MarkdownDisplay`: shows the Markdown and puts out its HTML.
 #[derive(Default)]
 pub struct MarkdownDisplay;
 impl Kernel for MarkdownDisplay {
@@ -513,7 +512,7 @@ impl Kernel for MarkdownDisplay {
     }
 }
 
-/// `MarkdownInputNode`: the editor's text.
+/// `MarkdownInput`: the editor's text.
 #[derive(Default)]
 pub struct MarkdownInput;
 impl Kernel for MarkdownInput {
@@ -536,7 +535,7 @@ impl Hooks for OverwriteHooks {
     }
 }
 
-/// `MarkdownEditInputNode`: as [`CodeEditInput`], for Markdown.
+/// `MarkdownEdit`: as [`CodeEditInput`], for Markdown.
 pub struct MarkdownEditInput(Arc<Overwrite>);
 impl Default for MarkdownEditInput {
     fn default() -> Self {
@@ -559,13 +558,13 @@ impl Kernel for MarkdownEditInput {
 pub(crate) fn entries() -> Vec<Entry> {
     let initial = || json!({"language": DEFAULT_LANGUAGE});
     vec![
-        dynamic_entry::<CodeDisplay>("CodeDisplayNode", initial()),
-        dynamic_entry::<CodeInput>("CodeInputNode", initial()),
-        dynamic_entry::<CodeEditInput>("CodeEditInputNode", initial()),
-        dynamic_entry::<CodeDiff>("CodeDiffNode", initial()),
-        entry::<MarkdownDisplay>("MarkdownDisplayNode"),
-        entry::<MarkdownInput>("MarkdownInputNode"),
-        entry::<MarkdownEditInput>("MarkdownEditInputNode"),
+        dynamic_entry::<CodeDisplay>("CodeDisplay", initial()),
+        dynamic_entry::<CodeInput>("CodeInput", initial()),
+        dynamic_entry::<CodeEditInput>("CodeEdit", initial()),
+        dynamic_entry::<CodeDiff>("CodeDiff", initial()),
+        entry::<MarkdownDisplay>("MarkdownDisplay"),
+        entry::<MarkdownInput>("MarkdownInput"),
+        entry::<MarkdownEditInput>("MarkdownEdit"),
     ]
 }
 

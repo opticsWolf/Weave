@@ -9613,9 +9613,9 @@ dependencies = [
  "weave-contracts",
  "weave-control",
  "weave-core",
- "weave-numpy",
+ "weave-nodes-array",
+ "weave-nodes-table",
  "weave-plugin",
- "weave-polars",
  "weave-provider",
  "weave-stdlib",
  "zip 9.9.0",
@@ -9652,9 +9652,9 @@ dependencies = [
  "weave-core",
  "weave-lint",
  "weave-lint-rust",
- "weave-numpy",
+ "weave-nodes-array",
+ "weave-nodes-table",
  "weave-plugin",
- "weave-polars",
  "weave-provider",
  "weave-stdlib",
 ]
@@ -9705,8 +9705,8 @@ dependencies = [
  "serde_json",
  "weave-component",
  "weave-core",
- "weave-numpy",
- "weave-polars",
+ "weave-nodes-array",
+ "weave-nodes-table",
  "weave-stdlib",
 ]
 
@@ -9746,7 +9746,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "weave-numpy"
+name = "weave-nodes-array"
 version = "0.3.0"
 dependencies = [
  "indexmap",
@@ -9757,6 +9757,19 @@ dependencies = [
  "serde_json",
  "statrs",
  "weave-array",
+ "weave-core",
+ "weave-lint",
+ "weave-stdlib",
+]
+
+[[package]]
+name = "weave-nodes-table"
+version = "0.3.0"
+dependencies = [
+ "calamine",
+ "indexmap",
+ "rust_xlsxwriter",
+ "serde_json",
  "weave-core",
  "weave-lint",
  "weave-stdlib",
@@ -9777,19 +9790,6 @@ dependencies = [
  "weave-core",
  "weave-lint",
  "zip 9.9.0",
-]
-
-[[package]]
-name = "weave-polars"
-version = "0.3.0"
-dependencies = [
- "calamine",
- "indexmap",
- "rust_xlsxwriter",
- "serde_json",
- "weave-core",
- "weave-lint",
- "weave-stdlib",
 ]
 
 [[package]]

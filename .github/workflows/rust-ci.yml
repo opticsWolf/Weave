@@ -119,7 +119,7 @@ jobs:
       # construction links no `gpui*`, `lace*` or `silk-*` crate. That covers
       # the seven crates no gate checked before: `weave-array`, `weave-lint`,
       # `weave-lint-rust`, `weave-node`, `weave-node-macros`, `demo-kernels`
-      # and the polars/veil plugin crates, alongside the headless core.
+      # and the table/veil plugin crates, alongside the headless core.
       - name: tier 1 — clippy (headless default members)
         run: cargo clippy --all-targets --no-deps -- -D warnings
 
@@ -143,13 +143,33 @@ jobs:
           files=()
           while IFS= read -r file; do
             files+=("$file")
-          done < <(find crates/weave-numpy/declarations crates/weave-stdlib/declarations \
-            plugins/weave-polars/declarations -name '*.json' \
+          done < <(find crates/weave-nodes-array/declarations crates/weave-stdlib/declarations \
+            crates/weave-nodes-table/declarations -name '*.json' \
             ! -name 'samples.json' ! -name 'structures.json' ! -name 'display_samples.json' | sort)
           [ "${#files[@]}" -eq 41 ] || { echo "::error::expected 41 bundled declaration files, found ${#files[@]}"; exit 1; }
           cargo run -q -p weave-lint --bin weave-lint -- \
+            --classes weave_lint/node_classes.json \
             --require-docs --docs-baseline weave_lint/node_docs_baseline.json \
             --run-examples "${files[@]}"
+
+      - name: tier 3 — source lint on built-in node crates (no clippy)
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for crate in crates/weave-core crates/weave-stdlib crates/weave-nodes-array crates/weave-nodes-table; do
+            echo "::group::weave-lint-rust $crate"
+            set +e
+            cargo run -q -p weave-lint-rust --bin weave-lint-rust -- --no-clippy "$crate"
+            rc=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$rc" -ge 2 ]; then
+              echo "::error::weave-lint-rust reported errors in $crate (exit $rc)"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: tier 1 — cargo test (weave-dev library, compile surface, sidecar, ts scaffold)
         # `weave-dev`'s M7 end-to-end suites build real executables and belong

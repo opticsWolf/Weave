@@ -38,7 +38,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "CodeDisplayNode",
+  "kind": "CodeDisplay",
   "language": "python",
   "meta": {
    "aliases": [
@@ -47,11 +47,11 @@
     "view code",
     "source viewer"
    ],
-   "class": "Code",
+   "class": "Text",
    "description": "Passes code and its language through while rendering a syntax-highlighted code display.",
    "icon": "code",
    "name": "Code Display",
-   "subclass": "Basic",
+   "subclass": "Code",
    "summary": "Display code with syntax highlighting.",
    "supersedes": [],
    "tags": [
@@ -158,7 +158,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "CodeInputNode",
+  "kind": "CodeInput",
   "language": "python",
   "meta": {
    "aliases": [
@@ -167,11 +167,11 @@
     "code editor",
     "write code"
    ],
-   "class": "Code",
+   "class": "Text",
    "description": "Provides an editable, syntax-highlighted code editor and emits its code and language.",
    "icon": "code",
    "name": "Code Input",
-   "subclass": "Basic",
+   "subclass": "Code",
    "summary": "Edit and emit source code.",
    "supersedes": [],
    "tags": [
@@ -256,7 +256,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "CodeEditInputNode",
+  "kind": "CodeEdit",
   "language": "python",
   "meta": {
    "aliases": [
@@ -265,11 +265,11 @@
     "overwrite code",
     "code override"
    ],
-   "class": "Code",
+   "class": "Text",
    "description": "Shows an editable code field, but connecting code_in overwrites the local code and emits the upstream content on code_out.",
    "icon": "code",
    "name": "Code Edit",
-   "subclass": "Basic",
+   "subclass": "Code",
    "summary": "Edit code with upstream content overwriting the local editor.",
    "supersedes": [],
    "tags": [
@@ -278,7 +278,7 @@
     "input",
     "overwrite"
    ],
-   "title": "Code Edit (Input)",
+   "title": "Code Edit",
    "version": null
   },
   "module": "weave.library.code.nodes.code",
@@ -359,7 +359,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "CodeDiffNode",
+  "kind": "CodeDiff",
   "language": "python",
   "meta": {
    "aliases": [
@@ -369,11 +369,11 @@
     "unified diff",
     "changes"
    ],
-   "class": "Code",
+   "class": "Text",
    "description": "Compares old and new text and outputs a unified diff, rendered with the selected language highlighting.",
    "icon": "code",
    "name": "Code Diff",
-   "subclass": "Basic",
+   "subclass": "Code",
    "summary": "Compute and display a unified diff of two strings.",
    "supersedes": [],
    "tags": [

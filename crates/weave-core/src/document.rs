@@ -670,7 +670,7 @@ mod tests {
         }
         fn graph(&mut self) -> (String, String) {
             let a = self.doc.add_node(&mut self.eng, "Constant", (0.0, 0.0), self.now).unwrap();
-            let m = self.doc.add_node(&mut self.eng, "PythonArithmeticNode", (200.0, 0.0), self.now).unwrap();
+            let m = self.doc.add_node(&mut self.eng, "ScalarMath", (200.0, 0.0), self.now).unwrap();
             let (eng, now) = (&mut self.eng, self.now);
             self.doc.set_param(eng, &a, "value", Value::Float(21.0), Coalesce::Window, now).unwrap();
             self.doc.set_param(eng, &m, "op", "multiply".into(), Coalesce::Window, now).unwrap();
@@ -828,7 +828,7 @@ mod tests {
     fn catalog_classes_resolve() {
         let c = Catalog::builtin();
         assert!(c.make("Constant").is_some(), "class names: {:?}", c.kinds());
-        assert!(c.make("PythonArithmeticNode").is_some());
+        assert!(c.make("ScalarMath").is_some());
     }
 
     #[test]

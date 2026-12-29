@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use weave_lint::{Options, Severity, check_docs, lint_all, parse_declarations, run_examples};
+use weave_lint::{Options, Severity, check_docs, lint_all, parse_classes, parse_declarations, run_examples};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().and_then(|p| p.parent()).unwrap().to_path_buf()
@@ -15,9 +15,9 @@ fn root() -> PathBuf {
 fn declaration_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for dir in [
-        "crates/weave-numpy/declarations",
+        "crates/weave-nodes-array/declarations",
         "crates/weave-stdlib/declarations",
-        "plugins/weave-polars/declarations",
+        "crates/weave-nodes-table/declarations",
     ] {
         for entry in std::fs::read_dir(root().join(dir)).unwrap() {
             let path = entry.unwrap().path();
@@ -43,7 +43,10 @@ fn bundled_declarations_pass_tier1_tier2_and_the_docs_ratchet() {
         decls.extend(parse_declarations(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
     }
     assert_eq!(decls.len(), 75, "the bundled declaration set");
-    let opts = Options { plugin: "weave".into(), ..Default::default() };
+    let classes_text = std::fs::read_to_string(root().join("weave_lint/node_classes.json")).unwrap();
+    let classes_value: serde_json::Value = serde_json::from_str(&classes_text).unwrap();
+    let classes = parse_classes(&classes_value).unwrap();
+    let opts = Options { plugin: "weave".into(), classes: Some(classes), ..Default::default() };
 
     let mut findings = lint_all(&decls, &opts);
     findings.extend(run_examples(&decls, &opts));

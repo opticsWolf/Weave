@@ -1253,6 +1253,7 @@ impl<'a> MenuSnapshot<'a> {
         let plugin = crate::icons::one_plugin_of(all.iter().map(|(_, k)| k.as_str()));
         let class_icon = pick(&all, &[&["class_icon"]])
             .or_else(|| plugin.and_then(crate::icons::menu_icon))
+            .or_else(|| standard_class_icon(&class).and_then(crate::icons::menu_icon))
             .or_else(|| pick(&all, &[&["icon"]]));
         let mut rows = Vec::new();
         if let Some(direct) = subs.remove("") {
@@ -2428,6 +2429,26 @@ fn command_button(selector: &str, label: &str, command: MenuCommand, emit: MenuE
     div().debug_selector(sel(selector.to_string())).child(button).into_any_element()
 }
 
+/// The icon for each of Weave's standard node classes in the Browse menu.
+fn standard_class_icon(class: &str) -> Option<&'static str> {
+    Some(match class {
+        "Input" => "number-123",
+        "Math" => "math-symbols",
+        "List" => "list-numbers",
+        "Array" => "matrix",
+        "Statistics" => "chart-covariate",
+        "Signal" => "wave-sine",
+        "Table" => "table",
+        "Text" => "file-text",
+        "File" => "folder-open",
+        "Search" => "search",
+        "Display" => "device-desktop-analytics",
+        "Utility" => "tool",
+        "Demo" => "stopwatch",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2455,5 +2476,28 @@ mod tests {
     fn an_empty_submenu_is_greyed_out() {
         let Row::Sub(e, _) = submenu("Dock Panels", "x").sub(vec![Row::Separator]) else { panic!() };
         assert!(!e.item.is_enabled());
+    }
+
+    #[test]
+    fn every_standard_class_has_an_embedded_icon() {
+        for class in [
+            "Input",
+            "Math",
+            "List",
+            "Array",
+            "Statistics",
+            "Signal",
+            "Table",
+            "Text",
+            "File",
+            "Search",
+            "Display",
+            "Utility",
+            "Demo",
+        ] {
+            let stem = standard_class_icon(class).unwrap_or_else(|| panic!("{class}: no class icon"));
+            assert!(crate::icons::header_icon(stem, 400).is_some(), "{class}: missing icon {stem}");
+        }
+        assert_eq!(standard_class_icon("UnknownClass"), None);
     }
 }

@@ -18,7 +18,7 @@
 //! token).
 //!
 //! The graph holds the kernels [`weave_host::host_catalog`] composes: the
-//! core's, the standard library's, the NumPy and Polars suites' and the WASM
+//! core's, the standard library's, the array and table suites' and the WASM
 //! Function node's (this crate's `full-catalog`, on by default);
 //! `--session` loads a saved session first. With the `plugins` feature,
 //! `--plugins` serves `weave-control 1.1-draft`'s `plugins.*` methods over the

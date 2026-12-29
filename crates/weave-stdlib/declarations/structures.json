@@ -1,157 +1,5 @@
 {
- "AdvancedPathNode": [
-  {
-   "facts": {
-    "mode": "join"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [
-     {
-      "description": "",
-      "name": "folder",
-      "type": "pathbase"
-     },
-     {
-      "description": "",
-      "name": "filename",
-      "type": "string"
-     }
-    ],
-    "outputs": [
-     {
-      "description": "",
-      "name": "path_out",
-      "type": "filepath"
-     }
-    ]
-   },
-   "values": {
-    "mode": "join"
-   }
-  },
-  {
-   "facts": {
-    "mode": "split"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [
-     {
-      "description": "",
-      "name": "path_in",
-      "type": "filepath"
-     }
-    ],
-    "outputs": [
-     {
-      "description": "",
-      "name": "folder_out",
-      "type": "dirpath"
-     },
-     {
-      "description": "",
-      "name": "filename_out",
-      "type": "string"
-     }
-    ]
-   },
-   "values": {
-    "mode": "split"
-   }
-  },
-  {
-   "facts": {
-    "mode": "resolve_name"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [
-     {
-      "description": "",
-      "name": "path_in",
-      "type": "filepath"
-     }
-    ],
-    "outputs": [
-     {
-      "description": "",
-      "name": "filename_out",
-      "type": "string"
-     },
-     {
-      "description": "",
-      "name": "stem",
-      "type": "string"
-     },
-     {
-      "description": "",
-      "name": "extension",
-      "type": "string"
-     }
-    ]
-   },
-   "values": {
-    "mode": "resolve_name"
-   }
-  },
-  {
-   "facts": {
-    "mode": "resolve_absolute"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [
-     {
-      "description": "",
-      "name": "path_in",
-      "type": "pathbase"
-     }
-    ],
-    "outputs": [
-     {
-      "description": "",
-      "name": "path_out",
-      "type": "pathbase"
-     }
-    ]
-   },
-   "values": {
-    "mode": "resolve_absolute"
-   }
-  },
-  {
-   "facts": {
-    "mode": "nonsense"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [
-     {
-      "description": "",
-      "name": "folder",
-      "type": "pathbase"
-     },
-     {
-      "description": "",
-      "name": "filename",
-      "type": "string"
-     }
-    ],
-    "outputs": [
-     {
-      "description": "",
-      "name": "path_out",
-      "type": "filepath"
-     }
-    ]
-   },
-   "values": {
-    "mode": "nonsense"
-   }
-  }
- ],
- "CodeDiffNode": [
+ "CodeDiff": [
   {
    "facts": {
     "language": "python"
@@ -288,7 +136,7 @@
    }
   }
  ],
- "CodeDisplayNode": [
+ "CodeDisplay": [
   {
    "facts": {
     "language": "python"
@@ -425,7 +273,7 @@
    }
   }
  ],
- "CodeEditInputNode": [
+ "CodeEdit": [
   {
    "facts": {
     "language": "python"
@@ -557,7 +405,7 @@
    }
   }
  ],
- "CodeInputNode": [
+ "CodeInput": [
   {
    "facts": {
     "language": "python"
@@ -689,7 +537,147 @@
    }
   }
  ],
- "MultiBoolOutputNode": [
+ "DetectType": [
+  {
+   "facts": {
+    "type": "any"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "any"
+     }
+    ]
+   },
+   "values": {
+    "data_in": null
+   }
+  },
+  {
+   "facts": {
+    "type": "float"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "float"
+     }
+    ]
+   },
+   "values": {
+    "data_in": 3
+   }
+  },
+  {
+   "facts": {
+    "type": "float"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "float"
+     }
+    ]
+   },
+   "values": {
+    "data_in": 2.5
+   }
+  },
+  {
+   "facts": {
+    "type": "string"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "string"
+     }
+    ]
+   },
+   "values": {
+    "data_in": "x"
+   }
+  },
+  {
+   "facts": {
+    "type": "float"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "float"
+     }
+    ]
+   },
+   "values": {
+    "data_in": true
+   }
+  },
+  {
+   "facts": {
+    "type": "list"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "list"
+     }
+    ]
+   },
+   "values": {
+    "data_in": [
+     1,
+     2
+    ]
+   }
+  },
+  {
+   "facts": {
+    "type": "json"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "description": "",
+      "name": "data_out",
+      "type": "json"
+     }
+    ]
+   },
+   "values": {
+    "data_in": {
+     "a": 1
+    }
+   }
+  }
+ ],
+ "MultiBoolean": [
   {
    "facts": {
     "count": 1
@@ -1806,7 +1794,7 @@
    }
   }
  ],
- "MultiFloatOutputNode": [
+ "MultiFloat": [
   {
    "facts": {
     "count": 1
@@ -2723,7 +2711,7 @@
    }
   }
  ],
- "MultiIntOutputNode": [
+ "MultiInteger": [
   {
    "facts": {
     "count": 1
@@ -3600,7 +3588,7 @@
    }
   }
  ],
- "MultiTextOutputNode": [
+ "MultiText": [
   {
    "facts": {
     "count": 1
@@ -4357,143 +4345,155 @@
    }
   }
  ],
- "TypeAdapterNode": [
+ "PathOperations": [
   {
    "facts": {
-    "type": "any"
+    "mode": "join"
    },
    "structure": {
     "controls": [],
-    "inputs": [],
+    "inputs": [
+     {
+      "description": "",
+      "name": "folder",
+      "type": "pathbase"
+     },
+     {
+      "description": "",
+      "name": "filename",
+      "type": "string"
+     }
+    ],
     "outputs": [
      {
       "description": "",
-      "name": "data_out",
-      "type": "any"
+      "name": "path_out",
+      "type": "filepath"
      }
     ]
    },
    "values": {
-    "data_in": null
+    "mode": "join"
    }
   },
   {
    "facts": {
-    "type": "float"
+    "mode": "split"
    },
    "structure": {
     "controls": [],
-    "inputs": [],
-    "outputs": [
+    "inputs": [
      {
       "description": "",
-      "name": "data_out",
-      "type": "float"
+      "name": "path_in",
+      "type": "filepath"
      }
-    ]
-   },
-   "values": {
-    "data_in": 3
-   }
-  },
-  {
-   "facts": {
-    "type": "float"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [],
+    ],
     "outputs": [
      {
       "description": "",
-      "name": "data_out",
-      "type": "float"
-     }
-    ]
-   },
-   "values": {
-    "data_in": 2.5
-   }
-  },
-  {
-   "facts": {
-    "type": "string"
-   },
-   "structure": {
-    "controls": [],
-    "inputs": [],
-    "outputs": [
+      "name": "folder_out",
+      "type": "dirpath"
+     },
      {
       "description": "",
-      "name": "data_out",
+      "name": "filename_out",
       "type": "string"
      }
     ]
    },
    "values": {
-    "data_in": "x"
+    "mode": "split"
    }
   },
   {
    "facts": {
-    "type": "float"
+    "mode": "resolve_name"
    },
    "structure": {
     "controls": [],
-    "inputs": [],
+    "inputs": [
+     {
+      "description": "",
+      "name": "path_in",
+      "type": "filepath"
+     }
+    ],
     "outputs": [
      {
       "description": "",
-      "name": "data_out",
-      "type": "float"
+      "name": "filename_out",
+      "type": "string"
+     },
+     {
+      "description": "",
+      "name": "stem",
+      "type": "string"
+     },
+     {
+      "description": "",
+      "name": "extension",
+      "type": "string"
      }
     ]
    },
    "values": {
-    "data_in": true
+    "mode": "resolve_name"
    }
   },
   {
    "facts": {
-    "type": "list"
+    "mode": "resolve_absolute"
    },
    "structure": {
     "controls": [],
-    "inputs": [],
+    "inputs": [
+     {
+      "description": "",
+      "name": "path_in",
+      "type": "pathbase"
+     }
+    ],
     "outputs": [
      {
       "description": "",
-      "name": "data_out",
-      "type": "list"
+      "name": "path_out",
+      "type": "pathbase"
      }
     ]
    },
    "values": {
-    "data_in": [
-     1,
-     2
-    ]
+    "mode": "resolve_absolute"
    }
   },
   {
    "facts": {
-    "type": "json"
+    "mode": "nonsense"
    },
    "structure": {
     "controls": [],
-    "inputs": [],
+    "inputs": [
+     {
+      "description": "",
+      "name": "folder",
+      "type": "pathbase"
+     },
+     {
+      "description": "",
+      "name": "filename",
+      "type": "string"
+     }
+    ],
     "outputs": [
      {
       "description": "",
-      "name": "data_out",
-      "type": "json"
+      "name": "path_out",
+      "type": "filepath"
      }
     ]
    },
    "values": {
-    "data_in": {
-     "a": 1
-    }
+    "mode": "nonsense"
    }
   }
  ]

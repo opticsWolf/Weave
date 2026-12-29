@@ -1,0 +1,969 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Last-run shape or error text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0,
+        3.6,
+        2.5,
+        5.3,
+        3.1,
+        4.6,
+        3.3,
+        2.9
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "C": {
+      "__array__": {
+       "data": [
+        3.0,
+        4.2,
+        2.6,
+        6.3,
+        5.1,
+        3.9,
+        3.7,
+        5.2,
+        4.4,
+        4.5,
+        4.9,
+        3.1
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "D": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0,
+        2.0,
+        3.0,
+        5.0,
+        5.0,
+        5.0,
+        8.0,
+        9.0,
+        1.0,
+        4.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [
+        0.579677663032676
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [
+        0.6622928159564463
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": -1
+    },
+    "title": "One-Way ANOVA — with A, B, C, D",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0,
+        3.6,
+        2.5,
+        5.3,
+        3.1,
+        4.6,
+        3.3,
+        2.9
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [
+        0.9999999999999999
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [
+        1.4503704911912428e-32
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": -1
+    },
+    "title": "One-Way ANOVA — with A, B",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "OneWayAnova",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "anova",
+    "one-way anova",
+    "f-test",
+    "variance",
+    "hypothesis test",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Tests whether the means of groups A, B, C, and D differ using a one-way analysis of variance, returning the F statistic and p-value.",
+   "icon": "a-b",
+   "name": "One-Way ANOVA",
+   "subclass": "Test",
+   "summary": "Run a one-way ANOVA across up to four groups.",
+   "supersedes": [],
+   "tags": [
+    "anova",
+    "variance",
+    "f-test"
+   ],
+   "title": "One-Way ANOVA",
+   "version": 2
+  },
+  "module": "weave.plugins.numpy.nodes.hypothesis",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "First group of samples.",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Second group of samples.",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Third group of samples.",
+     "name": "C",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Fourth group of samples.",
+     "name": "D",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "F statistic of the ANOVA test.",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "P-value for the null hypothesis of equal group means.",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 3,
+   "signature": "sha256:44c798da5cfbbacab5a4309cfe3b181c733d35ad7d28565a8143373cd100ee9e"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "A"
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "shapiro_wilk",
+    "description": "Normality test to run.",
+    "kind": "choice",
+    "label": "Test",
+    "name": "op",
+    "options": [
+     {
+      "doc": "Shapiro–Wilk test; best for small to moderate samples.",
+      "label": "Shapiro-Wilk",
+      "value": "shapiro_wilk"
+     },
+     {
+      "doc": "D'Agostino's K-squared test based on skewness and kurtosis.",
+      "label": "D'Agostino's K-squared",
+      "value": "dagostino_k2"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Last-run shape or error text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "op": "shapiro_wilk"
+    },
+    "title": "Normality Test — op: Shapiro-Wilk",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "op": "dagostino_k2"
+    },
+    "title": "Normality Test — op: D'Agostino's K-squared",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "NormalityTest",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "normality",
+    "shapiro",
+    "shapiro-wilk",
+    "dagostino",
+    "k-squared",
+    "hypothesis test",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Applies the Shapiro–Wilk or D'Agostino K-squared normality test to A and returns the test statistic and p-value.",
+   "icon": "a-b",
+   "name": "Normality Test",
+   "subclass": "Test",
+   "summary": "Test whether a sample comes from a normal distribution.",
+   "supersedes": [],
+   "tags": [
+    "normality",
+    "shapiro",
+    "d'agostino"
+   ],
+   "title": "Normality Test",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.hypothesis",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Sample values to test for normality.",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Normality test statistic.",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "P-value; small values suggest non-normal data.",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:31d5d6335f7e39cc52915b8f8928b3a265e95ff623f555bc4f87c646c4e62cff"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "A"
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "independent_two_sample",
+    "description": "Which t-test variant to run.",
+    "kind": "choice",
+    "label": "Test Type",
+    "name": "op",
+    "options": [
+     {
+      "doc": "Compare the mean of A with popmean.",
+      "label": "1-Sample T-Test",
+      "value": "one_sample"
+     },
+     {
+      "doc": "Compare means of two independent samples A and B.",
+      "label": "Independent 2-Sample T-Test",
+      "value": "independent_two_sample"
+     },
+     {
+      "doc": "Compare paired samples A and B.",
+      "label": "Paired (Related) 2-Sample T-Test",
+      "value": "paired_two_sample"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "Population mean tested against in the one-sample t-test.",
+    "kind": "float",
+    "label": "Pop. Mean",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "popmean",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "one_sample"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "student",
+    "description": "Assume equal variances (Student) or use Welch's test.",
+    "kind": "choice",
+    "label": "Equal Var",
+    "name": "equal_var",
+    "options": [
+     {
+      "doc": "Standard Student t-test assuming equal variances.",
+      "label": "True (Standard t-test)",
+      "value": "student"
+     },
+     {
+      "doc": "Welch's t-test that does not assume equal variances.",
+      "label": "False (Welch's t-test)",
+      "value": "welch"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "independent_two_sample"
+     ]
+    }
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Last-run shape or error text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        3.0,
+        4.2,
+        2.6,
+        6.3,
+        5.1,
+        3.9,
+        3.7,
+        5.2,
+        4.4
+       ],
+       "dtype": "float64",
+       "shape": [
+        9
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [],
+       "dtype": "float64",
+       "shape": [
+        0
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "equal_var": "student",
+     "op": "paired_two_sample",
+     "popmean": 3.0
+    },
+    "title": "T-Test — op: Paired (Related) 2-Sample T-Test; equal_var: True (Standard t-test)",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0,
+        3.6,
+        2.5,
+        5.3,
+        3.1,
+        4.6,
+        3.3,
+        2.9
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [
+        0.1412771882578062
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [
+        1.5849826056383325
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "equal_var": "welch",
+     "op": "one_sample",
+     "popmean": 3.0
+    },
+    "title": "T-Test — op: 1-Sample T-Test; equal_var: False (Welch's t-test)",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     },
+     "B": {
+      "__array__": {
+       "data": [
+        1.8,
+        3.9,
+        2.2,
+        5.1,
+        4.0,
+        3.6,
+        2.5,
+        5.3,
+        3.1,
+        4.6,
+        3.3,
+        2.9
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "p_value": {
+      "__array__": {
+       "data": [
+        0.9999999999999992
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     },
+     "statistic": {
+      "__array__": {
+       "data": [
+        9.634506289179514e-16
+       ],
+       "dtype": "float64",
+       "shape": []
+      }
+     }
+    },
+    "params": {
+     "axis": -1,
+     "equal_var": "student",
+     "op": "independent_two_sample",
+     "popmean": 3.0
+    },
+    "title": "T-Test — op: Independent 2-Sample T-Test; equal_var: True (Standard t-test)",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TTest",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "t-test",
+    "ttest",
+    "student t",
+    "welch",
+    "hypothesis test",
+    "significance",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Compares sample means with a t-test, returning the t statistic and p-value. Choose the test type to decide whether B is used and how variance is handled.",
+   "icon": "a-b",
+   "name": "T-Test",
+   "subclass": "Test",
+   "summary": "Run one-sample, independent, or paired t-tests.",
+   "supersedes": [],
+   "tags": [
+    "t-test",
+    "statistics",
+    "p-value",
+    "significance"
+   ],
+   "title": "T-Test",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.hypothesis",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "First sample array (or the only sample for one_sample).",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Second sample array for independent or paired tests.",
+     "name": "B",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "t statistic of the test.",
+     "name": "statistic",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "P-value for the test.",
+     "name": "p_value",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:ffd9eb9613e9db7ca7627682a723531569f42c2f0c6d2df31be35a59984fe3c2"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "A"
+   ],
+   "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+  }
+ }
+]

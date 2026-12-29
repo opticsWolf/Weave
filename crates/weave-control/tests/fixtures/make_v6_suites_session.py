@@ -1,5 +1,5 @@
 """Save a V6 session holding one of every weave.plugins.numpy and
-weave.plugins.polars node (the weave-numpy and weave-polars kinds), a few
+weave.plugins.polars node (the weave-nodes-array and weave-nodes-table kinds), a few
 wires and edited values, for the native host's loader (tests/v6_suites.rs).
 
 Run from the repository root, in an environment with PySide6, numpy,
@@ -39,8 +39,8 @@ from weave.spec.registration import canvas_class  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUST = os.path.join(HERE, "..", "..", "..", "..")
-DECLS = [os.path.join(RUST, "crates", "weave-numpy", "declarations"),
-         os.path.join(RUST, "plugins", "weave-polars", "declarations")]
+DECLS = [os.path.join(RUST, "crates", "weave-nodes-array", "declarations"),
+         os.path.join(RUST, "crates", "weave-nodes-table", "declarations")]
 kinds = []
 for folder in DECLS:
     for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
@@ -71,20 +71,20 @@ def edit(kind, name, value):
     nodes[kind]._widget_core.apply_port_value(name, value, user_edit=True)
 
 
-edit("NumpySignalGeneratorNode", "signal_type", "square")
-edit("NumpySignalGeneratorNode", "n_samples", 64)
-edit("NumpyArithmeticNode", "op", "multiply")
-edit("NumpyArithmeticNode", "B", 2.0)
-edit("NumpyReductionNode", "op", "max")
-edit("NumpyRange1DNode", "stop", 5.0)
-edit("PolarsExcelReaderNode", "has_header", False)
-edit("PolarsExcelWriterNode", "sheet", "Results")
-wire("NumpySignalGeneratorNode", "signal", "NumpyArithmeticNode", "A")
-wire("NumpyArithmeticNode", "result", "NumpyReductionNode", "A")
-wire("NumpyRange1DNode", "array", "NumpyBasicStatisticsNode", "A")
-wire("NumpyRange1DNode", "array", "NumpyTableViewNode", "A")
-wire("PolarsExcelReaderNode", "table", "PolarsTableViewNode", "table")
-wire("PolarsExcelReaderNode", "table", "PolarsExcelWriterNode", "table")
+edit("SignalGenerator1D", "signal_type", "square")
+edit("SignalGenerator1D", "n_samples", 64)
+edit("ArrayMath", "op", "multiply")
+edit("ArrayMath", "B", 2.0)
+edit("ArrayReduce", "op", "max")
+edit("ArrayRange1D", "stop", 5.0)
+edit("ExcelReader", "has_header", False)
+edit("ExcelWriter", "sheet", "Results")
+wire("SignalGenerator1D", "signal", "ArrayMath", "A")
+wire("ArrayMath", "result", "ArrayReduce", "A")
+wire("ArrayRange1D", "array", "BasicStatistics", "A")
+wire("ArrayRange1D", "array", "ArrayTable", "A")
+wire("ExcelReader", "table", "TableView", "table")
+wire("ExcelReader", "table", "ExcelWriter", "table")
 pump(1.0)
 
 text = GraphSerializer(canvas.undo_manager._get_registry_map()).serialize(canvas)

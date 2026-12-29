@@ -60,7 +60,7 @@
   ],
   "execution": "active",
   "format": "weave-declaration-2",
-  "kind": "MultiFloatOutputNode",
+  "kind": "MultiFloat",
   "language": "python",
   "meta": {
    "aliases": [
@@ -70,11 +70,11 @@
     "dynamic outputs",
     "generator"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Creates count float output ports named float_<i>, each backed by a matching internal float control.",
    "icon": "decimal",
    "name": "Multi Float",
-   "subclass": "MultiOutput",
+   "subclass": "Multiple",
    "summary": "Emit a dynamic number of float outputs.",
    "supersedes": [],
    "tags": [
@@ -185,7 +185,7 @@
   ],
   "execution": "active",
   "format": "weave-declaration-2",
-  "kind": "MultiIntOutputNode",
+  "kind": "MultiInteger",
   "language": "python",
   "meta": {
    "aliases": [
@@ -195,11 +195,11 @@
     "dynamic outputs",
     "generator"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Creates count int output ports named int_<i>, each backed by a matching internal int control.",
    "icon": "number-123",
-   "name": "Multi Int",
-   "subclass": "MultiOutput",
+   "name": "Multi Integer",
+   "subclass": "Multiple",
    "summary": "Emit a dynamic number of integer outputs.",
    "supersedes": [],
    "tags": [
@@ -208,7 +208,7 @@
     "multi",
     "generator"
    ],
-   "title": "Multi Int",
+   "title": "Multi Integer",
    "version": null
   },
   "module": "weave.library.multi_output",
@@ -310,7 +310,7 @@
   ],
   "execution": "active",
   "format": "weave-declaration-2",
-  "kind": "MultiTextOutputNode",
+  "kind": "MultiText",
   "language": "python",
   "meta": {
    "aliases": [
@@ -320,11 +320,11 @@
     "fan out",
     "dynamic outputs"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Creates count string output ports named text_<i>, each backed by a matching internal text control.",
    "icon": "abc",
    "name": "Multi Text",
-   "subclass": "MultiOutput",
+   "subclass": "Multiple",
    "summary": "Emit a dynamic number of text outputs.",
    "supersedes": [],
    "tags": [
@@ -435,7 +435,7 @@
   ],
   "execution": "active",
   "format": "weave-declaration-2",
-  "kind": "MultiBoolOutputNode",
+  "kind": "MultiBoolean",
   "language": "python",
   "meta": {
    "aliases": [
@@ -445,11 +445,11 @@
     "fan out",
     "dynamic outputs"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Creates count bool output ports named bool_<i>, each backed by a matching true/false choice control.",
    "icon": "number-10",
-   "name": "Multi Bool",
-   "subclass": "MultiOutput",
+   "name": "Multi Boolean",
+   "subclass": "Multiple",
    "summary": "Emit a dynamic number of boolean outputs.",
    "supersedes": [],
    "tags": [
@@ -458,7 +458,7 @@
     "multi",
     "generator"
    ],
-   "title": "Multi Bool",
+   "title": "Multi Boolean",
    "version": null
   },
   "module": "weave.library.multi_output",

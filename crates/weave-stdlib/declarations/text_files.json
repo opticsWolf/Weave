@@ -94,7 +94,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "TextFileLoaderNode",
+  "kind": "SimpleTextReader",
   "language": "python",
   "meta": {
    "aliases": [
@@ -104,11 +104,11 @@
     "open file",
     "file loader"
    ],
-   "class": "IO",
+   "class": "File",
    "description": "Loads text from the selected file using the chosen encoding and emits the text and loaded path.",
    "icon": "file-text",
-   "name": "Text File Loader",
-   "subclass": "File",
+   "name": "Simple Text Reader",
+   "subclass": "Text",
    "summary": "Read a text file into a string.",
    "supersedes": [],
    "tags": [
@@ -120,7 +120,7 @@
     "csv",
     "md"
    ],
-   "title": "Text File Loader",
+   "title": "Simple Text Reader",
    "version": null
   },
   "module": "weave.library.text_files",
@@ -222,7 +222,7 @@
   ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
-  "kind": "TextFileSaveNode",
+  "kind": "SimpleTextWriter",
   "language": "python",
   "meta": {
    "aliases": [
@@ -232,11 +232,11 @@
     "file saver",
     "export text"
    ],
-   "class": "IO",
+   "class": "File",
    "description": "Manual node: evaluating alone does not write a file. Press Save to write the text input to the destination path, which can overwrite an existing file.",
    "icon": "file-export",
-   "name": "Text File Save",
-   "subclass": "File",
+   "name": "Simple Text Writer",
+   "subclass": "Text",
    "summary": "Write text to a file when Save is pressed.",
    "supersedes": [],
    "tags": [
@@ -248,7 +248,7 @@
     "manual",
     "button"
    ],
-   "title": "Text File Save",
+   "title": "Simple Text Writer",
    "version": null
   },
   "module": "weave.library.text_files",

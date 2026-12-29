@@ -28,15 +28,15 @@ pub enum KernelClass {
     /// In-process Rust with no side effect: always compiled in.
     PureCompute,
     /// In-process Rust that reads or writes the filesystem (`weave-stdlib`
-    /// path/file nodes, `weave-polars` Excel): compiled in, and its needs
+    /// path/file nodes, `weave-nodes-table` Excel): compiled in, and its needs
     /// are declared for `--target wasm` (WASI preopens).
     FilesystemIo,
     /// A display with no downstream consumer: pruned from a headless build.
     DisplaySink,
-    /// An `Action`-gated node (`TextFileSaveNode`): refused unless
+    /// An `Action`-gated node (`SimpleTextWriter`): refused unless
     /// `--target exe --headless-actions` fires its button.
     InteractiveAction,
-    /// A wall-clock node (`CountdownTimerNode`): refused on every headless
+    /// A wall-clock node (`CountdownTimer`): refused on every headless
     /// target, `--headless-actions` or not.
     InteractiveTimer,
     /// A kind a plugin set's host component serves (a native library, a
@@ -55,8 +55,8 @@ pub enum KernelClass {
 pub enum Suite {
     Core,
     Stdlib,
-    Numpy,
-    Polars,
+    Array,
+    Table,
     Veil,
 }
 

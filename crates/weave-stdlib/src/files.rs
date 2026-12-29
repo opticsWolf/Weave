@@ -176,7 +176,7 @@ fn coerce_path_list(v: &Value) -> Vec<String> {
     }
 }
 
-// --- FileSelectorNode -----------------------------------------------------
+// --- FileTree -----------------------------------------------------
 
 struct SelectorHooks(Arc<AtomicBool>);
 impl Hooks for SelectorHooks {
@@ -192,7 +192,7 @@ impl Hooks for SelectorHooks {
     }
 }
 
-/// `FileSelectorNode`: paths under one or more folders, each with an
+/// `FileTree`: paths under one or more folders, each with an
 /// access mode; a wired folder list wins over the folder field (which is
 /// then disabled).
 #[derive(Default)]
@@ -240,7 +240,7 @@ impl Kernel for FileSelector {
     }
 }
 
-/// `FilePermissionNode`: an upstream grant narrowed per path, never raised.
+/// `LimitPermissions`: an upstream grant narrowed per path, never raised.
 #[derive(Default)]
 pub struct FilePermission;
 impl Kernel for FilePermission {
@@ -291,7 +291,7 @@ impl Kernel for FilePermission {
     }
 }
 
-/// `FolderListNode`: the folder field's entries, stripped, blanks dropped.
+/// `FolderList`: the folder field's entries, stripped, blanks dropped.
 #[derive(Default)]
 pub struct FolderList;
 impl Kernel for FolderList {
@@ -306,7 +306,7 @@ impl Kernel for FolderList {
     }
 }
 
-// --- FileKeywordSearchNode ------------------------------------------------
+// --- FindInFiles ------------------------------------------------
 
 /// At most this many status and progress updates a second.
 const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
@@ -395,7 +395,7 @@ fn read_any(path: &str) -> Option<String> {
     Some(if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text })
 }
 
-/// `FileKeywordSearchNode`: each file with a hit, mapped to the passages
+/// `FindInFiles`: each file with a hit, mapped to the passages
 /// around its hits; progress counts bytes.
 #[derive(Default)]
 pub struct FileKeywordSearch;
@@ -487,10 +487,10 @@ impl Hooks for ExecuteOn {
 
 pub(crate) fn entries() -> Vec<Entry> {
     vec![
-        entry::<FileKeywordSearch>("FileKeywordSearchNode"),
-        entry::<FileSelector>("FileSelectorNode"),
-        entry::<FolderList>("FolderListNode"),
-        entry::<FilePermission>("FilePermissionNode"),
+        entry::<FileKeywordSearch>("FindInFiles"),
+        entry::<FileSelector>("FileTree"),
+        entry::<FolderList>("FolderList"),
+        entry::<FilePermission>("LimitPermissions"),
     ]
 }
 

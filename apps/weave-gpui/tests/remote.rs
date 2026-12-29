@@ -142,7 +142,7 @@ fn the_window_edits_a_qt_canvas_on_one_engine(cx: &mut TestAppContext) {
     }
     let mut s = open(cx, &addr, None);
     refresh(&mut s);
-    let m = uid_of(&mut s, "PythonArithmeticNode");
+    let m = uid_of(&mut s, "ScalarMath");
     assert!(s.vcx.debug_bounds(leak(format!("node:{m}"))).is_some(), "the canvas's node is drawn here");
     click(&mut s, format!("header:{m}"));
     type_into(&mut s, "field:B:input".into(), "7");

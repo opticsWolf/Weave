@@ -92,7 +92,7 @@
   ],
   "execution": "active",
   "format": "weave-declaration-2",
-  "kind": "AdvancedPathNode",
+  "kind": "PathOperations",
   "language": "python",
   "meta": {
    "aliases": [
@@ -102,10 +102,10 @@
     "split path",
     "resolve path"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "The `mode` control changes the node's ports: join folder and filename, split a path into components, resolve a filename or extension, or resolve an absolute path.",
    "icon": "switch-2",
-   "name": "Advanced Path Ops",
+   "name": "Path Operations",
    "subclass": "Path",
    "summary": "Join, split, or resolve paths with one dynamic node.",
    "supersedes": [],

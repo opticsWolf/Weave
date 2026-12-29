@@ -25,7 +25,7 @@ use crate::kernels::{Entry, native_decl};
 use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 
-/// Stable choice tokens for `PythonArithmeticNode.op`, with their display
+/// Stable choice tokens for `ScalarMath.op`, with their display
 /// labels in `ARITHMETIC_LABELS` order.
 pub const ARITHMETIC_OPS: &[&str] = &[
     "add",
@@ -63,7 +63,7 @@ const ARITHMETIC_LABELS: &[&str] = &[
     "LCM (int)",
 ];
 
-/// Stable choice tokens for `PythonUnaryMathNode.op`, with their display
+/// Stable choice tokens for `ScalarFunction.op`, with their display
 /// labels in `UNARY_LABELS` order.
 pub const UNARY_OPS: &[&str] = &[
     "sin",
@@ -439,7 +439,7 @@ fn unary(op: &str, x: f64) -> Result<Value, String> {
     }
 }
 
-/// `PythonArithmeticNode.compute`.
+/// `ScalarMath.compute`.
 pub struct Arithmetic;
 
 impl Kernel for Arithmetic {
@@ -485,7 +485,7 @@ impl Kernel for Arithmetic {
     }
 }
 
-/// `PythonUnaryMathNode.compute`.
+/// `ScalarFunction.compute`.
 pub struct UnaryMath;
 
 impl Kernel for UnaryMath {
@@ -557,21 +557,15 @@ pub fn entries() -> Vec<Entry> {
         Entry::new(
             "weave.math.arithmetic",
             native_decl(
-                "PythonArithmeticNode",
+                "ScalarMath",
                 "weave.math.arithmetic",
                 Meta {
-                    name: Some("Float Arithmetic".into()),
-                    title: Some("Float Arithmetic".into()),
-                    class: Some("Basic".into()),
-                    subclass: Some("Math".into()),
+                    name: Some("Math".into()),
+                    title: Some("Math".into()),
+                    class: Some("Math".into()),
+                    subclass: Some("Scalar".into()),
                     description: Some("Element-wise arithmetic on two scalar floats".into()),
-                    tags: vec![
-                        "python".into(),
-                        "math".into(),
-                        "arithmetic".into(),
-                        "float".into(),
-                        "scalar".into(),
-                    ],
+                    tags: vec!["math".into(), "arithmetic".into(), "float".into(), "scalar".into()],
                     icon: Some("math-symbols".into()),
                     ..Default::default()
                 },
@@ -617,16 +611,15 @@ pub fn entries() -> Vec<Entry> {
         Entry::new(
             "weave.math.unary",
             native_decl(
-                "PythonUnaryMathNode",
+                "ScalarFunction",
                 "weave.math.unary",
                 Meta {
-                    name: Some("Float Unary Math".into()),
-                    title: Some("Python Unary Math".into()),
-                    class: Some("Basic".into()),
-                    subclass: Some("Math".into()),
+                    name: Some("Math Function".into()),
+                    title: Some("Math Function".into()),
+                    class: Some("Math".into()),
+                    subclass: Some("Scalar".into()),
                     description: Some("Trig, Exp, Log, and rounding operations on scalar floats".into()),
                     tags: vec![
-                        "python".into(),
                         "math".into(),
                         "unary".into(),
                         "trig".into(),

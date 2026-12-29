@@ -865,10 +865,10 @@ fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
     let Outcome::Dropped { node, port, output, at: where_ } = dropped else { panic!("{dropped:?}") };
     assert_eq!((node.as_str(), port.as_str(), output), (m1.as_str(), "result", true));
     let kinds = v.kinds_for(&node, &port, output);
-    assert!(kinds.iter().any(|(k, p)| k == "PythonArithmeticNode" && p == "A"), "{kinds:?}");
+    assert!(kinds.iter().any(|(k, p)| k == "ScalarMath" && p == "A"), "{kinds:?}");
     assert!(!kinds.iter().any(|(k, _)| k == "Constant"), "a constant has no input");
     let depth = v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap();
-    let new = v.place_connected("PythonArithmeticNode", where_, (&node, &port, output), "A").unwrap();
+    let new = v.place_connected("ScalarMath", where_, (&node, &port, output), "A").unwrap();
     assert!(v.graph.wires.iter().any(|w| w.src == m1 && w.dst == new && w.input == "A"));
     assert_eq!(
         v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap(),

@@ -16,15 +16,15 @@ rust-version.workspace = true
 # `full-catalog` for all of them; `weave-host` is where the workspace does it.
 default = []
 # The whole set a native host serves, as one switch: the standard library, the
-# NumPy and Polars suites and the WASM Function node.
-full-catalog = ["stdlib", "numpy", "polars", "wasm-fn"]
-# The native sessions' catalog holds the standard library (weave-stdlib's
-# V6 weave.library nodes); without it, only the core's kernels.
+# array and table suites and the WASM Function node.
+full-catalog = ["stdlib", "array-nodes", "table-nodes", "wasm-fn"]
+# The native sessions' catalog holds the standard library (weave-stdlib);
+# without it, only the core's kernels.
 stdlib = ["dep:weave-stdlib"]
-# ... and the NumPy suite (weave-numpy: V6's weave.plugins.numpy nodes),
-numpy = ["stdlib", "dep:weave-numpy"]
-# ... the Polars suite (weave-polars: Excel Reader, Excel Writer, Table View),
-polars = ["stdlib", "dep:weave-polars"]
+# ... and the array suite (weave-nodes-array),
+array-nodes = ["stdlib", "dep:weave-nodes-array"]
+# ... the table suite (weave-nodes-table: Excel Reader, Excel Writer, Table View),
+table-nodes = ["stdlib", "dep:weave-nodes-table"]
 # ... and the WASM Function node (weave-fn 1.0 components, on wasmtime).
 wasm-fn = ["dep:weave-provider", "weave-provider/wasm"]
 # NativeSession::with_plugins: plugin sets in a Rust-only Weave (native
@@ -36,8 +36,8 @@ plugins-wasm = ["plugins", "weave-provider/wasm"]
 weave-core = { path = "../weave-core" }
 weave-contracts = { path = "../weave-contracts" }
 weave-stdlib = { path = "../weave-stdlib", optional = true }
-weave-numpy = { path = "../weave-numpy", optional = true }
-weave-polars = { path = "../../plugins/weave-polars", optional = true }
+weave-nodes-array = { path = "../weave-nodes-array", optional = true }
+weave-nodes-table = { path = "../weave-nodes-table", optional = true }
 weave-plugin = { path = "../weave-plugin", optional = true }
 weave-provider = { path = "../weave-provider", optional = true, default-features = false }
 indexmap.workspace = true
@@ -52,7 +52,7 @@ semver = { version = "1", optional = true }
 # `weave-host`.
 weave-control = { path = ".", features = ["full-catalog"] }
 sha2.workspace = true
-weave-numpy = { path = "../weave-numpy" }
-weave-polars = { path = "../../plugins/weave-polars" }
+weave-nodes-array = { path = "../weave-nodes-array" }
+weave-nodes-table = { path = "../weave-nodes-table" }
 weave-stdlib = { path = "../weave-stdlib" }
 zip = { version = "9", default-features = false }

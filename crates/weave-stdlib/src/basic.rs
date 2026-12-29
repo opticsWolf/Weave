@@ -29,7 +29,7 @@ fn bool_token(v: &Value) -> bool {
 
 // --- value inputs ---------------------------------------------------------
 
-/// `IntInputNode`: `int(internal_value)`.
+/// `IntegerInput`: `int(internal_value)`.
 #[derive(Default)]
 pub struct IntInput;
 impl Kernel for IntInput {
@@ -38,7 +38,7 @@ impl Kernel for IntInput {
     }
 }
 
-/// `FloatInputNode`: `float(internal_value)`.
+/// `FloatInput`: `float(internal_value)`.
 #[derive(Default)]
 pub struct FloatInput;
 impl Kernel for FloatInput {
@@ -48,7 +48,7 @@ impl Kernel for FloatInput {
     }
 }
 
-/// `StringInputNode` and `TextBoxInputNode`: `str(internal_text)`.
+/// `TextInput` and `TextBox`: `str(internal_text)`.
 #[derive(Default)]
 pub struct TextInput;
 impl Kernel for TextInput {
@@ -57,7 +57,7 @@ impl Kernel for TextInput {
     }
 }
 
-/// `BoolInputNode`: `bool(internal_value)`.
+/// `BooleanInput`: `bool(internal_value)`.
 #[derive(Default)]
 pub struct BoolInput;
 impl Kernel for BoolInput {
@@ -95,7 +95,7 @@ pub(crate) fn splitlines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// `TextListNode`: the non-blank lines of `raw_text`, stripped.
+/// `TextList`: the non-blank lines of `raw_text`, stripped.
 #[derive(Default)]
 pub struct TextList;
 impl Kernel for TextList {
@@ -109,7 +109,7 @@ impl Kernel for TextList {
 
 // --- converter ------------------------------------------------------------
 
-/// `FloatToIntConverterNode`: floor, ceil, round (half to even, as
+/// `FloatToInteger`: floor, ceil, round (half to even, as
 /// Python's `round`) or truncate, with the result in `status`.
 #[derive(Default)]
 pub struct FloatToInt;
@@ -154,7 +154,7 @@ impl Kernel for FloatToInt {
 
 // --- range lists ----------------------------------------------------------
 
-/// `IntRangeListNode`: `list(range(start, stop, step or 1))`; an error
+/// `IntegerRange`: `list(range(start, stop, step or 1))`; an error
 /// gives `[]`.
 #[derive(Default)]
 pub struct IntRange;
@@ -200,7 +200,7 @@ pub(crate) fn arange(start: f64, stop: f64, step: f64) -> Result<Vec<f64>, Strin
     Ok((0..len).map(|i| if i == 0 { start } else { start + i as f64 * delta }).collect())
 }
 
-/// `FloatRangeListNode`: `np.arange(start, stop, step or 1.0).tolist()`;
+/// `FloatRange`: `np.arange(start, stop, step or 1.0).tolist()`;
 /// an error gives `[]`.
 #[derive(Default)]
 pub struct FloatRange;
@@ -226,10 +226,10 @@ impl Kernel for FloatRange {
 
 /// The four `Multi*OutputNode` classes: (class, stem, label, datatype).
 const MULTI: [(&str, &str, &str, &str); 4] = [
-    ("MultiFloatOutputNode", "float", "Float", "float"),
-    ("MultiIntOutputNode", "int", "Int", "int"),
-    ("MultiTextOutputNode", "text", "Text", "str"),
-    ("MultiBoolOutputNode", "bool", "Bool", "bool"),
+    ("MultiFloat", "float", "Float", "float"),
+    ("MultiInteger", "int", "Int", "int"),
+    ("MultiText", "text", "Text", "str"),
+    ("MultiBoolean", "bool", "Bool", "bool"),
 ];
 const MAX_OUTPUTS: i64 = 32;
 const INITIAL_COUNT: i64 = 2;
@@ -330,19 +330,19 @@ impl<const N: usize> Kernel for Multi<N> {
 pub(crate) fn entries() -> Vec<Entry> {
     let initial = || json!({"count": INITIAL_COUNT});
     vec![
-        entry::<IntInput>("IntInputNode"),
-        entry::<FloatInput>("FloatInputNode"),
-        entry::<TextInput>("StringInputNode"),
-        entry::<TextInput>("TextBoxInputNode"),
-        entry::<BoolInput>("BoolInputNode"),
-        entry::<TextList>("TextListNode"),
-        entry::<FloatToInt>("FloatToIntConverterNode"),
-        entry::<IntRange>("IntRangeListNode"),
-        entry::<FloatRange>("FloatRangeListNode"),
-        dynamic_entry::<Multi<0>>("MultiFloatOutputNode", initial()),
-        dynamic_entry::<Multi<1>>("MultiIntOutputNode", initial()),
-        dynamic_entry::<Multi<2>>("MultiTextOutputNode", initial()),
-        dynamic_entry::<Multi<3>>("MultiBoolOutputNode", initial()),
+        entry::<IntInput>("IntegerInput"),
+        entry::<FloatInput>("FloatInput"),
+        entry::<TextInput>("TextInput"),
+        entry::<TextInput>("TextBox"),
+        entry::<BoolInput>("BooleanInput"),
+        entry::<TextList>("TextList"),
+        entry::<FloatToInt>("FloatToInteger"),
+        entry::<IntRange>("IntegerRange"),
+        entry::<FloatRange>("FloatRange"),
+        dynamic_entry::<Multi<0>>("MultiFloat", initial()),
+        dynamic_entry::<Multi<1>>("MultiInteger", initial()),
+        dynamic_entry::<Multi<2>>("MultiText", initial()),
+        dynamic_entry::<Multi<3>>("MultiBoolean", initial()),
     ]
 }
 

@@ -79,7 +79,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FileSelectorNode",
+  "kind": "FileTree",
   "language": "python",
   "meta": {
    "aliases": [
@@ -89,11 +89,11 @@
     "sandbox roots",
     "file picker"
    ],
-   "class": "IO",
+   "class": "File",
    "description": "Lists paths under one or more root folders with per-path access modes (blocked, read, or read + write), producing a permission structure and selected file list.",
    "icon": "folder-open",
-   "name": "Checkable Folder Tree",
-   "subclass": "Files",
+   "name": "File Tree",
+   "subclass": "Access",
    "summary": "Build file permissions from paths under root folders.",
    "supersedes": [],
    "tags": [
@@ -103,7 +103,7 @@
     "sandbox",
     "select"
    ],
-   "title": "Select Files",
+   "title": "File Tree",
    "version": null
   },
   "module": "weave.library.file_tree",

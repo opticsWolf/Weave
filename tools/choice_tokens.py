@@ -390,7 +390,7 @@ def main(root: str = ROOT) -> int:
                     token = maps[key].get(key_of(val))
                     if token is not None:
                         inputs[key] = token
-                elif kind == "NumpyArraySlicerNode" and key.startswith("mode_"):
+                elif kind == "ArraySlice" and key.startswith("mode_"):
                     token = token_for(val) if val in TOKENS else None
                     if token is not None:
                         inputs[key] = token
@@ -404,8 +404,8 @@ def main(root: str = ROOT) -> int:
         data = json.load(open(path, encoding="utf-8"))
         for kind, rows in data.items():
             maps = kind_maps.get(kind, {})
-            dynamic_modes = kind == "NumpyArraySlicerNode"
-            dynamic_bool = kind == "MultiBoolOutputNode"
+            dynamic_modes = kind == "ArraySlice"
+            dynamic_bool = kind == "MultiBoolean"
             for row in rows:
                 values = row.get("values", {})
                 for key, val in list(values.items()):

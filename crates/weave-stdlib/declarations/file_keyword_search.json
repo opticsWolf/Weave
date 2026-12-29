@@ -93,7 +93,7 @@
   ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
-  "kind": "FileKeywordSearchNode",
+  "kind": "FindInFiles",
   "language": "python",
   "meta": {
    "aliases": [
@@ -103,15 +103,15 @@
     "text search",
     "find keyword"
    ],
-   "class": "File I/O",
+   "class": "Search",
    "description": "Scans the supplied list of text files for a keyword, returning each matching file mapped to passages around its hits. Search runs when the Search Files action is pressed.",
    "icon": "search",
-   "name": "Contextual Keyword Search",
-   "subclass": "Search",
+   "name": "Find in Files",
+   "subclass": "Files",
    "summary": "Search files for a keyword and return context snippets.",
    "supersedes": [],
    "tags": [],
-   "title": "Keyword Search",
+   "title": "Find in Files",
    "version": null
   },
   "module": "weave.library.file_keyword_search",

@@ -208,13 +208,14 @@ crates/
 ├── weave-agent-ui/         native agent surfaces (`weave-agent-ui/1`) over plugin RPCs
 ├── weave-stdlib/           the standard node library
 ├── weave-array/            the array buffer and dtype layer
-├── weave-numpy/            NumPy ports and kernels, in Rust
+├── weave-nodes-array/      array, statistics and signal kernels, in Rust
+├── weave-nodes-table/      table kernels (Excel Reader, Excel Writer, Table View), in Rust
 ├── weave-contracts/        the declaration and manifest contracts, typed
 ├── weave-plugin/           plugin set discovery and `weave-plugin.toml`
 ├── weave-lint/             tier 1: lint node declarations (WV rules)
 ├── weave-lint-rust/        tier 3: Weave's rules plus clippy over a Rust crate
 └── weave-gpui-ext/         the extension registry the window renders nodes from
-plugins/                    example sets: demo-kernels, veil-kernels, weave-polars; component-lab to test plugin controls
+plugins/                    example sets: demo-kernels, veil-kernels; component-lab to test plugin controls
 sdk/                        the plugin SDKs, one per language (see sdk/README.md)
 ├── rust/weave-node/        the Rust guest SDK: WASM, native library, process, compiled in
 ├── python/                 the Qt-free Python worker SDK and its linters

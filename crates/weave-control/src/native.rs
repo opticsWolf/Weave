@@ -33,8 +33,8 @@ pub struct NativeSession {
 }
 
 /// The kernels compiled into this host: the core's, the standard
-/// library's with the `stdlib` feature, the NumPy and Polars suites with
-/// `numpy` and `polars`, and the WASM Function node with `wasm-fn`.
+/// library's with the `stdlib` feature, the array and table suites with
+/// `array-nodes` and `table-nodes`, and the WASM Function node with `wasm-fn`.
 ///
 /// None of those is a default: a build that names no catalog feature serves
 /// the core's kernels only, which is what a client of the contract alone
@@ -47,10 +47,10 @@ pub fn host_catalog() -> Catalog {
     #[cfg(not(feature = "stdlib"))]
     #[allow(unused_mut)]
     let mut catalog = Catalog::builtin();
-    #[cfg(feature = "numpy")]
-    weave_numpy::register(&mut catalog);
-    #[cfg(feature = "polars")]
-    weave_polars::register(&mut catalog);
+    #[cfg(feature = "array-nodes")]
+    weave_nodes_array::register(&mut catalog);
+    #[cfg(feature = "table-nodes")]
+    weave_nodes_table::register(&mut catalog);
     #[cfg(feature = "wasm-fn")]
     for e in weave_provider::function::entries() {
         catalog.add(e);
@@ -70,10 +70,14 @@ pub fn native_controls(kind: &str, facts: &J) -> Option<Vec<J>> {
                 .ok()
                 .map(|d| d.controls.iter().filter_map(|c| serde_json::to_value(c).ok()).collect())
         };
-        #[cfg(feature = "numpy")]
-        if weave_numpy::kinds().contains(&kind) {
-            let decl = weave_numpy::declaration(kind);
-            return if dynamic(&decl) { spliced(&decl, weave_numpy::structure(kind, facts)) } else { None };
+        #[cfg(feature = "array-nodes")]
+        if weave_nodes_array::kinds().contains(&kind) {
+            let decl = weave_nodes_array::declaration(kind);
+            return if dynamic(&decl) {
+                spliced(&decl, weave_nodes_array::structure(kind, facts))
+            } else {
+                None
+            };
         }
         if weave_stdlib::kinds().contains(&kind) {
             let decl = weave_stdlib::declaration(kind);
@@ -92,11 +96,11 @@ pub fn native_preview(kind: &str, facts: &J) -> Option<J> {
         let spliced = |decl: &Declaration, structure: J| {
             weave_stdlib::splice(decl, &structure).ok().and_then(|d| serde_json::to_value(d).ok())
         };
-        #[cfg(feature = "numpy")]
-        if weave_numpy::kinds().contains(&kind) {
-            let decl = weave_numpy::declaration(kind);
+        #[cfg(feature = "array-nodes")]
+        if weave_nodes_array::kinds().contains(&kind) {
+            let decl = weave_nodes_array::declaration(kind);
             return if decl.structure.dynamic {
-                spliced(&decl, weave_numpy::structure(kind, facts))
+                spliced(&decl, weave_nodes_array::structure(kind, facts))
             } else {
                 None
             };

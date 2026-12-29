@@ -71,8 +71,10 @@ python -m weave_lint widget path/to/widget.py
 | **WVW7xx** | Context menus & proxy | QMenu, popup positioning |
 | **WVW8xx** | Sizing & layout | Collapsing buttons, splitters (shared with WV605–WV607) |
 
-The `WLxxx` rules are those of the Rust linter, `weave-lint`, which checks node
-declarations. `weave-lint --help` says how to run it.
+The `WLxxx` rules are those of the Rust linters: `weave-lint` checks node
+declarations (`WL1xx`, `WL2xx`, `WL501`–`WL504`) and `weave-lint-rust` checks
+Rust kernel source (`WL509`–`WL518`). Run `weave-lint --help` or
+`weave-lint-rust --help` for usage.
 
 ---
 
@@ -795,6 +797,53 @@ linter a file is run through.
 
 ---
 
+## Declaration and Rust Kernel Rules (WLxxx)
+
+These rules are implemented in Rust by `crates/weave-lint` (tier 1 declarations
+and tier 2 examples) and `crates/weave-lint-rust` (tier 3 source checks over
+plugin SDK `Compute` / `DynamicNode` / `Node` impls and built-in
+`weave_core::node::Kernel` / `Hooks` impls, including inside inline modules,
+skipping `#[cfg(test)]`).
+
+### WL15x — Bundled Naming and Metadata (tier 1)
+
+#### WL151 — Bundled class or group is not in the agreed list
+- **Severity:** Warning
+- **Trigger:** `meta.class` or `meta.subclass` (or a missing group for a class that lists groups) is not in the file passed to `--classes` (e.g. `weave_lint/node_classes.json`)
+- **Fix:** Use one of the listed classes and groups
+- **Why:** Keeps Browse Nodes tidy and stops synonyms like `IO` / `File I/O` or `File` / `Files` from living side by side
+- **Requires:** `--classes <file>`. Off for plugins, which choose their own classes
+
+#### WL152 — Duplicate display name in a set
+- **Severity:** Warning
+- **Trigger:** Two declarations in the same `lint_all` set share the same trimmed, case-insensitive `meta.name`
+- **Fix:** Give each node a distinct display name
+- **Why:** Two nodes that show the same name cannot be told apart in search or menus
+
+#### WL153 — Bundled kind ends in `Node`, or names NumPy, Polars or Python
+- **Severity:** Warning
+- **Trigger:** `kind` ends in `Node`, or `kind`, `meta.name` or `meta.class` contains `numpy`, `polars` or `python` (case-insensitive)
+- **Fix:** Drop the `Node` suffix and name what the node does, not a library it does not use
+- **Why:** Built-in nodes describe their job, not an implementation library they do not link
+- **Requires:** `--classes <file>`. Off for plugins
+
+### WL509–WL518 — Rust Kernel Source (tier 3)
+
+#### WL509 — No node implementation found in crate
+- **Severity:** Warning
+- **Trigger:** `weave-lint-rust` scanned a crate and found no `impl Compute`, `impl Kernel`, `impl Hooks`, `impl DynamicNode` or `impl Node` outside `#[cfg(test)]`
+- **Fix:** Implement `weave_core::node::Kernel` or `weave_node::Compute`, or check the crate path passed to `weave-lint-rust`
+- **Why:** Emitted once per crate so a run that checked nothing does not look clean
+
+#### WL518 — Error text displayed while returning a normal value
+- **Severity:** Warning
+- **Trigger:** Inside `compute`, a `ctx.display(..., msg)` (or SDK `ctx.status(msg)`) call writes a literal or `format!` string whose lowercase text starts with `error:` / `failed:` or contains ` error:` / ` failed:`, and the same block returns a normal value (not `Err(...)`)
+- **Fix:** Return `Err(KernelError::new(...))` (or `Err(...)` for SDK nodes) instead of showing an error text and returning a fallback value
+- **Why:** Returning a made-up value hides failures from downstream nodes and from the engine
+- **Note:** Narrow by design: ordinary status texts (like `"Waiting for input"`, `"0 errors found"`, `"Saved ..."`) and error displays followed by `return Err(...)` are left alone
+
+---
+
 ## Policy Resolution Order (for Linter Authors)
 
 The linter rule **WVW402** checks the widget's `__mirror__` contract statically. It **cannot** see the node's registration role (which is only known at `register_widget()` call time). The resolution order (implemented by `_resolve_default_policy` in `weave/widgetcore/core.py`) is:
@@ -931,7 +980,7 @@ browser synced a tree it did not forward.
   `bounded_only` (§14.1).
 
 The shipped tree is clean of all four: six library and silk buttons got
-icons (`Rescan` joined both label maps), `NumpyANOVANode`'s inputs are
+icons (`Rescan` joined both label maps), `OneWayAnova`'s inputs are
 `A`–`D` like its siblings', and the swatch tool's splitter carries a `noqa`.
 
 ---

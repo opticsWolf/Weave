@@ -87,7 +87,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "IntRangeListNode",
+  "kind": "IntegerRange",
   "language": "python",
   "meta": {
    "aliases": [
@@ -97,11 +97,11 @@
     "sequence",
     "generator"
    ],
-   "class": "Basic",
-   "description": "Builds a Python range(start, stop, step) list; stop is exclusive and step is positive.",
+   "class": "List",
+   "description": "Builds a range(start, stop, step) list; stop is exclusive and step is positive.",
    "icon": "list-numbers",
-   "name": "Int Range List",
-   "subclass": "Generator",
+   "name": "Integer Range",
+   "subclass": "Create",
    "summary": "Generate an integer list from start, stop, and step.",
    "supersedes": [],
    "tags": [
@@ -111,7 +111,7 @@
     "int",
     "integer"
    ],
-   "title": "Int Range List",
+   "title": "Integer Range",
    "version": null
   },
   "module": "weave.library.list_generators",
@@ -251,7 +251,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FloatRangeListNode",
+  "kind": "FloatRange",
   "language": "python",
   "meta": {
    "aliases": [
@@ -261,21 +261,20 @@
     "sequence",
     "generator"
    ],
-   "class": "Basic",
+   "class": "List",
    "description": "Builds a list of floats equivalent to np.arange(start, stop, step); stop is exclusive and step is positive.",
    "icon": "list-numbers",
-   "name": "Float Range List",
-   "subclass": "Generator",
+   "name": "Float Range",
+   "subclass": "Create",
    "summary": "Generate a float list with arange-style spacing.",
    "supersedes": [],
    "tags": [
     "list",
     "range",
     "generator",
-    "float",
-    "numpy"
+    "float"
    ],
-   "title": "Float Range List",
+   "title": "Float Range",
    "version": null
   },
   "module": "weave.library.list_generators",

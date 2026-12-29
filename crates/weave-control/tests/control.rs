@@ -60,7 +60,7 @@ fn a_client_builds_evaluates_and_reads_a_graph() {
     );
 
     let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
-    assert!(kinds["kinds"].as_array().unwrap().iter().any(|d| d["kind"] == "PythonArithmeticNode"));
+    assert!(kinds["kinds"].as_array().unwrap().iter().any(|d| d["kind"] == "ScalarMath"));
 
     let (a, m) = build(&mut c, &mut s);
     let graph = ok(&mut c, &mut s, "graph.describe", json!({}));
@@ -1709,33 +1709,26 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
     let kinds: Vec<&str> =
         kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
-    let numpy = weave_numpy::entries().len();
+    let numpy = weave_nodes_array::entries().len();
     assert_eq!(numpy, 33);
-    for kind in [
-        "NumpyArithmeticNode",
-        "PolarsExcelReaderNode",
-        "PolarsExcelWriterNode",
-        "PolarsTableViewNode",
-        "WasmFunctionNode",
-    ] {
+    for kind in ["ArrayMath", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"] {
         assert!(kinds.contains(&kind), "{kind} missing");
     }
-    for e in weave_numpy::entries() {
+    for e in weave_nodes_array::entries() {
         assert!(kinds.contains(&e.kind), "{} missing", e.kind);
     }
 
     // A dynamic node describes the rows its shape has now, not the marker.
     let (mut c3, mut s3) = (Control::new().with_drafts(true), NativeSession::with_catalog());
-    let arr =
-        ok(&mut c3, &mut s3, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))["uid"]
-            .as_str()
-            .unwrap()
-            .to_string();
+    let arr = ok(&mut c3, &mut s3, "node.add", json!({"kind": "ArrayCreate", "params": {"dims": 2}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let rows = ok(&mut c3, &mut s3, "node.describe", json!({"uid": arr}))["controls"].clone();
     let names: Vec<&str> = rows.as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert!(names.contains(&"dim_0") && names.contains(&"dim_1") && !names.contains(&"dim_2"), "{names:?}");
     assert!(rows.as_array().unwrap().iter().all(|r| r["kind"] != "dynamic"));
-    let multi = ok(&mut c3, &mut s3, "node.add", json!({"kind": "MultiIntOutputNode"}))["uid"]
+    let multi = ok(&mut c3, &mut s3, "node.add", json!({"kind": "MultiInteger"}))["uid"]
         .as_str()
         .unwrap()
         .to_string();
@@ -1744,7 +1737,7 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
 
     // A graph of them evaluates and saves, and the session reloads byte-stable.
     let mut uids = Vec::new();
-    for (i, kind) in ["NumpyArithmeticNode", "PolarsTableViewNode", "WasmFunctionNode"].iter().enumerate() {
+    for (i, kind) in ["ArrayMath", "TableView", "WasmFunction"].iter().enumerate() {
         let added = ok(&mut c, &mut s, "node.add", json!({"kind": kind, "pos": [i as f64 * 200.0, 0]}));
         uids.push(added["uid"].as_str().unwrap().to_string());
     }
@@ -3526,9 +3519,9 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     assert!(total > 50, "{total}");
     let rows = index["kinds"].as_array().unwrap();
     assert_eq!(rows.len(), total as usize);
-    let row = rows.iter().find(|r| r["kind"] == "NumpyArithmeticNode").expect("a numpy row");
-    assert_eq!(row["name"], "Array Arithmetic");
-    assert_eq!(row["class"], "NumPy");
+    let row = rows.iter().find(|r| r["kind"] == "ArrayMath").expect("an array row");
+    assert_eq!(row["name"], "Array Math");
+    assert_eq!(row["class"], "Array");
     assert_eq!(row["subclass"], "Math");
     assert_eq!(row["ports"]["inputs"][0], "A:ndarray");
     assert_eq!(row["ports"]["outputs"][0], "result:ndarray");
@@ -3540,24 +3533,26 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     // query matches tags, aliases/names and port types; class filters; limit
     // and offset page after total is counted.
     let found = ok(&mut c, &mut s, "graph.kinds", json!({"query": "ndarray"}));
-    assert!(found["kinds"].as_array().unwrap().iter().any(|r| r["kind"] == "NumpyArithmeticNode"));
+    assert!(found["kinds"].as_array().unwrap().iter().any(|r| r["kind"] == "ArrayMath"));
+    let by_alias = ok(&mut c, &mut s, "graph.kinds", json!({"query": "numpy"}));
+    assert!(by_alias["kinds"].as_array().unwrap().iter().any(|r| r["kind"] == "ArrayMath"));
     let none = ok(&mut c, &mut s, "graph.kinds", json!({"query": "zzz-no-such-kind"}));
     assert_eq!((none["kinds"].as_array().unwrap().len(), none["total"].as_u64().unwrap()), (0, 0));
-    let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "numPy"}));
-    assert!(classed["total"].as_u64().unwrap() >= 33);
-    assert!(classed["kinds"].as_array().unwrap().iter().all(|r| r["class"] == "NumPy"));
+    let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "arRay"}));
+    assert_eq!(classed["total"].as_u64().unwrap(), 17);
+    assert!(classed["kinds"].as_array().unwrap().iter().all(|r| r["class"] == "Array"));
     let page = ok(&mut c, &mut s, "graph.kinds", json!({"limit": 3, "offset": 1}));
     assert_eq!(page["kinds"].as_array().unwrap().len(), 3);
     assert_eq!(page["total"].as_u64().unwrap(), total);
     let bad = call(&mut c, &mut s, "graph.kinds", json!({"detail": "other"})).unwrap_err();
     assert_eq!(bad.code, RpcError::INVALID_PARAMS);
 
-    let full = ok(&mut c, &mut s, "graph.kinds", json!({"detail": "full", "only": ["NumpyArithmeticNode"]}));
+    let full = ok(&mut c, &mut s, "graph.kinds", json!({"detail": "full", "only": ["ArrayMath"]}));
     let decl = &full["kinds"][0];
     assert!(decl.get("examples").is_none(), "detail full leaves examples out");
     assert!(decl["controls"].as_array().is_some());
 
-    let desc = ok(&mut c, &mut s, "kind.describe", json!({"kind": "NumpyArithmeticNode"}));
+    let desc = ok(&mut c, &mut s, "kind.describe", json!({"kind": "ArrayMath"}));
     assert_eq!(desc["trigger"], "automatic");
     assert_eq!(desc["availability"], "available");
     assert!(desc["examples"].is_array());
@@ -3567,18 +3562,18 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     assert_eq!(ndarray["generic"], json!(false));
     assert!(ndarray["casts"].is_object());
 
-    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "TextFileSaveNode"}));
+    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "SimpleTextWriter"}));
     assert_eq!(manual["trigger"], "manual");
     assert_eq!(manual["trigger_action"], "btn_save");
     assert_eq!(manual["trigger_actions"], json!(["btn_save"]));
     assert!(manual["trigger_note"].as_str().unwrap().contains("node.press"));
     assert!(manual["trigger_note"].as_str().unwrap().contains("btn_save"));
 
-    let display = ok(&mut c, &mut s, "kind.describe", json!({"kind": "GenericDisplayNode"}));
+    let display = ok(&mut c, &mut s, "kind.describe", json!({"kind": "GenericDisplay"}));
     assert_eq!(display["reads_as"], "control:display");
     assert_eq!(desc["reads_as"], J::Null);
 
-    let preview = ok(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 2}}));
+    let preview = ok(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {"dims": 2}}));
     assert_eq!(preview["facts"]["dims"], 2);
     let names: Vec<&str> =
         preview["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
@@ -3586,9 +3581,8 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     let inputs: Vec<&str> =
         preview["ports"]["inputs"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert_eq!(inputs, ["dims", "dim_0", "dim_1"]);
-    let err =
-        call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArithmeticNode", "facts": {"dimms": 2}}))
-            .unwrap_err();
+    let err = call(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayMath", "facts": {"dimms": 2}}))
+        .unwrap_err();
     assert_eq!(err.code, RpcError::INVALID_PARAMS);
 
     let types = ok(&mut c, &mut s, "types.describe", json!({"only": ["ndarray"]}));
@@ -3603,71 +3597,63 @@ fn kind_preview_validates_dynamic_facts_before_building_the_shape() {
     let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
 
     // Defaults fill in when facts are omitted.
-    let defaults = ok(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {}}));
+    let defaults = ok(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {}}));
     assert_eq!(defaults["facts"]["dims"], 1);
     let names: Vec<&str> =
         defaults["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert!(names.contains(&"dim_0") && !names.contains(&"dim_1"), "{names:?}");
 
-    let valid = ok(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 3}}));
+    let valid = ok(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {"dims": 3}}));
     assert_eq!(valid["facts"]["dims"], 3);
     let inputs: Vec<&str> =
         valid["ports"]["inputs"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
     assert_eq!(inputs, ["dims", "dim_0", "dim_1", "dim_2"]);
 
-    let high = call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 9}}))
+    let high = call(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {"dims": 9}}))
         .unwrap_err();
     assert_eq!(high.code, RpcError::INVALID_PARAMS);
     assert!(high.message.contains("above its declared maximum 8"), "{high}");
 
-    let low = call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": 0}}))
+    let low = call(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {"dims": 0}}))
         .unwrap_err();
     assert_eq!(low.code, RpcError::INVALID_PARAMS);
     assert!(low.message.contains("below its declared minimum 1"), "{low}");
 
     let wrong =
-        call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dims": "two"}}))
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {"dims": "two"}}))
             .unwrap_err();
     assert_eq!(wrong.code, RpcError::INVALID_PARAMS);
     assert!(wrong.message.contains("must be int"), "{wrong}");
 
     let unknown =
-        call(&mut c, &mut s, "kind.preview", json!({"kind": "NumpyArrayNode", "facts": {"dimensions": 2}}))
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "ArrayCreate", "facts": {"dimensions": 2}}))
             .unwrap_err();
     assert_eq!(unknown.code, RpcError::INVALID_PARAMS);
     assert!(unknown.message.contains("unknown fact"), "{unknown}");
 
     let count_high =
-        call(&mut c, &mut s, "kind.preview", json!({"kind": "MultiIntOutputNode", "facts": {"count": 33}}))
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "MultiInteger", "facts": {"count": 33}}))
             .unwrap_err();
     assert!(count_high.message.contains("above its declared maximum 32"), "{count_high}");
 
     let bad_mode =
-        call(&mut c, &mut s, "kind.preview", json!({"kind": "AdvancedPathNode", "facts": {"mode": "chop"}}))
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "PathOperations", "facts": {"mode": "chop"}}))
             .unwrap_err();
     assert_eq!(bad_mode.code, RpcError::INVALID_PARAMS);
     assert!(bad_mode.message.contains("not one of"), "{bad_mode}");
 
     let bad_type =
-        call(&mut c, &mut s, "kind.preview", json!({"kind": "TypeAdapterNode", "facts": {"type": "bogus"}}))
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "DetectType", "facts": {"type": "bogus"}}))
             .unwrap_err();
     assert!(bad_type.message.contains("not one of"), "{bad_type}");
 
-    let bad_shape = call(
-        &mut c,
-        &mut s,
-        "kind.preview",
-        json!({"kind": "NumpyArraySlicerNode", "facts": {"shape": "2x3"}}),
-    )
-    .unwrap_err();
+    let bad_shape =
+        call(&mut c, &mut s, "kind.preview", json!({"kind": "ArraySlice", "facts": {"shape": "2x3"}}))
+            .unwrap_err();
     assert!(bad_shape.message.contains("must be int_list"), "{bad_shape}");
 
-    let good_shape = ok(
-        &mut c,
-        &mut s,
-        "kind.preview",
-        json!({"kind": "NumpyArraySlicerNode", "facts": {"shape": [2, 3]}}),
-    );
+    let good_shape =
+        ok(&mut c, &mut s, "kind.preview", json!({"kind": "ArraySlice", "facts": {"shape": [2, 3]}}));
     assert_eq!(good_shape["facts"]["shape"], json!([2, 3]));
     let names: Vec<&str> =
         good_shape["controls"].as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
@@ -3790,11 +3776,11 @@ fn graph_apply_tracks_structure_fact_changes_across_a_batch() {
     let get = |s: &mut FactsWatcher, c: &mut Control, method: &str, params: J| {
         c.call(s, method, &params).unwrap_or_else(|e| panic!("{method}: {e}"))
     };
-    let uid = get(&mut watcher, &mut c, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))
-        ["uid"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let uid =
+        get(&mut watcher, &mut c, "node.add", json!({"kind": "ArrayCreate", "params": {"dims": 2}}))["uid"]
+            .as_str()
+            .unwrap()
+            .to_string();
     watcher.seen.clear();
     let applied = get(
         &mut watcher,
@@ -3809,7 +3795,7 @@ fn graph_apply_tracks_structure_fact_changes_across_a_batch() {
     let dims: Vec<J> = watcher
         .seen
         .iter()
-        .filter(|s| s["kind"] == "NumpyArrayNode")
+        .filter(|s| s["kind"] == "ArrayCreate")
         .map(|s| s["facts"]["dims"].clone())
         .collect();
     assert!(dims.contains(&json!(2)) && dims.contains(&json!(3)), "{dims:?}");

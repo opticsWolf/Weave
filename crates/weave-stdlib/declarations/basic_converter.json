@@ -22,7 +22,7 @@
       "value": "ceil"
      },
      {
-      "doc": "Nearest integer, rounding ties to even as Python does.",
+      "doc": "Nearest integer, rounding ties to even.",
       "label": "Round (nearest)",
       "value": "round"
      },
@@ -96,7 +96,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FloatToIntConverterNode",
+  "kind": "FloatToInteger",
   "language": "python",
   "meta": {
    "aliases": [
@@ -107,22 +107,21 @@
     "ceil",
     "truncate"
    ],
-   "class": "Basic",
+   "class": "Math",
    "description": "Applies floor, ceil, nearest rounding, or truncation toward zero to the float input val.",
    "icon": "number-123",
-   "name": "Float to Int",
+   "name": "Float to Integer",
    "subclass": "Convert",
    "summary": "Convert a float to an integer with a rounding rule.",
    "supersedes": [],
    "tags": [
-    "python",
     "convert",
     "float",
     "int",
     "math",
     "round"
    ],
-   "title": "Float to Int",
+   "title": "Float to Integer",
    "version": null
   },
   "module": "weave.library.basic_converter",

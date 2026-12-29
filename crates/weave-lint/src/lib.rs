@@ -21,7 +21,7 @@
 //! The `weave-lint` binary runs these over JSON files; `weave_rs.lint`
 //! runs them from Python.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as J, json};
@@ -108,6 +108,13 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL140", Severity::Error, "the dynamic structure contradicts itself"),
     ("WL141", Severity::Error, "a structure fact contradicts the declaration"),
     ("WL150", Severity::Warning, "missing metadata"),
+    ("WL151", Severity::Warning, "a bundled node's class or group is not in the agreed list"),
+    ("WL152", Severity::Warning, "two nodes in a set show the same name"),
+    (
+        "WL153",
+        Severity::Warning,
+        "a bundled kind ends in Node, or its kind, name or class names NumPy, Polars or Python",
+    ),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL180", Severity::Warning, "an unknown capability"),
@@ -135,6 +142,34 @@ pub struct Options {
     pub plugin: String,
     /// Port type names the registry knows; `None` skips the check.
     pub known_types: Option<HashSet<String>>,
+    /// Agreed bundled classes and groups (`weave_lint/node_classes.json`).
+    /// When `Some`, WL151 and WL153 run.
+    pub classes: Option<BTreeMap<String, Vec<String>>>,
+}
+
+/// Parse an agreed class/group list (`{"version": 1, "classes": {...}}` or
+/// a bare `{class: [groups...]}` object).
+pub fn parse_classes(value: &J) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let map = value
+        .get("classes")
+        .unwrap_or(value)
+        .as_object()
+        .ok_or_else(|| "a classes file is a JSON object with a \"classes\" map".to_string())?;
+    let mut out = BTreeMap::new();
+    for (class, groups) in map {
+        let Some(items) = groups.as_array() else {
+            return Err(format!("classes[{class:?}] must be a list of group names"));
+        };
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            let group = item
+                .as_str()
+                .ok_or_else(|| format!("classes[{class:?}] contains a non-string group name"))?;
+            list.push(group.to_string());
+        }
+        out.insert(class.clone(), list);
+    }
+    Ok(out)
 }
 
 struct Ctx<'a> {
@@ -847,6 +882,69 @@ fn meta(cx: &mut Ctx<'_>) {
     for field in missing {
         cx.add("WL150", Severity::Warning, format!("meta.{field}"), format!("no {field}"));
     }
+    if let Some(classes) = &cx.opts.classes {
+        if let Some(class) = m.class.as_deref().filter(|s| !s.trim().is_empty()) {
+            match classes.get(class) {
+                None => {
+                    let allowed: Vec<&str> = classes.keys().map(String::as_str).collect();
+                    cx.add(
+                        "WL151",
+                        Severity::Warning,
+                        "meta.class",
+                        format!("class {class:?} is not in the agreed class list"),
+                    );
+                    cx.fix(format!("one of {}", allowed.join(", ")));
+                }
+                Some(groups) => match m.subclass.as_deref().filter(|s| !s.trim().is_empty()) {
+                    Some(group) if !groups.iter().any(|g| g == group) => {
+                        cx.add(
+                            "WL151",
+                            Severity::Warning,
+                            "meta.subclass",
+                            format!("group {group:?} is not in the agreed list for class {class:?}"),
+                        );
+                        cx.fix(format!("one of {}", groups.join(", ")));
+                    }
+                    None if !groups.is_empty() => {
+                        cx.add(
+                            "WL151",
+                            Severity::Warning,
+                            "meta.subclass",
+                            format!("no group (subclass) for class {class:?}"),
+                        );
+                        cx.fix(format!("one of {}", groups.join(", ")));
+                    }
+                    _ => {}
+                },
+            }
+        }
+        bundled_naming(cx);
+    }
+}
+
+const BANNED_LIBRARY_WORDS: [&str; 3] = ["numpy", "polars", "python"];
+
+fn bundled_naming(cx: &mut Ctx<'_>) {
+    let d = cx.decl;
+    if d.kind.ends_with("Node") {
+        cx.add("WL153", Severity::Warning, "kind", format!("bundled kind {:?} ends in \"Node\"", d.kind));
+        cx.fix("drop the \"Node\" suffix");
+    }
+    for (loc, text) in [
+        ("kind", Some(d.kind.as_str())),
+        ("meta.name", d.meta.name.as_deref()),
+        ("meta.class", d.meta.class.as_deref()),
+    ] {
+        let Some(text) = text else { continue };
+        let lower = text.to_ascii_lowercase();
+        for word in BANNED_LIBRARY_WORDS {
+            if lower.contains(word) {
+                cx.add("WL153", Severity::Warning, loc, format!("{loc} {text:?} names {word}"));
+                cx.fix("name what the node does, not a library it does not use");
+                break;
+            }
+        }
+    }
 }
 
 fn state(cx: &mut Ctx<'_>) {
@@ -1163,10 +1261,11 @@ pub fn check_docs(decls: &[Declaration], baseline: &J, opts: &Options) -> Result
     Ok(findings)
 }
 
-/// Check a set of declarations: each one, and each kind once.
+/// Check a set of declarations: each one, each kind once, and each shown name once.
 pub fn lint_all(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut seen_names: HashMap<String, &str> = HashMap::new();
     for (i, d) in decls.iter().enumerate() {
         out.extend(lint(d, opts));
         if let Some(first) = seen.insert(d.kind.as_str(), i) {
@@ -1179,6 +1278,22 @@ pub fn lint_all(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
                 message: format!("kind {:?} is declared twice (also declarations[{first}])", d.kind),
                 fix: None,
             });
+        }
+        if let Some(name) = d.meta.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            let key = name.to_ascii_lowercase();
+            if let Some(first_kind) = seen_names.insert(key, d.kind.as_str())
+                && first_kind != d.kind.as_str()
+            {
+                out.push(Finding {
+                    rule: "WL152".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: d.kind.clone(),
+                    location: "meta.name".into(),
+                    message: format!("name {name:?} is already shown by {first_kind}"),
+                    fix: Some("give each node a distinct display name".into()),
+                });
+            }
         }
     }
     out
@@ -1641,7 +1756,7 @@ mod tests {
                 assert!(got.iter().any(|r| r == "WL101"), "{provider}/{bad}: {got:?}");
             }
         }
-        for kind in ["NumpyArithmeticNode", "Mixer"] {
+        for kind in ["ArrayMath", "Mixer"] {
             let mut d = clean();
             d.provider = "native".into();
             d.kind = kind.into();
@@ -1798,7 +1913,7 @@ mod tests {
     fn tier2_runs_native_examples_and_reports_a_mismatch() {
         let decl: Declaration = serde_json::from_value(json!({
             "format": FORMAT,
-            "kind": "IntInputNode",
+            "kind": "IntegerInput",
             "module": "test",
             "language": "rust",
             "provider": "native",
@@ -1836,5 +1951,92 @@ mod tests {
         assert!(fact_value_ok(&max_fact, &json!(9_007_199_254_740_992i64)).is_ok());
         assert!(fact_value_ok(&max_fact, &json!(9_007_199_254_740_993i64)).is_err());
         assert!(fact_value_ok(&max_fact, &json!(-9_007_199_254_740_993i64)).is_err());
+    }
+
+    #[test]
+    fn wl151_checks_bundled_classes_and_groups_only_when_configured() {
+        let mut d = clean();
+        d.meta.class = Some("IO".into());
+        d.meta.subclass = Some("Files".into());
+        assert!(rules(&lint(&d, &Options::default())).is_empty(), "off without --classes");
+
+        let classes = parse_classes(&json!({
+            "version": 1,
+            "classes": {"File": ["Path", "Access", "Text"]}
+        }))
+        .unwrap();
+        let opts = Options { classes: Some(classes), ..Default::default() };
+
+        let bad_class = lint(&d, &opts);
+        assert_eq!(rules(&bad_class), ["WL151"], "{bad_class:#?}");
+        assert_eq!(bad_class[0].severity, Severity::Warning);
+
+        d.meta.class = Some("File".into());
+        let bad_group = lint(&d, &opts);
+        assert_eq!(rules(&bad_group), ["WL151"], "{bad_group:#?}");
+
+        d.meta.subclass = None;
+        let missing_group = lint(&d, &opts);
+        assert_eq!(rules(&missing_group), ["WL151"], "{missing_group:#?}");
+
+        d.meta.subclass = Some("Text".into());
+        assert!(lint(&d, &opts).is_empty());
+    }
+
+    #[test]
+    fn wl152_warns_on_duplicate_display_names_in_a_set() {
+        let mut a = clean();
+        a.kind = "FirstKind".into();
+        a.meta.name = Some("Mixer".into());
+        a.state.signature = a.signature();
+
+        let mut b = clean();
+        b.kind = "SecondKind".into();
+        b.meta.name = Some("mixer".into());
+        b.state.signature = b.signature();
+
+        let dup = lint_all(&[a.clone(), b], &Options::default());
+        assert_eq!(rules(&dup), ["WL152"], "{dup:#?}");
+        assert_eq!(dup[0].severity, Severity::Warning);
+
+        let mut c = clean();
+        c.kind = "ThirdKind".into();
+        c.meta.name = Some("Splitter".into());
+        c.state.signature = c.signature();
+        assert!(lint_all(&[a, c], &Options::default()).is_empty());
+    }
+
+    #[test]
+    fn wl153_checks_bundled_naming_only_when_configured() {
+        let mut d = clean();
+        d.kind = "NumpyAdderNode".into();
+        d.meta.name = Some("Polars Adder".into());
+        d.meta.class = Some("Python".into());
+        d.meta.subclass = Some("Scalar".into());
+        d.state.signature = d.signature();
+        assert!(rules(&lint(&d, &Options::default())).is_empty(), "off without --classes");
+
+        let classes = parse_classes(&json!({"classes": {"Math": ["Scalar"], "Python": ["Scalar"]}})).unwrap();
+        let opts = Options { classes: Some(classes), ..Default::default() };
+        let bad = lint(&d, &opts);
+        assert_eq!(bad.iter().filter(|f| f.rule == "WL153").count(), 4, "{bad:#?}");
+
+        d.kind = "ScalarAdder".into();
+        d.meta.name = Some("Scalar Adder".into());
+        d.meta.class = Some("Math".into());
+        d.state.signature = d.signature();
+        assert!(lint(&d, &opts).is_empty());
+    }
+
+    #[test]
+    fn node_classes_file_parses_cleanly() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join("weave_lint/node_classes.json")).unwrap();
+        let value: J = serde_json::from_str(&text).unwrap();
+        let classes = parse_classes(&value).unwrap();
+        assert!(classes.contains_key("Logic"));
+        assert!(classes.contains_key("Dictionary"));
+        assert!(classes.contains_key("Math"));
+        assert!(classes["File"].contains(&"Path".to_string()));
     }
 }

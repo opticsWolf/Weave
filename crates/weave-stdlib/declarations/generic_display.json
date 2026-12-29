@@ -44,7 +44,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "GenericDisplayNode",
+  "kind": "GenericDisplay",
   "language": "python",
   "meta": {
    "aliases": [
@@ -54,11 +54,11 @@
     "show value",
     "output"
    ],
-   "class": "Basic",
+   "class": "Display",
    "description": "Shows an incoming value in a display control, formatting numbers, text, lists, and maps for inspection.",
    "icon": "device-desktop-analytics",
    "name": "Generic Display",
-   "subclass": "Display",
+   "subclass": "Value",
    "summary": "Display any value with type-aware formatting.",
    "supersedes": [],
    "tags": [
