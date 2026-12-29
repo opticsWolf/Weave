@@ -5,6 +5,29 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Logic nodes
+
+- Added seven built-in **Logic** nodes in `crates/weave-stdlib`:
+  - **Compare** (`Logic / Compare`): equal, not equal, less, less or equal,
+    greater, and greater or equal, with exact integer-vs-float comparison (no
+    precision loss past `2^53`), `NaN` equal to nothing, numeric tolerance,
+    Unicode text order with optional case matching, content equality for lists
+    and dictionaries, clear errors when ordering different kinds, and array
+    inputs pointing to Array Logic.
+  - **And / Or** and **Not** (`Logic / Boolean`): and, or, xor, nand, nor, and
+    not gates following the standard truthiness rule.
+  - **If** and **Switch** (`Logic / Choose`): pass any value type through
+    unchanged (including arrays and tables). **Switch** resizes dynamically from
+    2 to 16 inputs (`value_0` to `value_n`), selects by 0-based position or
+    comma-separated case names, and uses `default` when connected or fails
+    with the allowed range or names. Both note that the engine still computes
+    all connected inputs.
+  - **Is Empty** and **Default Value** (`Logic / Check`): treat missing values,
+    empty text (blank text optional, on by default), and empty lists,
+    dictionaries, bytes, arrays, and tables as empty while keeping `0` and
+    `false` non-empty. **Default Value** optionally replaces empty values and
+    notes that it does not hide upstream errors.
+
 ### Find in Files
 
 - Rebuilt **Find in Files** on ripgrep's libraries (`ignore`, `globset`,

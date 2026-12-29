@@ -104,6 +104,11 @@
    "state_api": 2,
    "suite": "weave.library.basic"
   },
+  "BooleanLogic": {
+   "declaration_signature": "sha256:099cec48d6de4301487edad59eb143ca22dc928f3091e0416b184a252c3dedc7",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
+  },
   "BusyWork": {
    "declaration_signature": "sha256:c6147be8ec6ce3992d0c53777418ecaabfdf59fac44cf18375b1bd4031c5a5d0",
    "state_api": 2,
@@ -156,6 +161,11 @@
    "state_api": 2,
    "suite": "weave.library.code.nodes.code"
   },
+  "Compare": {
+   "declaration_signature": "sha256:c6d2cd2cbb85fda4f66439ce939a478ee4f72a0667de60493ceb6f84899f93a4",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
+  },
   "ComplexArray": {
    "declaration_signature": "sha256:5b91021487362c242e27cb7fbd0568434d7669768220ef6e7fbd4b5549d36d50",
    "file": "weave/plugins/numpy/nodes/complex_combiner.py",
@@ -195,6 +205,11 @@
    "signature": "sha256:d7efc377ba64eca736e8f3a5bf20d56348f4fa7d3228d85acc96ef03d29acf31",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.correlation"
+  },
+  "DefaultValue": {
+   "declaration_signature": "sha256:e8df43ff64d249fff5159677345ffdd4315e5ba1d5fb5e2d681ce26a076d230e",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
   },
   "DetectType": {
    "declaration_signature": "sha256:81c3209a931998053c8a2b5188f191657511844942361a743a958e5894998447",
@@ -306,6 +321,11 @@
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.histogram"
   },
+  "IfElse": {
+   "declaration_signature": "sha256:bb5b844223fd842826aa0f0763fcf77a3d61224549a35d409fa6ca44c4621067",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
+  },
   "IntegerInput": {
    "declaration_signature": "sha256:5eff99c6cc794c0c635d17b6eeddbbd015bee400e03c5915991b872e86cc7934",
    "file": "weave/library/basic.py",
@@ -326,6 +346,11 @@
    "signature": "sha256:34e4bc7f04718d655f4721485cf5e6a4ab798197d238e0de4fb1d9db968c5d41",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.outlier"
+  },
+  "IsEmpty": {
+   "declaration_signature": "sha256:9e9a8c0f09519b7261bd624333f52d130446ac5173861b70701b1d23ca6f44c0",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
   },
   "JevLoaderNode": {
    "file": "weave/plugins/silk/nodes/jev_loader.py",
@@ -449,6 +474,11 @@
    "signature": "sha256:f5f0513100689d44d0b01196fc33887367ffde02febd613f73caa4b8b410585f",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.hypothesis"
+  },
+  "Not": {
+   "declaration_signature": "sha256:a7e1773414ca2601033ebdaf1684ecac6879c638ad5d4c8257ed60b41db8f927",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
   },
   "OneWayAnova": {
    "declaration_signature": "sha256:44c798da5cfbbacab5a4309cfe3b181c733d35ad7d28565a8143373cd100ee9e",
@@ -781,6 +811,11 @@
    "signature": "sha256:8e8f58461db7ea46db1cf31fa323ba521df4458b32a4cd62aa80cb61c4625d45",
    "state_api": 1,
    "suite": "weave.library.example_status_badge"
+  },
+  "Switch": {
+   "declaration_signature": "sha256:1961fc1c1eeade0d2fc4ca8826e4937db4d53b9687ba7a4ad4d87be2531e119d",
+   "state_api": 1,
+   "suite": "weave.stdlib.logic"
   },
   "SyncButtonGalleryNode": {
    "declaration_signature": "sha256:9c7464bb0ea4375097887c0f329bab609b92c7a07e42e514b6ce34eeb141a6c9",

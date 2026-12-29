@@ -2435,6 +2435,7 @@ fn standard_class_icon(class: &str) -> Option<&'static str> {
         "Input" => "number-123",
         "Math" => "math-symbols",
         "List" => "list-numbers",
+        "Logic" => "binary-tree-2",
         "Array" => "matrix",
         "Statistics" => "chart-covariate",
         "Signal" => "wave-sine",

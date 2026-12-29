@@ -84,6 +84,7 @@ const STDLIB_SHAPE_KINDS: &[&str] = &[
     "MultiInteger",
     "MultiText",
     "MultiBoolean",
+    "Switch",
     "CodeDisplay",
     "CodeInput",
     "CodeEdit",
