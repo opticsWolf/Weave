@@ -244,10 +244,15 @@ simple ones did with their default settings.
 minimum, maximum, GCD, LCM, and power with an exponent of zero or more. True divide
 gives a float. An error in any scalar node is an error of the node, not `0.0`.
 
-**R1.** 15 array nodes, both text writers and the WASM Function show "Error: …" and
-return an empty value. So do nodes that call the shared helper in the array crate's
-`math.rs`, which the rule cannot see. They return the error. When no hit is left, WL518
-becomes an error in CI.
+**R1.** 15 array nodes and both text writers show "Error: …" and return an empty value. So
+do nodes that call the shared helper in the array crate's `math.rs`, which the rule cannot
+see. They return the error. The WASM Function already does; WL518 learns to see that
+(a display inside `map_err`). When no hit is left, WL518 becomes an error in CI.
+
+Also in R1: Variance and Product fail whenever "ignore NaN" is off, with "module 'numpy'
+has no attribute 'variance'". The old Python version had this fault and the recorded
+samples kept it. They compute the value, and the samples for these cases are corrected.
+The remaining error texts that name NumPy are reworded together with their samples.
 
 **C1.** Reader: finds the encoding (UTF-8, UTF-16, Windows-1252), the separator
 (comma, semicolon, tab, pipe), quoting, header row, decimal comma, dates and column types.
@@ -334,3 +339,10 @@ in the window in a dark and a light theme.
 | L1 | unclear | all | One type registered as two kinds is reported under the first kind only | L2 |
 | coordinator | missed problem | tier 3 | `weave-provider` (WASM Function) is not in the CI list | R1 |
 | coordinator | false alarm | WL518 | "Checking error: none so far" (made-up case, no real hit) | L2 |
+| N1 | false alarm | WL518 | WASM Function: the text is shown inside `map_err`, the error is returned | R1 |
+| N1 | missed problem | WL153 | Example titles, control texts, choice texts and port texts still named libraries (68 places, fixed by N1) | L2 |
+| N1 | missed problem | declarations | `class_icon` and `subclass_icon` in `meta` are dropped without a word | L2 |
+| N1 | unclear | tier 3 | "N node(s)" counts `impl Kernel` blocks, not registered nodes | L2 |
+| N1 | unclear | WL518 | Does not say which return it took for a normal one | L2 |
+| M1 | unclear | tier 3 | Clippy findings are printed twice, once per cargo target | L2 |
+| coordinator | missed problem | – | An error text from another language's library, such as "module 'numpy' has no attribute" | L2 |
