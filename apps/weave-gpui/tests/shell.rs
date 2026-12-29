@@ -6269,7 +6269,7 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     click(&mut s, format!("node-field:{n}:cols:list:add-all"));
     assert_eq!(param(&mut s, &n, "cols"), json!(["id", "price", "name", "total"]));
 
-    // Open a mirror panel for the node and choose "total" (row 2) there.
+    // Open a mirror panel for the node and click near the right edge of row 2 ("total").
     let header = center(&mut s, format!("header:{n}"));
     right_click(&mut s, header);
     click(&mut s, "menu:mirror".into());
@@ -6277,7 +6277,18 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     let mirror_trigger = format!("{mirror}/field:col:combo");
     click(&mut s, mirror_trigger.clone());
     assert!(s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).is_some(), "mirror dropdown opens");
-    click(&mut s, format!("{mirror_trigger}:row:2"));
+    let row_bounds = s.vcx.debug_bounds(leak(format!("{mirror_trigger}:row:2"))).expect("row 2 bounds");
+    let popup_bounds = s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).expect("popup bounds");
+    assert!(
+        f32::from(row_bounds.size.width) >= f32::from(popup_bounds.size.width) - 16.0,
+        "dropdown row must span the full popup width (row={row_bounds:?}, popup={popup_bounds:?})"
+    );
+    let right_edge = gpui_kit::point(
+        row_bounds.origin.x + row_bounds.size.width - gpui_kit::px(4.0),
+        row_bounds.center().y,
+    );
+    s.vcx.simulate_click(right_edge, Modifiers::none());
+    s.vcx.run_until_parked();
 
     // The node reflects the choice made in the mirror and the missing mark clears.
     assert_eq!(param(&mut s, &n, "col"), json!("total"));
@@ -6508,6 +6519,134 @@ fn real_csv_pivot_table_view_and_missing_values_visibility(cx: &mut TestAppConte
         s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_some(),
         "MissingValues value field should return for fill_value"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn real_csv_group_window_chooses_columns_adds_second_result_and_shows_table_view(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1e-group-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("sales.csv");
+    std::fs::write(&file, "city,price\nParis,10\nParis,15\nBerlin,20\n").expect("write sales.csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": file.to_string_lossy()}));
+    let grp = add(&mut s, "Group", [380.0, 40.0], json!({"count": 1}));
+    let tv = add(&mut s, "TableView", [720.0, 40.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv, "output": "table", "dst": grp, "input": "table"}));
+    call(&mut s, "wire.connect", json!({"src": grp, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Choose "city" in Group by (list chooser add-combo).
+    let add_combo = format!("node-field:{grp}:group_by:list:add-combo");
+    click(&mut s, add_combo.clone());
+    assert!(s.vcx.debug_bounds(leak(format!("{add_combo}:popup"))).is_some(), "group_by dropdown opens");
+    click(&mut s, format!("{add_combo}:row:0"));
+    assert_eq!(param(&mut s, &grp, "group_by"), json!(["city"]));
+
+    // Set result 1 to sum of "price" via the column chooser dropdown.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&grp, "agg_0", json!("sum")).expect("agg_0");
+        cx.notify();
+    });
+    refresh(&mut s);
+    let col_0 = format!("node-field:{grp}:col_0:combo");
+    click(&mut s, col_0.clone());
+    assert!(s.vcx.debug_bounds(leak(format!("{col_0}:popup"))).is_some(), "col_0 dropdown opens");
+    click(&mut s, format!("{col_0}:row:1"));
+    assert_eq!(param(&mut s, &grp, "col_0"), json!("price"));
+
+    // Add a second result (count of rows, blank column) and verify TableView shape.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&grp, "count", json!(2)).expect("count = 2");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("2 rows × 3 cols"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn real_csv_join_window_lists_both_sides_adds_second_pair_and_shows_table_view(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1e-join-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let left_file = dir.join("left.csv");
+    let right_file = dir.join("right.csv");
+    std::fs::write(&left_file, "id,dept,name\n1,a,Alice\n2,b,Bob\n").expect("write left.csv");
+    std::fs::write(&right_file, "user_id,team,score\n1,a,10\n2,x,20\n").expect("write right.csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv_l = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": left_file.to_string_lossy()}));
+    let csv_r = add(&mut s, "CsvReader", [40.0, 380.0], json!({"path": right_file.to_string_lossy()}));
+    let jn = add(&mut s, "JoinTables", [420.0, 120.0], json!({"count": 1}));
+    let tv = add(&mut s, "TableView", [820.0, 120.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv_l, "output": "table", "dst": jn, "input": "left"}));
+    call(&mut s, "wire.connect", json!({"src": csv_r, "output": "table", "dst": jn, "input": "right"}));
+    call(&mut s, "wire.connect", json!({"src": jn, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Verify left_0 lists left table columns and right_0 lists right table columns.
+    let form = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&jn).expect("join form"));
+    let left_names: Vec<String> = form
+        .get("left_0")
+        .unwrap()
+        .column_choices
+        .as_deref()
+        .expect("left choices")
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    let right_names: Vec<String> = form
+        .get("right_0")
+        .unwrap()
+        .column_choices
+        .as_deref()
+        .expect("right choices")
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    assert_eq!(left_names, ["id", "dept", "name"]);
+    assert_eq!(right_names, ["user_id", "team", "score"]);
+
+    // Pick pair 1: id == user_id in the window.
+    let l0 = format!("node-field:{jn}:left_0:combo");
+    click(&mut s, l0.clone());
+    click(&mut s, format!("{l0}:row:0"));
+    let r0 = format!("node-field:{jn}:right_0:combo");
+    click(&mut s, r0.clone());
+    click(&mut s, format!("{r0}:row:0"));
+    assert_eq!(param(&mut s, &jn, "left_0"), json!("id"));
+    assert_eq!(param(&mut s, &jn, "right_0"), json!("user_id"));
+
+    // Add a second pair: dept == team, then evaluate and check TableView shows 1 row x 4 cols.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&jn, "count", json!(2)).expect("count = 2");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let l1 = format!("node-field:{jn}:left_1:combo");
+    click(&mut s, l1.clone());
+    click(&mut s, format!("{l1}:row:1"));
+    let r1 = format!("node-field:{jn}:right_1:combo");
+    click(&mut s, r1.clone());
+    click(&mut s, format!("{r1}:row:1"));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("1 rows × 4 cols"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

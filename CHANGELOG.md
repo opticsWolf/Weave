@@ -18,6 +18,22 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   - **Pivot**: turn unique values of a column into new columns with optional calculation (default **None**, erroring on duplicate cells) and collapsible **Limits** section.
   - **Unpivot**: melt chosen columns (or all others) into `name` and `value` rows with a row limit and strict type checks.
 
+### Group, Join Tables, Table/Array conversion nodes, and table inspection
+
+- Added **Group** and **Join Tables** (**Table / Transform**):
+  - **Group**: group by zero or more columns (empty = one group of the whole table) with up to
+    eight calculations (all 11 aggregates), automatic readable result names, row-count for blank
+    **Count**, and unfinished-result notes in the status.
+  - **Join Tables**: join two tables on up to four pairs of columns (with per-side column
+    drop-downs), all five join kinds, and a folding **Join settings** section for equal-name
+    suffix and row limit (default 10 million rows).
+- Added **Table to Array** and **Array to Table** (**Table / Convert**), with explicit handling
+  of missing cells, exact 64-bit integers, mixed numeric promotion, True/False arrays, and
+  column naming rules.
+- Updated **Length**, **Is Empty**, and **Get Item** to support tables (row count, empty table,
+  column lookup as a list with `None` for missing cells, and row lookup as a dictionary with
+  negative indices).
+
 ### Column chooser, Select Columns, Filter Rows, and Sort Rows
 
 - Added column-chooser support via the optional `columns_of` property on `text` and `list`

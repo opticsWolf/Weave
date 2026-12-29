@@ -181,7 +181,7 @@
    ],
    "class": "Table",
    "description": "Splits a table's rows into matched and not matched using up to eight typed tests combined with all or any. Values are parsed by each column's type (Integer, Float, True/False, Date, Date and time, or Text). Missing cells only match is missing, and NaN only matches is not missing or is NaN. Tests without a column are ignored.",
-   "icon": "filter",
+   "icon": "list-search",
    "name": "Filter Rows",
    "subclass": "Transform",
    "summary": "Split rows by up to eight typed tests.",

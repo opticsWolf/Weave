@@ -113,7 +113,7 @@ fn select_columns_keeps_reorders_removes_and_handles_empty_and_errors() {
     );
     assert_eq!(table_of(&res.unwrap(), "table"), t);
     let status = latest_display(&disp, "status").unwrap().as_str().unwrap();
-    assert!(status.contains("all 3 columns kept"), "{status}");
+    assert!(status.contains("All 3 cols"), "{status}");
 
     // Remove drops named column and preserves order of remaining.
     let (res, _) = run_node(

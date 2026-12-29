@@ -885,7 +885,7 @@ impl Kernel for FilterRows {
         let suffix = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
         if active.is_empty() {
             let empty = empty_same_schema(&table);
-            ctx.display("status", Value::str(format!("{rows_in} rows in · {rows_in} matched{suffix}")));
+            ctx.display("status", Value::str(format!("{rows_in} of {rows_in} rows match{suffix}")));
             return out([("matched", table.into_owned().into_value()), ("not_matched", empty.into_value())]);
         }
 
@@ -913,11 +913,7 @@ impl Kernel for FilterRows {
 
         let (matched, not_matched) = split_table(&table, &mask, ctx)?;
         let m_count = matched.height();
-        let n_count = not_matched.height();
-        ctx.display(
-            "status",
-            Value::str(format!("{rows_in} rows in · {m_count} matched · {n_count} not matched{suffix}")),
-        );
+        ctx.display("status", Value::str(format!("{m_count} of {rows_in} rows match{suffix}")));
         out([("matched", matched.into_value()), ("not_matched", not_matched.into_value())])
     }
 

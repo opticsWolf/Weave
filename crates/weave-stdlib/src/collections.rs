@@ -477,6 +477,57 @@ impl Kernel for GetItem {
             return out([("value", current)]);
         }
 
+        let table_cow = if let Some(t) = weave_core::table::Table::of(data) {
+            Some(std::borrow::Cow::Borrowed(t))
+        } else if let Value::Opaque(o) = data {
+            o.as_table().map(|src| std::borrow::Cow::Owned(weave_core::table::Table::from_source(src)))
+        } else {
+            None
+        };
+        if let Some(table) = table_cow {
+            let key_native = unwrap_native(key_val);
+            return match key_native {
+                Value::Str(name) => match table.column_index(&name) {
+                    Ok(ci) => {
+                        let col = &table.columns()[ci];
+                        let mut vals = Vec::with_capacity(col.len());
+                        for r in 0..col.len() {
+                            if r.is_multiple_of(CANCEL_STEP) && ctx.is_cancelled() {
+                                return Err(cancelled());
+                            }
+                            vals.push(col.value(r));
+                        }
+                        ctx.display("status", format!("Column '{}'", short(&name)));
+                        out([("value", Value::list(vals))])
+                    }
+                    Err(_) if has_default => {
+                        ctx.display("status", "Used default");
+                        out([("value", default_val)])
+                    }
+                    Err(msg) => Err(err(msg)),
+                },
+                Value::Int(idx) => match resolve_index(idx, table.height(), false) {
+                    Some(pos) => {
+                        let mut row = IndexMap::with_capacity(table.width());
+                        for (name, col) in table.names().iter().zip(table.columns()) {
+                            row.insert(name.clone(), col.value(pos));
+                        }
+                        ctx.display("status", format!("Row {pos}"));
+                        out([("value", Value::map(row))])
+                    }
+                    None if has_default => {
+                        ctx.display("status", "Used default");
+                        out([("value", default_val)])
+                    }
+                    None => Err(err(index_range_error(idx, table.height(), false))),
+                },
+                other => Err(err(format!(
+                    "Table key must be a column name (text) or a row number (whole number), got {}.",
+                    type_with_article_for_error(&other)
+                ))),
+            };
+        }
+
         let inner = unwrap_native(data);
         match inner {
             Value::List(items) => {
@@ -514,7 +565,7 @@ impl Kernel for GetItem {
                 }
             }
             other => Err(err(format!(
-                "Data must be a list or dictionary, got {}.",
+                "Data must be a list, dictionary, or table, got {}.",
                 type_with_article_for_error(&other)
             ))),
         }
@@ -591,7 +642,7 @@ impl Kernel for SetItem {
                 out([("data", Value::map(copy))])
             }
             other => Err(err(format!(
-                "Data must be a list or dictionary, got {}.",
+                "Data must be a list, dictionary, or table, got {}.",
                 type_with_article_for_error(&other)
             ))),
         }
@@ -612,14 +663,22 @@ impl Kernel for ItemCount {
             ctx.display("status", "Waiting for data");
             return out([("length", Value::None)]);
         }
-        let data = unwrap_native(get(inputs, "data"));
+        let raw = get(inputs, "data");
+        if let Value::Opaque(o) = raw
+            && let Some(src) = o.as_table()
+        {
+            let len = src.rows();
+            ctx.display("status", format!("Length: {}", thousands(len)));
+            return out([("length", Value::Int(len as i64))]);
+        }
+        let data = unwrap_native(raw);
         let len = match &data {
             Value::List(items) => items.len(),
             Value::Map(map) => map.len(),
             Value::Str(s) => s.graphemes(true).count(),
             other => {
                 return Err(err(format!(
-                    "Data must be a list, dictionary, or text, got {}.",
+                    "Data must be a list, dictionary, text, or table, got {}.",
                     type_with_article_for_error(other)
                 )));
             }

@@ -141,7 +141,7 @@
    ],
    "class": "Table",
    "description": "Keeps only the chosen columns in the listed order (reordering them), or removes them while keeping the rest. An empty list passes all columns through unchanged. Missing column names produce an error listing the columns in the table.",
-   "icon": "columns",
+   "icon": "list-check",
    "name": "Select Columns",
    "subclass": "Transform",
    "summary": "Keep, remove, or reorder table columns.",
