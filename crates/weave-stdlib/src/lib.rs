@@ -34,6 +34,7 @@ pub mod files;
 pub mod find_in_files;
 pub mod paths;
 pub mod py;
+pub mod text;
 pub mod text_files;
 
 /// The V6 declarations, by file (one per `weave.library` module).
@@ -45,6 +46,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/paths.json"),
     include_str!("../declarations/advanced_paths.json"),
     include_str!("../declarations/advanced_text_files.json"),
+    include_str!("../declarations/text.json"),
     include_str!("../declarations/generic_display.json"),
     include_str!("../declarations/type_adapter.json"),
     include_str!("../declarations/markdown.json"),
@@ -194,6 +196,8 @@ fn facts_structure(kind: &str, facts: &Json) -> Json {
         "PathOperations" => paths::advanced_structure(facts),
         "DetectType" => display::adapter_structure(facts),
         k if code::CODE_KINDS.contains(&k) => code::code_structure(k, facts),
+        "JoinText" => text::join_structure(facts),
+        "TextTemplate" => text::template_structure(facts),
         other => panic!("{other} is not a dynamic weave-stdlib class"),
     }
 }
@@ -211,6 +215,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(text_files::entries());
     out.extend(display::entries());
     out.extend(code::entries());
+    out.extend(text::entries());
     out.extend(files::entries());
     out.extend(demo::entries());
     out

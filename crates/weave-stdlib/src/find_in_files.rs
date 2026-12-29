@@ -74,8 +74,8 @@ mod native {
     const MAX_MATCH_CHARS: usize = 512;
     /// Maximum unreadable file paths listed in `summary.unreadable_files`.
     const MAX_UNREADABLE_LISTED: usize = 500;
-    /// Compiled regex and DFA size limits (10 MiB each), matching regex defaults.
-    const REGEX_SIZE_LIMIT: usize = 10 * (1 << 20);
+    /// Compiled regex and DFA size limits (10 MiB each), shared with text nodes.
+    const REGEX_SIZE_LIMIT: usize = crate::text::REGEX_SIZE_LIMIT;
     /// Default match limit when omitted.
     const DEFAULT_MAX_MATCHES: usize = 1000;
     /// Default context lines before and after each match.
@@ -1258,20 +1258,9 @@ mod native {
             .multi_line(true)
             .size_limit(REGEX_SIZE_LIMIT)
             .dfa_size_limit(REGEX_SIZE_LIMIT);
-        builder.build(&cfg.query).map_err(|err| {
-            let msg = err.to_string();
-            let line_break_hint = msg.contains("literal \"\\n\"")
-                || msg.contains("literal \"\\r\"")
-                || msg.contains("'\\n'")
-                || msg.contains("'\\r'");
-            if line_break_hint {
-                KernelError::new(
-                    "The query contains a line break (\\n or \\r), and Find in Files searches one line at a time.",
-                )
-            } else {
-                KernelError::new(format!("Invalid regular expression: {msg}"))
-            }
-        })
+        builder
+            .build(&cfg.query)
+            .map_err(|err| KernelError::new(crate::text::format_regex_error(&err.to_string(), true)))
     }
 
     fn extract_walk_error(err: &ignore::Error) -> (String, String) {

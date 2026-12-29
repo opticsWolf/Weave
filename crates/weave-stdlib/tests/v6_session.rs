@@ -32,7 +32,11 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
     let mut doc = Document::new(Arc::new(weave_stdlib::catalog()));
     let loaded = doc.load(&mut eng, &session).unwrap();
 
-    assert_eq!(loaded.nodes.len(), weave_stdlib::kinds().len());
+    let v6_kinds = weave_stdlib::kinds()
+        .into_iter()
+        .filter(|k| weave_stdlib::declaration(k).module != "weave.library.text")
+        .count();
+    assert_eq!(loaded.nodes.len(), v6_kinds);
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);

@@ -1227,97 +1227,12 @@ fn detect_separator(sample: &[u8], partial_eof_ok: bool) -> Option<Separator> {
     best.map(|(s, _)| s)
 }
 
-fn valid_plain_int_part(s: &str) -> bool {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    s.len() == 1 || !s.starts_with('0')
-}
+use weave_stdlib::text::{parse_grouped_float, valid_plain_int_part};
 
 /// Parses an integer with optional unambiguous thousands grouping.
 /// Requires at least TWO groups of 3 digits so `"1,234"` alone stays ambiguous.
 fn parse_grouped_int(s: &str, group_sep: char) -> Option<i64> {
-    let (neg, rest) = if let Some(r) = s.strip_prefix('-') { (true, r) } else { (false, s) };
-    let mut parts = rest.split(group_sep);
-    let first = parts.next()?;
-    if first.is_empty()
-        || first.len() > 3
-        || first.starts_with('0')
-        || !first.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let mut digits = String::with_capacity(rest.len());
-    digits.push_str(first);
-    let mut groups = 0usize;
-    for p in parts {
-        if p.len() != 3 || !p.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        digits.push_str(p);
-        groups += 1;
-    }
-    if groups < 2 {
-        return None;
-    }
-    let signed = if neg { format!("-{digits}") } else { digits };
-    signed.parse::<i64>().ok()
-}
-
-fn parse_grouped_float(s: &str, group_sep: char, dec_sep: char) -> Option<f64> {
-    let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
-        (true, r)
-    } else if let Some(r) = s.strip_prefix('+') {
-        (false, r)
-    } else {
-        (false, s)
-    };
-    let (int_side, frac_exp) = rest.split_once(dec_sep)?;
-    let (frac, exp) = match frac_exp.split_once(['e', 'E']) {
-        Some((f, e)) => (f, Some(e)),
-        None => (frac_exp, None),
-    };
-    if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    if let Some(e) = exp {
-        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-        if e.is_empty() || !e.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-    }
-    let mut parts = int_side.split(group_sep);
-    let first = parts.next()?;
-    if first.is_empty()
-        || first.len() > 3
-        || first.starts_with('0')
-        || !first.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let mut norm = String::with_capacity(s.len() + 1);
-    if neg {
-        norm.push('-');
-    }
-    norm.push_str(first);
-    let mut groups = 0usize;
-    for p in parts {
-        if p.len() != 3 || !p.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        norm.push_str(p);
-        groups += 1;
-    }
-    if groups < 1 {
-        return None;
-    }
-    norm.push('.');
-    norm.push_str(frac);
-    if let Some(e) = exp {
-        norm.push('e');
-        norm.push_str(e);
-    }
-    norm.parse::<f64>().ok()
+    weave_stdlib::text::parse_grouped_int(s, group_sep, 2)
 }
 
 /// Checks whether a string is an unambiguous comma-decimal or point-decimal float for detection.
