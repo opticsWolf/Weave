@@ -557,12 +557,14 @@ pub fn columns_map(f: &Table) -> IndexMap<String, Value> {
 
 fn array_shape_text(a: &weave_core::array::Array) -> String {
     let (rows, cols) = a.grid();
+    let base =
+        format!("{} × {}", table_node::plural(rows, "row", "rows"), table_node::plural(cols, "col", "cols"));
     match a.shape() {
-        [] => "scalar (1 row × 1 col)".into(),
-        [_] | [_, _] => format!("{rows} rows × {cols} cols"),
+        [] => format!("scalar ({base})"),
+        [_] | [_, _] => base,
         shape => {
             let dims = shape.iter().map(usize::to_string).collect::<Vec<_>>().join("×");
-            format!("{rows} rows × {cols} cols (shape {dims})")
+            format!("{base} (shape {dims})")
         }
     }
 }
@@ -648,7 +650,14 @@ impl Kernel for TableView {
                 } else if let Value::Opaque(o) = v
                     && let Some(src) = o.as_table()
                 {
-                    (format!("{} rows × {} cols", src.rows(), src.columns().len()), v.clone())
+                    (
+                        format!(
+                            "{} × {}",
+                            table_node::plural(src.rows(), "row", "rows"),
+                            table_node::plural(src.columns().len(), "col", "cols")
+                        ),
+                        v.clone(),
+                    )
                 } else {
                     let native = v.native();
                     match &native {

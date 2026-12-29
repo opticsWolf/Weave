@@ -642,7 +642,7 @@ impl Kernel for SetItem {
                 out([("data", Value::map(copy))])
             }
             other => Err(err(format!(
-                "Data must be a list, dictionary, or table, got {}.",
+                "Data must be a list or dictionary, got {}.",
                 type_with_article_for_error(&other)
             ))),
         }

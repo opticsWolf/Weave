@@ -85,22 +85,34 @@ fn table_to_array_types_missing_and_exact_int_checks() {
     let msg = err.unwrap_err();
     assert!(msg.contains("\"s\"") && msg.contains("Text"), "got: {msg}");
 
-    // Mixing int (> 2^53) with float errors naming column and row.
+    // Mixing int (> 2^53) with float errors naming column and 1-based row.
     let (err, _) =
         run_to_arr(map([("table", t), ("columns", Value::list(vec![Value::str("i"), Value::str("f")]))]));
     let msg = err.unwrap_err();
-    assert!(msg.contains("\"i\"") && msg.contains("row 0") && msg.contains("Float"), "got: {msg}");
+    assert!(msg.contains("\"i\"") && msg.contains("row 1") && msg.contains("Float"), "got: {msg}");
 
-    // Missing cell: error by default, NaN promotes Int -> Float, replacement int keeps Int.
+    // Missing cell: error by default (1-based row 2), NaN promotes Int -> Float, replacement int keeps Int.
     let tm =
         Table::new(vec!["i".into()], vec![Column::Int(vec![Some(1), None, Some(3)])]).unwrap().into_value();
-    assert!(run_to_arr(map([("table", tm.clone())])).0.unwrap_err().contains("row 1"));
+    assert!(run_to_arr(map([("table", tm.clone())])).0.unwrap_err().contains("row 2"));
 
-    let (arr_nan, _) = run_to_arr(map([("table", tm.clone()), ("missing", Value::str("nan"))]));
+    let (arr_nan, displays) = run_to_arr(map([("table", tm.clone()), ("missing", Value::str("nan"))]));
     let s = arr_nan.unwrap().as_slice::<f64>().unwrap().to_vec();
     assert_eq!(s[0], 1.0);
     assert!(s[1].is_nan());
     assert_eq!(s[2], 3.0);
+    assert_eq!(status(&displays), "Float array [3]");
+
+    // True/False with Replace with NaN succeeds when there are no missing cells, errors when one exists.
+    let bool_ok =
+        Table::new(vec!["b".into()], vec![Column::Bool(vec![Some(true), Some(false)])]).unwrap().into_value();
+    let (arr_b, disp_b) = run_to_arr(map([("table", bool_ok), ("missing", Value::str("nan"))]));
+    assert_eq!(arr_b.unwrap().as_slice::<bool>().unwrap(), &[true, false]);
+    assert_eq!(status(&disp_b), "True/False array [2]");
+    let bool_miss =
+        Table::new(vec!["b".into()], vec![Column::Bool(vec![Some(true), None])]).unwrap().into_value();
+    let err_b = run_to_arr(map([("table", bool_miss), ("missing", Value::str("nan"))])).0.unwrap_err();
+    assert!(err_b.contains("row 2") && err_b.contains("NaN"), "got: {err_b}");
 
     let (arr_val, _) =
         run_to_arr(map([("table", tm), ("missing", Value::str("value")), ("fill_value", Value::str("99"))]));
@@ -119,7 +131,7 @@ fn array_to_table_shapes_and_column_naming() {
     assert_eq!(tbl.names(), ["x", "x_1", "column_3"]);
     assert_eq!(tbl.columns()[0].value(0), Value::Int(1));
     assert_eq!(tbl.columns()[0].value(1), Value::Int(4));
-    assert!(status(&displays).contains("missing names filled in"));
+    assert_eq!(status(&displays), "2 rows × 3 columns");
 
     // Too many names errors.
     let (err, _) = run_to_tbl(map([

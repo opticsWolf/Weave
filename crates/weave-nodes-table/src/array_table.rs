@@ -5,16 +5,15 @@
 
 use std::sync::Arc;
 
-use weave_core::array::{Array, DType};
+use weave_core::array::Array;
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::table::{Column, Table, normalize_column_names, table_from_array};
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::group::{CANCELLED_MSG, check_cancel};
 use crate::join::exact_i64_to_f64;
-use crate::table_node::{column_list, str_param, take_table_input};
+use crate::table_node::{cancel_flag, column_list, map_calc_err, plural, str_param, take_table_input};
 use crate::{entry, out};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,13 +56,15 @@ fn parse_float_fill(raw: &str) -> Result<f64, KernelError> {
 
 fn missing_err(col_name: &str, row: usize) -> KernelError {
     KernelError::new(format!(
-        "Column {col_name:?} has a missing cell at row {row}. Choose \"Replace with NaN\" or \"Replace with a value\"."
+        "Column {col_name:?} has a missing cell at row {}. Choose \"Replace with NaN\" or \"Replace with a value\".",
+        row + 1
     ))
 }
 
 fn exact_int_err(col_name: &str, row: usize, val: i64) -> KernelError {
     KernelError::new(format!(
-        "Column {col_name:?} has integer {val} at row {row}, which cannot be held exactly as a Float."
+        "Column {col_name:?} has integer {val} at row {}, which cannot be held exactly as a Float.",
+        row + 1
     ))
 }
 
@@ -102,7 +103,7 @@ impl Kernel for TableToArray {
         if cols == 0 {
             let arr = Array::from_vec(Vec::<f64>::new(), vec![rows, 0])
                 .map_err(|e| KernelError::new(e.to_string()))?;
-            ctx.display("status", Value::str(format!("{rows} rows × 0 cols → empty array (all columns)")));
+            ctx.display("status", Value::str(format!("Float array [{rows}, 0]")));
             return out([("array", Value::Array(Arc::new(arr)))]);
         }
 
@@ -144,20 +145,31 @@ impl Kernel for TableToArray {
             )));
         }
 
-        let cancelled = || ctx.is_cancelled();
-        let all_note = if use_all { " (all columns)" } else { "" };
+        let cancelled = cancel_flag(ctx);
+        let shape_str = if shape.len() == 1 {
+            format!("[{}]", shape[0])
+        } else {
+            format!("[{}, {}]", shape[0], shape[1])
+        };
 
         if has_bool {
             if missing_mode == MissingMode::Nan {
-                return Err(KernelError::new(
-                    "Cannot replace missing cells with NaN in a True/False array. Choose \"Stop with an error\" or \"Replace with a value\".",
-                ));
+                for &ci in &indices {
+                    let Column::Bool(vs) = table.columns()[ci].as_ref() else { unreachable!() };
+                    if let Some(r) = vs.iter().position(Option::is_none) {
+                        return Err(KernelError::new(format!(
+                            "Column {:?} has a missing cell at row {}. Cannot replace missing cells with NaN in a True/False array; choose \"Stop with an error\" or \"Replace with a value\".",
+                            table.names()[ci],
+                            r + 1
+                        )));
+                    }
+                }
             }
             let fill_val =
                 if missing_mode == MissingMode::Value { Some(parse_bool_fill(&fill_raw)?) } else { None };
             let mut data = Vec::with_capacity(rows * cols);
             for r in 0..rows {
-                check_cancel(r, &cancelled).map_err(|_| KernelError::cancelled(CANCELLED_MSG))?;
+                crate::group::check_cancel(r, &cancelled).map_err(map_calc_err)?;
                 for &ci in &indices {
                     let Column::Bool(vs) = table.columns()[ci].as_ref() else { unreachable!() };
                     match vs[r] {
@@ -169,16 +181,9 @@ impl Kernel for TableToArray {
                     }
                 }
             }
-            let arr = Array::from_vec(data, shape.clone()).map_err(|e| KernelError::new(e.to_string()))?;
-            let shape_str = if shape.len() == 1 {
-                format!("[{}]", shape[0])
-            } else {
-                format!("[{}, {}]", shape[0], shape[1])
-            };
-            ctx.display(
-                "status",
-                Value::str(format!("{rows} rows × {cols} cols → {shape_str} True/False array{all_note}")),
-            );
+            let arr = Array::from_vec(data, shape).map_err(|e| KernelError::new(e.to_string()))?;
+            drop(cancelled);
+            ctx.display("status", Value::str(format!("True/False array {shape_str}")));
             return out([("array", Value::Array(Arc::new(arr)))]);
         }
 
@@ -198,16 +203,10 @@ impl Kernel for TableToArray {
             && (missing_mode == MissingMode::Error
                 || (missing_mode == MissingMode::Value && int_fill.is_some()));
 
-        let shape_str = if shape.len() == 1 {
-            format!("[{}]", shape[0])
-        } else {
-            format!("[{}, {}]", shape[0], shape[1])
-        };
-
         if as_int {
             let mut data = Vec::with_capacity(rows * cols);
             for r in 0..rows {
-                check_cancel(r, &cancelled).map_err(|_| KernelError::cancelled(CANCELLED_MSG))?;
+                crate::group::check_cancel(r, &cancelled).map_err(map_calc_err)?;
                 for &ci in &indices {
                     let Column::Int(vs) = table.columns()[ci].as_ref() else { unreachable!() };
                     match vs[r] {
@@ -220,10 +219,8 @@ impl Kernel for TableToArray {
                 }
             }
             let arr = Array::from_vec(data, shape).map_err(|e| KernelError::new(e.to_string()))?;
-            ctx.display(
-                "status",
-                Value::str(format!("{rows} rows × {cols} cols → {shape_str} Integer array{all_note}")),
-            );
+            drop(cancelled);
+            ctx.display("status", Value::str(format!("Integer array {shape_str}")));
             return out([("array", Value::Array(Arc::new(arr)))]);
         }
 
@@ -235,7 +232,7 @@ impl Kernel for TableToArray {
         };
         let mut data = Vec::with_capacity(rows * cols);
         for r in 0..rows {
-            check_cancel(r, &cancelled).map_err(|_| KernelError::cancelled(CANCELLED_MSG))?;
+            crate::group::check_cancel(r, &cancelled).map_err(map_calc_err)?;
             for &ci in &indices {
                 let col_name = &table.names()[ci];
                 match table.columns()[ci].as_ref() {
@@ -261,27 +258,9 @@ impl Kernel for TableToArray {
             }
         }
         let arr = Array::from_vec(data, shape).map_err(|e| KernelError::new(e.to_string()))?;
-        ctx.display(
-            "status",
-            Value::str(format!("{rows} rows × {cols} cols → {shape_str} Float array{all_note}")),
-        );
+        drop(cancelled);
+        ctx.display("status", Value::str(format!("Float array {shape_str}")));
         out([("array", Value::Array(Arc::new(arr)))])
-    }
-}
-
-fn dtype_label(dtype: DType) -> &'static str {
-    match dtype {
-        DType::Bool => "True/False",
-        DType::I8
-        | DType::I16
-        | DType::I32
-        | DType::I64
-        | DType::U8
-        | DType::U16
-        | DType::U32
-        | DType::U64 => "Integer",
-        DType::F32 | DType::F64 => "Float",
-        DType::C64 | DType::C128 => "Complex",
     }
 }
 
@@ -329,7 +308,6 @@ impl Kernel for ArrayToTable {
             )));
         }
 
-        let filled_up = given.len() < cols;
         let table = if given.is_empty() {
             base
         } else {
@@ -339,12 +317,7 @@ impl Kernel for ArrayToTable {
             Table::from_columns(norm, base.columns().to_vec()).map_err(KernelError::new)?
         };
 
-        let dt = dtype_label(arr.dtype());
-        let status = if filled_up && !matches!(inputs.get("names"), Some(Value::List(l)) if l.is_empty()) {
-            format!("{rows} rows × {cols} cols ({dt}; missing names filled in)")
-        } else {
-            format!("{rows} rows × {cols} cols ({dt})")
-        };
+        let status = format!("{} × {}", plural(rows, "row", "rows"), plural(cols, "column", "columns"));
         ctx.display("status", Value::str(status));
         out([("table", table.into_value())])
     }

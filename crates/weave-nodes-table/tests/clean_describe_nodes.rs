@@ -224,7 +224,7 @@ fn missing_values_all_actions_nan_and_skipped_summary() {
     let Column::Float(vals) = out.columns()[0].as_ref() else { panic!("expected float") };
     assert!(vals[2].unwrap().is_nan());
     let st = status_of(&disp);
-    assert_eq!(st, "1 filled · skip: s0, s1, s2, s3, s4, and 2 more");
+    assert_eq!(st, "1 filled · skipped: s0, s1, s2, s3, s4, and 2 more");
 
     // Fill above, below, value, drop_any, drop_all.
     let small = Table::new(

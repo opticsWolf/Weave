@@ -59,7 +59,7 @@ fn pivot_normal_none_error_special_names_limits_unfinished_and_waiting() {
     // Unfinished: missing column_names / values -> calm status, no error.
     let (res, disp) = run_node(&mut node, map([("table", t.clone().into_value())]), false);
     assert!(res.unwrap().is_empty());
-    assert_eq!(status_of(&disp), "Pick columns and values");
+    assert_eq!(status_of(&disp), "Choose new columns and values");
 
     // Special column names: -0.0, NaN, missing.
     let (res, disp) = run_node(
@@ -74,8 +74,8 @@ fn pivot_normal_none_error_special_names_limits_unfinished_and_waiting() {
         false,
     );
     let out = table_of(&res.unwrap());
-    assert_eq!(out.names(), ["item", "-0.0", "NaN", "missing"]);
-    assert_eq!(status_of(&disp), "2 rows · 4 cols");
+    assert_eq!(out.names(), ["item", "0.0", "NaN", "missing"]);
+    assert_eq!(status_of(&disp), "2 rows · 4 columns");
 
     // JoinText uses separator.
     let (res, _) = run_node(

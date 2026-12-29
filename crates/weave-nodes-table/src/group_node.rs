@@ -12,7 +12,9 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape,
 use weave_core::value::{Value, ValueMap};
 
 use crate::group::{Agg, AggKind, group_by};
-use crate::table_node::{clamped_count, column_list, str_param, take_table_input};
+use crate::table_node::{
+    cancel_flag, clamped_count, column_list, map_calc_err, plural, str_param, take_table_input,
+};
 use crate::{declaration, entry, out};
 
 pub const GROUP_MIN: i64 = 1;
@@ -75,7 +77,7 @@ pub(crate) fn group_structure(facts: &Json) -> Json {
             "role": "INTERNAL",
             "datatype": "string",
             "default": "",
-            "placeholder": "Column (blank = rows for Count)",
+            "placeholder": "Blank = count rows",
             "columns_of": "table",
             "persisted": true,
             "description": format!("Column to calculate for result {num}. For Count, leaving this blank counts all rows in each group.")
@@ -169,8 +171,7 @@ impl Kernel for Group {
         }
 
         let rows_in = table.height();
-        let cancelled = || ctx.is_cancelled();
-        let result = group_by(&table, &by_refs, &aggs, &cancelled).map_err(KernelError::new)?;
+        let result = group_by(&table, &by_refs, &aggs, &cancel_flag(ctx)).map_err(map_calc_err)?;
         // A 0-column Table reports height() == 0, even though empty group-by forms 1 logical group.
         let groups_out = if by_refs.is_empty() { 1 } else { result.height() };
 
@@ -183,11 +184,11 @@ impl Kernel for Group {
         }
         details.extend(notes);
 
-        let group_word = if groups_out == 1 { "group" } else { "groups" };
+        let group_text = plural(groups_out, "group", "groups");
         let status = if details.is_empty() {
-            format!("{groups_out} {group_word} from {rows_in} rows")
+            format!("{group_text} from {}", plural(rows_in, "row", "rows"))
         } else {
-            format!("{groups_out} {group_word} ({})", details.join("; "))
+            format!("{group_text} ({})", details.join("; "))
         };
         ctx.display("status", Value::str(status));
         out([("table", result.into_value())])

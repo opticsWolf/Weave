@@ -13,7 +13,7 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape,
 use weave_core::table::Column;
 use weave_core::value::{Value, ValueMap};
 
-use crate::table_node::{bool_param, clamped_count, str_param, take_table_input};
+use crate::table_node::{bool_param, clamped_count, plural, str_param, take_table_input};
 use crate::{declaration, entry, out};
 
 pub const SORT_MIN: i64 = 1;
@@ -180,10 +180,11 @@ impl Kernel for SortRows {
 
         let rows = table.height();
         if keys.is_empty() {
+            let rows_t = plural(rows, "row", "rows");
             let status = if ignored == 1 {
-                format!("{rows} rows unchanged (no sort column)")
+                format!("{rows_t} unchanged (no sort column)")
             } else {
-                format!("{rows} rows unchanged ({ignored} empty slots)")
+                format!("{rows_t} unchanged ({ignored} empty slots)")
             };
             ctx.display("status", Value::str(status));
             return out([("table", table.into_owned().into_value())]);
@@ -216,10 +217,11 @@ impl Kernel for SortRows {
         }
 
         let sorted = table.take_rows(&sorted_indices).map_err(KernelError::new)?;
+        let sorted_t = plural(sorted.height(), "row", "rows");
         let status = match ignored {
-            0 => format!("{} rows sorted", sorted.height()),
-            1 => format!("{} rows sorted (1 empty slot)", sorted.height()),
-            k => format!("{} rows sorted ({k} empty slots)", sorted.height()),
+            0 => format!("{sorted_t} sorted"),
+            1 => format!("{sorted_t} sorted (1 empty slot)"),
+            k => format!("{sorted_t} sorted ({k} empty slots)"),
         };
         ctx.display("status", Value::str(status));
         out([("table", sorted.into_value())])

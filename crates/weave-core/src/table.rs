@@ -633,7 +633,15 @@ impl TableSource for Table {
 pub fn shape_text(table: Option<&Table>) -> String {
     match table {
         None => "empty".into(),
-        Some(t) => format!("{} rows × {} cols", t.height(), t.width()),
+        Some(t) => {
+            let r = t.height();
+            let c = t.width();
+            format!(
+                "{r} {} × {c} {}",
+                if r == 1 { "row" } else { "rows" },
+                if c == 1 { "col" } else { "cols" }
+            )
+        }
     }
 }
 

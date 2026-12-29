@@ -57,15 +57,15 @@ impl Kernel for Pivot {
         let values = str_param(inputs, "values");
 
         if col_names.is_empty() && values.is_empty() {
-            ctx.display("status", Value::str("Pick columns and values"));
+            ctx.display("status", Value::str("Choose new columns and values"));
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
         if col_names.is_empty() {
-            ctx.display("status", Value::str("Pick new columns"));
+            ctx.display("status", Value::str("Choose the column with the new names"));
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
         if values.is_empty() {
-            ctx.display("status", Value::str("Pick value column"));
+            ctx.display("status", Value::str("Choose a value column"));
             return Ok(KernelOutput::Map(ValueMap::new()));
         }
 
@@ -107,7 +107,7 @@ impl Kernel for Pivot {
             Value::str(format!(
                 "{} · {}",
                 plural(result.height(), "row", "rows"),
-                plural(result.width(), "col", "cols")
+                plural(result.width(), "column", "columns")
             )),
         );
         out([("table", result.into_value())])

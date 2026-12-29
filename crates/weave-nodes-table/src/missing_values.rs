@@ -57,7 +57,7 @@ impl Kernel for MissingValues {
 
         if !result.skipped.is_empty() {
             let names = format_skipped_names(&result.skipped);
-            status.push_str(&format!(" · skip: {names}"));
+            status.push_str(&format!(" · skipped: {names}"));
         }
 
         ctx.display("status", Value::str(status));

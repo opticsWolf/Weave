@@ -388,9 +388,13 @@ fn pivot_col_label(col: &Column, row: Option<usize>) -> String {
     };
     if let Column::Float(v) = col
         && let Some(f) = v[r]
-        && f.is_nan()
     {
-        return "NaN".into();
+        if f.is_nan() {
+            return "NaN".into();
+        }
+        if f == 0.0 {
+            return "0.0".into();
+        }
     }
     col.text(r).unwrap_or_else(|| "missing".into())
 }

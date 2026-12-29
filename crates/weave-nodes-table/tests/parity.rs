@@ -148,9 +148,11 @@ fn the_reader_reads_a_sheet_as_polars_does() {
         assert_eq!(
             status(&displays),
             format!(
-                "fixture.xlsx [{shown}]: {} rows x {} columns. Sheets: Data, Second.",
+                "fixture.xlsx [{shown}]: {} {} x {} {}. Sheets: Data, Second.",
                 df.height(),
-                df.width()
+                if df.height() == 1 { "row" } else { "rows" },
+                df.width(),
+                if df.width() == 1 { "column" } else { "columns" }
             )
         );
         assert_eq!(out["sheets"].to_json().unwrap(), serde_json::json!(["Data", "Second"]));
@@ -287,7 +289,7 @@ fn the_table_shows_a_frame_and_its_size() {
     m.insert("a".to_string(), Value::list(vec![Value::Int(1), Value::Float(2.5)]));
     let (_, displays) = run("TableView", inputs(&[("table", Value::map(m))]));
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
-    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 1 cols".into()));
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 1 col".into()));
 }
 
 #[test]
@@ -307,7 +309,7 @@ fn the_table_shows_arrays_and_rejects_unreadable_values() {
     let vec1 = Array::from_vec(vec![2.0f64, -3.5, 4.0], vec![3]).unwrap();
     let (_, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(vec1)))]));
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
-    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 col".into()));
     let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
     assert_eq!((a.cell_text(0, 0).as_str(), a.cell_text(1, 0).as_str()), ("2", "-3.5"));
 
@@ -359,7 +361,7 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
         inputs(&[("table", Value::list(vec![Value::Int(1), Value::Int(big), Value::None]))]),
     );
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
-    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 col".into()));
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
     assert_eq!(t.columns(), vec!["column_1"]);

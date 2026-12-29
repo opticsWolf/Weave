@@ -8,7 +8,7 @@ use weave_core::table::Table;
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::table_node::{column_list, take_table_input};
+use crate::table_node::{column_list, plural, take_table_input};
 use crate::{entry, out};
 
 /// Select or remove columns from a table. Keeping also reorders columns to
@@ -49,10 +49,12 @@ impl Kernel for SelectColumns {
         let total_cols = table.width();
 
         if chosen.is_empty() {
+            let rows_t = plural(rows, "row", "rows");
+            let cols_t = plural(total_cols, "col", "cols");
             let status = if mode == "keep" {
-                format!("All {total_cols} cols ({rows} rows)")
+                format!("All {cols_t} ({rows_t})")
             } else {
-                format!("All {total_cols} cols kept ({rows} rows)")
+                format!("All {cols_t} kept ({rows_t})")
             };
             ctx.display("status", Value::str(status));
             return out([("table", table.into_owned().into_value())]);
@@ -66,11 +68,12 @@ impl Kernel for SelectColumns {
         };
 
         let out_cols = result.width();
+        let rows_t = plural(rows, "row", "rows");
         let status = if mode == "keep" {
-            format!("{out_cols} of {total_cols} cols ({rows} rows)")
+            format!("{out_cols} of {total_cols} cols ({rows_t})")
         } else {
             let removed = total_cols.saturating_sub(out_cols);
-            format!("{removed} of {total_cols} cols removed ({rows} rows)")
+            format!("{removed} of {total_cols} cols removed ({rows_t})")
         };
         ctx.display("status", Value::str(status));
         out([("table", result.into_value())])

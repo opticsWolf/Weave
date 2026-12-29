@@ -389,8 +389,10 @@ impl CsvInfo {
     pub fn status_text(&self, file_name: &str) -> String {
         let hdr = if self.has_header { "header" } else { "no header" };
         let sep = self.separator.map_or("none", Separator::name);
+        let row_word = if self.rows == 1 { "row" } else { "rows" };
+        let col_word = if self.columns == 1 { "col" } else { "cols" };
         let mut line1 = format!(
-            "{file_name}: {} rows × {} cols | {}, {sep}, {hdr}, dec {}",
+            "{file_name}: {} {row_word} × {} {col_word} | {}, {sep}, {hdr}, dec {}",
             grouped(self.rows),
             self.columns,
             self.encoding.label(),

@@ -12,7 +12,9 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape,
 use weave_core::value::{Value, ValueMap};
 
 use crate::join::{DEFAULT_MAX_JOIN_ROWS, JoinKind, join_tables};
-use crate::table_node::{clamped_count, str_param, take_table_port};
+use crate::table_node::{
+    cancel_flag, clamped_count, int_param_clamped, map_calc_err, plural, str_param, take_table_port,
+};
 use crate::{declaration, entry, out};
 
 pub const JOIN_MIN: i64 = 1;
@@ -118,19 +120,14 @@ impl Kernel for JoinTables {
             None | Some(Value::None) => "_right".to_string(),
             _ => str_param(inputs, "suffix"),
         };
-        let max_rows = match inputs.get("max_rows") {
-            None | Some(Value::None) => DEFAULT_MAX_JOIN_ROWS,
-            Some(Value::Int(i)) if *i >= 1 => *i as usize,
-            Some(Value::Int(i)) => {
-                return Err(KernelError::new(format!("Largest result must be at least 1, got {i}.")));
-            }
-            Some(other) => {
-                return Err(KernelError::new(format!(
-                    "Largest result must be a whole number, got {}.",
-                    weave_stdlib::py::type_with_article(other)
-                )));
-            }
-        };
+        let max_rows = int_param_clamped(
+            inputs,
+            "max_rows",
+            1,
+            i64::MAX,
+            DEFAULT_MAX_JOIN_ROWS as i64,
+            "Largest result",
+        )? as usize;
 
         let mut pairs: Vec<(String, String)> = Vec::with_capacity(count);
         let mut notes = Vec::new();
@@ -151,9 +148,8 @@ impl Kernel for JoinTables {
         }
 
         let key_refs: Vec<(&str, &str)> = pairs.iter().map(|(l, r)| (l.as_str(), r.as_str())).collect();
-        let cancelled = || ctx.is_cancelled();
-        let res = join_tables(&left, &right, &key_refs, kind, &suffix, max_rows, &cancelled)
-            .map_err(KernelError::new)?;
+        let res = join_tables(&left, &right, &key_refs, kind, &suffix, max_rows, &cancel_flag(ctx))
+            .map_err(map_calc_err)?;
 
         let rows_out = res.table.height();
         let mut details = Vec::new();
@@ -163,7 +159,8 @@ impl Kernel for JoinTables {
         details.extend(notes);
 
         let base = format!(
-            "{rows_out} rows ({}/{} left, {}/{} right)",
+            "{} (matched: {} of {} left, {} of {} right)",
+            plural(rows_out, "row", "rows"),
             res.left_matched,
             left.height(),
             res.right_matched,
