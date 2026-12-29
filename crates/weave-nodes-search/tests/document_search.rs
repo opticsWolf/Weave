@@ -899,6 +899,7 @@ fn indexed_file_becoming_unreadable_reports_kept_old_text_and_does_not_commit() 
         #[cfg(unix)]
         let _guard = {
             use std::os::unix::fs::PermissionsExt;
+            fs::write(&target, "keptoldtoken original content extra bytes").unwrap();
             let mut perms = fs::metadata(&target).unwrap().permissions();
             perms.set_mode(0o000);
             fs::set_permissions(&target, perms).unwrap();
