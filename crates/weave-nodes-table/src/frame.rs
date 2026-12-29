@@ -212,6 +212,12 @@ impl Table for Frame {
         }
         self.columns[col].text(row).unwrap_or_else(|| "null".into())
     }
+    fn is_null(&self, row: usize, col: usize) -> bool {
+        if row >= self.height() || col >= self.width() {
+            return true;
+        }
+        self.columns[col].is_null(row)
+    }
 }
 
 /// `"{h} rows × {w} cols"`, or `"empty"` without a frame: the footer of

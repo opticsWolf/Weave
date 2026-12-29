@@ -4,7 +4,10 @@
 //! The text file nodes (`TextFileReader`, `TextFileWriter`): load and save
 //! text, with universal newlines and selectable encodings.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -101,13 +104,55 @@ pub(crate) fn read_text(path: &PyPath, encoding: &str) -> Result<String, ReadErr
     decode(&bytes, encoding).map(universal_newlines)
 }
 
-/// `path.write_text(text, encoding="utf-8")`, after making its folder.
+static PARTIAL_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Create a temporary file beside *path*, let *write_fn* fill and flush it,
+/// sync it to disk, and move it into *path*. Removes the temporary file if
+/// any step fails.
+pub fn write_atomic<F>(path: &Path, suffix: &str, write_fn: F) -> Result<(), String>
+where
+    F: FnOnce(&mut std::fs::File) -> Result<(), String>,
+{
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if !parent.exists() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder: {e}"))?;
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| suffix.into());
+    let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let partial = parent.join(format!(".{stem}.{}.{seq}.partial.{suffix}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .map_err(|e| format!("Could not create temporary file: {e}"))?;
+
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let result = (|| -> Result<(), String> {
+        write_fn(&mut file)?;
+        file.sync_all().map_err(|e| format!("Could not sync {file_name}: {e}"))?;
+        drop(file);
+        std::fs::rename(&partial, path)
+            .map_err(|e| format!("Could not move temporary file into {}: {e}", path.to_string_lossy()))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
+}
+
+/// `path.write_text(text, encoding="utf-8")`, written atomically via a
+/// temporary file beside the target and moved into place.
 pub(crate) fn write_text(path: &PyPath, text: &str) -> Result<(), String> {
     let name = path.to_string();
-    let parent = path.parent().to_string();
-    std::fs::create_dir_all(&parent).map_err(|e| os_error(&e, &parent))?;
     let body = if cfg!(windows) { text.replace('\n', "\r\n") } else { text.to_string() };
-    std::fs::write(&name, body).map_err(|e| os_error(&e, &name))
+    write_atomic(Path::new(&name), "txt", |file| {
+        file.write_all(body.as_bytes()).map_err(|e| os_error(&e, &name))
+    })
 }
 
 /// `f"{n:,}"`.

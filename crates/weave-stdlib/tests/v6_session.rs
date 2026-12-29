@@ -33,7 +33,7 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
     let loaded = doc.load(&mut eng, &session).unwrap();
 
     // The fixture holds the nodes ported from V6; these modules were added in Rust.
-    const ADDED: [&str; 2] = ["weave.library.logic", "weave.library.text"];
+    const ADDED: [&str; 3] = ["weave.library.logic", "weave.library.text", "weave.library.collections"];
     let v6_kinds = weave_stdlib::kinds()
         .into_iter()
         .filter(|k| !ADDED.contains(&weave_stdlib::declaration(k).module.as_str()))

@@ -303,8 +303,13 @@ fn saver_graph(class: &str) -> Graph {
 #[test]
 fn savers_need_headless_actions_on_exe() {
     let tmp = TempDir::new("savers");
-    for class in ["TextFileWriter", "ExcelWriter", "CsvWriter"] {
-        let path = tmp.write(&format!("{class}.weave"), &saver_graph(class).text());
+    for class in ["TextFileWriter", "ExcelWriter", "CsvWriter", "WriteJson"] {
+        let port = if class == "WriteJson" { "data" } else { "text" };
+        let graph = Graph::new()
+            .node(Node::new("n_in", "FloatInput").titled("Value"))
+            .node(Node::new("n_save", class))
+            .wire("n_in", "value", "n_save", port);
+        let path = tmp.write(&format!("{class}.weave"), &graph.text());
 
         // Refused by default on every headless target.
         for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
