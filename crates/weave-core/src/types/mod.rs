@@ -269,10 +269,7 @@ impl TypeRegistry {
         base: Option<&str>,
         meta: TypeMeta,
     ) -> Result<TypeId, String> {
-        if name.is_empty()
-            || !name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-            || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        {
+        if !is_declared_name(name) {
             return Err(format!("{name:?} is not a port type name (lower-case, as \"okf_graph\")"));
         }
         let base_id = match base.map(str::trim).filter(|b| !b.is_empty()) {
@@ -288,17 +285,8 @@ impl TypeRegistry {
                 if base_id == existing_id {
                     return Err(format!("port type {name:?} cannot be its own base"));
                 }
-                let mut cursor = base_id;
-                let mut steps = 0usize;
-                while cursor >= 0 && steps <= self.by_id.len() {
-                    if cursor == existing_id {
-                        return Err(format!("port type {name:?} would create a base cycle"));
-                    }
-                    let Some(parent) = self.by_id.get(&cursor).map(|ty| ty.base) else {
-                        break;
-                    };
-                    cursor = parent;
-                    steps += 1;
+                if descends_from(&self.by_id, base_id, existing_id) {
+                    return Err(format!("port type {name:?} would create a base cycle"));
                 }
                 let Some(prior) = self.by_id.get(&existing_id).cloned() else {
                     return Err(format!("port type {name:?} is already registered"));
@@ -425,6 +413,30 @@ impl TypeRegistry {
     pub fn can_connect(&self, source: TypeId, target: TypeId) -> bool {
         self.conversion(source, target).is_some()
     }
+}
+
+/// Whether *name* is one a plugin may give a port type: lower-case letters,
+/// digits and underscores, starting with a letter.
+fn is_declared_name(name: &str) -> bool {
+    name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Whether *id* is *ancestor* or has it among its bases.
+fn descends_from(types: &HashMap<TypeId, PortType>, id: TypeId, ancestor: TypeId) -> bool {
+    let mut cursor = id;
+    // No chain is longer than the number of types, so a cycle ends here too.
+    for _ in 0..=types.len() {
+        if cursor < 0 {
+            return false;
+        }
+        if cursor == ancestor {
+            return true;
+        }
+        let Some(ty) = types.get(&cursor) else { return false };
+        cursor = ty.base;
+    }
+    false
 }
 
 #[cfg(test)]
