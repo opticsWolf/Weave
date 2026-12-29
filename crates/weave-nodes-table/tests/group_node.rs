@@ -110,7 +110,7 @@ fn missing_nan_and_signed_zero_keys_and_only_missing_group() {
     let out = res.expect("ok");
     // 3 groups: 0.0 (merging -0.0 and +0.0), NaN (merged), None (merged).
     assert_eq!(out.height(), 3);
-    assert_eq!(status(&displays), "6 rows in · 3 groups");
+    assert_eq!(status(&displays), "3 groups from 6 rows");
 
     let count = out.columns()[1].as_ref();
     let cdist = out.columns()[2].as_ref();
@@ -207,7 +207,7 @@ fn empty_group_by_unfinished_results_and_duplicate_names() {
     assert_eq!(out.height(), 0);
     assert_eq!(
         status(&displays),
-        "2 rows in · 1 group (no column to group by; no complete results; Result 1 has no column yet)"
+        "1 group (no column to group by; no complete results; Result 1 has no column yet)"
     );
 
     // Non-empty group_by with no complete result -> groups alone come out.
@@ -221,7 +221,7 @@ fn empty_group_by_unfinished_results_and_duplicate_names() {
     let out = res.expect("ok");
     assert_eq!(out.names(), ["price"]);
     assert_eq!(out.height(), 2);
-    assert_eq!(status(&displays), "2 rows in · 2 groups (no complete results; Result 1 has no column yet)");
+    assert_eq!(status(&displays), "2 groups (no complete results; Result 1 has no column yet)");
 
     // Count without column counts rows; duplicate explicit names follow naming rule.
     let (res, displays) = run(map([
@@ -242,5 +242,5 @@ fn empty_group_by_unfinished_results_and_duplicate_names() {
     assert_eq!(out.columns()[0].value(0), Value::Int(2));
     assert_eq!(out.columns()[1].value(0), Value::Int(10));
     assert_eq!(out.columns()[2].value(0), Value::Float(5.0));
-    assert_eq!(status(&displays), "2 rows in · 1 group (no column to group by)");
+    assert_eq!(status(&displays), "1 group (no column to group by)");
 }

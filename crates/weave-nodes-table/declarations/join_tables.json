@@ -220,7 +220,7 @@
    ],
    "class": "Table",
    "description": "Joins two tables on one to four pairs of matching columns (including different names on each side). Missing keys never match missing keys, NaN never matches NaN, and -0.0 equals +0.0. Integer and Float pairs compare exact values. Counts output rows before allocating memory and stops with an error above the limit.",
-   "icon": "git-merge",
+   "icon": "arrows-join",
    "name": "Join Tables",
    "subclass": "Transform",
    "summary": "Join two tables on matching columns.",

@@ -163,11 +163,11 @@ impl Kernel for JoinTables {
         details.extend(notes);
 
         let base = format!(
-            "{} left ({} matched), {} right ({} matched) · {rows_out} rows out",
-            left.height(),
+            "{rows_out} rows ({}/{} left, {}/{} right)",
             res.left_matched,
-            right.height(),
-            res.right_matched
+            left.height(),
+            res.right_matched,
+            right.height()
         );
         let status = if details.is_empty() { base } else { format!("{base} ({})", details.join("; ")) };
         ctx.display("status", Value::str(status));

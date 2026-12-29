@@ -122,7 +122,7 @@
    ],
    "class": "Table",
    "description": "Sorts a table's rows stably by up to four columns, each ascending or descending. Equal rows keep their original order. Missing cells always come last, NaN sorts after all numbers, and -0.0 equals +0.0.",
-   "icon": "sort",
+   "icon": "chart-arrows-vertical",
    "name": "Sort Rows",
    "subclass": "Transform",
    "summary": "Sort rows stably by up to four columns.",

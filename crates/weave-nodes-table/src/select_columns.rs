@@ -50,9 +50,9 @@ impl Kernel for SelectColumns {
 
         if chosen.is_empty() {
             let status = if mode == "keep" {
-                format!("{rows} rows · all {total_cols} columns kept (no columns selected)")
+                format!("All {total_cols} cols ({rows} rows)")
             } else {
-                format!("{rows} rows · all {total_cols} columns kept (none removed)")
+                format!("All {total_cols} cols kept ({rows} rows)")
             };
             ctx.display("status", Value::str(status));
             return out([("table", table.into_owned().into_value())]);
@@ -67,10 +67,10 @@ impl Kernel for SelectColumns {
 
         let out_cols = result.width();
         let status = if mode == "keep" {
-            format!("{rows} rows · {out_cols} of {total_cols} columns kept")
+            format!("{out_cols} of {total_cols} cols ({rows} rows)")
         } else {
             let removed = total_cols.saturating_sub(out_cols);
-            format!("{rows} rows · {removed} of {total_cols} columns removed ({out_cols} left)")
+            format!("{removed} of {total_cols} cols removed ({rows} rows)")
         };
         ctx.display("status", Value::str(status));
         out([("table", result.into_value())])

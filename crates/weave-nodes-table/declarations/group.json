@@ -130,7 +130,7 @@
    ],
    "class": "Table",
    "description": "Groups rows by the chosen columns and calculates up to eight results per group (count, count of different values, sum, average, median, smallest, largest, first, last, standard deviation, and joined text). Missing keys form their own group, all NaN keys form one group, and -0.0 equals +0.0. Empty group-by makes one group of the whole table. Count without a column counts rows; other unfinished results without a column are ignored and named in the status.",
-   "icon": "layers",
+   "icon": "stack-2",
    "name": "Group",
    "subclass": "Transform",
    "summary": "Group rows and calculate summaries per group.",

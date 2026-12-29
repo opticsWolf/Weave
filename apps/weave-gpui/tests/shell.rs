@@ -6269,7 +6269,7 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     click(&mut s, format!("node-field:{n}:cols:list:add-all"));
     assert_eq!(param(&mut s, &n, "cols"), json!(["id", "price", "name", "total"]));
 
-    // Open a mirror panel for the node and choose "total" (row 2) there.
+    // Open a mirror panel for the node and click near the right edge of row 2 ("total").
     let header = center(&mut s, format!("header:{n}"));
     right_click(&mut s, header);
     click(&mut s, "menu:mirror".into());
@@ -6277,7 +6277,18 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     let mirror_trigger = format!("{mirror}/field:col:combo");
     click(&mut s, mirror_trigger.clone());
     assert!(s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).is_some(), "mirror dropdown opens");
-    click(&mut s, format!("{mirror_trigger}:row:2"));
+    let row_bounds = s.vcx.debug_bounds(leak(format!("{mirror_trigger}:row:2"))).expect("row 2 bounds");
+    let popup_bounds = s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).expect("popup bounds");
+    assert!(
+        f32::from(row_bounds.size.width) >= f32::from(popup_bounds.size.width) - 16.0,
+        "dropdown row must span the full popup width (row={row_bounds:?}, popup={popup_bounds:?})"
+    );
+    let right_edge = gpui_kit::point(
+        row_bounds.origin.x + row_bounds.size.width - gpui_kit::px(4.0),
+        row_bounds.center().y,
+    );
+    s.vcx.simulate_click(right_edge, Modifiers::none());
+    s.vcx.run_until_parked();
 
     // The node reflects the choice made in the mirror and the missing mark clears.
     assert_eq!(param(&mut s, &n, "col"), json!("total"));

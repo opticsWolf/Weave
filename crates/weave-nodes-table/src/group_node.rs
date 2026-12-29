@@ -185,9 +185,9 @@ impl Kernel for Group {
 
         let group_word = if groups_out == 1 { "group" } else { "groups" };
         let status = if details.is_empty() {
-            format!("{rows_in} rows in · {groups_out} {group_word}")
+            format!("{groups_out} {group_word} from {rows_in} rows")
         } else {
-            format!("{rows_in} rows in · {groups_out} {group_word} ({})", details.join("; "))
+            format!("{groups_out} {group_word} ({})", details.join("; "))
         };
         ctx.display("status", Value::str(status));
         out([("table", result.into_value())])

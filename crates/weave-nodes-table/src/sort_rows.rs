@@ -181,9 +181,9 @@ impl Kernel for SortRows {
         let rows = table.height();
         if keys.is_empty() {
             let status = if ignored == 1 {
-                format!("{rows} rows in · {rows} rows out (no sort column selected)")
+                format!("{rows} rows unchanged (no sort column)")
             } else {
-                format!("{rows} rows in · {rows} rows out ({ignored} empty sort slots ignored)")
+                format!("{rows} rows unchanged ({ignored} empty slots)")
             };
             ctx.display("status", Value::str(status));
             return out([("table", table.into_owned().into_value())]);
@@ -217,9 +217,9 @@ impl Kernel for SortRows {
 
         let sorted = table.take_rows(&sorted_indices).map_err(KernelError::new)?;
         let status = match ignored {
-            0 => format!("{rows} rows in · {} rows out", sorted.height()),
-            1 => format!("{rows} rows in · {} rows out (1 empty slot ignored)", sorted.height()),
-            k => format!("{rows} rows in · {} rows out ({k} empty slots ignored)", sorted.height()),
+            0 => format!("{} rows sorted", sorted.height()),
+            1 => format!("{} rows sorted (1 empty slot)", sorted.height()),
+            k => format!("{} rows sorted ({k} empty slots)", sorted.height()),
         };
         ctx.display("status", Value::str(status));
         out([("table", sorted.into_value())])

@@ -111,7 +111,7 @@ fn missing_nan_and_signed_zero_rules() {
     assert_eq!(out.height(), 1);
     assert_eq!(out.columns()[1].value(0), Value::str("z"));
     assert_eq!(out.columns()[2].value(0), Value::str("Z"));
-    assert_eq!(status(&displays), "4 left (1 matched), 4 right (1 matched) · 1 rows out");
+    assert_eq!(status(&displays), "1 rows (1/4 left, 1/4 right)");
 }
 
 #[test]
