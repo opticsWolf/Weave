@@ -2085,7 +2085,7 @@ pub fn read_csv(
             opts,
             ctx.as_deref_mut(),
         )? {
-            ReadAttempt::Done(frame, info) => return Ok((frame, info)),
+            ReadAttempt::Done(frame, info) => return Ok((frame, *info)),
             ReadAttempt::RetryWindows1252 => {
                 encoding = CsvEncoding::Windows1252;
                 has_bom = false;
@@ -2097,7 +2097,7 @@ pub fn read_csv(
 }
 
 enum ReadAttempt {
-    Done(Frame, CsvInfo),
+    Done(Frame, Box<CsvInfo>),
     RetryWindows1252,
 }
 
@@ -2219,7 +2219,7 @@ fn read_csv_with_encoding(
                 notes,
                 warnings,
             };
-            return Ok(ReadAttempt::Done(Frame::default(), info));
+            return Ok(ReadAttempt::Done(Frame::default(), Box::new(info)));
         }
         Some(()) => {
             let width = rec.len();
@@ -2464,7 +2464,7 @@ fn read_csv_with_encoding(
         notes,
         warnings,
     };
-    Ok(ReadAttempt::Done(frame, info))
+    Ok(ReadAttempt::Done(frame, Box::new(info)))
 }
 
 // --- reader kernel ----------------------------------------------------------
