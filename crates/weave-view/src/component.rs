@@ -17,6 +17,7 @@ use serde_json::Value as J;
 pub use weave_component::*;
 
 use crate::form::{Field, Form, FormWidth, Widget, py_str};
+use crate::geometry::FIELD_ROW;
 
 /// The gap between the parts of a column, and of a row, in logical pixels.
 pub const COLUMN_GAP: f64 = 4.0;
@@ -28,8 +29,17 @@ pub const TITLE: f64 = 22.0;
 pub const TABS: f64 = 28.0;
 /// Room under a component, so the next row does not touch it.
 pub const FOOT: f64 = 6.0;
-/// A field row of a node, the measure the others are given beside.
-const FIELD_ROW: f64 = 34.0;
+
+/// The room above *part* under *prev*. Two field rows have room of their own
+/// between them, so they are as far apart in a section as outside one.
+pub fn gap_above(prev: Option<&Part>, part: &Part) -> f64 {
+    let row = |p: &Part| matches!(p.kind, PartKind::Field(_));
+    match prev {
+        None => 0.0,
+        Some(prev) if row(prev) && row(part) => 0.0,
+        Some(_) => COLUMN_GAP,
+    }
+}
 
 /// A node as a view reads it: its form's values, and its displays as sent.
 pub struct NodeSource<'a> {
@@ -134,9 +144,11 @@ impl Measure<'_> {
     fn stack(&self, parts: &[Part]) -> (f64, f64) {
         let mut height = 0.0_f64;
         let mut width = 0.0_f64;
-        let mut count = 0usize;
+        let mut prev = None;
         let mut fields = FormWidth::default();
         for p in parts.iter().filter(|p| is_shown(p, self.form, self.env)) {
+            height += gap_above(prev, p) * self.k();
+            prev = Some(p);
             if let PartKind::Field(name) = &p.kind
                 && let Some(f) = self.form.get(name)
             {
@@ -148,10 +160,8 @@ impl Measure<'_> {
                 height += h;
                 width = width.max(w);
             }
-            count += 1;
         }
-        let gaps = count.saturating_sub(1) as f64 * COLUMN_GAP * self.k();
-        (height + gaps, width.max(fields.width()))
+        (height, width.max(fields.width()))
     }
 
     fn sizes<'b>(&'b self, parts: &'b [Part]) -> impl Iterator<Item = (f64, f64)> + 'b {

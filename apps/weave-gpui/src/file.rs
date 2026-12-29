@@ -145,13 +145,13 @@ impl SessionFile {
     }
 }
 
-/// Write *text* to *path* through a file beside it, so a failed write
+/// Write *bytes* to *path* through a file beside it, so a failed write
 /// leaves the old file whole.
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), String> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".saving");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{}: {e}", path.display())

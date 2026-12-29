@@ -1628,6 +1628,25 @@ impl<'a> MenuSnapshot<'a> {
         rows.push(Row::Separator);
         rows.push(
             Entry::new(
+                "Copy as PNG",
+                MenuItem::Chart(ChartMenuCommand::CopyPicture).enabled_if(info.has_data),
+                "menu:chart:copy-png",
+            )
+            .icon("photo")
+            .row(),
+        );
+        rows.push(
+            Entry::new(
+                "Save as PNG or SVG",
+                MenuItem::Chart(ChartMenuCommand::SavePicture).enabled_if(info.has_data),
+                "menu:chart:save-picture",
+            )
+            .icon("device-floppy")
+            .row(),
+        );
+        rows.push(Row::Separator);
+        rows.push(
+            Entry::new(
                 "Copy values at pointer",
                 MenuItem::Chart(ChartMenuCommand::CopyAtPointer).enabled_if(info.pointer_text.is_some()),
                 "menu:chart:copy-pointer",

@@ -36,6 +36,9 @@ use weave_view::field_menu::{self, FieldCommand};
 use weave_view::form::{Field, Widget};
 use weave_view::{CanvasView, Point, Rect, actions};
 
+use weave_chart::export::Format;
+
+use crate::chart::ChartShot;
 use crate::dock::DockParts;
 use crate::edit_buffer::EditBuffer;
 use crate::file::SessionFile;
@@ -211,6 +214,13 @@ fn step(
             if command == ChartMenuCommand::CopyAtPointer {
                 if let Some(text) = pointer_text {
                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+                }
+            } else if matches!(command, ChartMenuCommand::CopyPicture | ChartMenuCommand::SavePicture) {
+                if let Some(shot) = w.edits.chart_shot(&uid, &name, &place, cx) {
+                    match command {
+                        ChartMenuCommand::CopyPicture => copy_chart(shot, cx),
+                        _ => save_chart_asking(shot, window, cx),
+                    }
                 }
             } else {
                 let (_, tsv) = w.edits.apply_chart_command(&uid, &name, &place, command);
@@ -764,6 +774,46 @@ fn relaunch(relaunch: &mut Relaunch, status: &mut Option<String>, restart: bool)
         *status = Some(format!("Restart asked for: {reason}. Save, then reopen Weave."));
         relaunch.intent = Some(reason);
     }
+}
+
+/// Put the chart on the clipboard as a PNG, drawn beside the window's work.
+fn copy_chart(shot: ChartShot, cx: &mut Context<WeaveWindow>) {
+    let drawn = cx.background_executor().spawn(async move { shot.draw(Format::Png) });
+    cx.spawn(async move |this, cx| {
+        let drawn = drawn.await;
+        let _ = this.update(cx, |w, cx| {
+            w.status = Some(match drawn {
+                Ok(png) => {
+                    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png);
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&image));
+                    "Copied the chart as PNG.".into()
+                }
+                Err(e) => format!("Could not copy the chart: {e}"),
+            });
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Ask for a file, and save the chart there as the kind its ending names.
+fn save_chart_asking(shot: ChartShot, window: &mut Window, cx: &mut Context<WeaveWindow>) {
+    use lace_widgets::dialogs::{FileDialogOptions, pick_path};
+    let options = FileDialogOptions::save("Save As").name("chart.png").filter("pictures", ["png", "svg"]);
+    let chosen = pick_path(options, window, cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let Some(path) = chosen.await else { return };
+        let to = path.clone();
+        let saved = cx.background_executor().spawn(async move { shot.save(&to) }).await;
+        let _ = this.update(cx, |w, cx| {
+            w.status = Some(match saved {
+                Ok(()) => format!("Saved the chart to {}.", path.display()),
+                Err(e) => format!("Could not save the chart: {e}"),
+            });
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// Ask for a theme file, and load it: what the Styles menu's Load Theme does

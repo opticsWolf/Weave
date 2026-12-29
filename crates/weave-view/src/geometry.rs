@@ -60,6 +60,12 @@ impl Rect {
 /// How far a group's frame stands off its members when its spec has no
 /// place of its own.
 pub const GROUP_MARGIN: f64 = 12.0;
+/// A field row of a node: a control, 24 high, and the room round it, so two
+/// controls are 6 apart. The other rows are measured beside it.
+pub const FIELD_ROW: f64 = 30.0;
+/// A row of text alone (a status, a check box): a line has room of its own,
+/// so it needs less round it to look as far from its neighbours.
+pub const TEXT_ROW: f64 = 22.0;
 
 /// Sizes a node is drawn with when the document holds no size for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,9 +78,10 @@ pub struct Metrics {
     /// How near (in screen pixels) a point must be to hit a wire.
     pub wire_slop: f64,
     /// Below the ports, room for a node's form drawn in its body: a field
-    /// row, a separator row, a tall row (a Markdown box), and the gap above
+    /// row, a row of text, a separator row, a tall row (a Markdown box), and the gap above
     /// the first field (all 0: the form is drawn elsewhere, as an inspector).
     pub field_row: f64,
+    pub text_row: f64,
     pub separator_row: f64,
     pub tall_row: f64,
     pub form_gap: f64,
@@ -148,6 +155,7 @@ impl Default for Metrics {
             port_radius: 6.0,
             wire_slop: 5.0,
             field_row: 0.0,
+            text_row: 0.0,
             separator_row: 0.0,
             tall_row: 0.0,
             form_gap: 0.0,
@@ -532,6 +540,8 @@ pub struct Layout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowSize {
     Field,
+    /// A line of text without a control's box: [`Metrics::text_row`].
+    Text,
     Separator,
     /// A Markdown editor or view: [`Metrics::tall_row`].
     Tall,
@@ -542,6 +552,7 @@ impl Metrics {
     pub fn row_height(&self, size: RowSize) -> f64 {
         match size {
             RowSize::Field => self.field_row,
+            RowSize::Text => self.text_row,
             RowSize::Separator => self.separator_row,
             RowSize::Tall => self.tall_row.max(self.field_row),
         }

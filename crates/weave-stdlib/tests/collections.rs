@@ -222,6 +222,45 @@ fn get_item_covers_index_key_path_default_and_errors() {
 }
 
 #[test]
+fn get_item_key_drop_down_lists_the_keys_and_picks_one() {
+    let names = |d: &ValueMap| -> Vec<String> {
+        let Value::List(items) = &d["key"] else { return Vec::new() };
+        let name = |v: &Value| match v {
+            Value::Map(m) => m["name"].as_str().unwrap().to_string(),
+            other => panic!("{other:?}"),
+        };
+        items.iter().map(name).collect()
+    };
+    // The key comes from the control: it is not wired.
+    let pick = |data: &Value, key: &str| {
+        run_with("GetItem", &[("data", data.clone()), ("key", Value::str(key))], &["data"], false)
+    };
+    let dict = make_map(&[("name", Value::str("Ada")), ("0", Value::Int(7))]);
+    let (o, d) = pick(&dict, "name").unwrap();
+    assert_eq!(o["value"], Value::str("Ada"));
+    assert_eq!(names(&d), ["name", "0"]);
+    assert_eq!(pick(&dict, "0").unwrap().0["value"], Value::Int(7), "a dictionary's key stays text");
+    // Nothing chosen yet: it waits, and lists what there is.
+    let (o, d) = pick(&dict, "").unwrap();
+    assert_eq!((&o["value"], status(&d)), (&Value::None, "Waiting for key"));
+    assert_eq!(names(&d), ["name", "0"]);
+    assert!(pick(&dict, "gone").unwrap_err().message.contains("gone"));
+    // A list offers its positions.
+    let list = Value::list(vec![Value::str("a"), Value::str("b")]);
+    let (o, d) = pick(&list, "1").unwrap();
+    assert_eq!((&o["value"], names(&d)), (&Value::str("b"), vec!["0".to_string(), "1".to_string()]));
+    assert_eq!(pick(&list, "-1").unwrap().0["value"], Value::str("b"));
+    assert!(pick(&list, "name").unwrap_err().message.contains("not text"));
+    // A key past the limit is still among the choices.
+    let long = Value::list(vec![Value::Int(1); 5_000]);
+    let (_, d) = pick(&long, "4999").unwrap();
+    assert_eq!((names(&d).len(), names(&d).last().map(String::as_str)), (2_001, Some("4999")));
+    // No data: no choices.
+    let (_, d) = run_with("GetItem", &[("key", Value::str("a"))], &[], false).unwrap();
+    assert_eq!(d["key"], Value::None);
+}
+
+#[test]
 fn set_item_returns_changed_copy_without_mutating_input() {
     let list = Value::list(vec![Value::Int(10), Value::Int(20)]);
     let (o, _) = run("SetItem", &[("data", list.clone()), ("key", Value::Int(0)), ("value", Value::Int(99))]);

@@ -6,6 +6,7 @@ members = [
   # `default-members` like `weave-gpui-ext`.
   "crates/weave-agent-ui",
   "crates/weave-array",
+  "crates/weave-chart",
   "crates/weave-component",
   "crates/weave-contracts",
   "crates/weave-control",
@@ -41,6 +42,7 @@ exclude = ["tools/agent_eval/driver", "tools/table-compare"]
 # would drag GPUI and Lace into the bare default set.
 default-members = [
   "crates/weave-array",
+  "crates/weave-chart",
   "crates/weave-component",
   "crates/weave-contracts",
   "crates/weave-control",

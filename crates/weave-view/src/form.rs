@@ -334,15 +334,16 @@ impl Field {
         self.columns_of.is_some() && matches!(self.widget, Widget::Text { multiline: true, .. })
     }
 
-    /// Error/warning message when saved column *name* is not in the connected
-    /// table. Returns `None` when no table has run yet, when *name* is empty,
-    /// or when the table has that column.
+    /// Error/warning message when the saved column or key *name* is not in
+    /// the connected data. Returns `None` when no table has run yet, when *name* is empty,
+    /// or when the data has it.
     pub fn missing_column_message(&self, name: &str) -> Option<String> {
         if name.is_empty() {
             return None;
         }
         let names = self.column_name_set.as_ref()?;
-        if names.contains(name) { None } else { Some(format!("The table has no column \"{name}\".")) }
+        let input = self.columns_of.as_deref().unwrap_or_default();
+        (!names.contains(name)).then(|| format!("\"{name}\" is not in \"{input}\"."))
     }
 
     /// Whether it is drawn as a row of the form.
@@ -383,6 +384,7 @@ impl Field {
             | Widget::PermissionTree { .. }
             | Widget::Text { multiline: true, .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
+            Widget::Display { .. } | Widget::Bool { .. } | Widget::Heading { .. } => RowSize::Text,
             Widget::Opaque { .. } if is_extension_control_kind(&self.kind) => {
                 let tall = self.schema.as_ref().is_some_and(|s| {
                     s.get("tall").and_then(J::as_bool) == Some(true)

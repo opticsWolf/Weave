@@ -12,8 +12,10 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::component::input::AnyInputState;
+use lace_viz_gpui::px::PxStyle;
 
 use super::*;
+use crate::chart::ChartShot;
 
 /// The place of a field that shows in a node's own body.
 const NODE_PLACE: &str = "node";
@@ -247,6 +249,12 @@ impl EditBuffer {
             return (false, Some(slot.tsv_data()));
         }
         (slot.apply_menu_command(command), None)
+    }
+
+    /// The chart of a field as a picture shows it, in the theme's colours;
+    /// `None` without data.
+    pub(crate) fn chart_shot(&self, uid: &str, field: &str, place: &str, cx: &App) -> Option<ChartShot> {
+        self.charts.get(&FieldKey::at(uid, field, place))?.shot(&PxStyle::from_theme(cx.theme()))
     }
 
     /// The text box of *key*, whichever kind it is.

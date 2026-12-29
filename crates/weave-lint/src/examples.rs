@@ -120,9 +120,9 @@ pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
 pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
     let types = bundled_types();
     let mut out = Vec::new();
-    let needs_temp = decls
-        .iter()
-        .any(|d| matches!(d.kind.as_str(), "ExcelWriter" | "CsvWriter") && !d.examples.is_empty());
+    let needs_temp = decls.iter().any(|d| {
+        matches!(d.kind.as_str(), "ExcelWriter" | "CsvWriter" | "WriteChart") && !d.examples.is_empty()
+    });
     let _guard = if needs_temp { TempCwd::enter() } else { None };
     for decl in decls {
         let Some(entry) = catalog.get(&decl.kind).or_else(|| catalog.for_class(&decl.kind)) else {

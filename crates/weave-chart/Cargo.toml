@@ -1,0 +1,17 @@
+[package]
+name = "weave-chart"
+description = "Weave's charts laid out and drawn without a window: the canvas draws them on screen, and the menu and Write Chart draw them as SVG or PNG."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lace-viz.workspace = true
+weave-protocol = { path = "../weave-protocol" }
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+ttf-parser = "0.25"
+
+[dev-dependencies]
+serde_json.workspace = true

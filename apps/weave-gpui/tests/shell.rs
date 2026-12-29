@@ -1870,7 +1870,11 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     );
     type_into(&mut s, "group:title".into(), "Pair");
     tab(&mut s, weave_gpui::group_dialog::MEMBERS_TAB);
-    click(&mut s, "group-member:2:toggle".into());
+    // The members are in the order the layout put them in.
+    let at = s.view.read_with(&s.vcx, |w, cx| {
+        w.group_dialog.as_ref().and_then(|d| d.read(cx).members.iter().position(|m| m.0 == c))
+    });
+    click(&mut s, format!("group-member:{}:toggle", at.expect("c is a member")));
     click(&mut s, "group:ok".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_none(), "OK closes it");
     let now = group(&mut s).unwrap();
@@ -1888,7 +1892,7 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     // One undo step brings the group back as it was.
     menu_command(&mut s, MenuCommand::Action(weave_view::actions::UNDO));
     refresh(&mut s);
-    assert_eq!(group(&mut s).unwrap()["members"], json!([a, b, c]));
+    assert_eq!(group(&mut s).unwrap()["members"], json!([a, c, b]));
 
     // Fewer than two members is refused (the dialog stays); Ungroup dissolves.
     // (from the group's own header: the members' menu)
@@ -1906,7 +1910,7 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     click(&mut s, "group-member:1:toggle".into());
     click(&mut s, "group:ok".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_some(), "one member left: refused, still open");
-    assert_eq!(group(&mut s).unwrap()["members"], json!([a, b, c]), "nothing sent");
+    assert_eq!(group(&mut s).unwrap()["members"], json!([a, c, b]), "nothing sent");
     click(&mut s, "group:ungroup".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_none());
     assert!(group(&mut s).is_none(), "dissolved");
@@ -4771,6 +4775,45 @@ fn a_node_in_front_keeps_clicks_from_the_one_under_it(cx: &mut TestAppContext) {
     assert_eq!(top(&s), a, "clicked last");
 }
 
+/// A list in a node scrolls itself: the canvas keeps its zoom. Its arrow
+/// buttons are as large as the buttons beside them, whatever that zoom is.
+#[gpui_kit::test]
+fn a_list_in_a_node_keeps_the_wheel_and_its_buttons_scale_alike(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "ArrayToTable", [40.0, 40.0], json!({}));
+    let names: Vec<String> = (0..40).map(|i| format!("column {i}")).collect();
+    s.view.update(&mut s.vcx, |w, _| w.canvas.set_param(&a, "names", json!(names)).expect("names"));
+    for zoom in [0.5, 1.0, 1.5] {
+        s.view.update(&mut s.vcx, |w, _| {
+            w.canvas.viewport.zoom = zoom;
+            w.canvas.viewport.pan = weave_view::Point::new(0.0, 0.0);
+        });
+        refresh(&mut s);
+        let mut size = |name: &str| {
+            let id = leak(format!("node-field:{a}:names:list:{name}"));
+            s.vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}")).size
+        };
+        let (add, up, down) = (size("add"), size("up"), size("down"));
+        for b in [up, down] {
+            assert!((b.height - add.height).abs() < gpui_kit::px(1.0), "{zoom}: {b:?} beside {add:?}");
+            assert!((b.width - add.width).abs() < gpui_kit::px(1.5), "{zoom}: {b:?} beside {add:?}");
+        }
+        let at = center(&mut s, format!("node-field:{a}:names"));
+        let turn = |s: &mut Shell, position, lines| {
+            s.vcx.simulate_event(gpui_kit::ScrollEvent {
+                position,
+                delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, lines)),
+                ..Default::default()
+            });
+            s.vcx.run_until_parked();
+            s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom)
+        };
+        assert_eq!((turn(&mut s, at, -1.0), turn(&mut s, at, 1.0)), (zoom, zoom), "over the list");
+        let header = center(&mut s, format!("header:{a}"));
+        assert!(turn(&mut s, header, 1.0) > zoom, "over the header it zooms");
+    }
+}
+
 #[gpui_kit::test]
 fn a_nodes_form_is_drawn_and_shrinks_at_every_zoom(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
@@ -4926,9 +4969,9 @@ fn a_panels_rows_share_a_caption_column_and_long_status_wraps(cx: &mut TestAppCo
     assert!(row.right() <= at("inspector").right());
     assert!(status.size.height > idle.size.height * 2.0, "wrapped: {status:?} against {idle:?}");
     assert_eq!(row.size.height, status.size.height, "the row holds every line");
-    // In the node it stays one row high.
+    // In the node it stays one row of text high.
     let node = at(&format!("node-field:{uid}:status"));
-    assert!((f32::from(node.size.height) - weave_gpui::FIELD_ROW as f32).abs() < 1.5);
+    assert!((f32::from(node.size.height) - weave_gpui::TEXT_ROW as f32).abs() < 1.5);
 }
 
 /// A node whose kind describes itself, its ports and its controls.
@@ -6323,6 +6366,24 @@ fn chart_mouse_activation_syncs_mirror_menu_icons_clipboard_and_legend(cx: &mut 
     let copied = s.vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).unwrap_or_default();
     assert_eq!(copied, "t\tAlpha\tBeta\n0\t1\t4\n1\t2\t3\n2\t3\t2\n3\t4\t1");
 
+    // The chart itself, as a picture.
+    right_click(&mut s, mb.center());
+    assert!(s.vcx.debug_bounds("menu:chart:save-picture").is_some());
+    click(&mut s, "menu:chart:copy-png".into());
+    s.vcx.run_until_parked();
+    let status = s.view.read_with(&s.vcx, |w, _| w.status.clone()).unwrap_or_default();
+    if status.contains("No font") {
+        eprintln!("no fonts on this machine: {status}");
+    } else {
+        assert_eq!(status, "Copied the chart as PNG.");
+        let item = s.vcx.update(|_, cx| cx.read_from_clipboard()).expect("something copied");
+        let png = item.entries().iter().find_map(|e| match e {
+            gpui_kit::ClipboardEntry::Image(image) => Some(image.bytes.clone()),
+            _ => None,
+        });
+        assert_eq!(&png.expect("an image")[..4], b"\x89PNG");
+    }
+
     right_click(&mut s, mb.center());
     click(&mut s, "menu:chart:reset-view".into());
     let reset_st = s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view")).unwrap();
@@ -6737,7 +6798,7 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     let form_after = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&n).expect("form"));
     assert_eq!(
         form_after.get("col").unwrap().missing_column_message("price").as_deref(),
-        Some("The table has no column \"price\".")
+        Some("\"price\" is not in \"table\".")
     );
     assert_eq!(form_after.get("col").unwrap().column_choices.as_ref().map(|c| c.len()), Some(3));
 
@@ -6918,7 +6979,7 @@ fn real_csv_filter_table_view_window_updates_and_marks_missing_column(cx: &mut T
     let form = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&flt).expect("form"));
     assert_eq!(
         form.get("col_0").unwrap().missing_column_message("price").as_deref(),
-        Some("The table has no column \"price\".")
+        Some("\"price\" is not in \"table\".")
     );
 
     let _ = std::fs::remove_dir_all(&dir);

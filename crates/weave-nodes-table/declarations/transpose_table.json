@@ -1,0 +1,223 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "string",
+    "default": "",
+    "description": "Column whose values name the new columns. When empty, they are named row_1, row_2 and so on.",
+    "kind": "text",
+    "label": "New column names from",
+    "name": "names_from",
+    "persisted": true,
+    "placeholder": "Number the rows",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "name",
+    "description": "Name of the first column of the result, which holds the old column names.",
+    "kind": "text",
+    "label": "Name column",
+    "name": "name_column",
+    "persisted": true,
+    "placeholder": "name",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "text",
+    "description": "What happens when the columns have types that cannot share one new column, such as Text and Integer.",
+    "kind": "choice",
+    "label": "Mixed types",
+    "name": "mixed",
+    "options": [
+     {
+      "doc": "Turn every cell into text.",
+      "label": "Convert to text",
+      "value": "text"
+     },
+     {
+      "doc": "Stop and name the columns that differ.",
+      "label": "Stop with an error",
+      "value": "error"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "default": 1000,
+    "description": "Most rows of the table allowed, since each becomes a column, before stopping with an error.",
+    "kind": "int",
+    "label": "Maximum columns",
+    "maximum": 100000,
+    "minimum": 1,
+    "name": "max_columns",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 100
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Rows and columns of the result, and whether mixed types became text.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "month": [
+       "Jan",
+       "Feb"
+      ],
+      "sales": [
+       10,
+       30
+      ],
+      "costs": [
+       20,
+       40
+      ]
+     }
+    },
+    "outputs": {
+     "table": {
+      "name": [
+       "sales",
+       "costs"
+      ],
+      "Jan": [
+       10,
+       20
+      ],
+      "Feb": [
+       30,
+       40
+      ]
+     }
+    },
+    "params": {
+     "names_from": "month"
+    },
+    "title": "Months become columns"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "item": [
+       "bolt"
+      ],
+      "amount": [
+       3
+      ]
+     }
+    },
+    "outputs": {
+     "table": {
+      "name": [
+       "item",
+       "amount"
+      ],
+      "row_1": [
+       "bolt",
+       "3"
+      ]
+     }
+    },
+    "params": {},
+    "title": "Text and numbers together become text"
+   },
+   {
+    "error": "Column \"item\" is Text and column \"amount\" is Integer. Use Change Column Type first.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "item": [
+       "bolt"
+      ],
+      "amount": [
+       3
+      ]
+     }
+    },
+    "params": {
+     "mixed": "error"
+    },
+    "title": "Mixed types can stop with an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TransposeTable",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "transpose",
+    "flip",
+    "rotate table",
+    "swap rows and columns",
+    "rows to columns",
+    "columns to rows"
+   ],
+   "class": "Table",
+   "description": "Swaps rows and columns: each row becomes a column and each column a row. Choose the column that names the new columns, or leave it empty to number them; the old column names go into the first column. Integer beside Float becomes Float; other mixed types become text, or stop with an error.",
+   "icon": "transform",
+   "name": "Transpose Table",
+   "subclass": "Transform",
+   "summary": "Swap the rows and columns of a table.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "transpose",
+    "flip",
+    "rows",
+    "columns",
+    "reshape"
+   ],
+   "title": "Transpose Table",
+   "version": 1
+  },
+  "module": "weave_nodes_table::transpose_table",
+  "native_kernel": "TransposeTable",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to transpose.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with rows and columns swapped.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:10c926f36bf8bfe7258c9817f6eebad3440a80d796aade3817f7600ec6ba9a1e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

@@ -3,15 +3,28 @@
   "capabilities": [],
   "controls": [
    {
+    "columns_of": "data",
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "",
+    "description": "Dictionary key, table column, or list position to read, chosen from what the data holds. Used when the key input is not connected.",
+    "kind": "text",
+    "label": "Key",
+    "name": "key",
+    "persisted": true,
+    "placeholder": "Choose a key",
+    "role": "BIDIRECTIONAL"
+   },
+   {
     "datatype": "string",
     "debounce_ms": 200,
     "default": "",
-    "description": "Dot-separated path into nested data, such as users[0].name or matrix[1][2]. For a key containing a dot or brackets, escape with a backslash (a\\.b) or wrap in quotes inside brackets ([\"a.b\"] or ['a.b']). Leave empty to use the key port.",
+    "description": "Dot-separated path into nested data, such as users[0].name or matrix[1][2]. For a key containing a dot or brackets, escape with a backslash (a\\.b) or wrap in quotes inside brackets ([\"a.b\"] or ['a.b']). Leave empty to use Key.",
     "kind": "text",
     "label": "Path",
     "name": "path",
     "persisted": true,
-    "placeholder": "users[0].name",
+    "placeholder": "e.g. users[0].name",
     "role": "INTERNAL"
    },
    {
@@ -93,6 +106,23 @@
     "params": {},
     "title": "Missing key without default errors",
     "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "data": {
+      "name": "Ada",
+      "age": 36
+     }
+    },
+    "outputs": {
+     "value": 36
+    },
+    "params": {
+     "key": "age"
+    },
+    "title": "Key chosen in the drop-down",
+    "tolerance": 1e-09
    }
   ],
   "execution": "threaded",
@@ -108,10 +138,12 @@
     "select item",
     "get key",
     "at",
-    "path"
+    "path",
+    "key",
+    "select by key"
    ],
    "class": "List",
-   "description": "Reads one entry from a list, dictionary, or table. A whole number selects from a list or table row starting at 0 (-1 is the last); text selects a dictionary entry or a table column as a list (missing cells become None). Numeric text is never converted into a position. Set Path (for example users[0].name) to read nested data; escape dots with a backslash (a\\.b) or quote the key in brackets ([\"a.b\"]). If missing, returns default when connected, or an error naming the key and what exists.",
+   "description": "Reads one entry from a list, dictionary, or table. Choose it in the Key drop-down, which lists the dictionary's keys, the table's columns or the list's positions, or connect the key input: a whole number selects from a list or table row starting at 0 (-1 is the last); text selects a dictionary entry or a table column as a list (missing cells become None). Connected numeric text is never converted into a position. Set Path (for example users[0].name) to read nested data; escape dots with a backslash (a\\.b) or quote the key in brackets ([\"a.b\"]). If missing, returns default when connected, or an error naming the key and what exists.",
    "icon": "list-search",
    "name": "Get Item",
    "subclass": "Access",
@@ -140,10 +172,11 @@
      "type": "any"
     },
     {
-     "description": "Whole-number position for a list (starting at 0; -1 is the last) or text key for a dictionary. Leave unconnected when using Path.",
+     "description": "Whole-number position for a list (starting at 0; -1 is the last) or text key for a dictionary; falls back to the Key control.",
      "name": "key",
      "required": false,
-     "type": "any"
+     "type": "any",
+     "fallback": "control:key"
     },
     {
      "description": "Value returned when the requested position or key is missing.",
@@ -164,7 +197,7 @@
   "provider": "native",
   "state": {
    "api": 2,
-   "signature": "sha256:0535a714c8ecb3aea5919783fe1c0b359f6e1bf365f209396bdcd6d7f97a4430"
+   "signature": "sha256:bdf17235e7d897a967cefc24c03b2f2029f2d4139fed173bb0e08187eec56270"
   },
   "structure": {
    "dynamic": false,

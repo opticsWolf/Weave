@@ -12,7 +12,7 @@
 
 use weave_view::component::{
     Align, COLUMN_GAP, Edit, Env, FOOT, GROUP_PAD, Measure, NodeSource, Part, PartKind, Place, ROW_GAP, TABS,
-    TITLE, Tone, is_shown, leaf_height, page_of, switch_text,
+    TITLE, Tone, gap_above, is_shown, leaf_height, page_of, switch_text,
 };
 
 use lace_widgets::controls::{
@@ -231,9 +231,16 @@ fn component_stack(
         };
         caption_column(&stack_fields, size, paint.ctx.font, paint.window)
     };
-    let mut col = div().flex().flex_col().w_full().min_w_0().gap(px(COLUMN_GAP as f32 * c.k));
+    let mut col = div().flex().flex_col().w_full().min_w_0();
+    let mut prev = None;
     for part in parts {
-        col = col.children(component_part(paint, c, rows, part, Within { row: false, on }, column));
+        let Some(built) = component_part(paint, c, rows, part, Within { row: false, on }, column) else {
+            continue;
+        };
+        // A panel's field rows have no room of their own.
+        let gap = if c.shown.node || prev.is_none() { gap_above(prev, part) } else { COLUMN_GAP };
+        prev = Some(part);
+        col = col.child(div().w_full().min_w_0().flex_none().pt(px(gap as f32 * c.k)).child(built));
     }
     col
 }

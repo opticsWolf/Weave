@@ -39,7 +39,8 @@ fn view() -> CanvasView<Local> {
     let mut v =
         CanvasView::open(Local::with_session(Box::new(NativeSession::new(Arc::new(catalog), all)))).unwrap();
     v.set_metrics(Metrics {
-        field_row: 34.0,
+        field_row: 30.0,
+        text_row: 22.0,
         separator_row: 8.0,
         tall_row: 156.0,
         form_gap: 6.0,
@@ -269,8 +270,8 @@ fn a_component_stack_aligns_field_widths_like_a_form() {
     .unwrap();
     let env = Env::new(&view_def, &source, &closed, weave_view::component::Place::Node);
     let field =
-        |f: &weave_view::Field| (34.0, if f.name.as_deref() == Some("attack") { 140.0 } else { 80.0 });
-    let (_, w) = Measure { form: &form, env: &env, field_row: 34.0, ch: 7.0, field: &field }.view(&view_def);
+        |f: &weave_view::Field| (30.0, if f.name.as_deref() == Some("attack") { 140.0 } else { 80.0 });
+    let (_, w) = Measure { form: &form, env: &env, field_row: 30.0, ch: 7.0, field: &field }.view(&view_def);
     let a = form.get("attack").unwrap();
     let r = form.get("release").unwrap();
     let max_cap = a.caption_width(7.0).max(r.caption_width(7.0));

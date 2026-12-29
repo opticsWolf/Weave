@@ -286,7 +286,7 @@ fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
     );
 
     let m = Metrics {
-        field_row: 34.0,
+        field_row: 30.0,
         form_gap: 24.0,
         form_char: 6.5,
         form_inset: 14.0,
@@ -355,7 +355,8 @@ fn a_node_keeps_room_for_its_port_labels_and_its_title() {
     // narrower than its labels.
     let mut v = view();
     let mut m = v.metrics;
-    m.field_row = 34.0;
+    m.field_row = 30.0;
+    m.text_row = 22.0;
     m.form_char = 6.5;
     v.set_metrics(m);
     for uid in v.graph.order.clone() {
@@ -392,15 +393,16 @@ fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     assert_eq!(report.value, json!(""), "no text: empty, as Qt's str(value or \"\")");
     assert!(!form.get("status").unwrap().enabled);
     let sizes: Vec<RowSize> = form.fields.iter().map(|f| f.row_size()).collect();
-    assert_eq!(sizes, [RowSize::Tall, RowSize::Tall, RowSize::Field]);
+    assert_eq!(sizes, [RowSize::Tall, RowSize::Tall, RowSize::Text]);
     let m = Metrics {
-        field_row: 34.0,
+        field_row: 30.0,
+        text_row: 22.0,
         separator_row: 8.0,
         tall_row: 156.0,
         form_gap: 24.0,
         ..Default::default()
     };
-    assert_eq!(m.form_height(sizes), 156.0 * 2.0 + 34.0 + 24.0);
+    assert_eq!(m.form_height(sizes), 156.0 * 2.0 + 22.0 + 24.0);
 
     assert_eq!(form.edit("notes", json!("*new*")), Some(json!("*new*")));
     let record = form.render_json();
@@ -645,7 +647,7 @@ fn column_chooser_fields_read_columns_from_display_and_flag_missing_names() {
     let col = form.get("col").unwrap();
     assert_eq!(col.value, json!("price"));
     assert_eq!(col.missing_column_message("id"), None);
-    assert_eq!(col.missing_column_message("price").as_deref(), Some("The table has no column \"price\"."));
+    assert_eq!(col.missing_column_message("price").as_deref(), Some("\"price\" is not in \"table\"."));
     assert_eq!(
         col.column_choices.as_deref().map(Vec::as_slice),
         Some(
@@ -668,7 +670,7 @@ fn column_chooser_fields_read_columns_from_display_and_flag_missing_names() {
     assert_eq!(form.get("col").unwrap().column_choices.as_deref().map(Vec::as_slice), Some(&[][..]));
     assert_eq!(
         form.get("col").unwrap().missing_column_message("price").as_deref(),
-        Some("The table has no column \"price\".")
+        Some("\"price\" is not in \"table\".")
     );
 }
 
@@ -1965,7 +1967,8 @@ fn canvas_body_measure_expands_and_replaces_node_box_height() {
     };
     let mut v = view();
     let mut m = v.metrics;
-    m.field_row = 34.0;
+    m.field_row = 30.0;
+    m.text_row = 22.0;
     m.tall_row = 156.0;
     m.form_gap = 24.0;
     m.form_inset = 14.0;
@@ -2007,7 +2010,8 @@ fn canvas_control_measure_sets_a_rows_height_and_its_widgets_width() {
     use weave_view::geometry::RowSize;
     let mut v = view();
     let mut m = v.metrics;
-    m.field_row = 34.0;
+    m.field_row = 30.0;
+    m.text_row = 22.0;
     m.tall_row = 156.0;
     m.form_gap = 24.0;
     m.form_char = 6.5;

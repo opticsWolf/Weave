@@ -17,7 +17,7 @@ use lace_viz::px::interaction::{
     scale_domain_around,
 };
 use lace_viz::px::layout::{FrameLayout, PixelScale, ScaleType, auto_domain, format_tick};
-use weave_view::chart::{BarStackMode, ChartData, ChartScale};
+use weave_protocol::chart::{BarStackMode, ChartData, ChartScale};
 
 /// Maximum zoom-out factor relative to the full data span.
 pub const MAX_ZOOM_OUT: f64 = 10.0;
@@ -385,7 +385,7 @@ pub fn cell_edge(vals: &[f64], i: usize) -> (f64, f64) {
 #[allow(clippy::too_many_arguments)]
 fn bar_value_domain(
     num_cats: usize,
-    series: &[weave_view::chart::BarSeriesData],
+    series: &[weave_protocol::chart::BarSeriesData],
     mode: BarStackMode,
     y_kind: AxisKind,
     legend_labels: &[String],
@@ -694,7 +694,10 @@ impl ChartViewState {
                 self.toggle_legend();
                 true
             }
-            ChartMenuCommand::CopyAtPointer | ChartMenuCommand::CopyData => false,
+            ChartMenuCommand::CopyAtPointer
+            | ChartMenuCommand::CopyData
+            | ChartMenuCommand::CopyPicture
+            | ChartMenuCommand::SavePicture => false,
         }
     }
 }
@@ -1337,6 +1340,10 @@ pub enum ChartMenuCommand {
     ToggleLegend,
     CopyAtPointer,
     CopyData,
+    /// Copy the chart as a PNG.
+    CopyPicture,
+    /// Save the chart as a PNG or SVG file.
+    SavePicture,
 }
 
 fn fmt_num(v: f64) -> String {
@@ -1502,7 +1509,7 @@ pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weave_view::chart::{BarSeriesData, BoxGroup, ChartMeta, LineSeries};
+    use weave_protocol::chart::{BarSeriesData, BoxGroup, ChartMeta, LineSeries};
 
     fn plot() -> PlotRect {
         PlotRect::new(40.0, 20.0, 200.0, 100.0)

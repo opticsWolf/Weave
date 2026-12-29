@@ -303,8 +303,12 @@ fn saver_graph(class: &str) -> Graph {
 #[test]
 fn savers_need_headless_actions_on_exe() {
     let tmp = TempDir::new("savers");
-    for class in ["TextFileWriter", "ExcelWriter", "CsvWriter", "WriteJson"] {
-        let port = if class == "WriteJson" { "data" } else { "text" };
+    for class in ["TextFileWriter", "ExcelWriter", "CsvWriter", "WriteJson", "WriteChart"] {
+        let port = match class {
+            "WriteJson" => "data",
+            "WriteChart" => "chart",
+            _ => "text",
+        };
         let graph = Graph::new()
             .node(Node::new("n_in", "FloatInput").titled("Value"))
             .node(Node::new("n_save", class))

@@ -104,6 +104,15 @@ pub(crate) fn read_text(path: &PyPath, encoding: &str) -> Result<String, ReadErr
     decode(&bytes, encoding).map(universal_newlines)
 }
 
+/// `Path(source).expanduser()`.
+pub fn expand_user(source: &str) -> std::path::PathBuf {
+    let rest = source.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with(['/', '\\']));
+    match (rest, std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))) {
+        (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest.trim_start_matches(['/', '\\'])),
+        _ => std::path::PathBuf::from(source),
+    }
+}
+
 static PARTIAL_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Create a temporary file beside *path*, let *write_fn* fill and flush it,

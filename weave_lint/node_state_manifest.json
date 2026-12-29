@@ -909,8 +909,18 @@
    "state_api": 2,
    "suite": "weave.library.collections"
   },
+  "TransposeTable": {
+   "declaration_signature": "sha256:10c926f36bf8bfe7258c9817f6eebad3440a80d796aade3817f7600ec6ba9a1e",
+   "state_api": 1,
+   "suite": "weave_nodes_table::transpose_table"
+  },
+  "WriteChart": {
+   "declaration_signature": "sha256:a76ac291578a81f38a8aa77f4dcaf2b9925a270913648e9051be106e29ee16fe",
+   "state_api": 1,
+   "suite": "weave_nodes_array::write_chart"
+  },
   "GetItem": {
-   "declaration_signature": "sha256:0535a714c8ecb3aea5919783fe1c0b359f6e1bf365f209396bdcd6d7f97a4430",
+   "declaration_signature": "sha256:bdf17235e7d897a967cefc24c03b2f2029f2d4139fed173bb0e08187eec56270",
    "state_api": 2,
    "suite": "weave.library.collections"
   },

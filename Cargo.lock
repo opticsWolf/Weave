@@ -9957,6 +9957,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-chart"
+version = "0.3.0"
+dependencies = [
+ "lace-viz",
+ "resvg",
+ "serde_json",
+ "ttf-parser",
+ "weave-protocol",
+]
+
+[[package]]
 name = "weave-component"
 version = "0.3.0"
 dependencies = [
@@ -10047,6 +10058,7 @@ dependencies = [
  "lyon",
  "serde_json",
  "weave-agent-ui",
+ "weave-chart",
  "weave-control",
  "weave-core",
  "weave-gpui-ext",
@@ -10136,6 +10148,7 @@ dependencies = [
  "serde_json",
  "statrs",
  "weave-array",
+ "weave-chart",
  "weave-core",
  "weave-lint",
  "weave-stdlib",

@@ -1,0 +1,258 @@
+[
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Destination used when no target input is connected. The ending decides the kind of picture: .png or .svg.",
+    "filters": [
+     "PNG (*.png)",
+     "SVG (*.svg)"
+    ],
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "save_file",
+    "name": "target",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 960,
+    "description": "Width of the picture. Labels keep their size, so a wider picture has more room for the data.",
+    "kind": "int",
+    "label": "Width",
+    "maximum": 8000,
+    "minimum": 100,
+    "name": "width",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 20
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 600,
+    "description": "Height of the picture. Labels keep their size, so a taller picture has more room for the data.",
+    "kind": "int",
+    "label": "Height",
+    "maximum": 8000,
+    "minimum": 100,
+    "name": "height",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 20
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "light",
+    "description": "Colours the chart is drawn in.",
+    "kind": "choice",
+    "label": "Colours",
+    "name": "colors",
+    "options": [
+     {
+      "doc": "Dark labels on white, for documents.",
+      "label": "Light",
+      "value": "light"
+     },
+     {
+      "doc": "Light labels on a dark background, for screens.",
+      "label": "Dark",
+      "value": "dark"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Pixels a PNG has for each unit of width and height: 2 is sharp on screen, 4 in print. An SVG is always sharp.",
+    "kind": "int",
+    "label": "PNG sharpness",
+    "maximum": 8,
+    "minimum": 1,
+    "name": "scale",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "datatype": "any",
+    "description": "Draw the chart and write it to the destination file.",
+    "effect": "save",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "default": "Wire a chart, pick a file, press Save.",
+    "description": "Save status or error message.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate",
+   "destructive": true,
+   "writes": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "chart": {
+      "type": "line",
+      "title": "Growth",
+      "series": [
+       {
+        "name": "Y",
+        "y": [
+         1.0,
+         3.0,
+         2.0,
+         5.0
+        ]
+       }
+      ]
+     }
+    },
+    "outputs": {
+     "path": "weave_example.svg"
+    },
+    "params": {
+     "target": "weave_example.svg",
+     "width": 480,
+     "height": 300,
+     "colors": "light",
+     "scale": 2
+    },
+    "title": "Save a line chart as an SVG file",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "The file name must end in .png or .svg.",
+    "facts": {},
+    "inputs": {
+     "chart": {
+      "type": "line",
+      "title": "Growth",
+      "series": [
+       {
+        "name": "Y",
+        "y": [
+         1.0,
+         3.0,
+         2.0,
+         5.0
+        ]
+       }
+      ]
+     }
+    },
+    "params": {
+     "target": "weave_example.jpg",
+     "width": 480,
+     "height": 300,
+     "colors": "light",
+     "scale": 2
+    },
+    "title": "Another kind of picture is refused"
+   }
+  ],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-2",
+  "kind": "WriteChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "chart writer",
+    "save chart",
+    "export chart",
+    "save plot",
+    "chart to file",
+    "png",
+    "svg",
+    "picture",
+    "image"
+   ],
+   "class": "Display",
+   "description": "Manual node: evaluating alone does not write a file. Wire the chart output of any chart node and press Save to draw it and write it as a PNG or SVG picture; the ending of the file name decides which. The whole chart is drawn, whatever part of it is zoomed into on screen.",
+   "icon": "file-export",
+   "name": "Write Chart",
+   "subclass": "Chart",
+   "summary": "Save a chart as a PNG or SVG picture on Save.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "png",
+    "svg",
+    "picture",
+    "write",
+    "save",
+    "export",
+    "io"
+   ],
+   "title": "Write Chart",
+   "version": 1
+  },
+  "module": "weave_nodes_array::write_chart",
+  "native_kernel": "WriteChart",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Chart to save, from the chart output of a chart node.",
+     "name": "chart",
+     "required": true,
+     "type": "dict"
+    },
+    {
+     "description": "Destination path ending in .png or .svg; falls back to the target control.",
+     "fallback": "control:target",
+     "name": "target",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Path of the saved picture on success, or null when nothing was saved.",
+     "name": "path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a76ac291578a81f38a8aa77f4dcaf2b9925a270913648e9051be106e29ee16fe"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

@@ -85,6 +85,7 @@ fn saved_state_matches_the_v6_manifest() {
             "TableToArray",
             "TableView",
             "TakeRows",
+            "TransposeTable",
             "Unpivot",
         ]
     );
@@ -112,6 +113,7 @@ fn saved_state_matches_the_v6_manifest() {
         "SortRows",
         "TableToArray",
         "TakeRows",
+        "TransposeTable",
         "Unpivot",
     ] {
         let d = weave_nodes_table::declaration(k);

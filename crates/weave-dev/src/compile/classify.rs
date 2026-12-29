@@ -55,7 +55,7 @@ const DISPLAY_SINKS: &[&str] = &["GenericDisplay", "MarkdownDisplay", "CodeDispl
 
 /// Row 4: `Action`-gated savers, allowed only on `exe` with
 /// `--headless-actions`.
-const SAVERS: &[&str] = &["TextFileWriter", "ExcelWriter", "CsvWriter", "WriteJson"];
+const SAVERS: &[&str] = &["TextFileWriter", "ExcelWriter", "CsvWriter", "WriteJson", "WriteChart"];
 
 /// Row 4: wall-clock nodes, refused on every headless target.
 const TIMERS: &[&str] = &["CountdownTimer"];

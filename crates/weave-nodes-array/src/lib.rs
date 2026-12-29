@@ -36,6 +36,7 @@ pub mod stats;
 pub mod tests_nodes;
 pub mod ufunc;
 pub mod views;
+pub mod write_chart;
 
 /// The V6 declarations, by file (one per `weave.plugins.numpy.nodes` module).
 const DECLARATIONS: &[&str] = &[
@@ -61,6 +62,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/slicer.json"),
     include_str!("../declarations/statistics.json"),
     include_str!("../declarations/unary_math.json"),
+    include_str!("../declarations/write_chart.json"),
 ];
 
 /// V6's facts and structures of the dynamic nodes, for the parity tests.
@@ -147,6 +149,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(create::entries());
     out.extend(analysis::entries());
     out.extend(charts::entries());
+    out.extend(write_chart::entries());
     out.extend(stats::entries());
     out.extend(tests_nodes::entries());
     out.extend(views::entries());

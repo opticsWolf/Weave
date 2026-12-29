@@ -18,13 +18,14 @@
 //! and moved into place, so a failed save leaves an old file whole.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use calamine::{Data, Range, Reader, open_workbook_auto};
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Ui};
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
+use weave_stdlib::text_files::expand_user;
 
 use crate::{as_frame, entry, out};
 use weave_core::table::{Column, Table, datetime_text, days_from_civil, normalize_column_names};
@@ -39,15 +40,6 @@ fn text(inputs: &ValueMap, key: &str) -> String {
     match inputs.get(key) {
         None | Some(Value::None) => String::new(),
         Some(v) => py::str(v).trim().to_string(),
-    }
-}
-
-/// `Path(source).expanduser()`.
-pub fn expand_user(source: &str) -> PathBuf {
-    let rest = source.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with(['/', '\\']));
-    match (rest, std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest.trim_start_matches(['/', '\\'])),
-        _ => PathBuf::from(source),
     }
 }
 

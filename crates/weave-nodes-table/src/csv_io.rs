@@ -27,8 +27,9 @@ use indexmap::IndexMap;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Ui};
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
+use weave_stdlib::text_files::expand_user;
 
-use crate::excel::{expand_user, grouped};
+use crate::excel::grouped;
 use crate::{as_frame, entry, out};
 use weave_core::table::{
     Column, Table, date_text, datetime_text, days_from_civil, format_duration_ms, is_valid_date,

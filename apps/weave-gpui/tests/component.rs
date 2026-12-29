@@ -174,14 +174,15 @@ fn a_component_is_as_tall_as_the_canvas_measured_it_at_any_zoom(cx: &mut TestApp
         for zoom in [0.25, 1.0, 2.0] {
             s.zoom(zoom);
             let form = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&uid)).unwrap();
-            let plain = form.fields.iter().filter(|f| f.has_row() && f.component.is_none()).count();
+            let plain = form.fields.iter().filter(|f| f.has_row() && f.component.is_none());
+            let plain: Vec<_> = plain.map(|f| f.row_size()).collect();
             let drawn: f32 = controls
                 .iter()
                 .map(|c| f32::from(s.bounds(&format!("node-field:{uid}:{c}")).size.height))
                 .sum();
-            let (gap, row) =
-                s.view.read_with(&s.vcx, |w, _| (w.canvas.metrics.form_gap, w.canvas.metrics.field_row));
-            let measured = ((s.height(&uid) - gap - plain as f64 * row) * zoom) as f32;
+            let metrics = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics);
+            let rows: f64 = plain.iter().map(|r| metrics.row_height(*r)).sum();
+            let measured = ((s.height(&uid) - metrics.form_gap - rows) * zoom) as f32;
             assert!((drawn - measured).abs() <= 1.5, "{kind} at {zoom}: drawn {drawn}, measured {measured}");
         }
         s.zoom(1.0);

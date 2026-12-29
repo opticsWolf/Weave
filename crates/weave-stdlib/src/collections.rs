@@ -378,6 +378,56 @@ fn format_path_step(prefix: &str, step: &PathStep) -> String {
 
 // --- GetItem --------------------------------------------------------------
 
+/// The most keys or positions Get Item's drop-down offers.
+const MAX_KEY_CHOICES: usize = 2_000;
+
+/// What *v* is called beside its key in Get Item's drop-down.
+fn short_type(v: &Value) -> &'static str {
+    match v {
+        Value::None => "empty",
+        Value::Bool(_) => "True/False",
+        Value::Int(_) => "Integer",
+        Value::Float(_) => "Float",
+        Value::Str(_) => "Text",
+        Value::List(_) => "List",
+        Value::Map(_) => "Dictionary",
+        Value::Array(_) => "Array",
+        Value::Opaque(o) if o.as_table().is_some() => "Table",
+        Value::Bytes(_) | Value::Opaque(_) => "",
+    }
+}
+
+/// The keys of a dictionary, or the positions of a list, for the drop-down of
+/// Get Item; *chosen* is among them even past the limit, so it never reads as
+/// missing.
+fn key_choices(data: &Value, chosen: &str) -> Value {
+    let choice = |name: &str, v: &Value| {
+        let mut entry = IndexMap::with_capacity(2);
+        entry.insert("name".to_string(), Value::str(name));
+        entry.insert("type".to_string(), Value::str(short_type(v)));
+        Value::map(entry)
+    };
+    let mut choices: Vec<Value> = match data {
+        Value::Map(map) => map.iter().take(MAX_KEY_CHOICES).map(|(k, v)| choice(k, v)).collect(),
+        Value::List(items) => {
+            items.iter().take(MAX_KEY_CHOICES).enumerate().map(|(i, v)| choice(&i.to_string(), v)).collect()
+        }
+        _ => return Value::None,
+    };
+    let beyond = match data {
+        Value::Map(map) => map.get_full(chosen).filter(|(i, ..)| *i >= MAX_KEY_CHOICES).map(|(_, _, v)| v),
+        Value::List(items) => chosen
+            .parse()
+            .ok()
+            .and_then(|i| resolve_index(i, items.len(), false))
+            .filter(|i| i.to_string() != chosen || *i >= MAX_KEY_CHOICES)
+            .map(|i| &items[i]),
+        _ => None,
+    };
+    choices.extend(beyond.map(|v| choice(chosen, v)));
+    Value::list(choices)
+}
+
 /// `GetItem` ("Get Item"): access a list element, dictionary entry, or nested path.
 #[derive(Default)]
 pub struct GetItem;
@@ -387,26 +437,53 @@ impl Kernel for GetItem {
             return Err(cancelled());
         }
         if is_missing(inputs, "data") {
+            ctx.display("key", Value::None);
             ctx.display("status", "Waiting for data");
             return out([("value", Value::None)]);
         }
+        let data = get(inputs, "data");
+        let table_cow = if let Some(t) = weave_core::table::Table::of(data) {
+            Some(std::borrow::Cow::Borrowed(t))
+        } else if let Value::Opaque(o) = data {
+            o.as_table().map(|src| std::borrow::Cow::Owned(weave_core::table::Table::from_source(src)))
+        } else {
+            None
+        };
+        let native = unwrap_native(data);
+        // The key the drop-down holds: none when empty, and a position when
+        // the data is a list. A wired key is taken as it is.
+        let picked = match get(inputs, "key") {
+            Value::Str(k) if !ctx.is_input_wired("key") => match (k.is_empty(), &native) {
+                (true, _) => Some(Value::None),
+                (false, Value::List(_)) => k.trim().parse().ok().map(Value::Int),
+                _ => None,
+            },
+            _ => None,
+        };
+        let shown = get(inputs, "key").as_str().unwrap_or_default();
+        ctx.display(
+            "key",
+            match &table_cow {
+                Some(t) => weave_core::table::columns_display(Some(t)),
+                None => key_choices(&native, shown),
+            },
+        );
         let path_str = text_setting(inputs, "path");
         let path_label = short(&path_str);
         let has_path = !path_str.is_empty();
-        let key_val = get(inputs, "key");
+        let key_val = picked.as_ref().unwrap_or_else(|| get(inputs, "key"));
         let has_key = !key_val.is_none();
         let has_default = ctx.is_input_wired("default") || !get(inputs, "default").is_none();
         let default_val = get_or(inputs, "default", Value::None);
 
         if has_path && has_key {
-            return Err(err("Use either key or Path, not both."));
+            return Err(err("Use either Key or Path, not both."));
         }
         if !has_path && !has_key {
             ctx.display("status", "Waiting for key");
             return out([("value", Value::None)]);
         }
 
-        let data = get(inputs, "data");
         if has_path {
             let steps = parse_path(&path_str).map_err(err)?;
             let mut current = data.clone();
@@ -477,13 +554,6 @@ impl Kernel for GetItem {
             return out([("value", current)]);
         }
 
-        let table_cow = if let Some(t) = weave_core::table::Table::of(data) {
-            Some(std::borrow::Cow::Borrowed(t))
-        } else if let Value::Opaque(o) = data {
-            o.as_table().map(|src| std::borrow::Cow::Owned(weave_core::table::Table::from_source(src)))
-        } else {
-            None
-        };
         if let Some(table) = table_cow {
             let key_native = unwrap_native(key_val);
             return match key_native {
@@ -528,8 +598,7 @@ impl Kernel for GetItem {
             };
         }
 
-        let inner = unwrap_native(data);
-        match inner {
+        match native {
             Value::List(items) => {
                 let idx = list_index("Key", key_val).map_err(err)?;
                 match resolve_index(idx, items.len(), false) {

@@ -4,8 +4,8 @@
 //! The glow a node pulses with while it computes, as Qt's
 //! `NodePulseAnimMixin` draws it: a looping phase (1.2 s, InOutSine eased)
 //! shaped by a waveform, which widens and brightens the glow round the
-//! node and its border; or, for `orbital`, a bright spot that travels the
-//! node's edge while the glow breathes.
+//! node and its border; or, for `orbital`, a comet that travels the node's
+//! edge, fading out before and behind, its width breathing as it goes.
 
 use std::f64::consts::PI;
 
@@ -107,9 +107,52 @@ pub fn width(phase: f64) -> f64 {
     WIDTH.0 + phase * (WIDTH.1 - WIDTH.0)
 }
 
-/// Orbital's breathing: twice per loop, eased.
+/// Orbital's breathing at *t*: twice per loop, eased.
 pub fn orbital_breath(t: f64) -> f64 {
-    in_out_sine(1.0 - (2.0 * t - 1.0).abs())
+    in_out_sine(((4.0 * PI * t).sin() + 1.0) / 2.0)
+}
+
+/// How bright orbital's comet is at *angle* (radians, clockwise on screen,
+/// 0 to the right) when *t* (0..1) of a loop is through: Qt's conical
+/// gradient, a peak that fades to nothing 36 degrees either side of it.
+pub fn orbital_light(angle: f64, t: f64) -> f64 {
+    let turn = angle / (2.0 * PI) - t;
+    let off = (turn + 0.1).rem_euclid(1.0);
+    (1.0 - (off - 0.1).abs() / 0.1).max(0.0)
+}
+
+/// One soft dot of orbital's comet: its middle, its size, and its opacity
+/// (0..1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dot {
+    pub at: (f64, f64),
+    pub size: f64,
+    pub alpha: f64,
+}
+
+/// Qt strokes the comet eight times, each stroke narrower than the last, at
+/// [`OPACITY`]'s tightest.
+const STROKES: f64 = 8.0;
+
+/// Orbital's comet at *t* round a *w* by *h* rounded rectangle (corner
+/// radius *r*), as overlapping dots along its outline: enough of them, close
+/// enough, that they read as one band *band* wide, and faint enough that
+/// they add up to Qt's eight strokes.
+pub fn comet(w: f64, h: f64, r: f64, t: f64, band: f64) -> Vec<Dot> {
+    let r = r.clamp(0.0, w.min(h) / 2.0);
+    let length = 2.0 * (w + h - 4.0 * r) + 2.0 * PI * r;
+    let step = (band / STROKES).max(1.0);
+    let count = (length / step).ceil().max(1.0) as usize;
+    let stroke = f64::from(OPACITY.1) / 255.0;
+    let share = STROKES * step / band;
+    (0..count)
+        .filter_map(|i| {
+            let at = around(w, h, r, i as f64 / count as f64);
+            let light = orbital_light((at.1 - h / 2.0).atan2(at.0 - w / 2.0), t);
+            let alpha = 1.0 - (1.0 - light * stroke).powf(share);
+            (alpha > 0.002).then_some(Dot { at, size: band, alpha })
+        })
+        .collect()
 }
 
 /// One straight run or corner arc of a rounded rectangle's outline: its
@@ -166,6 +209,32 @@ mod tests {
         assert!((Waveform::Breathe.phase(PERIOD_SECS / 2.0) - 1.0).abs() < 1e-9);
         assert!(Waveform::Breathe.phase(PERIOD_SECS) < 1e-9);
         assert_eq!(width(1.0), 16.0);
+    }
+
+    #[test]
+    fn the_comet_is_one_smooth_band_that_goes_round_once_a_loop() {
+        let (w, h) = (300.0, 200.0);
+        // It peaks where it is, and fades to nothing a tenth of a turn away.
+        assert!((orbital_light(0.0, 0.0) - 1.0).abs() < 1e-9);
+        assert!((orbital_light(PI, 0.5) - 1.0).abs() < 1e-9);
+        assert!((orbital_light(PI * 0.1, 0.0) - 0.5).abs() < 1e-9);
+        assert_eq!(orbital_light(PI, 0.0), 0.0);
+        for t in [0.0, 0.2, 0.45, 0.7, 0.95] {
+            let dots = comet(w, h, 10.0, t, 12.0);
+            assert!(!dots.is_empty() && dots.len() < 400, "{}", dots.len());
+            let next = |a: &Dot, b: &Dot| (a.at.0 - b.at.0).hypot(a.at.1 - b.at.1);
+            // Neighbours overlap, and their light changes in small steps.
+            let jumps = dots.windows(2).filter(|p| next(&p[0], &p[1]) > 2.0).count();
+            assert!(jumps <= 1, "one run, or two where the outline starts: {jumps}");
+            for p in dots.windows(2).filter(|p| next(&p[0], &p[1]) <= 2.0) {
+                assert!((p[0].alpha - p[1].alpha).abs() < 0.08, "{t}: {p:?}");
+            }
+        }
+        // Its breath stays in its range, and is the same after a loop.
+        for i in 0..=20 {
+            assert!((0.0..=1.0).contains(&orbital_breath(f64::from(i) / 20.0)));
+        }
+        assert!((orbital_breath(0.0) - orbital_breath(1.0)).abs() < 1e-9);
     }
 
     #[test]

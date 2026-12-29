@@ -736,6 +736,12 @@ fn panel_line(cx: &App) -> gpui_kit::Div {
     div().line_height(px(line)).py(px((style.control_height - line) / 2.0))
 }
 
+/// *el*, a control that scrolls, keeping the wheel to itself: at either end
+/// of its content, too, the canvas under it does not zoom.
+pub(crate) fn keep_wheel(el: gpui_kit::Div) -> gpui_kit::Div {
+    el.on_scroll(|_, _, cx| cx.stop_propagation())
+}
+
 /// A one-line control's box in a field row, a rem and a half tall so it
 /// zooms with the node.
 fn control_box(selector: String, control: impl IntoElement) -> gpui_kit::Div {
@@ -1845,10 +1851,8 @@ impl InspectorPanel {
         col = col.child(div().flex_1().min_h_0().debug_selector(sel(format!("{id}:items"))).child(view));
         let entry = self.list_entry_for(&paint.ctx.emit, &slot, paint.window, paint.cx);
         let Some(entry) = entry else { return col.into_any_element() };
-        use lace_widgets::style::ActiveStyle as _;
         let key = slot_of(&slot);
         let emit = paint.ctx.emit.clone();
-        let list_style = paint.cx.lace().clone();
         let button = |name: &str, label: &str, op: ListOp| {
             let (emit, slot) = (emit.clone(), key.clone());
             stepper(format!("{id}:{name}"), label, move |cx| {
@@ -1857,7 +1861,7 @@ impl InspectorPanel {
         };
         let arrow = |name: &str, dir: lace_widgets::glyph::Dir, op: ListOp| {
             let (emit, slot) = (emit.clone(), key.clone());
-            super::column_picker::chevron_button(format!("{id}:{name}"), dir, false, &list_style, move |cx| {
+            super::column_picker::chevron_button(format!("{id}:{name}"), dir, false, move |cx| {
                 emit.emit(InspectorCommand::ListEdit { slot: slot.clone(), op }, cx);
             })
         };
@@ -2544,8 +2548,10 @@ impl InspectorPanel {
             let built = renderer.build(&field_ctx(paint.ctx, target, fr.z), paint.window, paint.cx);
             // A custom control is never centred in its row, and never spills
             // past it: the row starts at its top and clips what would hang out.
+            let built = div().flex_1().h_full().min_w_0().overflow_hidden().child(built);
+            let built = if renderer.row_size(f) == RowSize::Tall { keep_wheel(built) } else { built };
             with_caption(fr.row.items_start().overflow_hidden(), f, fr.column, &fr.id)
-                .child(div().flex_1().h_full().min_w_0().overflow_hidden().child(built))
+                .child(built)
                 .into_any_element()
         } else {
             let editable = f.name.is_some() && f.enabled;
@@ -2593,6 +2599,7 @@ impl InspectorPanel {
             Widget::Text { multiline: true, .. } => {
                 let spec = AreaSpec { height: tall, scale: z * fs, grows: false };
                 let area = text_area(paint, &id, FieldRef { uid, f, place: "node" }, spec);
+                let area = keep_wheel(div().flex_1().min_w_0().child(area));
                 return with_caption(row.items_start(), f, column, &id).child(area).into_any_element();
             }
             Widget::Path { .. } => {
@@ -2666,9 +2673,12 @@ impl InspectorPanel {
                 self.item_box(paint, tall, target)
             }
         };
-        with_caption(row.items_start(), f, column, &id)
-            .child(div().flex_1().min_w_0().child(body))
-            .into_any_element()
+        // A chart decides for itself: the wheel is its own once it is active.
+        let chart =
+            matches!(f.widget, Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. });
+        let body = div().flex_1().min_w_0().child(body);
+        let body = if chart { body } else { keep_wheel(body) };
+        with_caption(row.items_start(), f, column, &id).child(body).into_any_element()
     }
 }
 
@@ -2847,6 +2857,7 @@ fn node_field_row(ctx: &InspectorCtx<'_>, uid: &str, f: &Field, spec: RowSpec<'_
     let base_h = match ext_h.filter(|h| *h > 0.0) {
         Some(h) => h as f32,
         None if row_sz == RowSize::Tall => TALL_ROW as f32,
+        None if row_sz == RowSize::Text => TEXT_ROW as f32,
         None => FIELD_ROW as f32,
     };
     let row_h = px((base_h * fs + if row_sz == RowSize::Tall { extra } else { 0.0 }) * z);
@@ -2923,9 +2934,11 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
         }
         // Read-only values (a disabled spin box, a display): the caption in
         // its column, the value muted in the field's.
-        // A long one is cut short, and shown in full on hover.
+        // A long one is cut short, and shown in full on hover; several lines
+        // read as one, as the row has room for one.
         _ => {
-            let text = SharedString::from(input_text(f));
+            let text = input_text(f);
+            let line = SharedString::from(text.lines().collect::<Vec<_>>().join(" \u{b7} "));
             let long = text.chars().count() > SHORT_VALUE;
             // Without a caption, the value says the description too.
             let said = f.caption.as_deref().is_none_or(str::is_empty).then_some(f.tooltip.as_str());
@@ -2944,7 +2957,7 @@ fn node_field_plain(paint: &mut RenderCx<'_, '_, '_>, target: FieldRef<'_>, fr: 
                         .truncate()
                         .text_color(muted)
                         .hint(tip)
-                        .child(text),
+                        .child(line),
                 )
                 .into_any_element()
         }

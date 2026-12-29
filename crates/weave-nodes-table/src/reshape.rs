@@ -558,6 +558,145 @@ pub fn pivot(
     Table::from_columns(names, out_cols)
 }
 
+/// The type that holds every cell of the columns at *indices*: theirs, or
+/// Float for Integer beside Float. All-missing columns adapt to any other
+/// type; if every column is all-missing, the first one's type wins.
+fn common_type(table: &Table, indices: &[usize]) -> Result<ColumnType, String> {
+    let mut chosen: Option<(ColumnType, &str)> = None;
+    for &vi in indices {
+        let col = table.columns()[vi].as_ref();
+        if is_all_missing(col) {
+            continue;
+        }
+        let ty = col.column_type();
+        let cname = table.names()[vi].as_str();
+        chosen = match chosen {
+            None => Some((ty, cname)),
+            Some((prev_ty, prev_name)) if prev_ty == ty => Some((prev_ty, prev_name)),
+            Some((ColumnType::Int, _)) if ty == ColumnType::Float => Some((ColumnType::Float, cname)),
+            Some((ColumnType::Float, prev_name)) if ty == ColumnType::Int => {
+                Some((ColumnType::Float, prev_name))
+            }
+            Some((prev_ty, prev_name)) => {
+                return Err(format!(
+                    "Column {prev_name:?} is {} and column {cname:?} is {}. Use Change Column Type first.",
+                    prev_ty.label(),
+                    ty.label()
+                ));
+            }
+        };
+    }
+    Ok(chosen.map_or_else(|| table.columns()[indices[0]].column_type(), |(t, _)| t))
+}
+
+/// That no integer of the columns at *indices* changes when they become *ty*.
+fn check_exact(
+    table: &Table,
+    indices: &[usize],
+    ty: ColumnType,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if ty != ColumnType::Float {
+        return Ok(());
+    }
+    for &vi in indices {
+        let Column::Int(ints) = table.columns()[vi].as_ref() else { continue };
+        for (r, item) in ints.iter().enumerate() {
+            check_cancel(r, cancelled)?;
+            if let Some(i) = item
+                && exact_i64_to_f64(*i).is_none()
+            {
+                return Err(format!(
+                    "Column {:?} row {} has integer {i}, which cannot be represented exactly as Float.",
+                    table.names()[vi],
+                    r + 1
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A transposed table, and whether its cells had to become text.
+#[derive(Debug)]
+pub struct Transposed {
+    pub table: Table,
+    pub as_text: bool,
+}
+
+/// Swap rows and columns: each row of *table* becomes a column, named by its
+/// cell in *names_from* (else `row_1`, `row_2`, ...), and each other column a
+/// row, its name in the first column, *name_col*. Cells of types that have no
+/// common one become text with *mixed_as_text*, else they are an error.
+pub fn transpose(
+    table: &Table,
+    names_from: Option<&str>,
+    name_col: &str,
+    mixed_as_text: bool,
+    max_cols: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Transposed, String> {
+    let names_at = names_from.map(|n| table.column_index(n)).transpose()?;
+    let turned: Vec<usize> = (0..table.width()).filter(|i| Some(*i) != names_at).collect();
+    let (h, k) = (table.height(), turned.len());
+    if h > max_cols {
+        return Err(format!(
+            "Transpose Table would make {h} columns, one for each row, which exceeds the limit of {max_cols}."
+        ));
+    }
+
+    let mut raw_names = Vec::with_capacity(h + 1);
+    raw_names.push(name_col.to_string());
+    for r in 0..h {
+        raw_names.push(match names_at {
+            Some(i) => pivot_col_label(&table.columns()[i], Some(r)),
+            None => format!("row_{}", r + 1),
+        });
+    }
+    let mut out_cols = Vec::with_capacity(h + 1);
+    let old = turned.iter().map(|&i| Some(Arc::from(table.names()[i].as_str()))).collect();
+    out_cols.push(Arc::new(Column::Str(old)));
+
+    let mut as_text = false;
+    if k > 0 {
+        let fits = common_type(table, &turned)
+            .and_then(|ty| check_exact(table, &turned, ty, cancelled).map(|()| ty));
+        check_cancel(0, cancelled)?;
+        let ty = match fits {
+            Ok(ty) => ty,
+            Err(_) if mixed_as_text => {
+                as_text = true;
+                ColumnType::Str
+            }
+            Err(e) => return Err(e),
+        };
+        // Every cell in one column, a source column after the other; a row of
+        // the table is then every h-th cell of it.
+        let mut cells = ty.empty_with_capacity(h * k);
+        for &i in &turned {
+            let col = table.columns()[i].as_ref();
+            if let (true, Column::Str(d)) = (as_text, &mut cells) {
+                for r in 0..h {
+                    check_cancel(d.len(), cancelled)?;
+                    d.push(col.text(r).map(Arc::from));
+                }
+            } else {
+                push_column_into(&mut cells, col, &table.names()[i], 1, cancelled)?;
+            }
+        }
+        for r in 0..h {
+            let row: Vec<usize> = (0..k).map(|c| c * h + r).collect();
+            out_cols.push(Arc::new(gather_rows(&cells, &row, cancelled)?));
+        }
+    } else {
+        for _ in 0..h {
+            out_cols.push(Arc::new(Column::Str(Vec::new())));
+        }
+    }
+    let (names, _, _) = normalize_column_names(raw_names);
+    Ok(Transposed { table: Table::from_columns(names, out_cols)?, as_text })
+}
+
 /// Unpivot (melt) *table*: keep *stay_cols* and turn *value_cols* (all other
 /// columns when empty) into rows of `(name_col, value_col)`.
 pub fn unpivot(
@@ -596,34 +735,7 @@ pub fn unpivot(
         return Err("Unpivot needs at least one value column.".into());
     }
 
-    // Merge types across value columns. All-missing columns adapt to any other type;
-    // if every value column is all-missing, the first one's type wins.
-    let first_ty = table.columns()[val_indices[0]].column_type();
-    let mut chosen: Option<(ColumnType, &str)> = None;
-    for &vi in &val_indices {
-        let col = table.columns()[vi].as_ref();
-        if is_all_missing(col) {
-            continue;
-        }
-        let ty = col.column_type();
-        let cname = table.names()[vi].as_str();
-        chosen = match chosen {
-            None => Some((ty, cname)),
-            Some((prev_ty, prev_name)) if prev_ty == ty => Some((prev_ty, prev_name)),
-            Some((ColumnType::Int, _)) if ty == ColumnType::Float => Some((ColumnType::Float, cname)),
-            Some((ColumnType::Float, prev_name)) if ty == ColumnType::Int => {
-                Some((ColumnType::Float, prev_name))
-            }
-            Some((prev_ty, prev_name)) => {
-                return Err(format!(
-                    "Column {prev_name:?} is {} and column {cname:?} is {}. Use Change Column Type first.",
-                    prev_ty.label(),
-                    ty.label()
-                ));
-            }
-        };
-    }
-    let merged = chosen.map(|(t, _)| t).unwrap_or(first_ty);
+    let merged = common_type(table, &val_indices)?;
 
     // Overflow-free pre-count before allocating output memory.
     let h = table.height();
@@ -637,24 +749,7 @@ pub fn unpivot(
     let cap = total_rows as usize;
 
     // Validate exactness for Int -> Float before building output.
-    if merged == ColumnType::Float {
-        for &vi in &val_indices {
-            if let Column::Int(ints) = table.columns()[vi].as_ref() {
-                for (r, item) in ints.iter().enumerate() {
-                    check_cancel(r, cancelled)?;
-                    if let Some(i) = item
-                        && exact_i64_to_f64(*i).is_none()
-                    {
-                        return Err(format!(
-                            "Column {:?} row {} has integer {i}, which cannot be represented exactly as Float.",
-                            table.names()[vi],
-                            r + 1
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    check_exact(table, &val_indices, merged, cancelled)?;
 
     let mut raw_names = Vec::with_capacity(stay_indices.len() + 2);
     let mut out_cols: Vec<Arc<Column>> = Vec::with_capacity(stay_indices.len() + 2);

@@ -86,7 +86,7 @@ pub use weave_view;
 pub mod app_shell;
 pub mod canvas_pane;
 pub mod chart;
-pub mod chart_view;
+pub use weave_chart::view as chart_view;
 mod column_picker;
 pub mod dock;
 pub mod edit_buffer;
@@ -146,14 +146,15 @@ pub const DEFAULT_THEME: &str = "dark";
 /// A node's header as the Qt canvas lays it out: the title row (icon,
 /// title, state slider, minimize button), at least the theme's height.
 pub const HEADER: f64 = 32.0;
-/// A node's form in its body: a field row, a separator row, a Markdown
+/// A node's form in its body: a field row, a row of text, a separator row, a Markdown
 /// box's row (Qt's `MarkdownWidget` is at least 150 high), the gap above
-/// the first field and the room below the last.
-pub const FIELD_ROW: f64 = 34.0;
+/// the first field and the room below the last. The gaps are small, as the
+/// rows have room of their own above and below.
+pub use weave_view::geometry::{FIELD_ROW, TEXT_ROW};
 pub const SEPARATOR_ROW: f64 = 8.0;
 pub const TALL_ROW: f64 = 156.0;
-pub const FORM_TOP: f64 = 14.0;
-pub const FORM_BOTTOM: f64 = 10.0;
+pub const FORM_TOP: f64 = 6.0;
+pub const FORM_BOTTOM: f64 = 6.0;
 /// Smooth-scroll pixels that make one zoom notch.
 pub const WHEEL_NOTCH_PX: f32 = 40.0;
 /// A port label's room from its port, and the side inset of the form.
@@ -220,6 +221,7 @@ pub fn metrics_for(theme: &NodeTheme, font_scale: f32) -> Metrics {
         port_radius: theme.geometry.port_radius,
         wire_slop: 5.0,
         field_row: FIELD_ROW * k,
+        text_row: TEXT_ROW * k,
         separator_row: SEPARATOR_ROW * k,
         tall_row: TALL_ROW * k,
         form_gap: FORM_TOP + FORM_BOTTOM,

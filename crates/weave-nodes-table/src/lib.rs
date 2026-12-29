@@ -52,6 +52,7 @@ pub mod select_columns;
 pub mod sort_rows;
 pub(crate) mod table_node;
 pub mod take_rows;
+pub mod transpose_table;
 pub mod unpivot;
 
 const DECLARATIONS: &[&str] = &[
@@ -73,6 +74,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/table_array.json"),
     include_str!("../declarations/tableview.json"),
     include_str!("../declarations/take_rows.json"),
+    include_str!("../declarations/transpose_table.json"),
     include_str!("../declarations/unpivot.json"),
 ];
 
@@ -138,6 +140,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(take_rows::entries());
     out.extend(pivot::entries());
     out.extend(unpivot::entries());
+    out.extend(transpose_table::entries());
     out.extend(array_table::entries());
     out.push(entry::<TableView>("TableView"));
     out

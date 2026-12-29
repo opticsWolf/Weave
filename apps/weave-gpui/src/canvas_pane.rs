@@ -516,6 +516,46 @@ pub(crate) fn on_group_title(
 
 /// The canvas pane's drawing: the node cards and their parts -- nothing here
 /// commits an edit or writes a title.
+/// Orbital's comet, *secs* in, on the outline `sel_border_offset` out of a *w*
+/// by *h* node: Qt's band and the thin bright line in its middle, both of
+/// soft dots painted in one go (hundreds of elements would cost a layout
+/// each).
+fn comet(secs: f64, color: Rgba, g: crate::theme::Geometry, w: f32, h: f32, z: f32) -> impl IntoElement {
+    let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let z = f64::from(z);
+            let off = g.sel_border_offset * z;
+            let (w, h) = (f64::from(w) + 2.0 * off, f64::from(h) + 2.0 * off);
+            let (x0, y0) = (bounds.origin.x - px(off as f32), bounds.origin.y - px(off as f32));
+            let radius = g.radius * z + off;
+            for band in [pulse::width(pulse::orbital_breath(t)), pulse::BORDER.0] {
+                let band = (band * z).max(1.0);
+                for dot in pulse::comet(w, h, radius, t, band) {
+                    // A little smaller than the band, its soft edge the rest.
+                    let blur = (dot.size * 0.12) as f32;
+                    let d = (dot.size * 0.85).max(1.0) as f32;
+                    let at = point(x0 + px(dot.at.0 as f32 - d / 2.0), y0 + px(dot.at.1 as f32 - d / 2.0));
+                    let shadow = BoxShadow {
+                        color: hsla(with_alpha(color, 255)).opacity(dot.alpha as f32),
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px(blur),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    };
+                    window.paint_drop_shadows(
+                        Bounds::new(at, gpui_kit::size(px(d), px(d))),
+                        gpui_kit::Corners::all(px(d / 2.0)),
+                        &[shadow],
+                    );
+                }
+            }
+        },
+    )
+    .size_full()
+}
+
 impl CanvasRenderer<'_> {
     /// The width each side's port labels may take on a node *w* wide (Qt's
     /// `_fit_port_labels`): none (`None`) when both sides fit beside the
@@ -585,32 +625,26 @@ impl CanvasRenderer<'_> {
     }
 
     /// A computing node's pulse, *secs* in, round a *w* by *h* node in
-    /// *color* (its header's): the glow under the body, then the border
-    /// `sel_border_offset` out; orbital adds a spot running round the edge.
+    /// *color* (its header's), under its body: a glow and a border
+    /// `sel_border_offset` out, or, for orbital, a comet on that outline.
     fn pulse_glow(&self, uid: &str, secs: f64, color: Rgba, w: f32, h: f32, z: f32) -> Vec<AnyElement> {
-        use pulse::Waveform;
         let g = self.style.theme.geometry;
+        let mark = |d: gpui_kit::Div| d.debug_selector(sel(format!("pulse:{uid}"))).absolute();
+        if self.cards.pulse == pulse::Waveform::Orbital {
+            return vec![mark(div()).size_full().child(comet(secs, color, g, w, h, z)).into_any_element()];
+        }
         let radius = g.radius as f32 * z;
-        let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
-        let (phase, band) = if self.cards.pulse == Waveform::Orbital {
-            let b = pulse::orbital_breath(t);
-            (b, 4.0 + b * 8.0)
-        } else {
-            let p = self.cards.pulse.phase(secs);
-            (p, pulse::width(p))
-        };
+        let phase = self.cards.pulse.phase(secs);
+        let band = pulse::width(phase) as f32 * z;
         let mut out = Vec::new();
-        let band = band as f32 * z;
-        if phase > 0.001 || self.cards.pulse == Waveform::Orbital {
+        if phase > 0.001 {
             // Qt's eight stacked strokes add up to about twice their
             // tightest one's opacity at the edge.
             let alpha = (2.0
                 * (pulse::OPACITY.0 as f64 + phase * (pulse::OPACITY.1 - pulse::OPACITY.0) as f64))
                 .min(255.0) as u8;
             out.push(
-                div()
-                    .debug_selector(sel(format!("pulse:{uid}")))
-                    .absolute()
+                mark(div())
                     .size_full()
                     .rounded(px(radius))
                     .shadow(vec![BoxShadow {
@@ -622,30 +656,6 @@ impl CanvasRenderer<'_> {
                     }])
                     .into_any_element(),
             );
-        }
-        if self.cards.pulse == Waveform::Orbital {
-            // A comet: a bright head and a fading tail, clockwise.
-            for k in 0..14 {
-                let (x, y) = pulse::around(w as f64, h as f64, radius as f64, t - k as f64 * 0.01);
-                let d = (1.4 * band * (1.0 - k as f32 * 0.05)).max(2.0);
-                let a = (255.0 * (1.0 - k as f32 / 14.0)) as u8;
-                out.push(
-                    div()
-                        .absolute()
-                        .left(px(x as f32 - d / 2.0))
-                        .top(px(y as f32 - d / 2.0))
-                        .size(px(d))
-                        .rounded_full()
-                        .shadow(vec![BoxShadow {
-                            color: hsla(with_alpha(highlight(color, 30, 0), a)),
-                            offset: point(px(0.0), px(0.0)),
-                            blur_radius: px(d / 2.0),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        }])
-                        .into_any_element(),
-                );
-            }
         }
         let sw = pulse::BORDER.0 as f32 * z;
         let off = g.sel_border_offset as f32 * z + sw / 2.0;
@@ -1727,8 +1737,10 @@ impl CanvasRenderer<'_> {
                         let grow = if tall > 0 { 0.0 } else { spare.max(0.0) };
                         let body_h =
                             ((body_h + grow) * f64::from(self.style.font_scale) * f64::from(z)) as f32;
+                        // A body that is the whole form (a chat, a log) scrolls.
+                        let keep = if full_body { crate::inspector_pane::keep_wheel } else { |el| el };
                         form = form.child(
-                            div()
+                            keep(div())
                                 .w_full()
                                 .min_w_0()
                                 .h(px(body_h))

@@ -96,9 +96,8 @@ type PickName = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type SetValue = Rc<dyn Fn(J, &mut App)>;
 
 const MAX_VISIBLE_ROWS: usize = 10;
-const NO_TABLE_MSG: &str = "Connect a table to see its columns.";
-const EMPTY_TABLE_MSG: &str = "The table has no columns.";
-const NO_MATCH_MSG: &str = "No matching columns.";
+const EMPTY_MSG: &str = "There is nothing to choose from.";
+const NO_MATCH_MSG: &str = "No matches.";
 const ALL_CHOSEN_MSG: &str = "All columns are already selected.";
 const CHOOSE_PLACEHOLDER: &str = "Choose a column";
 
@@ -151,7 +150,7 @@ fn ensure_search_input(ui: &Entity<PickerState>, window: &mut Window, cx: &mut A
     if let Some(existing) = ui.read(cx).search.clone() {
         return existing;
     }
-    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search columns..."));
+    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
     let ui_weak = ui.downgrade();
     let sub = cx.subscribe(&search, move |state, ev: &InputEvent, cx| {
         if matches!(ev, InputEvent::Change)
@@ -259,6 +258,8 @@ struct ColumnDropdown {
     id: String,
     face_label: String,
     placeholder: SharedString,
+    /// The node input whose columns or keys these are.
+    input: String,
     choices: Option<Arc<Vec<ColumnChoice>>>,
     exclude: Option<Arc<HashSet<String>>>,
     selected_name: Option<String>,
@@ -478,7 +479,7 @@ impl RenderOnce for ColumnDropdown {
                 .text_size(px(style.font_size))
                 .text_color(muted)
                 .debug_selector(sel(format!("{id}:empty")))
-                .child(NO_TABLE_MSG)
+                .child(no_input_msg(&self.input))
                 .into_any_element(),
             Some(cols) if cols.is_empty() => div()
                 .px(px(8.0 * sk))
@@ -486,7 +487,7 @@ impl RenderOnce for ColumnDropdown {
                 .text_size(px(style.font_size))
                 .text_color(muted)
                 .debug_selector(sel(format!("{id}:empty")))
-                .child(EMPTY_TABLE_MSG)
+                .child(EMPTY_MSG)
                 .into_any_element(),
             Some(_) => {
                 let mut col_box = div().flex().flex_col().gap(px(2.0 * sk));
@@ -660,6 +661,12 @@ impl RenderOnce for ColumnDropdown {
     }
 }
 
+/// What a chooser without a list says: which input it waits for, whether that
+/// takes a table (its columns) or any value (a dictionary's keys).
+fn no_input_msg(input: &str) -> SharedString {
+    format!("Connect \"{input}\" to see the choices.").into()
+}
+
 /// Single-column chooser for a `text` control carrying `columns_of`.
 pub(crate) fn column_combo(f: &Field, id: String, set: SetValue) -> AnyElement {
     let current = input_text(f);
@@ -673,6 +680,7 @@ pub(crate) fn column_combo(f: &Field, id: String, set: SetValue) -> AnyElement {
         id,
         face_label: current.clone(),
         placeholder: placeholder.into(),
+        input: f.columns_of.clone().unwrap_or_default(),
         choices: f.column_choices.clone(),
         exclude: None,
         selected_name: (!current.is_empty()).then_some(current),
@@ -737,8 +745,11 @@ impl RenderOnce for ColumnList {
                 }
                 _ => SharedString::from("No columns selected."),
             };
-            let msg: SharedString =
-                if f.column_choices.is_none() { SharedString::from(NO_TABLE_MSG) } else { empty_msg };
+            let msg: SharedString = if f.column_choices.is_none() {
+                no_input_msg(f.columns_of.as_deref().unwrap_or_default())
+            } else {
+                empty_msg
+            };
             div()
                 .flex_1()
                 .min_h_0()
@@ -759,6 +770,7 @@ impl RenderOnce for ColumnList {
             let row_prefix = self.id.clone();
             let chosen_rows = chosen.clone();
             let name_set = f.column_name_set.clone();
+            let input = f.columns_of.clone().unwrap_or_default();
             let list_style = style.clone();
             let st_rows = state.clone();
             let fh_rows = focus_handle.clone();
@@ -823,7 +835,7 @@ impl RenderOnce for ColumnList {
                                 window.focus(&fh_click, cx);
                             });
                         if is_missing {
-                            row = row.hint(format!("The table has no column \"{name}\"."));
+                            row = row.hint(format!("\"{name}\" is not in \"{input}\"."));
                         }
                         div().w_full().px(px(2.0 * sk)).child(row).into_any_element()
                     })
@@ -961,6 +973,7 @@ impl RenderOnce for ColumnList {
             id: format!("{}:add-combo", self.id),
             face_label: String::new(),
             placeholder: "Add column...".into(),
+            input: f.columns_of.clone().unwrap_or_default(),
             choices: f.column_choices.clone(),
             exclude: Some(chosen_set.clone()),
             selected_name: None,
@@ -978,7 +991,7 @@ impl RenderOnce for ColumnList {
         };
 
         let arrow_btn = |slug: &str, dir: Dir, disabled: bool, on_click: Box<dyn Fn(&mut App) + 'static>| {
-            chevron_button(format!("{}:{slug}", self.id), dir, disabled, &style, on_click)
+            chevron_button(format!("{}:{slug}", self.id), dir, disabled, on_click)
         };
 
         let (set_all, chosen_all, choices_all, taken) =
@@ -1072,8 +1085,33 @@ pub(crate) fn chevron_button(
     id: String,
     dir: Dir,
     disabled: bool,
-    style: &lace_widgets::LaceStyle,
     on_click: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    OnceEl(Some(ChevronButton { id, dir, disabled, on_click: Box::new(on_click) })).into_any_element()
+}
+
+/// [`chevron_button`]'s element. It reads the Lace style when it is laid
+/// out, so it is as large as the buttons beside it on a zoomed node.
+struct ChevronButton {
+    id: String,
+    dir: Dir,
+    disabled: bool,
+    on_click: Box<dyn Fn(&mut App)>,
+}
+
+impl RenderOnce for ChevronButton {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ChevronButton { id, dir, disabled, on_click } = self;
+        chevron_face(id, dir, disabled, cx.lace(), on_click)
+    }
+}
+
+fn chevron_face(
+    id: String,
+    dir: Dir,
+    disabled: bool,
+    style: &lace_widgets::LaceStyle,
+    on_click: Box<dyn Fn(&mut App)>,
 ) -> AnyElement {
     let sk = style.font_scale;
     let h = style.control_height;

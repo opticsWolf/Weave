@@ -144,7 +144,7 @@ Shared work in B1, before the nodes:
 |---|---|---|
 | **B. Clean up columns** | **Rename Columns**; **Change Column Type** (text to integer, date and so on, with an error or "missing" for cells that do not fit) | Data from files rarely has the right names and types. |
 | **C. Clean up rows** | **Missing Values** (fill with a value, the cell above, or the average; or drop the row); **Remove Duplicates** | Needed before most calculations and plots. |
-| **D. Reshape** | **Append Tables** (one below the other), **Take Rows** (first, last, range, every n-th, random with a fixed seed), **Pivot** and **Unpivot** | Several files into one table; a table for a chart. |
+| **D. Reshape** | **Append Tables** (one below the other), **Take Rows** (first, last, range, every n-th, random with a fixed seed), **Pivot** and **Unpivot**, **Transpose Table** (rows become columns) | Several files into one table; a table for a chart. |
 | **E. Look at the data** | **Describe Table**: for each column type, missing cells, different values, smallest, largest, average, median | A quick check of an unknown file. |
 | **A. Calculated column** (B1.5) | **Calculate Column**: a formula over the columns of a row, e.g. `price * amount` | The most missed feature, and the largest: a small language of its own (section 3.6). |
 

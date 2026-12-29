@@ -5,6 +5,25 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Charts as files, transposed tables, and tidier nodes
+
+- A chart's right-click menu has **Copy as PNG** and **Save as PNG or SVG**, in the node, its mirror
+  and the inspector. The picture shows the chart as it is now: its zoom, hidden series and theme.
+- Added **Write Chart** (**Display / Chart**): wire the `chart` output of any chart node, pick a file
+  and press Save. The file ending decides between PNG and SVG; size, light or dark colours and PNG
+  sharpness are settings. It needs no window, so a compiled graph can save charts too.
+- Added **Transpose Table** (**Table / Transform**): rows become columns and columns become rows. A
+  column can name the new columns; mixed types become text, or stop with an error.
+- **Get Item** has a **Key** drop-down that lists the dictionary's keys, the table's columns, or the
+  list's positions. A connected `key` input still takes its place.
+- Scrolling in a list, table, tree or text box in a node no longer zooms the canvas.
+- Rows in nodes are evenly spaced: fields are closer together, lines of text and check boxes take less
+  room, and the empty strip above the first field is gone. Nodes are shorter for it.
+- The glow of a computing node is again one soft comet that breathes as it goes round, as in the
+  PySide version.
+- The arrow buttons of a list in a node grow and shrink with the canvas zoom.
+- The chart layout and drawing are a crate of their own, `weave-chart`, which needs no window.
+
 ### Calculate Column and Duration column type
 
 - Added **Calculate Column** (**Table / Transform**): write a formula such as
