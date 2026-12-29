@@ -52,6 +52,7 @@ mod index;
 mod wl518;
 mod wl519;
 mod wl550;
+mod wl551;
 
 use index::{FnIndex, UseMap, collect_uses, file_mod_path, is_cfg_test};
 
@@ -73,6 +74,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
         "warning",
         "compute shows a waiting or connect text and returns an empty value instead of Value::None",
     ),
+    ("WL551", "warning", "error or status text uses words from another language or runtime"),
 ];
 
 /// Summary of checking a crate's source.
@@ -663,7 +665,23 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
                 },
                 site.block,
             ));
+            out.extend(wl551::check_compute(
+                wl551::CheckCtx {
+                    index: &index,
+                    file: site.file,
+                    mod_path: &site.mod_path,
+                    uses: &site.uses,
+                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
+                    plugin,
+                    kind: &site.kind,
+                    flavor: site.flavor,
+                },
+                site.block,
+            ));
         }
+        let mut wl551_seen: HashSet<String> =
+            out.iter().filter(|f| f.rule == "WL551").map(|f| f.location.clone()).collect();
+        out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
     }
     CrateReport { nodes, findings: out }
 }
@@ -1473,6 +1491,54 @@ impl Kernel for WaiterOk {
 "#;
         let clean: Vec<_> =
             lint_source(good, "wait_ok.rs", "").into_iter().filter(|f| f.rule == "WL550").collect();
+        assert!(clean.is_empty(), "{clean:#?}");
+    }
+
+    #[test]
+    fn wl551_flags_foreign_language_words_in_error_and_status_texts() {
+        let bad = r#"
+pub struct Foreign;
+impl Kernel for Foreign {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if false {
+            return Err(KernelError::new("module 'numpy' has no attribute 'variance'"));
+        }
+        if false {
+            return Err(KernelError::new(format!("float() argument must be a string or a real number, not '{}'", "list")));
+        }
+        if false {
+            ctx.display("status", "NoneType object is not callable");
+            return Err(KernelError::new("bad"));
+        }
+        if false {
+            return Err(KernelError::new("Traceback (most recent call last)"));
+        }
+        if false {
+            return Err(KernelError::new("thread panicked at src/lib.rs:1"));
+        }
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(bad, "foreign.rs", "").into_iter().filter(|f| f.rule == "WL551").collect();
+        assert_eq!(found.len(), 5, "{found:#?}");
+
+        let good = r#"
+pub struct Plain;
+impl Kernel for Plain {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let _label = "NoneType";
+        if false {
+            return Err(KernelError::new("Expected a number, got a list."));
+        }
+        ctx.display("status", "Done");
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let clean: Vec<_> =
+            lint_source(good, "plain.rs", "").into_iter().filter(|f| f.rule == "WL551").collect();
         assert!(clean.is_empty(), "{clean:#?}");
     }
 

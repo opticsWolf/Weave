@@ -121,6 +121,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL181", Severity::Error, "effects contradict capabilities"),
     ("WL190", Severity::Error, "an example names a port or control the node does not have"),
     ("WL191", Severity::Error, "an example value does not fit its port, control, choice or fact"),
+    ("WL192", Severity::Warning, "an example expected error uses words from another language or runtime"),
     ("WL195", Severity::Error, "a kind is missing documentation the baseline does not allow"),
     ("WL196", Severity::Error, "the documentation baseline has a stale entry"),
     ("WL201", Severity::Error, "an example failed to compute"),
@@ -966,6 +967,46 @@ fn state(cx: &mut Ctx<'_>) {
     }
 }
 
+const FOREIGN_PHRASES: &[(&str, &str)] = &[
+    ("has no attribute", "has no attribute"),
+    ("argument must be a string or a real number", "argument must be a string or a real number"),
+    ("object is not", "object is not"),
+    ("panicked at", "panicked at"),
+    ("module 'numpy'", "module 'numpy'"),
+    ("module \"numpy\"", "module \"numpy\""),
+    ("module 'polars'", "module 'polars'"),
+    ("module \"polars\"", "module \"polars\""),
+    ("module 'python'", "module 'python'"),
+    ("module \"python\"", "module \"python\""),
+];
+
+const FOREIGN_WORDS: &[(&str, &str)] = &[("nonetype", "NoneType"), ("traceback", "Traceback")];
+
+fn find_foreign_phrase(text: &str) -> Option<&'static str> {
+    let lower = text.to_ascii_lowercase();
+    for &(needle, label) in FOREIGN_PHRASES {
+        if lower.contains(needle) {
+            return Some(label);
+        }
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    for &(word, label) in FOREIGN_WORDS {
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(word) {
+            let abs = from + pos;
+            let before_ok = abs == 0 || !lower[..abs].chars().next_back().is_some_and(is_word);
+            let after_idx = abs + word.len();
+            let after_ok =
+                after_idx == lower.len() || !lower[after_idx..].chars().next().is_some_and(is_word);
+            if before_ok && after_ok {
+                return Some(label);
+            }
+            from = after_idx;
+        }
+    }
+    None
+}
+
 fn examples(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     let inputs: HashMap<&str, &weave_core::declaration::PortDecl> =
@@ -980,6 +1021,19 @@ fn examples(cx: &mut Ctx<'_>) {
             cx.add("WL190", Severity::Error, format!("examples[{i}]"), "an example is an object");
             continue;
         };
+        if let Some(err_text) = obj.get("error").and_then(J::as_str)
+            && let Some(phrase) = find_foreign_phrase(err_text)
+        {
+            cx.add(
+                "WL192",
+                Severity::Warning,
+                format!("examples[{i}].error"),
+                format!(
+                    "expected error {err_text:?} contains {phrase:?}, which comes from another language or runtime"
+                ),
+            );
+            cx.fix("rewrite the message in plain words for Weave users without naming another language's runtime");
+        }
         if let Some(t) = obj.get("tolerance")
             && (!t.is_number() || t.as_f64().is_some_and(|x| x < 0.0))
         {
@@ -2056,6 +2110,20 @@ mod tests {
         d.meta.class = Some("Math".into());
         d.state.signature = d.signature();
         assert!(lint(&d, &opts).is_empty());
+    }
+
+    #[test]
+    fn wl192_warns_on_foreign_language_words_in_example_errors() {
+        let mut d = clean();
+        d.examples = vec![
+            json!({"error": "module 'numpy' has no attribute 'variance'"}),
+            json!({"error": "float() argument must be a string or a real number, not 'list'"}),
+            json!({"error": "Expected a number, got a list."}),
+        ];
+        d.state.signature = d.signature();
+        let got: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL192").collect();
+        assert_eq!(got.len(), 2, "{got:#?}");
+        assert!(got.iter().all(|f| f.severity == Severity::Warning));
     }
 
     #[test]
