@@ -9886,6 +9886,7 @@ dependencies = [
  "lace-markdown",
  "mordant",
  "rayon",
+ "regex",
  "serde_json",
  "weave-array",
  "weave-contracts",

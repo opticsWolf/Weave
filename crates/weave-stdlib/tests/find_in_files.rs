@@ -830,3 +830,294 @@ fn invalid_windows_path_errors_alone_and_notes_status_alongside_valid_file() {
     assert_eq!(as_map(&as_map(&out["summary"])["skipped"])["not_readable"], Value::Int(1));
     assert_eq!(disp["status"], Value::str("Found 1 match in 1 file. 1 file could not be read."));
 }
+
+fn encode_windows_1252(text: &str) -> Vec<u8> {
+    // Handles ASCII plus the German umlauts used in our tests.
+    text.chars()
+        .map(|ch| match ch {
+            'ä' => 0xE4,
+            'ö' => 0xF6,
+            'ü' => 0xFC,
+            'Ä' => 0xC4,
+            'Ö' => 0xD6,
+            'Ü' => 0xDC,
+            'ß' => 0xDF,
+            c if c.is_ascii() => c as u8,
+            other => panic!("unsupported cp1252 test char: {other:?}"),
+        })
+        .collect()
+}
+
+fn collect_triples(out: &ValueMap) -> Vec<(i64, i64, String)> {
+    as_list(&out["matches"])
+        .iter()
+        .map(|item| {
+            let m = as_map(item);
+            (as_int(&m["line"]), as_int(&m["column"]), m["match"].as_str().unwrap().to_string())
+        })
+        .collect()
+}
+
+fn reference_search(
+    lines: &[&str],
+    pattern: &str,
+    match_case: bool,
+    whole_word: bool,
+) -> Vec<(i64, i64, String)> {
+    let effective = if whole_word { format!(r"\b(?:{pattern})\b") } else { pattern.to_string() };
+    let re = regex::RegexBuilder::new(&effective).case_insensitive(!match_case).build().unwrap();
+    let mut out = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        for m in re.find_iter(line) {
+            let col = line[..m.start()].chars().count() as i64 + 1;
+            out.push((idx as i64 + 1, col, m.as_str().to_string()));
+        }
+    }
+    out
+}
+
+#[test]
+fn line_end_anchors_match_identically_across_lf_crlf_mixed_eof_and_encodings() {
+    let dir = TempDir::new("line-ends");
+
+    // Exact regression reported in review: plain LF with `$`.
+    let alpha_lf = dir.write("alpha_lf.txt", b"alpha\n");
+    let alpha_crlf = dir.write("alpha_crlf.txt", b"alpha\r\n");
+    let alpha_eof = dir.write("alpha_eof.txt", b"alpha");
+    for pat in ["a$", "alpha *$", "p[^x]+$"] {
+        let mut results = Vec::new();
+        for (label, path) in [("lf", &alpha_lf), ("crlf", &alpha_crlf), ("eof", &alpha_eof)] {
+            let (out, _) = run_fif(&[
+                ("files", Value::str(path.display().to_string())),
+                ("query", Value::str(pat)),
+                ("mode", Value::str("regex")),
+            ])
+            .unwrap();
+            let got = collect_triples(&out);
+            assert!(!got.is_empty(), "expected match for {pat:?} on {label}");
+            results.push((label, got));
+        }
+        assert_eq!(results[0].1, results[1].1, "{pat:?}: lf vs crlf");
+        assert_eq!(results[0].1, results[2].1, "{pat:?}: lf vs eof");
+    }
+
+    // Full matrix: LF, CRLF, mixed, and no terminator on the last line;
+    // UTF-8, UTF-16LE, UTF-16BE, Windows-1252; whole_word false and true.
+    let logical_lines: &[&str] = &["alpha", "beta b  ", "", "über b\t", "x b y", "end "];
+    let lf = format!("{}\n", logical_lines.join("\n"));
+    let crlf = format!("{}\r\n", logical_lines.join("\r\n"));
+    let mixed = format!(
+        "{}\n{}\r\n{}\n{}\r\n{}\n{}",
+        logical_lines[0],
+        logical_lines[1],
+        logical_lines[2],
+        logical_lines[3],
+        logical_lines[4],
+        logical_lines[5]
+    );
+    let eof = logical_lines.join("\n");
+
+    let patterns = ["^", "$", "^$", r"\b", r"\s*$", "[^b]*$", "(b|$)", "a$", "alpha *$", "p[^x]+$"];
+
+    let mut files: Vec<(&str, PathBuf)> = Vec::new();
+    for (le_name, text) in [("lf", &lf), ("crlf", &crlf), ("mixed", &mixed), ("eof", &eof)] {
+        files.push((le_name, dir.write(&format!("utf8_{le_name}.txt"), text.as_bytes())));
+        files.push((le_name, dir.write(&format!("utf16le_{le_name}.txt"), &encode_utf16le_with_bom(text))));
+        files.push((le_name, dir.write(&format!("utf16be_{le_name}.txt"), &encode_utf16be_with_bom(text))));
+        files.push((le_name, dir.write(&format!("cp1252_{le_name}.txt"), &encode_windows_1252(text))));
+    }
+
+    for whole_word in [false, true] {
+        for pat in patterns {
+            type MatchTriple = (i64, i64, String);
+            let mut baseline: Option<(&Path, Vec<MatchTriple>)> = None;
+            for (le_name, path) in &files {
+                let (out, _) = run_fif(&[
+                    ("files", Value::str(path.display().to_string())),
+                    ("query", Value::str(pat)),
+                    ("mode", Value::str("regex")),
+                    ("whole_word", Value::Bool(whole_word)),
+                ])
+                .unwrap();
+                let got = collect_triples(&out);
+                if let Some((base_path, base_got)) = &baseline {
+                    assert_eq!(
+                        got, *base_got,
+                        "mismatch for pat={pat:?} whole_word={whole_word} file={path:?} ({le_name}) vs {base_path:?}"
+                    );
+                } else {
+                    baseline = Some((path.as_path(), got));
+                }
+            }
+        }
+    }
+}
+
+struct XorShift64(u64);
+
+impl XorShift64 {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn range(&mut self, upper: usize) -> usize {
+        (self.next() as usize) % upper
+    }
+}
+
+fn split_logical_lines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let end = if i > start && bytes[i - 1] == b'\r' { i - 1 } else { i };
+            out.push(&text[start..end]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+#[test]
+fn randomized_regex_comparison_matches_line_by_line_reference() {
+    let dir = TempDir::new("rand-regex");
+    let mut rng = XorShift64(0x5EED_CAFE_BABE_1234);
+    let alphabet = ['a', 'b', 'c', 'x', 'A', 'B', ' ', '\t', 'ü', '😀'];
+
+    let patterns = [
+        "^",
+        "$",
+        "^$",
+        r"\b",
+        r"\s*$",
+        "[^b]*$",
+        "(b|$)",
+        "a$",
+        "^a",
+        "^a$",
+        "a|b",
+        "ab",
+        "a+",
+        "a*",
+        "b*",
+        "a+?",
+        "a*?b",
+        "a.*?b",
+        ".",
+        ".+",
+        ".*",
+        "^.*$",
+        r"\s+",
+        r"^\s+",
+        r"\w+",
+        r"\ba\b",
+        r"\bb\b",
+        r"\bü\b",
+        "ü+",
+        "😀+",
+        "[aü]+",
+        r"[^x\s]+",
+        r"[^b\s]+$",
+        r"(^|\s)a(\s|$)",
+        "a{1,2}",
+        r"(?i)a",
+        r"(?i)^b.*$",
+        r"^$|\w$",
+        r"[^x]+$",
+        r"(a|ü)$",
+        r"^\t",
+    ];
+    assert!(patterns.len() >= 40);
+
+    // Build 60 random multi-line files in one folder and search the whole
+    // folder once per `(match_case, pattern)` pair: 60 * 2 * 41 = 4,920
+    // document-pattern cases in a fraction of the per-file overhead.
+    let mut docs: Vec<(String, String)> = Vec::with_capacity(60);
+    for doc_idx in 0..60 {
+        let num_lines = 1 + rng.range(6);
+        let mut text = String::new();
+        for line_idx in 0..num_lines {
+            let len = if rng.range(5) == 0 { 0 } else { 1 + rng.range(14) };
+            for _ in 0..len {
+                text.push(alphabet[rng.range(alphabet.len())]);
+            }
+            let is_last = line_idx + 1 == num_lines;
+            let ending = if is_last {
+                match rng.range(3) {
+                    0 => "\n",
+                    1 => "\r\n",
+                    _ => "",
+                }
+            } else if rng.range(2) == 0 {
+                "\n"
+            } else {
+                "\r\n"
+            };
+            text.push_str(ending);
+        }
+        let path = dir.write(&format!("doc_{doc_idx:03}.txt"), text.as_bytes());
+        docs.push((path.to_string_lossy().into_owned(), text));
+    }
+
+    let root = Value::str(dir.path().display().to_string());
+    let mut total_cases = 0usize;
+    let mut diffs = Vec::new();
+
+    for match_case in [true, false] {
+        for pat in patterns {
+            let mut expected: Vec<(String, i64, i64, String)> = Vec::new();
+            for (path_s, text) in &docs {
+                let logical = split_logical_lines(text);
+                for (line, col, matched) in reference_search(&logical, pat, match_case, false) {
+                    expected.push((path_s.clone(), line, col, matched));
+                }
+                total_cases += 1;
+            }
+            let (out, _) = run_fif(&[
+                ("files", root.clone()),
+                ("query", Value::str(pat)),
+                ("mode", Value::str("regex")),
+                ("match_case", Value::Bool(match_case)),
+                ("max_matches", Value::Int(50_000)),
+            ])
+            .unwrap();
+            let got: Vec<(String, i64, i64, String)> = as_list(&out["matches"])
+                .iter()
+                .map(|item| {
+                    let m = as_map(item);
+                    (
+                        m["file"].as_str().unwrap().to_string(),
+                        as_int(&m["line"]),
+                        as_int(&m["column"]),
+                        m["match"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            if got != expected {
+                diffs.push(format!(
+                    "pat={pat:?} match_case={match_case}\n  expected len={} first={:?}\n  got      len={} first={:?}",
+                    expected.len(),
+                    expected.iter().take(5).collect::<Vec<_>>(),
+                    got.len(),
+                    got.iter().take(5).collect::<Vec<_>>(),
+                ));
+                if diffs.len() >= 10 {
+                    break;
+                }
+            }
+        }
+    }
+
+    assert!(diffs.is_empty(), "checked {total_cases} cases, found diffs:\n{}", diffs.join("\n"));
+}

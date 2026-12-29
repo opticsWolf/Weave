@@ -32,3 +32,6 @@ rayon.workspace = true
 weave-contracts = { path = "../weave-contracts" }
 weave-lint = { path = "../weave-lint" }
 weave-array = { path = "../weave-array" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+regex = "1"

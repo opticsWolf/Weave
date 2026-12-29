@@ -549,13 +549,20 @@ mod native {
                 }
                 self.hit_checks += 1;
 
+                let (raw_ms, raw_me) = (m.start().min(line_str.len()), m.end().min(line_str.len()));
+                // `grep-regex` sets `utf8_empty(false)`, so empty matches can
+                // advance one byte at a time inside a multi-byte UTF-8 char.
+                // Skip non-boundary positions to match Unicode regex semantics.
+                if !line_str.is_char_boundary(raw_ms) || !line_str.is_char_boundary(raw_me) {
+                    return true;
+                }
+
                 if self.hits.len() >= self.per_file_limit {
                     self.found_extra = true;
                     return false;
                 }
 
-                let ms = line_str.floor_char_boundary(m.start().min(line_str.len()));
-                let me = line_str.ceil_char_boundary(m.end().min(line_str.len())).max(ms);
+                let (ms, me) = (raw_ms, raw_me.max(raw_ms));
                 if first_span.is_none() {
                     first_span = Some((ms, me));
                 }
@@ -1247,7 +1254,7 @@ mod native {
             .word(cfg.whole_word)
             .fixed_strings(cfg.mode == SearchMode::Text)
             .crlf(true)
-            .multi_line(false)
+            .multi_line(true)
             .size_limit(REGEX_SIZE_LIMIT)
             .dfa_size_limit(REGEX_SIZE_LIMIT);
         builder.build(&cfg.query).map_err(|err| {
