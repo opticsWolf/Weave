@@ -372,13 +372,7 @@ impl TypeRegistry {
     /// [`BUILTIN`] and [`Self::name`] stay unchanged for lookup and saved graphs.
     pub fn display_name(&self, id: TypeId) -> &str {
         match self.by_id.get(&id) {
-            Some(ty) => match id {
-                GENERIC => "Any",
-                11 => "Float",
-                12 => "Integer",
-                81 => "Table",
-                _ => ty.name.as_str(),
-            },
+            Some(ty) => shown_name(id).unwrap_or(&ty.name),
             None => "Any",
         }
     }
@@ -412,6 +406,17 @@ impl TypeRegistry {
 
     pub fn can_connect(&self, source: TypeId, target: TypeId) -> bool {
         self.conversion(source, target).is_some()
+    }
+}
+
+/// What people read for a built-in type whose identifier is not that name.
+fn shown_name(id: TypeId) -> Option<&'static str> {
+    match id {
+        GENERIC => Some("Any"),
+        11 => Some("Float"),
+        12 => Some("Integer"),
+        81 => Some("Table"),
+        _ => None,
     }
 }
 
