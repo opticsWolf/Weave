@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "classes": {
+    "Array": [
+      "Clean",
+      "Create",
+      "Math",
+      "Select",
+      "Show"
+    ],
+    "Demo": [
+      "Benchmark",
+      "Utility"
+    ],
+    "Dictionary": [
+      "Access",
+      "Create",
+      "JSON"
+    ],
+    "Display": [
+      "Chart",
+      "Value"
+    ],
+    "File": [
+      "Access",
+      "Path",
+      "Text"
+    ],
+    "Input": [
+      "Constant",
+      "Multiple",
+      "Value"
+    ],
+    "List": [
+      "Access",
+      "Create",
+      "Filter",
+      "Measure",
+      "Transform"
+    ],
+    "Logic": [
+      "Boolean",
+      "Check",
+      "Choose",
+      "Compare"
+    ],
+    "Math": [
+      "Calculus",
+      "Convert",
+      "Fit",
+      "Interpolate",
+      "Scalar"
+    ],
+    "Search": [
+      "Documents",
+      "Files"
+    ],
+    "Signal": [
+      "Analyse",
+      "Create",
+      "Filter",
+      "Smooth",
+      "Spectrum"
+    ],
+    "Statistics": [
+      "Describe",
+      "Distribution",
+      "Relate",
+      "Test"
+    ],
+    "Table": [
+      "Convert",
+      "Read",
+      "Show",
+      "Transform",
+      "Write"
+    ],
+    "Text": [
+      "Code",
+      "Convert",
+      "Edit",
+      "Format",
+      "Join",
+      "Markdown",
+      "Match",
+      "Split"
+    ],
+    "Utility": [
+      "Type",
+      "WASM"
+    ]
+  }
+}
