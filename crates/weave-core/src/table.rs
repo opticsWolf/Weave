@@ -295,8 +295,19 @@ impl Column {
     }
 }
 
-fn cmp_str_ignore_case(a: &str, b: &str) -> Ordering {
-    a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase))
+/// Case-fold *s* consistently across Sort, Filter, and column search.
+/// Uses `str::to_lowercase` so context-sensitive characters such as Greek
+/// final sigma (`"ΟΔΟΣ"` / `"οδος"`) compare equal.
+pub fn fold_case(s: &str) -> String {
+    s.to_lowercase()
+}
+
+/// Compare two strings ignoring case using the same folding as [`fold_case`].
+pub fn cmp_str_ignore_case(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a.bytes().map(|x| x.to_ascii_lowercase()).cmp(b.bytes().map(|x| x.to_ascii_lowercase()));
+    }
+    fold_case(a).cmp(&fold_case(b))
 }
 
 /// A table: named, typed columns of equal length, with columns shared via

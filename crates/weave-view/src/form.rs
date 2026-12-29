@@ -12,7 +12,8 @@
 //! rules show. A shell draws the fields; [`Form::render_json`] is the
 //! parity record a test compares with the Qt widgets.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Arc;
 
 use serde_json::{Value as J, json};
 
@@ -309,7 +310,9 @@ pub struct Field {
     pub columns_of: Option<String>,
     /// Columns reported by the node display for a `columns_of` control:
     /// `None` when no table has run yet, `Some(cols)` when one has.
-    pub column_choices: Option<Vec<ColumnChoice>>,
+    pub column_choices: Option<Arc<Vec<ColumnChoice>>>,
+    /// Precomputed set of column names for O(1) missing-column checks.
+    pub column_name_set: Option<Arc<HashSet<String>>>,
     /// Full control-schema row for `x-<vendor>.<kind>` extension controls.
     pub schema: Option<J>,
     /// How an extension control is drawn from the node's other controls,
@@ -332,12 +335,8 @@ impl Field {
         if name.is_empty() {
             return None;
         }
-        let cols = self.column_choices.as_ref()?;
-        if cols.iter().any(|c| c.name == name) {
-            None
-        } else {
-            Some(format!("The table has no column \"{name}\"."))
-        }
+        let names = self.column_name_set.as_ref()?;
+        if names.contains(name) { None } else { Some(format!("The table has no column \"{name}\".")) }
     }
 
     /// Whether it is drawn as a row of the form.
@@ -853,6 +852,7 @@ pub fn field(row: &J) -> Field {
         show_when,
         columns_of: row.get("columns_of").and_then(J::as_str).filter(|s| !s.is_empty()).map(str::to_string),
         column_choices: None,
+        column_name_set: None,
         schema: ext.then(|| row.clone()),
         component: None,
         owned: false,
@@ -918,7 +918,17 @@ impl Form {
             }
             // A column chooser's display is its table's column list, not its value.
             if f.is_column_chooser() {
-                f.column_choices = ColumnChoice::parse_list(value);
+                match ColumnChoice::parse_list(value) {
+                    Some(cols) => {
+                        let set: HashSet<String> = cols.iter().map(|c| c.name.clone()).collect();
+                        f.column_choices = Some(Arc::new(cols));
+                        f.column_name_set = Some(Arc::new(set));
+                    }
+                    None => {
+                        f.column_choices = None;
+                        f.column_name_set = None;
+                    }
+                }
                 continue;
             }
             if matches!(f.widget, Widget::Progress) {

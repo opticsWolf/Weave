@@ -165,7 +165,6 @@ struct RenderCx<'a, 'b, 'w> {
 pub(crate) struct FieldRef<'a> {
     pub(crate) uid: &'a str,
     pub(crate) f: &'a Field,
-    #[allow(dead_code)]
     pub(crate) place: &'a str,
 }
 
@@ -1990,14 +1989,8 @@ impl InspectorPanel {
             }
             Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field(), 1.0)),
             Widget::Text { .. } if f.is_column_chooser() => {
-                let picker = column_picker::column_combo(
-                    &paint.ctx.emit,
-                    target.field(),
-                    format!("{id}:combo"),
-                    1.0,
-                    paint.window,
-                    paint.cx,
-                );
+                let picker =
+                    column_picker::column_combo(&paint.ctx.emit, target.field(), format!("{id}:combo"));
                 row.child(
                     div()
                         .flex_1()
@@ -2049,14 +2042,7 @@ impl InspectorPanel {
             }
             Widget::List { .. } if f.is_column_chooser() => {
                 let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
-                column_picker::column_list_box(
-                    &paint.ctx.emit,
-                    target.field(),
-                    tall,
-                    1.0,
-                    paint.window,
-                    paint.cx,
-                )
+                column_picker::column_list_box(&paint.ctx.emit, target.field(), tall)
             }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
@@ -2514,14 +2500,7 @@ impl InspectorPanel {
                 return with_caption(row, f, column, &id).child(path).into_any_element();
             }
             Widget::Text { .. } if f.is_column_chooser() => {
-                let picker = column_picker::column_combo(
-                    &paint.ctx.emit,
-                    target,
-                    format!("{id}:combo"),
-                    z * fs,
-                    paint.window,
-                    paint.cx,
-                );
+                let picker = column_picker::column_combo(&paint.ctx.emit, target, format!("{id}:combo"));
                 return with_caption(row, f, column, &id)
                     .child(control_box(format!("{id}:select"), picker))
                     .into_any_element();
@@ -2564,7 +2543,7 @@ impl InspectorPanel {
             }
             Widget::List { .. } if f.is_column_chooser() => {
                 let tall = TallBox { id: format!("{id}:list"), height: h };
-                column_picker::column_list_box(&paint.ctx.emit, target, tall, z * fs, paint.window, paint.cx)
+                column_picker::column_list_box(&paint.ctx.emit, target, tall)
             }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: h };
