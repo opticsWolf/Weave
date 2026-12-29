@@ -11,6 +11,7 @@
     "label": "Columns",
     "name": "columns",
     "persisted": true,
+    "placeholder": "All columns",
     "role": "INTERNAL"
    },
    {
@@ -23,17 +24,17 @@
     "options": [
      {
       "doc": "Keep the first matching row.",
-      "label": "First",
+      "label": "First row",
       "value": "first"
      },
      {
       "doc": "Keep the last matching row.",
-      "label": "Last",
+      "label": "Last row",
       "value": "last"
      },
      {
       "doc": "Drop every row that appears more than once.",
-      "label": "None",
+      "label": "No row (drop all repeated)",
       "value": "none"
      }
     ],

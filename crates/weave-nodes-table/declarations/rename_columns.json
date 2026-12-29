@@ -110,11 +110,11 @@
     "header"
    ],
    "class": "Table",
-   "description": "Renames one to eight columns strictly. Swapping two column names is allowed, while duplicate resulting names return an error. Pairs without a column or without a new name are skipped as unfinished.",
+   "description": "Renames one to eight columns. Swapping two column names is allowed, while duplicate resulting names return an error. Pairs without a column or without a new name are skipped as unfinished.",
    "icon": "pencil",
    "name": "Rename Columns",
    "subclass": "Transform",
-   "summary": "Rename one to eight table columns strictly.",
+   "summary": "Rename one to eight columns (swaps allowed, duplicates error).",
    "supersedes": [],
    "tags": [
     "table",

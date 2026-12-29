@@ -11,6 +11,7 @@
     "label": "Columns",
     "name": "columns",
     "persisted": true,
+    "placeholder": "All columns",
     "role": "INTERNAL"
    },
    {

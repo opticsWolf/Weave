@@ -8,7 +8,7 @@
     "default": [],
     "description": "Columns whose values identify each row of the result. When empty, the whole table becomes one row.",
     "kind": "list",
-    "label": "Rows (stay as columns)",
+    "label": "Keep columns",
     "name": "stay_columns",
     "persisted": true,
     "role": "INTERNAL"
@@ -45,7 +45,7 @@
     "options": [
      {
       "doc": "Stop with an error if two rows fall into the same cell.",
-      "label": "None",
+      "label": "None (one value per cell)",
       "value": "none"
      },
      {

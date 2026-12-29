@@ -8,7 +8,7 @@
     "default": [],
     "description": "Columns to keep as-is on every output row.",
     "kind": "list",
-    "label": "Columns that stay",
+    "label": "Keep columns",
     "name": "stay_columns",
     "persisted": true,
     "role": "INTERNAL"
@@ -22,6 +22,7 @@
     "label": "Columns to turn into rows",
     "name": "value_columns",
     "persisted": true,
+    "placeholder": "All other columns",
     "role": "INTERNAL"
    },
    {
