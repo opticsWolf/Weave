@@ -28,10 +28,13 @@ use weave_core::table::{
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
+pub mod clean;
 pub mod csv_io;
+pub mod describe;
 pub mod excel;
 pub mod group;
 pub mod join;
+pub mod reshape;
 
 const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/csv.json"),

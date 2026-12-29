@@ -295,9 +295,9 @@ impl GroupIndex {
 }
 
 /// A borrowed multi-column key referencing row *row* of *cols*.
-struct RowKey<'a> {
-    cols: &'a [&'a Column],
-    row: usize,
+pub(crate) struct RowKey<'a> {
+    pub(crate) cols: &'a [&'a Column],
+    pub(crate) row: usize,
 }
 
 impl PartialEq for RowKey<'_> {
@@ -347,11 +347,28 @@ pub(crate) fn check_cancel(idx: usize, cancelled: &dyn Fn() -> bool) -> Result<(
     Ok(())
 }
 
-fn build_group_index(
+pub(crate) fn build_group_index(
     n_rows: usize,
     key_cols: &[&Column],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<GroupIndex, String> {
+    build_group_index_limited(n_rows, key_cols, None, cancelled)
+}
+
+pub(crate) fn build_group_index_limited(
+    n_rows: usize,
+    key_cols: &[&Column],
+    max_groups: Option<(&str, usize)>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<GroupIndex, String> {
+    let check_limit = |next_count: usize| -> Result<(), String> {
+        if let Some((label, limit)) = max_groups
+            && next_count > limit
+        {
+            return Err(format!("Pivot would create more than {limit} new columns from {label:?}."));
+        }
+        Ok(())
+    };
     if key_cols.is_empty() {
         // Without grouping columns, the whole table is one group even when empty.
         let (first_row, last_row) =
@@ -388,19 +405,22 @@ fn build_group_index(
             for (r, item) in $slice.iter().enumerate() {
                 check_cancel(r, cancelled)?;
                 let key = $key_fn(item);
-                let gid = *map
-                    .entry(key)
-                    .and_modify(|&mut id| {
+                let gid = match map.get_mut(&key) {
+                    Some(&mut id) => {
                         last_row[id] = Some(r);
                         counts[id] += 1;
-                    })
-                    .or_insert_with(|| {
+                        id
+                    }
+                    None => {
                         let id = first_row.len();
+                        check_limit(id + 1)?;
+                        map.insert(key, id);
                         first_row.push(Some(r));
                         last_row.push(Some(r));
                         counts.push(1);
                         id
-                    });
+                    }
+                };
                 row_group.push(gid);
             }
         }};
@@ -417,19 +437,22 @@ fn build_group_index(
                 for (r, item) in v.iter().enumerate() {
                     check_cancel(r, cancelled)?;
                     let key = item.as_deref();
-                    let gid = *map
-                        .entry(key)
-                        .and_modify(|&mut id| {
+                    let gid = match map.get_mut(&key) {
+                        Some(&mut id) => {
                             last_row[id] = Some(r);
                             counts[id] += 1;
-                        })
-                        .or_insert_with(|| {
+                            id
+                        }
+                        None => {
                             let id = first_row.len();
+                            check_limit(id + 1)?;
+                            map.insert(key, id);
                             first_row.push(Some(r));
                             last_row.push(Some(r));
                             counts.push(1);
                             id
-                        });
+                        }
+                    };
                     row_group.push(gid);
                 }
             }
@@ -450,6 +473,7 @@ fn build_group_index(
                         id
                     } else {
                         let id = first_row.len();
+                        check_limit(id + 1)?;
                         slots[slot] = id;
                         first_row.push(Some(r));
                         last_row.push(Some(r));
@@ -465,19 +489,22 @@ fn build_group_index(
         for r in 0..n_rows {
             check_cancel(r, cancelled)?;
             let key = RowKey { cols: key_cols, row: r };
-            let gid = *map
-                .entry(key)
-                .and_modify(|&mut id| {
+            let gid = match map.get_mut(&key) {
+                Some(&mut id) => {
                     last_row[id] = Some(r);
                     counts[id] += 1;
-                })
-                .or_insert_with(|| {
+                    id
+                }
+                None => {
                     let id = first_row.len();
+                    check_limit(id + 1)?;
+                    map.insert(key, id);
                     first_row.push(Some(r));
                     last_row.push(Some(r));
                     counts.push(1);
                     id
-                });
+                }
+            };
             row_group.push(gid);
         }
     }
