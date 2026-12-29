@@ -1,9 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The text file nodes (`weave.library.text_files`,
-//! `advanced_text_files`): load and save text, with the codecs, newline
-//! handling and status texts of Python's `Path.read_text`/`write_text`.
+//! The text file nodes (`TextFileReader`, `TextFileWriter`): load and save
+//! text, with universal newlines and selectable encodings.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -180,15 +179,6 @@ fn compute_loaded(
     }
 }
 
-/// `SimpleTextReader`.
-#[derive(Default)]
-pub struct TextFileLoader;
-impl Kernel for TextFileLoader {
-    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        compute_loaded(get(inputs, "internal_path"), get(inputs, "internal_encoding"), "filepath", ctx)
-    }
-}
-
 /// `TextFileReader`: the loader with a path input and Reload.
 #[derive(Default)]
 pub struct AdvancedTextLoader;
@@ -218,54 +208,6 @@ struct Intent(AtomicBool);
 impl Intent {
     fn take(&self) -> bool {
         self.0.swap(false, Ordering::SeqCst)
-    }
-}
-
-struct SaveHooks {
-    intent: Arc<Intent>,
-    status: &'static str,
-}
-impl Hooks for SaveHooks {
-    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
-        if name == "btn_save" {
-            self.intent.0.store(true, Ordering::SeqCst);
-            ui.display("status", Value::str(self.status));
-            ui.execute();
-        }
-        Ok(())
-    }
-}
-
-/// `SimpleTextWriter`: writes only when Save is pressed.
-#[derive(Default)]
-pub struct TextFileSave {
-    intent: Arc<Intent>,
-}
-impl Kernel for TextFileSave {
-    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let none = || out([("saved_path", Value::None)]);
-        let intent = self.intent.take();
-        if ctx.is_cancelled() || !intent {
-            return none();
-        }
-        let text = py::str(&get_or(inputs, "text", Value::str("")));
-        let target = get(inputs, "filepath");
-        if !py::truthy(target) {
-            ctx.display("status", "Awaiting destination path...");
-            return none();
-        }
-        let path = PyPath::of(target);
-        match write_text(&path, &text) {
-            Ok(()) if ctx.is_cancelled() => none(),
-            Ok(()) => {
-                ctx.display("status", format!("Saved {} chars.", thousands(text.chars().count())));
-                out([("saved_path", path_value(&path))])
-            }
-            Err(e) => Err(KernelError::new(e)),
-        }
-    }
-    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
-        Some(Arc::new(SaveHooks { intent: self.intent.clone(), status: "Saving..." }))
     }
 }
 
@@ -327,7 +269,7 @@ impl Kernel for AdvancedTextSaver {
         let or_empty = |v: Value| if py::truthy(&v) { py::str(&v) } else { String::new() };
         let text = or_empty(get_or(inputs, "text", Value::str("")));
         let path_str = or_empty(get_or(inputs, "filepath", Value::str("")));
-        let auto_save = py::truthy(&get_or(inputs, "auto_save", Value::Bool(true)));
+        let auto_save = py::truthy(&get_or(inputs, "auto_save", Value::Bool(false)));
         if path_str.is_empty() {
             if intent {
                 ctx.display("status", "Awaiting destination path...");
@@ -340,7 +282,8 @@ impl Kernel for AdvancedTextSaver {
                 return unchanged();
             }
             let raw = get(inputs, "delay_sec");
-            let delay = if py::truthy(raw) { py::float(raw).map_err(KernelError::new)? } else { 2.0 };
+            let delay =
+                if py::truthy(raw) { py::float_for("Delay", raw).map_err(KernelError::new)? } else { 2.0 };
             ctx.display("status", format!("Saving in {delay:.1}s..."));
             let deadline =
                 Instant::now() + Duration::try_from_secs_f64(delay.max(0.0)).unwrap_or(Duration::MAX / 2);
@@ -350,8 +293,6 @@ impl Kernel for AdvancedTextSaver {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-        }
-        {
             let st = s.state.lock().expect("saver state");
             if text == st.last_text && path_str == st.last_path {
                 ctx.display("status", "Up to date.");
@@ -372,12 +313,7 @@ impl Kernel for AdvancedTextSaver {
 }
 
 pub(crate) fn entries() -> Vec<Entry> {
-    vec![
-        entry::<TextFileLoader>("SimpleTextReader"),
-        entry::<TextFileSave>("SimpleTextWriter"),
-        entry::<AdvancedTextLoader>("TextFileReader"),
-        entry::<AdvancedTextSaver>("TextFileWriter"),
-    ]
+    vec![entry::<AdvancedTextLoader>("TextFileReader"), entry::<AdvancedTextSaver>("TextFileWriter")]
 }
 
 #[cfg(test)]
