@@ -40,7 +40,7 @@ fn a_v6_session_of_the_numpy_and_polars_nodes_opens_evaluates_and_saves_back() {
     assert_eq!(loaded.nodes.len(), 35);
     assert_eq!(
         weave_nodes_array::entries().len() + weave_nodes_table::entries().len(),
-        loaded.nodes.len() + 2, // plus native-only CsvReader and CsvWriter
+        loaded.nodes.len() + 9, // plus native-only CsvReader, CsvWriter and 7 science nodes
     );
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
