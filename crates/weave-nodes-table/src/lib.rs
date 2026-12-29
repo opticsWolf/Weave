@@ -31,6 +31,8 @@ use weave_stdlib::py;
 pub mod csv_io;
 pub mod excel;
 pub mod filter_rows;
+pub mod group;
+pub mod join;
 pub mod select_columns;
 pub mod sort_rows;
 

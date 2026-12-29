@@ -406,3 +406,6 @@ in the window in a dark and a light theme.
 | T2 | missed problem | – | Texts of bundled nodes that use a type's identifier ("DataFrame", "Generic", "int") instead of the name people read (Table, Any, Integer) | L3 |
 | owner | missed problem | – | A chart input of type Any that takes numbers only | L3 |
 | owner | missed problem | – | y before x in the order of the inputs | L3 |
+| C2 | wrong check | `--run-examples` | Examples ran with raw values; a real wire converts them first | Fixed in C2: examples convert like a wire |
+| B1a | missed problem | – | A second table type outside weave-core, or its own reading of a table beside the shared one | L3 |
+| coordinator | missed check | – | The compiler tests (compile_m7, compile_m7_2) run in CI only; two had old names of the node suites for days | Fixed: part of the local checks |
