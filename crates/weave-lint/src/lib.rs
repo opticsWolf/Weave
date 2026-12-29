@@ -117,6 +117,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL155", Severity::Warning, "meta.icon names an icon not found in weave/resources/node_icons"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
+    ("WL171", Severity::Warning, "a bundled declaration has no state.signature"),
     ("WL180", Severity::Warning, "an unknown capability"),
     ("WL181", Severity::Error, "effects contradict capabilities"),
     ("WL190", Severity::Error, "an example names a port or control the node does not have"),

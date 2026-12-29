@@ -100,9 +100,26 @@ pub(crate) fn check_icon(decl: &Declaration, opts: &Options, out: &mut Vec<Findi
     }
 }
 
+/// WL171: a bundled declaration must record `state.signature`.
+pub(crate) fn check_state_signature(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    if decl.state.signature.trim().is_empty() {
+        let actual = decl.signature();
+        push(
+            out,
+            decl,
+            opts,
+            "WL171",
+            "state.signature",
+            "bundled declaration has no state.signature",
+            format!("set state.signature to \"{actual}\" (or emit the declaration again)"),
+        );
+    }
+}
+
 /// Run all bundled style checks enabled behind `--classes`.
 pub(crate) fn check(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
     check_icon(decl, opts, out);
+    check_state_signature(decl, opts, out);
 }
 
 #[cfg(test)]
@@ -164,5 +181,23 @@ mod tests {
         assert!(lint(&base_decl(Some("no-such-icon")), &plugin_opts).iter().all(|f| f.rule != "WL155"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wl171_flags_missing_state_signature_for_bundled_only() {
+        let mut d = base_decl(None);
+        d.state.signature.clear();
+        let bundled =
+            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+        let bad = lint(&d, &bundled);
+        assert!(bad.iter().any(|f| f.rule == "WL171" && f.severity == Severity::Warning), "{bad:#?}");
+        assert!(bad.iter().find(|f| f.rule == "WL171").unwrap().fix.as_deref().unwrap().contains(&d.signature()));
+
+        // Off for plugins (without --classes).
+        assert!(lint(&d, &Options::default()).iter().all(|f| f.rule != "WL171"));
+
+        // Present signature -> clean.
+        d.state.signature = d.signature();
+        assert!(lint(&d, &bundled).iter().all(|f| f.rule != "WL171"));
     }
 }
