@@ -95,6 +95,227 @@ pub fn register(catalog: &mut Catalog) {
     }
 }
 
+fn to_frame_cast(v: &Value, expected: &str) -> Result<Value, String> {
+    as_frame(v).map(|f| Value::Opaque(Arc::new(f))).ok_or_else(|| format!("Cannot make a table: {expected}"))
+}
+
+fn list_to_df(v: &Value) -> Result<Value, String> {
+    to_frame_cast(v, "expected a list of dictionaries or a list of column lists.")
+}
+
+fn dict_to_df(v: &Value) -> Result<Value, String> {
+    to_frame_cast(v, "expected a dictionary of column lists.")
+}
+
+fn json_to_df(v: &Value) -> Result<Value, String> {
+    to_frame_cast(v, "expected a dictionary of column lists or a list of row dictionaries.")
+}
+
+fn array_to_df(v: &Value) -> Result<Value, String> {
+    to_frame_cast(v, "expected a 1-D or 2-D array.")
+}
+
+fn df_to_dict(v: &Value) -> Result<Value, String> {
+    let Some(f) = Frame::of(v) else {
+        return Err("Expected a table.".into());
+    };
+    Ok(Value::map(columns_map(f)))
+}
+
+fn df_to_list(v: &Value) -> Result<Value, String> {
+    let Some(f) = Frame::of(v) else {
+        return Err("Expected a table.".into());
+    };
+    let h = f.height();
+    let names = f.names();
+    let cols = f.columns();
+    let mut rows = Vec::with_capacity(h);
+    for r in 0..h {
+        let mut row = IndexMap::with_capacity(cols.len());
+        for (name, col) in names.iter().zip(cols.iter()) {
+            row.insert(name.clone(), col.value(r));
+        }
+        rows.push(Value::map(row));
+    }
+    Ok(Value::list(rows))
+}
+
+fn validate_json(v: &Value) -> Result<(), String> {
+    match v {
+        Value::None | Value::Bool(_) | Value::Int(_) | Value::Str(_) => Ok(()),
+        Value::Float(f) if f.is_finite() => Ok(()),
+        Value::Float(_) => Err("JSON does not support NaN or infinity.".into()),
+        Value::List(items) => items.iter().try_for_each(validate_json),
+        Value::Map(map) => map.values().try_for_each(validate_json),
+        other => Err(format!("Cannot use {} as JSON.", py::type_with_article(other))),
+    }
+}
+
+fn df_to_json(v: &Value) -> Result<Value, String> {
+    let out = df_to_dict(v)?;
+    validate_json(&out)?;
+    Ok(out)
+}
+
+fn df_to_array(v: &Value) -> Result<Value, String> {
+    use weave_core::array::Array;
+    let Some(f) = Frame::of(v) else {
+        return Err("Expected a table.".into());
+    };
+    let h = f.height();
+    let w = f.width();
+    let cols = f.columns();
+    let names = f.names();
+    if h == 0 || w == 0 {
+        return Array::from_vec(Vec::<f64>::new(), vec![h, w])
+            .map(|a| Value::Array(Arc::new(a)))
+            .map_err(|e| e.to_string());
+    }
+    let all_bool = cols.iter().all(|c| matches!(c, Column::Bool(vs) if vs.iter().all(Option::is_some)));
+    let all_int = cols.iter().all(|c| matches!(c, Column::Int(vs) if vs.iter().all(Option::is_some)));
+    if all_bool {
+        let mut data = Vec::with_capacity(h * w);
+        for r in 0..h {
+            for col in cols {
+                if let Column::Bool(vs) = col {
+                    data.push(vs[r].unwrap_or(false));
+                }
+            }
+        }
+        return Array::from_vec(data, vec![h, w])
+            .map(|a| Value::Array(Arc::new(a)))
+            .map_err(|e| e.to_string());
+    }
+    if all_int {
+        let mut data = Vec::with_capacity(h * w);
+        for r in 0..h {
+            for col in cols {
+                if let Column::Int(vs) = col {
+                    data.push(vs[r].unwrap_or(0));
+                }
+            }
+        }
+        return Array::from_vec(data, vec![h, w])
+            .map(|a| Value::Array(Arc::new(a)))
+            .map_err(|e| e.to_string());
+    }
+    for (name, col) in names.iter().zip(cols.iter()) {
+        if !matches!(col, Column::Int(_) | Column::Float(_)) {
+            return Err(format!(
+                "Cannot turn table into an array because column {name:?} is not numeric ({}).",
+                col.dtype()
+            ));
+        }
+    }
+    let mut data = Vec::with_capacity(h * w);
+    for r in 0..h {
+        for col in cols {
+            let cell = match col {
+                Column::Int(vs) => vs[r].map(|i| i as f64).unwrap_or(f64::NAN),
+                Column::Float(vs) => vs[r].unwrap_or(f64::NAN),
+                _ => f64::NAN,
+            };
+            data.push(cell);
+        }
+    }
+    Array::from_vec(data, vec![h, w]).map(|a| Value::Array(Arc::new(a))).map_err(|e| e.to_string())
+}
+
+/// Register native table (`DataFrame`) wire conversions on *types*;
+/// idempotent.
+pub fn register_types(types: &mut weave_core::types::TypeRegistry) {
+    use weave_core::types::Cast;
+    let (Some(df), Some(list), Some(dict), Some(json), Some(nd)) = (
+        types.lookup("dataframe"),
+        types.lookup("list"),
+        types.lookup("dict"),
+        types.lookup("json"),
+        types.lookup("ndarray"),
+    ) else {
+        return;
+    };
+    types.set_cast(list, df, Cast::Native(list_to_df));
+    types.set_cast(dict, df, Cast::Native(dict_to_df));
+    types.set_cast(json, df, Cast::Native(json_to_df));
+    types.set_cast(nd, df, Cast::Native(array_to_df));
+    types.set_cast(df, list, Cast::Native(df_to_list));
+    types.set_cast(df, dict, Cast::Native(df_to_dict));
+    types.set_cast(df, json, Cast::Native(df_to_json));
+    types.set_cast(df, nd, Cast::Native(df_to_array));
+}
+
+#[cfg(test)]
+mod type_cast_tests {
+    use super::*;
+    use weave_core::array::Array;
+    use weave_core::types::{Cast, Conversion, TypeRegistry};
+
+    #[test]
+    fn table_casts_round_trip_and_preserve_types() {
+        let mut reg = TypeRegistry::builtin();
+        register_types(&mut reg);
+        let (df, list, dict, json, nd) = (
+            reg.resolve("dataframe"),
+            reg.resolve("list"),
+            reg.resolve("dict"),
+            reg.resolve("json"),
+            reg.resolve("ndarray"),
+        );
+
+        let cast = |s, t, v: Value| match reg.conversion(s, t) {
+            Some(Conversion::Cast(Cast::Native(f))) => f(&v),
+            other => panic!("expected native cast for {s}->{t}, got {other:?}"),
+        };
+
+        let big = 9_007_199_254_740_993_i64;
+        let rows = Value::list(vec![
+            Value::map(
+                [("a".to_string(), Value::Int(big)), ("b".to_string(), Value::Int(2))].into_iter().collect(),
+            ),
+            Value::map(
+                [("a".to_string(), Value::Int(3)), ("b".to_string(), Value::Int(4))].into_iter().collect(),
+            ),
+        ]);
+        let table = cast(list, df, rows.clone()).unwrap();
+        assert_eq!(cast(df, list, table.clone()).unwrap(), rows);
+
+        let dict_val = cast(df, dict, table.clone()).unwrap();
+        let table2 = cast(dict, df, dict_val.clone()).unwrap();
+        assert_eq!(cast(df, dict, table2).unwrap(), dict_val);
+        assert_eq!(cast(df, json, table.clone()).unwrap(), dict_val);
+        let table3 = cast(json, df, dict_val).unwrap();
+        assert_eq!(Frame::of(&table3), Frame::of(&table));
+
+        let Value::Array(arr) = cast(df, nd, table).unwrap() else { panic!("expected array") };
+        assert_eq!(arr.shape(), &[2, 2]);
+        assert_eq!(arr.as_slice::<i64>().unwrap(), &[big, 2, 3, 4]);
+
+        let arr_val = Value::from(Array::from_vec(vec![true, false], vec![2]).unwrap());
+        let bool_tbl = cast(nd, df, arr_val).unwrap();
+        let Value::Array(back) = cast(df, nd, bool_tbl).unwrap() else { panic!("expected bool array") };
+        assert_eq!(back.as_slice::<bool>().unwrap(), &[true, false]);
+
+        let text_tbl = cast(
+            dict,
+            df,
+            Value::map([("s".to_string(), Value::list(vec![Value::str("hi")]))].into_iter().collect()),
+        )
+        .unwrap();
+        assert!(cast(df, nd, text_tbl).unwrap_err().contains("not numeric"));
+
+        for src in reg.ids() {
+            for dst in reg.ids() {
+                assert!(
+                    !matches!(reg.conversion(src, dst), Some(Conversion::Cast(Cast::Host))),
+                    "{} -> {} still uses Cast::Host",
+                    reg.name(src),
+                    reg.name(dst)
+                );
+            }
+        }
+    }
+}
+
 pub(crate) fn out<const N: usize>(items: [(&str, Value); N]) -> Result<KernelOutput, KernelError> {
     Ok(KernelOutput::Map(items.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<ValueMap>()))
 }

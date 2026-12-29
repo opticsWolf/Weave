@@ -17,14 +17,19 @@
 //! Only an explicit cast changes the value.  A cast is either
 //! [`Cast::PassThrough`] (allowed, value unchanged), [`Cast::Native`]
 //! (done here, for native values), or [`Cast::Host`] (the converter is a
-//! host function -- a Python callable -- run through the engine's cast
-//! hook).  The built-in table matches Python's ids, names and bases; the
-//! Python bindings can sync custom types and casts from the live
-//! registry.
+//! host function run through the engine's cast hook).  Built-in types use
+//! native or pass-through conversions only; suites such as `weave-nodes-table`
+//! register their own native conversions via `register_types`.
 
 use std::collections::HashMap;
 
 use crate::value::Value;
+
+pub mod convert;
+
+pub use convert::{
+    by_value_mismatch, format_float, is_custom_type, target_type_phrase, value_type_id, value_type_phrase,
+};
 
 pub type TypeId = i32;
 
@@ -127,10 +132,14 @@ const BUILTIN: &[(TypeId, &str, TypeId)] = &[
     (145, "Error", -1),
 ];
 
-/// Pairs Python registers with a `None` converter: allowed, unchanged.
+/// Pairs allowed with no value conversion (unchanged on the wire).
 const PASS_THROUGH: &[(TypeId, TypeId)] = &[
     (30, 41),
     (30, 42),
+    // Paths carry text (`Value::Str`).
+    (30, 120),
+    (30, 121),
+    (30, 122),
     (41, 30),
     (42, 30),
     (43, 30),
@@ -141,375 +150,12 @@ const PASS_THROUGH: &[(TypeId, TypeId)] = &[
     (80, 30),
     (81, 30),
     (103, 30),
+    (120, 30),
+    (121, 30),
+    (122, 30),
     (122, 41),
     (123, 41),
 ];
-
-/// Pairs whose converter is a Python function.  Values the core knows
-/// natively are converted here for the first three; the rest need the
-/// host.
-const HOST: &[(TypeId, TypeId)] = &[
-    (11, 80),
-    (12, 80),
-    (30, 110),
-    (30, 115),
-    (30, 120),
-    (30, 121),
-    (30, 122),
-    (30, 123),
-    (30, 140),
-    (41, 42),
-    (41, 43),
-    (41, 51),
-    (41, 80),
-    (41, 81),
-    (41, 115),
-    (42, 41),
-    (42, 43),
-    (42, 80),
-    (42, 115),
-    (43, 41),
-    (43, 42),
-    (50, 51),
-    (50, 81),
-    (51, 30),
-    (51, 41),
-    (51, 50),
-    (51, 81),
-    (60, 30),
-    (60, 41),
-    (80, 41),
-    (80, 42),
-    (80, 81),
-    (80, 103),
-    (81, 41),
-    (81, 50),
-    (81, 51),
-    (81, 80),
-    (101, 60),
-    (101, 102),
-    (101, 103),
-    (102, 60),
-    (102, 101),
-    (103, 80),
-    (103, 101),
-    (110, 11),
-    (110, 12),
-    (110, 30),
-    (115, 30),
-    (115, 41),
-    (115, 42),
-    (115, 50),
-    (120, 30),
-    (121, 30),
-    (121, 60),
-    (122, 30),
-    (123, 30),
-    (130, 12),
-    (130, 30),
-    (140, 30),
-    (145, 20),
-    (145, 30),
-];
-
-/// A number as `np.asarray` makes it: a 0-d array of its dtype (int64,
-/// float64), so a native host feeds a scalar to an array port.
-fn scalar_to_array(v: &Value) -> Result<Value, String> {
-    use crate::array::Array;
-    let a = match v {
-        Value::Int(i) => Array::from_vec(vec![*i], Vec::new()),
-        Value::Float(f) => Array::from_vec(vec![*f], Vec::new()),
-        Value::Bool(b) => Array::from_vec(vec![*b], Vec::new()),
-        other => return Err(format!("cannot make an array of '{}'", other.kind())),
-    };
-    a.map(|a| Value::Array(std::sync::Arc::new(a))).map_err(|e| e.to_string())
-}
-
-/// A rectangular native list of numbers or booleans as an N-dimensional array,
-/// keeping `i64` exact when every leaf is an integer and `bool` when every leaf
-/// is a boolean; otherwise promoting to `f64`.
-fn list_to_array(v: &Value) -> Result<Value, String> {
-    use crate::array::Array;
-    #[derive(Clone, Copy)]
-    enum Kind {
-        Bool,
-        Int,
-        Float,
-    }
-    fn walk(
-        val: &Value,
-        depth: usize,
-        shape: &mut Vec<usize>,
-        leaf_depth: &mut Option<usize>,
-        kind: &mut Option<Kind>,
-        out: &mut Vec<Value>,
-    ) -> Result<(), String> {
-        match val {
-            Value::List(items) => {
-                if leaf_depth.is_some_and(|d| depth >= d) {
-                    return Err("Cannot make an array from a ragged list.".into());
-                }
-                if shape.len() == depth {
-                    shape.push(items.len());
-                } else if shape[depth] != items.len() {
-                    return Err("Cannot make an array from a ragged list.".into());
-                }
-                for item in items.iter() {
-                    walk(item, depth + 1, shape, leaf_depth, kind, out)?;
-                }
-                Ok(())
-            }
-            leaf => {
-                match *leaf_depth {
-                    None if depth == shape.len() => *leaf_depth = Some(depth),
-                    Some(d) if d == depth => {}
-                    _ => return Err("Cannot make an array from a ragged list.".into()),
-                }
-                let next = match leaf {
-                    Value::Bool(_) => Kind::Bool,
-                    Value::Int(_) => Kind::Int,
-                    Value::Float(_) => Kind::Float,
-                    other => {
-                        return Err(format!(
-                            "Cannot make an array from a list containing {}.",
-                            value_type_phrase(other)
-                        ));
-                    }
-                };
-                *kind = Some(match (*kind, next) {
-                    (None, k) => k,
-                    (Some(Kind::Bool), Kind::Bool) => Kind::Bool,
-                    (Some(Kind::Int), Kind::Int) => Kind::Int,
-                    _ => Kind::Float,
-                });
-                out.push(leaf.clone());
-                Ok(())
-            }
-        }
-    }
-    let Value::List(_) = v else {
-        return Err(format!("Cannot make an array from {}.", value_type_phrase(v)));
-    };
-    let (mut shape, mut leaf_depth, mut kind, mut flat) = (Vec::new(), None, None, Vec::new());
-    walk(v, 0, &mut shape, &mut leaf_depth, &mut kind, &mut flat)?;
-    if flat.len() != shape.iter().product::<usize>() {
-        return Err("Cannot make an array from a ragged list.".into());
-    }
-    let arr = match kind {
-        None => Array::from_vec(Vec::<f64>::new(), shape),
-        Some(Kind::Bool) => {
-            Array::from_vec(flat.into_iter().map(|x| matches!(x, Value::Bool(true))).collect(), shape)
-        }
-        Some(Kind::Int) => Array::from_vec(
-            flat.into_iter().map(|x| if let Value::Int(i) = x { i } else { 0 }).collect(),
-            shape,
-        ),
-        Some(Kind::Float) => {
-            Array::from_vec(flat.into_iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect(), shape)
-        }
-    };
-    arr.map(|a| Value::Array(std::sync::Arc::new(a))).map_err(|e| e.to_string())
-}
-
-fn to_float(v: &Value) -> Result<Value, String> {
-    v.as_f64()
-        .map(Value::Float)
-        .ok_or_else(|| format!("float() argument must be a number, not '{}'", v.kind()))
-}
-
-fn to_int(v: &Value) -> Result<Value, String> {
-    match v {
-        Value::Bool(b) => Ok(Value::Int(*b as i64)),
-        Value::Int(i) => Ok(Value::Int(*i)),
-        Value::Float(f) => {
-            if f.is_nan() {
-                return Err("Cannot convert NaN to an integer".into());
-            }
-            if f.is_infinite() {
-                return Err("Cannot convert infinity to an integer".into());
-            }
-            let t = f.trunc();
-            const I64_BOUND: f64 = 9_223_372_036_854_775_808.0; // 2^63
-            if !(-I64_BOUND..I64_BOUND).contains(&t) {
-                return Err("The result does not fit into a 64-bit integer".into());
-            }
-            Ok(Value::Int(t as i64))
-        }
-        other => Err(format!("Expected a number, got {}", other.kind())),
-    }
-}
-
-/// Format a float as shortest round-trip text: fixed notation for exponents
-/// `-4..16` (`3.0`, `0.1`, `1234.5`), scientific notation otherwise (`1e+16`,
-/// `1e+300`, `1e-05`), and `nan` / `inf` / `-inf` for non-finite values.
-pub fn format_float(x: f64) -> String {
-    if x.is_nan() {
-        return "nan".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
-    }
-    // Rust's `{:e}` is the shortest round-trip form: "-1.2345e3".
-    let sci = format!("{x:e}");
-    let (mantissa, exp) = sci.split_once('e').expect("{:e} has an exponent");
-    let exp: i32 = exp.parse().expect("an integer exponent");
-    let (sign, mantissa) = match mantissa.strip_prefix('-') {
-        Some(m) => ("-", m),
-        None => ("", mantissa),
-    };
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    if (-4..16).contains(&exp) {
-        let point = exp + 1;
-        let text = if point <= 0 {
-            format!("0.{}{}", "0".repeat((-point) as usize), digits)
-        } else if point as usize >= digits.len() {
-            format!("{}{}.0", digits, "0".repeat(point as usize - digits.len()))
-        } else {
-            let (a, b) = digits.split_at(point as usize);
-            format!("{a}.{b}")
-        };
-        format!("{sign}{text}")
-    } else {
-        let (head, tail) = digits.split_at(1);
-        let mant = if tail.is_empty() { head.to_string() } else { format!("{head}.{tail}") };
-        let esign = if exp < 0 { '-' } else { '+' };
-        format!("{sign}{mant}e{esign}{:02}", exp.abs())
-    }
-}
-
-fn number_to_str(v: &Value) -> Result<Value, String> {
-    match v {
-        Value::Int(i) => Ok(Value::str(i.to_string())),
-        Value::Float(f) => Ok(Value::str(format_float(*f))),
-        Value::Bool(b) => Ok(Value::str(if *b { "True" } else { "False" })),
-        Value::Str(s) => Ok(Value::Str(s.clone())),
-        other => Err(format!("Expected a number, got {}", other.kind())),
-    }
-}
-
-fn bool_to_str(v: &Value) -> Result<Value, String> {
-    match v {
-        Value::Bool(b) => Ok(Value::str(if *b { "True" } else { "False" })),
-        Value::Str(s) => Ok(Value::Str(s.clone())),
-        other => Err(format!("cannot convert '{}' to str natively", other.kind())),
-    }
-}
-
-fn quote_short(s: &str, max_chars: usize) -> String {
-    let mut chars = s.chars();
-    let shown: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() { format!("\"{shown}...\"") } else { format!("\"{shown}\"") }
-}
-
-fn number_to_bool(v: &Value) -> Result<Value, String> {
-    match v {
-        Value::Bool(b) => Ok(Value::Bool(*b)),
-        Value::Int(i) => Ok(Value::Bool(*i != 0)),
-        Value::Float(f) => {
-            if f.is_nan() {
-                return Err("Cannot turn NaN into true or false.".into());
-            }
-            Ok(Value::Bool(*f != 0.0))
-        }
-        other => Err(format!("Cannot turn {} into true or false.", value_type_phrase(other))),
-    }
-}
-
-fn str_to_bool(v: &Value) -> Result<Value, String> {
-    match v {
-        Value::Str(s) => {
-            let trimmed = s.trim();
-            if trimmed.eq_ignore_ascii_case("true") {
-                Ok(Value::Bool(true))
-            } else if trimmed.eq_ignore_ascii_case("false") {
-                Ok(Value::Bool(false))
-            } else {
-                Err(format!("Expected \"true\" or \"false\", got {}.", quote_short(trimmed, 40)))
-            }
-        }
-        other => Err(format!("Expected \"true\" or \"false\", got {}.", value_type_phrase(other))),
-    }
-}
-
-fn with_article(name: &str) -> String {
-    let article = match name.chars().next().map(|c| c.to_ascii_lowercase()) {
-        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
-        _ => "a",
-    };
-    format!("{article} {name}")
-}
-
-/// Plain-English phrase for a runtime value's kind (`"a list"`, `"text"`, `"a table"`).
-pub fn value_type_phrase(v: &Value) -> String {
-    match v {
-        Value::None => "no value".into(),
-        Value::Bool(_) => "a true/false value".into(),
-        Value::Int(_) => "an integer".into(),
-        Value::Float(_) => "a number".into(),
-        Value::Str(_) => "text".into(),
-        Value::List(_) => "a list".into(),
-        Value::Map(_) => "a dictionary".into(),
-        Value::Bytes(_) => "bytes".into(),
-        Value::Array(_) => "an array".into(),
-        Value::Opaque(o) => {
-            if o.as_table().is_some() {
-                "a table".into()
-            } else {
-                with_article(&o.type_name())
-            }
-        }
-    }
-}
-
-/// Plain-English phrase describing what a target port type expects.
-pub fn target_type_phrase(name: &str) -> String {
-    match name.to_ascii_lowercase().as_str() {
-        "bool" => "true or false".into(),
-        "int" => "an integer".into(),
-        "float" | "number" => "a number".into(),
-        "string" => "text".into(),
-        "list" => "a list".into(),
-        "tuple" => "a tuple".into(),
-        "set" => "a set".into(),
-        "collection" => "a collection".into(),
-        "dict" | "json" => "a dictionary".into(),
-        "bytes" => "bytes".into(),
-        "ndarray" => "an array".into(),
-        "dataframe" => "a table".into(),
-        "filepath" => "a file path".into(),
-        "dirpath" => "a folder path".into(),
-        "dirpath_list" => "a list of folders".into(),
-        "pathbase" => "a path".into(),
-        "datetime" => "a date and time".into(),
-        "color" => "a color".into(),
-        "regex" => "a regular expression".into(),
-        "image" | "qimage" | "qpixmap" | "pilimage" => "an image".into(),
-        _ => with_article(name),
-    }
-}
-
-fn capitalize_port(name: &str) -> String {
-    let mut chars = name.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-        None => "Input".into(),
-    }
-}
-
-/// `dirpath` -> `dirpath_list`: one folder is a list of one.
-fn dirpath_to_list(v: &Value) -> Result<Value, String> {
-    let items = match v {
-        Value::None | Value::Bool(false) => Vec::new(),
-        Value::Bool(true) => vec![Value::str("True")],
-        Value::Int(0) | Value::Float(0.0) => Vec::new(),
-        Value::Str(s) if s.is_empty() => Vec::new(),
-        other => vec![other.clone()],
-    };
-    Ok(Value::list(items))
-}
 
 impl Default for TypeRegistry {
     fn default() -> Self {
@@ -529,7 +175,10 @@ impl TypeRegistry {
         }
     }
 
-    /// The built-in types and casts.
+    /// The built-in types and casts. No built-in pair uses [`Cast::Host`]:
+    /// `weave-nodes-table` registers `DataFrame` casts when loaded, and legacy
+    /// types with no built-in producer/consumer (images, colors, dates, regex,
+    /// enum, error, tuple, set) are not connected until a host registers casts.
     pub fn builtin() -> Self {
         let mut reg = Self::empty();
         for &(id, name, base) in BUILTIN {
@@ -538,28 +187,39 @@ impl TypeRegistry {
         for &pair in PASS_THROUGH {
             reg.casts.insert(pair, Cast::PassThrough);
         }
-        for &pair in HOST {
-            reg.casts.insert(pair, Cast::Host);
-        }
-        reg.casts.insert((10, 11), Cast::Native(to_float));
-        reg.casts.insert((10, 12), Cast::Native(to_int));
-        reg.casts.insert((10, 20), Cast::Native(number_to_bool));
-        reg.casts.insert((10, 30), Cast::Native(number_to_str));
-        reg.casts.insert((10, 80), Cast::Native(scalar_to_array));
-        reg.casts.insert((11, 20), Cast::Native(number_to_bool));
-        reg.casts.insert((12, 11), Cast::Native(to_float));
-        reg.casts.insert((12, 20), Cast::Native(number_to_bool));
+        reg.casts.insert((10, 11), Cast::Native(convert::to_float));
+        reg.casts.insert((10, 12), Cast::Native(convert::to_int));
+        reg.casts.insert((10, 20), Cast::Native(convert::number_to_bool));
+        reg.casts.insert((10, 30), Cast::Native(convert::number_to_str));
+        reg.casts.insert((10, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((10, 80), Cast::Native(convert::scalar_to_array));
+        reg.casts.insert((11, 20), Cast::Native(convert::number_to_bool));
+        reg.casts.insert((11, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((11, 80), Cast::Native(convert::scalar_to_array));
+        reg.casts.insert((12, 11), Cast::Native(convert::to_float));
+        reg.casts.insert((12, 20), Cast::Native(convert::number_to_bool));
+        reg.casts.insert((12, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((12, 80), Cast::Native(convert::scalar_to_array));
         reg.casts.insert((20, 10), Cast::PassThrough);
-        reg.casts.insert((20, 11), Cast::Native(to_float));
-        reg.casts.insert((20, 12), Cast::Native(to_int));
-        reg.casts.insert((20, 30), Cast::Native(bool_to_str));
-        reg.casts.insert((30, 20), Cast::Native(str_to_bool));
-        reg.casts.insert((41, 80), Cast::Native(list_to_array));
-        // Python's `np.asarray` for a float or an int, done here.
-        reg.casts.insert((11, 80), Cast::Native(scalar_to_array));
-        reg.casts.insert((12, 80), Cast::Native(scalar_to_array));
-        // One folder is a list of one.
-        reg.casts.insert((122, 123), Cast::Native(dirpath_to_list));
+        reg.casts.insert((20, 11), Cast::Native(convert::to_float));
+        reg.casts.insert((20, 12), Cast::Native(convert::to_int));
+        reg.casts.insert((20, 30), Cast::Native(convert::bool_to_str));
+        reg.casts.insert((20, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((30, 20), Cast::Native(convert::str_to_bool));
+        reg.casts.insert((30, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((30, 123), Cast::Native(convert::dirpath_to_list));
+        reg.casts.insert((41, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((41, 80), Cast::Native(convert::list_to_array));
+        reg.casts.insert((41, 123), Cast::Native(convert::list_to_dirpath_list));
+        reg.casts.insert((50, 51), Cast::Native(convert::to_json_value));
+        reg.casts.insert((51, 30), Cast::Native(convert::json_to_str));
+        reg.casts.insert((51, 41), Cast::Native(convert::json_to_list));
+        reg.casts.insert((51, 50), Cast::Native(convert::json_to_dict));
+        reg.casts.insert((60, 30), Cast::Native(convert::bytes_to_str));
+        reg.casts.insert((60, 41), Cast::Native(convert::bytes_to_list));
+        reg.casts.insert((80, 41), Cast::Native(convert::array_to_list));
+        reg.casts.insert((122, 123), Cast::Native(convert::dirpath_to_list));
+        reg.casts.insert((123, 30), Cast::Native(convert::dirpath_list_to_str));
         reg
     }
 
@@ -741,54 +401,10 @@ impl TypeRegistry {
         // Dummy; the arriving value's own type is checked and converted at run
         // time so nodes like If, Switch, Default Value, and Get Item can feed
         // typed inputs without losing runtime type safety.
-        if source == GENERIC && target != EXEC && target != DUMMY {
+        if convert::is_by_value(source, target) {
             return Some(Conversion::ByValue);
         }
         None
-    }
-
-    /// The registered type id for a runtime value, or `None` for `Value::None`
-    /// and opaque values whose type name is not registered.
-    pub fn value_type_id(&self, value: &Value) -> Option<TypeId> {
-        match value {
-            Value::None => None,
-            Value::Bool(_) => Some(BOOL),
-            Value::Int(_) => Some(12),
-            Value::Float(_) => Some(11),
-            Value::Str(_) => Some(30),
-            Value::List(_) => Some(41),
-            Value::Map(_) => Some(50),
-            Value::Bytes(_) => Some(60),
-            Value::Array(_) => Some(80),
-            Value::Opaque(o) => {
-                if let Some(id) = self.lookup(&o.type_name()) {
-                    Some(id)
-                } else if o.as_table().is_some() {
-                    Some(81)
-                } else {
-                    None
-                }
-            }
-        }
-    }
-
-    /// Whether *id* is a custom (suite- or plugin-declared) port type rather
-    /// than a built-in type.
-    pub fn is_custom_type(&self, id: TypeId) -> bool {
-        id >= HOST_TYPE_ID_MIN
-    }
-
-    /// Plain-English error when a value arriving from a `Generic` output
-    /// cannot feed *port_name* of type *target*.
-    pub fn by_value_mismatch(&self, port_name: &str, target: TypeId, value: &Value) -> String {
-        let port = capitalize_port(port_name);
-        let want = target_type_phrase(self.name(target));
-        let got = value_type_phrase(value);
-        if target == BOOL && matches!(value, Value::List(_) | Value::Map(_)) {
-            format!("{port} needs {want}, got {got}. Use Is Empty to check if it is empty.")
-        } else {
-            format!("{port} needs {want}, got {got}.")
-        }
     }
 
     pub fn can_connect(&self, source: TypeId, target: TypeId) -> bool {
@@ -826,9 +442,16 @@ mod tests {
         assert!(matches!(r.conversion(list, r.lookup("list").unwrap()), Some(Conversion::Keep)));
         assert!(matches!(
             r.conversion(list, r.lookup("string").unwrap()),
-            Some(Conversion::Cast(Cast::Host))
+            Some(Conversion::Cast(Cast::Native(_)))
         ));
-        assert!(r.can_connect(r.lookup("string").unwrap(), list));
+        assert!(matches!(
+            r.conversion(r.lookup("string").unwrap(), list),
+            Some(Conversion::Cast(Cast::Native(_)))
+        ));
+        assert!(matches!(
+            r.conversion(r.lookup("list").unwrap(), list),
+            Some(Conversion::Cast(Cast::Native(_)))
+        ));
     }
 
     #[test]
@@ -1018,5 +641,20 @@ mod tests {
         assert!(matches!(r.conversion(string, GENERIC), Some(Conversion::Keep)));
         assert!(r.conversion(float, int).is_none());
         assert_eq!(r.resolve("any"), GENERIC);
+    }
+
+    #[test]
+    fn builtin_registry_has_no_host_casts() {
+        let r = TypeRegistry::builtin();
+        for src in r.ids() {
+            for dst in r.ids() {
+                assert!(
+                    !matches!(r.conversion(src, dst), Some(Conversion::Cast(Cast::Host))),
+                    "{} -> {} still uses Cast::Host",
+                    r.name(src),
+                    r.name(dst)
+                );
+            }
+        }
     }
 }

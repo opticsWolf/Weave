@@ -19,6 +19,29 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   - **Number to Text** (`NumberToText`): formats numbers with decimals (`-1` = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot, comma), and minimum zero-padded width, keeping 64-bit integers exact.
   - **Text to Number** (`TextToNumber`): parses text into exact 64-bit integers or floats with automatic, dot, or comma decimal sign, refusing ambiguous inputs like `"1,234"` in automatic mode, and choosing between error or no value on invalid text. Shares thousands-grouping helpers with **CSV Reader**.
 
+### Native wire conversions and `TypeRegistry` split
+
+- **Replaced all built-in `Cast::Host` wire conversions** so everyday wires
+  work with no Python host attached: text passes unchanged to file/folder path
+  inputs and converts to `dirpath_list`, `list` of text feeds `dirpath_list`,
+  `dirpath_list` joins lines for `string`, `dict`/`list`/scalars validate
+  unchanged as `json` (and `json` converts back to `dict`/`list`/`string`),
+  `bytes` decode as UTF-8 text or byte lists, and `ndarray` converts to nested
+  lists preserving exact integers and booleans. Legacy types with no built-in
+  producer or consumer (images, colors, dates, regex, enum, error, tuple, set)
+  are no longer connectable until a host registers casts.
+- **`weave-nodes-table` now registers native `DataFrame` casts**
+  (`list`/`dict`/`json`/`ndarray` <-> `dataframe`) through
+  `weave_nodes_table::register_types`.
+- **Plain values pass through `Generic` wires into custom types** (such as
+  `file_permissions` and plugin types) so the receiving node judges them.
+- **Plain-English missing-converter error**: removed `"host function"` jargon
+  from the fallback error when an embedder registers `Cast::Host` with no hook.
+- **Extracted `weave-core/src/types/convert.rs`** so `TypeRegistry` focuses on
+  registration, lookup, and conversion queries without triggering the god-class
+  structure check, and extracted shared comparison helpers into
+  `weave-stdlib/src/compare.rs`.
+
 ### Sharper node linters
 
 - `weave-lint-rust` `WL518` now traces error text through closures called in
