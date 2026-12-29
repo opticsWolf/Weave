@@ -24,11 +24,11 @@ use weave_core::value::{Value, ValueMap};
 use crate::{Finding, Options, Severity};
 
 /// A catalog with all bundled native kernels: the standard library, the
-/// NumPy suite and the Polars suite.
+/// array suite and the table suite.
 pub fn bundled_catalog() -> Catalog {
     let mut catalog = weave_stdlib::catalog();
-    weave_numpy::register(&mut catalog);
-    weave_polars::register(&mut catalog);
+    weave_nodes_array::register(&mut catalog);
+    weave_nodes_table::register(&mut catalog);
     catalog
 }
 
@@ -54,7 +54,7 @@ pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
 /// The same, with an explicit catalog (a test can supply its own kernels).
 pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
-    let needs_temp = decls.iter().any(|d| d.kind == "PolarsExcelWriterNode" && !d.examples.is_empty());
+    let needs_temp = decls.iter().any(|d| d.kind == "ExcelWriter" && !d.examples.is_empty());
     let _guard = if needs_temp { TempCwd::enter() } else { None };
     for decl in decls {
         let Some(entry) = catalog.get(&decl.kind) else {
@@ -244,8 +244,8 @@ fn facts_json(decl: &Declaration, example: &Map<String, J>) -> J {
 }
 
 fn structure_json(kind: &str, facts: &J) -> Result<J, String> {
-    if weave_numpy::kinds().contains(&kind) {
-        return Ok(weave_numpy::structure(kind, facts));
+    if weave_nodes_array::kinds().contains(&kind) {
+        return Ok(weave_nodes_array::structure(kind, facts));
     }
     if weave_stdlib::kinds().contains(&kind) {
         return Ok(weave_stdlib::structure(kind, facts));

@@ -33,23 +33,23 @@ FIXTURE_XLSX = HERE / "fixtures" / "data.xlsx"
 RESULTS_DIR = HERE / "results" / "D0"
 
 TASK_KINDS = [
-    "NumpyArrayNode",
-    "NumpyRangeNDNode",
-    "NumpyArithmeticNode",
-    "NumpySignalGeneratorNode",
-    "NumpyBasicStatisticsNode",
-    "NumpyReductionNode",
-    "NumpyUnaryMathNode",
-    "AdvancedTextSaverNode",
-    "TextFileSaveNode",
-    "StringInputNode",
-    "TextFileLoaderNode",
-    "AdvancedTextLoaderNode",
-    "GenericDisplayNode",
-    "MarkdownDisplayNode",
-    "CodeDisplayNode",
-    "PolarsExcelReaderNode",
-    "PolarsTableViewNode",
+    "ArrayCreate",
+    "ArrayRangeND",
+    "ArrayMath",
+    "SignalGenerator1D",
+    "BasicStatistics",
+    "ArrayReduce",
+    "ArrayFunction",
+    "TextFileWriter",
+    "SimpleTextWriter",
+    "TextInput",
+    "SimpleTextReader",
+    "TextFileReader",
+    "GenericDisplay",
+    "MarkdownDisplay",
+    "CodeDisplay",
+    "ExcelReader",
+    "TableView",
 ]
 
 
@@ -136,8 +136,8 @@ def static_metrics(weave_control: Path) -> dict:
                 out["node_describe"][kind] = {"error": str(e)}
         # dynamic node.describe after setting dims, since structure changes with facts
         for kind, dims, extra in [
-            ("NumpyArrayNode", 2, {"dim_0": 2, "dim_1": 3}),
-            ("NumpyRangeNDNode", 3, {"Start 0": 0, "Stop 0": 2, "Start 1": 0, "Stop 1": 2, "Start 2": 0, "Stop 2": 2}),
+            ("ArrayCreate", 2, {"dim_0": 2, "dim_1": 3}),
+            ("ArrayRangeND", 3, {"Start 0": 0, "Stop 0": 2, "Start 1": 0, "Stop 1": 2, "Start 2": 0, "Stop 2": 2}),
         ]:
             try:
                 uid = rpc.call("node.add", {"kind": kind, "pos": [300, 0]})["uid"]
@@ -314,7 +314,7 @@ def check_array_2x3_add2(res, ctx):
     arrays = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArrayNode"
+        if n.get("kind") == "ArrayCreate"
         and params_of(n).get("dims") == 2
         and params_of(n).get("dim_0") == 2
         and params_of(n).get("dim_1") == 3
@@ -322,20 +322,20 @@ def check_array_2x3_add2(res, ctx):
     ]
     if not arrays:
         reasons.append(
-            "no NumpyArrayNode with dims=2, dim_0=2, dim_1=3, fill_type=zeros; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArrayNode"])
+            "no ArrayCreate with dims=2, dim_0=2, dim_1=3, fill_type=zeros; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayCreate"])
         )
     arith_nodes = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArithmeticNode"
+        if n.get("kind") == "ArrayMath"
         and params_of(n).get("op") == "Add (A + B)"
         and is_num(params_of(n).get("B"), 2)
     ]
     if not arith_nodes:
         reasons.append(
-            "no NumpyArithmeticNode with op 'Add (A + B)' and B=2; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArithmeticNode"])
+            "no ArrayMath with op 'Add (A + B)' and B=2; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayMath"])
         )
     matched = False
     for a in arrays:
@@ -349,7 +349,7 @@ def check_array_2x3_add2(res, ctx):
                 if not approx_equal(arr_val, [[0, 0, 0], [0, 0, 0]], 1e-9):
                     reasons.append(f"array output is {arr_val!r}, expected 2x3 zeros")
     if arrays and arith_nodes and not matched:
-        reasons.append("NumpyArrayNode 'array' is not wired to NumpyArithmeticNode input 'A'")
+        reasons.append("ArrayCreate 'array' is not wired to ArrayMath input 'A'")
     if not reasons and eval_errors(res):
         reasons.append(f"graph.evaluate errors: {eval_errors(res)}")
     return not reasons, reasons, {}
@@ -358,9 +358,9 @@ def check_array_2x3_add2(res, ctx):
 def check_range_nd_3d(res, ctx):
     reasons = []
     nodes = nodes_of(res)
-    candidates = [n for n in nodes if n.get("kind") == "NumpyRangeNDNode"]
+    candidates = [n for n in nodes if n.get("kind") == "ArrayRangeND"]
     if not candidates:
-        reasons.append("no NumpyRangeNDNode")
+        reasons.append("no ArrayRangeND")
     else:
         good = []
         for n in candidates:
@@ -375,7 +375,7 @@ def check_range_nd_3d(res, ctx):
             good.append(n)
         if not good:
             reasons.append(
-                "no NumpyRangeNDNode with dims=3, fill_type=full, fill_value=7, dtype=int64; saw "
+                "no ArrayRangeND with dims=3, fill_type=full, fill_value=7, dtype=int64; saw "
                 + str([(n.get("facts"), fmt_node_summary(n)) for n in candidates])
             )
         for n in good:
@@ -396,7 +396,7 @@ def check_true_divide(res, ctx):
     arrays = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArrayNode"
+        if n.get("kind") == "ArrayCreate"
         and params_of(n).get("dims") == 2
         and params_of(n).get("dim_0") == 2
         and params_of(n).get("dim_1") == 3
@@ -405,14 +405,14 @@ def check_true_divide(res, ctx):
     ]
     if not arrays:
         reasons.append(
-            "no NumpyArrayNode with dims=2, dim_0=2, dim_1=3, fill_type=ones, dtype=int64; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArrayNode"])
+            "no ArrayCreate with dims=2, dim_0=2, dim_1=3, fill_type=ones, dtype=int64; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayCreate"])
         )
-    ariths = [n for n in nodes if n.get("kind") == "NumpyArithmeticNode"]
+    ariths = [n for n in nodes if n.get("kind") == "ArrayMath"]
     good_op = [n for n in ariths if params_of(n).get("op") == "True Divide (A / B)" and is_num(params_of(n).get("B"), 2)]
     if not good_op:
         reasons.append(
-            "no NumpyArithmeticNode with op exactly 'True Divide (A / B)' and B=2; saw "
+            "no ArrayMath with op exactly 'True Divide (A / B)' and B=2; saw "
             + str([fmt_node_summary(n) for n in ariths])
         )
     matched = False
@@ -424,7 +424,7 @@ def check_true_divide(res, ctx):
                 if not approx_equal(val, [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]], 1e-9):
                     reasons.append(f"arithmetic result is {val!r}, expected 2x3 array of 0.5")
     if arrays and good_op and not matched:
-        reasons.append("NumpyArrayNode 'array' is not wired to NumpyArithmeticNode input 'A'")
+        reasons.append("ArrayCreate 'array' is not wired to ArrayMath input 'A'")
     if not reasons and eval_errors(res):
         reasons.append(f"graph.evaluate errors: {eval_errors(res)}")
     return not reasons, reasons, {}
@@ -436,7 +436,7 @@ def check_sine_statistics(res, ctx):
     sigs = [
         n
         for n in nodes
-        if n.get("kind") == "NumpySignalGeneratorNode"
+        if n.get("kind") == "SignalGenerator1D"
         and str(params_of(n).get("signal_type")) == "sine"
         and params_of(n).get("n_samples") == 100
         and is_num(params_of(n).get("sample_rate"), 100)
@@ -445,8 +445,8 @@ def check_sine_statistics(res, ctx):
     ]
     if not sigs:
         reasons.append(
-            "no NumpySignalGeneratorNode with signal_type=sine, n_samples=100, sample_rate=100, frequency=1, amplitude=1; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpySignalGeneratorNode"])
+            "no SignalGenerator1D with signal_type=sine, n_samples=100, sample_rate=100, frequency=1, amplitude=1; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "SignalGenerator1D"])
         )
     saw_mean = False
     saw_std = False
@@ -496,7 +496,7 @@ def check_text_file_write(res, ctx):
     if extras:
         reasons.append(f"unexpected files written under the run directory: {extras}")
     nodes = nodes_of(res)
-    saver_nodes = [n for n in nodes if n.get("kind") in ("AdvancedTextSaverNode", "TextFileSaveNode")]
+    saver_nodes = [n for n in nodes if n.get("kind") in ("TextFileWriter", "SimpleTextWriter")]
     if not saver_nodes:
         reasons.append(
             "no text saver node in the final graph; kinds: "
@@ -554,16 +554,16 @@ def check_csv_load_display(res, ctx):
     nodes = nodes_of(res)
     loaders = []
     for n in nodes:
-        if n.get("kind") not in ("TextFileLoaderNode", "AdvancedTextLoaderNode"):
+        if n.get("kind") not in ("SimpleTextReader", "TextFileReader"):
             continue
         p = params_of(n)
-        path_val = p.get("internal_path") if n.get("kind") == "TextFileLoaderNode" else p.get("filepath")
+        path_val = p.get("internal_path") if n.get("kind") == "SimpleTextReader" else p.get("filepath")
         if norm_path(path_val) == fixture_norm:
             loaders.append(n)
     if not loaders:
         reasons.append(
             "no text loader node points at the fixture CSV; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") in ("TextFileLoaderNode", "AdvancedTextLoaderNode")])
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") in ("SimpleTextReader", "TextFileReader")])
         )
     display_found = False
     for loader in loaders:
@@ -576,11 +576,11 @@ def check_csv_load_display(res, ctx):
             if not dst_node:
                 continue
             if dst_node.get("kind") not in (
-                "GenericDisplayNode",
-                "MarkdownDisplayNode",
-                "CodeDisplayNode",
-                "TextBoxInputNode",
-                "CodeEditInputNode",
+                "GenericDisplay",
+                "MarkdownDisplay",
+                "CodeDisplay",
+                "TextBox",
+                "CodeEdit",
             ):
                 continue
             pieces = []
@@ -607,7 +607,7 @@ def check_excel_table_view(res, ctx):
     fixture = ctx["fixture_xlsx"]
     fixture_norm = norm_path(fixture)
     nodes = nodes_of(res)
-    readers = [n for n in nodes if n.get("kind") == "PolarsExcelReaderNode"]
+    readers = [n for n in nodes if n.get("kind") == "ExcelReader"]
     by_uid = {n.get("uid"): n for n in nodes}
 
     def reader_path(res, reader):
@@ -628,7 +628,7 @@ def check_excel_table_view(res, ctx):
     matching_readers = [n for n in readers if reader_path(res, n)]
     if not matching_readers:
         reasons.append(
-            "no PolarsExcelReaderNode pointing at the fixture workbook (path param or wired path input); saw "
+            "no ExcelReader pointing at the fixture workbook (path param or wired path input); saw "
             + str([fmt_node_summary(n) for n in readers])
         )
     table_found = False
@@ -642,7 +642,7 @@ def check_excel_table_view(res, ctx):
         for w in wires_from(res, reader["uid"], "table"):
             dst = w[2]
             dst_node = next((n for n in nodes if n.get("uid") == dst), None)
-            if not dst_node or dst_node.get("kind") != "PolarsTableViewNode":
+            if not dst_node or dst_node.get("kind") != "TableView":
                 continue
             displays = dst_node.get("displays") or {}
             blob = " ".join(str(v) for v in displays.values())
@@ -651,9 +651,9 @@ def check_excel_table_view(res, ctx):
             ):
                 table_found = True
             else:
-                reasons.append(f"PolarsTableViewNode displays do not show a table: {list(displays)}")
+                reasons.append(f"TableView displays do not show a table: {list(displays)}")
     if readers and not table_found:
-        reasons.append("no PolarsTableViewNode wired from the reader's table output displays the table")
+        reasons.append("no TableView wired from the reader's table output displays the table")
     if not reasons and eval_errors(res):
         reasons.append(f"graph.evaluate errors: {eval_errors(res)}")
     return not reasons, reasons, {}
@@ -665,7 +665,7 @@ def check_two_step_arithmetic(res, ctx):
     arrays = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArrayNode"
+        if n.get("kind") == "ArrayCreate"
         and params_of(n).get("dims") == 2
         and params_of(n).get("dim_0") == 2
         and params_of(n).get("dim_1") == 2
@@ -674,32 +674,32 @@ def check_two_step_arithmetic(res, ctx):
     ]
     if not arrays:
         reasons.append(
-            "no NumpyArrayNode with dims=2, dim_0=2, dim_1=2, fill_type=ones, dtype=int64; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArrayNode"])
+            "no ArrayCreate with dims=2, dim_0=2, dim_1=2, fill_type=ones, dtype=int64; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayCreate"])
         )
     adds = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArithmeticNode"
+        if n.get("kind") == "ArrayMath"
         and params_of(n).get("op") == "Add (A + B)"
         and is_num(params_of(n).get("B"), 3)
     ]
     muls = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArithmeticNode"
+        if n.get("kind") == "ArrayMath"
         and params_of(n).get("op") == "Multiply (A * B)"
         and is_num(params_of(n).get("B"), 2)
     ]
     if not adds:
         reasons.append(
-            "no NumpyArithmeticNode with op 'Add (A + B)' and B=3; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArithmeticNode"])
+            "no ArrayMath with op 'Add (A + B)' and B=3; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayMath"])
         )
     if not muls:
         reasons.append(
-            "no NumpyArithmeticNode with op 'Multiply (A * B)' and B=2; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArithmeticNode"])
+            "no ArrayMath with op 'Multiply (A * B)' and B=2; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayMath"])
         )
     matched = False
     for a in arrays:
@@ -728,7 +728,7 @@ def check_unary_sqrt(res, ctx):
     arrays = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyArrayNode"
+        if n.get("kind") == "ArrayCreate"
         and params_of(n).get("dims") == 2
         and params_of(n).get("dim_0") == 1
         and params_of(n).get("dim_1") == 4
@@ -738,18 +738,18 @@ def check_unary_sqrt(res, ctx):
     ]
     if not arrays:
         reasons.append(
-            "no NumpyArrayNode with dims=2, dim_0=1, dim_1=4, fill_type=full, fill_value=4, dtype=float64; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyArrayNode"])
+            "no ArrayCreate with dims=2, dim_0=1, dim_1=4, fill_type=full, fill_value=4, dtype=float64; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayCreate"])
         )
     unaries = [
         n
         for n in nodes
-        if n.get("kind") == "NumpyUnaryMathNode" and str(params_of(n).get("op")) == "Sqrt"
+        if n.get("kind") == "ArrayFunction" and str(params_of(n).get("op")) == "Sqrt"
     ]
     if not unaries:
         reasons.append(
-            "no NumpyUnaryMathNode with op 'Sqrt'; saw "
-            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "NumpyUnaryMathNode"])
+            "no ArrayFunction with op 'Sqrt'; saw "
+            + str([fmt_node_summary(n) for n in nodes if n.get("kind") == "ArrayFunction"])
         )
     matched = False
     for a in arrays:
@@ -760,7 +760,7 @@ def check_unary_sqrt(res, ctx):
                 if not approx_equal(val, [[2.0, 2.0, 2.0, 2.0]], 1e-9):
                     reasons.append(f"sqrt result is {val!r}, expected 1x4 array of 2.0")
     if arrays and unaries and not matched:
-        reasons.append("NumpyArrayNode 'array' is not wired to NumpyUnaryMathNode input 'A'")
+        reasons.append("ArrayCreate 'array' is not wired to ArrayFunction input 'A'")
     if not reasons and eval_errors(res):
         reasons.append(f"graph.evaluate errors: {eval_errors(res)}")
     return not reasons, reasons, {}

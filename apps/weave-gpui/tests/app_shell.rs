@@ -12,7 +12,7 @@
 //!   only the app bar;
 //! * every mirrored surface is a panel of its own, drawn from the graph's
 //!   forms, so a parameter edited there commits, `Run` evaluates, a
-//!   `MarkdownDisplayNode`'s display updates and a `TextFileSaveNode`'s
+//!   `MarkdownDisplay`'s display updates and a `SimpleTextWriter`'s
 //!   `Action` button writes its file;
 //! * a two-section app (`--auto-surface`'s `inputs` + `outputs`) is a
 //!   two-pane horizontal split, each section stacked in `order`;
@@ -115,18 +115,18 @@ fn mirrored_compute_action_and_display_app(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&dir).expect("a temporary directory");
     let target = dir.join("saved.txt");
 
-    // A mirrored pure-compute graph: a StringInputNode, a TextFileSaveNode
-    // wired from it with a file to write, and a MarkdownDisplayNode of the
+    // A mirrored pure-compute graph: a TextInput, a SimpleTextWriter
+    // wired from it with a file to write, and a MarkdownDisplay of the
     // same text (M7.2's "inputs + Action saver + Display").
     let mut client = Local::native();
-    let input = add(&mut client, "StringInputNode", [40.0, 40.0], json!({ "internal_text": "first" }));
+    let input = add(&mut client, "TextInput", [40.0, 40.0], json!({ "internal_text": "first" }));
     let save = add(
         &mut client,
-        "TextFileSaveNode",
+        "SimpleTextWriter",
         [40.0, 240.0],
         json!({ "filepath": target.display().to_string() }),
     );
-    let display = add(&mut client, "MarkdownDisplayNode", [40.0, 440.0], json!({}));
+    let display = add(&mut client, "MarkdownDisplay", [40.0, 440.0], json!({}));
     wire(&mut client, &input, "text", &save, "text");
     wire(&mut client, &input, "text", &display, "markdown");
 
@@ -156,7 +156,7 @@ fn mirrored_compute_action_and_display_app(cx: &mut TestAppContext) {
     }
     assert!(s.view.read_with(&s.vcx, |w, _| w.app_config().is_some()), "the window is the app");
 
-    // The StringInputNode's parameter edited through the mirrored form: the
+    // The TextInput's parameter edited through the mirrored form: the
     // graph holds the new text.
     let text = field_of(&mut s, &input, "internal_text");
     s.view.update(&mut s.vcx, |w, cx| w.edit_field(&input, &text, json!("Hello compiled app"), cx));
@@ -205,9 +205,9 @@ fn two_pane_auto_surface_layout_and_section_order(cx: &mut TestAppContext) {
     // `--auto-surface`'s two-pane form: the inputs on the left, the displays
     // on the right, each in its own section's order.
     let mut client = Local::native();
-    let first = add(&mut client, "StringInputNode", [40.0, 40.0], json!({ "internal_text": "one" }));
-    let second = add(&mut client, "StringInputNode", [40.0, 240.0], json!({ "internal_text": "two" }));
-    let display = add(&mut client, "MarkdownDisplayNode", [40.0, 440.0], json!({}));
+    let first = add(&mut client, "TextInput", [40.0, 40.0], json!({ "internal_text": "one" }));
+    let second = add(&mut client, "TextInput", [40.0, 240.0], json!({ "internal_text": "two" }));
+    let display = add(&mut client, "MarkdownDisplay", [40.0, 440.0], json!({}));
     wire(&mut client, &first, "text", &display, "markdown");
 
     // The surfaces are given out of order on purpose: the app sorts them by
@@ -296,7 +296,7 @@ fn sets_since(calls: &Calls, from: usize, name: &str) -> usize {
 #[gpui_kit::test]
 fn a_frame_commits_nothing_in_a_compiled_app_either(cx: &mut TestAppContext) {
     let mut client = Local::native();
-    let input = add(&mut client, "StringInputNode", [40.0, 40.0], json!({ "internal_text": "first" }));
+    let input = add(&mut client, "TextInput", [40.0, 40.0], json!({ "internal_text": "first" }));
     let config = AppShellConfig {
         title: "Typed".into(),
         surfaces: vec![AppSurface { uid: input.clone(), title: "Text".into(), section: None, order: 0 }],

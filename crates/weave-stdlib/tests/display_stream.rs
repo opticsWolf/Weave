@@ -1,8 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `GenericDisplayNode`'s streamed preview (M8 carry-over): V6's
-//! `GenericDisplayNode.on_stream` showed an upstream node's chunks while it
+//! `GenericDisplay`'s streamed preview (M8 carry-over): V6's
+//! `GenericDisplay.on_stream` showed an upstream node's chunks while it
 //! still computed, and the native node does the same through
 //! [`weave_core::node::Hooks::on_stream`] (§17.2).
 //!
@@ -21,11 +21,11 @@ use weave_stdlib::display::{GenericDisplay, convert};
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");
 
-/// The catalog's `GenericDisplayNode`, added as a session adds it: V6's
+/// The catalog's `GenericDisplay`, added as a session adds it: V6's
 /// declaration carrying V6's kernel.
 fn display_node(eng: &mut Engine) -> NodeId {
     let catalog = weave_stdlib::catalog();
-    let entry = catalog.get("GenericDisplayNode").expect("the catalog carries GenericDisplayNode");
+    let entry = catalog.get("GenericDisplay").expect("the catalog carries GenericDisplay");
     eng.add_node(&entry.spec, (entry.make)())
 }
 
@@ -124,7 +124,7 @@ fn live_stream_on_data_updates_display_mid_run() {
 
 #[test]
 fn stream_on_other_port_is_ignored() {
-    let hooks = GenericDisplay.hooks().expect("GenericDisplayNode has hooks for its preview");
+    let hooks = GenericDisplay.hooks().expect("GenericDisplay has hooks for its preview");
     assert!(hooks.wants_stream(), "the engine forwards chunks to it");
     assert!(!hooks.wants_finished(), "it has no after-run hook");
     assert!(!hooks.wants_pulse(), "an exec wire keeps the default handling");
@@ -153,9 +153,9 @@ fn stream_on_other_port_is_ignored() {
 #[test]
 fn existing_v6_session_unaffected() {
     // What a node saves is V6's: the hook added here is main-thread only, so
-    // a V6 session's `GenericDisplayNode` state still matches the manifest.
+    // a V6 session's `GenericDisplay` state still matches the manifest.
     let manifest: Json = serde_json::from_str(MANIFEST).unwrap();
-    for kind in ["GenericDisplayNode", "TypeAdapterNode"] {
+    for kind in ["GenericDisplay", "DetectType"] {
         let decl = weave_stdlib::declaration(kind);
         let recorded = manifest["classes"][kind]["declaration_signature"].as_str();
         assert_eq!(recorded, Some(decl.signature().as_str()), "{kind}: saved state is unchanged");
@@ -188,7 +188,7 @@ fn existing_v6_session_unaffected() {
 
     // The `TypeAdapter` still types its input from the value, unchanged.
     let adapter = eng.add_node(
-        &weave_stdlib::catalog().get("TypeAdapterNode").expect("the catalog carries TypeAdapterNode").spec,
+        &weave_stdlib::catalog().get("DetectType").expect("the catalog carries DetectType").spec,
         Box::new(weave_stdlib::display::TypeAdapter),
     );
     eng.evaluate(adapter).unwrap();

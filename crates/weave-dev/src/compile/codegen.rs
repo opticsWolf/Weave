@@ -12,8 +12,8 @@
 //!
 //! Two invariants shape every line emitted here:
 //!
-//! * **Only what the graph needs.** A `weave-stdlib` + `weave-numpy` graph
-//!   gets a `Cargo.toml` naming neither `weave-polars`, `veil-kernels`,
+//! * **Only what the graph needs.** A `weave-stdlib` + `weave-nodes-array` graph
+//!   gets a `Cargo.toml` naming neither `weave-nodes-table`, `veil-kernels`,
 //!   a plugin set's code, GPUI nor Python (§9.5).
 //! * **No `.weave` file at runtime.** Parameters, saved kernel state,
 //!   dynamic facts and the node states all travel in `graph_spec.json`, so
@@ -323,8 +323,8 @@ fn suite_deps(ws: &Path) -> Vec<(Suite, String)> {
     let ws = normalize_text(ws);
     vec![
         (Suite::Stdlib, format!("weave-stdlib = {{ path = \"{ws}/crates/weave-stdlib\" }}")),
-        (Suite::Numpy, format!("weave-numpy = {{ path = \"{ws}/crates/weave-numpy\" }}")),
-        (Suite::Polars, format!("weave-polars = {{ path = \"{ws}/plugins/weave-polars\" }}")),
+        (Suite::Array, format!("weave-nodes-array = {{ path = \"{ws}/crates/weave-nodes-array\" }}")),
+        (Suite::Table, format!("weave-nodes-table = {{ path = \"{ws}/crates/weave-nodes-table\" }}")),
         (Suite::Veil, format!("veil-kernels = {{ path = \"{ws}/plugins/veil-kernels\" }}")),
     ]
 }
@@ -339,11 +339,11 @@ fn engine_run_source(plan: &CompilePlan) -> Result<String, String> {
     if suites.contains(&Suite::Stdlib) {
         catalog.push_str("    for entry in weave_stdlib::entries() {\n        catalog.add(entry);\n    }\n");
     }
-    if suites.contains(&Suite::Numpy) {
-        catalog.push_str("    weave_numpy::register(&mut catalog);\n");
+    if suites.contains(&Suite::Array) {
+        catalog.push_str("    weave_nodes_array::register(&mut catalog);\n");
     }
-    if suites.contains(&Suite::Polars) {
-        catalog.push_str("    weave_polars::register(&mut catalog);\n");
+    if suites.contains(&Suite::Table) {
+        catalog.push_str("    weave_nodes_table::register(&mut catalog);\n");
     }
     if suites.contains(&Suite::Veil) {
         catalog.push_str("    for entry in veil_kernels::entries() {\n        catalog.add(entry);\n    }\n");
@@ -366,7 +366,7 @@ fn engine_run_source(plan: &CompilePlan) -> Result<String, String> {
     source = source.replace("{{CATALOG}}", &catalog);
     source = source.replace("{{TYPES}}", &types);
     source = source.replace("{{RUN}}", &run);
-    if plan.suites.contains(&Suite::Polars) {
+    if plan.suites.contains(&Suite::Table) {
         source = source.replace("{{FRAME}}", FRAME_TYPED);
         source = source.replace("{{FRAME_FN}}", FRAME_FN_TYPED);
     } else {
@@ -728,9 +728,9 @@ fn table_to_json(t: &dyn Table) -> Json {
 }
 {{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{APP}}"#;
 
-/// The `weave-polars` hook in `value_to_json`: a frame keeps its cells'
+/// The `weave-nodes-table` hook in `value_to_json`: a frame keeps its cells'
 /// types, so an output reads back bit for bit.
-const FRAME_TYPED: &str = "            if let Some(frame) = weave_polars::frame::Frame::of(v) {
+const FRAME_TYPED: &str = "            if let Some(frame) = weave_nodes_table::frame::Frame::of(v) {
                 return frame_json(frame);
             }
 ";
@@ -738,12 +738,12 @@ const FRAME_TYPED: &str = "            if let Some(frame) = weave_polars::frame:
 /// A plain table has no types to keep: `Table::cell_text` is what it shows.
 const FRAME_PLAIN: &str = "";
 
-/// `frame_json`: a `weave-polars` frame as `{__weave_type, columns, dtypes,
+/// `frame_json`: a `weave-nodes-table` frame as `{__weave_type, columns, dtypes,
 /// rows}` with its cells as their own values.
 const FRAME_FN_TYPED: &str = r#"
-/// A `weave-polars` frame as `{__weave_type, columns, dtypes, rows}`, each
+/// A `weave-nodes-table` frame as `{__weave_type, columns, dtypes, rows}`, each
 /// cell as its own value -- a null cell as `null`.
-fn frame_json(frame: &weave_polars::frame::Frame) -> Json {
+fn frame_json(frame: &weave_nodes_table::frame::Frame) -> Json {
     let rows = frame.height();
     let columns = frame.names().to_vec();
     let dtypes: Vec<String> = frame.columns().iter().map(|c| c.dtype().to_string()).collect();
@@ -764,7 +764,7 @@ fn frame_json(frame: &weave_polars::frame::Frame) -> Json {
 }
 "#;
 
-/// Without `weave-polars` there is no frame to recognise.
+/// Without `weave-nodes-table` there is no frame to recognise.
 const FRAME_FN_PLAIN: &str = "";
 
 /// The conversions between the core's values and the plugin SDK's.
@@ -1734,7 +1734,7 @@ const FN_SOURCE: &str = r##"// Copyright (c) 2026 opticsWolf
 //!
 //! One function, `{{LIB}}`, whose arguments are the graph's boundary
 //! inputs and whose answer is its boundary outputs -- so the component
-//! drops into a `WasmFunctionNode` and into Silk's `ToolLoader` alike.
+//! drops into a `WasmFunction` and into Silk's `ToolLoader` alike.
 
 #![allow(dead_code, unused_imports, unused_mut, unused_variables)]
 
@@ -2072,11 +2072,11 @@ pub fn catalog_for(plan: &CompilePlan) -> Catalog {
             catalog.add(entry);
         }
     }
-    if suites.contains(&Suite::Numpy) {
-        weave_numpy::register(&mut catalog);
+    if suites.contains(&Suite::Array) {
+        weave_nodes_array::register(&mut catalog);
     }
-    if suites.contains(&Suite::Polars) {
-        weave_polars::register(&mut catalog);
+    if suites.contains(&Suite::Table) {
+        weave_nodes_table::register(&mut catalog);
     }
     if suites.contains(&Suite::Veil) {
         for entry in veil_kernels::entries() {
@@ -2091,7 +2091,7 @@ pub fn catalog_for(plan: &CompilePlan) -> Catalog {
 pub fn value_to_json(value: &Value) -> Json {
     match value {
         Value::Opaque(opaque) => {
-            if let Some(frame) = weave_polars::frame::Frame::of(value) {
+            if let Some(frame) = weave_nodes_table::frame::Frame::of(value) {
                 return frame_json(frame);
             }
             match opaque.as_table() {
@@ -2103,9 +2103,9 @@ pub fn value_to_json(value: &Value) -> Json {
     }
 }
 
-/// A `weave-polars` frame as `{__weave_type, columns, dtypes, rows}`, each
+/// A `weave-nodes-table` frame as `{__weave_type, columns, dtypes, rows}`, each
 /// cell as its own value -- a null cell as `null`.
-pub fn frame_json(frame: &weave_polars::frame::Frame) -> Json {
+pub fn frame_json(frame: &weave_nodes_table::frame::Frame) -> Json {
     let rows = frame.height();
     let columns = frame.names().to_vec();
     let dtypes: Vec<String> = frame.columns().iter().map(|c| c.dtype().to_string()).collect();

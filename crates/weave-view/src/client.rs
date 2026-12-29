@@ -230,7 +230,7 @@ pub struct Local {
 impl Local {
     /// A document over the kinds this build's host enables: `weave-control`
     /// names no catalog of its own, so `weave-host`'s full catalog (the
-    /// standard library, the NumPy and Polars suites, the WASM Function node)
+    /// standard library, the array and table suites, the WASM Function node)
     /// is there when something in the graph asked for it, and the core's
     /// kernels are what a shell that links only `weave-view` gets. The front
     /// end's own session serves `weave-control 1.1-draft` too

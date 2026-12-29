@@ -14,8 +14,8 @@ weave-component = { path = "../weave-component" }
 # kernels. These crates only use `weave-lint` as a dev-dependency, so the
 # dependency graph stays acyclic outside tests.
 weave-stdlib = { path = "../weave-stdlib" }
-weave-numpy = { path = "../weave-numpy" }
-weave-polars = { path = "../../plugins/weave-polars" }
+weave-nodes-array = { path = "../weave-nodes-array" }
+weave-nodes-table = { path = "../weave-nodes-table" }
 serde.workspace = true
 serde_json.workspace = true
 

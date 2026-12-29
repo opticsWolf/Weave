@@ -95,7 +95,7 @@ fn host() -> Host {
     )
     .unwrap();
     let mut h = Host::new(info, Grants::in_memory());
-    h.claim_host_kinds(&["PythonArithmeticNode".into()]).unwrap();
+    h.claim_host_kinds(&["ScalarMath".into()]).unwrap();
     h
 }
 
@@ -159,7 +159,7 @@ fn a_set_that_fails_late_leaves_nothing_registered() {
     // Requires a set that is refused.
     tmp.set("user", &set("user", "requires = [\"half\"]", &python("user.nodes", "user")));
     let mut p = Fake { fail_start: Some("half.b".into()), ..Fake::default() }
-        .with("thief.nodes", vec![decl("PythonArithmeticNode", &[]), decl("ThiefNode", &[])])
+        .with("thief.nodes", vec![decl("ScalarMath", &[]), decl("ThiefNode", &[])])
         .with("broken.nodes", vec![decl("not a kind", &[])])
         .with("half.a", vec![decl("HalfNode", &[])])
         .with("user.nodes", vec![decl("UserNode", &[])]);
@@ -185,7 +185,7 @@ fn a_set_that_fails_late_leaves_nothing_registered() {
     }
     assert!(!p.log.iter().any(|l| l.starts_with("register")), "{:?}", p.log);
     assert_eq!(h.owner("ThiefNode"), None, "all or nothing");
-    assert_eq!(h.owner("PythonArithmeticNode"), Some("weave"));
+    assert_eq!(h.owner("ScalarMath"), Some("weave"));
     assert!(h.loaded.is_empty());
 }
 

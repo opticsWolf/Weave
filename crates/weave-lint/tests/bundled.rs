@@ -15,9 +15,9 @@ fn root() -> PathBuf {
 fn declaration_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for dir in [
-        "crates/weave-numpy/declarations",
+        "crates/weave-nodes-array/declarations",
         "crates/weave-stdlib/declarations",
-        "plugins/weave-polars/declarations",
+        "crates/weave-nodes-table/declarations",
     ] {
         for entry in std::fs::read_dir(root().join(dir)).unwrap() {
             let path = entry.unwrap().path();

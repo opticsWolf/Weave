@@ -18,9 +18,9 @@ weave-control = { path = "../weave-control", features = ["plugins-wasm", "full-c
 weave-core = { path = "../weave-core" }
 weave-lint = { path = "../weave-lint" }
 weave-lint-rust = { path = "../weave-lint-rust" }
-weave-numpy = { path = "../weave-numpy" }
+weave-nodes-array = { path = "../weave-nodes-array" }
 weave-plugin = { path = "../weave-plugin" }
-weave-polars = { path = "../../plugins/weave-polars" }
+weave-nodes-table = { path = "../weave-nodes-table" }
 weave-provider = { path = "../weave-provider" }
 weave-stdlib = { path = "../weave-stdlib" }
 veil-kernels = { path = "../../plugins/veil-kernels" }

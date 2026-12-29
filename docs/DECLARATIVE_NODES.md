@@ -29,7 +29,7 @@ from weave.spec import (NodeDef, Execution, Input, Output,
                         Choice, Float, Display, Separator)
 
 @register_node
-class NumpyArithmeticNode(NodeDef):
+class ArrayMath(NodeDef):
     node_class:       ClassVar[str] = "NumPy"
     node_subclass:    ClassVar[str] = "Math"
     node_name:        ClassVar[Optional[str]] = "Array Arithmetic"
@@ -128,14 +128,14 @@ Action handlers and `on_finished(self, ui)` receive `ui`:
 - `set_label(action, text)`
 - `set_busy(flag)`
 - `cached(port)`
-- `pulse(port, payload=None)`: fire an `exec` output. Each node wired to it gets the default `on_pulse`: a manual node runs, any other node is marked dirty. `AdvancedTextSaverNode` pulses `on_saved` from `on_finished` after a write.
+- `pulse(port, payload=None)`: fire an `exec` output. Each node wired to it gets the default `on_pulse`: a manual node runs, any other node is marked dirty. `TextFileWriter` pulses `on_saved` from `on_finished` after a write.
 
 Never call these from `compute()`.
 
 ### Optional hooks
 
 - `on_finished(self, ui)`: main thread, after a successful run.
-- `on_stream(self, port, value, ui)`: main thread, when an upstream node streams a preview (`ctx.stream`) into input `port`. Show it with `ui.display`; the real value still arrives through `compute()`. Without it, the host writes the preview into the control of the port's name. `GenericDisplayNode` shows streamed values this way. The headless engine delivers no streams; `SpecHeadlessNode.on_upstream_stream` calls the hook directly.
+- `on_stream(self, port, value, ui)`: main thread, when an upstream node streams a preview (`ctx.stream`) into input `port`. Show it with `ui.display`; the real value still arrives through `compute()`. Without it, the host writes the preview into the control of the port's name. `GenericDisplay` shows streamed values this way. The headless engine delivers no streams; `SpecHeadlessNode.on_upstream_stream` calls the hook directly.
 - `cleanup(self)`: node deleted.
 - `get_state(self)` / `set_state(self, state)`: extra runtime state kept on `self`. Control values are saved automatically. Changing this shape is a state change: declare `node_state_api` (WV520).
 - `__init__(self)` with no arguments: per-node runtime state, for example `self.timer_state`.
@@ -157,7 +157,7 @@ Many nodes change shape at runtime. A declarative node does not add or remove an
 
 ```python
 @register_node
-class MultiFloatOutputNode(NodeDef):
+class MultiFloat(NodeDef):
     inputs   = (Input("count", "int"),)
     controls = (Int("count", "Count", default=2, minimum=1, maximum=32),
                 Separator(),
@@ -242,7 +242,7 @@ Also at import:
 ## Identity and compatibility
 
 - `@register_node` on a `NodeDef` registers the **generated canvas class**. It has the definition's name and module, so the registry, the serializer (`class`, `suite`), hot reload and saved graphs see the same identity as a hand-written class of that name. Widget names equal control names, so `widget_data` is unchanged.
-- The decorated **module name stays bound to the definition**. Code that built a canvas node directly with `CountdownTimerNode()` now uses `weave.spec.registration.canvas_class(CountdownTimerNode)()` or `NODE_REGISTRY.get_node_class("CountdownTimerNode")()`. `tests/test_bulk_restore.py` is the one place that needed this.
+- The decorated **module name stays bound to the definition**. Code that built a canvas node directly with `CountdownTimer()` now uses `weave.spec.registration.canvas_class(CountdownTimer)()` or `NODE_REGISTRY.get_node_class("CountdownTimer")()`. `tests/test_bulk_restore.py` is the one place that needed this.
 - Without PySide6, `@register_node` registers the definition itself, so headless tools can still enumerate a suite.
 - `tests/data/legacy_pilot_graph.json` was saved by the **hand-written** pilot implementations. `tests/test_spec_nodes.py` loads it into the declarative ones and asserts that every value, wire, title and identity survives and that a re-save is identical.
 
@@ -252,7 +252,7 @@ Also at import:
 from weave.engine.headless import HeadlessNode, connect
 from weave.spec.headless import instantiate
 
-node = instantiate(NumpyArithmeticNode)
+node = instantiate(ArrayMath)
 node.set_param("op", "Multiply (A * B)")
 connect(source.output("out"), node.input("A"))
 node.request_data("result")
@@ -268,7 +268,7 @@ node.click("btn_start_pause")    # press an Action
 
 - Port, datatype, `compute()`, version and state-signature rules apply unchanged.
 - Rules about code the host now writes (`rules.SPEC_EXEMPT`: WV102, WV111–WV117, WV120, WV501–WV508, WV512–WV514) do not apply.
-- A class deriving from a project-local `NodeDef` subclass (for example `MultiFloatOutputNode(_MultiOutputBase)`) is declarative too, and inherits the declarations it does not repeat.
+- A class deriving from a project-local `NodeDef` subclass (for example `MultiFloat(_MultiOutputBase)`) is declarative too, and inherits the declarations it does not repeat.
 - WV303 (poll for cancellation) applies only to **threaded** declarative nodes, since nothing can cancel a main-thread run.
 - For a dynamic node, the state signature includes fingerprints of `structure()`, `facts()` and `legacy_facts()`, since that code decides which controls get saved. Editing them is a conscious manifest change, the same as a custom `get_state`.
 - Converting the pilots changed no persisted payload; `tests/data/legacy_*.json` load byte-identical `widget_data`.
@@ -293,14 +293,14 @@ node.click("btn_start_pause")    # press an Action
 
 | node | file | exercises |
 |---|---|---|
-| `PythonArithmeticNode`, `PythonUnaryMathNode` | `library/python_math.py` | threaded, `Choice`, input-backing `Float`, `Display` |
-| `NumpyArithmeticNode` | `plugins/numpy/nodes/arithmetic.py` | widget type ≠ port type (float control backing an `ndarray` port) |
-| `NumpyRange1DNode`, `NumpyRange2DNode` | `plugins/numpy/nodes/range.py` | `(label, value)` choices, `Int`, `Heading`, `show_when` |
-| `CountdownTimerNode` | `library/countdown_timer.py` | manual threaded, `Action`, enable/relabel, streams, `Progress`, `on_finished`, runtime state |
+| `ScalarMath`, `ScalarFunction` | `library/python_math.py` | threaded, `Choice`, input-backing `Float`, `Display` |
+| `ArrayMath` | `plugins/numpy/nodes/arithmetic.py` | widget type ≠ port type (float control backing an `ndarray` port) |
+| `ArrayRange1D`, `ArrayRange2D` | `plugins/numpy/nodes/range.py` | `(label, value)` choices, `Int`, `Heading`, `show_when` |
+| `CountdownTimer` | `library/countdown_timer.py` | manual threaded, `Action`, enable/relabel, streams, `Progress`, `on_finished`, runtime state |
 | `MultiFloat/Int/Text/BoolOutputNode` | `library/multi_output.py` | **dynamic, count** (control or upstream), inherited base definition |
-| `AdvancedPathNode` | `library/advanced_paths.py` | **dynamic, mode**: a port table per mode |
-| `NumpyArraySlicerNode` | `plugins/numpy/nodes/slicer.py` | **dynamic, data**: controls from the array's shape, ranges follow sizes, per-dimension `show_when` |
-| `TypeAdapterNode` | `library/type_adapter.py` | **dynamic, type**: output retyped in place |
+| `PathOperations` | `library/advanced_paths.py` | **dynamic, mode**: a port table per mode |
+| `ArraySlice` | `plugins/numpy/nodes/slicer.py` | **dynamic, data**: controls from the array's shape, ranges follow sizes, per-dimension `show_when` |
+| `DetectType` | `library/type_adapter.py` | **dynamic, type**: output retyped in place |
 
 Behaviour notes:
 
@@ -309,12 +309,12 @@ Behaviour notes:
 - The unused `result_changed` / `array_changed` / `values_changed` signals are gone; nothing connected to them.
 - **Slicer fix.** Its per-dimension Index / Start / Stop / Step values never reached `compute()`: they were registered `BIDIRECTIONAL` with no input ports, which the engine never reads, so "Index 3" returned element 0. They are now node-local controls and work. They are not input ports; that would be a one-line change if wanted.
 - **Type adapter.** The output is retyped in place, so a downstream wire survives a type change whenever the new type can still feed it. The old node dropped it on every change. Bools still report `"float"`, as before.
-- **Combo values (framework fix).** `widgetcore.adapter.generic_set` treated any `int` as an index, and `True` is an `int`. Writing `True` to a `("True", True), ("False", False)` combo selected "False", so `MultiBoolOutputNode` values flipped on every load, and int-valued choices whose values are not their indices could not be restored. It now matches item data first (type-strictly), then a plain int as an index, then text.
+- **Combo values (framework fix).** `widgetcore.adapter.generic_set` treated any `int` as an index, and `True` is an `int`. Writing `True` to a `("True", True), ("False", False)` combo selected "False", so `MultiBoolean` values flipped on every load, and int-valued choices whose values are not their indices could not be restored. It now matches item data first (type-strictly), then a plain int as an index, then text.
 
 ## Next
 
 - **Static-port nodes using only supported widgets.** About 41 more: `basic`, `basic_converter`, `list_generators`, `paths`, most of the numpy plugin.
-- **Remaining dynamic nodes.** `NumpyArrayNode` and `range_nd` are the count pattern (per-dimension ports and controls) and convert like `multi_output`. `weave/plugins/numpy/DYNAMIC_PORTS_CHECK.md` lists what is broken in them today. Converting them addresses causes 1–5 there by construction: a wired `dims` drives the structure, one clamp is shared, rows are keyed rather than inserted at `rowCount() - 2`, ports and bindings change together, and undo returns wires and values.
+- **Remaining dynamic nodes.** `ArrayCreate` and `range_nd` are the count pattern (per-dimension ports and controls) and convert like `multi_output`. `weave/plugins/numpy/DYNAMIC_PORTS_CHECK.md` lists what is broken in them today. Converting them addresses causes 1–5 there by construction: a wired `dims` drives the structure, one clamp is shared, rows are keyed rather than inserted at `rowCount() - 2`, ports and bindings change together, and undo returns wires and values.
 - **Undo of shape changes.** Undo works through value undo plus parking, which is session-only. Parked wires do not survive a save. A first-class "structure changed" undo command is possible if needed.
 - **Port order.** Ports that a shape *adds* go at the end of their side. Removals are typically trailing, so this matches the old nodes, but a structure that inserts ports in the middle would see them appended.
 - **New control kinds** for the remaining 23 nodes: path picker, multi-line text, code editor, markdown, table view, plot, file tree, folder list. Each needs a semantic spec (what the value is) plus a renderer entry. Plot and table are *displays of output data* and belong with a "view" concept, not as editable controls.

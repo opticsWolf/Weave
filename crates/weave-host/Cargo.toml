@@ -12,8 +12,8 @@ rust-version.workspace = true
 publish = false
 
 [features]
-# What a native host serves, on by default: the standard library, the NumPy and
-# Polars suites and the WASM Function node (`weave-control`'s `full-catalog`).
+# What a native host serves, on by default: the standard library, the array and
+# table suites and the WASM Function node (`weave-control`'s `full-catalog`).
 # `weave-control` itself defaults to no catalog at all, so a consumer that only
 # needs the contract (`weave-view`'s `local` client) links none of it; the
 # choice of kinds belongs here, in the crate that opens a session.

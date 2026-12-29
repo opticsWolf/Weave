@@ -22,7 +22,7 @@ sys.path.insert(0, os.getcwd())
 
 from weave.engine.headless import HeadlessNode, connect, run_graph  # noqa: E402
 from weave.engine.rust_backend import RustGraph  # noqa: E402
-from weave.library.python_math import PythonArithmeticNode  # noqa: E402
+from weave.library.python_math import ScalarMath  # noqa: E402
 from weave.spec.headless import instantiate  # noqa: E402
 
 
@@ -40,7 +40,7 @@ def chain_python(n):
     src.set_output("out", 1.0)
     nodes, last, port = [src], src, "out"
     for _ in range(n):
-        node = instantiate(PythonArithmeticNode)
+        node = instantiate(ScalarMath)
         node.set_param("op", "Add (A + B)")
         connect(last.output(port), node.input("A"))
         nodes.append(node)
@@ -53,7 +53,7 @@ def chain_rust(n, native):
     src = g.add_source(["out"], {"out": 1.0})
     last, port = src, "out"
     for _ in range(n):
-        node = g.add(PythonArithmeticNode)
+        node = g.add(ScalarMath)
         node.set_param("op", "Add (A + B)")
         g.connect(last, port, node, "A")
         last, port = node, "result"

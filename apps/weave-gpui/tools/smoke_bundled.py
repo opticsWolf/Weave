@@ -209,7 +209,7 @@ def evaluate(app, plugins, session, out):
         fail(f"not every node computed: {report}")
     # constant -> SmokeGain -> + 10: 2 * 3 + 10 and 5 * 4 + 10.
     kinds = {n["id"]: n["class"] for n in json.loads(Path(out).read_text(encoding="utf-8"))["nodes"]}
-    sums = sorted(v.get("result") for uid, v in values.items() if kinds.get(uid) == "PythonArithmeticNode")
+    sums = sorted(v.get("result") for uid, v in values.items() if kinds.get(uid) == "ScalarMath")
     if sums != [16.0, 30.0]:
         fail(f"the chains computed {sums}, not [16.0, 30.0]")
     pids = [v.get("pid") for uid, v in values.items() if kinds.get(uid) == "SmokePid"]

@@ -421,7 +421,7 @@ fn a_kernel_with_state_saves_it() {
 }
 
 /// Written by `weave.engine.serializer.save_graph_file` from a Python
-/// headless graph (a plain source, PythonArithmeticNode, PythonUnaryMathNode).
+/// headless graph (a plain source, ScalarMath, ScalarFunction).
 #[test]
 fn a_graph_saved_by_python_runs_here() {
     let data: serde_json::Value = serde_json::from_str(include_str!("data/python_saved_graph.json")).unwrap();

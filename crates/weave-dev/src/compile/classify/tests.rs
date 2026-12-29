@@ -51,18 +51,18 @@ fn the_class_table_covers_the_plans_suites() {
     let classes = classes();
     let suite = |class: &str| classes.get(class).map(|info| info.suite);
     // Core (§ Stage 2, suite ownership).
-    for class in ["Constant", "BusyWork", "SlowTask", "PythonArithmeticNode", "PythonUnaryMathNode"] {
+    for class in ["Constant", "BusyWork", "SlowTask", "ScalarMath", "ScalarFunction"] {
         assert_eq!(suite(class), Some(Suite::Core), "{class}");
     }
     assert_eq!(classes.get("Constant").map(|i| i.kind), Some("weave.core.constant"));
-    assert_eq!(classes.get("PythonArithmeticNode").map(|i| i.kind), Some("weave.math.arithmetic"));
+    assert_eq!(classes.get("ScalarMath").map(|i| i.kind), Some("weave.math.arithmetic"));
     // Veil answers to its class and to its kind.
     assert_eq!(suite("VeilSolve"), Some(Suite::Veil));
     assert_eq!(suite("veil.solve"), Some(Suite::Veil));
     // One class from each other suite.
-    assert_eq!(suite("FloatInputNode"), Some(Suite::Stdlib));
-    assert_eq!(suite("NumpyArithmeticNode"), Some(Suite::Numpy));
-    assert_eq!(suite("PolarsExcelReaderNode"), Some(Suite::Polars));
+    assert_eq!(suite("FloatInput"), Some(Suite::Stdlib));
+    assert_eq!(suite("ArrayMath"), Some(Suite::Array));
+    assert_eq!(suite("ExcelReader"), Some(Suite::Table));
     // No plugin set's kind is in the table: those resolve from `--plugin-root`.
     assert!(!classes.keys().any(|class| class.starts_with("silk.")));
     assert!(classes.get("SilkAgentNode").is_none());
@@ -76,13 +76,13 @@ fn every_dynamic_class_has_a_shape_builder() {
         }
         let known = match info.suite {
             Suite::Stdlib => STDLIB_SHAPE_KINDS,
-            Suite::Numpy => NUMPY_SHAPE_KINDS,
+            Suite::Array => ARRAY_SHAPE_KINDS,
             other => panic!("{} is dynamic in {other:?}, which has no shape builder", info.kind),
         };
         assert!(known.contains(&info.kind), "{} is missing from its shape list", info.kind);
     }
     // ... and the lists hold nothing stale.
-    for (suite, known) in [(Suite::Stdlib, STDLIB_SHAPE_KINDS), (Suite::Numpy, NUMPY_SHAPE_KINDS)] {
+    for (suite, known) in [(Suite::Stdlib, STDLIB_SHAPE_KINDS), (Suite::Array, ARRAY_SHAPE_KINDS)] {
         for kind in known {
             let info =
                 classes().get(*kind).unwrap_or_else(|| panic!("{kind} is listed but no suite declares it"));
@@ -96,7 +96,7 @@ fn every_dynamic_class_has_a_shape_builder() {
 fn a_dynamic_nodes_ports_follow_its_facts() {
     let classes = classes();
     // Three float outputs, not the two a fresh node starts with.
-    let multi = classes.get("MultiFloatOutputNode").expect("a stdlib class");
+    let multi = classes.get("MultiFloat").expect("a stdlib class");
     let (_, outputs) = dynamic_ports(multi, &json!({"count": 3})).expect("a multi's shape");
     assert_eq!(outputs.len(), 3);
     assert_eq!(outputs[0].0, "float_0");
@@ -104,7 +104,7 @@ fn a_dynamic_nodes_ports_follow_its_facts() {
     assert_eq!(outputs[2].0, "float_2");
 
     // The adapter's output takes the type its facts recorded.
-    let adapter = classes.get("TypeAdapterNode").expect("a stdlib class");
+    let adapter = classes.get("DetectType").expect("a stdlib class");
     let (_, outputs) = dynamic_ports(adapter, &json!({"type": "string"})).expect("an adapter's shape");
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0].0, "data_out");
@@ -117,13 +117,13 @@ fn a_dynamic_nodes_ports_follow_its_facts() {
 
 #[test]
 fn the_class_table_carries_what_a_class_declares() {
-    let saver = classes().get("TextFileSaveNode").expect("a stdlib class");
+    let saver = classes().get("SimpleTextWriter").expect("a stdlib class");
     assert_eq!(saver.action_control().as_deref(), Some("btn_save"));
-    assert_eq!(saver.kind, "TextFileSaveNode");
+    assert_eq!(saver.kind, "SimpleTextWriter");
     assert!(saver.inputs.iter().any(|(name, _)| name == "text"));
     assert!(saver.params.iter().any(|p| p.name == "filepath" && p.persisted));
 
-    let timer = classes().get("CountdownTimerNode").expect("a stdlib class");
+    let timer = classes().get("CountdownTimer").expect("a stdlib class");
     assert_eq!(timer.action_control().as_deref(), Some("btn_start_pause"), "the first `Action` control");
 }
 

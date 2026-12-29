@@ -48,25 +48,25 @@ fn veil_structure() -> J {
     })
 }
 
-/// The multi-suite graph of §9.1: `weave-stdlib` inputs, a `weave-numpy`
-/// wavelength grid, `veil-kernels` solving over it, and a `weave-polars`
+/// The multi-suite graph of §9.1: `weave-stdlib` inputs, a `weave-nodes-array`
+/// wavelength grid, `veil-kernels` solving over it, and a `weave-nodes-table`
 /// workbook read -- four suites, one graph.
 fn multi_suite_graph(workbook: &Path) -> Graph {
     Graph::new()
         .node(
-            Node::new("n_start", "FloatInputNode")
+            Node::new("n_start", "FloatInput")
                 .titled("Start")
                 .ports(&[], &[("value", "float")])
                 .param("internal_value", json!(450.0)),
         )
         .node(
-            Node::new("n_stop", "FloatInputNode")
+            Node::new("n_stop", "FloatInput")
                 .titled("Stop")
                 .ports(&[], &[("value", "float")])
                 .param("internal_value", json!(650.0)),
         )
         .node(
-            Node::new("n_grid", "NumpyRange1DNode")
+            Node::new("n_grid", "ArrayRange1D")
                 .titled("Wavelengths")
                 .ports(
                     &[("start", "float"), ("stop", "float"), ("step", "float"), ("num", "int")],
@@ -97,7 +97,7 @@ fn multi_suite_graph(workbook: &Path) -> Graph {
                 .param("angle", json!(0.0)),
         )
         .node(
-            Node::new("n_excel", "PolarsExcelReaderNode")
+            Node::new("n_excel", "ExcelReader")
                 .titled("Workbook")
                 .ports(
                     &[("path", "filepath"), ("sheet", "string")],
@@ -123,19 +123,19 @@ fn multi_suite_graph(workbook: &Path) -> Graph {
 fn spectrum_graph() -> Graph {
     Graph::new()
         .node(
-            Node::new("n_start", "FloatInputNode")
+            Node::new("n_start", "FloatInput")
                 .titled("Start")
                 .ports(&[], &[("value", "float")])
                 .param("internal_value", json!(0.0)),
         )
         .node(
-            Node::new("n_stop", "FloatInputNode")
+            Node::new("n_stop", "FloatInput")
                 .titled("Stop")
                 .ports(&[], &[("value", "float")])
                 .param("internal_value", json!(6.0)),
         )
         .node(
-            Node::new("n_grid", "NumpyRange1DNode")
+            Node::new("n_grid", "ArrayRange1D")
                 .titled("Grid")
                 .ports(
                     &[("start", "float"), ("stop", "float"), ("step", "float"), ("num", "int")],
@@ -149,7 +149,7 @@ fn spectrum_graph() -> Graph {
                 .param("num", json!(4)),
         )
         .node(
-            Node::new("n_gain", "NumpyArithmeticNode")
+            Node::new("n_gain", "ArrayMath")
                 .titled("Gain")
                 .ports(&[("A", "ndarray"), ("B", "ndarray")], &[("result", "ndarray")])
                 .param("op", json!("multiply"))
@@ -166,7 +166,7 @@ fn spectrum_graph() -> Graph {
 
 /// A tiny workbook for the Polars reader: three rows, two columns.
 fn workbook(dir: &Path) -> PathBuf {
-    use weave_polars::frame::{Column, Frame};
+    use weave_nodes_table::frame::{Column, Frame};
     let frame = Frame::new(
         vec!["N".into(), "K".into()],
         vec![
@@ -176,7 +176,7 @@ fn workbook(dir: &Path) -> PathBuf {
     )
     .expect("a frame");
     let path = dir.join("materials.xlsx");
-    weave_polars::excel::write_excel(&frame, "Sheet1", &path, "auto", true).expect("a workbook");
+    weave_nodes_table::excel::write_excel(&frame, "Sheet1", &path, "auto", true).expect("a workbook");
     path
 }
 
@@ -520,7 +520,7 @@ fn a_static_build_plugin_compiles_and_executes_end_to_end() {
 
     let graph = Graph::new()
         .node(
-            Node::new("n_x", "FloatInputNode")
+            Node::new("n_x", "FloatInput")
                 .titled("X")
                 .ports(&[], &[("value", "float")])
                 .param("internal_value", json!(7.0)),
@@ -561,20 +561,20 @@ fn every_refusal_exits_2_before_cargo_runs() {
             "silk.agent",
             Graph::new()
                 .node(Node::new("n_agent", "silk.agent").titled("Researcher"))
-                .node(Node::new("n_timer", "CountdownTimerNode").titled("Timer"))
+                .node(Node::new("n_timer", "CountdownTimer").titled("Timer"))
                 .mirror("n_timer"),
             CompileTarget::Exe,
             vec!["n_agent", "n_timer"],
         ),
         (
             "wasm-fn-node",
-            Graph::new().node(Node::new("n_wasm", "WasmFunctionNode").titled("Guest")).mirror("n_wasm"),
+            Graph::new().node(Node::new("n_wasm", "WasmFunction").titled("Guest")).mirror("n_wasm"),
             CompileTarget::Wasm,
             vec!["n_wasm"],
         ),
         (
             "saver",
-            Graph::new().node(Node::new("n_save", "TextFileSaveNode").titled("Save")).mirror("n_save"),
+            Graph::new().node(Node::new("n_save", "SimpleTextWriter").titled("Save")).mirror("n_save"),
             CompileTarget::Exe,
             vec!["n_save"],
         ),
@@ -648,13 +648,13 @@ fn headless_actions_writes_the_savers_file() {
     let target_file = tmp.join("saved.txt");
     let graph = Graph::new()
         .node(
-            Node::new("n_text", "StringInputNode")
+            Node::new("n_text", "TextInput")
                 .titled("Text")
                 .ports(&[], &[("text", "string")])
                 .param("internal_text", json!("written by a compiled graph")),
         )
         .node(
-            Node::new("n_save", "TextFileSaveNode")
+            Node::new("n_save", "SimpleTextWriter")
                 .titled("Save")
                 .ports(&[("text", "string"), ("filepath", "filepath")], &[("saved_path", "filepath")])
                 .param("filepath", json!(target_file.to_string_lossy())),
@@ -710,7 +710,7 @@ fn a_stdlib_numpy_project_links_no_silk_gpui_or_python() {
     .expect("the project is emitted");
 
     let manifest = fs::read_to_string(out.join("Cargo.toml")).expect("the manifest");
-    for absent in ["weave-polars", "veil-kernels", "weave-silk", "gpui", "lace", "pyo3"] {
+    for absent in ["weave-nodes-table", "veil-kernels", "weave-silk", "gpui", "lace", "pyo3"] {
         assert!(!manifest.contains(absent), "`{absent}` is not a dependency:\n{manifest}");
     }
     assert!(manifest.contains("lto = \"thin\""), "the release profile is stated:\n{manifest}");
@@ -731,7 +731,7 @@ fn a_stdlib_numpy_project_links_no_silk_gpui_or_python() {
         "ort ",
         "lbug",
         "pyo3",
-        "weave-polars",
+        "weave-nodes-table",
         "veil-kernels",
         "tokio",
         "calamine",
@@ -739,7 +739,7 @@ fn a_stdlib_numpy_project_links_no_silk_gpui_or_python() {
     ] {
         assert!(!tree.contains(absent), "`{absent}` is not in the tree:\n{tree}");
     }
-    assert!(tree.contains("weave-numpy"), "the suites the graph uses are:\n{tree}");
+    assert!(tree.contains("weave-nodes-array"), "the suites the graph uses are:\n{tree}");
 }
 
 // --- 7. the lib target's artifacts -----------------------------------------
@@ -783,7 +783,7 @@ fn a_missing_boundary_and_a_missing_flag_are_reported() {
     // No mirror, and a `node` target: WC004, exit 2.
     let graph = Graph::new()
         .node(
-            Node::new("n_text", "StringInputNode")
+            Node::new("n_text", "TextInput")
                 .ports(&[], &[("text", "string")])
                 .param("internal_text", json!("x")),
         )

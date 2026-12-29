@@ -250,9 +250,9 @@ fn one_pass_reports_every_offending_node_in_under_100_ms() {
     let tmp = TempDir::new("multi-error");
     let graph = Graph::new()
         .node(Node::new("n_silk", "silk.agent"))
-        .node(Node::new("n_wasm", "WasmFunctionNode"))
-        .node(Node::new("n_timer", "CountdownTimerNode"))
-        .node(Node::new("n_save", "TextFileSaveNode"))
+        .node(Node::new("n_wasm", "WasmFunction"))
+        .node(Node::new("n_timer", "CountdownTimer"))
+        .node(Node::new("n_save", "SimpleTextWriter"))
         .node(Node::new("n_unknown", "MysteryPluginNode"));
     let path = tmp.write("multi.weave", &graph.text());
     let opts = options(&path, CompileTarget::Wasm);
@@ -295,7 +295,7 @@ fn a_silk_graph_without_its_plugin_set_is_refused_quickly() {
 /// whether it survives at all.
 fn saver_graph(class: &str) -> Graph {
     Graph::new()
-        .node(Node::new("n_in", "FloatInputNode").titled("Value"))
+        .node(Node::new("n_in", "FloatInput").titled("Value"))
         .node(Node::new("n_save", class))
         .wire("n_in", "value", "n_save", "text")
 }
@@ -303,7 +303,7 @@ fn saver_graph(class: &str) -> Graph {
 #[test]
 fn savers_need_headless_actions_on_exe() {
     let tmp = TempDir::new("savers");
-    for class in ["TextFileSaveNode", "AdvancedTextSaverNode", "PolarsExcelWriterNode"] {
+    for class in ["SimpleTextWriter", "TextFileWriter", "ExcelWriter"] {
         let path = tmp.write(&format!("{class}.weave"), &saver_graph(class).text());
 
         // Refused by default on every headless target.
@@ -334,7 +334,7 @@ fn savers_need_headless_actions_on_exe() {
 #[test]
 fn a_timer_is_refused_even_with_headless_actions() {
     let tmp = TempDir::new("timer");
-    let graph = saver_graph("CountdownTimerNode").wire("n_save", "remaining", "n_in", "value");
+    let graph = saver_graph("CountdownTimer").wire("n_save", "remaining", "n_in", "value");
     let path = tmp.write("timer.weave", &graph.text());
     for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
         let diags = refusal(&CompileOptions { headless_actions: true, ..options(&path, target) });
@@ -348,16 +348,16 @@ fn a_timer_is_refused_even_with_headless_actions() {
 #[test]
 fn display_sinks_are_pruned_and_what_they_showed_is_kept() {
     let tmp = TempDir::new("prune");
-    for class in ["GenericDisplayNode", "PolarsTableViewNode"] {
+    for class in ["GenericDisplay", "TableView"] {
         let graph = Graph::new()
-            .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
+            .node(Node::new("n_in", "FloatInput").titled("Value").param("internal_value", json!(2.0)))
             .node(Node::new("n_show", class).titled("Shown"))
             .wire(
                 "n_in",
                 "value",
                 "n_show",
                 match class {
-                    "PolarsTableViewNode" => "table",
+                    "TableView" => "table",
                     _ => "data",
                 },
             )
@@ -384,8 +384,8 @@ fn display_sinks_are_pruned_and_what_they_showed_is_kept() {
 fn an_exe_infers_the_output_a_pruned_display_was_showing() {
     let tmp = TempDir::new("prune-inferred");
     let graph = Graph::new()
-        .node(Node::new("n_in", "FloatInputNode"))
-        .node(Node::new("n_show", "MarkdownDisplayNode"))
+        .node(Node::new("n_in", "FloatInput"))
+        .node(Node::new("n_show", "MarkdownDisplay"))
         .wire("n_in", "value", "n_show", "data");
     let path = tmp.write("hidden.weave", &graph.text());
     let plan = analyze(&options(&path, CompileTarget::Exe)).expect("an exe compiles without mirrors");
@@ -399,10 +399,10 @@ fn an_exe_infers_the_output_a_pruned_display_was_showing() {
 /// `n_sum = n_a + n_b`, with `n_show` consuming the result.
 fn sum_graph() -> Graph {
     Graph::new()
-        .node(Node::new("n_a", "FloatInputNode").titled("A").param("internal_value", json!(1.0)))
-        .node(Node::new("n_b", "FloatInputNode").titled("B").param("internal_value", json!(2.0)))
-        .node(Node::new("n_sum", "PythonArithmeticNode").titled("Sum"))
-        .node(Node::new("n_show", "GenericDisplayNode").titled("Total"))
+        .node(Node::new("n_a", "FloatInput").titled("A").param("internal_value", json!(1.0)))
+        .node(Node::new("n_b", "FloatInput").titled("B").param("internal_value", json!(2.0)))
+        .node(Node::new("n_sum", "ScalarMath").titled("Sum"))
+        .node(Node::new("n_show", "GenericDisplay").titled("Total"))
         .wire("n_a", "value", "n_sum", "A")
         .wire("n_b", "value", "n_sum", "B")
         .wire("n_sum", "result", "n_show", "data")
@@ -521,10 +521,10 @@ fn lib_node_and_wasm_need_a_mirror_or_a_manifest() {
 fn a_graph_links_only_the_suites_it_uses() {
     let tmp = TempDir::new("suites");
     let graph = Graph::new()
-        .node(Node::new("n_a", "FloatInputNode"))
-        .node(Node::new("n_b", "FloatInputNode"))
-        .node(Node::new("n_sum", "NumpyArithmeticNode"))
-        .node(Node::new("n_red", "NumpyReductionNode"))
+        .node(Node::new("n_a", "FloatInput"))
+        .node(Node::new("n_b", "FloatInput"))
+        .node(Node::new("n_sum", "ArrayMath"))
+        .node(Node::new("n_red", "ArrayReduce"))
         .wire("n_a", "value", "n_sum", "A")
         .wire("n_b", "value", "n_sum", "B")
         .wire("n_sum", "result", "n_red", "A");
@@ -532,7 +532,7 @@ fn a_graph_links_only_the_suites_it_uses() {
     let plan = analyze(&options(&path, CompileTarget::Exe)).expect("a pure numpy graph compiles");
 
     let suites: Vec<Suite> = plan.suites.iter().copied().collect();
-    assert_eq!(suites, [Suite::Core, Suite::Stdlib, Suite::Numpy], "no Polars, no Veil");
+    assert_eq!(suites, [Suite::Core, Suite::Stdlib, Suite::Array], "no Table, no Veil");
     assert!(!plan.needs_fs, "nothing here touches the disk");
     assert_eq!(plan.schedule.order, ["n_a", "n_b", "n_sum", "n_red"]);
     assert_eq!(plan.schedule.levels, [vec!["n_a", "n_b"], vec!["n_sum"], vec!["n_red"]]);
@@ -543,11 +543,11 @@ fn a_graph_links_only_the_suites_it_uses() {
 fn a_multi_suite_graph_links_every_suite_it_uses() {
     let tmp = TempDir::new("multi-suite");
     let graph = Graph::new()
-        .node(Node::new("n_a", "FloatInputNode"))
-        .node(Node::new("n_b", "FloatInputNode"))
-        .node(Node::new("n_sum", "NumpyArithmeticNode"))
-        .node(Node::new("n_red", "NumpyReductionNode"))
-        .node(Node::new("n_xl", "PolarsExcelReaderNode"))
+        .node(Node::new("n_a", "FloatInput"))
+        .node(Node::new("n_b", "FloatInput"))
+        .node(Node::new("n_sum", "ArrayMath"))
+        .node(Node::new("n_red", "ArrayReduce"))
+        .node(Node::new("n_xl", "ExcelReader"))
         .node(Node::new("n_veil", "VeilSolve"))
         .wire("n_a", "value", "n_sum", "A")
         .wire("n_b", "value", "n_sum", "B")
@@ -556,7 +556,7 @@ fn a_multi_suite_graph_links_every_suite_it_uses() {
     let plan = analyze(&options(&path, CompileTarget::Exe)).expect("every headless suite compiles");
 
     let suites: Vec<Suite> = plan.suites.iter().copied().collect();
-    assert_eq!(suites, [Suite::Core, Suite::Stdlib, Suite::Numpy, Suite::Polars, Suite::Veil]);
+    assert_eq!(suites, [Suite::Core, Suite::Stdlib, Suite::Array, Suite::Table, Suite::Veil]);
     assert!(plan.needs_fs, "the Excel reader reads a workbook");
     assert_eq!(plan.schedule.levels.len(), 3, "{:?}", plan.schedule.levels);
     assert_eq!(plan.schedule.levels[1], ["n_sum"]);
@@ -569,9 +569,9 @@ fn a_multi_suite_graph_links_every_suite_it_uses() {
 fn an_unused_suite_is_not_linked() {
     let tmp = TempDir::new("unused-suite");
     let graph = Graph::new()
-        .node(Node::new("n_a", "FloatInputNode"))
-        .node(Node::new("n_b", "FloatInputNode"))
-        .node(Node::new("n_sum", "PythonArithmeticNode"))
+        .node(Node::new("n_a", "FloatInput"))
+        .node(Node::new("n_b", "FloatInput"))
+        .node(Node::new("n_sum", "ScalarMath"))
         .wire("n_a", "value", "n_sum", "A")
         .wire("n_b", "value", "n_sum", "B");
     let path = tmp.write("core.weave", &graph.text());
@@ -585,9 +585,9 @@ fn an_unused_suite_is_not_linked() {
 fn a_cycle_is_refused() {
     let tmp = TempDir::new("cycle");
     let graph = Graph::new()
-        .node(Node::new("n_one", "PythonArithmeticNode"))
-        .node(Node::new("n_two", "PythonUnaryMathNode"))
-        .node(Node::new("n_show", "GenericDisplayNode"))
+        .node(Node::new("n_one", "ScalarMath"))
+        .node(Node::new("n_two", "ScalarFunction"))
+        .node(Node::new("n_show", "GenericDisplay"))
         .mirror("n_show")
         .wire("n_one", "result", "n_two", "x")
         .wire("n_two", "result", "n_one", "A")
@@ -639,7 +639,7 @@ crate = "acme-kernels"
 /// A graph holding one node of the plugin's class, wired to an output.
 fn plugin_graph() -> Graph {
     Graph::new()
-        .node(Node::new("n_in", "FloatInputNode"))
+        .node(Node::new("n_in", "FloatInput"))
         .node(Node::new("n_plug", "AcmeGainNode").ports(&[("A", "float")], &[("gain", "float")]))
         .wire("n_in", "value", "n_plug", "A")
 }
@@ -713,7 +713,7 @@ fn a_dynamic_node_gets_the_ports_its_saved_facts_describe() {
     // No ports saved at all: they come from the declaration, spliced through
     // the facts the file recorded.
     let graph = Graph::new()
-        .node(Node::new("n_multi", "MultiFloatOutputNode").titled("Splits").facts(json!({"count": 3})))
+        .node(Node::new("n_multi", "MultiFloat").titled("Splits").facts(json!({"count": 3})))
         .mirror("n_multi");
     let path = tmp.write("multi.weave", &graph.text());
     let plan = analyze(&options(&path, CompileTarget::Exe)).expect("a three-way split compiles");
@@ -747,7 +747,7 @@ fn the_app_target_is_gated_by_its_mirrors() {
 #[test]
 fn a_mirrored_compute_node_feeding_an_unmirrored_display_exposes_its_output() {
     let tmp = TempDir::new("mirror-compute-unmirrored-display");
-    // Only n_a and n_sum are mirrored; n_show is an un-mirrored GenericDisplayNode.
+    // Only n_a and n_sum are mirrored; n_show is an un-mirrored GenericDisplay.
     let graph = sum_graph().mirror("n_a").mirror("n_sum");
     let path = tmp.write("sum.weave", &graph.text());
     let plan = analyze(&options(&path, CompileTarget::Lib)).expect("mirrored compute output survives");
@@ -764,8 +764,8 @@ fn a_mirrored_compute_node_feeding_an_unmirrored_display_exposes_its_output() {
 fn the_refusal_reads_as_the_plan_shows_it() {
     let tmp = TempDir::new("format");
     let graph = Graph::new()
-        .node(Node::new("n_04", "WasmFunctionNode").titled("Researcher"))
-        .node(Node::new("n_09", "WasmFunctionNode").titled("Custom Filter"));
+        .node(Node::new("n_04", "WasmFunction").titled("Researcher"))
+        .node(Node::new("n_09", "WasmFunction").titled("Custom Filter"));
     let path = tmp.write("research_pipeline.weave", &graph.text());
     let diags = refusal(&options(&path, CompileTarget::Wasm));
 
@@ -774,7 +774,7 @@ fn the_refusal_reads_as_the_plan_shows_it() {
         text.contains("error[WC001]: target `wasm` refuses 2 node(s) in `research_pipeline.weave`"),
         "{text}"
     );
-    assert!(text.contains("`n_04` (`WasmFunctionNode` — \"Researcher\")"), "{text}");
+    assert!(text.contains("`n_04` (`WasmFunction` — \"Researcher\")"), "{text}");
     assert!(text.contains("    fix: "), "{text}");
 
     let json = format_diagnostics_json(&path, CompileTarget::Wasm, &diags);
@@ -1038,11 +1038,11 @@ fn an_app_project_with_plugin_sets_loads_them_and_links_no_set() {
 /// reader, a display a person watches, an `Action` saver and a timer.
 fn interactive_graph() -> Graph {
     Graph::new()
-        .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
-        .node(Node::new("n_folder", "FolderListNode").titled("Folder"))
-        .node(Node::new("n_show", "GenericDisplayNode").titled("Shown"))
-        .node(Node::new("n_save", "TextFileSaveNode").titled("Saved"))
-        .node(Node::new("n_timer", "CountdownTimerNode").titled("Timer"))
+        .node(Node::new("n_in", "FloatInput").titled("Value").param("internal_value", json!(2.0)))
+        .node(Node::new("n_folder", "FolderList").titled("Folder"))
+        .node(Node::new("n_show", "GenericDisplay").titled("Shown"))
+        .node(Node::new("n_save", "SimpleTextWriter").titled("Saved"))
+        .node(Node::new("n_timer", "CountdownTimer").titled("Timer"))
         .wire("n_in", "value", "n_show", "data")
         .mirror("n_in")
         .mirror("n_show")
@@ -1127,8 +1127,8 @@ fn auto_surface_synthesizes_a_deterministic_two_pane_form() {
 
     // A compute node nothing consumes is a surface of its own.
     let open = Graph::new()
-        .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
-        .node(Node::new("n_sum", "PythonArithmeticNode").titled("Result"))
+        .node(Node::new("n_in", "FloatInput").titled("Value").param("internal_value", json!(2.0)))
+        .node(Node::new("n_sum", "ScalarMath").titled("Result"))
         .wire("n_in", "value", "n_sum", "A");
     let open_path = tmp.write("open.weave", &open.text());
     let plan = analyze(&CompileOptions { auto_surface: true, ..options(&open_path, CompileTarget::App) })

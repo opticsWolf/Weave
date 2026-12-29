@@ -1063,7 +1063,7 @@ fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: 
     assert!(s.vcx.debug_bounds("catalog:Constant").is_none(), "a constant takes no wire");
     s.vcx.simulate_input("arith");
     s.vcx.run_until_parked();
-    click(&mut s, "catalog:PythonArithmeticNode".into());
+    click(&mut s, "catalog:ScalarMath".into());
     let graph = call(&mut s, "graph.describe", json!({}));
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(graph["wires"].as_array().unwrap().len(), 1, "placed and connected in one step");
@@ -1144,7 +1144,7 @@ fn a_node_of_a_kind_not_loaded_is_drawn_as_a_ghost(cx: &mut TestAppContext) {
         .to_string();
     let text = c.call("session.save", json!({})).unwrap()["text"].as_str().unwrap().to_string();
     // (the file names the node by its class)
-    let ghostly = text.replace("\"PythonArithmeticNode\"", "\"weave.test.missing\"");
+    let ghostly = text.replace("\"ScalarMath\"", "\"weave.test.missing\"");
     assert_ne!(ghostly, text);
     let mut c = Local::native();
     c.call("session.load", json!({"text": ghostly})).unwrap();
@@ -2844,8 +2844,7 @@ fn v6_sessions_of_the_library_and_the_suites_open_drawn_and_round_trip(cx: &mut 
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), first, "{name}: byte-stable");
     }
     // The Polars and function nodes are placed and drawn with their forms.
-    for kind in ["PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode", "WasmFunctionNode"]
-    {
+    for kind in ["ExcelReader", "ExcelWriter", "TableView", "WasmFunction"] {
         let uid = add(&mut s, kind, [40.0, 600.0], json!({}));
         assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(&uid)), "{kind}");
         assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{kind} drawn");
@@ -3891,7 +3890,9 @@ fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds("group-dialog").is_none(), "no dialog");
     assert!(s.view.read_with(&s.vcx, |w, _| w.cards.editing_title().is_none()), "no field");
     // ...on its title, it edits it; Enter renames the group.
-    let title = center(&mut s, format!("group-title:{g}"));
+    let bounds = s.vcx.debug_bounds(leak(format!("group-title:{g}"))).unwrap();
+    let title =
+        gpui_kit::point(bounds.origin.x + gpui_kit::px(16.0), bounds.origin.y + bounds.size.height / 2.0);
     double_click(&mut s, title, Modifiers::none());
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds(leak(format!("title-edit:{g}"))).is_some(), "the field is open");
@@ -4020,7 +4021,7 @@ fn a_text_box_updates_live_while_typed_in(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let kind = s
         .view
-        .read_with(&s.vcx, |w, _| w.canvas.kinds.keys().find(|k| k.ends_with("StringInputNode")).cloned())
+        .read_with(&s.vcx, |w, _| w.canvas.kinds.keys().find(|k| k.ends_with("TextInput")).cloned())
         .expect("a string value kind");
     let a = add(&mut s, &kind, [40.0, 40.0], json!({}));
     s.view.update(&mut s.vcx, |w, _| {

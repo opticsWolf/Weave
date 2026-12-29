@@ -12,7 +12,7 @@
   "nodes": [
     {
       "id": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
-      "class": "NumpyArithmeticNode",
+      "class": "ArrayMath",
       "suite": "weave.plugins.numpy.nodes.arithmetic",
       "version": 1,
       "state_api": 1,
@@ -70,7 +70,7 @@
       },
       "document": {
         "uid": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
-        "class": "NumpyArithmeticNode",
+        "class": "ArrayMath",
         "title": "Numpy Arithmetic",
         "state": "NORMAL",
         "recorded": true,
@@ -111,7 +111,7 @@
     },
     {
       "id": "6be0d568-dfef-4c60-a4f0-59a55e9d2bf4",
-      "class": "NumpyArrayNode",
+      "class": "ArrayCreate",
       "suite": "weave.plugins.numpy.nodes.array",
       "version": 1,
       "state_api": 1,
@@ -176,7 +176,7 @@
       },
       "document": {
         "uid": "6be0d568-dfef-4c60-a4f0-59a55e9d2bf4",
-        "class": "NumpyArrayNode",
+        "class": "ArrayCreate",
         "title": "Numpy Array",
         "state": "NORMAL",
         "recorded": true,
@@ -222,7 +222,7 @@
     },
     {
       "id": "3a955d63-cc39-4ca2-95de-71a34b29a6bb",
-      "class": "NumpyArrayOpsNode",
+      "class": "ArrayOperations",
       "suite": "weave.plugins.numpy.nodes.array_ops",
       "version": 1,
       "state_api": 1,
@@ -273,7 +273,7 @@
       },
       "document": {
         "uid": "3a955d63-cc39-4ca2-95de-71a34b29a6bb",
-        "class": "NumpyArrayOpsNode",
+        "class": "ArrayOperations",
         "title": "Numpy Array Ops",
         "state": "NORMAL",
         "recorded": true,
@@ -309,7 +309,7 @@
     },
     {
       "id": "8c494e95-3eb2-419a-bd93-e13efea86b77",
-      "class": "NumpyComplexCombinerNode",
+      "class": "ComplexArray",
       "suite": "weave.plugins.numpy.nodes.complex_combiner",
       "version": 1,
       "state_api": 1,
@@ -367,7 +367,7 @@
       },
       "document": {
         "uid": "8c494e95-3eb2-419a-bd93-e13efea86b77",
-        "class": "NumpyComplexCombinerNode",
+        "class": "ComplexArray",
         "title": "Complex Combiner",
         "state": "NORMAL",
         "recorded": true,
@@ -408,7 +408,7 @@
     },
     {
       "id": "f0d31779-78b9-4ded-b6ad-2ac19c2c1a1a",
-      "class": "MathConstantNode",
+      "class": "MathConstant",
       "suite": "weave.plugins.numpy.nodes.constant",
       "version": 1,
       "state_api": 1,
@@ -451,7 +451,7 @@
       },
       "document": {
         "uid": "f0d31779-78b9-4ded-b6ad-2ac19c2c1a1a",
-        "class": "MathConstantNode",
+        "class": "MathConstant",
         "title": "Math Constant",
         "state": "NORMAL",
         "recorded": true,
@@ -481,7 +481,7 @@
     },
     {
       "id": "9a4cb1ae-d70a-41f2-b143-e740983e4964",
-      "class": "ScientificConstantNode",
+      "class": "ScientificConstant",
       "suite": "weave.plugins.numpy.nodes.constant",
       "version": 1,
       "state_api": 1,
@@ -524,7 +524,7 @@
       },
       "document": {
         "uid": "9a4cb1ae-d70a-41f2-b143-e740983e4964",
-        "class": "ScientificConstantNode",
+        "class": "ScientificConstant",
         "title": "Scientific Constant",
         "state": "NORMAL",
         "recorded": true,
@@ -554,7 +554,7 @@
     },
     {
       "id": "15800981-f564-4305-a860-0d5a63d0dba1",
-      "class": "NumpyCorrelationNode",
+      "class": "Correlation",
       "suite": "weave.plugins.numpy.nodes.correlation",
       "version": 1,
       "state_api": 1,
@@ -616,7 +616,7 @@
       },
       "document": {
         "uid": "15800981-f564-4305-a860-0d5a63d0dba1",
-        "class": "NumpyCorrelationNode",
+        "class": "Correlation",
         "title": "Correlation",
         "state": "NORMAL",
         "recorded": true,
@@ -659,7 +659,7 @@
     },
     {
       "id": "8abf15b3-81b9-445a-8df4-d821d5f14fd3",
-      "class": "NumpyCovarianceNode",
+      "class": "CovarianceMatrix",
       "suite": "weave.plugins.numpy.nodes.correlation",
       "version": 1,
       "state_api": 1,
@@ -716,7 +716,7 @@
       },
       "document": {
         "uid": "8abf15b3-81b9-445a-8df4-d821d5f14fd3",
-        "class": "NumpyCovarianceNode",
+        "class": "CovarianceMatrix",
         "title": "Covariance Matrix",
         "state": "NORMAL",
         "recorded": true,
@@ -756,7 +756,7 @@
     },
     {
       "id": "79e46610-149f-4293-9628-bb10ce241c06",
-      "class": "NumpyCrossCorrelationNode",
+      "class": "CrossCorrelation",
       "suite": "weave.plugins.numpy.nodes.correlation",
       "version": 1,
       "state_api": 1,
@@ -819,7 +819,7 @@
       },
       "document": {
         "uid": "79e46610-149f-4293-9628-bb10ce241c06",
-        "class": "NumpyCrossCorrelationNode",
+        "class": "CrossCorrelation",
         "title": "Cross-Correlation",
         "state": "NORMAL",
         "recorded": true,
@@ -863,7 +863,7 @@
     },
     {
       "id": "a97a8c12-f9cc-4f47-ab5d-6f67b4afa5f8",
-      "class": "NumpyHistogramNode",
+      "class": "Histogram",
       "suite": "weave.plugins.numpy.nodes.histogram",
       "version": 1,
       "state_api": 1,
@@ -924,7 +924,7 @@
       },
       "document": {
         "uid": "a97a8c12-f9cc-4f47-ab5d-6f67b4afa5f8",
-        "class": "NumpyHistogramNode",
+        "class": "Histogram",
         "title": "Histogram",
         "state": "NORMAL",
         "recorded": true,
@@ -968,7 +968,7 @@
     },
     {
       "id": "9656ff41-c67d-4bb2-b10f-46aeeb2a8c9d",
-      "class": "NumpyUniqueNode",
+      "class": "UniqueValues",
       "suite": "weave.plugins.numpy.nodes.histogram",
       "version": 1,
       "state_api": 1,
@@ -1036,7 +1036,7 @@
       },
       "document": {
         "uid": "9656ff41-c67d-4bb2-b10f-46aeeb2a8c9d",
-        "class": "NumpyUniqueNode",
+        "class": "UniqueValues",
         "title": "Unique / Counts",
         "state": "NORMAL",
         "recorded": true,
@@ -1083,7 +1083,7 @@
     },
     {
       "id": "89cc7d71-84bd-443c-b29b-b2c92f8518e9",
-      "class": "NumpyANOVANode",
+      "class": "OneWayAnova",
       "suite": "weave.plugins.numpy.nodes.hypothesis",
       "version": 2,
       "state_api": 2,
@@ -1162,7 +1162,7 @@
       },
       "document": {
         "uid": "89cc7d71-84bd-443c-b29b-b2c92f8518e9",
-        "class": "NumpyANOVANode",
+        "class": "OneWayAnova",
         "title": "One-Way ANOVA",
         "state": "NORMAL",
         "recorded": true,
@@ -1216,7 +1216,7 @@
     },
     {
       "id": "b319c3bc-2aa9-43c1-9419-3a1b744f74a4",
-      "class": "NumpyNormalityTestNode",
+      "class": "NormalityTest",
       "suite": "weave.plugins.numpy.nodes.hypothesis",
       "version": 1,
       "state_api": 1,
@@ -1278,7 +1278,7 @@
       },
       "document": {
         "uid": "b319c3bc-2aa9-43c1-9419-3a1b744f74a4",
-        "class": "NumpyNormalityTestNode",
+        "class": "NormalityTest",
         "title": "Normality Test",
         "state": "NORMAL",
         "recorded": true,
@@ -1321,7 +1321,7 @@
     },
     {
       "id": "804ceb2d-8bf7-44d5-884c-80dea3c6326d",
-      "class": "NumpyTTestNode",
+      "class": "TTest",
       "suite": "weave.plugins.numpy.nodes.hypothesis",
       "version": 1,
       "state_api": 1,
@@ -1391,7 +1391,7 @@
       },
       "document": {
         "uid": "804ceb2d-8bf7-44d5-884c-80dea3c6326d",
-        "class": "NumpyTTestNode",
+        "class": "TTest",
         "title": "T-Test",
         "state": "NORMAL",
         "recorded": true,
@@ -1440,7 +1440,7 @@
     },
     {
       "id": "a46d57f6-b8a8-4d69-b4ee-a021890e8fc5",
-      "class": "NumpyLinalgNode",
+      "class": "LinearAlgebra",
       "suite": "weave.plugins.numpy.nodes.linalg",
       "version": 1,
       "state_api": 1,
@@ -1497,7 +1497,7 @@
       },
       "document": {
         "uid": "a46d57f6-b8a8-4d69-b4ee-a021890e8fc5",
-        "class": "NumpyLinalgNode",
+        "class": "LinearAlgebra",
         "title": "Numpy Linear Algebra",
         "state": "NORMAL",
         "recorded": true,
@@ -1537,7 +1537,7 @@
     },
     {
       "id": "101d2b48-c9b8-4eb6-aac5-1cfca31550a8",
-      "class": "ListToArrayNode",
+      "class": "ListToArray",
       "suite": "weave.plugins.numpy.nodes.list_to_array",
       "version": 1,
       "state_api": 1,
@@ -1587,7 +1587,7 @@
       },
       "document": {
         "uid": "101d2b48-c9b8-4eb6-aac5-1cfca31550a8",
-        "class": "ListToArrayNode",
+        "class": "ListToArray",
         "title": "List to Array",
         "state": "NORMAL",
         "recorded": true,
@@ -1622,7 +1622,7 @@
     },
     {
       "id": "e45e288c-ac8a-4adb-a1be-8838317e94a7",
-      "class": "NumpyLogicNode",
+      "class": "ArrayLogic",
       "suite": "weave.plugins.numpy.nodes.logic",
       "version": 1,
       "state_api": 1,
@@ -1680,7 +1680,7 @@
       },
       "document": {
         "uid": "e45e288c-ac8a-4adb-a1be-8838317e94a7",
-        "class": "NumpyLogicNode",
+        "class": "ArrayLogic",
         "title": "Numpy Logic & Compare",
         "state": "NORMAL",
         "recorded": true,
@@ -1721,7 +1721,7 @@
     },
     {
       "id": "31d95830-d81c-42c4-b8e4-b181d9ea3ef5",
-      "class": "NumpyIQRFilterNode",
+      "class": "IqrFilter",
       "suite": "weave.plugins.numpy.nodes.outlier",
       "version": 1,
       "state_api": 1,
@@ -1784,7 +1784,7 @@
       },
       "document": {
         "uid": "31d95830-d81c-42c4-b8e4-b181d9ea3ef5",
-        "class": "NumpyIQRFilterNode",
+        "class": "IqrFilter",
         "title": "IQR Clipper",
         "state": "NORMAL",
         "recorded": true,
@@ -1828,7 +1828,7 @@
     },
     {
       "id": "e922ed16-6617-40b4-9a64-ebeb104cb066",
-      "class": "NumpyNaNHandlerNode",
+      "class": "CleanNaN",
       "suite": "weave.plugins.numpy.nodes.outlier",
       "version": 1,
       "state_api": 1,
@@ -1892,7 +1892,7 @@
       },
       "document": {
         "uid": "e922ed16-6617-40b4-9a64-ebeb104cb066",
-        "class": "NumpyNaNHandlerNode",
+        "class": "CleanNaN",
         "title": "NaN / Inf Handler",
         "state": "NORMAL",
         "recorded": true,
@@ -1937,7 +1937,7 @@
     },
     {
       "id": "c300e2e9-237c-4d4a-a965-250931007bb3",
-      "class": "NumpyZScoreFilterNode",
+      "class": "ZScoreFilter",
       "suite": "weave.plugins.numpy.nodes.outlier",
       "version": 1,
       "state_api": 1,
@@ -2000,7 +2000,7 @@
       },
       "document": {
         "uid": "c300e2e9-237c-4d4a-a965-250931007bb3",
-        "class": "NumpyZScoreFilterNode",
+        "class": "ZScoreFilter",
         "title": "Z-Score Filter",
         "state": "NORMAL",
         "recorded": true,
@@ -2044,7 +2044,7 @@
     },
     {
       "id": "c043cfde-cfce-4b4a-b737-f7722494d189",
-      "class": "NumpyRange1DNode",
+      "class": "ArrayRange1D",
       "suite": "weave.plugins.numpy.nodes.range",
       "version": 1,
       "state_api": 1,
@@ -2117,7 +2117,7 @@
       },
       "document": {
         "uid": "c043cfde-cfce-4b4a-b737-f7722494d189",
-        "class": "NumpyRange1DNode",
+        "class": "ArrayRange1D",
         "title": "Numpy Range 1D",
         "state": "NORMAL",
         "recorded": true,
@@ -2169,7 +2169,7 @@
     },
     {
       "id": "26c222df-88bb-49b3-bc69-eac12a8666b4",
-      "class": "NumpyRange2DNode",
+      "class": "ArrayRange2D",
       "suite": "weave.plugins.numpy.nodes.range",
       "version": 1,
       "state_api": 1,
@@ -2271,7 +2271,7 @@
       },
       "document": {
         "uid": "26c222df-88bb-49b3-bc69-eac12a8666b4",
-        "class": "NumpyRange2DNode",
+        "class": "ArrayRange2D",
         "title": "Numpy Range 2D",
         "state": "NORMAL",
         "recorded": true,
@@ -2344,7 +2344,7 @@
     },
     {
       "id": "568deac5-fcf2-43eb-b5b5-a0533340f83c",
-      "class": "NumpyRangeNDNode",
+      "class": "ArrayRangeND",
       "suite": "weave.plugins.numpy.nodes.range_nd",
       "version": 1,
       "state_api": 1,
@@ -2432,7 +2432,7 @@
       },
       "document": {
         "uid": "568deac5-fcf2-43eb-b5b5-a0533340f83c",
-        "class": "NumpyRangeNDNode",
+        "class": "ArrayRangeND",
         "title": "Range ND",
         "state": "NORMAL",
         "recorded": true,
@@ -2495,7 +2495,7 @@
     },
     {
       "id": "19520231-0a2c-47c6-9f82-419801e1af42",
-      "class": "NumpyReductionNode",
+      "class": "ArrayReduce",
       "suite": "weave.plugins.numpy.nodes.reduction",
       "version": 1,
       "state_api": 1,
@@ -2546,7 +2546,7 @@
       },
       "document": {
         "uid": "19520231-0a2c-47c6-9f82-419801e1af42",
-        "class": "NumpyReductionNode",
+        "class": "ArrayReduce",
         "title": "Numpy Reductions",
         "state": "NORMAL",
         "recorded": true,
@@ -2582,7 +2582,7 @@
     },
     {
       "id": "9e2ad3d9-e828-4427-9f96-5e59e6f450cc",
-      "class": "NumpyMovingAverageNode",
+      "class": "MovingAverage",
       "suite": "weave.plugins.numpy.nodes.rolling",
       "version": 1,
       "state_api": 1,
@@ -2640,7 +2640,7 @@
       },
       "document": {
         "uid": "9e2ad3d9-e828-4427-9f96-5e59e6f450cc",
-        "class": "NumpyMovingAverageNode",
+        "class": "MovingAverage",
         "title": "Moving Average",
         "state": "NORMAL",
         "recorded": true,
@@ -2681,7 +2681,7 @@
     },
     {
       "id": "1e24628b-52cd-4d9b-ad66-382fa6a26ca7",
-      "class": "NumpyRollingAggregationNode",
+      "class": "RollingWindow",
       "suite": "weave.plugins.numpy.nodes.rolling",
       "version": 1,
       "state_api": 1,
@@ -2739,7 +2739,7 @@
       },
       "document": {
         "uid": "1e24628b-52cd-4d9b-ad66-382fa6a26ca7",
-        "class": "NumpyRollingAggregationNode",
+        "class": "RollingWindow",
         "title": "Rolling Aggregation",
         "state": "NORMAL",
         "recorded": true,
@@ -2780,7 +2780,7 @@
     },
     {
       "id": "ebd72962-971f-459f-9205-232db03e39a9",
-      "class": "NumpySignalGenerator2DNode",
+      "class": "SignalGenerator2D",
       "suite": "weave.plugins.numpy.nodes.signal_generator",
       "version": 1,
       "state_api": 1,
@@ -2908,7 +2908,7 @@
       },
       "document": {
         "uid": "ebd72962-971f-459f-9205-232db03e39a9",
-        "class": "NumpySignalGenerator2DNode",
+        "class": "SignalGenerator2D",
         "title": "Signal Generator 2D",
         "state": "NORMAL",
         "recorded": true,
@@ -2999,7 +2999,7 @@
     },
     {
       "id": "716f0cd0-8ad3-4300-987a-bce750304e46",
-      "class": "NumpySignalGeneratorNode",
+      "class": "SignalGenerator1D",
       "suite": "weave.plugins.numpy.nodes.signal_generator",
       "version": 1,
       "state_api": 1,
@@ -3113,7 +3113,7 @@
       },
       "document": {
         "uid": "716f0cd0-8ad3-4300-987a-bce750304e46",
-        "class": "NumpySignalGeneratorNode",
+        "class": "SignalGenerator1D",
         "title": "Signal Generator",
         "state": "NORMAL",
         "recorded": true,
@@ -3194,7 +3194,7 @@
     },
     {
       "id": "76edb8be-83a5-4870-91b5-e57a6493b4aa",
-      "class": "NumpyArraySlicerNode",
+      "class": "ArraySlice",
       "suite": "weave.plugins.numpy.nodes.slicer",
       "version": 1,
       "state_api": 1,
@@ -3247,7 +3247,7 @@
       },
       "document": {
         "uid": "76edb8be-83a5-4870-91b5-e57a6493b4aa",
-        "class": "NumpyArraySlicerNode",
+        "class": "ArraySlice",
         "title": "Array Slicer",
         "state": "NORMAL",
         "recorded": true,
@@ -3283,7 +3283,7 @@
     },
     {
       "id": "17d2921f-3f50-4c36-a7a2-d83f02007ac3",
-      "class": "NumpyAdvancedStatisticsNode",
+      "class": "AxisStatistics",
       "suite": "weave.plugins.numpy.nodes.statistics",
       "version": 1,
       "state_api": 1,
@@ -3342,7 +3342,7 @@
       },
       "document": {
         "uid": "17d2921f-3f50-4c36-a7a2-d83f02007ac3",
-        "class": "NumpyAdvancedStatisticsNode",
+        "class": "AxisStatistics",
         "title": "Advanced Statistics",
         "state": "NORMAL",
         "recorded": true,
@@ -3384,7 +3384,7 @@
     },
     {
       "id": "323ed006-811a-4ac3-9825-8fbc8bd60634",
-      "class": "NumpyBasicStatisticsNode",
+      "class": "BasicStatistics",
       "suite": "weave.plugins.numpy.nodes.statistics",
       "version": 1,
       "state_api": 1,
@@ -3436,7 +3436,7 @@
       },
       "document": {
         "uid": "323ed006-811a-4ac3-9825-8fbc8bd60634",
-        "class": "NumpyBasicStatisticsNode",
+        "class": "BasicStatistics",
         "title": "Basic Statistics",
         "state": "NORMAL",
         "recorded": true,
@@ -3473,7 +3473,7 @@
     },
     {
       "id": "c7121e49-d834-45c1-8d10-5605d1a73930",
-      "class": "NumpyTableViewNode",
+      "class": "ArrayTable",
       "suite": "weave.plugins.numpy.nodes.tableview",
       "version": 1,
       "state_api": 1,
@@ -3514,7 +3514,7 @@
       },
       "document": {
         "uid": "c7121e49-d834-45c1-8d10-5605d1a73930",
-        "class": "NumpyTableViewNode",
+        "class": "ArrayTable",
         "title": "Table View",
         "state": "NORMAL",
         "recorded": true,
@@ -3542,7 +3542,7 @@
     },
     {
       "id": "510fc817-6684-40b1-910d-008f86fe1d7b",
-      "class": "NumpyUnaryMathNode",
+      "class": "ArrayFunction",
       "suite": "weave.plugins.numpy.nodes.unary_math",
       "version": 1,
       "state_api": 1,
@@ -3593,7 +3593,7 @@
       },
       "document": {
         "uid": "510fc817-6684-40b1-910d-008f86fe1d7b",
-        "class": "NumpyUnaryMathNode",
+        "class": "ArrayFunction",
         "title": "Numpy Unary Math",
         "state": "NORMAL",
         "recorded": true,
@@ -3629,7 +3629,7 @@
     },
     {
       "id": "e7d0bb66-f329-4519-9651-5ba634b448f8",
-      "class": "PolarsExcelReaderNode",
+      "class": "ExcelReader",
       "suite": "weave.plugins.polars.nodes.excel",
       "version": 1,
       "state_api": 1,
@@ -3693,7 +3693,7 @@
       },
       "document": {
         "uid": "e7d0bb66-f329-4519-9651-5ba634b448f8",
-        "class": "PolarsExcelReaderNode",
+        "class": "ExcelReader",
         "title": "Excel Reader",
         "state": "NORMAL",
         "recorded": true,
@@ -3738,7 +3738,7 @@
     },
     {
       "id": "205395c5-c364-4dd2-957c-069eb221694f",
-      "class": "PolarsExcelWriterNode",
+      "class": "ExcelWriter",
       "suite": "weave.plugins.polars.nodes.excel",
       "version": 1,
       "state_api": 1,
@@ -3803,7 +3803,7 @@
       },
       "document": {
         "uid": "205395c5-c364-4dd2-957c-069eb221694f",
-        "class": "PolarsExcelWriterNode",
+        "class": "ExcelWriter",
         "title": "Excel Writer",
         "state": "NORMAL",
         "recorded": true,
@@ -3850,7 +3850,7 @@
     },
     {
       "id": "19d8330a-f282-4aed-9f8a-eaf2091acb7f",
-      "class": "PolarsTableViewNode",
+      "class": "TableView",
       "suite": "weave.plugins.polars.nodes.tableview",
       "version": 1,
       "state_api": 1,
@@ -3891,7 +3891,7 @@
       },
       "document": {
         "uid": "19d8330a-f282-4aed-9f8a-eaf2091acb7f",
-        "class": "PolarsTableViewNode",
+        "class": "TableView",
         "title": "Polars Table",
         "state": "NORMAL",
         "recorded": true,

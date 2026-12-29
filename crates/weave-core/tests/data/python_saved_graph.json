@@ -20,7 +20,7 @@
     },
     {
       "id": "a2975fd6788d494eb41de9a04f54ac55",
-      "class": "PythonArithmeticNode",
+      "class": "ScalarMath",
       "title": "x + 7",
       "inputs": [
         [
@@ -47,7 +47,7 @@
     },
     {
       "id": "1f226f6b33654dcd8cd60f010e6ae077",
-      "class": "PythonUnaryMathNode",
+      "class": "ScalarFunction",
       "title": "sqrt",
       "inputs": [
         [

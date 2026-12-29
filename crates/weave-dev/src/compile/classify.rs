@@ -7,7 +7,7 @@
 //!    node's saved ports, parameters and facts, and fill in what the file
 //!    left out from the suite that carries the class -- a dynamic node's
 //!    ports come from splicing its saved `facts` through its declaration's
-//!    structure, so a `MultiFloatOutputNode` has the ports it really has.
+//!    structure, so a `MultiFloat` has the ports it really has.
 //! 2. **Capability check** ([`classify_node`]): every node against the §3
 //!    matrix, in one pass, collecting *all* refusals rather than the first.
 //! 3. **Boundary & prune** ([`boundary`], [`prune`]): the ports the caller
@@ -51,30 +51,25 @@ const WC_PRUNED: &str = "WC_PRUNED";
 // --- the capability matrix (§3) ----------------------------------------------
 
 /// Row 3: a display with no downstream consumer is pruned.
-const DISPLAY_SINKS: &[&str] = &[
-    "GenericDisplayNode",
-    "MarkdownDisplayNode",
-    "CodeDisplayNode",
-    "PolarsTableViewNode",
-    "NumpyTableViewNode",
-];
+const DISPLAY_SINKS: &[&str] =
+    &["GenericDisplay", "MarkdownDisplay", "CodeDisplay", "TableView", "ArrayTable"];
 
 /// Row 4: `Action`-gated savers, allowed only on `exe` with
 /// `--headless-actions`.
-const SAVERS: &[&str] = &["TextFileSaveNode", "AdvancedTextSaverNode", "PolarsExcelWriterNode"];
+const SAVERS: &[&str] = &["SimpleTextWriter", "TextFileWriter", "ExcelWriter"];
 
 /// Row 4: wall-clock nodes, refused on every headless target.
-const TIMERS: &[&str] = &["CountdownTimerNode"];
+const TIMERS: &[&str] = &["CountdownTimer"];
 
 /// Row 2: in-process filesystem and table I/O.
 const FILESYSTEM_KINDS: &[&str] = &[
-    "TextFileLoaderNode",
-    "AdvancedTextLoaderNode",
-    "FileKeywordSearchNode",
-    "FileSelectorNode",
-    "FolderListNode",
-    "FilePermissionNode",
-    "PolarsExcelReaderNode",
+    "SimpleTextReader",
+    "TextFileReader",
+    "FindInFiles",
+    "FileTree",
+    "FolderList",
+    "LimitPermissions",
+    "ExcelReader",
 ];
 
 /// The dynamic `weave-stdlib` classes whose structure `weave_stdlib::structure`
@@ -82,33 +77,33 @@ const FILESYSTEM_KINDS: &[&str] = &[
 /// for the shape of these only (and `tables_cover_every_dynamic_class` holds
 /// the list to the declarations).
 const STDLIB_SHAPE_KINDS: &[&str] = &[
-    "AdvancedPathNode",
-    "TypeAdapterNode",
-    "MultiFloatOutputNode",
-    "MultiIntOutputNode",
-    "MultiTextOutputNode",
-    "MultiBoolOutputNode",
-    "CodeDisplayNode",
-    "CodeInputNode",
-    "CodeEditInputNode",
-    "CodeDiffNode",
+    "PathOperations",
+    "DetectType",
+    "MultiFloat",
+    "MultiInteger",
+    "MultiText",
+    "MultiBoolean",
+    "CodeDisplay",
+    "CodeInput",
+    "CodeEdit",
+    "CodeDiff",
 ];
 
-/// The same for `weave_numpy::structure`.
-const NUMPY_SHAPE_KINDS: &[&str] = &[
-    "NumpyArrayNode",
-    "NumpyRangeNDNode",
-    "NumpyArraySlicerNode",
-    "NumpyANOVANode",
-    "NumpyAdvancedStatisticsNode",
-    "NumpyIQRFilterNode",
-    "NumpyMovingAverageNode",
-    "NumpyNaNHandlerNode",
-    "NumpyNormalityTestNode",
-    "NumpyRollingAggregationNode",
-    "NumpyTTestNode",
-    "NumpyUniqueNode",
-    "NumpyZScoreFilterNode",
+/// The same for `weave_nodes_array::structure`.
+const ARRAY_SHAPE_KINDS: &[&str] = &[
+    "ArrayCreate",
+    "ArrayRangeND",
+    "ArraySlice",
+    "OneWayAnova",
+    "AxisStatistics",
+    "IqrFilter",
+    "MovingAverage",
+    "CleanNaN",
+    "NormalityTest",
+    "RollingWindow",
+    "TTest",
+    "UniqueValues",
+    "ZScoreFilter",
 ];
 
 // --- the class table ---------------------------------------------------------
@@ -169,11 +164,11 @@ fn classes() -> &'static HashMap<String, ClassInfo> {
         for entry in weave_stdlib::entries() {
             insert_class(&mut out, entry, Suite::Stdlib);
         }
-        for entry in weave_numpy::entries() {
-            insert_class(&mut out, entry, Suite::Numpy);
+        for entry in weave_nodes_array::entries() {
+            insert_class(&mut out, entry, Suite::Array);
         }
-        for entry in weave_polars::entries() {
-            insert_class(&mut out, entry, Suite::Polars);
+        for entry in weave_nodes_table::entries() {
+            insert_class(&mut out, entry, Suite::Table);
         }
         for entry in veil_kernels::entries() {
             insert_class(&mut out, entry, Suite::Veil);
@@ -212,7 +207,9 @@ fn insert_class(out: &mut HashMap<String, ClassInfo>, entry: weave_core::kernels
 fn dynamic_ports(info: &ClassInfo, facts: &Json) -> Option<(Ports, Ports)> {
     let structure = match info.suite {
         Suite::Stdlib if STDLIB_SHAPE_KINDS.contains(&info.kind) => weave_stdlib::structure(info.kind, facts),
-        Suite::Numpy if NUMPY_SHAPE_KINDS.contains(&info.kind) => weave_numpy::structure(info.kind, facts),
+        Suite::Array if ARRAY_SHAPE_KINDS.contains(&info.kind) => {
+            weave_nodes_array::structure(info.kind, facts)
+        }
         _ => return None,
     };
     let shape = weave_stdlib::shape(info.declaration.as_ref(), &structure).ok()?;
@@ -492,7 +489,7 @@ fn classify_node(
     let class = raw.class_name.as_str();
 
     // Row 6: no nested WASM on any target.
-    if class == "WasmFunctionNode" {
+    if class == "WasmFunction" {
         diags.push(
             at_node(raw, Diagnostic::error(WC_UNSUPPORTED, "nested WASM component loading is not supported"))
                 .fixing("inline the component's Rust crate as a static plugin or run in `weave`"),

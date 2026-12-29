@@ -12,7 +12,7 @@
   "nodes": [
     {
       "id": "d7b90eb4-ec2d-4d8f-bf91-c3adb2cc2a6e",
-      "class": "AdvancedPathNode",
+      "class": "PathOperations",
       "suite": "weave.library.advanced_paths",
       "version": 1,
       "state_api": 1,
@@ -73,7 +73,7 @@
       },
       "document": {
         "uid": "d7b90eb4-ec2d-4d8f-bf91-c3adb2cc2a6e",
-        "class": "AdvancedPathNode",
+        "class": "PathOperations",
         "title": "Path Operations",
         "state": "NORMAL",
         "recorded": true,
@@ -115,7 +115,7 @@
     },
     {
       "id": "7f9f8ebc-ae8b-4622-91b7-2df0e3951fbe",
-      "class": "AdvancedTextLoaderNode",
+      "class": "TextFileReader",
       "suite": "weave.library.advanced_text_files",
       "version": 1,
       "state_api": 1,
@@ -178,7 +178,7 @@
       },
       "document": {
         "uid": "7f9f8ebc-ae8b-4622-91b7-2df0e3951fbe",
-        "class": "AdvancedTextLoaderNode",
+        "class": "TextFileReader",
         "title": "Advanced Text Loader",
         "state": "NORMAL",
         "recorded": true,
@@ -223,7 +223,7 @@
     },
     {
       "id": "c3abb15f-b4ef-445e-8d04-22f88303f10a",
-      "class": "AdvancedTextSaverNode",
+      "class": "TextFileWriter",
       "suite": "weave.library.advanced_text_files",
       "version": 1,
       "state_api": 1,
@@ -287,7 +287,7 @@
       },
       "document": {
         "uid": "c3abb15f-b4ef-445e-8d04-22f88303f10a",
-        "class": "AdvancedTextSaverNode",
+        "class": "TextFileWriter",
         "title": "Advanced Text Saver",
         "state": "NORMAL",
         "recorded": true,
@@ -333,7 +333,7 @@
     },
     {
       "id": "a9c39b88-736a-4432-ae1f-ad564f9a55a9",
-      "class": "IntInputNode",
+      "class": "IntegerInput",
       "suite": "weave.library.basic",
       "version": 1,
       "state_api": 1,
@@ -376,7 +376,7 @@
       },
       "document": {
         "uid": "a9c39b88-736a-4432-ae1f-ad564f9a55a9",
-        "class": "IntInputNode",
+        "class": "IntegerInput",
         "title": "Integer Value",
         "state": "NORMAL",
         "recorded": true,
@@ -406,7 +406,7 @@
     },
     {
       "id": "bb783b4d-e2ef-4fa7-b271-222281632114",
-      "class": "FloatInputNode",
+      "class": "FloatInput",
       "suite": "weave.library.basic",
       "version": 1,
       "state_api": 1,
@@ -449,7 +449,7 @@
       },
       "document": {
         "uid": "bb783b4d-e2ef-4fa7-b271-222281632114",
-        "class": "FloatInputNode",
+        "class": "FloatInput",
         "title": "Float Value",
         "state": "NORMAL",
         "recorded": true,
@@ -479,7 +479,7 @@
     },
     {
       "id": "9f1b7832-f9f1-418a-97c0-6ab0910c002b",
-      "class": "StringInputNode",
+      "class": "TextInput",
       "suite": "weave.library.basic",
       "version": 1,
       "state_api": 1,
@@ -522,7 +522,7 @@
       },
       "document": {
         "uid": "9f1b7832-f9f1-418a-97c0-6ab0910c002b",
-        "class": "StringInputNode",
+        "class": "TextInput",
         "title": "String Value",
         "state": "NORMAL",
         "recorded": true,
@@ -552,7 +552,7 @@
     },
     {
       "id": "ae1ca831-70ec-40a2-b76d-cc2d79425fbd",
-      "class": "TextBoxInputNode",
+      "class": "TextBox",
       "suite": "weave.library.basic",
       "version": 1,
       "state_api": 1,
@@ -595,7 +595,7 @@
       },
       "document": {
         "uid": "ae1ca831-70ec-40a2-b76d-cc2d79425fbd",
-        "class": "TextBoxInputNode",
+        "class": "TextBox",
         "title": "Text Box",
         "state": "NORMAL",
         "recorded": true,
@@ -625,7 +625,7 @@
     },
     {
       "id": "5607e203-49da-439a-a944-6cd6c8f575df",
-      "class": "BoolInputNode",
+      "class": "BooleanInput",
       "suite": "weave.library.basic",
       "version": 1,
       "state_api": 1,
@@ -668,7 +668,7 @@
       },
       "document": {
         "uid": "5607e203-49da-439a-a944-6cd6c8f575df",
-        "class": "BoolInputNode",
+        "class": "BooleanInput",
         "title": "Boolean Value",
         "state": "NORMAL",
         "recorded": true,
@@ -698,7 +698,7 @@
     },
     {
       "id": "b6b360a5-492f-48a8-9380-ebb5e51e2f6a",
-      "class": "TextListNode",
+      "class": "TextList",
       "suite": "weave.library.basic",
       "version": 1,
       "state_api": 1,
@@ -741,7 +741,7 @@
       },
       "document": {
         "uid": "b6b360a5-492f-48a8-9380-ebb5e51e2f6a",
-        "class": "TextListNode",
+        "class": "TextList",
         "title": "Text List",
         "state": "NORMAL",
         "recorded": true,
@@ -771,7 +771,7 @@
     },
     {
       "id": "39948764-5132-4af7-8c63-debef583f9ec",
-      "class": "FloatToIntConverterNode",
+      "class": "FloatToInteger",
       "suite": "weave.library.basic_converter",
       "version": 1,
       "state_api": 1,
@@ -821,7 +821,7 @@
       },
       "document": {
         "uid": "39948764-5132-4af7-8c63-debef583f9ec",
-        "class": "FloatToIntConverterNode",
+        "class": "FloatToInteger",
         "title": "Float to Int",
         "state": "NORMAL",
         "recorded": true,
@@ -856,7 +856,7 @@
     },
     {
       "id": "a354419e-ed51-49a1-ba67-21e33c039e00",
-      "class": "CodeDisplayNode",
+      "class": "CodeDisplay",
       "suite": "weave.library.code.nodes.code",
       "version": 1,
       "state_api": 1,
@@ -921,7 +921,7 @@
       },
       "document": {
         "uid": "a354419e-ed51-49a1-ba67-21e33c039e00",
-        "class": "CodeDisplayNode",
+        "class": "CodeDisplay",
         "title": "Code Display",
         "state": "NORMAL",
         "recorded": true,
@@ -965,7 +965,7 @@
     },
     {
       "id": "742adcfd-8cfd-464b-96dd-989a3190066a",
-      "class": "CodeInputNode",
+      "class": "CodeInput",
       "suite": "weave.library.code.nodes.code",
       "version": 1,
       "state_api": 1,
@@ -1026,7 +1026,7 @@
       },
       "document": {
         "uid": "742adcfd-8cfd-464b-96dd-989a3190066a",
-        "class": "CodeInputNode",
+        "class": "CodeInput",
         "title": "Code Input",
         "state": "NORMAL",
         "recorded": true,
@@ -1068,7 +1068,7 @@
     },
     {
       "id": "03dcedcb-120a-4086-9cac-b3e392b4b1ea",
-      "class": "CodeEditInputNode",
+      "class": "CodeEdit",
       "suite": "weave.library.code.nodes.code",
       "version": 1,
       "state_api": 1,
@@ -1135,7 +1135,7 @@
       },
       "document": {
         "uid": "03dcedcb-120a-4086-9cac-b3e392b4b1ea",
-        "class": "CodeEditInputNode",
+        "class": "CodeEdit",
         "title": "Code Edit (Input)",
         "state": "NORMAL",
         "recorded": true,
@@ -1181,7 +1181,7 @@
     },
     {
       "id": "97451814-2796-421a-a371-6ae9c4da1faa",
-      "class": "CodeDiffNode",
+      "class": "CodeDiff",
       "suite": "weave.library.code.nodes.code",
       "version": 1,
       "state_api": 1,
@@ -1252,7 +1252,7 @@
       },
       "document": {
         "uid": "97451814-2796-421a-a371-6ae9c4da1faa",
-        "class": "CodeDiffNode",
+        "class": "CodeDiff",
         "title": "Code Diff",
         "state": "NORMAL",
         "recorded": true,
@@ -1300,7 +1300,7 @@
     },
     {
       "id": "79a7450e-d10a-43f4-a62c-7baa3ca6b728",
-      "class": "CountdownTimerNode",
+      "class": "CountdownTimer",
       "suite": "weave.library.countdown_timer",
       "version": 1,
       "state_api": 1,
@@ -1362,7 +1362,7 @@
       },
       "document": {
         "uid": "79a7450e-d10a-43f4-a62c-7baa3ca6b728",
-        "class": "CountdownTimerNode",
+        "class": "CountdownTimer",
         "title": "Countdown Timer",
         "state": "NORMAL",
         "recorded": true,
@@ -1407,7 +1407,7 @@
     },
     {
       "id": "0cef6c64-06e7-4543-a168-5e76eee68beb",
-      "class": "FileKeywordSearchNode",
+      "class": "FindInFiles",
       "suite": "weave.library.file_keyword_search",
       "version": 1,
       "state_api": 1,
@@ -1470,7 +1470,7 @@
       },
       "document": {
         "uid": "0cef6c64-06e7-4543-a168-5e76eee68beb",
-        "class": "FileKeywordSearchNode",
+        "class": "FindInFiles",
         "title": "Keyword Search",
         "state": "NORMAL",
         "recorded": true,
@@ -1515,7 +1515,7 @@
     },
     {
       "id": "e7794ca8-297f-43b8-9d10-76c04aade8ca",
-      "class": "FilePermissionNode",
+      "class": "LimitPermissions",
       "suite": "weave.library.file_permission.nodes.file_permission",
       "version": 1,
       "state_api": 1,
@@ -1571,7 +1571,7 @@
       },
       "document": {
         "uid": "e7794ca8-297f-43b8-9d10-76c04aade8ca",
-        "class": "FilePermissionNode",
+        "class": "LimitPermissions",
         "title": "Set Permissions",
         "state": "NORMAL",
         "recorded": true,
@@ -1610,7 +1610,7 @@
     },
     {
       "id": "156fb38b-d2f0-40b9-b39e-917f56140328",
-      "class": "FileSelectorNode",
+      "class": "FileTree",
       "suite": "weave.library.file_tree",
       "version": 1,
       "state_api": 1,
@@ -1667,7 +1667,7 @@
       },
       "document": {
         "uid": "156fb38b-d2f0-40b9-b39e-917f56140328",
-        "class": "FileSelectorNode",
+        "class": "FileTree",
         "title": "Select Files",
         "state": "NORMAL",
         "recorded": true,
@@ -1707,7 +1707,7 @@
     },
     {
       "id": "9657b7f6-e9bf-4f18-919d-85de7088db6b",
-      "class": "FolderListNode",
+      "class": "FolderList",
       "suite": "weave.library.folder_list",
       "version": 1,
       "state_api": 1,
@@ -1750,7 +1750,7 @@
       },
       "document": {
         "uid": "9657b7f6-e9bf-4f18-919d-85de7088db6b",
-        "class": "FolderListNode",
+        "class": "FolderList",
         "title": "Folder List",
         "state": "NORMAL",
         "recorded": true,
@@ -1780,7 +1780,7 @@
     },
     {
       "id": "3d70cbaa-2b8a-4fd2-957a-3cc4c0a9c78a",
-      "class": "GenericDisplayNode",
+      "class": "GenericDisplay",
       "suite": "weave.library.generic_display",
       "version": 1,
       "state_api": 1,
@@ -1821,7 +1821,7 @@
       },
       "document": {
         "uid": "3d70cbaa-2b8a-4fd2-957a-3cc4c0a9c78a",
-        "class": "GenericDisplayNode",
+        "class": "GenericDisplay",
         "title": "Generic Display",
         "state": "NORMAL",
         "recorded": true,
@@ -1849,7 +1849,7 @@
     },
     {
       "id": "52fa0834-b673-4f6c-8f3f-a2e31cf44235",
-      "class": "IntRangeListNode",
+      "class": "IntegerRange",
       "suite": "weave.library.list_generators",
       "version": 1,
       "state_api": 1,
@@ -1913,7 +1913,7 @@
       },
       "document": {
         "uid": "52fa0834-b673-4f6c-8f3f-a2e31cf44235",
-        "class": "IntRangeListNode",
+        "class": "IntegerRange",
         "title": "Int Range List",
         "state": "NORMAL",
         "recorded": true,
@@ -1958,7 +1958,7 @@
     },
     {
       "id": "737ab8ca-9f68-4fc6-a861-3547aa12ed56",
-      "class": "FloatRangeListNode",
+      "class": "FloatRange",
       "suite": "weave.library.list_generators",
       "version": 1,
       "state_api": 1,
@@ -2022,7 +2022,7 @@
       },
       "document": {
         "uid": "737ab8ca-9f68-4fc6-a861-3547aa12ed56",
-        "class": "FloatRangeListNode",
+        "class": "FloatRange",
         "title": "Float Range List",
         "state": "NORMAL",
         "recorded": true,
@@ -2067,10 +2067,10 @@
     },
     {
       "id": "797c68d0-282a-4e3b-bc5b-9f61f1eb19cb",
-      "class": "LongRunningTaskNode",
+      "class": "LongRunningTask",
       "document": {
         "uid": "797c68d0-282a-4e3b-bc5b-9f61f1eb19cb",
-        "class": "LongRunningTaskNode",
+        "class": "LongRunningTask",
         "title": "Long Running Task",
         "state": "COMPUTING",
         "recorded": false,
@@ -2111,7 +2111,7 @@
     },
     {
       "id": "f6f98359-1aef-4551-85f6-872469e189f2",
-      "class": "MarkdownDisplayNode",
+      "class": "MarkdownDisplay",
       "suite": "weave.library.markdown",
       "version": 1,
       "state_api": 1,
@@ -2159,7 +2159,7 @@
       },
       "document": {
         "uid": "f6f98359-1aef-4551-85f6-872469e189f2",
-        "class": "MarkdownDisplayNode",
+        "class": "MarkdownDisplay",
         "title": "Markdown Display",
         "state": "NORMAL",
         "recorded": true,
@@ -2192,7 +2192,7 @@
     },
     {
       "id": "52dc6c7e-1a80-463b-9c13-891429179d3b",
-      "class": "MarkdownInputNode",
+      "class": "MarkdownInput",
       "suite": "weave.library.markdown",
       "version": 1,
       "state_api": 1,
@@ -2235,7 +2235,7 @@
       },
       "document": {
         "uid": "52dc6c7e-1a80-463b-9c13-891429179d3b",
-        "class": "MarkdownInputNode",
+        "class": "MarkdownInput",
         "title": "Markdown Input",
         "state": "NORMAL",
         "recorded": true,
@@ -2265,7 +2265,7 @@
     },
     {
       "id": "41a12fc5-00b5-41a7-8458-6f58423454fd",
-      "class": "MarkdownEditInputNode",
+      "class": "MarkdownEdit",
       "suite": "weave.library.markdown",
       "version": 1,
       "state_api": 1,
@@ -2315,7 +2315,7 @@
       },
       "document": {
         "uid": "41a12fc5-00b5-41a7-8458-6f58423454fd",
-        "class": "MarkdownEditInputNode",
+        "class": "MarkdownEdit",
         "title": "Markdown Edit (Input)",
         "state": "NORMAL",
         "recorded": true,
@@ -2350,7 +2350,7 @@
     },
     {
       "id": "c043610f-71b3-4fec-bf4f-91fa375a0f9c",
-      "class": "MultiFloatOutputNode",
+      "class": "MultiFloat",
       "suite": "weave.library.multi_output",
       "version": 1,
       "state_api": 1,
@@ -2413,7 +2413,7 @@
       },
       "document": {
         "uid": "c043610f-71b3-4fec-bf4f-91fa375a0f9c",
-        "class": "MultiFloatOutputNode",
+        "class": "MultiFloat",
         "title": "Multi Float",
         "state": "NORMAL",
         "recorded": true,
@@ -2457,7 +2457,7 @@
     },
     {
       "id": "c478caf6-9d46-4ab8-be61-8d3fd264dc5d",
-      "class": "MultiIntOutputNode",
+      "class": "MultiInteger",
       "suite": "weave.library.multi_output",
       "version": 1,
       "state_api": 1,
@@ -2534,7 +2534,7 @@
       },
       "document": {
         "uid": "c478caf6-9d46-4ab8-be61-8d3fd264dc5d",
-        "class": "MultiIntOutputNode",
+        "class": "MultiInteger",
         "title": "Multi Int",
         "state": "NORMAL",
         "recorded": true,
@@ -2588,7 +2588,7 @@
     },
     {
       "id": "74269efa-8eb7-49b6-8608-a0dde53f2c2e",
-      "class": "MultiTextOutputNode",
+      "class": "MultiText",
       "suite": "weave.library.multi_output",
       "version": 1,
       "state_api": 1,
@@ -2651,7 +2651,7 @@
       },
       "document": {
         "uid": "74269efa-8eb7-49b6-8608-a0dde53f2c2e",
-        "class": "MultiTextOutputNode",
+        "class": "MultiText",
         "title": "Multi Text",
         "state": "NORMAL",
         "recorded": true,
@@ -2695,7 +2695,7 @@
     },
     {
       "id": "e8236919-b117-4ecd-a343-a7cea0d8bba9",
-      "class": "MultiBoolOutputNode",
+      "class": "MultiBoolean",
       "suite": "weave.library.multi_output",
       "version": 1,
       "state_api": 1,
@@ -2758,7 +2758,7 @@
       },
       "document": {
         "uid": "e8236919-b117-4ecd-a343-a7cea0d8bba9",
-        "class": "MultiBoolOutputNode",
+        "class": "MultiBoolean",
         "title": "Multi Bool",
         "state": "NORMAL",
         "recorded": true,
@@ -2802,7 +2802,7 @@
     },
     {
       "id": "22232b6b-e7bb-4c2e-9272-63b97b11a7c0",
-      "class": "FilePathInputNode",
+      "class": "FilePath",
       "suite": "weave.library.paths",
       "version": 1,
       "state_api": 1,
@@ -2845,7 +2845,7 @@
       },
       "document": {
         "uid": "22232b6b-e7bb-4c2e-9272-63b97b11a7c0",
-        "class": "FilePathInputNode",
+        "class": "FilePath",
         "title": "File Path",
         "state": "NORMAL",
         "recorded": true,
@@ -2875,7 +2875,7 @@
     },
     {
       "id": "90773eb9-e564-48f2-8e83-dc7e859e94e5",
-      "class": "FolderPathInputNode",
+      "class": "FolderPath",
       "suite": "weave.library.paths",
       "version": 1,
       "state_api": 1,
@@ -2918,7 +2918,7 @@
       },
       "document": {
         "uid": "90773eb9-e564-48f2-8e83-dc7e859e94e5",
-        "class": "FolderPathInputNode",
+        "class": "FolderPath",
         "title": "Folder Path",
         "state": "NORMAL",
         "recorded": true,
@@ -2948,7 +2948,7 @@
     },
     {
       "id": "1a4bcb15-16de-43ec-9a2f-b99b31934d84",
-      "class": "PathJoinNode",
+      "class": "JoinPath",
       "suite": "weave.library.paths",
       "version": 1,
       "state_api": 1,
@@ -3002,7 +3002,7 @@
       },
       "document": {
         "uid": "1a4bcb15-16de-43ec-9a2f-b99b31934d84",
-        "class": "PathJoinNode",
+        "class": "JoinPath",
         "title": "Join Path",
         "state": "NORMAL",
         "recorded": true,
@@ -3039,7 +3039,7 @@
     },
     {
       "id": "dcb5d88e-b18e-4293-8f54-ed4faf562d42",
-      "class": "PathSplitNode",
+      "class": "SplitPath",
       "suite": "weave.library.paths",
       "version": 1,
       "state_api": 1,
@@ -3093,7 +3093,7 @@
       },
       "document": {
         "uid": "dcb5d88e-b18e-4293-8f54-ed4faf562d42",
-        "class": "PathSplitNode",
+        "class": "SplitPath",
         "title": "Split Path",
         "state": "NORMAL",
         "recorded": true,
@@ -3130,7 +3130,7 @@
     },
     {
       "id": "d3c2ab3f-7b17-4e58-8a0f-d8018b0131c6",
-      "class": "FileNameResolverNode",
+      "class": "FileNameParts",
       "suite": "weave.library.paths",
       "version": 1,
       "state_api": 1,
@@ -3190,7 +3190,7 @@
       },
       "document": {
         "uid": "d3c2ab3f-7b17-4e58-8a0f-d8018b0131c6",
-        "class": "FileNameResolverNode",
+        "class": "FileNameParts",
         "title": "File Name Resolver",
         "state": "NORMAL",
         "recorded": true,
@@ -3231,7 +3231,7 @@
     },
     {
       "id": "a803e3d3-3198-4e7e-ae6e-4a55c7e5304c",
-      "class": "PathResolverNode",
+      "class": "ResolvePath",
       "suite": "weave.library.paths",
       "version": 1,
       "state_api": 1,
@@ -3279,7 +3279,7 @@
       },
       "document": {
         "uid": "a803e3d3-3198-4e7e-ae6e-4a55c7e5304c",
-        "class": "PathResolverNode",
+        "class": "ResolvePath",
         "title": "Path Resolver",
         "state": "NORMAL",
         "recorded": true,
@@ -3312,7 +3312,7 @@
     },
     {
       "id": "8f1617cb-4212-4356-80d8-5e3af999ec7f",
-      "class": "TextFileLoaderNode",
+      "class": "SimpleTextReader",
       "suite": "weave.library.text_files",
       "version": 1,
       "state_api": 1,
@@ -3362,7 +3362,7 @@
       },
       "document": {
         "uid": "8f1617cb-4212-4356-80d8-5e3af999ec7f",
-        "class": "TextFileLoaderNode",
+        "class": "SimpleTextReader",
         "title": "Text File Loader",
         "state": "NORMAL",
         "recorded": true,
@@ -3397,7 +3397,7 @@
     },
     {
       "id": "5e847720-043f-481e-adb0-b525df5106c1",
-      "class": "TextFileSaveNode",
+      "class": "SimpleTextWriter",
       "suite": "weave.library.text_files",
       "version": 1,
       "state_api": 1,
@@ -3453,7 +3453,7 @@
       },
       "document": {
         "uid": "5e847720-043f-481e-adb0-b525df5106c1",
-        "class": "TextFileSaveNode",
+        "class": "SimpleTextWriter",
         "title": "Text File Save",
         "state": "NORMAL",
         "recorded": true,
@@ -3493,7 +3493,7 @@
     },
     {
       "id": "dd5ddce6-1c61-49e3-a550-f0c8b029fde8",
-      "class": "TypeAdapterNode",
+      "class": "DetectType",
       "suite": "weave.library.type_adapter",
       "version": 1,
       "state_api": 1,
@@ -3546,7 +3546,7 @@
       },
       "document": {
         "uid": "dd5ddce6-1c61-49e3-a550-f0c8b029fde8",
-        "class": "TypeAdapterNode",
+        "class": "DetectType",
         "title": "Type Adapter",
         "state": "NORMAL",
         "recorded": true,

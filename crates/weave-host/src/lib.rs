@@ -8,7 +8,7 @@
 //! contract should not link the suites that decision drags in. This crate is
 //! where the decision is made, once, for every native host in the workspace:
 //! its `default` features turn on `weave-control`'s `full-catalog`, so
-//! [`host_catalog`] holds the standard library, the NumPy and Polars suites and
+//! [`host_catalog`] holds the standard library, the array and table suites and
 //! the WASM Function node, and `cargo run -p weave-host --bin weave-control`
 //! serves them with no feature flags.
 //!
@@ -21,7 +21,7 @@
 use weave_core::kernels::Catalog;
 
 /// The kernels compiled into this host: the core's, the standard library's,
-/// the NumPy and Polars suites', and the WASM Function node's.
+/// the array and table suites', and the WASM Function node's.
 ///
 /// Exactly `weave_control::native::host_catalog()` as this crate's features
 /// compose it; it is the composition root, so a host that places nodes places

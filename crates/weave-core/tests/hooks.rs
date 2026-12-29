@@ -29,7 +29,7 @@ struct Shared {
     fail_compute: bool,
 }
 
-/// A small `CountdownTimerNode`: Start/Stop buttons, a status display,
+/// A small `CountdownTimer`: Start/Stop buttons, a status display,
 /// an `on_finished` that reads the cache.
 struct Countdown(Arc<Mutex<Shared>>);
 struct CountdownHooks(Arc<Mutex<Shared>>);
