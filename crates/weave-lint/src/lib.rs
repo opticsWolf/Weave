@@ -1539,7 +1539,7 @@ pub fn update_manifest(manifest: &J, decls: &[Declaration]) -> Result<J, String>
 }
 
 /// Every field `weave_core::declaration::Meta` knows.
-pub const KNOWN_META_FIELDS: [&str; 11] = [
+pub const KNOWN_META_FIELDS: [&str; 13] = [
     "name",
     "class",
     "subclass",
@@ -1548,6 +1548,8 @@ pub const KNOWN_META_FIELDS: [&str; 11] = [
     "tags",
     "aliases",
     "icon",
+    "class_icon",
+    "subclass_icon",
     "title",
     "version",
     "supersedes",
@@ -2319,17 +2321,17 @@ mod tests {
                 "description": "ok",
                 "class_icon": "star",
                 "subclass_icon": "dot",
+                "node_icon": "leaf",
                 "titel": "Iconed",
                 "descr": "short"
             }
         })
         .to_string();
         let found = unknown_meta_fields(&bad, &Options::default()).unwrap();
-        assert_eq!(found.len(), 4, "{found:#?}");
+        assert_eq!(found.len(), 3, "{found:#?}");
         assert!(found.iter().all(|f| f.rule == "WL154" && f.severity == Severity::Warning));
         let msg = |loc: &str| found.iter().find(|f| f.location == loc).unwrap().message.as_str();
-        assert!(msg("meta.class_icon").contains("\"icon\""), "{}", msg("meta.class_icon"));
-        assert!(msg("meta.subclass_icon").contains("\"icon\""), "{}", msg("meta.subclass_icon"));
+        assert!(msg("meta.node_icon").contains("\"icon\""), "{}", msg("meta.node_icon"));
         assert!(msg("meta.titel").contains("\"title\""), "{}", msg("meta.titel"));
         assert!(msg("meta.descr").contains("\"description\""), "{}", msg("meta.descr"));
 
@@ -2339,7 +2341,8 @@ mod tests {
             "meta": {
                 "name": "All", "class": "Test", "subclass": "Sub",
                 "summary": "s", "description": "d", "tags": [],
-                "aliases": [], "icon": "star", "title": "All",
+                "aliases": [], "icon": "star", "class_icon": "folder",
+                "subclass_icon": "file", "title": "All",
                 "version": 1, "supersedes": []
             }
         })
