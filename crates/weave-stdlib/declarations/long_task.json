@@ -89,7 +89,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "LongRunningTaskNode",
+  "kind": "LongRunningTask",
   "language": "python",
   "meta": {
    "aliases": [

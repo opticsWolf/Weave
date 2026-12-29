@@ -91,7 +91,7 @@ fn the_docs_ratchet_reports_new_and_stale_entries() {
 
 #[test]
 fn run_examples_executes_the_native_kernel() {
-    let decl = r#"{"format": "weave-declaration-2", "kind": "IntInputNode",
+    let decl = r#"{"format": "weave-declaration-2", "kind": "IntegerInput",
       "execution": "native",
       "meta": {"name": "Int Input", "class": "Test", "description": "Emits an int."},
       "ports": {"inputs": [], "outputs": [{"name": "value", "type": "int", "description": ""}]},

@@ -4,7 +4,7 @@
 //! Native kernels and the catalog that finds them.
 //!
 //! A catalog entry is a kind (`"weave.math.arithmetic"`), the class name
-//! graph files save (`"PythonArithmeticNode"`, so a file written by the
+//! graph files save (`"ScalarMath"`, so a file written by the
 //! Python engine loads here), a [`NodeSpec`] and a constructor.  A
 //! `NodeDef` opts into a native kernel with `rust_kernel = "<kind>"`; the
 //! Python bindings then run this kernel with the definition's ports and

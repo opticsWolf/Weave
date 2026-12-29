@@ -38,14 +38,14 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);
 
     // The dynamic node is built from its saved facts.
-    let path = doc.resolve(&eng, &uid_of(&session, "AdvancedPathNode")).unwrap();
+    let path = doc.resolve(&eng, &uid_of(&session, "PathOperations")).unwrap();
     let outs: Vec<_> = eng.node(path).unwrap().outputs().into_iter().map(|(n, _)| n).collect();
     assert_eq!(outs, ["folder_out", "filename_out"]);
 
     // The edited values evaluate down the wires: floor(2.5) into the display.
-    let int = doc.resolve(&eng, &uid_of(&session, "FloatToIntConverterNode")).unwrap();
+    let int = doc.resolve(&eng, &uid_of(&session, "FloatToInteger")).unwrap();
     assert_eq!(eng.request(int, "result").unwrap(), Value::Int(2));
-    let shown = doc.resolve(&eng, &uid_of(&session, "IntInputNode")).unwrap();
+    let shown = doc.resolve(&eng, &uid_of(&session, "IntegerInput")).unwrap();
     assert_eq!(eng.request(shown, "value").unwrap(), Value::Int(42));
 
     // Saved back as V6 wrote it, but for the Qt widgets' records: a native
@@ -101,8 +101,8 @@ fn the_file_types_connect_as_in_v6() {
 
     // A folder wired into the selector arrives as a list of one.
     let mut doc = Document::new(Arc::new(weave_stdlib::catalog()));
-    let folder = doc.add_node(&mut eng, "FolderPathInputNode", (0.0, 0.0), 0).unwrap();
-    let sel = doc.add_node(&mut eng, "FileSelectorNode", (300.0, 0.0), 0).unwrap();
+    let folder = doc.add_node(&mut eng, "FolderPath", (0.0, 0.0), 0).unwrap();
+    let sel = doc.add_node(&mut eng, "FileTree", (300.0, 0.0), 0).unwrap();
     doc.set_param(
         &mut eng,
         &folder,

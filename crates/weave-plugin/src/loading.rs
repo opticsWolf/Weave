@@ -290,7 +290,7 @@ pub(super) fn check_declarations(
         }
         k
     });
-    let opts = weave_lint::Options { plugin: id.to_string(), known_types };
+    let opts = weave_lint::Options { plugin: id.to_string(), known_types, classes: None };
     let decls: Vec<Declaration> = started.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
     out.extend(weave_lint::lint_all(&decls, &opts).into_iter().map(|mut f| {
         // A component that cannot be drawn is no reason to refuse the set:

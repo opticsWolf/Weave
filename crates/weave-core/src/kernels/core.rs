@@ -66,7 +66,7 @@ impl Kernel for BusyWork {
 
 /// A diagnostic node that takes `duration_s` to pass `in` through: for
 /// checking background evaluation, cancellation and failures by hand. The
-/// native twin of Python's `LongRunningTaskNode`, emitting live progress
+/// native twin of Python's `LongRunningTask`, emitting live progress
 /// and `status_text` display updates during compute.
 pub struct SlowTask;
 
@@ -132,8 +132,8 @@ pub fn entries() -> Vec<Entry> {
                 Meta {
                     name: Some("Constant".into()),
                     title: Some("Constant".into()),
-                    class: Some("Basic".into()),
-                    subclass: Some("Values".into()),
+                    class: Some("Input".into()),
+                    subclass: Some("Value".into()),
                     description: Some("Emits a constant value".into()),
                     tags: vec!["core".into(), "constant".into(), "value".into()],
                     ..Default::default()
@@ -162,7 +162,7 @@ pub fn entries() -> Vec<Entry> {
                 "weave.demo.busy",
                 Meta {
                     name: Some("Busy Work".into()),
-                    title: Some("BusyWork".into()),
+                    title: Some("Busy Work".into()),
                     class: Some("Demo".into()),
                     subclass: Some("Benchmark".into()),
                     description: Some("CPU-bound benchmark kernel".into()),
@@ -216,7 +216,7 @@ pub fn entries() -> Vec<Entry> {
                 "weave.demo.slow",
                 Meta {
                     name: Some("Slow Task".into()),
-                    title: Some("SlowTask".into()),
+                    title: Some("Slow Task".into()),
                     class: Some("Demo".into()),
                     subclass: Some("Utility".into()),
                     description: Some(

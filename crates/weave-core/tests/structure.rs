@@ -18,7 +18,7 @@ use weave_core::node::{
 };
 use weave_core::value::{Value, ValueMap};
 
-/// `MultiIntOutputNode`: `count` outputs `o_i`, each with a value control
+/// `MultiInteger`: `count` outputs `o_i`, each with a value control
 /// `v_i`; the count comes from the control or, wired, from upstream.
 /// A count of 13 cannot be built (`structure()` raises).
 struct Multi;
@@ -93,7 +93,7 @@ impl Hooks for MultiHooks {
     }
 }
 
-/// `TypeAdapterNode`: `data_out` takes the type of what arrives at `data_in`
+/// `DetectType`: `data_out` takes the type of what arrives at `data_in`
 /// (a bare input: no control), and shows it.
 struct Adapter;
 struct AdapterHooks;

@@ -5,6 +5,19 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Standard node names
+
+- All 81 built-in nodes now use clean names without `Node` suffixes or unused
+  library names (NumPy, Polars, Python), grouped under 13 classes (`Input`,
+  `Math`, `List`, `Array`, `Statistics`, `Signal`, `Table`, `Text`, `File`,
+  `Search`, `Display`, `Utility`, `Demo`) with matching class icons in Browse
+  Nodes. Search aliases keep `numpy` and `polars` discoverable on the array,
+  statistics, signal and table nodes. There are no aliases or migration for the
+  old node kinds.
+- `crates/weave-numpy` is now `crates/weave-nodes-array`,
+  `plugins/weave-polars` is now `crates/weave-nodes-table`, and `weave-control`'s
+  `numpy` and `polars` features are now `array-nodes` and `table-nodes`.
+
 ### Linters
 
 - `weave-lint-rust` (tier 3) now checks built-in `Kernel` and `Hooks` nodes

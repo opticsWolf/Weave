@@ -92,7 +92,7 @@
   ],
   "execution": "threaded_manual",
   "format": "weave-declaration-2",
-  "kind": "CountdownTimerNode",
+  "kind": "CountdownTimer",
   "language": "python",
   "meta": {
    "aliases": [

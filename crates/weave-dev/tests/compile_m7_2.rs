@@ -37,15 +37,15 @@ use common::{Graph, Node, TempDir, build_cache, cargo_tree, crates};
 /// and an `Action` saver -- Class 1, 3 and 4 in one window (§3).
 fn compute_app() -> Graph {
     Graph::new()
-        .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
+        .node(Node::new("n_in", "FloatInput").titled("Value").param("internal_value", json!(2.0)))
         .node(
-            Node::new("n_sum", "PythonArithmeticNode")
+            Node::new("n_sum", "ScalarMath")
                 .titled("Sum")
                 .ports(&[("A", "float"), ("B", "float")], &[("result", "float")]),
         )
-        .node(Node::new("n_show", "GenericDisplayNode").titled("Shown").ports(&[("data", "any")], &[]))
+        .node(Node::new("n_show", "GenericDisplay").titled("Shown").ports(&[("data", "any")], &[]))
         .node(
-            Node::new("n_save", "TextFileSaveNode")
+            Node::new("n_save", "SimpleTextWriter")
                 .titled("Save the total")
                 .ports(&[("text", "string"), ("path", "string")], &[]),
         )

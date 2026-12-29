@@ -46,7 +46,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "IntInputNode",
+  "kind": "IntegerInput",
   "language": "python",
   "meta": {
    "aliases": [
@@ -56,11 +56,11 @@
     "constant int",
     "value source"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Provides an editable integer value on the value output port, bounded to 32-bit signed range.",
    "icon": "number-123",
-   "name": "Integer Value",
-   "subclass": "Output",
+   "name": "Integer",
+   "subclass": "Value",
    "summary": "Emit a constant integer value.",
    "supersedes": [],
    "tags": [
@@ -70,7 +70,7 @@
     "output",
     "primitive"
    ],
-   "title": "Integer Value",
+   "title": "Integer",
    "version": null
   },
   "module": "weave.library.basic",
@@ -144,7 +144,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FloatInputNode",
+  "kind": "FloatInput",
   "language": "python",
   "meta": {
    "aliases": [
@@ -154,11 +154,11 @@
     "constant float",
     "value source"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Provides an editable float value on the value output port.",
    "icon": "decimal",
-   "name": "Float Value",
-   "subclass": "Output",
+   "name": "Float",
+   "subclass": "Value",
    "summary": "Emit a constant floating-point value.",
    "supersedes": [],
    "tags": [
@@ -167,7 +167,7 @@
     "output",
     "primitive"
    ],
-   "title": "Float Value",
+   "title": "Float",
    "version": null
   },
   "module": "weave.library.basic",
@@ -225,7 +225,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "StringInputNode",
+  "kind": "TextInput",
   "language": "python",
   "meta": {
    "aliases": [
@@ -235,11 +235,11 @@
     "value source",
     "str"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Provides an editable one-line string on the text output port.",
    "icon": "abc",
-   "name": "String Value",
-   "subclass": "Output",
+   "name": "Text",
+   "subclass": "Value",
    "summary": "Emit a single-line text value.",
    "supersedes": [],
    "tags": [
@@ -248,7 +248,7 @@
     "output",
     "primitive"
    ],
-   "title": "String Value",
+   "title": "Text",
    "version": null
   },
   "module": "weave.library.basic",
@@ -307,7 +307,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "TextBoxInputNode",
+  "kind": "TextBox",
   "language": "python",
   "meta": {
    "aliases": [
@@ -317,11 +317,11 @@
     "editor",
     "string input"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Provides a multi-line editable text box whose contents are emitted on the text output port.",
    "icon": "article",
    "name": "Text Box",
-   "subclass": "Output",
+   "subclass": "Value",
    "summary": "Emit multi-line text from an editor.",
    "supersedes": [],
    "tags": [
@@ -412,7 +412,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "BoolInputNode",
+  "kind": "BooleanInput",
   "language": "python",
   "meta": {
    "aliases": [
@@ -423,11 +423,11 @@
     "switch",
     "value source"
    ],
-   "class": "Basic",
+   "class": "Input",
    "description": "Selects true or false with a choice control and emits the corresponding boolean on the value output.",
    "icon": "number-10",
-   "name": "Boolean Value",
-   "subclass": "Output",
+   "name": "Boolean",
+   "subclass": "Value",
    "summary": "Emit a boolean true or false value.",
    "supersedes": [],
    "tags": [
@@ -436,7 +436,7 @@
     "output",
     "primitive"
    ],
-   "title": "Boolean Value",
+   "title": "Boolean",
    "version": null
   },
   "module": "weave.library.basic",
@@ -498,7 +498,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "TextListNode",
+  "kind": "TextList",
   "language": "python",
   "meta": {
    "aliases": [
@@ -508,11 +508,11 @@
     "list generator",
     "string list"
    ],
-   "class": "Basic",
+   "class": "List",
    "description": "Splits editor text into lines and emits the resulting list of strings.",
    "icon": "list-letters",
    "name": "Text List",
-   "subclass": "Generator",
+   "subclass": "Create",
    "summary": "Build a list from newline-separated text.",
    "supersedes": [],
    "tags": [

@@ -4,7 +4,7 @@
 //! Registry namespaces: every node kind belongs to one plugin set.
 //!
 //! A kind's full name is `<set id>:<name>` (`veil:VeilSolveNode`,
-//! `weave:PythonArithmeticNode` for the host's own). Graph files keep the
+//! `weave:ScalarMath` for the host's own). Graph files keep the
 //! bare name they always saved, which stays unambiguous because a bare
 //! name has exactly one owner: a set that would register a name another
 //! set owns is refused (`WL316`), instead of silently replacing the other

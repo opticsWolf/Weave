@@ -1,0 +1,182 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "truncate",
+    "description": "How to reconcile real and imag inputs with different shapes.",
+    "kind": "choice",
+    "label": "Mismatch",
+    "name": "mismatch_mode",
+    "options": [
+     {
+      "doc": "Trim longer operands to the shortest length.",
+      "label": "Truncate",
+      "value": "truncate"
+     },
+     {
+      "doc": "Extend the shorter operand by repeating its last row.",
+      "label": "Continue",
+      "value": "continue"
+     },
+     {
+      "doc": "Pad missing values with zero before combining.",
+      "label": "Fill",
+      "value": "fill"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.0,
+    "description": "Scalar real part used when the real input is unconnected.",
+    "kind": "float",
+    "label": "Real Fallback",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "real",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.0,
+    "description": "Scalar imaginary part used when the imag input is unconnected.",
+    "kind": "float",
+    "label": "Imag Fallback",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "imag",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Last-run shape or status text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [
+        [
+         1.5,
+         0.0
+        ]
+       ],
+       "dtype": "complex128",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "imag": 0.0,
+     "mismatch_mode": "truncate",
+     "real": 1.5
+    },
+    "title": "Complex Array — mismatch_mode: Truncate",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ComplexArray",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "complex",
+    "complex combiner",
+    "real",
+    "imaginary",
+    "complex array",
+    "numpy"
+   ],
+   "class": "Array",
+   "description": "Builds a complex128 ndarray from real and imaginary inputs or scalar fallbacks. The mismatch mode decides how differing operand shapes are reconciled.",
+   "icon": "grid-dots",
+   "name": "Complex Array",
+   "subclass": "Create",
+   "summary": "Combine real and imaginary parts into a complex array.",
+   "supersedes": [],
+   "tags": [
+    "complex",
+    "combiner",
+    "array",
+    "real",
+    "imaginary",
+    "generator",
+    "primitive"
+   ],
+   "title": "Complex Array",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.complex_combiner",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Real-part array; falls back to the real scalar control when unconnected.",
+     "fallback": "control:real",
+     "name": "real",
+     "required": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Imaginary-part array; falls back to the imag scalar control when unconnected.",
+     "fallback": "control:imag",
+     "name": "imag",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Complex array combining the real and imaginary parts.",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:5b91021487362c242e27cb7fbd0568434d7669768220ef6e7fbd4b5549d36d50"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

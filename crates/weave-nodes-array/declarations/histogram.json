@@ -1,0 +1,703 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto_rule",
+    "description": "Choose automatic bin-count rules or a fixed number of bins.",
+    "kind": "choice",
+    "label": "Bin Mode",
+    "name": "bin_mode",
+    "options": [
+     {
+      "doc": "Choose the bin count with the selected bin_rule.",
+      "label": "Auto Rule",
+      "value": "auto_rule"
+     },
+     {
+      "doc": "Use exactly bin_count bins.",
+      "label": "Fixed Count",
+      "value": "fixed_count"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Rule used when bin_mode is auto_rule.",
+    "kind": "choice",
+    "label": "Rule",
+    "name": "bin_rule",
+    "options": [
+     {
+      "doc": "Default automatic bin rule.",
+      "label": "auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Freedman–Diaconis rule.",
+      "label": "fd (Freedman-Diaconis)",
+      "value": "fd"
+     },
+     {
+      "doc": "Doane's rule for skewed data.",
+      "label": "doane",
+      "value": "doane"
+     },
+     {
+      "doc": "Scott's normal-reference rule.",
+      "label": "scott",
+      "value": "scott"
+     },
+     {
+      "doc": "Stone's cross-validation rule.",
+      "label": "stone",
+      "value": "stone"
+     },
+     {
+      "doc": "Rice's rule based on cube root of N.",
+      "label": "rice",
+      "value": "rice"
+     },
+     {
+      "doc": "Sturges' rule based on log2(N).",
+      "label": "sturges",
+      "value": "sturges"
+     },
+     {
+      "doc": "Square-root rule.",
+      "label": "sqrt",
+      "value": "sqrt"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "bin_mode",
+     "values": [
+      "auto_rule"
+     ]
+    }
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 10,
+    "description": "Number of bins when bin_mode is fixed_count.",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 1000000,
+    "minimum": 1,
+    "name": "bin_count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "bin_mode",
+     "values": [
+      "fixed_count"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "data_extents",
+    "description": "Use the data extents or an explicit min/max range.",
+    "kind": "choice",
+    "label": "Range Limit",
+    "name": "use_range",
+    "options": [
+     {
+      "doc": "Use the minimum and maximum of the data.",
+      "label": "Data Extents (Auto)",
+      "value": "data_extents"
+     },
+     {
+      "doc": "Use range_min and range_max as the histogram range.",
+      "label": "Custom Range",
+      "value": "custom_range"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "Lower bound of the custom range.",
+    "kind": "float",
+    "label": "Min",
+    "maximum": 1000000000000.0,
+    "minimum": -1000000000000.0,
+    "name": "range_min",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "use_range",
+     "values": [
+      "custom_range"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 1.0,
+    "description": "Upper bound of the custom range.",
+    "kind": "float",
+    "label": "Max",
+    "maximum": 1000000000000.0,
+    "minimum": -1000000000000.0,
+    "name": "range_max",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "use_range",
+     "values": [
+      "custom_range"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Last-run bin count or error text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        3.0,
+        3.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "bin_edges": {
+      "__array__": {
+       "data": [
+        2.5,
+        3.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "counts": {
+      "__array__": {
+       "data": [
+        3
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "bin_count": 10,
+     "bin_mode": "auto_rule",
+     "bin_rule": "auto",
+     "range_max": 1.0,
+     "range_min": 0.0,
+     "use_range": "data_extents"
+    },
+    "title": "Histogram — bin_mode: Auto Rule; bin_rule: auto",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        2.1,
+        3.4,
+        1.9,
+        5.6,
+        4.4,
+        3.3,
+        2.8,
+        4.9,
+        3.7,
+        4.1,
+        3.9,
+        2.2
+       ],
+       "dtype": "float64",
+       "shape": [
+        12
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "bin_edges": {
+      "__array__": {
+       "data": [
+        2.0,
+        2.000000001
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "counts": {
+      "__array__": {
+       "data": [
+        0
+       ],
+       "dtype": "int64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {
+     "bin_count": 10,
+     "bin_mode": "auto_rule",
+     "bin_rule": "auto",
+     "range_max": 1.0,
+     "range_min": 2.0,
+     "use_range": "custom_range"
+    },
+    "title": "Histogram — use_range: Custom Range; bin_mode: Auto Rule",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        4,
+        1,
+        3,
+        1,
+        2,
+        4,
+        4,
+        0,
+        4,
+        1,
+        3,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3,
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "bin_edges": {
+      "__array__": {
+       "data": [
+        0.0,
+        2.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "counts": {
+      "__array__": {
+       "data": [
+        5,
+        7
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "bin_count": 10,
+     "bin_mode": "auto_rule",
+     "bin_rule": "fd",
+     "range_max": 1.0,
+     "range_min": 0.0,
+     "use_range": "data_extents"
+    },
+    "title": "Histogram — bin_rule: fd (Freedman-Diaconis); bin_mode: Auto Rule",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "Histogram",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "histogram",
+    "bins",
+    "distribution",
+    "frequencies",
+    "hist",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Flattens A, drops NaN values, and bins the remaining data either with an automatic rule or a fixed bin count, optionally bounded to a custom range.",
+   "icon": "chart-histogram",
+   "name": "Histogram",
+   "subclass": "Distribution",
+   "summary": "Compute a histogram of counts and bin edges.",
+   "supersedes": [],
+   "tags": [
+    "histogram",
+    "bins",
+    "distribution",
+    "frequencies"
+   ],
+   "title": "Histogram",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.histogram",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Values to bin; the array is flattened and NaNs are ignored.",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Integer count of values in each bin.",
+     "name": "counts",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Float bin boundary values (one more than the count length).",
+     "name": "bin_edges",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:85957ca0d8cdb4b40b70af36aaff48076cd75b35c544667d600c842d69108d15"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "flattened",
+    "description": "Compare the flattened array or unique slices along one axis.",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "axis_mode",
+    "options": [
+     {
+      "doc": "Flatten A and return unique scalar values.",
+      "label": "Flattened Array",
+      "value": "flattened"
+     },
+     {
+      "doc": "Treat slices along the picked axis as unique entries.",
+      "label": "Specific Axis",
+      "value": "specific_axis"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Last-run shape or status text shown on the node.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        true,
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "counts": {
+      "__array__": {
+       "data": [
+        1,
+        2
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "inverse_indices": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "values": {
+      "__array__": {
+       "data": [
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "axis_mode": "flattened"
+    },
+    "title": "Unique Values — axis_mode: Flattened Array",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {
+     "ndim": 1
+    },
+    "inputs": {
+     "A": {
+      "__array__": {
+       "data": [
+        true,
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "counts": {
+      "__array__": {
+       "data": [
+        1,
+        2
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "inverse_indices": {
+      "__array__": {
+       "data": [
+        1,
+        0,
+        1
+       ],
+       "dtype": "int64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "values": {
+      "__array__": {
+       "data": [
+        false,
+        true
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "axis": 0,
+     "axis_mode": "specific_axis"
+    },
+    "title": "Unique Values — axis_mode: Specific Axis",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "UniqueValues",
+  "language": "python",
+  "meta": {
+   "aliases": [
+    "unique",
+    "distinct",
+    "counts",
+    "frequencies",
+    "set",
+    "numpy"
+   ],
+   "class": "Statistics",
+   "description": "Finds unique elements of A, optionally along a specific axis, and returns the unique values, their counts, and the index mapping back to the input.",
+   "icon": "chart-histogram",
+   "name": "Unique Values",
+   "subclass": "Distribution",
+   "summary": "Extract unique values, counts, and inverse indices.",
+   "supersedes": [],
+   "tags": [
+    "unique",
+    "counts",
+    "frequencies",
+    "set"
+   ],
+   "title": "Unique Values",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.histogram",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Input array whose unique elements or slices are extracted.",
+     "name": "A",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Sorted unique values or unique slices along the chosen axis.",
+     "name": "values",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Number of occurrences of each unique value or slice.",
+     "name": "counts",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Index of each input element in the unique values array.",
+     "name": "inverse_indices",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "python",
+  "state": {
+   "api": 2,
+   "signature": "sha256:c5461b0ce62f40126fc819a22e9df08ceed451f0de3b5802a5d65b7d1096de16"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Dimensionality of input A (at least 1).",
+     "from": "input:A",
+     "minimum": 1,
+     "name": "ndim",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "A"
+   ],
+   "shape_doc": "One `axis` int control ranging from 0 to ndim - 1 (or 0 for a 0-d array), shown when axis_mode is `specific_axis`."
+  }
+ }
+]

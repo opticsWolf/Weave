@@ -31,7 +31,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "MarkdownDisplayNode",
+  "kind": "MarkdownDisplay",
   "language": "python",
   "meta": {
    "aliases": [
@@ -41,11 +41,11 @@
     "render markdown",
     "display"
    ],
-   "class": "Markdown",
+   "class": "Text",
    "description": "Converts Markdown input to HTML, emitting the HTML and showing a rendered preview.",
    "icon": "markdown",
    "name": "Markdown Display",
-   "subclass": "Basic",
+   "subclass": "Markdown",
    "summary": "Render Markdown text as HTML.",
    "supersedes": [],
    "tags": [
@@ -130,7 +130,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "MarkdownInputNode",
+  "kind": "MarkdownInput",
   "language": "python",
   "meta": {
    "aliases": [
@@ -139,11 +139,11 @@
     "markdown source",
     "text input"
    ],
-   "class": "Markdown",
+   "class": "Text",
    "description": "Provides a Markdown editor control whose contents are emitted on the markdown output.",
    "icon": "markdown",
    "name": "Markdown Input",
-   "subclass": "Basic",
+   "subclass": "Markdown",
    "summary": "Edit and emit Markdown text.",
    "supersedes": [],
    "tags": [
@@ -211,7 +211,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "MarkdownEditInputNode",
+  "kind": "MarkdownEdit",
   "language": "python",
   "meta": {
    "aliases": [
@@ -220,11 +220,11 @@
     "overwrite markdown",
     "markdown override"
    ],
-   "class": "Markdown",
+   "class": "Text",
    "description": "Shows an editable Markdown field; connecting markdown_in overwrites the local text and emits the resulting Markdown on markdown_out.",
    "icon": "markdown",
    "name": "Markdown Edit",
-   "subclass": "Basic",
+   "subclass": "Markdown",
    "summary": "Edit Markdown with upstream overwrite.",
    "supersedes": [],
    "tags": [
@@ -233,7 +233,7 @@
     "input",
     "overwrite"
    ],
-   "title": "Markdown Edit (Input)",
+   "title": "Markdown Edit",
    "version": null
   },
   "module": "weave.library.markdown",

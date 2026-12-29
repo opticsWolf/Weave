@@ -1,8 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `GenericDisplayNode` (`weave.library.generic_display`), with V6's
-//! `ValueConverter` text for every value, and `TypeAdapterNode`
+//! `GenericDisplay` (`weave.library.generic_display`), with V6's
+//! `ValueConverter` text for every value, and `DetectType`
 //! (`type_adapter`).
 
 use std::sync::Arc;
@@ -255,7 +255,7 @@ fn fmt_ndarray(a: &Array) -> String {
     lines.join("\n")
 }
 
-/// `GenericDisplayNode`'s main-thread half: V6's `on_stream`, the streamed
+/// `GenericDisplay`'s main-thread half: V6's `on_stream`, the streamed
 /// preview shown while the upstream node still computes (§17.2).
 struct GenericDisplayHooks;
 impl Hooks for GenericDisplayHooks {
@@ -276,7 +276,7 @@ impl Hooks for GenericDisplayHooks {
     }
 }
 
-/// `GenericDisplayNode`: any value, as text.
+/// `GenericDisplay`: any value, as text.
 #[derive(Default)]
 pub struct GenericDisplay;
 impl Kernel for GenericDisplay {
@@ -323,11 +323,11 @@ impl Hooks for AdapterHooks {
         Ok(Value::from_json(&json!({"type": detect_type(get(values, "data_in"))})))
     }
     fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
-        shape(&declaration("TypeAdapterNode"), &adapter_structure(&facts.to_json().unwrap_or(Json::Null)))
+        shape(&declaration("DetectType"), &adapter_structure(&facts.to_json().unwrap_or(Json::Null)))
     }
 }
 
-/// `TypeAdapterNode`: passes the value on, its output typed after it.
+/// `DetectType`: passes the value on, its output typed after it.
 #[derive(Default)]
 pub struct TypeAdapter;
 impl Kernel for TypeAdapter {
@@ -343,7 +343,7 @@ impl Kernel for TypeAdapter {
 
 pub(crate) fn entries() -> Vec<Entry> {
     vec![
-        entry::<GenericDisplay>("GenericDisplayNode"),
-        dynamic_entry::<TypeAdapter>("TypeAdapterNode", json!({"type": "any"})),
+        entry::<GenericDisplay>("GenericDisplay"),
+        dynamic_entry::<TypeAdapter>("DetectType", json!({"type": "any"})),
     ]
 }

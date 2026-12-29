@@ -33,7 +33,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FilePathInputNode",
+  "kind": "FilePath",
   "language": "python",
   "meta": {
    "aliases": [
@@ -43,7 +43,7 @@
     "path input",
     "file picker"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "Provides a path picker for an existing file and emits the selected path on the path output.",
    "icon": "file-import",
    "name": "File Path",
@@ -116,7 +116,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FolderPathInputNode",
+  "kind": "FolderPath",
   "language": "python",
   "meta": {
    "aliases": [
@@ -126,7 +126,7 @@
     "browse folder",
     "path input"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "Provides a folder picker and emits the selected directory path on the path output.",
    "icon": "folder-open",
    "name": "Folder Path",
@@ -186,7 +186,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "PathJoinNode",
+  "kind": "JoinPath",
   "language": "python",
   "meta": {
    "aliases": [
@@ -196,7 +196,7 @@
     "build path",
     "combine path"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "Joins folder and filename into a new path. If folder points to a file, its parent directory is used as the base; an empty filename yields no path.",
    "icon": "arrows-join",
    "name": "Join Path",
@@ -269,7 +269,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "PathSplitNode",
+  "kind": "SplitPath",
   "language": "python",
   "meta": {
    "aliases": [
@@ -279,7 +279,7 @@
     "path parts",
     "extract filename"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "Separates a full path into its parent directory and final filename component.",
    "icon": "arrows-split",
    "name": "Split Path",
@@ -353,7 +353,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "FileNameResolverNode",
+  "kind": "FileNameParts",
   "language": "python",
   "meta": {
    "aliases": [
@@ -364,10 +364,10 @@
     "stem",
     "path parse"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "Parses the final component of a path into its full filename, extension-free stem, and dotted extension.",
    "icon": "file-dots",
-   "name": "File Name Resolver",
+   "name": "File Name Parts",
    "subclass": "Path",
    "summary": "Extract filename, stem, and extension from a path.",
    "supersedes": [],
@@ -378,7 +378,7 @@
     "string",
     "utility"
    ],
-   "title": "File Name Resolver",
+   "title": "File Name Parts",
    "version": null
   },
   "module": "weave.library.paths",
@@ -440,7 +440,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "PathResolverNode",
+  "kind": "ResolvePath",
   "language": "python",
   "meta": {
    "aliases": [
@@ -449,10 +449,10 @@
     "abspath",
     "canonical path"
    ],
-   "class": "Basic",
+   "class": "File",
    "description": "Resolves the incoming path against the current working directory and emits the absolute path.",
    "icon": "folder-question",
-   "name": "Path Resolver",
+   "name": "Resolve Path",
    "subclass": "Path",
    "summary": "Resolve a relative path to an absolute path.",
    "supersedes": [],
@@ -462,7 +462,7 @@
     "absolute",
     "utility"
    ],
-   "title": "Path Resolver",
+   "title": "Resolve Path",
    "version": null
   },
   "module": "weave.library.paths",

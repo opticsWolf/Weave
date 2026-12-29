@@ -57,14 +57,14 @@
  "examples": [],
  "execution": "threaded",
  "format": "weave-declaration-2",
- "kind": "WasmFunctionNode",
+ "kind": "WasmFunction",
  "language": "rust",
  "meta": {
-  "class": "WASM",
+  "class": "Utility",
   "description": "Calls one function of a weave:fn@1.0 WASM component with the args dict and puts its JSON answer on result. Every call runs in a fresh sandboxed instance: no files, no network, no environment, 64 MiB of memory and a 30 s time limit.",
   "icon": "code",
   "name": "WASM Function",
-  "subclass": "Function",
+  "subclass": "WASM",
   "supersedes": [],
   "tags": [
    "wasm",
@@ -75,10 +75,11 @@
    "weave:fn"
   ],
   "title": "WASM Function",
-  "version": null
+  "version": null,
+  "aliases": []
  },
  "module": "weave_provider.function",
- "native_kernel": "WasmFunctionNode",
+ "native_kernel": "WasmFunction",
  "ports": {
   "inputs": [
    {

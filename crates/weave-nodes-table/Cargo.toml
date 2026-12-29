@@ -1,0 +1,22 @@
+[package]
+name = "weave-nodes-table"
+description = "Weave's table nodes as native kernels: Excel Reader, Excel Writer, Table View."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+weave-stdlib = { path = "../weave-stdlib" }
+indexmap.workspace = true
+serde_json.workspace = true
+# Reading workbooks: calamine, the reader behind V6's fastexcel engine.
+calamine = "0.38.0"
+# Writing xlsx: rust_xlsxwriter, the library V6's rustpy-xlsxwriter binds.
+rust_xlsxwriter = "0.99.0"
+
+[dev-dependencies]
+indexmap.workspace = true
+weave-lint = { path = "../weave-lint" }

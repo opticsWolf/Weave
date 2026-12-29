@@ -3,7 +3,7 @@
 
 //! Function components (weave-fn 1.0): a Rust guest built for
 //! wasm32-wasip2 (`fixtures/fn-guest`), listed and called through
-//! `FunctionComponent` and the `WasmFunctionNode`, under the contract's
+//! `FunctionComponent` and the `WasmFunction`, under the contract's
 //! guarantees: a fresh instance per call, no environment, no files, a
 //! memory cap and a timeout, and cancellation. The shared half of those
 //! guarantees is `conformance.json`, which this host runs as scenarios.
@@ -226,7 +226,7 @@ fn the_shared_conformance_spec_holds_for_this_host() {
 
 fn run_node(inputs: &[(&str, Value)]) -> (Result<ValueMap, String>, Vec<(String, Value)>) {
     let entry = weave_provider::function::entries().pop().unwrap();
-    assert_eq!(entry.kind, "WasmFunctionNode");
+    assert_eq!(entry.kind, "WasmFunction");
     let mut kernel = (entry.make)();
     let names = entry.spec.outputs.iter().map(|p| p.name.clone()).collect();
     let mut ctx = Context::new(Arc::new(AtomicBool::new(false)), names);
@@ -279,7 +279,7 @@ fn the_node_calls_a_function_with_its_args() {
 #[test]
 fn the_node_declaration_is_whole() {
     let d = weave_provider::function::declaration();
-    assert_eq!(d.kind, "WasmFunctionNode");
+    assert_eq!(d.kind, "WasmFunction");
     assert_eq!(d.state.signature, d.signature());
     let persisted: Vec<&str> =
         d.controls.iter().filter(|c| c.persisted == Some(true)).filter_map(|c| c.name.as_deref()).collect();

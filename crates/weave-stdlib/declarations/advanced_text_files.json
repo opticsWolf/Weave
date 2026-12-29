@@ -104,7 +104,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "AdvancedTextLoaderNode",
+  "kind": "TextFileReader",
   "language": "python",
   "meta": {
    "aliases": [
@@ -114,11 +114,11 @@
     "file reader",
     "reload file"
    ],
-   "class": "IO",
+   "class": "File",
    "description": "Reads text from a file path, with a configurable encoding and a Reload action that re-runs the node. The loaded path is available on filepath_out.",
    "icon": "file-text",
-   "name": "Advanced Text Loader",
-   "subclass": "File",
+   "name": "Text File Reader",
+   "subclass": "Text",
    "summary": "Read a text file with encoding choice and manual reload.",
    "supersedes": [],
    "tags": [
@@ -130,7 +130,7 @@
     "advanced",
     "trigger"
    ],
-   "title": "Advanced Text Loader",
+   "title": "Text File Reader",
    "version": null
   },
   "module": "weave.library.advanced_text_files",
@@ -284,7 +284,7 @@
   ],
   "execution": "threaded",
   "format": "weave-declaration-2",
-  "kind": "AdvancedTextSaverNode",
+  "kind": "TextFileWriter",
   "language": "python",
   "meta": {
    "aliases": [
@@ -294,11 +294,11 @@
     "auto save",
     "file writer"
    ],
-   "class": "IO",
+   "class": "File",
    "description": "Writes the text input to a destination path. With auto_save on, saves after the debounce delay when text or path changes; with it off, press Save Now to write.",
    "icon": "file-export",
-   "name": "Advanced Text Saver",
-   "subclass": "File",
+   "name": "Text File Writer",
+   "subclass": "Text",
    "summary": "Save text manually or automatically after a delay.",
    "supersedes": [],
    "tags": [
@@ -310,7 +310,7 @@
     "auto-save",
     "timer"
    ],
-   "title": "Advanced Text Saver",
+   "title": "Text File Writer",
    "version": null
   },
   "module": "weave.library.advanced_text_files",

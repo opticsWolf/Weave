@@ -1201,8 +1201,12 @@ impl Kernel for Good {
     #[test]
     fn real_builtin_node_crates_have_nodes_found() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for rel in ["crates/weave-core", "crates/weave-stdlib", "crates/weave-numpy", "plugins/weave-polars"]
-        {
+        for rel in [
+            "crates/weave-core",
+            "crates/weave-stdlib",
+            "crates/weave-nodes-array",
+            "crates/weave-nodes-table",
+        ] {
             let report = lint_crate_report(&root.join(rel), rel);
             assert!(report.nodes > 0, "expected nodes in {rel}, found 0");
             assert!(!report.findings.iter().any(|f| f.rule == "WL509"), "unexpected WL509 in {rel}");

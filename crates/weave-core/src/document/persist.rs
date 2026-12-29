@@ -12,8 +12,8 @@
 //! ```json
 //! {"format": "weave-document-1",
 //!  "meta": {"version": "4.3"}, "canvas": {},            <- the host's sections
-//!  "nodes": [{"id": "…", "class": "PythonArithmeticNode", "state": {…},  <- the host's record
-//!             "document": {"uid": "…", "class": "PythonArithmeticNode", "title": "Math",
+//!  "nodes": [{"id": "…", "class": "ScalarMath", "state": {…},  <- the host's record
+//!             "document": {"uid": "…", "class": "ScalarMath", "title": "Math",
 //!                          "state": "NORMAL", "recorded": true,
 //!                          "meta": {"pos": [200.0, 0.0], "size": null, "minimized": false,
 //!                                   "color": null},
@@ -678,7 +678,7 @@ mod tests {
     /// coloured, with edited parameters.
     fn build(eng: &mut Engine, d: &mut Document) -> (String, String) {
         let a = d.add_node(eng, "Constant", (0.0, 0.0), 0).unwrap();
-        let m = d.add_node(eng, "PythonArithmeticNode", (200.0, 10.5), 0).unwrap();
+        let m = d.add_node(eng, "ScalarMath", (200.0, 10.5), 0).unwrap();
         d.set_param(eng, &a, "value", Value::Float(21.0), Coalesce::Window, 0).unwrap();
         d.set_param(eng, &m, "op", Value::str("multiply"), Coalesce::Window, 0).unwrap();
         d.set_param(eng, &m, "B", Value::Float(2.0), Coalesce::Window, 0).unwrap();
@@ -818,11 +818,7 @@ mod tests {
         let text = to_text(&d.save(&eng, J::Null).unwrap());
 
         // Opened without the plugin: a ghost that saves back as it came.
-        let gated = Arc::new(Gated {
-            catalog: Catalog::builtin(),
-            held: "PythonArithmeticNode",
-            loaded: false.into(),
-        });
+        let gated = Arc::new(Gated { catalog: Catalog::builtin(), held: "ScalarMath", loaded: false.into() });
         let (mut eng2, mut d2) = (Engine::new(), Document::new(gated.clone()));
         let loaded = d2.load(&mut eng2, &serde_json::from_str(&text).unwrap()).unwrap();
         assert!(loaded.nodes[1].placeholder);
@@ -1018,7 +1014,7 @@ mod tests {
         let loaded = d2.load(&mut eng2, &serde_json::from_str(&text).unwrap()).unwrap();
         assert!(loaded.nodes.iter().all(|n| !n.placeholder), "every class was wanted: {loaded:?}");
         assert_eq!(loaded.nodes[0].class_name, "LegacyConstantNode", "the name it was saved as");
-        assert_eq!(loaded.nodes[1].class_name, "PythonArithmeticNode");
+        assert_eq!(loaded.nodes[1].class_name, "ScalarMath");
         assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);
         assert!(d2.resolve(&eng2, &a).is_ok() && d2.resolve(&eng2, &m).is_ok());
         assert!(!d2.history().can_undo() && !d2.history().is_dirty(), "a loaded session starts clean");
@@ -1027,7 +1023,7 @@ mod tests {
         // on the session is byte-stable.
         let replaced = d2.save(&eng2, J::Null).unwrap();
         assert_eq!(replaced["nodes"][0]["class"], json!("NewConstant"));
-        assert_eq!(replaced["nodes"][1]["class"], json!("PythonArithmeticNode"));
+        assert_eq!(replaced["nodes"][1]["class"], json!("ScalarMath"));
         let text = to_text(&replaced);
         let (mut eng3, mut d3) = (Engine::new(), Document::new(Arc::new(catalog)));
         d3.load(&mut eng3, &serde_json::from_str(&text).unwrap()).unwrap();

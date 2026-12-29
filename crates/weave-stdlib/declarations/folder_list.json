@@ -40,7 +40,7 @@
   ],
   "execution": "active",
   "format": "weave-declaration-2",
-  "kind": "FolderListNode",
+  "kind": "FolderList",
   "language": "python",
   "meta": {
    "aliases": [
@@ -50,11 +50,11 @@
     "dirpath list",
     "sandbox roots"
    ],
-   "class": "IO",
+   "class": "File",
    "description": "Strips each folder path and drops blank entries, producing a dirpath_list suitable for sandbox roots or folder-based tools.",
    "icon": "folder-open",
    "name": "Folder List",
-   "subclass": "Files",
+   "subclass": "Access",
    "summary": "Emit an ordered list of folder paths.",
    "supersedes": [],
    "tags": [

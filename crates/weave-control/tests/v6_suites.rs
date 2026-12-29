@@ -37,7 +37,7 @@ fn a_v6_session_of_the_numpy_and_polars_nodes_opens_evaluates_and_saves_back() {
     let session: J = serde_json::from_str(SESSION).unwrap();
     let (mut eng, mut doc, loaded) = open(&session);
 
-    assert_eq!(loaded.nodes.len(), weave_numpy::entries().len() + weave_polars::entries().len());
+    assert_eq!(loaded.nodes.len(), weave_nodes_array::entries().len() + weave_nodes_table::entries().len());
     assert_eq!(loaded.nodes.len(), 36);
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
@@ -49,10 +49,10 @@ fn a_v6_session_of_the_numpy_and_polars_nodes_opens_evaluates_and_saves_back() {
         let id = doc.resolve(&eng, &uid_of(&session, class)).unwrap();
         eng.request(id, port).unwrap().native().to_json().unwrap()
     };
-    assert_eq!(value("NumpyReductionNode", "result"), json!([2.0]));
-    let mean = value("NumpyBasicStatisticsNode", "result");
+    assert_eq!(value("ArrayReduce", "result"), json!([2.0]));
+    let mean = value("BasicStatistics", "result");
     assert!(mean == json!(2.0) || mean == json!([2.0]), "{mean}");
-    let signal = value("NumpySignalGeneratorNode", "signal");
+    let signal = value("SignalGenerator1D", "signal");
     assert_eq!(signal.as_array().unwrap().len(), 64, "the edited sample count");
 
     // Saved back as V6 wrote it, but for the Qt widgets' records: a native

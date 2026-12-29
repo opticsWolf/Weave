@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Function components (`weave-fn 1.0`, RUST_MASTER_PLAN 5.3): the host of
-//! the `weave:fn` world, shared by the [`WasmFunctionNode`] on the canvas
+//! the `weave:fn` world, shared by the [`WasmFunction`] on the canvas
 //! and Silk's `ToolLoader`.
 //!
 //! A component lists its functions ([`Function`]) and is called by name
@@ -211,19 +211,19 @@ fn loaded(path: &Path) -> Result<Arc<FunctionComponent>, String> {
     Ok(c)
 }
 
-/// The declaration of the `WasmFunctionNode`.
+/// The declaration of the `WasmFunction`.
 pub fn declaration() -> Declaration {
     static DECL: OnceLock<Declaration> = OnceLock::new();
     DECL.get_or_init(|| {
         let mut d: Declaration = serde_json::from_str(include_str!("function_node.json"))
-            .expect("the WasmFunctionNode declaration parses");
+            .expect("the WasmFunction declaration parses");
         d.state.signature = d.signature();
         d
     })
     .clone()
 }
 
-/// `WasmFunctionNode`: calls one function of a function component with
+/// `WasmFunction`: calls one function of a function component with
 /// the `args` dict and puts its JSON answer on `result`.
 #[derive(Default)]
 pub struct WasmFunction;
@@ -305,9 +305,9 @@ fn make() -> Box<dyn Kernel> {
     Box::new(WasmFunction)
 }
 
-/// The catalog entry of the `WasmFunctionNode`.
+/// The catalog entry of the `WasmFunction`.
 pub fn entries() -> Vec<Entry> {
-    let mut e = Entry::new("WasmFunctionNode", declaration(), make);
+    let mut e = Entry::new("WasmFunction", declaration(), make);
     for p in e.spec.inputs.iter_mut().chain(e.spec.outputs.iter_mut()) {
         let t = weave_core::types::TypeRegistry::builtin();
         p.datatype = t.name(t.resolve(&p.datatype)).to_string();
