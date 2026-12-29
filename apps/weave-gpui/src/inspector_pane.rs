@@ -514,22 +514,6 @@ pub(crate) fn paint_permissions(
     }
 }
 
-/// The smallest and largest x and y over every finite point of *series*
-/// (none: nothing to draw).
-fn plot_extent(series: &[(Vec<f64>, Vec<f64>)]) -> Option<(f64, f64, f64, f64)> {
-    let mut points =
-        series.iter().flat_map(|(xs, ys)| xs.iter().zip(ys)).filter(|(x, y)| x.is_finite() && y.is_finite());
-    let (&x, &y) = points.next()?;
-    Some(points.fold((x, x, y, y), |(a, b, c, d), (&x, &y)| (a.min(x), b.max(x), c.min(y), d.max(y))))
-}
-
-/// A plot label: a number in at most four significant decimals.
-fn short_num(v: f64) -> String {
-    let s = format!("{v:.4}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.to_string() }
-}
-
 /// A field's value as its text input shows it.
 pub(crate) fn input_text(f: &Field) -> String {
     match (&f.widget, &f.value) {
@@ -892,73 +876,6 @@ fn press_button(ctx: &InspectorCtx<'_>, target: FieldRef<'_>, button: PushButton
     button.disabled(!f.enabled).on_click(move |_, cx| {
         emit.emit(InspectorCommand::Press { uid: uid.clone(), name: name.clone() }, cx);
     })
-}
-
-/// A plot display: each series a line, as Qt's plot widget draws them
-/// ([`plot_series`]), scaled so all points fill the box, coloured by the
-/// theme's chart colours, with the x and y ranges in the corners.
-fn plot_box(id: String, f: &Field, height: Pixels, cx: &App) -> AnyElement {
-    let series = plot_series(&f.value);
-    let t = cx.theme();
-    let colors = [t.chart_1, t.chart_2, t.chart_3, t.chart_4, t.chart_5];
-    let (frame, muted) = (t.border, t.muted_foreground);
-    let ext = plot_extent(&series);
-    let shown = series.clone();
-    let painter = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let Some((x0, x1, y0, y1)) = ext else { return };
-            let pad = 6.0_f32;
-            let (w, h) =
-                (f32::from(bounds.size.width) - 2.0 * pad, f32::from(bounds.size.height) - 2.0 * pad);
-            let at = |x: f64, y: f64| {
-                let fx = if x1 > x0 { ((x - x0) / (x1 - x0)) as f32 } else { 0.5 };
-                let fy = if y1 > y0 { ((y - y0) / (y1 - y0)) as f32 } else { 0.5 };
-                point(bounds.origin.x + px(pad + fx * w), bounds.origin.y + px(pad + (1.0 - fy) * h))
-            };
-            for (i, (xs, ys)) in shown.iter().enumerate() {
-                let mut b = round_stroke(1.5);
-                let (mut started, mut drawn) = (false, false);
-                for (&x, &y) in xs.iter().zip(ys) {
-                    if !(x.is_finite() && y.is_finite()) {
-                        started = false;
-                        continue;
-                    }
-                    if started {
-                        b.line_to(at(x, y));
-                        drawn = true;
-                    } else {
-                        b.move_to(at(x, y));
-                        started = true;
-                    }
-                }
-                if drawn && let Ok(path) = b.build() {
-                    window.paint_path(path, colors[i % colors.len()]);
-                }
-            }
-        },
-    )
-    .size_full();
-    let label = |s: String| div().absolute().text_xs().text_color(muted).child(SharedString::from(s));
-    let mut plot = div()
-        .relative()
-        .w_full()
-        .h(height)
-        .border_1()
-        .border_color(frame)
-        .rounded_sm()
-        .debug_selector(sel(id))
-        .child(painter);
-    match ext {
-        Some((x0, x1, y0, y1)) => {
-            plot = plot
-                .child(label(short_num(y1)).top_0().left_1())
-                .child(label(short_num(y0)).bottom_0().left_1())
-                .child(label(format!("{} \u{2026} {}", short_num(x0), short_num(x1))).bottom_0().right_1());
-        }
-        None => plot = plot.child(label("(no data)".into()).top_0().left_1()),
-    }
-    plot.into_any_element()
 }
 
 /// A path field's browse button: the file dialog (an existing file or
@@ -2058,9 +1975,28 @@ impl InspectorPanel {
                 .ctx
                 .edits
                 .code_box(format!("{id}:code"), uid, f, place, px(150.0), paint.window, paint.cx),
-            Widget::Display { format: DisplayFormat::Plot, .. } => {
-                plot_box(format!("{id}:plot"), f, px(180.0), paint.cx)
-            }
+            Widget::Display { format: DisplayFormat::Plot, .. } => crate::chart::chart_box(
+                format!("{id}:plot"),
+                uid,
+                f,
+                place,
+                px(180.0),
+                1.0,
+                true,
+                &mut paint.ctx.edits.charts,
+                paint.cx,
+            ),
+            Widget::Display { format: DisplayFormat::Chart, .. } => crate::chart::chart_box(
+                format!("{id}:chart"),
+                uid,
+                f,
+                place,
+                px(200.0),
+                1.0,
+                false,
+                &mut paint.ctx.edits.charts,
+                paint.cx,
+            ),
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
                 self.list_box(paint, tall, target.field())
@@ -2543,9 +2479,28 @@ impl InspectorPanel {
             | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
                 paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
             }
-            Widget::Display { format: DisplayFormat::Plot, .. } => {
-                plot_box(format!("{id}:plot"), f, h, paint.cx)
-            }
+            Widget::Display { format: DisplayFormat::Plot, .. } => crate::chart::chart_box(
+                format!("{id}:plot"),
+                uid,
+                f,
+                "node",
+                h,
+                z * fs,
+                true,
+                &mut paint.ctx.edits.charts,
+                paint.cx,
+            ),
+            Widget::Display { format: DisplayFormat::Chart, .. } => crate::chart::chart_box(
+                format!("{id}:chart"),
+                uid,
+                f,
+                "node",
+                h,
+                z * fs,
+                false,
+                &mut paint.ctx.edits.charts,
+                paint.cx,
+            ),
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: h };
                 self.list_box(paint, tall, target)
@@ -2633,6 +2588,7 @@ fn panel_tall(f: &Field) -> bool {
                     | DisplayFormat::Code { .. }
                     | DisplayFormat::Diff
                     | DisplayFormat::Plot
+                    | DisplayFormat::Chart
                     | DisplayFormat::Table { .. },
                 ..
             }

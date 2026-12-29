@@ -36,9 +36,17 @@ const AXIS: &[AxisFollows] = &[
 /// The most dimensions the array and N-D range nodes build.
 const MAX_DIMS: i64 = 8;
 
+/// The most extra series inputs `LineChart` adds beyond `y`.
+const MAX_EXTRA_SERIES: i64 = 7;
+
 /// `clamp_dims`: `int(value)` held to `1..=8`, 1 when that fails.
 pub fn clamp_dims(v: &Value) -> usize {
     weave_stdlib::py::int_for("Dims", v).map(|n| n.clamp(1, MAX_DIMS)).unwrap_or(1) as usize
+}
+
+/// Extra series count for `LineChart`, held to `0..=7`.
+pub fn clamp_extra_series(v: &Value) -> usize {
+    weave_stdlib::py::int_for("Extra Series", v).map(|n| n.clamp(0, MAX_EXTRA_SERIES)).unwrap_or(0) as usize
 }
 
 /// `np.ndim(A)` held to at least 1, 1 when it cannot be read.
@@ -53,6 +61,7 @@ fn ndim_fact(v: &Value) -> usize {
 pub fn facts(kind: &str, values: &ValueMap) -> Json {
     match kind {
         "ArrayCreate" | "ArrayRangeND" => json!({"dims": clamp_dims(get(values, "dims"))}),
+        "LineChart" => json!({"extra_series": clamp_extra_series(get(values, "series_count"))}),
         "ArraySlice" => {
             let shape = match get(values, "A") {
                 Value::None => Vec::new(),
@@ -110,6 +119,21 @@ const SLICE_MODES: [(&str, &str); 3] = [("all", "All (:)"), ("index", "Index"), 
 pub fn structure(kind: &str, facts: &Json) -> Json {
     let dims = || facts.get("dims").and_then(Json::as_u64).unwrap_or(1).clamp(1, MAX_DIMS as u64);
     match kind {
+        "LineChart" => {
+            let n =
+                facts.get("extra_series").and_then(Json::as_u64).unwrap_or(0).min(MAX_EXTRA_SERIES as u64);
+            let inputs: Vec<Json> = (0..n)
+                .map(|i| {
+                    json!({
+                        "type": "any",
+                        "required": false,
+                        "description": format!("Extra Y series {}.", i + 2),
+                        "name": format!("y{}", i + 2),
+                    })
+                })
+                .collect();
+            json!({"inputs": inputs, "outputs": [], "controls": []})
+        }
         "ArrayCreate" => {
             let n = dims();
             json!({

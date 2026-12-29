@@ -142,7 +142,7 @@
         "history": { "type": "integer", "minimum": 0 },
         "debounce_ms": { "type": "integer", "minimum": 0 },
         "muted": { "type": "boolean" },
-        "format": { "description": "A display's format; absent is plain.", "enum": ["plain", "markdown", "code", "diff", "table", "plot"] },
+        "format": { "description": "A display's format; absent is plain.", "enum": ["plain", "markdown", "code", "diff", "table", "plot", "chart"] },
         "language": { "type": "string" },
         "columns": { "type": "array", "items": { "type": "string" } },
         "editable": { "type": "boolean" },

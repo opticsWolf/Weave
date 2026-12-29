@@ -104,11 +104,19 @@ pub struct EditBuffer {
     pub(crate) text_dirty: BTreeSet<FieldKey>,
     /// The code editors edited since their text was last committed.
     pub(crate) code_dirty: BTreeSet<FieldKey>,
+    /// Cached parsed charts and hover state, per field and place.
+    pub(crate) charts: BTreeMap<FieldKey, crate::chart::ChartSlot>,
     /// What the editors report to the window through (kept while they live).
     subscriptions: Vec<Subscription>,
 }
 
 impl EditBuffer {
+    /// Number of cached chart slots held for node `uid` (used by tests).
+    #[doc(hidden)]
+    pub fn chart_count_for(&self, uid: &str) -> usize {
+        self.charts.keys().filter(|k| k.uid == uid).count()
+    }
+
     /// Drop every editor: the session they drew has gone.
     pub(crate) fn clear(&mut self) {
         self.inputs.clear();
@@ -117,6 +125,7 @@ impl EditBuffer {
         self.text_areas.clear();
         self.text_dirty.clear();
         self.code_dirty.clear();
+        self.charts.clear();
     }
 
     /// The text box of *key*, whichever kind it is.

@@ -139,6 +139,8 @@ pub enum DisplayFormat {
     /// Line series, as Qt's `ThemeAwarePlotWidget` draws them: the value
     /// is `{"x", "ys"}` or one series as a bare list (see [`plot_series`]).
     Plot,
+    /// A structured chart (`weave_protocol::chart::ChartData`).
+    Chart,
 }
 
 /// One item of a [`Widget::Tree`].
@@ -237,6 +239,7 @@ impl DisplayFormat {
             DisplayFormat::Diff => "diff",
             DisplayFormat::Table { .. } => "table",
             DisplayFormat::Plot => "plot",
+            DisplayFormat::Chart => "chart",
         }
     }
 }
@@ -410,6 +413,9 @@ impl Field {
                     J::Null
                 }
             }
+            // Keep the raw value (except null) so invalid payloads show an error
+            // in place of the chart instead of disappearing silently.
+            Widget::Display { format: DisplayFormat::Chart, .. } => value.clone(),
             // Qt's Markdown and code views take `str(value or "")`.
             Widget::Display { format, .. } if *format != DisplayFormat::Plain && !truthy(value) => {
                 J::String(String::new())
@@ -678,6 +684,7 @@ fn display_widget(row: &J) -> Widget {
         Some("diff") => DisplayFormat::Diff,
         Some("table") => DisplayFormat::Table { columns: strings(row, "columns") },
         Some("plot") => DisplayFormat::Plot,
+        Some("chart") => DisplayFormat::Chart,
         _ => DisplayFormat::Plain,
     };
     let plain = format == DisplayFormat::Plain;
@@ -1045,6 +1052,11 @@ impl Form {
                             let series: Vec<J> =
                                 plot_series(&f.value).into_iter().map(|(x, y)| json!([x, y])).collect();
                             o.insert("series".into(), J::Array(series));
+                            o.insert("enabled".into(), json!(f.enabled));
+                        }
+                        Widget::Display { format: DisplayFormat::Chart, .. } => {
+                            o.insert("format".into(), json!("chart"));
+                            o.insert("value".into(), f.value.clone());
                             o.insert("enabled".into(), json!(f.enabled));
                         }
                         Widget::Display { format: DisplayFormat::Table { .. }, .. } => {

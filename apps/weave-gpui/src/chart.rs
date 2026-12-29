@@ -1,0 +1,2113 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Structured chart rendering for `DisplayFormat::Chart` and legacy
+//! `DisplayFormat::Plot`, built on `lace_viz::px` models/layouts and
+//! `lace_viz_gpui::px::PxStyle::from_theme`.
+//!
+//! We paint directly from pure `lace_viz::px` models and scales instead of
+//! wrapping `lace_viz_gpui::px::ChartView` because Lace v0.5.9 has five gaps:
+//! 1. `ChartView::new` forces `LinePlot::set_interactive(true)`, so the mouse
+//!    wheel over a line chart stops propagation instead of zooming the canvas.
+//! 2. `LineModel::layout` and `LinePlot` drop non-finite points instead of
+//!    leaving a gap, and skip single-point series.
+//! 3. `ChartView` uses hardcoded CSS pixel font sizes and strokes that do not
+//!    scale with the canvas zoom.
+//! 4. `BoxPlot` bins continuous `(x, y)` points with numeric ticks and has no
+//!    named category labels, and `HeatmapChart::resolve` rejects `NaN` cells.
+//! 5. `lace_viz::px` does not re-export `HistSeries`, so pre-binned histograms
+//!    cannot construct `HistogramModel` directly.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::gpui::{BorderStyle, InteractiveElement as _, quad, size, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Bounds, ContentMask, Context, Element, ElementId, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement as _, LayoutId, MouseMoveEvent, ParentElement as _, PathBuilder, Pixels,
+    Rgba, ShapedLine, SharedString, Size, StatefulInteractiveElement as _, Style, Styled as _, TextAlign,
+    TextRun, Window, div, point, px, relative,
+};
+use lace_viz::px::layout::{
+    AxisTick, ColorbarLayout, FrameLayout, LegendEntry, LegendLayout, LegendPosition, LegendSlot, PixelScale,
+    Rect, ScaleType, Tooltip, auto_domain, format_tick, layout_colorbar, tooltip_at,
+};
+use lace_viz::px::{
+    BarMode, BarModel, BarSeries, BoxModel, BoxStats, ColorRange, ColorScale, CommonOptions, Rgb,
+};
+use lace_viz_gpui::px::PxStyle;
+use serde_json::Value as J;
+use weave_view::chart::{BarStackMode, ChartData, ChartMeta, ChartScale};
+
+use crate::edit_buffer::FieldKey;
+use crate::{Field, WeaveWindow, sel};
+
+/// Charts smaller than this in logical pixels omit labels and legend.
+const TINY_WIDTH: f32 = 120.0;
+const TINY_HEIGHT: f32 = 80.0;
+/// Average glyph width estimate used during pure layout (refined with shaped width during paint).
+const EST_CHAR_W: f32 = 6.2;
+
+/// Cached parsed chart, layout and hover state for one displayed field slot.
+pub(crate) struct ChartSlot {
+    raw: J,
+    legacy_plot: bool,
+    data_gen: u64,
+    parsed: Rc<Result<Option<ChartData>, String>>,
+    cache: Rc<RefCell<Option<CachedLayout>>>,
+    /// Pointer position relative to the chart bounds, in screen pixels.
+    hover: Rc<Cell<Option<[f32; 2]>>>,
+    /// Where the chart was last laid out, in window pixels.
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Last tooltip text shown, so mouse-move only notifies when it changes.
+    last_tip: Rc<RefCell<Option<String>>>,
+}
+
+struct CachedLayout {
+    data_gen: u64,
+    canvas_bits: [u32; 2],
+    build_gen: u64,
+    prepared: Result<PreparedChart, String>,
+}
+
+impl Default for ChartSlot {
+    fn default() -> Self {
+        Self {
+            raw: J::Null,
+            legacy_plot: false,
+            data_gen: 0,
+            parsed: Rc::new(Ok(None)),
+            cache: Rc::default(),
+            hover: Rc::default(),
+            bounds: Rc::default(),
+            last_tip: Rc::default(),
+        }
+    }
+}
+
+impl ChartSlot {
+    fn sync(&mut self, value: &J, legacy_plot: bool) {
+        if self.legacy_plot == legacy_plot && self.raw == *value {
+            return;
+        }
+        self.raw = value.clone();
+        self.legacy_plot = legacy_plot;
+        self.data_gen = self.data_gen.wrapping_add(1);
+        let next = if legacy_plot {
+            ChartData::from_plot(value)
+        } else if value.is_null() {
+            Ok(None)
+        } else {
+            ChartData::parse(value).map(Some)
+        };
+        self.parsed = Rc::new(next);
+        *self.cache.borrow_mut() = None;
+        *self.last_tip.borrow_mut() = None;
+    }
+}
+
+/// Ensures `cache` holds a [`PreparedChart`] matching `(data_gen, canvas)` and
+/// calls `f` with a reference to it. Returns `None` if there is no chart to
+/// lay out (`Ok(None)` or parse error).
+fn with_prepared<R>(
+    parsed: &Result<Option<ChartData>, String>,
+    data_gen: u64,
+    canvas: [f32; 2],
+    cache: &RefCell<Option<CachedLayout>>,
+    f: impl FnOnce(&Result<PreparedChart, String>) -> R,
+) -> Option<R> {
+    let Ok(Some(data)) = parsed else { return None };
+    let bits = [canvas[0].to_bits(), canvas[1].to_bits()];
+    let valid = cache.borrow().as_ref().is_some_and(|c| c.data_gen == data_gen && c.canvas_bits == bits);
+    if !valid {
+        let next_gen = cache.borrow().as_ref().map_or(1, |c| c.build_gen + 1);
+        let prepared = prepare_chart(data, canvas);
+        *cache.borrow_mut() =
+            Some(CachedLayout { data_gen, canvas_bits: bits, build_gen: next_gen, prepared });
+    }
+    let borrow = cache.borrow();
+    borrow.as_ref().map(|c| f(&c.prepared))
+}
+
+/// Renders a `DisplayFormat::Chart` or legacy `DisplayFormat::Plot` field,
+/// scaled by `scale` (`z * fs` inside a node, `1.0` in a panel).
+///
+/// Does not attach a scroll handler, so the mouse wheel over a chart in a
+/// node zooms the canvas as before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chart_box(
+    id: String,
+    uid: &str,
+    f: &Field,
+    place: &str,
+    height: Pixels,
+    scale: f32,
+    legacy_plot: bool,
+    charts: &mut std::collections::BTreeMap<FieldKey, ChartSlot>,
+    cx: &mut Context<WeaveWindow>,
+) -> AnyElement {
+    let slot_key = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
+    let slot = charts.entry(slot_key).or_default();
+    slot.sync(&f.value, legacy_plot);
+    let data_gen = slot.data_gen;
+    let parsed = Rc::clone(&slot.parsed);
+    let cache = Rc::clone(&slot.cache);
+    let hover = Rc::clone(&slot.hover);
+    let bounds_cell = Rc::clone(&slot.bounds);
+    let last_tip = Rc::clone(&slot.last_tip);
+    let scale = scale.max(0.1);
+
+    let move_hover = Rc::clone(&hover);
+    let move_bounds = Rc::clone(&bounds_cell);
+    let move_tip = Rc::clone(&last_tip);
+    let move_parsed = Rc::clone(&parsed);
+    let move_cache = Rc::clone(&cache);
+    let leave_hover = Rc::clone(&hover);
+    let leave_tip = Rc::clone(&last_tip);
+
+    div()
+        .id(SharedString::from(id.clone()))
+        .relative()
+        .w_full()
+        .h(height)
+        .overflow_hidden()
+        .border_1()
+        .border_color(cx.theme().border)
+        .rounded_sm()
+        .debug_selector(sel(id))
+        .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+            if !*hovered && leave_hover.take().is_some() && leave_tip.borrow_mut().take().is_some() {
+                cx.notify();
+            }
+        }))
+        .on_mouse_move(cx.listener(move |_, ev: &MouseMoveEvent, _, cx| {
+            let Some(b) = move_bounds.get() else { return };
+            let lx = f32::from(ev.position.x - b.origin.x);
+            let ly = f32::from(ev.position.y - b.origin.y);
+            let w = f32::from(b.size.width);
+            let h = f32::from(b.size.height);
+            let next_hover = (lx >= 0.0 && ly >= 0.0 && lx <= w && ly <= h).then_some([lx, ly]);
+            move_hover.set(next_hover);
+            let canvas = [(w / scale).max(1.0), (h / scale).max(1.0)];
+            // Use the cached layout on mouse move; only notify when tooltip text changes.
+            let next_tip = next_hover.and_then(|pt| {
+                with_prepared(&move_parsed, data_gen, canvas, &move_cache, |res| {
+                    res.as_ref().ok().and_then(|p| p.tooltip_text_at([pt[0] / scale, pt[1] / scale]))
+                })
+                .flatten()
+            });
+            let mut prev = move_tip.borrow_mut();
+            if *prev != next_tip {
+                *prev = next_tip;
+                cx.notify();
+            }
+        }))
+        .child(ChartElement { parsed, data_gen, cache, scale, hover, bounds_cell })
+        .into_any_element()
+}
+
+struct ChartElement {
+    parsed: Rc<Result<Option<ChartData>, String>>,
+    data_gen: u64,
+    cache: Rc<RefCell<Option<CachedLayout>>>,
+    scale: f32,
+    hover: Rc<Cell<Option<[f32; 2]>>>,
+    bounds_cell: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl Element for ChartElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            size: Size { width: relative(1.0).into(), height: relative(1.0).into() },
+            ..Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+        self.bounds_cell.set(Some(bounds));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let w = f32::from(bounds.size.width);
+        let h = f32::from(bounds.size.height);
+        if w <= 1.0 || h <= 1.0 {
+            return;
+        }
+        let style = PxStyle::from_theme(cx.theme());
+        let scale = self.scale;
+        let logical = [(w / scale).max(1.0), (h / scale).max(1.0)];
+        let origin = [f32::from(bounds.origin.x), f32::from(bounds.origin.y)];
+        let hover = self.hover.get().map(|[x, y]| [x / scale, y / scale]);
+
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            let mut painter = ScaledPainter {
+                style: &style,
+                origin,
+                scale,
+                clip: Rect::new(0.0, 0.0, logical[0], logical[1]),
+                window,
+                cx,
+            };
+            painter.rect(Rect::new(0.0, 0.0, logical[0], logical[1]), 0.0, style.plot.background);
+            match self.parsed.as_ref() {
+                Ok(None) => painter.centered_message("(no data)", logical, style.muted),
+                Err(msg) => painter.centered_message(msg, logical, style.foreground),
+                Ok(Some(_)) => {
+                    let _ =
+                        with_prepared(&self.parsed, self.data_gen, logical, &self.cache, |res| match res {
+                            Ok(prepared) => paint_prepared(prepared, &mut painter, logical, hover),
+                            Err(msg) => painter.centered_message(msg, logical, style.foreground),
+                        });
+                }
+            }
+        });
+    }
+}
+
+// --- Frame layout (Items 16, 17, 19, 23) ------------------------------------
+
+#[derive(Clone, Debug)]
+struct FrameChrome {
+    frame: FrameLayout,
+    meta: ChartMeta,
+    tiny: bool,
+    category_ticks: bool,
+    category_slot_w: f32,
+}
+
+fn is_tiny(canvas: [f32; 2]) -> bool {
+    canvas[0] < TINY_WIDTH || canvas[1] < TINY_HEIGHT
+}
+
+/// Layouts the chart frame with:
+/// - tiny-chart stripping below 120×80 (Item 23),
+/// - Y-axis label above the vertical axis, left-aligned with the numbers (Item 16),
+/// - multi-series legend above the plot; hidden for 0 or 1 entry (Item 19),
+/// - colorbar matching `plot.y` and `plot.height` (Item 17).
+fn build_frame(
+    canvas: [f32; 2],
+    meta: &ChartMeta,
+    legend_entries: &[LegendEntry],
+    show_colorbar: bool,
+    y_tick_max_chars: usize,
+) -> (FrameLayout, bool) {
+    let (w, h) = (canvas[0].max(1.0), canvas[1].max(1.0));
+    if is_tiny(canvas) {
+        let pad = 4.0_f32.min(w * 0.1).min(h * 0.1);
+        let plot = Rect::new(pad, pad, (w - pad * 2.0).max(1.0), (h - pad * 2.0).max(1.0));
+        return (
+            FrameLayout {
+                size: [w, h],
+                plot,
+                title: None,
+                x_label: None,
+                y_label: None,
+                legend: None,
+                colorbar: None,
+                x_ticks: Vec::new(),
+                y_ticks: Vec::new(),
+                annotations: Vec::new(),
+            },
+            true,
+        );
+    }
+
+    let has_title = meta.title.as_deref().is_some_and(|s| !s.is_empty());
+    let has_xl = meta.x_label.as_deref().is_some_and(|s| !s.is_empty());
+    let has_yl = meta.y_label.as_deref().is_some_and(|s| !s.is_empty());
+
+    let mut top = 8.0_f32;
+    let title_rect = has_title.then(|| {
+        let r = Rect::new(6.0, top, (w - 12.0).max(0.0), 17.0);
+        top += 19.0;
+        r
+    });
+
+    // Place legend above the plot only when there are multiple entries.
+    let legend = if legend_entries.len() > 1 {
+        let max_w = (w - 16.0).max(40.0);
+        let max_h = (h * 0.28).max(16.0);
+        let row_h = 15.0_f32;
+        let max_rows = ((max_h / row_h).floor() as usize).max(1);
+        let mut items = Vec::new();
+        let mut cx_off = 0.0_f32;
+        let mut row = 0usize;
+        for entry in legend_entries {
+            let text_w =
+                (entry.label.chars().count() as f32 * EST_CHAR_W).clamp(18.0, (max_w - 22.0).max(18.0));
+            let item_w = 14.0 + text_w + 10.0;
+            if cx_off > 0.0 && cx_off + item_w > max_w {
+                row += 1;
+                if row >= max_rows {
+                    break;
+                }
+                cx_off = 0.0;
+            }
+            let avail_text = (max_w - cx_off - 14.0).max(10.0).min(text_w);
+            let iy = top + row as f32 * row_h;
+            items.push(LegendSlot {
+                label: entry.label.clone(),
+                series: entry.series,
+                marker: Rect::new(8.0 + cx_off, iy + 3.0, 9.0, 9.0),
+                label_rect: Rect::new(8.0 + cx_off + 12.0, iy, avail_text, row_h),
+            });
+            cx_off += item_w;
+        }
+        let used_rows = row.min(max_rows - 1) + 1;
+        let lh = used_rows as f32 * row_h;
+        let rect = Rect::new(8.0, top, max_w, lh);
+        top += lh + 4.0;
+        Some(LegendLayout { position: LegendPosition::Top, rect, items })
+    } else {
+        None
+    };
+
+    // Place Y-axis label above the vertical axis, left-aligned with the tick numbers.
+    let y_label_rect = has_yl.then(|| {
+        let r = Rect::new(8.0, top, (w - 16.0).max(0.0), 13.0);
+        top += 15.0;
+        r
+    });
+
+    let left = ((y_tick_max_chars as f32 * EST_CHAR_W) + 12.0).clamp(32.0, (w * 0.25).clamp(32.0, 68.0));
+    let right = if show_colorbar { 62.0 } else { 10.0 };
+    let bottom = 20.0 + if has_xl { 15.0 } else { 4.0 };
+
+    let plot_w = (w - left - right).max(16.0);
+    let plot_h = (h - top - bottom).max(16.0);
+    let plot = Rect::new(left, top, plot_w, plot_h);
+
+    let x_label_rect = has_xl.then(|| Rect::new(plot.x, h - 15.0, plot.width, 13.0));
+    let colorbar = show_colorbar.then(|| Rect::new(plot.right() + 10.0, plot.y, 12.0, plot.height));
+
+    (
+        FrameLayout {
+            size: [w, h],
+            plot,
+            title: title_rect,
+            x_label: x_label_rect,
+            y_label: y_label_rect,
+            legend,
+            colorbar,
+            x_ticks: Vec::new(),
+            y_ticks: Vec::new(),
+            annotations: Vec::new(),
+        },
+        false,
+    )
+}
+
+/// Builds a vertical colorbar with at most 5 non-overlapping ticks matching the
+/// bar height (Item 17).
+fn build_colorbar(bar: Rect, scale: &ColorScale, range: [f64; 2]) -> ColorbarLayout {
+    let max_ticks = ((bar.height / 24.0).floor() as usize).clamp(2, 5);
+    let mut cb = layout_colorbar(bar, scale, range, max_ticks, 32);
+    // Keep only ticks separated by at least 14 px vertically, within the bar's bounds.
+    let mut filtered = Vec::with_capacity(cb.ticks.len());
+    let min_gap = 14.0_f32;
+    for tick in cb.ticks {
+        if tick.position < bar.y - 4.0 || tick.position > bar.bottom() + 4.0 {
+            continue;
+        }
+        if filtered
+            .iter()
+            .all(|prev: &lace_viz::px::layout::ColorbarTick| (prev.position - tick.position).abs() >= min_gap)
+        {
+            filtered.push(tick);
+        }
+    }
+    if filtered.len() < 2 && bar.height >= 20.0 {
+        filtered = vec![
+            lace_viz::px::layout::ColorbarTick { label: format_tick(range[0]), position: bar.bottom() },
+            lace_viz::px::layout::ColorbarTick { label: format_tick(range[1]), position: bar.y },
+        ];
+    }
+    if filtered.len() > 5 {
+        let last = filtered.len() - 1;
+        let indices: Vec<usize> = (0..5).map(|i| i * last / 4).collect();
+        filtered = indices.into_iter().map(|i| filtered[i].clone()).collect();
+    }
+    cb.ticks = filtered;
+    cb
+}
+
+/// One X tick label chosen and placed by [`place_x_ticks`].
+struct PlacedXTick {
+    x: f32,
+    text: String,
+}
+
+/// Shortens `text` with `"…"` using `measure` so its width fits `max_w`.
+fn fit_text_with(text: &str, max_w: f32, mut measure: impl FnMut(&str) -> f32) -> (String, f32) {
+    let full_w = measure(text);
+    if full_w <= max_w || text.chars().count() <= 1 {
+        return (text.to_string(), full_w);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (1usize, chars.len().saturating_sub(1));
+    let mut best: Option<(String, f32)> = None;
+    while lo <= hi {
+        let mid = (lo + hi) / 2;
+        let mut s: String = chars[..mid].iter().collect();
+        s.push('…');
+        let w = measure(&s);
+        if w <= max_w {
+            best = Some((s, w));
+            lo = mid + 1;
+        } else {
+            if mid == 0 {
+                break;
+            }
+            hi = mid - 1;
+        }
+    }
+    best.unwrap_or_else(|| {
+        let w = measure("…");
+        ("…".to_string(), w)
+    })
+}
+
+/// Picks and places X tick labels so narrow category axes thin to every n-th
+/// label (giving each label n slots of room), never emit zero labels when ticks
+/// exist, never overlap, and never leave `[2.0, canvas_w - 2.0]`.
+fn place_x_ticks(
+    ticks: &[AxisTick],
+    plot_width: f32,
+    canvas_w: f32,
+    category_ticks: bool,
+    category_slot_w: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<PlacedXTick> {
+    if ticks.is_empty() {
+        return Vec::new();
+    }
+    let min_x = 2.0_f32;
+    let max_x = (canvas_w - 2.0).max(min_x);
+    let slot_w = if category_ticks {
+        category_slot_w.max(0.01)
+    } else {
+        (plot_width / ticks.len().max(1) as f32).max(0.01)
+    };
+    let min_label_w = 24.0_f32;
+    let step = ((min_label_w + 4.0) / slot_w).ceil().max(1.0) as usize;
+    let step = step.min(ticks.len());
+    let span_w = (slot_w * step as f32 - 4.0).max(min_label_w.min(max_x - min_x));
+
+    let mut placed = Vec::new();
+    let mut prev_right = f32::NEG_INFINITY;
+    for (i, tick) in ticks.iter().enumerate() {
+        if i % step != 0 {
+            continue;
+        }
+        let avail = span_w.min(max_x - min_x).max(0.0);
+        let (text, lw) = fit_text_with(&tick.label, avail, &mut measure);
+        let tx = (tick.position - lw * 0.5).clamp(min_x, (max_x - lw).max(min_x));
+        if tx < prev_right + 3.0 {
+            continue;
+        }
+        placed.push(PlacedXTick { x: tx, text });
+        prev_right = tx + lw;
+    }
+    if placed.is_empty() {
+        let first = &ticks[0];
+        let avail = (max_x - min_x).min(plot_width.max(min_label_w)).max(1.0);
+        let (text, lw) = fit_text_with(&first.label, avail, &mut measure);
+        let tx = (first.position - lw * 0.5).clamp(min_x, (max_x - lw).max(min_x));
+        placed.push(PlacedXTick { x: tx, text });
+    }
+    placed
+}
+
+/// Formats two histogram bin edges so they are always distinguishable (Item 13).
+fn format_bin_edge_pair(lo: f64, hi: f64) -> (String, String) {
+    let a = format_tick(lo);
+    let b = format_tick(hi);
+    if a != b {
+        return (a, b);
+    }
+    let diff = (hi - lo).abs();
+    let mag = lo.abs().max(hi.abs()).max(f64::MIN_POSITIVE);
+    if diff == 0.0 {
+        return (format!("{lo:.3e}"), format!("{hi:.3e}"));
+    }
+    let use_sci = !(1e-3..1e6).contains(&mag);
+    if use_sci {
+        for p in 3..=17 {
+            let sa = format!("{lo:.p$e}");
+            let sb = format!("{hi:.p$e}");
+            if sa != sb {
+                return (sa, sb);
+            }
+        }
+        (format!("{lo:?}"), format!("{hi:?}"))
+    } else {
+        let dec = ((-diff.log10()).ceil() as usize).saturating_add(1).clamp(2, 12);
+        (format!("{lo:.dec$}"), format!("{hi:.dec$}"))
+    }
+}
+
+/// Computes the outer cell edges of a heatmap coordinate array.
+fn cell_edge(vals: &[f64], i: usize) -> (f64, f64) {
+    let lo = if i == 0 {
+        if vals.len() == 1 { vals[0] - 0.5 } else { vals[0] - (vals[1] - vals[0]) * 0.5 }
+    } else {
+        0.5 * (vals[i - 1] + vals[i])
+    };
+    let hi = if i + 1 == vals.len() {
+        if vals.len() == 1 { vals[0] + 0.5 } else { vals[i] + (vals[i] - vals[i - 1]) * 0.5 }
+    } else {
+        0.5 * (vals[i] + vals[i + 1])
+    };
+    (lo, hi)
+}
+
+fn tick_counts(plot: Rect) -> (usize, usize) {
+    let xt = ((plot.width / 70.0).floor() as usize).clamp(2, 10);
+    let yt = ((plot.height / 36.0).floor() as usize).clamp(2, 8);
+    (xt, yt)
+}
+
+fn valid_for(v: f64, scale: ChartScale) -> bool {
+    v.is_finite() && (scale != ChartScale::Log || v > 0.0)
+}
+
+fn scale_type(s: ChartScale) -> ScaleType {
+    match s {
+        ChartScale::Linear => ScaleType::Linear,
+        ChartScale::Log => ScaleType::Log,
+    }
+}
+
+fn color_scale(name: &str) -> ColorScale {
+    match name {
+        "plasma" => ColorScale::Plasma,
+        "inferno" => ColorScale::Inferno,
+        "magma" => ColorScale::Magma,
+        "cividis" => ColorScale::Cividis,
+        "coolwarm" => ColorScale::Coolwarm,
+        "heat" => ColorScale::Heat,
+        "greys" => ColorScale::Greys,
+        "turbo" => ColorScale::Turbo,
+        "warm" => ColorScale::Warm,
+        "cool" => ColorScale::Cool,
+        "ylgnbu" => ColorScale::YlGnBu,
+        "ylorrd" => ColorScale::YlOrRd,
+        "rdbu" => ColorScale::RdBu,
+        "spectral" => ColorScale::Spectral,
+        "sinebow" => ColorScale::Sinebow,
+        _ => ColorScale::Viridis,
+    }
+}
+
+fn common_options(meta: &ChartMeta) -> CommonOptions {
+    CommonOptions {
+        title: meta.title.clone(),
+        x_label: meta.x_label.clone(),
+        y_label: meta.y_label.clone(),
+        show_grid: true,
+        show_legend: false,
+        legend_position: lace_viz::px::LegendPosition::Hidden,
+        ..CommonOptions::default()
+    }
+}
+
+fn max_tick_chars(ticks: &[AxisTick]) -> usize {
+    ticks.iter().map(|t| t.label.chars().count()).max().unwrap_or(4).max(3)
+}
+
+// --- Prepared (cached, theme-independent) chart geometry --------------------
+
+struct PreparedPoint {
+    pos: [f32; 2],
+    radius: f32,
+    color: Option<Rgb>,
+    tip: String,
+}
+
+struct PreparedBar {
+    rect: Rect,
+    hit_rect: Rect,
+    series: usize,
+    missing: bool,
+    tip: String,
+}
+
+struct PreparedHistBar {
+    rect: Rect,
+    tip: String,
+}
+
+struct HeatCell {
+    rect: Rect,
+    color: Option<Rgb>,
+    tip: String,
+}
+
+struct PreparedBox {
+    rect: Rect,
+    median: [[f32; 2]; 2],
+    whisker_low: [[f32; 2]; 2],
+    whisker_high: [[f32; 2]; 2],
+    cap_low: [[f32; 2]; 2],
+    cap_high: [[f32; 2]; 2],
+    outliers: Vec<[f32; 2]>,
+    tip: String,
+}
+
+enum PreparedBody {
+    Line {
+        segments: Vec<Vec<Vec<[f32; 2]>>>,
+        singles: Vec<Vec<[f32; 2]>>,
+        show_points: bool,
+        hit_points: Vec<([f32; 2], String)>,
+    },
+    Scatter {
+        points: Vec<PreparedPoint>,
+        colorbar: Option<ColorbarLayout>,
+    },
+    Bar {
+        bars: Vec<PreparedBar>,
+        border_radius: f32,
+        num_series: usize,
+    },
+    Histogram {
+        bars: Vec<PreparedHistBar>,
+    },
+    Heatmap {
+        cells: Vec<HeatCell>,
+        colorbar: Option<ColorbarLayout>,
+    },
+    Box {
+        boxes: Vec<PreparedBox>,
+        stroke_width: f32,
+        outlier_radius: f32,
+    },
+}
+
+struct PreparedChart {
+    chrome: FrameChrome,
+    body: PreparedBody,
+}
+
+impl PreparedChart {
+    fn tooltip_text_at(&self, hover: [f32; 2]) -> Option<String> {
+        match &self.body {
+            PreparedBody::Line { hit_points, .. } => {
+                let mut best: Option<(f32, &str)> = None;
+                for (pt, label) in hit_points {
+                    let d = (pt[0] - hover[0]).hypot(pt[1] - hover[1]);
+                    if d <= 20.0 && best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, label.as_str()));
+                    }
+                }
+                best.map(|(_, s)| s.to_string())
+            }
+            PreparedBody::Scatter { points, .. } => {
+                let mut best: Option<(f32, &str)> = None;
+                for p in points {
+                    let d = (p.pos[0] - hover[0]).hypot(p.pos[1] - hover[1]);
+                    if d <= 18.0 && best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, p.tip.as_str()));
+                    }
+                }
+                best.map(|(_, s)| s.to_string())
+            }
+            PreparedBody::Bar { bars, .. } => {
+                bars.iter().find(|b| b.hit_rect.contains(hover[0], hover[1])).map(|b| b.tip.clone())
+            }
+            PreparedBody::Histogram { bars } => {
+                bars.iter().find(|b| b.rect.contains(hover[0], hover[1])).map(|b| b.tip.clone())
+            }
+            PreparedBody::Heatmap { cells, .. } => {
+                cells.iter().find(|c| c.rect.contains(hover[0], hover[1])).map(|c| c.tip.clone())
+            }
+            PreparedBody::Box { boxes, .. } => boxes
+                .iter()
+                .find(|b| {
+                    let top = b.cap_high[0][1].min(b.rect.y);
+                    let bot = b.cap_low[0][1].max(b.rect.bottom());
+                    hover[0] >= b.rect.x - 4.0
+                        && hover[0] <= b.rect.right() + 4.0
+                        && hover[1] >= top - 4.0
+                        && hover[1] <= bot + 4.0
+                })
+                .map(|b| b.tip.clone()),
+        }
+    }
+}
+
+fn prepare_chart(data: &ChartData, canvas: [f32; 2]) -> Result<PreparedChart, String> {
+    match data {
+        ChartData::Line { meta, series, show_points } => prepare_line(meta, series, *show_points, canvas),
+        ChartData::Scatter { meta, name, x, y, color, color_scale: cs } => {
+            prepare_scatter(meta, name.as_deref(), x, y, color.as_deref(), cs, canvas)
+        }
+        ChartData::Bar { meta, labels, series, mode } => prepare_bar(meta, labels, series, *mode, canvas),
+        ChartData::Histogram { meta, edges, counts, .. } => prepare_histogram(meta, edges, counts, canvas),
+        ChartData::Heatmap { meta, values, x, y, color_scale: cs } => {
+            prepare_heatmap(meta, values, x.as_deref(), y.as_deref(), cs, canvas)
+        }
+        ChartData::Box { meta, groups } => prepare_box(meta, groups, canvas),
+    }
+}
+
+fn estimate_y_ticks_chars(y_scale: ScaleType, y_domain: [f64; 2], approx_h: f32) -> usize {
+    let dummy = PixelScale::new(y_scale, y_domain, [approx_h.max(20.0), 0.0]).ok();
+    let yt = ((approx_h / 36.0).floor() as usize).clamp(2, 8);
+    dummy.map_or(4, |s| max_tick_chars(&s.ticks(yt)))
+}
+
+fn prepare_line(
+    meta: &ChartMeta,
+    series: &[weave_view::chart::LineSeries],
+    show_points: bool,
+    canvas: [f32; 2],
+) -> Result<PreparedChart, String> {
+    let mut all_x = Vec::new();
+    let mut all_y = Vec::new();
+    for s in series {
+        for (i, &dy) in s.y.iter().enumerate() {
+            let dx = s.x.as_ref().map_or(i as f64, |xs| xs[i]);
+            if valid_for(dx, meta.x_scale) && valid_for(dy, meta.y_scale) {
+                all_x.push(dx);
+                all_y.push(dy);
+            }
+        }
+    }
+    if all_x.is_empty() {
+        return Err("No valid points to plot.".into());
+    }
+    let xs = scale_type(meta.x_scale);
+    let ys = scale_type(meta.y_scale);
+    let x_domain = auto_domain(xs, all_x, 0.05);
+    let y_domain = auto_domain(ys, all_y, 0.05);
+    let legend: Vec<LegendEntry> = if series.len() > 1 {
+        series
+            .iter()
+            .enumerate()
+            .map(|(i, s)| LegendEntry {
+                label: s
+                    .name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| format!("Series {}", i + 1)),
+                series: i,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let y_chars = estimate_y_ticks_chars(ys, y_domain, canvas[1] - 40.0);
+    let (mut frame, tiny) = build_frame(canvas, meta, &legend, false, y_chars);
+    let plot = frame.plot;
+    let x = PixelScale::new(xs, x_domain, [plot.x, plot.right()]).map_err(|e| e.to_string())?;
+    let y = PixelScale::new(ys, y_domain, [plot.bottom(), plot.y]).map_err(|e| e.to_string())?;
+    if !tiny {
+        let (xt, yt) = tick_counts(plot);
+        frame.x_ticks = x.ticks(xt);
+        frame.y_ticks = y.ticks(yt);
+    }
+    let mut segments = Vec::with_capacity(series.len());
+    let mut singles = Vec::with_capacity(series.len());
+    let mut hit_points = Vec::new();
+    for s in series {
+        let name = s.name.as_deref().unwrap_or("");
+        let mut s_segs = Vec::new();
+        let mut s_singles = Vec::new();
+        let mut cur = Vec::new();
+        for (i, &dy) in s.y.iter().enumerate() {
+            let dx = s.x.as_ref().map_or(i as f64, |xs| xs[i]);
+            if valid_for(dx, meta.x_scale) && valid_for(dy, meta.y_scale) {
+                let pt = [x.map(dx), y.map(dy)];
+                cur.push(pt);
+                let label = if name.is_empty() {
+                    format!("({}, {})", format_tick(dx), format_tick(dy))
+                } else {
+                    format!("{name}: ({}, {})", format_tick(dx), format_tick(dy))
+                };
+                hit_points.push((pt, label));
+            } else if !cur.is_empty() {
+                if cur.len() == 1 {
+                    s_singles.push(cur[0]);
+                } else {
+                    s_segs.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+            }
+        }
+        if !cur.is_empty() {
+            if cur.len() == 1 {
+                s_singles.push(cur[0]);
+            } else {
+                s_segs.push(cur);
+            }
+        }
+        segments.push(s_segs);
+        singles.push(s_singles);
+    }
+    Ok(PreparedChart {
+        chrome: FrameChrome { frame, meta: meta.clone(), tiny, category_ticks: false, category_slot_w: 0.0 },
+        body: PreparedBody::Line { segments, singles, show_points, hit_points },
+    })
+}
+
+fn prepare_scatter(
+    meta: &ChartMeta,
+    name: Option<&str>,
+    x: &[f64],
+    y: &[f64],
+    color: Option<&[f64]>,
+    cs_name: &str,
+    canvas: [f32; 2],
+) -> Result<PreparedChart, String> {
+    let mut raw_pts = Vec::new();
+    let mut valid_x = Vec::new();
+    let mut valid_y = Vec::new();
+    let mut cmin = f64::INFINITY;
+    let mut cmax = f64::NEG_INFINITY;
+    for (i, (&dx, &dy)) in x.iter().zip(y).enumerate() {
+        if valid_for(dx, meta.x_scale) && valid_for(dy, meta.y_scale) {
+            let cv = color.and_then(|c| c.get(i).copied()).filter(|v| v.is_finite());
+            if let Some(v) = cv {
+                cmin = cmin.min(v);
+                cmax = cmax.max(v);
+            }
+            raw_pts.push((dx, dy, cv));
+            valid_x.push(dx);
+            valid_y.push(dy);
+        }
+    }
+    if raw_pts.is_empty() {
+        return Err("No valid points to plot.".into());
+    }
+    let has_colorbar = cmin.is_finite() && cmax.is_finite();
+    let cs = color_scale(cs_name);
+    let color_range = if has_colorbar {
+        ColorRange::Auto.resolve(cmin, cmax).map_err(|e| e.to_string())?
+    } else {
+        [0.0, 1.0]
+    };
+    let span = (color_range[1] - color_range[0]).max(f64::MIN_POSITIVE);
+    let xs = scale_type(meta.x_scale);
+    let ys = scale_type(meta.y_scale);
+    let x_domain = auto_domain(xs, valid_x, 0.05);
+    let y_domain = auto_domain(ys, valid_y, 0.05);
+    let y_chars = estimate_y_ticks_chars(ys, y_domain, canvas[1] - 40.0);
+    let (mut frame, tiny) = build_frame(canvas, meta, &[], has_colorbar, y_chars);
+    let plot = frame.plot;
+    let x_scale = PixelScale::new(xs, x_domain, [plot.x, plot.right()]).map_err(|e| e.to_string())?;
+    let y_scale = PixelScale::new(ys, y_domain, [plot.bottom(), plot.y]).map_err(|e| e.to_string())?;
+    if !tiny {
+        let (xt, yt) = tick_counts(plot);
+        frame.x_ticks = x_scale.ticks(xt);
+        frame.y_ticks = y_scale.ticks(yt);
+    }
+    let points = raw_pts
+        .into_iter()
+        .map(|(dx, dy, cv)| {
+            let pos = [x_scale.map(dx), y_scale.map(dy)];
+            let mapped_color = if has_colorbar {
+                cv.map(|v| cs.map(((v - color_range[0]) / span).clamp(0.0, 1.0)))
+            } else {
+                None
+            };
+            let prefix = name.filter(|s| !s.is_empty()).map(|s| format!("{s}: ")).unwrap_or_default();
+            let tip = match (color.is_some(), cv) {
+                (true, Some(v)) => {
+                    format!("{prefix}({}, {}), colour={}", format_tick(dx), format_tick(dy), format_tick(v))
+                }
+                (true, None) => format!("{prefix}({}, {}), colour=no data", format_tick(dx), format_tick(dy)),
+                (false, _) => format!("{prefix}({}, {})", format_tick(dx), format_tick(dy)),
+            };
+            PreparedPoint { pos, radius: if tiny { 2.0 } else { 3.0 }, color: mapped_color, tip }
+        })
+        .collect();
+    let colorbar = if tiny { None } else { frame.colorbar.map(|bar| build_colorbar(bar, &cs, color_range)) };
+    Ok(PreparedChart {
+        chrome: FrameChrome { frame, meta: meta.clone(), tiny, category_ticks: false, category_slot_w: 0.0 },
+        body: PreparedBody::Scatter { points, colorbar },
+    })
+}
+
+fn prepare_bar(
+    meta: &ChartMeta,
+    labels: &[String],
+    series: &[weave_view::chart::BarSeriesData],
+    mode: BarStackMode,
+    canvas: [f32; 2],
+) -> Result<PreparedChart, String> {
+    if mode == BarStackMode::Stacked && meta.y_scale == ChartScale::Log {
+        return Err("Stacked bars cannot use a logarithmic Y scale.".into());
+    }
+    let vs = scale_type(meta.y_scale);
+    let mut all_vals = Vec::new();
+    let mut bar_series = Vec::with_capacity(series.len());
+    for s in series {
+        let vals: Vec<f64> = s
+            .values
+            .iter()
+            .map(|&v| {
+                if valid_for(v, meta.y_scale) {
+                    all_vals.push(v);
+                    v
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        bar_series.push(BarSeries { label: s.name.clone(), values: vals, color: None });
+    }
+    if all_vals.is_empty() {
+        return Err("No valid bar values to plot.".into());
+    }
+    let value_domain = match mode {
+        BarStackMode::Stacked => {
+            let mut sums = Vec::new();
+            for ci in 0..labels.len() {
+                let (mut pos, mut neg) = (0.0, 0.0);
+                for s in &bar_series {
+                    let v = s.values[ci];
+                    if v >= 0.0 {
+                        pos += v;
+                    } else {
+                        neg += v;
+                    }
+                }
+                sums.push(pos);
+                sums.push(neg);
+            }
+            let lo = sums.iter().copied().fold(0.0_f64, f64::min);
+            let hi = sums.iter().copied().fold(0.0_f64, f64::max);
+            if (hi - lo).abs() <= f64::EPSILON {
+                [-1.0, 1.0]
+            } else {
+                let pad = (hi - lo) * 0.05;
+                [if lo < 0.0 { lo - pad } else { 0.0 }, hi + pad]
+            }
+        }
+        BarStackMode::Grouped if vs.requires_positive() => auto_domain(vs, all_vals, 0.05),
+        BarStackMode::Grouped => {
+            let lo = all_vals.iter().copied().fold(0.0_f64, f64::min);
+            let hi = all_vals.iter().copied().fold(0.0_f64, f64::max);
+            if (hi - lo).abs() <= f64::EPSILON {
+                [-1.0, 1.0]
+            } else {
+                let pad = (hi - lo) * 0.05;
+                [if lo < 0.0 { lo - pad } else { 0.0 }, hi + pad]
+            }
+        }
+    };
+    let legend: Vec<LegendEntry> = if series.len() > 1 {
+        series
+            .iter()
+            .enumerate()
+            .map(|(i, s)| LegendEntry {
+                label: s
+                    .name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| format!("Series {}", i + 1)),
+                series: i,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let y_chars = estimate_y_ticks_chars(vs, value_domain, canvas[1] - 40.0);
+    let (mut frame, tiny) = build_frame(canvas, meta, &legend, false, y_chars);
+    let plot = frame.plot;
+    let model = BarModel {
+        categories: labels.to_vec(),
+        series: bar_series,
+        options: common_options(meta),
+        mode: match mode {
+            BarStackMode::Grouped => BarMode::Grouped,
+            BarStackMode::Stacked => BarMode::Stacked,
+        },
+        orientation: lace_viz::px::BarOrientation::Vertical,
+        value_scale: vs,
+        value_domain,
+        bar_gap: 2.0,
+        border_radius: 1.5,
+    };
+    // Layout inside the exact plot rect we reserved, so chrome and bars match.
+    let layout = model.layout(plot.width, plot.height).map_err(|e| e.to_string())?;
+    let y_scale = PixelScale::new(vs, value_domain, [plot.bottom(), plot.y]).map_err(|e| e.to_string())?;
+    let slot_w = plot.width / labels.len().max(1) as f32;
+    if !tiny {
+        let (_, yt) = tick_counts(plot);
+        frame.y_ticks = y_scale.ticks(yt);
+        frame.x_ticks = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| AxisTick {
+                value: i as f64,
+                position: plot.x + (i as f32 + 0.5) * slot_w,
+                label: l.clone(),
+            })
+            .collect();
+    }
+    let sx = if layout.frame.plot.width > 0.0 { plot.width / layout.frame.plot.width } else { 1.0 };
+    let sy = if layout.frame.plot.height > 0.0 { plot.height / layout.frame.plot.height } else { 1.0 };
+    let mut seen = vec![vec![false; labels.len()]; series.len()];
+    let mut bars: Vec<PreparedBar> = layout
+        .bars
+        .into_iter()
+        .map(|b| {
+            if let Some(row) = seen.get_mut(b.series)
+                && let Some(flag) = row.get_mut(b.category)
+            {
+                *flag = true;
+            }
+            let rx = plot.x + (b.rect.x - layout.frame.plot.x) * sx;
+            let ry = plot.y + (b.rect.y - layout.frame.plot.y) * sy;
+            let rw = b.rect.width * sx;
+            let rh = b.rect.height * sy;
+            let rect = Rect::new(rx, ry, rw, rh);
+            let raw_v =
+                series.get(b.series).and_then(|s| s.values.get(b.category)).copied().unwrap_or(f64::NAN);
+            let missing = !valid_for(raw_v, meta.y_scale);
+            let cat_name = labels.get(b.category).map(String::as_str).unwrap_or("");
+            let s_name = series.get(b.series).and_then(|s| s.name.as_deref()).unwrap_or("");
+            let val_text = if missing { "no data".to_string() } else { format_tick(raw_v) };
+            let tip = if series.len() > 1 && !s_name.is_empty() {
+                format!("{cat_name} ({s_name}): {val_text}")
+            } else {
+                format!("{cat_name}: {val_text}")
+            };
+            let hit_rect =
+                if missing { Rect::new(rect.x, plot.y, rect.width.max(4.0), plot.height) } else { rect };
+            PreparedBar { rect, hit_rect, series: b.series, missing, tip }
+        })
+        .collect();
+    // Ensure missing (NaN / non-positive log) bars still get a hover slot saying "no data" (Item 10).
+    let n_series = series.len().max(1);
+    for (si, s) in series.iter().enumerate() {
+        for (ci, &raw_v) in s.values.iter().enumerate() {
+            if !valid_for(raw_v, meta.y_scale) && !seen[si][ci] {
+                let sub_w = (slot_w / n_series as f32).max(2.0);
+                let rx = plot.x + ci as f32 * slot_w + si as f32 * sub_w;
+                let rect = Rect::new(rx, plot.bottom(), sub_w, 0.0);
+                let hit_rect = Rect::new(rx, plot.y, sub_w.max(4.0), plot.height);
+                let cat_name = labels.get(ci).map(String::as_str).unwrap_or("");
+                let s_name = s.name.as_deref().unwrap_or("");
+                let tip = if series.len() > 1 && !s_name.is_empty() {
+                    format!("{cat_name} ({s_name}): no data")
+                } else {
+                    format!("{cat_name}: no data")
+                };
+                bars.push(PreparedBar { rect, hit_rect, series: si, missing: true, tip });
+            }
+        }
+    }
+    Ok(PreparedChart {
+        chrome: FrameChrome {
+            frame,
+            meta: meta.clone(),
+            tiny,
+            category_ticks: true,
+            category_slot_w: slot_w,
+        },
+        body: PreparedBody::Bar { bars, border_radius: layout.border_radius, num_series: series.len() },
+    })
+}
+
+fn prepare_histogram(
+    meta: &ChartMeta,
+    edges: &[f64],
+    counts: &[f64],
+    canvas: [f32; 2],
+) -> Result<PreparedChart, String> {
+    let max_y = counts.iter().copied().fold(0.0_f64, f64::max);
+    let x_domain = [edges[0], *edges.last().unwrap_or(&(edges[0] + 1.0))];
+    let y_domain = [0.0, if max_y <= 0.0 { 1.0 } else { max_y * 1.08 }];
+    let y_chars = estimate_y_ticks_chars(ScaleType::Linear, y_domain, canvas[1] - 40.0);
+    let (mut frame, tiny) = build_frame(canvas, meta, &[], false, y_chars);
+    let plot = frame.plot;
+    let x =
+        PixelScale::new(ScaleType::Linear, x_domain, [plot.x, plot.right()]).map_err(|e| e.to_string())?;
+    let y =
+        PixelScale::new(ScaleType::Linear, y_domain, [plot.bottom(), plot.y]).map_err(|e| e.to_string())?;
+    if !tiny {
+        let (xt, yt) = tick_counts(plot);
+        frame.x_ticks = x.ticks(xt);
+        frame.y_ticks = y.ticks(yt);
+    }
+    let mut bars = Vec::with_capacity(counts.len());
+    for (i, &count) in counts.iter().enumerate() {
+        if count <= 0.0 {
+            continue;
+        }
+        let (lo, hi) = (edges[i], edges[i + 1]);
+        let (x0, x1) = (x.map(lo), x.map(hi));
+        let (y0, y1) = (y.map(0.0), y.map(count));
+        let raw_w = (x1 - x0).abs();
+        // Leave a 1 px gap between adjacent bars when wide enough (Item 21).
+        let (bx, bw) =
+            if raw_w > 4.0 { (x0.min(x1) + 0.5, raw_w - 1.0) } else { (x0.min(x1), raw_w.max(0.5)) };
+        if let Some(rect) = Rect::new(bx, y0.min(y1), bw, (y1 - y0).abs().max(0.5)).intersect(plot) {
+            let (ls, hs) = format_bin_edge_pair(lo, hi);
+            bars.push(PreparedHistBar { rect, tip: format!("[{ls}, {hs}): {}", format_tick(count)) });
+        }
+    }
+    Ok(PreparedChart {
+        chrome: FrameChrome { frame, meta: meta.clone(), tiny, category_ticks: false, category_slot_w: 0.0 },
+        body: PreparedBody::Histogram { bars },
+    })
+}
+
+fn prepare_heatmap(
+    meta: &ChartMeta,
+    values: &[Vec<f64>],
+    x_opt: Option<&[f64]>,
+    y_opt: Option<&[f64]>,
+    cs_name: &str,
+    canvas: [f32; 2],
+) -> Result<PreparedChart, String> {
+    let rows = values.len();
+    let cols = values.first().map_or(0, Vec::len);
+    if rows == 0 || cols == 0 {
+        return Err("Heatmap has no cells.".into());
+    }
+    let xs: Vec<f64> = match x_opt {
+        Some(v) => v.to_vec(),
+        None => (0..cols).map(|i| i as f64).collect(),
+    };
+    let ys: Vec<f64> = match y_opt {
+        Some(v) => v.to_vec(),
+        None => (0..rows).map(|i| i as f64).collect(),
+    };
+    let mut zmin = f64::INFINITY;
+    let mut zmax = f64::NEG_INFINITY;
+    for row in values {
+        for &v in row {
+            if v.is_finite() {
+                zmin = zmin.min(v);
+                zmax = zmax.max(v);
+            }
+        }
+    }
+    let has_finite = zmin.is_finite() && zmax.is_finite();
+    let cs = color_scale(cs_name);
+    let color_range = if has_finite {
+        ColorRange::Auto.resolve(zmin, zmax).map_err(|e| e.to_string())?
+    } else {
+        [0.0, 1.0]
+    };
+    // Domain comes from outer cell edges so reduced block centres map cleanly (Item 8).
+    let x_domain = [cell_edge(&xs, 0).0, cell_edge(&xs, cols - 1).1];
+    let y_domain = [cell_edge(&ys, 0).0, cell_edge(&ys, rows - 1).1];
+    let y_chars = estimate_y_ticks_chars(ScaleType::Linear, y_domain, canvas[1] - 40.0);
+    let (mut frame, tiny) = build_frame(canvas, meta, &[], has_finite, y_chars);
+    let plot = frame.plot;
+    let x_scale =
+        PixelScale::new(ScaleType::Linear, x_domain, [plot.x, plot.right()]).map_err(|e| e.to_string())?;
+    // Row 0 at the top, matching matrix / Table View order (Item 22).
+    let y_scale =
+        PixelScale::new(ScaleType::Linear, y_domain, [plot.y, plot.bottom()]).map_err(|e| e.to_string())?;
+    if !tiny {
+        let (xt, yt) = tick_counts(plot);
+        frame.x_ticks = x_scale.ticks(xt);
+        frame.y_ticks = y_scale.ticks(yt);
+    }
+    let span = (color_range[1] - color_range[0]).max(f64::MIN_POSITIVE);
+    let mut cells = Vec::with_capacity(rows * cols);
+    for (r, row) in values.iter().enumerate() {
+        let (y0, y1) = cell_edge(&ys, r);
+        let (py0, py1) = (y_scale.map(y0), y_scale.map(y1));
+        for (c, &v) in row.iter().enumerate() {
+            let (x0, x1) = cell_edge(&xs, c);
+            let (px0, px1) = (x_scale.map(x0), x_scale.map(x1));
+            let rect = Rect::new(px0.min(px1), py0.min(py1), (px1 - px0).abs(), (py1 - py0).abs());
+            let color = v.is_finite().then(|| cs.map(((v - color_range[0]) / span).clamp(0.0, 1.0)));
+            let val = if v.is_finite() { format_tick(v) } else { "no data".into() };
+            let tip = format!("x={} y={}: {val}", format_tick(xs[c]), format_tick(ys[r]));
+            cells.push(HeatCell { rect, color, tip });
+        }
+    }
+    let colorbar = if tiny { None } else { frame.colorbar.map(|bar| build_colorbar(bar, &cs, color_range)) };
+    Ok(PreparedChart {
+        chrome: FrameChrome { frame, meta: meta.clone(), tiny, category_ticks: false, category_slot_w: 0.0 },
+        body: PreparedBody::Heatmap { cells, colorbar },
+    })
+}
+
+fn prepare_box(
+    meta: &ChartMeta,
+    groups: &[weave_view::chart::BoxGroup],
+    canvas: [f32; 2],
+) -> Result<PreparedChart, String> {
+    let mut box_stats = Vec::with_capacity(groups.len());
+    let mut vals = Vec::new();
+    for (i, g) in groups.iter().enumerate() {
+        vals.extend([g.min, g.q1, g.median, g.q3, g.max]);
+        vals.extend(g.outliers.iter().copied());
+        let outliers_low = g.outliers.iter().copied().filter(|&v| v < g.min).collect();
+        let outliers_high = g.outliers.iter().copied().filter(|&v| v > g.max).collect();
+        box_stats.push(BoxStats {
+            x: i as f64,
+            q1: g.q1,
+            q2: g.median,
+            q3: g.q3,
+            whisker_low: g.min,
+            whisker_high: g.max,
+            outliers_low,
+            outliers_high,
+        });
+    }
+    let n = groups.len().max(1) as f64;
+    let y_domain = auto_domain(ScaleType::Linear, vals, 0.05);
+    let y_chars = estimate_y_ticks_chars(ScaleType::Linear, y_domain, canvas[1] - 40.0);
+    let (mut frame, tiny) = build_frame(canvas, meta, &[], false, y_chars);
+    let plot = frame.plot;
+    let model = BoxModel {
+        boxes: box_stats,
+        options: common_options(meta),
+        orientation: lace_viz::px::BoxPlotOrientation::Vertical,
+        bins: groups.len(),
+        show_outliers: true,
+        box_color: None,
+        median_color: None,
+        whisker_color: None,
+        outlier_color: None,
+        box_width: 0.6,
+        stroke_width: 1.5,
+        outlier_radius: 2.5,
+        x_domain: [-0.5, n - 0.5],
+        y_domain,
+    };
+    let layout = model.layout(plot.width, plot.height).map_err(|e| e.to_string())?;
+    let y_scale =
+        PixelScale::new(ScaleType::Linear, y_domain, [plot.bottom(), plot.y]).map_err(|e| e.to_string())?;
+    let sx = if layout.frame.plot.width > 0.0 { plot.width / layout.frame.plot.width } else { 1.0 };
+    let sy = if layout.frame.plot.height > 0.0 { plot.height / layout.frame.plot.height } else { 1.0 };
+    let tx = |p: [f32; 2]| {
+        [plot.x + (p[0] - layout.frame.plot.x) * sx, plot.y + (p[1] - layout.frame.plot.y) * sy]
+    };
+    let slot_w = plot.width / groups.len().max(1) as f32;
+    let boxes: Vec<PreparedBox> = layout
+        .boxes
+        .into_iter()
+        .zip(groups.iter())
+        .map(|(b, g)| {
+            let rx = plot.x + (b.rect.x - layout.frame.plot.x) * sx;
+            let ry = plot.y + (b.rect.y - layout.frame.plot.y) * sy;
+            let rect = Rect::new(rx, ry, b.rect.width * sx, b.rect.height * sy);
+            let tip = format!(
+                "{}: min={} q1={} med={} q3={} max={}",
+                g.name,
+                format_tick(g.min),
+                format_tick(g.q1),
+                format_tick(g.median),
+                format_tick(g.q3),
+                format_tick(g.max)
+            );
+            PreparedBox {
+                rect,
+                median: [tx(b.median[0]), tx(b.median[1])],
+                whisker_low: [tx(b.whisker_low[0]), tx(b.whisker_low[1])],
+                whisker_high: [tx(b.whisker_high[0]), tx(b.whisker_high[1])],
+                cap_low: [tx(b.cap_low[0]), tx(b.cap_low[1])],
+                cap_high: [tx(b.cap_high[0]), tx(b.cap_high[1])],
+                outliers: b.outliers.into_iter().map(tx).collect(),
+                tip,
+            }
+        })
+        .collect();
+    if !tiny {
+        let (_, yt) = tick_counts(plot);
+        frame.y_ticks = y_scale.ticks(yt);
+        frame.x_ticks = boxes
+            .iter()
+            .zip(groups.iter())
+            .enumerate()
+            .map(|(i, (b, g))| AxisTick {
+                value: i as f64,
+                position: b.rect.center()[0],
+                label: g.name.clone(),
+            })
+            .collect();
+    }
+    Ok(PreparedChart {
+        chrome: FrameChrome {
+            frame,
+            meta: meta.clone(),
+            tiny,
+            category_ticks: true,
+            category_slot_w: slot_w,
+        },
+        body: PreparedBody::Box {
+            boxes,
+            stroke_width: layout.stroke_width,
+            outlier_radius: layout.outlier_radius,
+        },
+    })
+}
+
+// --- Theme-aware painter ----------------------------------------------------
+
+struct ScaledPainter<'a> {
+    style: &'a PxStyle,
+    origin: [f32; 2],
+    scale: f32,
+    clip: Rect,
+    window: &'a mut Window,
+    cx: &'a mut App,
+}
+
+impl ScaledPainter<'_> {
+    fn pt(&self, x: f32, y: f32) -> gpui_kit::Point<Pixels> {
+        point(px(self.origin[0] + x * self.scale), px(self.origin[1] + y * self.scale))
+    }
+
+    fn rect(&mut self, rect: Rect, radius: f32, color: Hsla) {
+        let Some(rect) = rect.intersect(self.clip) else { return };
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let r = radius.min(rect.width * 0.5).min(rect.height * 0.5).max(0.0) * s;
+        let bounds = Bounds::new(self.pt(rect.x, rect.y), size(px(rect.width * s), px(rect.height * s)));
+        self.window.paint_quad(quad(bounds, px(r), color, px(0.0), transparent_black(), BorderStyle::Solid));
+    }
+
+    fn outline_rect(&mut self, rect: Rect, color: Hsla, width: f32) {
+        let [x0, y0, x1, y1] = [rect.x, rect.y, rect.right(), rect.bottom()];
+        self.segment([x0, y0], [x1, y0], color, width);
+        self.segment([x1, y0], [x1, y1], color, width);
+        self.segment([x1, y1], [x0, y1], color, width);
+        self.segment([x0, y1], [x0, y0], color, width);
+    }
+
+    fn segment(&mut self, a: [f32; 2], b: [f32; 2], color: Hsla, width: f32) {
+        let Some((a, b)) = clip_segment(a, b, self.clip) else { return };
+        let mut path = PathBuilder::stroke(px((width * self.scale).max(0.5)));
+        path.move_to(self.pt(a[0], a[1]));
+        path.line_to(self.pt(b[0], b[1]));
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
+    }
+
+    fn polyline(&mut self, pts: &[[f32; 2]], color: Hsla, width: f32) {
+        if pts.len() < 2 {
+            return;
+        }
+        let mut path = PathBuilder::stroke(px((width * self.scale).max(0.5)));
+        let mut any = false;
+        for pair in pts.windows(2) {
+            if let Some((a, b)) = clip_segment(pair[0], pair[1], self.clip) {
+                path.move_to(self.pt(a[0], a[1]));
+                path.line_to(self.pt(b[0], b[1]));
+                any = true;
+            }
+        }
+        if any && let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
+    }
+
+    fn circle(&mut self, center: [f32; 2], radius: f32, color: Hsla) {
+        self.rect(
+            Rect::new(center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0),
+            radius,
+            color,
+        );
+    }
+
+    fn shape(&mut self, text: &str, logical_size: f32, color: Hsla) -> (ShapedLine, Pixels) {
+        let text = SharedString::from(text.to_owned());
+        let font_px = px((logical_size * self.scale).max(1.0));
+        let mut ts = self.window.text_style();
+        if let Some(family) = &self.style.plot.font_family {
+            ts.font_family = family.clone();
+        }
+        let run = TextRun {
+            len: text.len(),
+            font: ts.font(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = self.window.text_system().shape_line(text, font_px, std::slice::from_ref(&run), None);
+        (line, font_px)
+    }
+
+    /// Shapes `text`, shortening with `"…"` if needed so its logical width <= `max_w`.
+    fn shape_fitted(
+        &mut self,
+        text: &str,
+        logical_size: f32,
+        color: Hsla,
+        max_w: f32,
+    ) -> (ShapedLine, Pixels, f32) {
+        let (line, font_px) = self.shape(text, logical_size, color);
+        let lw = f32::from(line.width()) / self.scale;
+        if lw <= max_w || text.chars().count() <= 1 {
+            return (line, font_px, lw);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let (mut lo, mut hi) = (1usize, chars.len().saturating_sub(1));
+        let mut best = None;
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            let mut s: String = chars[..mid].iter().collect();
+            s.push('…');
+            let (cand, fpx) = self.shape(&s, logical_size, color);
+            let cw = f32::from(cand.width()) / self.scale;
+            if cw <= max_w {
+                best = Some((cand, fpx, cw));
+                lo = mid + 1;
+            } else {
+                if mid == 0 {
+                    break;
+                }
+                hi = mid - 1;
+            }
+        }
+        best.unwrap_or_else(|| {
+            let (cand, fpx) = self.shape("…", logical_size, color);
+            let cw = f32::from(cand.width()) / self.scale;
+            (cand, fpx, cw)
+        })
+    }
+
+    fn text_fitted(&mut self, text: &str, x: f32, y: f32, max_w: f32, logical_size: f32, color: Hsla) {
+        if max_w <= 2.0 {
+            return;
+        }
+        let (line, font_px, _) = self.shape_fitted(text, logical_size, color, max_w);
+        let _ = line.paint(self.pt(x, y), font_px, TextAlign::Left, None, self.window, self.cx);
+    }
+
+    fn centered_message(&mut self, text: &str, canvas: [f32; 2], color: Hsla) {
+        let font = 10.5;
+        let max_w = (canvas[0] - 8.0).max(10.0);
+        let (line, font_px, lw) = self.shape_fitted(text, font, color, max_w);
+        let x = ((canvas[0] - lw) * 0.5).max(4.0);
+        let y = ((canvas[1] - font) * 0.5).max(4.0);
+        let _ = line.paint(self.pt(x, y), font_px, TextAlign::Left, None, self.window, self.cx);
+    }
+
+    fn grid(&mut self, frame: &FrameLayout) {
+        let plot = frame.plot;
+        if plot.width <= 0.0 || plot.height <= 0.0 {
+            return;
+        }
+        let mut path = PathBuilder::stroke(px((1.0 * self.scale).max(0.5)));
+        for tick in &frame.x_ticks {
+            path.move_to(self.pt(tick.position, plot.y));
+            path.line_to(self.pt(tick.position, plot.bottom()));
+        }
+        for tick in &frame.y_ticks {
+            path.move_to(self.pt(plot.x, tick.position));
+            path.line_to(self.pt(plot.right(), tick.position));
+        }
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, self.style.plot.grid);
+        }
+    }
+
+    fn chrome(
+        &mut self,
+        chrome: &FrameChrome,
+        colorbar: Option<&ColorbarLayout>,
+        series_colors: &[Hsla],
+        canvas: [f32; 2],
+    ) {
+        let frame = &chrome.frame;
+        let meta = &chrome.meta;
+        let plot = frame.plot;
+        if plot.width > 0.0 && plot.height > 0.0 {
+            let mut path = PathBuilder::stroke(px((1.0 * self.scale).max(0.5)));
+            path.move_to(self.pt(plot.x, plot.y));
+            path.line_to(self.pt(plot.x, plot.bottom()));
+            path.line_to(self.pt(plot.right(), plot.bottom()));
+            if let Ok(path) = path.build() {
+                self.window.paint_path(path, self.style.plot.axis);
+            }
+        }
+        if chrome.tiny {
+            return;
+        }
+        let fs = f32::from(self.style.plot.font_size).clamp(8.5, 11.0);
+        let label_color = self.style.plot.label;
+
+        // X ticks: thin narrow category axes to every n-th label, shorten with "…", and keep inside chart bounds.
+        let placed_x = {
+            let text_sys = self.window.text_system().clone();
+            let font_px = px((fs * self.scale).max(1.0));
+            let mut ts = self.window.text_style();
+            if let Some(family) = &self.style.plot.font_family {
+                ts.font_family = family.clone();
+            }
+            let font = ts.font();
+            let scale = self.scale;
+            place_x_ticks(
+                &frame.x_ticks,
+                plot.width,
+                canvas[0],
+                chrome.category_ticks,
+                chrome.category_slot_w,
+                |s| {
+                    let shared = SharedString::from(s.to_owned());
+                    let run = TextRun {
+                        len: shared.len(),
+                        font: font.clone(),
+                        color: label_color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line = text_sys.shape_line(shared, font_px, std::slice::from_ref(&run), None);
+                    f32::from(line.width()) / scale
+                },
+            )
+        };
+        for item in placed_x {
+            let (line, font_px) = self.shape(&item.text, fs, label_color);
+            let _ = line.paint(
+                self.pt(item.x, plot.bottom() + 3.0),
+                font_px,
+                TextAlign::Left,
+                None,
+                self.window,
+                self.cx,
+            );
+        }
+
+        // Y ticks: skip any overlapping vertically and shorten if wider than left margin.
+        let mut prev_y = f32::NEG_INFINITY;
+        let y_max_w = (plot.x - 8.0).max(12.0);
+        for tick in &frame.y_ticks {
+            let ty = tick.position - fs * 0.5;
+            if ty < plot.y - 4.0 || ty + fs > plot.bottom() + 6.0 || (ty - prev_y).abs() < fs + 2.0 {
+                continue;
+            }
+            let (line, font_px, lw) = self.shape_fitted(&tick.label, fs, label_color, y_max_w);
+            let tx = (plot.x - 6.0 - lw).max(2.0);
+            let _ = line.paint(self.pt(tx, ty), font_px, TextAlign::Left, None, self.window, self.cx);
+            prev_y = ty;
+        }
+
+        if let (Some(rect), Some(title)) = (frame.title, meta.title.as_deref().filter(|s| !s.is_empty())) {
+            let (line, font_px, lw) = self.shape_fitted(title, 11.5, self.style.foreground, rect.width);
+            let tx = (rect.x + (rect.width - lw) * 0.5).max(rect.x);
+            let _ =
+                line.paint(self.pt(tx, rect.y + 2.0), font_px, TextAlign::Left, None, self.window, self.cx);
+        }
+        if let (Some(rect), Some(xl)) = (frame.x_label, meta.x_label.as_deref().filter(|s| !s.is_empty())) {
+            let (line, font_px, lw) = self.shape_fitted(xl, fs, label_color, rect.width);
+            let tx = (rect.x + (rect.width - lw) * 0.5).max(rect.x);
+            let _ = line.paint(self.pt(tx, rect.y), font_px, TextAlign::Left, None, self.window, self.cx);
+        }
+        if let (Some(rect), Some(yl)) = (frame.y_label, meta.y_label.as_deref().filter(|s| !s.is_empty())) {
+            self.text_fitted(yl, rect.x, rect.y, rect.width, fs, label_color);
+        }
+        if let Some(legend) = &frame.legend {
+            for slot in &legend.items {
+                let color = series_colors
+                    .get(slot.series)
+                    .copied()
+                    .unwrap_or_else(|| self.style.plot.palette(slot.series));
+                self.rect(slot.marker, 2.0, color);
+                self.text_fitted(
+                    &slot.label,
+                    slot.label_rect.x,
+                    slot.label_rect.y + 1.0,
+                    slot.label_rect.width,
+                    fs.min(9.5),
+                    label_color,
+                );
+            }
+        }
+        if let Some(cb) = colorbar {
+            self.colorbar(cb, canvas);
+        }
+    }
+
+    fn colorbar(&mut self, cb: &ColorbarLayout, canvas: [f32; 2]) {
+        let bar = cb.bar;
+        for pair in cb.gradient.windows(2) {
+            let (y0, c0) = pair[0];
+            let (y1, _) = pair[1];
+            self.rect(
+                Rect::new(bar.x, y0.min(y1), bar.width, (y1 - y0).abs().max(1.0)),
+                0.0,
+                rgb_hsla(c0, 1.0),
+            );
+        }
+        let label_color = self.style.plot.label;
+        let max_w = (canvas[0] - bar.right() - 6.0).max(12.0);
+        let mut prev_y = f32::NEG_INFINITY;
+        for tick in &cb.ticks {
+            let ty = (tick.position - 5.0).clamp(bar.y - 2.0, (bar.bottom() - 9.0).max(bar.y - 2.0));
+            if (ty - prev_y).abs() < 12.0 {
+                continue;
+            }
+            self.text_fitted(&tick.label, bar.right() + 4.0, ty, max_w, 9.0, label_color);
+            prev_y = ty;
+        }
+    }
+
+    fn tooltip(&mut self, tip: &Tooltip) {
+        let r = tip.rect;
+        let s = self.scale;
+        let bounds = Bounds::new(self.pt(r.x, r.y), size(px(r.width * s), px(r.height * s)));
+        self.window.paint_quad(quad(
+            bounds,
+            px(4.0 * s),
+            self.style.tooltip_bg,
+            px((1.0 * s).max(0.5)),
+            self.style.tooltip_border,
+            BorderStyle::Solid,
+        ));
+        self.text_fitted(
+            &tip.text,
+            r.x + 6.0,
+            r.y + 3.0,
+            (r.width - 12.0).max(8.0),
+            10.0,
+            self.style.tooltip_text,
+        );
+    }
+}
+
+fn paint_prepared(
+    prepared: &PreparedChart,
+    painter: &mut ScaledPainter<'_>,
+    canvas: [f32; 2],
+    hover: Option<[f32; 2]>,
+) {
+    let full = Rect::new(0.0, 0.0, canvas[0], canvas[1]);
+    let plot = prepared.chrome.frame.plot;
+    match &prepared.body {
+        PreparedBody::Line { segments, singles, show_points, .. } => {
+            painter.clip = plot;
+            painter.grid(&prepared.chrome.frame);
+            let mut colors = Vec::with_capacity(segments.len());
+            for (si, (s_segs, s_singles)) in segments.iter().zip(singles.iter()).enumerate() {
+                let color = painter.style.plot.palette(si);
+                colors.push(color);
+                for seg in s_segs {
+                    painter.polyline(seg, color, 1.5);
+                    if *show_points {
+                        for p in seg {
+                            painter.circle(*p, 2.5, color);
+                        }
+                    }
+                }
+                for p in s_singles {
+                    painter.circle(*p, 2.5, color);
+                }
+            }
+            painter.clip = full;
+            painter.chrome(&prepared.chrome, None, &colors, canvas);
+        }
+        PreparedBody::Scatter { points, colorbar } => {
+            painter.clip = plot;
+            painter.grid(&prepared.chrome.frame);
+            let default_color = painter.style.plot.palette(0);
+            let missing_color = painter.style.muted;
+            let has_colorbar = colorbar.is_some();
+            for p in points {
+                let c = match (has_colorbar, p.color) {
+                    (_, Some(rgb)) => rgb_hsla(rgb, 0.9),
+                    (true, None) => missing_color,
+                    (false, None) => default_color,
+                };
+                painter.circle(p.pos, p.radius, c);
+            }
+            painter.clip = full;
+            painter.chrome(&prepared.chrome, colorbar.as_ref(), &[default_color], canvas);
+        }
+        PreparedBody::Bar { bars, border_radius, num_series } => {
+            painter.clip = plot;
+            painter.grid(&prepared.chrome.frame);
+            for b in bars {
+                if !b.missing {
+                    let c = painter.style.plot.palette(b.series);
+                    painter.rect(b.rect, *border_radius, c);
+                }
+            }
+            let colors: Vec<_> = (0..*num_series).map(|i| painter.style.plot.palette(i)).collect();
+            painter.clip = full;
+            painter.chrome(&prepared.chrome, None, &colors, canvas);
+        }
+        PreparedBody::Histogram { bars } => {
+            painter.clip = plot;
+            painter.grid(&prepared.chrome.frame);
+            let c = painter.style.plot.palette(0);
+            for b in bars {
+                painter.rect(b.rect, 0.5, c);
+            }
+            painter.clip = full;
+            painter.chrome(&prepared.chrome, None, &[c], canvas);
+        }
+        PreparedBody::Heatmap { cells, colorbar } => {
+            painter.clip = plot;
+            for cell in cells {
+                if let Some(rgb) = cell.color {
+                    painter.rect(cell.rect, 0.0, rgb_hsla(rgb, 1.0));
+                }
+            }
+            painter.clip = full;
+            painter.chrome(&prepared.chrome, colorbar.as_ref(), &[], canvas);
+        }
+        PreparedBody::Box { boxes, stroke_width, outlier_radius } => {
+            painter.clip = plot;
+            painter.grid(&prepared.chrome.frame);
+            // Whiskers and outlines use the series colour so they stay visible on dark themes (Item 20).
+            let series_color = painter.style.plot.palette(0);
+            let mut fill = series_color;
+            fill.a *= 0.35;
+            for b in boxes {
+                painter.rect(b.rect, 1.0, fill);
+                painter.outline_rect(b.rect, series_color, *stroke_width);
+                painter.segment(b.median[0], b.median[1], series_color, stroke_width.max(1.8));
+                painter.segment(b.whisker_low[0], b.whisker_low[1], series_color, *stroke_width);
+                painter.segment(b.whisker_high[0], b.whisker_high[1], series_color, *stroke_width);
+                painter.segment(b.cap_low[0], b.cap_low[1], series_color, *stroke_width);
+                painter.segment(b.cap_high[0], b.cap_high[1], series_color, *stroke_width);
+                for o in &b.outliers {
+                    painter.circle(*o, *outlier_radius, series_color);
+                }
+            }
+            painter.clip = full;
+            painter.chrome(&prepared.chrome, None, &[series_color], canvas);
+        }
+    }
+    if let Some(pt) = hover
+        && let Some(text) = prepared.tooltip_text_at(pt)
+    {
+        painter.tooltip(&tooltip_at(pt, text, canvas));
+    }
+}
+
+fn rgb_hsla(rgb: Rgb, alpha: f32) -> Hsla {
+    Hsla::from(Rgba {
+        r: f32::from(rgb.r) / 255.0,
+        g: f32::from(rgb.g) / 255.0,
+        b: f32::from(rgb.b) / 255.0,
+        a: alpha,
+    })
+}
+
+fn clip_segment(from: [f32; 2], to: [f32; 2], clip: Rect) -> Option<([f32; 2], [f32; 2])> {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    for (p, q) in [
+        (-dx, from[0] - clip.x),
+        (dx, clip.right() - from[0]),
+        (-dy, from[1] - clip.y),
+        (dy, clip.bottom() - from[1]),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let r = q / p;
+        if p < 0.0 {
+            if r > t1 {
+                return None;
+            }
+            t0 = t0.max(r);
+        } else {
+            if r < t0 {
+                return None;
+            }
+            t1 = t1.min(r);
+        }
+    }
+    Some(([from[0] + t0 * dx, from[1] + t0 * dy], [from[0] + t1 * dx, from[1] + t1 * dy]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weave_view::chart::{BarSeriesData, BoxGroup, LineSeries};
+
+    #[test]
+    fn heatmap_row_zero_is_at_top_and_outer_edges_match_block_centres() {
+        let meta = ChartMeta::default();
+        let values = vec![vec![0.0, 1.0], vec![2.0, 3.0]];
+        let xs = [4.5, 14.5];
+        let ys = [4.5, 14.5];
+        let p = prepare_heatmap(&meta, &values, Some(&xs), Some(&ys), "viridis", [300.0, 200.0]).unwrap();
+        let PreparedBody::Heatmap { cells, colorbar } = p.body else { panic!("expected heatmap") };
+        // Row 0 cells have smaller y (top) than row 1 cells (bottom).
+        assert!(cells[0].rect.y < cells[2].rect.y, "row 0 must be above row 1");
+        // Domain outer edges cover [-0.5, 19.5], not [4.0, 15.0].
+        let plot = p.chrome.frame.plot;
+        let x_scale = PixelScale::new(
+            ScaleType::Linear,
+            [cell_edge(&xs, 0).0, cell_edge(&xs, xs.len() - 1).1],
+            [plot.x, plot.right()],
+        )
+        .unwrap();
+        assert!((x_scale.map(-0.5) - plot.x).abs() < 1e-3);
+        assert!((x_scale.map(19.5) - plot.right()).abs() < 1e-3);
+        assert!((cells[0].rect.x - plot.x).abs() < 1e-3);
+        assert!((cells[1].rect.right() - plot.right()).abs() < 1e-3);
+        assert!(p.chrome.frame.x_ticks.iter().any(|t| t.value >= 10.0), "{:?}", p.chrome.frame.x_ticks);
+        // Colorbar aligns vertically with plot and has <= 5 ticks.
+        let cb = colorbar.expect("colorbar");
+        assert!((cb.bar.y - p.chrome.frame.plot.y).abs() < 1e-3);
+        assert!((cb.bar.height - p.chrome.frame.plot.height).abs() < 1e-3);
+        assert!(cb.ticks.len() <= 5);
+    }
+
+    #[test]
+    fn scatter_missing_color_is_excluded_from_range_and_tooltip() {
+        let meta = ChartMeta::default();
+        let p = prepare_scatter(
+            &meta,
+            None,
+            &[1.0, 2.0, 3.0],
+            &[1.0, 2.0, 3.0],
+            Some(&[10.0, f64::NAN, 20.0]),
+            "viridis",
+            [300.0, 200.0],
+        )
+        .unwrap();
+        let PreparedBody::Scatter { points, colorbar } = p.body else { panic!("expected scatter") };
+        assert!(points[0].color.is_some());
+        assert!(points[1].color.is_none(), "missing colour must not become 0");
+        assert!(points[1].tip.contains("no data"), "{}", points[1].tip);
+        let cb = colorbar.expect("colorbar");
+        assert!(cb.ticks.iter().all(|t| !t.label.eq("0")), "missing colour must not move range to 0");
+    }
+
+    #[test]
+    fn bar_missing_tooltip_says_no_data_and_stacked_log_errors() {
+        let meta = ChartMeta::default();
+        let labels = vec!["A".into(), "B".into()];
+        let series = vec![BarSeriesData { name: Some("S".into()), values: vec![f64::NAN, 5.0] }];
+        let p = prepare_bar(&meta, &labels, &series, BarStackMode::Grouped, [300.0, 200.0]).unwrap();
+        let PreparedBody::Bar { bars, .. } = p.body else { panic!("expected bar") };
+        let missing = bars.iter().find(|b| b.missing).expect("missing bar slot");
+        assert!(missing.tip.contains("no data") && !missing.tip.contains(": 0"), "{}", missing.tip);
+
+        let log_meta = ChartMeta { y_scale: ChartScale::Log, ..Default::default() };
+        assert!(prepare_bar(&log_meta, &labels, &series, BarStackMode::Stacked, [300.0, 200.0]).is_err());
+    }
+
+    #[test]
+    fn histogram_tooltip_distinguishes_tiny_and_close_edges_and_gaps_wide_bars() {
+        let (a, b) = format_bin_edge_pair(1e-9, 2e-9);
+        assert_ne!(a, b);
+        let (c, d) = format_bin_edge_pair(1e9, 1e9 + 1e-7);
+        assert_ne!(c, d);
+        let meta = ChartMeta::default();
+        let p = prepare_histogram(&meta, &[1e-9, 2e-9, 3e-9], &[2.0, 4.0], [300.0, 200.0]).unwrap();
+        let PreparedBody::Histogram { bars } = p.body else { panic!("expected hist") };
+        assert!(!bars[0].tip.contains("[0.000, 0.000)"), "{}", bars[0].tip);
+        assert!(bars[1].rect.x - bars[0].rect.right() >= 0.9, "wide bars need 1 px gap");
+    }
+
+    #[test]
+    fn single_line_omits_legend_and_multi_places_legend_above_plot() {
+        let meta = ChartMeta { y_label: Some("Voltage".into()), ..Default::default() };
+        let one = vec![LineSeries { name: Some("S1".into()), x: None, y: vec![1.0, 2.0, 3.0] }];
+        let p1 = prepare_line(&meta, &one, false, [260.0, 180.0]).unwrap();
+        assert!(p1.chrome.frame.legend.is_none(), "single line needs no legend");
+        // Y label sits above the axis, not stealing horizontal width beside tick labels.
+        let yl = p1.chrome.frame.y_label.expect("y label");
+        assert!(yl.bottom() <= p1.chrome.frame.plot.y + 1.0);
+        assert!(p1.chrome.frame.plot.x < 70.0);
+
+        let two = vec![
+            LineSeries { name: Some("A".into()), x: None, y: vec![1.0, 2.0] },
+            LineSeries { name: Some("B".into()), x: None, y: vec![2.0, 3.0] },
+        ];
+        let p2 = prepare_line(&meta, &two, false, [260.0, 180.0]).unwrap();
+        let leg = p2.chrome.frame.legend.expect("multi-series legend");
+        assert!(leg.rect.bottom() <= p2.chrome.frame.plot.y + 1.0, "legend must sit above plot");
+    }
+
+    #[test]
+    fn tiny_chart_omits_labels_and_legend() {
+        let meta = ChartMeta {
+            title: Some("T".into()),
+            x_label: Some("X".into()),
+            y_label: Some("Y".into()),
+            ..Default::default()
+        };
+        let two = vec![
+            LineSeries { name: Some("A".into()), x: None, y: vec![1.0, 2.0] },
+            LineSeries { name: Some("B".into()), x: None, y: vec![2.0, 3.0] },
+        ];
+        let p = prepare_line(&meta, &two, false, [100.0, 60.0]).unwrap();
+        assert!(p.chrome.tiny);
+        assert!(p.chrome.frame.title.is_none());
+        assert!(p.chrome.frame.x_label.is_none());
+        assert!(p.chrome.frame.y_label.is_none());
+        assert!(p.chrome.frame.legend.is_none());
+        assert!(p.chrome.frame.x_ticks.is_empty());
+        assert!(p.chrome.frame.y_ticks.is_empty());
+    }
+
+    #[test]
+    fn narrow_category_labels_never_disappear_overlap_or_overflow() {
+        let canvas_w = 300.0_f32;
+        let plot_x = 40.0_f32;
+        let plot_w = 240.0_f32;
+        let char_w = 6.2_f32;
+        let measure = |s: &str| s.chars().count() as f32 * char_w;
+
+        for (count, names) in [
+            (3usize, vec!["January".to_string(), "February".to_string(), "March".to_string()]),
+            (40usize, (0..40).map(|i| format!("Category {i}")).collect()),
+            (500usize, (0..500).map(|i| format!("VeryLongItemName{i}")).collect()),
+        ] {
+            let slot_w = plot_w / count as f32;
+            let ticks: Vec<AxisTick> = names
+                .iter()
+                .enumerate()
+                .map(|(i, label)| AxisTick {
+                    value: i as f64,
+                    position: plot_x + (i as f32 + 0.5) * slot_w,
+                    label: label.clone(),
+                })
+                .collect();
+            let placed = place_x_ticks(&ticks, plot_w, canvas_w, true, slot_w, measure);
+            assert!(!placed.is_empty(), "must never drop all labels for {count} categories");
+            if count == 3 {
+                assert_eq!(placed.len(), 3, "3 wide categories should all show");
+            }
+            let mut prev_right = f32::NEG_INFINITY;
+            for item in &placed {
+                let width = measure(&item.text);
+                assert!(item.x >= 2.0 - 1e-3, "left overflow for {count}: {:?}", item.x);
+                assert!(
+                    item.x + width <= canvas_w - 2.0 + 1e-3,
+                    "right overflow for {count}: {} + {} > {}",
+                    item.x,
+                    width,
+                    canvas_w - 2.0
+                );
+                assert!(item.x >= prev_right + 2.9, "overlap for {count}: {} < {}", item.x, prev_right);
+                prev_right = item.x + width;
+            }
+        }
+
+        let meta = ChartMeta::default();
+        let groups = vec![
+            BoxGroup {
+                name: "VeryLongGroupAlpha".into(),
+                min: 0.0,
+                q1: 1.0,
+                median: 2.0,
+                q3: 3.0,
+                max: 4.0,
+                outliers: vec![],
+            },
+            BoxGroup {
+                name: "VeryLongGroupBeta".into(),
+                min: 1.0,
+                q1: 2.0,
+                median: 3.0,
+                q3: 4.0,
+                max: 5.0,
+                outliers: vec![],
+            },
+        ];
+        let p = prepare_box(&meta, &groups, [180.0, 120.0]).unwrap();
+        assert!(p.chrome.category_ticks);
+        assert!(p.chrome.category_slot_w > 0.0);
+    }
+
+    #[test]
+    #[ignore = "manual timing measurement"]
+    fn bench_prepare_and_tooltip_cached() {
+        use std::time::Instant;
+        let meta = ChartMeta::default();
+        let line_pts: Vec<f64> = (0..4_000).map(|i| (i as f64 * 0.01).sin()).collect();
+        let line_data = ChartData::Line {
+            meta: meta.clone(),
+            series: vec![LineSeries { name: Some("s1".into()), x: None, y: line_pts }],
+            show_points: false,
+        };
+        let t0 = Instant::now();
+        let lp = prepare_chart(&line_data, [300.0, 200.0]).unwrap();
+        let l_prep = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = Instant::now();
+        for i in 0..100 {
+            let _ = lp.tooltip_text_at([20.0 + i as f32 * 2.0, 100.0]);
+        }
+        let l_tip = t1.elapsed().as_secs_f64() * 1000.0 / 100.0;
+
+        let heat_vals: Vec<Vec<f64>> =
+            (0..100).map(|r| (0..100).map(|c| (r * 100 + c) as f64).collect()).collect();
+        let heat_data =
+            ChartData::Heatmap { meta, values: heat_vals, x: None, y: None, color_scale: "viridis".into() };
+        let t2 = Instant::now();
+        let hp = prepare_chart(&heat_data, [300.0, 200.0]).unwrap();
+        let h_prep = t2.elapsed().as_secs_f64() * 1000.0;
+        let t3 = Instant::now();
+        for i in 0..100 {
+            let _ = hp.tooltip_text_at([50.0 + i as f32, 80.0]);
+        }
+        let h_tip = t3.elapsed().as_secs_f64() * 1000.0 / 100.0;
+        eprintln!(
+            "CHART_MICRO line_prepare={l_prep:.2}ms line_tip={l_tip:.4}ms heat_prepare={h_prep:.2}ms heat_tip={h_tip:.4}ms"
+        );
+    }
+
+    #[test]
+    fn layout_cache_reuses_prepared_chart_for_same_data_and_size() {
+        let parsed = Ok(Some(ChartData::Line {
+            meta: ChartMeta::default(),
+            series: vec![LineSeries { name: None, x: None, y: vec![1.0, 2.0, 3.0] }],
+            show_points: false,
+        }));
+        let cache = RefCell::new(None);
+        with_prepared(&parsed, 1, [200.0, 150.0], &cache, |_| ()).unwrap();
+        let g1 = cache.borrow().as_ref().unwrap().build_gen;
+        with_prepared(&parsed, 1, [200.0, 150.0], &cache, |_| ()).unwrap();
+        let g2 = cache.borrow().as_ref().unwrap().build_gen;
+        assert_eq!(g1, g2, "identical data and size must reuse cached layout");
+        with_prepared(&parsed, 1, [240.0, 150.0], &cache, |_| ()).unwrap();
+        let g3 = cache.borrow().as_ref().unwrap().build_gen;
+        assert_eq!(g3, g2 + 1, "new size must rebuild layout");
+    }
+}

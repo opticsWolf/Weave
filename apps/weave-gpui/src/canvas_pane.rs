@@ -745,6 +745,7 @@ impl CanvasRenderer<'_> {
         self.edits.markdown_edits.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         self.edits.code_editors.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         self.edits.text_areas.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
+        self.edits.charts.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         self.inspector.item_views.retain(|k, _| !k.is_node() || shown(&k.uid, &k.field));
         let nodes = &self.canvas.graph.nodes;
         self.cards.slides.retain(|u, _| nodes.contains_key(u));

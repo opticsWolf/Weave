@@ -26,6 +26,7 @@ use weave_core::node::{Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::value::{Value, ValueMap};
 
 pub mod analysis;
+pub mod charts;
 pub mod create;
 pub mod math;
 pub mod nd;
@@ -41,6 +42,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/arithmetic.json"),
     include_str!("../declarations/array.json"),
     include_str!("../declarations/array_ops.json"),
+    include_str!("../declarations/charts.json"),
     include_str!("../declarations/complex_combiner.json"),
     include_str!("../declarations/constant.json"),
     include_str!("../declarations/correlation.json"),
@@ -144,6 +146,7 @@ pub fn entries() -> Vec<Entry> {
     let mut out = math::entries();
     out.extend(create::entries());
     out.extend(analysis::entries());
+    out.extend(charts::entries());
     out.extend(stats::entries());
     out.extend(tests_nodes::entries());
     out.extend(views::entries());

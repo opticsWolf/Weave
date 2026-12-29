@@ -574,7 +574,7 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "int" => default.is_i64() || default.is_u64(),
         "bool" => default.is_boolean(),
         "text" | "path" | "markdown" | "code" | "action" => default.is_string(),
-        "display" if matches!(c.format.as_deref(), Some("table" | "plot")) => {
+        "display" if matches!(c.format.as_deref(), Some("table" | "plot" | "chart")) => {
             default.is_object() || default.is_array() || default.is_null()
         }
         "display" => default.is_string(),

@@ -5,6 +5,27 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Plot nodes and chart displays
+
+- Added six built-in chart nodes under **Display → Chart**: **Line Chart** (`LineChart`),
+  **Scatter Chart** (`ScatterChart`), **Bar Chart** (`BarChart`), **Histogram Chart**
+  (`HistogramChart`), **Heatmap** (`HeatmapChart`), and **Box Plot** (`BoxChart`). Each outputs
+  the same plain-JSON chart value it displays, so a later Save as Image node or plugin can
+  consume it. **Line Chart** and **Bar Chart** also accept lists of lists and optional
+  comma-separated **Series names**.
+- Added the `chart` display format (with axes, gridlines, legend above the plot when multiple
+  series are shown, colour bar aligned to the plot, hover tooltips, `null` gaps for
+  `NaN`/infinite numbers, top-down heatmap rows, shortened category labels, and live dark/light
+  Lace theme colours). Existing `plot` displays now draw through the same cached chart
+  renderer. Charts inside nodes scale with canvas zoom, clip to the node, strip labels when
+  smaller than 120×80 px, and let the mouse wheel zoom the canvas as before.
+- Large datasets stay responsive and within hard limits, with status notes explaining every
+  reduction or omission: lines (up to 4,000 points and 32 series, with block min/max reduction
+  for heavily fragmented data), scatter clouds (4,000 points via grid pass plus deterministic
+  fill), bars (up to 500 bars and 32 series), histograms (up to 1,000 bins; **Histogram** errors
+  above 1,000,000 bins), heatmaps (averaged only along sides above 100 cells, preserving real
+  coordinate centres), and box plots (up to 200 groups and 500 outermost outliers per group).
+
 ### Document Search
 
 - Added **Document Search** (`DocumentSearch`, Search / Documents) in a new crate

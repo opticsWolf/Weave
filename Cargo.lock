@@ -10041,6 +10041,8 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "lace-gpui",
+ "lace-viz",
+ "lace-viz-gpui",
  "lace-widgets",
  "lyon",
  "serde_json",
@@ -10125,6 +10127,7 @@ name = "weave-nodes-array"
 version = "0.3.0"
 dependencies = [
  "indexmap",
+ "lace-viz",
  "num-complex",
  "rand 0.9.5",
  "rand_distr",
