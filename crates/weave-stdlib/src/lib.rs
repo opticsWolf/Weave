@@ -27,6 +27,7 @@ use weave_core::value::{Value, ValueMap};
 
 pub mod basic;
 pub mod code;
+pub(crate) mod compare;
 pub mod demo;
 pub mod difflib;
 pub mod display;

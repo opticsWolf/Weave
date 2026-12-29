@@ -211,7 +211,7 @@
     "match"
    ],
    "class": "Logic",
-   "description": "Compares two values for equality or order. Integers and floats compare by exact value without losing precision on large integers, and NaN equals nothing. Tolerance applies to equal and not equal of numbers. Text compares by Unicode order (with an option to match letter case), and text that looks like a number stays text. Lists and dictionaries compare for equal and not equal by content. Values of different kinds are not equal, and ordering them fails with an error naming both kinds. Arrays are rejected; use Array Logic instead.",
+   "description": "Compares two values for equality or order. Integers and floats compare by exact value without losing precision on large integers, and NaN equals nothing. Tolerance applies to equal and not equal of numbers. Text compares by Unicode order (with an option to match letter case), and text that looks like a number stays text. Lists and dictionaries compare for equal and not equal by content. Tables and other opaque objects are equal only when they are the same object in memory. Values of different kinds are not equal, and ordering them fails with an error naming both kinds. Arrays are rejected; use Array Logic instead.",
    "icon": "git-compare",
    "name": "Compare",
    "subclass": "Compare",
