@@ -244,18 +244,23 @@ fn host_casts_need_a_hook() {
         }
     }
     let mut eng = Engine::new();
-    let spec = NodeSpec::new("S").output("out", "string");
+    let src_ty = eng.types.register(900, "CustomA", -1);
+    let dst_ty = eng.types.register(901, "CustomB", -1);
+    eng.types.set_cast(src_ty, dst_ty, weave_core::types::Cast::Host);
+    let spec = NodeSpec::new("S").output("out", "CustomA");
     let s = eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", "x"))));
     let d = eng.add_node(
-        &NodeSpec::new("D").input("in", "filepath").output("out", "any"),
+        &NodeSpec::new("D").input("in", "CustomB").output("out", "any"),
         Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["in"].clone()))),
     );
     eng.connect(s, "out", d, "in", true).unwrap();
     eng.evaluate(d).unwrap();
-    assert!(eng.node(d).unwrap().last_error().unwrap().message.contains("no host is attached"));
+    let msg = &eng.node(d).unwrap().last_error().unwrap().message;
+    assert!(msg.contains("no converter is available"), "{msg}");
+    assert!(!msg.contains("host function"), "{msg}");
     eng.set_cast_hook(Some(Arc::new(Upper)));
     eng.set_dirty(s);
-    assert_eq!(eng.request(d, "out").unwrap(), Value::str("x:String->FilePath@main"));
+    assert_eq!(eng.request(d, "out").unwrap(), Value::str("x:CustomA->CustomB@main"));
 }
 
 #[test]

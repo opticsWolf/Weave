@@ -384,3 +384,7 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | An error text that repeats the whole input, one million characters long | L3 |
 | coordinator | missed problem | – | `byte as char` in an error text cuts non-English letters apart | L3 |
 | coordinator | missed problem | – | `let _ = name;` that hides a leftover variable | L3 |
+| coordinator | missed problem | – | Port types that connect but whose conversion can never run (61 pairs) | G2 |
+| G2 | missed problem | `weave-lint-rust` | With several folders given, it checks only the last one and does not say so | L3 |
+| coordinator | missed problem | WL551 | Python's words in a wire conversion: "float() argument must be a number" | L3 |
+| coordinator | missed problem | – | Text into a list input, a dictionary into a list or text input: connects and arrives unchanged, so strict nodes refuse it | L3 |

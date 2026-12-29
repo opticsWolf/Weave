@@ -700,3 +700,74 @@ fn logic_nodes_feed_typed_nodes_through_generic_wires() {
     assert!(err.message.contains("Condition needs true or false, got a list."), "{}", err.message);
     assert!(err.message.contains("Is Empty"), "{}", err.message);
 }
+
+#[test]
+fn path_folder_list_and_permissions_survive_if_else() {
+    let catalog = weave_lint::bundled_catalog();
+    let mut eng = Engine::new();
+    weave_stdlib::register_types(&mut eng.types);
+
+    // FilePath -> IfElse -> TextFileReader.path and CsvReader.path.
+    let fp = catalog.for_class("FilePath").unwrap();
+    let if_e = catalog.for_class("IfElse").unwrap();
+    let txt_r = catalog.for_class("TextFileReader").unwrap();
+    let csv_r = catalog.for_class("CsvReader").unwrap();
+    let cond = catalog.for_class("BooleanInput").unwrap();
+
+    let dir = std::env::temp_dir().join(format!("weave-g2-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let txt_path = dir.join("note.txt");
+    let csv_path = dir.join("data.csv");
+    std::fs::write(&txt_path, "hello through if").unwrap();
+    std::fs::write(&csv_path, "a,b\n1,2\n").unwrap();
+
+    let c = eng.add_node(&cond.spec, (cond.make)());
+    let f1 = eng.add_node(&fp.spec, (fp.make)());
+    let f2 = eng.add_node(&fp.spec, (fp.make)());
+    let if_txt = eng.add_node(&if_e.spec, (if_e.make)());
+    let if_csv = eng.add_node(&if_e.spec, (if_e.make)());
+    let tr = eng.add_node(&txt_r.spec, (txt_r.make)());
+    let cr = eng.add_node(&csv_r.spec, (csv_r.make)());
+    eng.set_param(c, "internal_value", Value::str("true")).unwrap();
+    eng.set_param(f1, "internal_path", Value::str(txt_path.to_string_lossy())).unwrap();
+    eng.set_param(f2, "internal_path", Value::str(csv_path.to_string_lossy())).unwrap();
+    eng.connect(c, "value", if_txt, "condition", true).unwrap();
+    eng.connect(f1, "path", if_txt, "if_true", true).unwrap();
+    eng.connect(if_txt, "result", tr, "filepath", true).unwrap();
+    eng.connect(c, "value", if_csv, "condition", true).unwrap();
+    eng.connect(f2, "path", if_csv, "if_true", true).unwrap();
+    eng.connect(if_csv, "result", cr, "path", true).unwrap();
+
+    let text = eng.request(tr, "text").unwrap();
+    assert!(eng.node(tr).unwrap().last_error().is_none(), "{:?}", eng.node(tr).unwrap().last_error());
+    assert_eq!(text, Value::str("hello through if"));
+    let table = eng.request(cr, "table").unwrap();
+    assert!(eng.node(cr).unwrap().last_error().is_none(), "{:?}", eng.node(cr).unwrap().last_error());
+    let Value::Opaque(df) = table else { panic!("expected table, got {table:?}") };
+    assert_eq!(df.as_table().unwrap().rows(), 1);
+
+    // FolderList (dirpath_list) -> IfElse -> FileTree.root_paths, and
+    // FileTree.permissions (file_permissions) -> IfElse -> LimitPermissions.permissions.
+    let fl = catalog.for_class("FolderList").unwrap();
+    let ft = catalog.for_class("FileTree").unwrap();
+    let lp = catalog.for_class("LimitPermissions").unwrap();
+    let fl_n = eng.add_node(&fl.spec, (fl.make)());
+    let if_dirs = eng.add_node(&if_e.spec, (if_e.make)());
+    let ft_n = eng.add_node(&ft.spec, (ft.make)());
+    let if_perm = eng.add_node(&if_e.spec, (if_e.make)());
+    let lp_n = eng.add_node(&lp.spec, (lp.make)());
+    eng.set_param(fl_n, "folder_paths", Value::list(vec![Value::str(dir.to_string_lossy())])).unwrap();
+    eng.connect(c, "value", if_dirs, "condition", true).unwrap();
+    eng.connect(fl_n, "folders", if_dirs, "if_true", true).unwrap();
+    eng.connect(if_dirs, "result", ft_n, "root_paths", true).unwrap();
+    eng.connect(c, "value", if_perm, "condition", true).unwrap();
+    eng.connect(ft_n, "permissions", if_perm, "if_true", true).unwrap();
+    eng.connect(if_perm, "result", lp_n, "permissions", true).unwrap();
+
+    let got_perm = eng.request(lp_n, "permissions").unwrap();
+    assert!(eng.node(ft_n).unwrap().last_error().is_none(), "{:?}", eng.node(ft_n).unwrap().last_error());
+    assert!(eng.node(lp_n).unwrap().last_error().is_none(), "{:?}", eng.node(lp_n).unwrap().last_error());
+    assert!(matches!(got_perm, Value::Map(_)), "{got_perm:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

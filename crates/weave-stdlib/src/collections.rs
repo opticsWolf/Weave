@@ -52,11 +52,12 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::value::{Table, Value, ValueMap};
 
+use crate::compare::{
+    Num, TWO_POW_63, cmp_num, is_empty_value, is_missing, unwrap_native,
+    value_type_phrase as type_with_article_for_error, values_equal, values_order,
+};
 use crate::text_files::{os_error, thousands, write_atomic};
 use crate::{declaration, dynamic_entry, entry, get, get_or, out, py, shape};
-
-/// `2^63`: exact in `f64`, and the exclusive upper bound of `i64`.
-const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
 
 /// Maximum nesting depth allowed when parsing or writing JSON.
 const MAX_JSON_DEPTH: usize = 128;
@@ -83,11 +84,6 @@ fn cancelled() -> KernelError {
     KernelError::cancelled("Cancelled")
 }
 
-/// Whether an input port is absent or holds `Value::None`.
-fn is_missing(inputs: &ValueMap, name: &str) -> bool {
-    inputs.get(name).is_none_or(Value::is_none)
-}
-
 /// Shorten user-supplied text for error messages using the shared helper in `py`.
 fn short(s: &str) -> String {
     py::shorten_text(s, py::MAX_QUOTED_CHARS)
@@ -112,17 +108,6 @@ fn text_setting(inputs: &ValueMap, name: &str) -> String {
         None | Some(Value::None) => String::new(),
         Some(Value::Str(s)) => s.to_string(),
         Some(other) => py::str(other),
-    }
-}
-
-/// Unwrap an opaque wrapper that has a native value; leave arrays/tables/others.
-fn unwrap_native(v: &Value) -> Value {
-    match v {
-        Value::Opaque(o) => match o.to_native() {
-            Some(native) if !matches!(native, Value::Opaque(_)) => native,
-            _ => v.clone(),
-        },
-        other => other.clone(),
     }
 }
 
@@ -189,163 +174,6 @@ fn missing_key_error(key: &str, map: &IndexMap<String, Value>) -> String {
         format!("Key '{key_s}' not found. Available keys (first {MAX_LISTED_KEYS} of {total}): {keys_text}.")
     }
 }
-
-/// Check if an error text should refer to a `table` when an opaque value implements `as_table`.
-fn type_with_article_for_error(v: &Value) -> String {
-    if let Value::Opaque(o) = v
-        && o.as_table().is_some()
-    {
-        return "a table".into();
-    }
-    py::type_with_article(v)
-}
-
-// --- Comparison (aligned with G1's logic.rs) ------------------------------
-// Kept together in one small section so it can be replaced with the shared
-// functions from `src/logic.rs` once G1 merges into this branch.
-
-#[derive(Clone, Copy)]
-enum Num {
-    Int(i64),
-    Float(f64),
-}
-
-fn as_num(v: &Value) -> Option<Num> {
-    match v {
-        Value::Int(i) => Some(Num::Int(*i)),
-        Value::Float(f) => Some(Num::Float(*f)),
-        _ => None,
-    }
-}
-
-/// Exact mathematical ordering of an `i64` and an `f64` without widening `i64`.
-/// Returns `None` only when `f` is `NaN`.
-fn cmp_int_float(i: i64, f: f64) -> Option<Ordering> {
-    if f.is_nan() {
-        return None;
-    }
-    if f < -TWO_POW_63 {
-        return Some(Ordering::Greater);
-    }
-    if f >= TWO_POW_63 {
-        return Some(Ordering::Less);
-    }
-    let t = f.trunc();
-    let fi = t as i64;
-    match i.cmp(&fi) {
-        Ordering::Equal => {
-            let frac = f - t;
-            if frac > 0.0 {
-                Some(Ordering::Less)
-            } else if frac < 0.0 {
-                Some(Ordering::Greater)
-            } else {
-                Some(Ordering::Equal)
-            }
-        }
-        ord => Some(ord),
-    }
-}
-
-fn cmp_num(a: Num, b: Num) -> Option<Ordering> {
-    match (a, b) {
-        (Num::Int(x), Num::Int(y)) => Some(x.cmp(&y)),
-        (Num::Float(x), Num::Float(y)) => x.partial_cmp(&y),
-        (Num::Int(i), Num::Float(f)) => cmp_int_float(i, f),
-        (Num::Float(f), Num::Int(i)) => cmp_int_float(i, f).map(Ordering::reverse),
-    }
-}
-
-fn values_equal(a: &Value, b: &Value, match_case: bool) -> Result<bool, String> {
-    let a = unwrap_native(a);
-    let b = unwrap_native(b);
-    if matches!(a, Value::Array(_)) || matches!(b, Value::Array(_)) {
-        return Err("Cannot compare arrays here. Use the Array Logic node instead.".into());
-    }
-    if let (Some(x), Some(y)) = (as_num(&a), as_num(&b)) {
-        return Ok(cmp_num(x, y) == Some(Ordering::Equal));
-    }
-    match (&a, &b) {
-        (Value::None, Value::None) => Ok(true),
-        (Value::Bool(x), Value::Bool(y)) => Ok(x == y),
-        (Value::Str(x), Value::Str(y)) => {
-            Ok(if match_case { x == y } else { cmp_text_case_folded(x, y) == Ordering::Equal })
-        }
-        (Value::Bytes(x), Value::Bytes(y)) => Ok(x == y),
-        (Value::List(x), Value::List(y)) => {
-            if x.len() != y.len() {
-                return Ok(false);
-            }
-            for (li, ri) in x.iter().zip(y.iter()) {
-                if !values_equal(li, ri, match_case)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        (Value::Map(x), Value::Map(y)) => {
-            if x.len() != y.len() {
-                return Ok(false);
-            }
-            for (k, lv) in x.iter() {
-                let Some(rv) = y.get(k) else {
-                    return Ok(false);
-                };
-                if !values_equal(lv, rv, match_case)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        (Value::Opaque(x), Value::Opaque(y)) => Ok(Arc::ptr_eq(x, y)),
-        _ => Ok(false),
-    }
-}
-
-fn values_order(a: &Value, b: &Value, match_case: bool) -> Result<Option<Ordering>, String> {
-    let a = unwrap_native(a);
-    let b = unwrap_native(b);
-    if matches!(a, Value::Array(_)) || matches!(b, Value::Array(_)) {
-        return Err("Cannot compare arrays here. Use the Array Logic node instead.".into());
-    }
-    if let (Some(x), Some(y)) = (as_num(&a), as_num(&b)) {
-        return Ok(cmp_num(x, y));
-    }
-    match (&a, &b) {
-        (Value::Str(x), Value::Str(y)) => {
-            Ok(Some(if match_case { x.cmp(y) } else { cmp_text_case_folded(x, y) }))
-        }
-        _ => Err(format!(
-            "Cannot order {} and {}.",
-            type_with_article_for_error(&a),
-            type_with_article_for_error(&b)
-        )),
-    }
-}
-
-/// Whether *v* counts as empty (aligned with G1's `IsEmpty`; `0` and `false` are not empty).
-fn is_empty_value(v: &Value) -> bool {
-    match v {
-        Value::None => true,
-        Value::Bool(_) | Value::Int(_) | Value::Float(_) => false,
-        Value::Str(s) => s.is_empty(),
-        Value::List(l) => l.is_empty(),
-        Value::Map(m) => m.is_empty(),
-        Value::Bytes(b) => b.is_empty(),
-        Value::Array(a) => a.is_empty(),
-        Value::Opaque(o) => {
-            if let Some(table) = o.as_table() {
-                return table.rows() == 0;
-            }
-            match o.to_native() {
-                Some(native) if !matches!(native, Value::Opaque(_)) => is_empty_value(&native),
-                _ => false,
-            }
-        }
-    }
-}
-
-// --- End of comparison section --------------------------------------------
 
 /// Compare two strings case-insensitively without allocating.
 fn cmp_text_case_folded(a: &str, b: &str) -> Ordering {
@@ -1157,24 +985,26 @@ impl Kernel for FilterList {
             };
 
             let matched: Result<bool, ()> = match op.as_str() {
-                "equal" => values_equal(&target, &compare_native, match_case).map_err(|_| ()),
-                "not_equal" => values_equal(&target, &compare_native, match_case).map(|b| !b).map_err(|_| ()),
-                "less" => match values_order(&target, &compare_native, match_case) {
+                "equal" => values_equal("Filter", &target, &compare_native, 0.0, match_case).map_err(|_| ()),
+                "not_equal" => values_equal("Filter", &target, &compare_native, 0.0, match_case)
+                    .map(|b| !b)
+                    .map_err(|_| ()),
+                "less" => match values_order("Filter", &target, &compare_native, match_case) {
                     Ok(Some(Ordering::Less)) => Ok(true),
                     Ok(Some(_)) => Ok(false),
                     Ok(None) | Err(_) => Err(()),
                 },
-                "less_equal" => match values_order(&target, &compare_native, match_case) {
+                "less_equal" => match values_order("Filter", &target, &compare_native, match_case) {
                     Ok(Some(Ordering::Less | Ordering::Equal)) => Ok(true),
                     Ok(Some(_)) => Ok(false),
                     Ok(None) | Err(_) => Err(()),
                 },
-                "greater" => match values_order(&target, &compare_native, match_case) {
+                "greater" => match values_order("Filter", &target, &compare_native, match_case) {
                     Ok(Some(Ordering::Greater)) => Ok(true),
                     Ok(Some(_)) => Ok(false),
                     Ok(None) | Err(_) => Err(()),
                 },
-                "greater_equal" => match values_order(&target, &compare_native, match_case) {
+                "greater_equal" => match values_order("Filter", &target, &compare_native, match_case) {
                     Ok(Some(Ordering::Greater | Ordering::Equal)) => Ok(true),
                     Ok(Some(_)) => Ok(false),
                     Ok(None) | Err(_) => Err(()),
@@ -1185,7 +1015,7 @@ impl Kernel for FilterList {
                         let mut found = false;
                         let mut failed = false;
                         for elem in list.iter() {
-                            match values_equal(elem, &compare_native, match_case) {
+                            match values_equal("Filter", elem, &compare_native, 0.0, match_case) {
                                 Ok(true) => {
                                     found = true;
                                     break;
@@ -1209,7 +1039,7 @@ impl Kernel for FilterList {
                     (Value::Str(h), Value::Str(n)) => Ok(str_ends_with(h, n, match_case)),
                     _ => Err(()),
                 },
-                "not_empty" => Ok(!is_empty_value(&target)),
+                "not_empty" => Ok(!is_empty_value(&target, false)),
                 _ => unreachable!(),
             };
 
@@ -2779,16 +2609,5 @@ mod tests {
             Ordering::Less
         );
         assert_eq!(cmp_text_natural("Item2", "item10", false), Ordering::Less);
-    }
-
-    #[test]
-    fn exact_int_float_compare_matches_g1() {
-        let big: i64 = 9_007_199_254_740_993; // 2^53 + 1
-        let below: f64 = 9_007_199_254_740_992.0; // 2^53
-        assert_eq!(cmp_int_float(big, below), Some(Ordering::Greater));
-        assert!(!values_equal(&Value::Int(big), &Value::Float(below), true).unwrap());
-        assert!(values_equal(&Value::Int(1), &Value::Float(1.0), true).unwrap());
-        assert!(!values_equal(&Value::Bool(true), &Value::Int(1), true).unwrap());
-        assert_eq!(cmp_int_float(1, f64::NAN), None);
     }
 }
