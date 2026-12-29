@@ -39,6 +39,8 @@ pub enum InspectorCommand {
     SetParam { uid: String, field: Field, value: J },
     /// Press action *name* of node *uid* (`node.press`).
     Press { uid: String, name: String },
+    /// Select node *uid* and bring it into view on the canvas.
+    FocusNode(String),
     /// Pin panel *key* to what it shows, or unpin it.
     TogglePin(String),
     /// The pointer took hold of a slider, a dial or a handle of node *uid*:
@@ -1095,10 +1097,43 @@ fn node_notes(ctx: &InspectorCtx<'_>, uid: &str, cx: &App) -> Vec<AnyElement> {
     let mut notes = Vec::new();
     let Some(node) = ctx.canvas.graph.nodes.get(uid) else { return notes };
     if let Some(e) = &node.error {
+        let color = if node.error_upstream { cx.theme().muted_foreground } else { cx.theme().danger };
         notes.push(
-            div().text_color(cx.theme().danger).child(SharedString::from(e.clone())).into_any_element(),
+            div()
+                .debug_selector(sel(format!("inspector:error:{uid}")))
+                .text_color(color)
+                .child(SharedString::from(e.clone()))
+                .into_any_element(),
         );
-        if node.waiting {
+        if node.error_upstream {
+            if let Some((cause_uid, cause_title)) = ctx.canvas.graph.root_cause(uid) {
+                let emit = ctx.emit.clone();
+                let target_uid = cause_uid.clone();
+                notes.push(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(cx.global::<lace_widgets::LaceStyle>().font_size))
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Cause:")
+                        .child(
+                            div().debug_selector(sel(format!("inspector:cause:{uid}"))).child(
+                                lace_widgets::controls::Link::new(
+                                    SharedString::from(format!("cause-link:{uid}:{cause_uid}")),
+                                    SharedString::from(cause_title),
+                                )
+                                .on_click(move |_, cx| {
+                                    emit.emit(InspectorCommand::FocusNode(target_uid.clone()), cx);
+                                }),
+                            ),
+                        )
+                        .into_any_element(),
+                );
+            }
+        } else if node.waiting {
             notes.push(
                 div()
                     .debug_selector(sel("inspector:waiting".to_string()))

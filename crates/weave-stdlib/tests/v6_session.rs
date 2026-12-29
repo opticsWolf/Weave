@@ -32,10 +32,35 @@ fn a_v6_session_opens_evaluates_and_saves_back() {
     let mut doc = Document::new(Arc::new(weave_stdlib::catalog()));
     let loaded = doc.load(&mut eng, &session).unwrap();
 
-    assert_eq!(
-        loaded.nodes.len() + 12, // plus native-only D1 list, dict, and JSON nodes
-        weave_stdlib::kinds().len(),
-    );
+    // The V6 fixture holds the ported V6 nodes; the 7 Logic and 12 D1 nodes were added in Rust.
+    let v6_kinds: Vec<&str> = weave_stdlib::kinds()
+        .into_iter()
+        .filter(|k| {
+            !matches!(
+                *k,
+                "Compare"
+                    | "BooleanLogic"
+                    | "Not"
+                    | "IfElse"
+                    | "Switch"
+                    | "IsEmpty"
+                    | "DefaultValue"
+                    | "GetItem"
+                    | "SetItem"
+                    | "ItemCount"
+                    | "SortList"
+                    | "FilterList"
+                    | "ReverseList"
+                    | "JoinLists"
+                    | "UniqueItems"
+                    | "MakeDictionary"
+                    | "DictionaryKeys"
+                    | "ReadJson"
+                    | "WriteJson"
+            )
+        })
+        .collect();
+    assert_eq!(loaded.nodes.len(), v6_kinds.len());
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);

@@ -876,10 +876,20 @@ fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
         "one step"
     );
     assert!(v.selection.contains(&new));
-    // A generic output reaches only generic inputs: none here.
+    // A generic (any) output reaches every non-Exec, non-Dummy input.
     let out = spot(&v, &c);
     v.pointer_down(at(&v, out.x, out.y), Button::Left, Modifiers::default());
-    assert!(v.wire_targets().is_empty(), "the engine would refuse any -> float too");
+    let expected_generic: std::collections::BTreeSet<_> = [
+        (m1.clone(), "A".to_string(), false),
+        (m1.clone(), "B".to_string(), false),
+        (m2.clone(), "A".to_string(), false),
+        (m2.clone(), "B".to_string(), false),
+        (new.clone(), "A".to_string(), false),
+        (new.clone(), "B".to_string(), false),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(v.wire_targets(), expected_generic, "any connects to typed inputs and checks at run time");
     v.pointer_up(at(&v, out.x, out.y));
 }
 
@@ -2024,4 +2034,68 @@ fn a_nodes_and_its_ports_descriptions_reach_the_view() {
     assert_eq!(v.port_description(&m, "A", false), Some("The first number"));
     assert_eq!(v.port_description(&m, "A", true), None, "A is no output");
     assert_eq!(v.port_description(&m, "result", true), None, "blank says nothing");
+}
+
+#[test]
+fn error_upstream_is_kept_and_root_cause_finds_first_real_failure() {
+    use weave_view::graph::{GraphModel, NodeView, WireView};
+
+    let real = NodeView::from_json(&json!({
+        "uid": "a", "kind": "ScalarMath", "title": "Divide", "state": "ERROR",
+        "error": {"message": "Cannot divide by zero", "traceback": ""}
+    }));
+    let mid = NodeView::from_json(&json!({
+        "uid": "b", "kind": "ScalarMath", "title": "Add", "state": "ERROR",
+        "error": {"message": "No value for B (number): \"Divide\" failed", "traceback": "", "upstream": true}
+    }));
+    let leaf = NodeView::from_json(&json!({
+        "uid": "c", "kind": "ScalarFunction", "title": "Sqrt", "state": "ERROR",
+        "error": {"message": "No value for val (number): \"Add\" failed", "traceback": "", "upstream": true}
+    }));
+    let ok = NodeView::from_json(&json!({
+        "uid": "ok", "kind": "ScalarMath", "title": "Fine", "state": "NORMAL",
+        "error": null
+    }));
+
+    assert!(!real.error_upstream);
+    assert!(mid.error_upstream);
+    assert!(leaf.error_upstream);
+    assert!(!ok.error_upstream);
+
+    // String error form is never marked upstream.
+    let bare = NodeView::from_json(&json!({
+        "uid": "s", "kind": "K", "title": "S", "error": "boom"
+    }));
+    assert_eq!(bare.error.as_deref(), Some("boom"));
+    assert!(!bare.error_upstream);
+
+    let mut g = GraphModel::new();
+    g.insert(real);
+    g.insert(mid);
+    g.insert(leaf);
+    g.insert(ok);
+    g.wires = vec![
+        WireView { src: "ok".into(), output: "result".into(), dst: "b".into(), input: "A".into() },
+        WireView { src: "a".into(), output: "result".into(), dst: "b".into(), input: "B".into() },
+        WireView { src: "b".into(), output: "result".into(), dst: "c".into(), input: "val".into() },
+    ];
+
+    assert_eq!(g.root_cause("a"), None, "real failure has no upstream cause");
+    assert_eq!(g.root_cause("ok"), None);
+    assert_eq!(g.root_cause("b"), Some(("a".into(), "Divide".into())));
+    assert_eq!(g.root_cause("c"), Some(("a".into(), "Divide".into())), "walks past direct neighbour");
+
+    // Cycle of upstream failures terminates cleanly.
+    let mut cyc = GraphModel::new();
+    cyc.insert(NodeView::from_json(&json!({
+        "uid": "x", "kind": "K", "title": "X", "error": {"message": "u", "upstream": true}
+    })));
+    cyc.insert(NodeView::from_json(&json!({
+        "uid": "y", "kind": "K", "title": "Y", "error": {"message": "u", "upstream": true}
+    })));
+    cyc.wires = vec![
+        WireView { src: "x".into(), output: "o".into(), dst: "y".into(), input: "i".into() },
+        WireView { src: "y".into(), output: "o".into(), dst: "x".into(), input: "i".into() },
+    ];
+    assert_eq!(cyc.root_cause("x"), None);
 }

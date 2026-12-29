@@ -110,17 +110,15 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL150", Severity::Warning, "missing metadata"),
     ("WL151", Severity::Warning, "a bundled node's class or group is not in the agreed list"),
     ("WL152", Severity::Warning, "two nodes in a set show the same name"),
-    (
-        "WL153",
-        Severity::Warning,
-        "a bundled kind ends in Node, or its kind, name or class names NumPy, Polars or Python",
-    ),
+    ("WL153", Severity::Warning, "a bundled kind ends in Node, or its texts name NumPy, Polars or Python"),
+    ("WL154", Severity::Warning, "a declaration's meta holds an unknown field that would be dropped"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL180", Severity::Warning, "an unknown capability"),
     ("WL181", Severity::Error, "effects contradict capabilities"),
     ("WL190", Severity::Error, "an example names a port or control the node does not have"),
     ("WL191", Severity::Error, "an example value does not fit its port, control, choice or fact"),
+    ("WL192", Severity::Warning, "an example expected error uses words from another language or runtime"),
     ("WL195", Severity::Error, "a kind is missing documentation the baseline does not allow"),
     ("WL196", Severity::Error, "the documentation baseline has a stale entry"),
     ("WL201", Severity::Error, "an example failed to compute"),
@@ -924,25 +922,85 @@ fn meta(cx: &mut Ctx<'_>) {
 
 const BANNED_LIBRARY_WORDS: [&str; 3] = ["numpy", "polars", "python"];
 
+fn check_banned_words(cx: &mut Ctx<'_>, loc: &str, text: &str, allow_python_lang: bool) {
+    let lower = text.to_ascii_lowercase();
+    for word in BANNED_LIBRARY_WORDS {
+        if word == "python" && allow_python_lang {
+            continue;
+        }
+        if lower.contains(word) {
+            cx.add("WL153", Severity::Warning, loc, format!("{loc} {text:?} names {word}"));
+            cx.fix("name what the node does, not a library it does not use");
+            break;
+        }
+    }
+}
+
+fn check_option_naming(
+    cx: &mut Ctx<'_>,
+    control_idx: usize,
+    prefix: &str,
+    options: &[weave_core::declaration::OptionDecl],
+    allow_python_lang: bool,
+) {
+    for (j, opt) in options.iter().enumerate() {
+        let base = format!("controls[{control_idx}].options{prefix}[{j}]");
+        check_banned_words(cx, &format!("{base}.label"), &opt.label, allow_python_lang);
+        if let Some(doc) = opt.doc.as_deref() {
+            check_banned_words(cx, &format!("{base}.doc"), doc, allow_python_lang);
+        }
+        if !opt.children.is_empty() {
+            check_option_naming(
+                cx,
+                control_idx,
+                &format!("{prefix}[{j}].children"),
+                &opt.children,
+                allow_python_lang,
+            );
+        }
+    }
+}
+
 fn bundled_naming(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     if d.kind.ends_with("Node") {
         cx.add("WL153", Severity::Warning, "kind", format!("bundled kind {:?} ends in \"Node\"", d.kind));
         cx.fix("drop the \"Node\" suffix");
     }
-    for (loc, text) in [
-        ("kind", Some(d.kind.as_str())),
-        ("meta.name", d.meta.name.as_deref()),
-        ("meta.class", d.meta.class.as_deref()),
-    ] {
-        let Some(text) = text else { continue };
-        let lower = text.to_ascii_lowercase();
-        for word in BANNED_LIBRARY_WORDS {
-            if lower.contains(word) {
-                cx.add("WL153", Severity::Warning, loc, format!("{loc} {text:?} names {word}"));
-                cx.fix("name what the node does, not a library it does not use");
-                break;
+    check_banned_words(cx, "kind", &d.kind, false);
+    if let Some(name) = d.meta.name.as_deref() {
+        check_banned_words(cx, "meta.name", name, false);
+    }
+    if let Some(class) = d.meta.class.as_deref() {
+        check_banned_words(cx, "meta.class", class, false);
+    }
+    // Code nodes legitimately mention Python as a syntax-highlighted language
+    // in example titles, control texts, choices, and port descriptions.
+    let allow_python_lang = d.meta.subclass.as_deref() == Some("Code");
+    for (i, ex) in d.examples.iter().enumerate() {
+        if let Some(title) = ex.get("title").and_then(J::as_str) {
+            check_banned_words(cx, &format!("examples[{i}].title"), title, allow_python_lang);
+        }
+    }
+    for (i, c) in d.controls.iter().enumerate() {
+        for (field, val) in [
+            ("label", c.label.as_deref()),
+            ("text", c.text.as_deref()),
+            ("description", c.description.as_deref()),
+            ("placeholder", c.placeholder.as_deref()),
+            ("suffix", c.suffix.as_deref()),
+        ] {
+            if let Some(text) = val {
+                check_banned_words(cx, &format!("controls[{i}].{field}"), text, allow_python_lang);
             }
+        }
+        if let Some(options) = &c.options {
+            check_option_naming(cx, i, "", options, allow_python_lang);
+        }
+    }
+    for (side, ports) in [("inputs", &d.inputs), ("outputs", &d.outputs)] {
+        for (i, p) in ports.iter().enumerate() {
+            check_banned_words(cx, &format!("{side}[{i}].description"), &p.description, allow_python_lang);
         }
     }
 }
@@ -966,6 +1024,48 @@ fn state(cx: &mut Ctx<'_>) {
     }
 }
 
+const FOREIGN_PHRASES: &[(&str, &str)] = &[
+    ("has no attribute", "has no attribute"),
+    ("argument must be a string or a real number", "argument must be a string or a real number"),
+    ("object is not callable", "object is not callable"),
+    ("object is not iterable", "object is not iterable"),
+    ("object is not subscriptable", "object is not subscriptable"),
+    ("panicked at", "panicked at"),
+    ("module 'numpy'", "module 'numpy'"),
+    ("module \"numpy\"", "module \"numpy\""),
+    ("module 'polars'", "module 'polars'"),
+    ("module \"polars\"", "module \"polars\""),
+    ("module 'python'", "module 'python'"),
+    ("module \"python\"", "module \"python\""),
+];
+
+const FOREIGN_WORDS: &[(&str, &str)] = &[("nonetype", "NoneType"), ("traceback", "Traceback")];
+
+fn find_foreign_phrase(text: &str) -> Option<&'static str> {
+    let lower = text.to_ascii_lowercase();
+    for &(needle, label) in FOREIGN_PHRASES {
+        if lower.contains(needle) {
+            return Some(label);
+        }
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    for &(word, label) in FOREIGN_WORDS {
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(word) {
+            let abs = from + pos;
+            let before_ok = abs == 0 || !lower[..abs].chars().next_back().is_some_and(is_word);
+            let after_idx = abs + word.len();
+            let after_ok =
+                after_idx == lower.len() || !lower[after_idx..].chars().next().is_some_and(is_word);
+            if before_ok && after_ok {
+                return Some(label);
+            }
+            from = after_idx;
+        }
+    }
+    None
+}
+
 fn examples(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     let inputs: HashMap<&str, &weave_core::declaration::PortDecl> =
@@ -980,6 +1080,19 @@ fn examples(cx: &mut Ctx<'_>) {
             cx.add("WL190", Severity::Error, format!("examples[{i}]"), "an example is an object");
             continue;
         };
+        if let Some(err_text) = obj.get("error").and_then(J::as_str)
+            && let Some(phrase) = find_foreign_phrase(err_text)
+        {
+            cx.add(
+                "WL192",
+                Severity::Warning,
+                format!("examples[{i}].error"),
+                format!(
+                    "expected error {err_text:?} contains {phrase:?}, which comes from another language or runtime"
+                ),
+            );
+            cx.fix("rewrite the message in plain words for Weave users without naming another language's runtime");
+        }
         if let Some(t) = obj.get("tolerance")
             && (!t.is_number() || t.as_f64().is_some_and(|x| x < 0.0))
         {
@@ -1022,6 +1135,7 @@ fn examples(cx: &mut Ctx<'_>) {
                 }
             }
         }
+        let is_error_example = obj.get("error").is_some_and(J::is_string);
         let check_port_map = |cx: &mut Ctx<'_>,
                               part: &str,
                               ports: &HashMap<&str, &weave_core::declaration::PortDecl>,
@@ -1039,7 +1153,7 @@ fn examples(cx: &mut Ctx<'_>) {
             for (key, value) in values {
                 let loc = format!("examples[{i}].{part}.{key}");
                 if let Some(port) = ports.get(key.as_str()) {
-                    if !port_value_fits(&port.datatype, value) {
+                    if !is_error_example && !port_value_fits(&port.datatype, value) {
                         cx.add(
                             "WL191",
                             Severity::Error,
@@ -1068,7 +1182,7 @@ fn examples(cx: &mut Ctx<'_>) {
             for (key, value) in params_obj {
                 let loc = format!("examples[{i}].params.{key}");
                 if let Some(control) = params.get(key.as_str()) {
-                    if let Err(why) = control_value_fits(control, value) {
+                    if !is_error_example && let Err(why) = control_value_fits(control, value) {
                         cx.add("WL191", Severity::Error, &loc, format!("param {key:?} {why}"));
                     }
                 } else if !dynamic {
@@ -1425,6 +1539,101 @@ pub fn update_manifest(manifest: &J, decls: &[Declaration]) -> Result<J, String>
         }
     }
     Ok(manifest)
+}
+
+/// Every field `weave_core::declaration::Meta` knows.
+pub const KNOWN_META_FIELDS: [&str; 13] = [
+    "name",
+    "class",
+    "subclass",
+    "summary",
+    "description",
+    "tags",
+    "aliases",
+    "icon",
+    "class_icon",
+    "subclass_icon",
+    "title",
+    "version",
+    "supersedes",
+];
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let b_chars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut curr = vec![0usize; b_chars.len() + 1];
+    for (i, ac) in a.chars().enumerate() {
+        curr[0] = i + 1;
+        for (j, &bc) in b_chars.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_chars.len()]
+}
+
+fn nearest_meta_field(key: &str) -> &'static str {
+    let lower = key.to_ascii_lowercase();
+    if let Some(&suffix_hit) = KNOWN_META_FIELDS.iter().find(|&&known| lower.ends_with(&format!("_{known}")))
+    {
+        return suffix_hit;
+    }
+    if lower.len() >= 3
+        && let Some(&prefix_hit) = KNOWN_META_FIELDS.iter().find(|&&known| known.starts_with(&lower))
+    {
+        return prefix_hit;
+    }
+    KNOWN_META_FIELDS
+        .iter()
+        .copied()
+        .min_by_key(|&known| (levenshtein(&lower, known), known))
+        .unwrap_or("name")
+}
+
+fn raw_declaration_list(value: &J) -> Result<Vec<&J>, String> {
+    match value {
+        J::Array(items) => Ok(items.iter().collect()),
+        J::Object(obj) if obj.contains_key("declarations") => {
+            Ok(obj["declarations"].as_array().ok_or("\"declarations\" is a list")?.iter().collect())
+        }
+        other => Ok(vec![other]),
+    }
+}
+
+/// Check raw JSON declaration text for unknown fields inside `meta` (`WL154`),
+/// which deserializing into [`Declaration`] would otherwise drop silently.
+pub fn unknown_meta_fields(text: &str, opts: &Options) -> Result<Vec<Finding>, String> {
+    let value: J = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for raw in raw_declaration_list(&value)? {
+        let Some(obj) = raw.as_object() else { continue };
+        let Some(meta) = obj.get("meta").and_then(J::as_object) else { continue };
+        let kind = obj.get("kind").and_then(J::as_str).unwrap_or("").to_string();
+        let mut keys: Vec<&String> = meta.keys().collect();
+        keys.sort();
+        for key in keys {
+            if KNOWN_META_FIELDS.contains(&key.as_str()) {
+                continue;
+            }
+            let nearest = nearest_meta_field(key);
+            out.push(Finding {
+                rule: "WL154".into(),
+                severity: Severity::Warning,
+                plugin: opts.plugin.clone(),
+                kind: kind.clone(),
+                location: format!("meta.{key}"),
+                message: format!(
+                    "unknown field {key:?} in meta is dropped (nearest known field: {nearest:?})"
+                ),
+                fix: Some(format!(
+                    "rename to {nearest:?} or remove it (known fields: {})",
+                    KNOWN_META_FIELDS.join(", ")
+                )),
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Declarations from JSON text: one declaration, a list of them, or
@@ -1877,6 +2086,29 @@ mod tests {
         dyn_decl.state.signature = dyn_decl.signature();
         let got = rules(&lint(&dyn_decl, &Options::default()));
         assert!(got.iter().any(|r| r == "WL191"), "{got:?}");
+
+        // Error examples may carry values that do not fit the declared type
+        // or choice, while unknown port names still fail WL190.
+        let mut err_decl = clean();
+        err_decl.examples = vec![json!({
+            "title": "wrong type and unknown choice are allowed on error examples",
+            "inputs": {"a": "not a number"},
+            "params": {"mode": "bogus"},
+            "error": "Bad input."
+        })];
+        err_decl.state.signature = err_decl.signature();
+        let got = rules(&lint(&err_decl, &Options::default()));
+        assert!(!got.iter().any(|r| r == "WL191"), "{got:?}");
+        assert!(!got.iter().any(|r| r == "WL190"), "{got:?}");
+
+        err_decl.examples.push(json!({
+            "title": "unknown port stays WL190 even on error examples",
+            "inputs": {"ghost": 1},
+            "error": "Bad input."
+        }));
+        err_decl.state.signature = err_decl.signature();
+        let got = rules(&lint(&err_decl, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL190"), "{got:?}");
     }
 
     #[test]
@@ -2056,6 +2288,94 @@ mod tests {
         d.meta.class = Some("Math".into());
         d.state.signature = d.signature();
         assert!(lint(&d, &opts).is_empty());
+
+        // Example titles, control texts, choice texts, and port texts.
+        d.examples = vec![json!({"title": "NumPy example", "inputs": {}, "outputs": {}})];
+        d.controls[0].label = Some("Polars value".into());
+        d.controls[2].options.as_mut().unwrap()[0].label = "Python mode".into();
+        d.controls[2].options.as_mut().unwrap()[1].doc = Some("Uses NumPy.".into());
+        d.inputs[0].description = "A Polars input.".into();
+        d.state.signature = d.signature();
+        let extended: Vec<_> = lint(&d, &opts).into_iter().filter(|f| f.rule == "WL153").collect();
+        assert_eq!(extended.len(), 5, "{extended:#?}");
+
+        // Code nodes may mention Python as a highlighted language in texts,
+        // but still may not name NumPy/Polars or put Python in kind/name/class.
+        let mut code_node = d.clone();
+        code_node.meta.subclass = Some("Code".into());
+        code_node.examples = vec![json!({"title": "Display Python code", "inputs": {}, "outputs": {}})];
+        code_node.controls[0].label = Some("Value".into());
+        code_node.controls[2].options.as_mut().unwrap()[0].label = "Python mode".into();
+        code_node.controls[2].options.as_mut().unwrap()[1].doc = None;
+        code_node.inputs[0].description = "Language (for example rust or python).".into();
+        code_node.state.signature = code_node.signature();
+        let classes = parse_classes(&json!({"classes": {"Math": ["Scalar", "Code"]}})).unwrap();
+        let code_opts = Options { classes: Some(classes), ..Default::default() };
+        assert!(
+            lint(&code_node, &code_opts).iter().all(|f| f.rule != "WL153"),
+            "{:#?}",
+            lint(&code_node, &code_opts)
+        );
+        code_node.meta.name = Some("Python Display".into());
+        code_node.examples = vec![json!({"title": "NumPy example", "inputs": {}, "outputs": {}})];
+        code_node.state.signature = code_node.signature();
+        assert_eq!(lint(&code_node, &code_opts).iter().filter(|f| f.rule == "WL153").count(), 2);
+    }
+
+    #[test]
+    fn wl192_warns_on_foreign_language_words_in_example_errors() {
+        let mut d = clean();
+        d.examples = vec![
+            json!({"error": "module 'numpy' has no attribute 'variance'"}),
+            json!({"error": "float() argument must be a string or a real number, not 'list'"}),
+            json!({"error": "NoneType object is not callable"}),
+            json!({"error": "The selected object is not on the canvas."}),
+            json!({"error": "Expected a number, got a list."}),
+        ];
+        d.state.signature = d.signature();
+        let got: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL192").collect();
+        assert_eq!(got.len(), 3, "{got:#?}");
+        assert!(got.iter().all(|f| f.severity == Severity::Warning));
+    }
+
+    #[test]
+    fn wl154_reports_unknown_meta_fields_with_nearest_known_name() {
+        let bad = json!({
+            "format": FORMAT,
+            "kind": "Iconed",
+            "meta": {
+                "name": "Iconed",
+                "class": "Test",
+                "description": "ok",
+                "class_icon": "star",
+                "subclass_icon": "dot",
+                "node_icon": "leaf",
+                "titel": "Iconed",
+                "descr": "short"
+            }
+        })
+        .to_string();
+        let found = unknown_meta_fields(&bad, &Options::default()).unwrap();
+        assert_eq!(found.len(), 3, "{found:#?}");
+        assert!(found.iter().all(|f| f.rule == "WL154" && f.severity == Severity::Warning));
+        let msg = |loc: &str| found.iter().find(|f| f.location == loc).unwrap().message.as_str();
+        assert!(msg("meta.node_icon").contains("\"icon\""), "{}", msg("meta.node_icon"));
+        assert!(msg("meta.titel").contains("\"title\""), "{}", msg("meta.titel"));
+        assert!(msg("meta.descr").contains("\"description\""), "{}", msg("meta.descr"));
+
+        let good = json!({
+            "format": FORMAT,
+            "kind": "AllKnown",
+            "meta": {
+                "name": "All", "class": "Test", "subclass": "Sub",
+                "summary": "s", "description": "d", "tags": [],
+                "aliases": [], "icon": "star", "class_icon": "folder",
+                "subclass_icon": "file", "title": "All",
+                "version": 1, "supersedes": []
+            }
+        })
+        .to_string();
+        assert!(unknown_meta_fields(&good, &Options::default()).unwrap().is_empty());
     }
 
     #[test]

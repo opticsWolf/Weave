@@ -783,7 +783,15 @@ impl CanvasRenderer<'_> {
         el = el.children(self.card_summary_ports(&card));
         el = el.children(self.port_elements(&card.b, &card.r, card.pal.outline, &pass.hints));
         if let Some(e) = &card.node.error {
-            el = el.child(self.error_note(&card.uid, e, card.node.waiting, card.h, card.z, muted));
+            el = el.child(self.error_note(
+                &card.uid,
+                e,
+                card.node.waiting && !card.node.error_upstream,
+                card.node.error_upstream,
+                card.h,
+                card.z,
+                muted,
+            ));
         }
         el.into_any_element()
     }
@@ -803,8 +811,9 @@ impl CanvasRenderer<'_> {
         let r = self.screen_box(b.rect);
         let (w, h) = (r.w as f32, r.h as f32);
         let selected = self.canvas.selection.contains(&b.uid);
-        // Passthrough, disabled and failed nodes: tinted and faded.
-        let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+        // Passthrough, disabled and real failed nodes: tinted and faded.
+        // Follow-up failures keep the normal node body.
+        let (overlay, opacity) = state_visual(&node.state, node.error.is_some() && !node.error_upstream);
         let pal = self.card_palette(self.style.theme.header(node.color), selected, overlay);
         Card {
             uid: b.uid.clone(),
@@ -1294,7 +1303,8 @@ impl CanvasRenderer<'_> {
             side.iter().find(|p| p.name == spot.name)
         });
         let datatype = port.map(|p| p.datatype.as_str()).unwrap_or("any");
-        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let overlay =
+            node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some() && !n.error_upstream).0);
         // Qt's `set_connection_state`: the port a wire would end on is
         // brighter (`compatible_brightness`, `compatible_saturation`), one
         // it cannot reach darker and faded (`incompatible_*`).
@@ -1408,7 +1418,8 @@ impl CanvasRenderer<'_> {
         let t = &self.style.theme;
         let z = self.canvas.viewport.zoom as f32;
         let node = self.canvas.graph.nodes.get(uid);
-        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let overlay =
+            node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some() && !n.error_upstream).0);
         let color = blend(t.proxy_port, overlay);
         let connected = ports.iter().any(|p| p.connected);
         let s = self.canvas.viewport.to_screen(at);
@@ -1479,16 +1490,21 @@ impl CanvasRenderer<'_> {
     }
 
     /// A node's error, in one column under it as wide as it: the error
-    /// wraps in it and the waiting note follows it, never over it.
+    /// wraps in it and the waiting note follows it, never over it. Real
+    /// failures stay red; follow-up failures use the muted theme colour and
+    /// omit the waiting note.
+    #[allow(clippy::too_many_arguments)]
     fn error_note(
         &self,
         uid: &str,
         e: &str,
         waiting: bool,
+        upstream: bool,
         h: f32,
         z: f32,
         muted: gpui_kit::Hsla,
     ) -> AnyElement {
+        let color = if upstream { muted } else { hsla([255, 70, 70, 255]) };
         div()
             .absolute()
             .left_0()
@@ -1500,12 +1516,8 @@ impl CanvasRenderer<'_> {
             .text_size(px(11.0 * z * self.style.font_scale))
             .line_height(gpui_kit::relative(1.3))
             .debug_selector(sel(format!("error:{uid}")))
-            .children(
-                e.lines().map(|l| {
-                    div().text_color(hsla([255, 70, 70, 255])).child(SharedString::from(l.to_string()))
-                }),
-            )
-            .when(waiting, |d| {
+            .children(e.lines().map(|l| div().text_color(color).child(SharedString::from(l.to_string()))))
+            .when(waiting && !upstream, |d| {
                 d.child(
                     div().debug_selector(sel(format!("waiting:{uid}"))).text_color(muted).child(WAITING_NOTE),
                 )
@@ -1757,10 +1769,11 @@ impl CanvasRenderer<'_> {
         let (w, h) = (r.w as f32, r.h as f32);
         let selected = gb.members.iter().all(|u| self.canvas.selection.contains(u));
         // Its members' state, as a node shows its own: passthrough and
-        // disabled tinted and faded, a failed member's group red.
+        // disabled tinted and faded, a real failed member's group red.
         let failure = self.canvas.group_error(&uid);
         let state = self.canvas.group_state(&uid).unwrap_or_default();
-        let (overlay, opacity) = state_visual(&state, failure.is_some());
+        let (overlay, opacity) =
+            state_visual(&state, failure.as_ref().is_some_and(|(_, _, upstream)| !upstream));
         let pal = self.card_palette(self.style.theme.header(gb.color), selected, overlay);
         let el = div().id(SharedString::from(format!("group:{uid}")));
         let mut el = self
@@ -1778,9 +1791,9 @@ impl CanvasRenderer<'_> {
             .when_some(self.style.font.clone(), |d, f| d.font_family(f))
             .child(self.card_shadow(z));
         // A failed member's error under the group, as under a node.
-        if let Some((e, waiting)) = &failure {
-            let muted = hsla(mix_rgb(self.style.theme.body_text, self.style.theme.body_bg, 0.55, 255));
-            el = el.child(self.error_note(&uid, e, *waiting, h, z, muted));
+        if let Some((e, waiting, upstream)) = &failure {
+            let muted = cx.theme().muted_foreground;
+            el = el.child(self.error_note(&uid, e, *waiting && !*upstream, *upstream, h, z, muted));
         }
         if selected {
             el = el.child(self.selection_frame(pal.header, w, h, z));

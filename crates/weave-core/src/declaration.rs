@@ -335,6 +335,10 @@ impl<'de> Deserialize<'de> for Declaration {
     }
 }
 
+fn is_blank_opt(s: &Option<String>) -> bool {
+    s.as_deref().is_none_or(str::is_empty)
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Meta {
@@ -348,6 +352,12 @@ pub struct Meta {
     /// Short names search finds this kind by.
     pub aliases: Vec<String>,
     pub icon: Option<String>,
+    /// Icon stem for the node's Browse Nodes class submenu.
+    #[serde(skip_serializing_if = "is_blank_opt")]
+    pub class_icon: Option<String>,
+    /// Icon stem for the node's Browse Nodes subclass submenu.
+    #[serde(skip_serializing_if = "is_blank_opt")]
+    pub subclass_icon: Option<String>,
     /// The title a fresh node gets.
     pub title: Option<String>,
     pub version: Option<J>,
@@ -775,6 +785,39 @@ fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::kernels::Catalog;
+
+    #[test]
+    fn meta_keeps_class_and_subclass_icons_and_omits_them_when_empty() {
+        let mut decl = Declaration {
+            format: FORMAT.into(),
+            kind: "Styled".into(),
+            meta: Meta {
+                name: Some("Styled".into()),
+                class: Some("Tools".into()),
+                subclass: Some("Edit".into()),
+                class_icon: Some("wrench".into()),
+                subclass_icon: Some("pencil".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let sig_before = decl.signature();
+        let value = serde_json::to_value(&decl).unwrap();
+        assert_eq!(value["meta"]["class_icon"], "wrench");
+        assert_eq!(value["meta"]["subclass_icon"], "pencil");
+        let back: Declaration = serde_json::from_value(value).unwrap();
+        assert_eq!(back.meta.class_icon.as_deref(), Some("wrench"));
+        assert_eq!(back.meta.subclass_icon.as_deref(), Some("pencil"));
+        assert_eq!(back.signature(), sig_before);
+
+        // None and empty strings are left out of serialized JSON.
+        decl.meta.class_icon = None;
+        decl.meta.subclass_icon = Some(String::new());
+        let empty = serde_json::to_value(&decl).unwrap();
+        assert!(empty["meta"].get("class_icon").is_none());
+        assert!(empty["meta"].get("subclass_icon").is_none());
+        assert_eq!(decl.signature(), sig_before);
+    }
 
     #[test]
     fn a_native_kernel_declares_itself_and_round_trips() {

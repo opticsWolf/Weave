@@ -756,8 +756,14 @@ pub(crate) fn engine(fuel: bool) -> &'static Engine {
         if std::env::var("WEAVE_WASM_CACHE").as_deref() != Ok("0") {
             let mut cc = wasmtime::CacheConfig::new();
             cc.with_directory(compile_cache_dir());
-            if let Ok(cache) = wasmtime::Cache::new(cc) {
-                c.cache(Some(cache));
+            match wasmtime::Cache::new(cc) {
+                Ok(cache) => {
+                    c.cache(Some(cache));
+                }
+                Err(e) => {
+                    static WARNED: std::sync::Once = std::sync::Once::new();
+                    WARNED.call_once(|| eprintln!("weave-provider: wasm compile cache disabled: {e}"));
+                }
             }
         }
         let engine = Engine::new(&c).expect("a wasmtime engine");

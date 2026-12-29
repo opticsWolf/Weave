@@ -55,6 +55,8 @@ Pinned to pyo3 0.29; it also builds unchanged against 0.30.1. Weave works withou
 | `ComputeContext` | `Context`; `weave_rs.ComputeContext` for Python kernels |
 | `engine/serializer.py` | `weave_core::serial` (same JSON) |
 
+A `Generic` (`any`) output may also wire to any typed input except `Exec` and `Dummy` (`Conversion::ByValue`): the engine checks and converts the arriving value by its own runtime type, using the same rules as a typed wire. Native casts into `Bool` accept `Int`/`Float` (0 is false, NaN errors) and `"true"`/`"false"` text (trimmed, case-insensitive; other text errors).
+
 ### Rules ported one for one
 
 All of these are covered by tests:

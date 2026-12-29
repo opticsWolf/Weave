@@ -186,7 +186,10 @@ fn port_type_names(decl: &J) -> Vec<String> {
 
 fn type_description(name: &str) -> String {
     match name {
-        "generic" | "any" => "Any value; a wire of any type connects unchanged.".into(),
+        "generic" | "any" => {
+            "Any value; connects to any typed input (except Exec and Dummy) and is checked and converted at run time."
+                .into()
+        }
         "float" => "64-bit floating point number.".into(),
         "int" => "64-bit integer.".into(),
         "bool" => "Boolean value.".into(),
@@ -260,6 +263,7 @@ pub(crate) fn type_note(types: &TypeRegistry, id: i32) -> J {
         let kind = match conv {
             Conversion::Keep => "lossless",
             Conversion::Cast(Cast::PassThrough) => "lossless",
+            Conversion::ByValue => "runtime",
             Conversion::Cast(Cast::Native(_)) => {
                 if target_name == "ndarray" && name != "ndarray" && name != "dataframe" {
                     "elementwise"

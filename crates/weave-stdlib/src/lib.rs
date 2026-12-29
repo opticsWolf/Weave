@@ -33,6 +33,7 @@ pub mod difflib;
 pub mod display;
 pub mod files;
 pub mod find_in_files;
+pub mod logic;
 pub mod paths;
 pub mod py;
 pub mod text_files;
@@ -43,6 +44,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/basic_converter.json"),
     include_str!("../declarations/list_generators.json"),
     include_str!("../declarations/multi_output.json"),
+    include_str!("../declarations/logic.json"),
     include_str!("../declarations/paths.json"),
     include_str!("../declarations/advanced_paths.json"),
     include_str!("../declarations/advanced_text_files.json"),
@@ -193,6 +195,7 @@ fn dynamic_entry<K: Kernel + Default + 'static>(kind: &'static str, facts: Json)
 fn facts_structure(kind: &str, facts: &Json) -> Json {
     match kind {
         k if basic::is_multi(k) => basic::multi_structure(k, facts),
+        "Switch" => logic::switch_structure(facts),
         "PathOperations" => paths::advanced_structure(facts),
         "DetectType" => display::adapter_structure(facts),
         "JoinLists" => collections::join_lists_structure(facts),
@@ -211,6 +214,7 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
 /// Every native kernel of the standard library.
 pub fn entries() -> Vec<Entry> {
     let mut out = basic::entries();
+    out.extend(logic::entries());
     out.extend(paths::entries());
     out.extend(text_files::entries());
     out.extend(display::entries());

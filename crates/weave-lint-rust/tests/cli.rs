@@ -18,10 +18,11 @@ fn the_demo_crate_lints_and_the_cli_exits_by_severity() {
         .unwrap();
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert_eq!(report["tier"], 3);
+    assert!(report["nodes"].as_u64().unwrap() >= 1);
     let findings = report["findings"].as_array().unwrap();
     assert!(findings.iter().all(|f| f["plugin"] == "demo"));
-    // DemoSpin unwraps a lock: an info, with its kind.
-    assert!(findings.iter().any(|f| f["kind"] == "DemoSpin" && f["rule"] == "WL516"), "{findings:#?}");
+    // DemoSpin's `.into_inner().unwrap()` on a lock is ignored by WL516.
+    assert!(!findings.iter().any(|f| f["kind"] == "DemoSpin" && f["rule"] == "WL516"), "{findings:#?}");
     assert!(!findings.iter().any(|f| f["severity"] == "error"), "{findings:#?}");
     assert!(matches!(out.status.code(), Some(0) | Some(1)));
 

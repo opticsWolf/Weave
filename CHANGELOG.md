@@ -27,6 +27,84 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   **Write JSON** formats arrays as nested lists and tables as lists of row objects, fails
   with the offending path for unsupported values, and writes atomically only on **Save Now**.
 
+### Sharper node linters
+
+- `weave-lint-rust` `WL518` now traces error text through closures called in
+  `compute`, tuple and struct fields, multi-hop helper functions in the same
+  crate (with depth limit and cycle protection), and `#[cfg(...)]` helper
+  modules. It shows humanized text (`Write Error: ...` instead of
+  `"Write Error: {}"`), names the line of the normal return, and ignores
+  non-error phrases such as `"Checking error: none so far"`.
+- Added warning rules `WL519` (errors dropped silently by `if let Ok(..)`
+  without `else`, ignored `.ok()`, `let _ =` on a `Result`, or
+  `unwrap_or_default()` on a read/parse `Result`), `WL550` (returning an empty
+  value or `0` while showing `"Waiting ..."` or `"Connect ..."`), and `WL551` /
+  `WL192` (words from Python, NumPy, Polars, or Rust panics in node messages or
+  example expected errors).
+- `WL516` now ignores `.lock().unwrap()`, `.lock().expect(...)`, and
+  zero-argument `.read()`/`.write()` lock unwraps. Clippy findings repeated
+  across cargo targets are printed once. Types registered under multiple kinds
+  list all of their kinds, and the summary counts registered nodes rather than
+  `impl Kernel` blocks.
+- `WL153` now also checks example titles, control texts, choice texts, and port
+  descriptions (allowing `Code` nodes to mention Python as a highlighted
+  language in those texts).
+- Added warning rule `WL154` to report unknown fields in a declaration's `meta`
+  instead of dropping them, suggesting the nearest known field name. Added
+  optional `class_icon` and `subclass_icon` fields to `Meta` (omitted when
+  empty so existing signatures stay unchanged).
+- `weave-lint-rust` now runs `WL518`, `WL519`, `WL550`, and `WL551` through a
+  single AST walk, catches `if let Ok` inside let chains, empty `Err(_)` / `_`
+  match arms, waiting messages that return an earlier-initialized empty value,
+  and empty dictionaries (`Value::map(...)`), ignores `"Standard error: ..."`
+  and plain-English `"object is not ..."` phrases, ignores `.into_inner().unwrap()`
+  on locks in `WL516`, reads node impls inside `macro_rules!` bodies, adds
+  `--node-trait NAME` (determining the context parameter from the signature),
+  supports justified `// weave-lint: allow(RULE) reason` comments (`WL552`),
+  and promotes `WL519`, `WL550`, and `WL551` to errors in CI for built-in
+  crates.
+- Reworded `py_float` errors in `weave-core` to plain English, logged WASM
+  cache initialization failures once in `weave-provider` while keeping nodes
+  running without the cache, and reported saved-state JSON parse errors in
+  `demo-kernels`.
+
+### Logic nodes
+
+- **Generic (`any`) outputs can now wire to typed inputs** (except `Exec` and
+  `Dummy`): nodes like **If**, **Switch**, and **Default Value** can feed
+  math, text, array, table, or boolean inputs directly. The engine checks and
+  converts each arriving value by its own runtime type using the same rules as
+  a typed wire, and fails the receiving node with a plain-English message if
+  the value does not fit (for example, `Condition needs true or false, got a list.`).
+- **Native conversions into `Bool`**: integers and floats convert (`0` is false,
+  everything else true; `NaN` errors), and text converts only for `"true"` or
+  `"false"` (case-insensitive, surrounding whitespace ignored; other text
+  errors quoting at most 40 characters). Lists, dictionaries, tables, and
+  arrays do not convert; use **Is Empty** for empty checks.
+- **WL191 in `weave-lint`** now permits out-of-type and unknown-choice values on
+  examples that specify an expected `"error"`, while keeping unknown-port and
+  malformed-value checks.
+- Added seven built-in **Logic** nodes in `crates/weave-stdlib`:
+  - **Compare** (`Logic / Compare`): equal, not equal, less, less or equal,
+    greater, and greater or equal, with exact integer-vs-float comparison (no
+    precision loss past `2^53`), `NaN` equal to nothing, numeric tolerance,
+    Unicode text order with optional case matching, content equality for lists
+    and dictionaries, clear errors when ordering different kinds, and array
+    inputs pointing to Array Logic.
+  - **And / Or** and **Not** (`Logic / Boolean`): and, or, xor, nand, nor, and
+    not gates taking real booleans (converted at the wire by the engine).
+  - **If** and **Switch** (`Logic / Choose`): pass any value type through
+    unchanged (including arrays and tables). **Switch** resizes dynamically from
+    2 to 16 inputs (`value_0` to `value_n`), selects by 0-based position or
+    comma-separated case names, and uses `default` when connected or fails
+    with the allowed range or names. Both note that the engine still computes
+    all connected inputs.
+  - **Is Empty** and **Default Value** (`Logic / Check`): treat missing values,
+    empty text (blank text optional, on by default), and empty lists,
+    dictionaries, bytes, arrays, and tables as empty while keeping `0` and
+    `false` non-empty. **Default Value** optionally replaces empty values and
+    notes that it does not hide upstream errors.
+
 ### Merged duplicate nodes and Demo menu cleanup
 
 - Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`

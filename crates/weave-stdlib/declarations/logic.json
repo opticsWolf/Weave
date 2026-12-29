@@ -1,0 +1,1261 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "equal",
+    "description": "Comparison to apply between a and b.",
+    "kind": "choice",
+    "label": "Operation",
+    "name": "op",
+    "options": [
+     {
+      "doc": "True when a and b are equal.",
+      "label": "Equal (==)",
+      "value": "equal"
+     },
+     {
+      "doc": "True when a and b are not equal.",
+      "label": "Not Equal (!=)",
+      "value": "not_equal"
+     },
+     {
+      "doc": "True when a is less than b.",
+      "label": "Less (<)",
+      "value": "less"
+     },
+     {
+      "doc": "True when a is less than or equal to b.",
+      "label": "Less or Equal (<=)",
+      "value": "less_equal"
+     },
+     {
+      "doc": "True when a is greater than b.",
+      "label": "Greater (>)",
+      "value": "greater"
+     },
+     {
+      "doc": "True when a is greater than or equal to b.",
+      "label": "Greater or Equal (>=)",
+      "value": "greater_equal"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.0,
+    "description": "Maximum allowed difference for equal and not equal comparisons of numbers. Set to 0 for exact comparison.",
+    "kind": "float",
+    "label": "Tolerance",
+    "maximum": 1e+18,
+    "minimum": 0.0,
+    "name": "tolerance",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "equal",
+      "not_equal"
+     ]
+    },
+    "step": 0.001,
+    "suffix": ""
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Match letter case when comparing text. Turn off to ignore case.",
+    "kind": "bool",
+    "name": "match_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Match case"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a and b",
+    "description": "Current comparison status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "a": 9007199254740993,
+     "b": 9007199254740992.0
+    },
+    "outputs": {
+     "result": false
+    },
+    "params": {
+     "op": "equal"
+    },
+    "title": "Exact integer vs float comparison",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "a": 1.0,
+     "b": 1.005
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {
+     "op": "equal",
+     "tolerance": 0.01
+    },
+    "title": "Equal numbers within tolerance",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "a": "hello",
+     "b": "HELLO"
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {
+     "match_case": false,
+     "op": "equal"
+    },
+    "title": "Case-insensitive text equality",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "a": "10",
+     "b": "2"
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {
+     "op": "less"
+    },
+    "title": "Text that looks like a number stays text",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Cannot order text and a number.",
+    "facts": {},
+    "inputs": {
+     "a": "10",
+     "b": 2
+    },
+    "params": {
+     "op": "less"
+    },
+    "title": "Ordering text and a number is an error"
+   },
+   {
+    "error": "Compare does not handle arrays. Use the Array Logic node instead.",
+    "facts": {},
+    "inputs": {
+     "a": {
+      "__array__": {
+       "data": [
+        1,
+        2
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "b": 1
+    },
+    "params": {
+     "op": "equal"
+    },
+    "title": "Arrays point to Array Logic"
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "Compare",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "compare",
+    "equals",
+    "equal",
+    "not equal",
+    "less",
+    "greater",
+    "==",
+    "!=",
+    "<",
+    ">",
+    "match"
+   ],
+   "class": "Logic",
+   "description": "Compares two values for equality or order. Integers and floats compare by exact value without losing precision on large integers, and NaN equals nothing. Tolerance applies to equal and not equal of numbers. Text compares by Unicode order (with an option to match letter case), and text that looks like a number stays text. Lists and dictionaries compare for equal and not equal by content. Values of different kinds are not equal, and ordering them fails with an error naming both kinds. Arrays are rejected; use Array Logic instead.",
+   "icon": "git-compare",
+   "name": "Compare",
+   "subclass": "Compare",
+   "summary": "Compare two values for equality or order.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "compare",
+    "equal",
+    "order"
+   ],
+   "title": "Compare",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "Compare",
+  "ports": {
+   "inputs": [
+    {
+     "description": "First value to compare.",
+     "name": "a",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Second value to compare.",
+     "name": "b",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "True or false result of the comparison.",
+     "name": "result",
+     "streams": false,
+     "type": "bool"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:c6d2cd2cbb85fda4f66439ce939a478ee4f72a0667de60493ceb6f84899f93a4"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "and",
+    "description": "Boolean operation to combine a and b.",
+    "kind": "choice",
+    "label": "Operation",
+    "name": "op",
+    "options": [
+     {
+      "doc": "True when both a and b are true.",
+      "label": "And (A and B)",
+      "value": "and"
+     },
+     {
+      "doc": "True when either a or b (or both) is true.",
+      "label": "Or (A or B)",
+      "value": "or"
+     },
+     {
+      "doc": "True when exactly one of a or b is true.",
+      "label": "Exclusive Or (A xor B)",
+      "value": "xor"
+     },
+     {
+      "doc": "False only when both a and b are true.",
+      "label": "Not And (not (A and B))",
+      "value": "nand"
+     },
+     {
+      "doc": "True only when both a and b are false.",
+      "label": "Not Or (not (A or B))",
+      "value": "nor"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a and b",
+    "description": "Current gate status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "a": true,
+     "b": false
+    },
+    "outputs": {
+     "result": false
+    },
+    "params": {
+     "op": "and"
+    },
+    "title": "True and false is false",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "a": true,
+     "b": true
+    },
+    "outputs": {
+     "result": false
+    },
+    "params": {
+     "op": "xor"
+    },
+    "title": "True xor true is false",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "a": false,
+     "b": false
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {
+     "op": "nor"
+    },
+    "title": "False nor false is true",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "a": true,
+     "b": false
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {
+     "op": "nand"
+    },
+    "title": "True nand false is true",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Unknown operation: bogus.",
+    "facts": {},
+    "inputs": {
+     "a": true,
+     "b": false
+    },
+    "params": {
+     "op": "bogus"
+    },
+    "title": "Unknown operation is an error"
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "BooleanLogic",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "and",
+    "or",
+    "xor",
+    "nand",
+    "nor",
+    "gate",
+    "boolean",
+    "logic"
+   ],
+   "class": "Logic",
+   "description": "Combines two true/false values with and, or, exclusive or, not and, or not or. Numbers (0 is false) and \"true\"/\"false\" text convert at the wire; NaN, other text, lists, and dictionaries fail (use Is Empty for empty checks). Arrays are rejected; use Array Logic instead.",
+   "icon": "a-b",
+   "name": "And / Or",
+   "subclass": "Boolean",
+   "summary": "Combine two true/false values.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "boolean",
+    "gate",
+    "and",
+    "or",
+    "xor"
+   ],
+   "title": "And / Or",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "BooleanLogic",
+  "ports": {
+   "inputs": [
+    {
+     "description": "First true/false input.",
+     "name": "a",
+     "required": true,
+     "type": "bool"
+    },
+    {
+     "description": "Second true/false input.",
+     "name": "b",
+     "required": true,
+     "type": "bool"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "True or false result of the operation.",
+     "name": "result",
+     "streams": false,
+     "type": "bool"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:099cec48d6de4301487edad59eb143ca22dc928f3091e0416b184a252c3dedc7"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Waiting for value",
+    "description": "Current negation status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "value": true
+    },
+    "outputs": {
+     "result": false
+    },
+    "params": {},
+    "title": "Not true gives false",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "value": false
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {},
+    "title": "Not false gives true",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "value": null
+    },
+    "outputs": {
+     "result": null
+    },
+    "params": {},
+    "title": "Missing value waits with no result",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Not does not handle arrays. Use the Array Logic node instead.",
+    "facts": {},
+    "inputs": {
+     "value": {
+      "__array__": {
+       "data": [
+        true,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {},
+    "title": "Array input points to Array Logic"
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "Not",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "not",
+    "invert",
+    "negate",
+    "flip",
+    "gate",
+    "boolean",
+    "logic"
+   ],
+   "class": "Logic",
+   "description": "Flips a true/false value to its opposite. Numbers (0 is false) and \"true\"/\"false\" text convert at the wire; NaN, other text, lists, and dictionaries fail (use Is Empty for empty checks). Arrays are rejected; use Array Logic instead.",
+   "icon": "circle-x",
+   "name": "Not",
+   "subclass": "Boolean",
+   "summary": "Flip a true/false value.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "boolean",
+    "not",
+    "gate"
+   ],
+   "title": "Not",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "Not",
+  "ports": {
+   "inputs": [
+    {
+     "description": "True/false value to flip.",
+     "name": "value",
+     "required": true,
+     "type": "bool"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Opposite true/false value.",
+     "name": "result",
+     "streams": false,
+     "type": "bool"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a7e1773414ca2601033ebdaf1684ecac6879c638ad5d4c8257ed60b41db8f927"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for condition",
+    "description": "Current selection status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "condition": true,
+     "if_false": "no",
+     "if_true": "yes"
+    },
+    "outputs": {
+     "result": "yes"
+    },
+    "params": {},
+    "title": "True condition picks if_true",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "condition": false,
+     "if_false": "no"
+    },
+    "outputs": {
+     "result": "no"
+    },
+    "params": {},
+    "title": "Unchosen input may be missing",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "condition": false,
+     "if_false": 20,
+     "if_true": 10
+    },
+    "outputs": {
+     "result": 20
+    },
+    "params": {},
+    "title": "False condition picks if_false",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "If cannot use an array as a condition. Use a single true/false value.",
+    "facts": {},
+    "inputs": {
+     "condition": {
+      "__array__": {
+       "data": [
+        true,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "if_false": "no",
+     "if_true": "yes"
+    },
+    "params": {},
+    "title": "Array condition is an error"
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "IfElse",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "if",
+    "else",
+    "choose",
+    "select",
+    "branch",
+    "ternary",
+    "condition",
+    "switch"
+   ],
+   "class": "Logic",
+   "description": "Outputs if_true when condition is true, or if_false when condition is false. Both inputs are computed anyway: the engine skips no branches. Any value type passes through unchanged, including arrays and tables. The unchosen input may be missing without holding the node up; if the chosen input is missing, the output is no value with a waiting status.",
+   "icon": "arrows-split",
+   "name": "If",
+   "subclass": "Choose",
+   "summary": "Choose between two values based on a condition.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "choose",
+    "if",
+    "else",
+    "branch"
+   ],
+   "title": "If",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "IfElse",
+  "ports": {
+   "inputs": [
+    {
+     "description": "True/false value that decides which input to output.",
+     "name": "condition",
+     "required": true,
+     "type": "bool"
+    },
+    {
+     "description": "Value passed through when condition is true.",
+     "name": "if_true",
+     "required": false,
+     "type": "any"
+    },
+    {
+     "description": "Value passed through when condition is false.",
+     "name": "if_false",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "The chosen input value, unchanged.",
+     "name": "result",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:bb5b844223fd842826aa0f0763fcf77a3d61224549a35d409fa6ca44c4621067"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of value inputs to create (2 to 16).",
+    "kind": "int",
+    "label": "Inputs",
+    "maximum": 16,
+    "minimum": 2,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Optional comma-separated list of names, one per input (from value_0 up). Leave empty to select by 0-based number.",
+    "kind": "text",
+    "label": "Case names",
+    "name": "case_names",
+    "persisted": true,
+    "placeholder": "low, medium, high",
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for select",
+    "description": "Current selection status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 3
+    },
+    "inputs": {
+     "select": 1,
+     "value_0": "alpha",
+     "value_1": "beta",
+     "value_2": "gamma"
+    },
+    "outputs": {
+     "result": "beta"
+    },
+    "params": {
+     "count": 3
+    },
+    "title": "Select by 0-based position",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 3
+    },
+    "inputs": {
+     "select": "green",
+     "value_0": "first",
+     "value_1": "second",
+     "value_2": "third"
+    },
+    "outputs": {
+     "result": "second"
+    },
+    "params": {
+     "case_names": "red, green, blue",
+     "count": 3
+    },
+    "title": "Select by case name",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "default": "fallback",
+     "select": 5,
+     "value_0": "alpha",
+     "value_1": "beta"
+    },
+    "outputs": {
+     "result": "fallback"
+    },
+    "params": {
+     "count": 2
+    },
+    "title": "Out-of-range position uses default",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Position 5 is out of range. Allowed range: 0 to 1.",
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "select": 5,
+     "value_0": "alpha",
+     "value_1": "beta"
+    },
+    "params": {
+     "count": 2
+    },
+    "title": "Out-of-range position without default is an error"
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "Switch",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "switch",
+    "case",
+    "choose",
+    "select",
+    "branch",
+    "pick",
+    "match",
+    "multiplexer",
+    "mux"
+   ],
+   "class": "Logic",
+   "description": "Selects one of value_0 through value_n by 0-based position or by name. Set Inputs (2 to 16) to change the number of value ports, and optionally enter comma-separated Case names to select by text. When select does not match any input, default is used if connected; otherwise the node fails with an error naming the allowed range or names. All connected inputs are computed anyway: the engine skips no branches. Any value type passes through unchanged, including arrays and tables.",
+   "icon": "switch-2",
+   "name": "Switch",
+   "subclass": "Choose",
+   "summary": "Pick one of several inputs by position or name.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "choose",
+    "switch",
+    "select",
+    "branch"
+   ],
+   "title": "Switch",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "Switch",
+  "ports": {
+   "inputs": [
+    {
+     "description": "0-based number position or case name that selects which input to pass through.",
+     "name": "select",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Optional value passed through when select does not match any input.",
+     "name": "default",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "The chosen input value, unchanged.",
+     "name": "result",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:1961fc1c1eeade0d2fc4ca8826e4937db4d53b9687ba7a4ad4d87be2531e119d"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of value inputs.",
+     "from": "control:count",
+     "maximum": 16,
+     "minimum": 2,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "One any input port `value_<i>` for each i from 0 to count - 1."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Treat text made only of spaces, tabs, and line breaks as empty.",
+    "kind": "bool",
+    "name": "blank_as_empty",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Blank text counts as empty"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Empty",
+    "description": "Current emptiness status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "value": null
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {},
+    "title": "No value is empty",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "value": "   \n\t"
+    },
+    "outputs": {
+     "result": true
+    },
+    "params": {
+     "blank_as_empty": true
+    },
+    "title": "Blank text counts as empty by default",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "value": "  "
+    },
+    "outputs": {
+     "result": false
+    },
+    "params": {
+     "blank_as_empty": false
+    },
+    "title": "Blank text is not empty when disabled",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "value": 0
+    },
+    "outputs": {
+     "result": false
+    },
+    "params": {},
+    "title": "Zero is not empty",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "IsEmpty",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "empty",
+    "null",
+    "none",
+    "missing",
+    "blank",
+    "is empty",
+    "check",
+    "void"
+   ],
+   "class": "Logic",
+   "description": "Returns true when value is missing (no value), empty text, or an empty list, dictionary, bytes, array, or table. By default, text made only of spaces and line breaks counts as empty. 0 and false are not empty.",
+   "icon": "folder-question",
+   "name": "Is Empty",
+   "subclass": "Check",
+   "summary": "Check whether a value is missing or empty.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "check",
+    "empty",
+    "null",
+    "none"
+   ],
+   "title": "Is Empty",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "IsEmpty",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Value to check for emptiness.",
+     "name": "value",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "True when value is missing or empty; false otherwise.",
+     "name": "result",
+     "streams": false,
+     "type": "bool"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:9e9a8c0f09519b7261bd624333f52d130446ac5173861b70701b1d23ca6f44c0"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Also use default when value is empty text or an empty list, dictionary, bytes, array, or table.",
+    "kind": "bool",
+    "name": "also_replace_empty",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Also replace empty"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Treat text made only of spaces, tabs, and line breaks as empty when Also replace empty is on.",
+    "kind": "bool",
+    "name": "blank_as_empty",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "also_replace_empty",
+     "values": [
+      true
+     ]
+    },
+    "text": "Blank text counts as empty"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for default",
+    "description": "Current fallback status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "default": "fallback",
+     "value": null
+    },
+    "outputs": {
+     "result": "fallback"
+    },
+    "params": {},
+    "title": "No value uses default",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "default": "fallback",
+     "value": 0
+    },
+    "outputs": {
+     "result": 0
+    },
+    "params": {
+     "also_replace_empty": true
+    },
+    "title": "Zero passes through even when Also replace empty is on",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "default": "fallback",
+     "value": "   "
+    },
+    "outputs": {
+     "result": "fallback"
+    },
+    "params": {
+     "also_replace_empty": true
+    },
+    "title": "Blank text uses default when Also replace empty is on",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "active",
+  "format": "weave-declaration-2",
+  "kind": "DefaultValue",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "default",
+    "fallback",
+    "coalesce",
+    "null",
+    "none",
+    "missing",
+    "or else",
+    "if empty"
+   ],
+   "class": "Logic",
+   "description": "Passes value through unchanged, or outputs default when value has no value. Turn on Also replace empty to also replace empty text, lists, dictionaries, bytes, arrays, and tables using the rules of Is Empty. 0 and false are not empty. It does not hide errors: the engine never runs a node behind a failed one. Any value type passes through unchanged, including arrays and tables.",
+   "icon": "lifebuoy",
+   "name": "Default Value",
+   "subclass": "Check",
+   "summary": "Replace a missing or empty value with a default.",
+   "supersedes": [],
+   "tags": [
+    "logic",
+    "check",
+    "default",
+    "fallback",
+    "null"
+   ],
+   "title": "Default Value",
+   "version": null
+  },
+  "module": "weave.stdlib.logic",
+  "native_kernel": "DefaultValue",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Value to pass through when present.",
+     "name": "value",
+     "required": false,
+     "type": "any"
+    },
+    {
+     "description": "Fallback value used when value is missing (or empty when Also replace empty is on).",
+     "name": "default",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "value if present, otherwise default, unchanged.",
+     "name": "result",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:e8df43ff64d249fff5159677345ffdd4315e5ba1d5fb5e2d681ce26a076d230e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

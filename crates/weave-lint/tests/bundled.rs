@@ -42,7 +42,7 @@ fn bundled_declarations_pass_tier1_tier2_and_the_docs_ratchet() {
         let text = std::fs::read_to_string(&path).unwrap();
         decls.extend(parse_declarations(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
     }
-    assert_eq!(decls.len(), 86, "the bundled declaration set");
+    assert_eq!(decls.len(), 93, "the bundled declaration set");
     let classes_text = std::fs::read_to_string(root().join("weave_lint/node_classes.json")).unwrap();
     let classes_value: serde_json::Value = serde_json::from_str(&classes_text).unwrap();
     let classes = parse_classes(&classes_value).unwrap();
