@@ -5273,11 +5273,12 @@ fn a_panel_has_the_menus_of_its_node_and_of_its_fields(cx: &mut TestAppContext) 
     right_click(&mut s, title);
     let from_panel = listed(&mut s);
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.iter().eq([&a])));
-    // A press beside it closes it, and does what it does there.
+    // A right press beside it closes it and opens the menu of what is there.
     let header = center(&mut s, format!("header:{a}"));
     right_click(&mut s, header);
     assert_eq!(listed(&mut s), from_panel, "one menu wherever the node is");
     s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
     right_click(&mut s, title);
     click(&mut s, "menu:weave.canvas.duplicate-selection".into());
     let graph = call(&mut s, "graph.describe", json!({}));
@@ -5293,6 +5294,7 @@ fn a_panel_has_the_menus_of_its_node_and_of_its_fields(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_groups_panel_has_its_members_menus(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
     s.view.update(&mut s.vcx, |w, _| w.canvas.selection = [a.clone(), b.clone()].into_iter().collect());
@@ -5302,6 +5304,7 @@ fn a_groups_panel_has_its_members_menus(cx: &mut TestAppContext) {
     right_click(&mut s, title);
     assert!(s.vcx.debug_bounds("menu:configure-group").is_some(), "the group's");
     s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
     let row = s.vcx.debug_bounds(leak(format!("{b}/field:B"))).expect("a member's row");
     right_click(&mut s, gpui_kit::point(row.left() + gpui_kit::px(4.0), row.center().y));
     click(&mut s, "menu:field:step-up".into());
@@ -6150,6 +6153,479 @@ fn chart_settings_section_folds_syncs_and_updates_chart(cx: &mut TestAppContext)
     s.vcx.run_until_parked();
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_rule"))).is_none());
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_count"))).is_some());
+}
+
+#[gpui_kit::test]
+fn chart_mouse_activation_syncs_mirror_menu_icons_clipboard_and_legend(cx: &mut TestAppContext) {
+    use weave_gpui::menu::{MenuSnapshot, Row};
+    use weave_view::panels::mirror_key;
+
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+
+    let uid = add(&mut s, "LineChart", [120.0, 100.0], json!({}));
+    let data = json!({
+        "type": "line",
+        "title": "Demo",
+        "x_label": "t",
+        "series": [
+            {"name": "Alpha", "x": [0.0, 1.0, 2.0, 3.0], "y": [1.0, 2.0, 3.0, 4.0]},
+            {"name": "Beta", "x": [0.0, 1.0, 2.0, 3.0], "y": [4.0, 3.0, 2.0, 1.0]}
+        ]
+    });
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&uid).expect("node").displays.insert("chart_view".into(), data.clone());
+        w.canvas.viewport.pan = weave_view::Point::new(0.0, 0.0);
+        w.canvas.viewport.zoom = 1.0;
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+
+    let node_sel = format!("node-field:{uid}:chart_view:chart");
+    let insp_sel = "field:chart_view:chart".to_string();
+
+    // 1. Inactive chart in a node lets wheel zoom the canvas and drag move the node.
+    let cb = s.vcx.debug_bounds(leak(node_sel.clone())).expect("node chart bounds");
+    let zoom_before = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: cb.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 2.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    let zoom_after = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    assert!(zoom_after > zoom_before, "inactive chart must let wheel zoom canvas");
+
+    let pos_before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].pos);
+    let cb = s.vcx.debug_bounds(leak(node_sel.clone())).unwrap();
+    drag(
+        &mut s,
+        cb.center(),
+        gpui_kit::point(cb.center().x + gpui_kit::px(50.0), cb.center().y + gpui_kit::px(30.0)),
+    );
+    let pos_after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].pos);
+    assert_ne!(pos_after, pos_before, "dragging inactive chart must move the node");
+    assert!(
+        !s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&uid, "chart_view")),
+        "drag must not activate chart"
+    );
+
+    // 2. A click (<4px) selects the node and activates the chart; wheel and drag now stay in the chart.
+    click(&mut s, node_sel.clone());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&uid, "chart_view")));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.contains(&uid)));
+
+    let cb = s.vcx.debug_bounds(leak(node_sel.clone())).unwrap();
+    let zoom_before = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: cb.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 2.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    let zoom_after = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    assert_eq!(zoom_after, zoom_before, "active chart must consume wheel instead of zooming canvas");
+    let st = s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view")).unwrap();
+    assert!(st.x_range.is_some() && st.y_range.is_some(), "wheel zoomed chart");
+
+    let pos_before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].pos);
+    drag(
+        &mut s,
+        gpui_kit::point(cb.origin.x + gpui_kit::px(60.0), cb.origin.y + gpui_kit::px(60.0)),
+        gpui_kit::point(cb.origin.x + gpui_kit::px(140.0), cb.origin.y + gpui_kit::px(120.0)),
+    );
+    let pos_after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].pos);
+    assert_eq!(pos_after, pos_before, "box-zoom drag on active chart must not move node");
+
+    // 3. Clicking elsewhere deactivates the chart and gives the canvas its wheel back.
+    s.vcx.simulate_click(
+        gpui_kit::point(gpui_kit::px(10.0), gpui_kit::px(500.0)),
+        gpui_kit::Modifiers::default(),
+    );
+    s.vcx.run_until_parked();
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&uid, "chart_view")));
+    let cb = s.vcx.debug_bounds(leak(node_sel.clone())).unwrap();
+    let z0 = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: cb.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 1.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) > z0);
+
+    // 4. Right-click menu opens in inspector first (while its tab is in front), then open mirror.
+    let assert_chart_menu = |s: &mut Shell, sel_name: String| {
+        let b = s.vcx.debug_bounds(leak(sel_name.clone())).expect(&sel_name);
+        right_click(s, b.center());
+        let (rows, missing_icons, dup_icons) = s.view.read_with(&s.vcx, |w, cx| {
+            let menu = w.menus.menu().unwrap_or_else(|| panic!("menu open for {sel_name}"));
+            let rows = MenuSnapshot::of(w).rows(menu);
+            let mut missing = Vec::new();
+            let mut dups = Vec::new();
+            let mut group = std::collections::BTreeSet::new();
+            for row in &rows {
+                match row {
+                    Row::Separator => group.clear(),
+                    Row::Item(e) | Row::Sub(e, _) => match e.icon {
+                        None => missing.push(e.label.clone()),
+                        Some(stem) => {
+                            if lace_widgets::icons::named(stem, cx).is_none() {
+                                missing.push(format!("{} (no icon {stem})", e.label));
+                            }
+                            if !group.insert(stem) {
+                                dups.push(format!("{}: {stem}", e.label));
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            (rows.len(), missing, dups)
+        });
+        assert!(rows > 5, "{sel_name}: menu has rows");
+        assert!(missing_icons.is_empty(), "{sel_name}: missing icons {missing_icons:?}");
+        assert!(dup_icons.is_empty(), "{sel_name}: duplicate icons in group {dup_icons:?}");
+        s.vcx.simulate_keystrokes("escape");
+        s.vcx.run_until_parked();
+    };
+    click(&mut s, format!("header:{uid}"));
+    assert_chart_menu(&mut s, insp_sel.clone());
+
+    // Open mirror; zoom in mirror shows in node's shared view state.
+    let header = center(&mut s, format!("header:{uid}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:mirror".into());
+    let mirror = mirror_key(&uid);
+    let mirror_sel = format!("{mirror}/field:chart_view:chart");
+    let mb = s.vcx.debug_bounds(leak(mirror_sel.clone())).expect("mirror chart bounds");
+    let before_x =
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view")).unwrap().x_range;
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: mb.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 2.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    let after_x =
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view")).unwrap().x_range;
+    assert_ne!(after_x, before_x, "wheel in mirror zooms shared view state");
+
+    // 5. Right-click menu also opens in node and mirror; every entry has a valid distinct icon per group.
+    assert_chart_menu(&mut s, node_sel.clone());
+    assert_chart_menu(&mut s, mirror_sel.clone());
+
+    // 6. Copy data puts TSV on clipboard; Reset view restores auto range.
+    let mb = s.vcx.debug_bounds(leak(mirror_sel.clone())).unwrap();
+    right_click(&mut s, mb.center());
+    click(&mut s, "menu:chart:copy-data".into());
+    let copied = s.vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).unwrap_or_default();
+    assert_eq!(copied, "t\tAlpha\tBeta\n0\t1\t4\n1\t2\t3\n2\t3\t2\n3\t4\t1");
+
+    right_click(&mut s, mb.center());
+    click(&mut s, "menu:chart:reset-view".into());
+    let reset_st = s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view")).unwrap();
+    assert_eq!(reset_st.x_range, None);
+    assert_eq!(reset_st.y_range, None);
+
+    // 7. Clicking a legend entry hides that series (and updates Copy data to visible series only).
+    let leg_pt = gpui_kit::point(mb.origin.x + gpui_kit::px(28.0), mb.origin.y + gpui_kit::px(34.0));
+    s.vcx.simulate_click(leg_pt, gpui_kit::Modifiers::default());
+    s.vcx.run_until_parked();
+    let hidden =
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view")).unwrap().hidden_series;
+    assert_eq!(hidden.len(), 1, "clicking legend entry hides one series: {hidden:?}");
+
+    // 8. Dark and light themes both paint chart and menu cleanly.
+    for theme in ["dark", "light", "dark"] {
+        s.view.update(&mut s.vcx, |w, cx| {
+            assert!(w.set_theme(theme, cx));
+        });
+        s.vcx.run_until_parked();
+        right_click(&mut s, mb.center());
+        assert!(s.vcx.debug_bounds("menu").is_some());
+        s.vcx.simulate_keystrokes("escape");
+        s.vcx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn chart_pointer_hits_same_point_at_50_100_200_zoom_and_panel_scroll_works(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let uid = add(&mut s, "LineChart", [80.0, 80.0], json!({}));
+    let data = json!({
+        "type": "line",
+        "series": [{"name": "S", "x": [0.0, 1.0, 2.0, 3.0, 4.0], "y": [0.0, 5.0, 10.0, 5.0, 0.0]}]
+    });
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&uid).expect("node").displays.insert("chart_view".into(), data);
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+
+    let node_sel = format!("node-field:{uid}:chart_view:chart");
+    let mut tips = Vec::new();
+    for zoom in [0.5_f64, 1.0, 2.0] {
+        s.view.update(&mut s.vcx, |w, cx| {
+            w.canvas.viewport.pan = weave_view::Point::new(0.0, 0.0);
+            w.canvas.viewport.zoom = zoom;
+            w.canvas.generation += 1;
+            cx.notify();
+        });
+        s.vcx.run_until_parked();
+        let b = s.vcx.debug_bounds(leak(node_sel.clone())).expect("bounds");
+        // Aim at the peak (x=2, y=10) using relative fractions inside the chart box.
+        let fx = 0.545_f32;
+        let fy = 0.12_f32;
+        let p = gpui_kit::point(b.origin.x + b.size.width * fx, b.origin.y + b.size.height * fy);
+        s.vcx.simulate_mouse_move(p, None, gpui_kit::Modifiers::default());
+        s.vcx.run_until_parked();
+        let tip = s.view.read_with(&s.vcx, |w, _| w.edits.chart_last_tip(&uid, "chart_view", "node"));
+        tips.push((zoom, tip));
+    }
+    let first = tips[0].1.clone();
+    assert!(first.is_some(), "expected tooltip at peak: {tips:?}");
+    for (z, tip) in &tips {
+        assert_eq!(tip, &first, "tooltip mismatch at zoom {z}: {tips:?}");
+    }
+
+    // Panel scrolling: wheel beside a chart does not get swallowed by the chart.
+    click(&mut s, format!("header:{uid}"));
+    let insp = s.vcx.debug_bounds("field:chart_view:chart").expect("inspector chart");
+    let beside = gpui_kit::point(insp.origin.x + gpui_kit::px(20.0), insp.origin.y - gpui_kit::px(18.0));
+    let before = s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view"));
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: beside,
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -3.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    let after = s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&uid, "chart_view"));
+    assert_eq!(
+        before.as_ref().map(|v| v.x_range),
+        after.as_ref().map(|v| v.x_range),
+        "wheel beside chart must not zoom the chart"
+    );
+}
+
+#[gpui_kit::test]
+fn chart_no_hint_menu_blocks_copy_json_active_clear_and_drag_end(cx: &mut TestAppContext) {
+    use weave_gpui::menu::{MenuSnapshot, Row};
+    use weave_view::panels::mirror_key;
+
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+
+    let bar = add(&mut s, "BarChart", [100.0, 80.0], json!({}));
+    let other = add(&mut s, "weave.math.arithmetic", [520.0, 80.0], json!({"B": 2.0}));
+    let bar_data = json!({
+        "type": "bar",
+        "labels": ["A", "B", "C", "D"],
+        "series": [{"name": "Sales", "values": [2.0, 5.0, 3.0, 8.0]}]
+    });
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&bar).expect("bar").displays.insert("chart_view".into(), bar_data);
+        w.canvas.viewport.pan = weave_view::Point::new(0.0, 0.0);
+        w.canvas.viewport.zoom = 1.0;
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+
+    let node_sel = format!("node-field:{bar}:chart_view:chart");
+    let insp_sel = "field:chart_view:chart".to_string();
+
+    // 1. Field help bubble does not open over the chart area in node, inspector, or mirror.
+    let tip_text = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas
+            .form(&bar)
+            .and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some("chart_view")))
+            .map(|f| f.tooltip)
+    });
+    let check_no_hint = |s: &mut Shell, sel: &str| {
+        let at = center(s, sel.to_string());
+        rest_at(s, at);
+        if let Some(tip) = tip_text.as_deref().filter(|t| !t.is_empty()) {
+            assert!(
+                s.vcx.debug_bounds(leak(format!("hint:{tip}"))).is_none(),
+                "field help bubble {tip:?} must not open over chart {sel}"
+            );
+        }
+    };
+    check_no_hint(&mut s, &node_sel);
+    click(&mut s, format!("header:{bar}"));
+    check_no_hint(&mut s, &insp_sel);
+
+    // Open mirror for BarChart.
+    let header = center(&mut s, format!("header:{bar}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:mirror".into());
+    let mirror = mirror_key(&bar);
+    let mirror_sel = format!("{mirror}/field:chart_view:chart");
+    check_no_hint(&mut s, &mirror_sel);
+
+    // 5. Chart menu names the JSON entry "Copy as JSON" in the same group as Copy values/data.
+    let mb = s.vcx.debug_bounds(leak(mirror_sel.clone())).expect("mirror bounds");
+    right_click(&mut s, mb.center());
+    let copy_group: Vec<(String, String)> = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("chart menu open");
+        let rows = MenuSnapshot::of(w).rows(menu);
+        let mut groups: Vec<Vec<(String, String)>> = vec![Vec::new()];
+        for row in rows {
+            match row {
+                Row::Separator => groups.push(Vec::new()),
+                Row::Item(e) | Row::Sub(e, _) => {
+                    groups.last_mut().unwrap().push((e.selector, e.label));
+                }
+                _ => {}
+            }
+        }
+        groups
+            .into_iter()
+            .find(|g| g.iter().any(|(sel, _)| sel == "menu:chart:copy-data"))
+            .unwrap_or_default()
+    });
+    assert!(
+        copy_group.iter().any(|(sel, lbl)| sel == "menu:chart:copy-json" && lbl == "Copy as JSON"),
+        "expected Copy as JSON in copy group: {copy_group:?}"
+    );
+    assert!(
+        copy_group.iter().all(|(_, lbl)| lbl != "Copy value"),
+        "chart menu must not say Copy value: {copy_group:?}"
+    );
+
+    // 3. While the panel menu is open, hover, wheel, and drag do nothing; first press only closes it.
+    let before_range =
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&bar, "chart_view")).unwrap().x_range;
+    let before_tip = s.view.read_with(&s.vcx, |w, _| w.edits.chart_last_tip(&bar, "chart_view", &mirror));
+    let other_pt = gpui_kit::point(mb.origin.x + gpui_kit::px(40.0), mb.origin.y + gpui_kit::px(60.0));
+    s.vcx.simulate_mouse_move(other_pt, None, Modifiers::none());
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: mb.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 2.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_some()), "menu stays open on wheel/move");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_last_tip(&bar, "chart_view", &mirror)),
+        before_tip,
+        "hover tooltip must not update while menu is open"
+    );
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&bar, "chart_view")).unwrap().x_range,
+        before_range,
+        "wheel must not zoom chart while menu is open"
+    );
+    drag(
+        &mut s,
+        gpui_kit::point(mb.origin.x + gpui_kit::px(50.0), mb.origin.y + gpui_kit::px(40.0)),
+        gpui_kit::point(mb.origin.x + gpui_kit::px(150.0), mb.origin.y + gpui_kit::px(100.0)),
+    );
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_none()), "first press closes menu");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&bar, "chart_view")).unwrap().x_range,
+        before_range,
+        "press/drag that closes menu must not zoom chart"
+    );
+
+    // Other controls' field menus still say "Copy value".
+    let spin_at = field_row(&mut s, &other, "B");
+    right_click(&mut s, spin_at);
+    let field_copy = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("field menu open");
+        MenuSnapshot::of(w).rows(menu).into_iter().find_map(|r| match r {
+            Row::Item(e) if e.selector == "menu:field:copy" => Some(e.label),
+            _ => None,
+        })
+    });
+    assert_eq!(field_copy.as_deref(), Some("Copy value"));
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+
+    // Also verify canvas menu open on active node chart blocks wheel and first drag only closes it.
+    click(&mut s, node_sel.clone());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&bar, "chart_view")));
+    let nb = s.vcx.debug_bounds(leak(node_sel.clone())).expect("node chart bounds");
+    right_click(&mut s, nb.center());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_some()), "node chart menu open");
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: nb.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 2.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&bar, "chart_view")).unwrap().x_range,
+        before_range,
+        "wheel must not zoom node chart while menu is open"
+    );
+    drag(
+        &mut s,
+        gpui_kit::point(nb.origin.x + gpui_kit::px(50.0), nb.origin.y + gpui_kit::px(40.0)),
+        gpui_kit::point(nb.origin.x + gpui_kit::px(150.0), nb.origin.y + gpui_kit::px(100.0)),
+    );
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menus.menu().is_none()), "first press closes node menu");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.edits.chart_view_state(&bar, "chart_view")).unwrap().x_range,
+        before_range,
+        "drag that closes node menu must not zoom node chart"
+    );
+
+    // 7. Losing selection clears active_chart immediately; Escape is not swallowed and re-selecting keeps it inactive.
+    assert!(s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&bar, "chart_view")));
+    click(&mut s, format!("header:{other}"));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&bar, "chart_view")));
+    click(&mut s, format!("header:{bar}"));
+    assert!(
+        !s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&bar, "chart_view")),
+        "re-selecting node must not reactivate chart without a click"
+    );
+    // Even if selection is cleared without clicking the chart, Escape is not swallowed.
+    click(&mut s, node_sel.clone());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&bar, "chart_view")));
+    let swallowed = s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.selection.clear();
+        let res = w.edits.chart_escape(&w.canvas.selection);
+        cx.notify();
+        res
+    });
+    s.vcx.run_until_parked();
+    assert!(!swallowed, "Escape must not be swallowed once node lost selection");
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.edits.is_chart_active(&bar, "chart_view")));
+
+    // 8. pending_activate is cleared by root capture_any_mouse_down before another press is handled.
+    let nb = s.vcx.debug_bounds(leak(node_sel.clone())).expect("node chart bounds");
+    s.vcx.simulate_mouse_down(nb.center(), MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.edits.has_pending_chart_activate()));
+    let empty = gpui_kit::point(gpui_kit::px(12.0), gpui_kit::px(520.0));
+    s.vcx.simulate_mouse_down(empty, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(
+        !s.view.read_with(&s.vcx, |w, _| w.edits.has_pending_chart_activate()),
+        "root capture must clear stale pending_activate on next press"
+    );
+    s.vcx.simulate_mouse_up(empty, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+
+    // 9. Mouse move without a pressed button finishes a running drag.
+    click(&mut s, node_sel.clone());
+    let nb = s.vcx.debug_bounds(leak(node_sel)).expect("node chart bounds");
+    let start = gpui_kit::point(nb.origin.x + gpui_kit::px(60.0), nb.origin.y + gpui_kit::px(50.0));
+    let mid = gpui_kit::point(nb.origin.x + gpui_kit::px(120.0), nb.origin.y + gpui_kit::px(80.0));
+    s.vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    s.vcx.simulate_mouse_move(mid, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.edits.has_active_chart_drag()), "drag started");
+    s.vcx.simulate_mouse_move(mid, None, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(
+        !s.view.read_with(&s.vcx, |w, _| w.edits.has_active_chart_drag()),
+        "move without pressed button must finish drag"
+    );
 }
 
 /// A native kind with single (`col`) and list (`cols`) column choosers.

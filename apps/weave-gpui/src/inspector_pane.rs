@@ -1149,6 +1149,8 @@ fn drop_unshown(
     edits.markdown_edits.retain(|k, _| !gone(k));
     edits.code_editors.retain(|k, _| !gone(k));
     edits.text_areas.retain(|k, _| !gone(k));
+    edits.charts.retain(|k, _| !gone(k));
+    edits.sync_chart_refs();
     item_views.retain(|k, _| !gone(k));
 }
 
@@ -1983,8 +1985,13 @@ impl InspectorPanel {
             None if panel_tall(f) => self.panel_tall_row(paint, row, target),
             None => Self::panel_plain_row(paint, row, target),
         };
-        // A checkbox and a button say it themselves.
-        if captioned || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator) {
+        // A checkbox, a button, and charts/plots (which show their own value tooltips) omit the field help bubble.
+        let is_chart =
+            matches!(f.widget, Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. });
+        if captioned
+            || is_chart
+            || matches!(f.widget, Widget::Bool { .. } | Widget::Action { .. } | Widget::Separator)
+        {
             return Some(row.into_any_element());
         }
         Some(hinted(row, f, key).w_full().into_any_element())
@@ -2067,11 +2074,18 @@ impl InspectorPanel {
                 .edits
                 .code_box(format!("{id}:code"), uid, f, place, px(150.0), paint.window, paint.cx),
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, paint.cx)
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, true, paint.cx)
             }
-            Widget::Display { format: DisplayFormat::Chart, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, place, px(200.0), 1.0, paint.cx)
-            }
+            Widget::Display { format: DisplayFormat::Chart, .. } => paint.ctx.edits.chart_box(
+                format!("{id}:chart"),
+                uid,
+                f,
+                place,
+                px(200.0),
+                1.0,
+                true,
+                paint.cx,
+            ),
             Widget::List { .. } if f.is_column_chooser() => {
                 let set = target.field().setter(&paint.ctx.emit);
                 column_picker::column_list_box(f, format!("{id}:list"), px(180.0), set)
@@ -2488,7 +2502,14 @@ impl InspectorPanel {
                 {
                     Self::node_field_editor(&mut paint, target, fr)
                 }
-                _ if panel_tall(f) => self.node_field_tall(&mut paint, target, fr),
+                _ if panel_tall(f) => {
+                    // Charts show their own hover tooltips instead of the field description bubble.
+                    own = matches!(
+                        f.widget,
+                        Widget::Display { format: DisplayFormat::Chart | DisplayFormat::Plot, .. }
+                    );
+                    self.node_field_tall(&mut paint, target, fr)
+                }
                 _ => {
                     own = !matches!(
                         f.widget,
@@ -2569,10 +2590,21 @@ impl InspectorPanel {
                 paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
             }
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, paint.cx)
+                let selected = paint.ctx.canvas.selection.contains(uid);
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, selected, paint.cx)
             }
             Widget::Display { format: DisplayFormat::Chart, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, "node", h, z * fs, paint.cx)
+                let selected = paint.ctx.canvas.selection.contains(uid);
+                paint.ctx.edits.chart_box(
+                    format!("{id}:chart"),
+                    uid,
+                    f,
+                    "node",
+                    h,
+                    z * fs,
+                    selected,
+                    paint.cx,
+                )
             }
             Widget::List { .. } if f.is_column_chooser() => {
                 let set = target.setter(&paint.ctx.emit);
