@@ -1716,7 +1716,7 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let kinds: Vec<&str> =
         kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
     let numpy = weave_nodes_array::entries().len();
-    assert_eq!(numpy, 38);
+    assert_eq!(numpy, 45);
     for kind in
         ["ArrayMath", "CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"]
     {

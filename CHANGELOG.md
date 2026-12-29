@@ -20,6 +20,17 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   lines use LTTB so peaks stay visible (4,000 points), scatter clouds use a fixed 2-D grid rule
   (up to 4,000 points), and heatmaps average blocks down to at most 100×100 cells.
 
+### Science and signal nodes
+
+- Added seven built-in 1-D nodes in `crates/weave-nodes-array`:
+  - **Curve Fit** (`CurveFit`): fits straight line, polynomial (degree 1 to 10), logarithmic, exponential, power, Gaussian, and logistic models using Householder QR on scaled `x` (linear/polynomial/logarithmic) or damped least squares with data-driven starting values (nonlinear). Returns `fitted`, named `parameters`, and `r_squared`, shows the formula and R² in the status, and errors instead of returning parameters if a fit does not settle or lacks enough points.
+  - **Interpolate** (`Interpolate`): nearest, linear, natural cubic spline, and shape-preserving PCHIP interpolation. Handles unsorted `x`, rejects duplicate `x` values by name, and lets out-of-range queries error (default), hold edge values, or extrapolate.
+  - **Fourier Transform** (`FourierTransform`): real half-spectrum and complex full-spectrum FFT using `realfft`, with periodic None, Hann, Hamming, and Blackman windows and single-sine amplitude scaling (DC and even-length Nyquist bins not doubled).
+  - **Filter Signal** (`FilterSignal`): Butterworth low-pass, high-pass, band-pass, and band-stop filters (order 1 to 8) as second-order sections, with **No delay** forward-backward filtering enabled by default and clear errors for cut-offs at/above half the sample rate or signals too short for edge padding.
+  - **Find Peaks** (`FindPeaks`): detects peaks or valleys (**Find valleys instead**) with flat-top midpoints, optional smallest height, smallest distance (in samples), and linear-time prominence filtering.
+  - **Integrate** (`Integrate`): trapezoid and cumulative Simpson integration (symmetric average of forward and backward quadratic estimates on interior subintervals), returning `total` and length-`n` `running` starting at `0`.
+  - **Differentiate** (`Differentiate`): central differences with second-order one-sided endpoints, supporting uneven and descending `x`.
+
 ### List, Dictionary, and JSON nodes
 
 - Added 12 built-in nodes under **List** and **Dictionary**: **Get Item** (`GetItem`),

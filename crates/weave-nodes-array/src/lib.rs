@@ -31,6 +31,7 @@ pub mod create;
 pub mod math;
 pub mod nd;
 pub mod reduce;
+pub mod science;
 pub mod stats;
 pub mod tests_nodes;
 pub mod ufunc;
@@ -55,6 +56,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/range_nd.json"),
     include_str!("../declarations/reduction.json"),
     include_str!("../declarations/rolling.json"),
+    include_str!("../declarations/science.json"),
     include_str!("../declarations/signal_generator.json"),
     include_str!("../declarations/slicer.json"),
     include_str!("../declarations/statistics.json"),
@@ -148,6 +150,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(stats::entries());
     out.extend(tests_nodes::entries());
     out.extend(views::entries());
+    out.extend(science::entries());
     out
 }
 
