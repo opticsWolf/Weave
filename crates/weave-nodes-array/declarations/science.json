@@ -288,7 +288,7 @@
     "model"
    ],
    "class": "Math",
-   "description": "Finds the curve that best matches your 1-D data points (y, with optional x positions starting at 0, 1, 2, ...). Choose a straight line, polynomial, exponential, power, logarithmic, Gaussian bell curve, or logistic S-curve. Shows the formula and fit quality (R-squared) in the status, and flags a Gaussian whose centre falls outside the data. Refuses constant y for Gaussian and logistic models, non-positive x for power and logarithmic models, too few points, or fits that do not settle. Expects 1-D real arrays without NaN or infinity. Linear, polynomial, and logarithmic fits use scaled QR; the other models use scaled damped least squares. Large integers beyond 2^53 may lose precision as floats.",
+   "description": "Finds the curve that best matches your 1-D data points (optional x positions starting at 0, 1, 2, ..., and y). Choose a straight line, polynomial, exponential, power, logarithmic, Gaussian bell curve, or logistic S-curve. Shows the formula and fit quality (R-squared) in the status, and flags a Gaussian whose centre falls outside the data. Refuses constant y for Gaussian and logistic models, non-positive x for power and logarithmic models, too few points, or fits that do not settle. Expects 1-D real arrays without NaN or infinity. Linear, polynomial, and logarithmic fits use scaled QR; the other models use scaled damped least squares. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "chart-covariate",
    "name": "Curve Fit",
    "subclass": "Fit",
@@ -309,15 +309,15 @@
   "ports": {
    "inputs": [
     {
-     "description": "1-D array of dependent values to fit.",
-     "name": "y",
-     "required": true,
-     "type": "ndarray"
-    },
-    {
      "description": "Optional 1-D array of independent coordinates matching y length. Defaults to 0, 1, 2, ...",
      "name": "x",
      "required": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of dependent values to fit.",
+     "name": "y",
+     "required": true,
      "type": "ndarray"
     }
    ],
@@ -345,7 +345,7 @@
   "provider": "native",
   "state": {
    "api": 2,
-   "signature": "sha256:cefeb609c070ae9e27009c60072d05d0de502c4dafe4ed78db4ea8e6d8cb5f5b"
+   "signature": "sha256:6f49e9d1ca8d418d347671f9964f53ea1d1c539577b23bca2097b877755d1bfc"
   },
   "structure": {
    "dynamic": false,
@@ -1965,7 +1965,7 @@
     "calculus"
    ],
    "class": "Math",
-   "description": "Calculates the area under a 1-D curve (y, with optional x positions starting at 0, 1, 2, ...). Returns both the total area and a running total of the same length starting at 0. Use Trapezoid for straight segments or Simpson for smoother curves. Values in x must strictly rise or strictly fall all the way; falling x gives a negative signed area. Expects 1-D real arrays without NaN or infinity. On uneven spacing, Simpson averages forward and backward quadratic estimates on interior intervals, which differs slightly from SciPy's cumulative_simpson. Large integers beyond 2^53 may lose precision as floats.",
+   "description": "Calculates the area under a 1-D curve (optional x positions starting at 0, 1, 2, ..., and y). Returns both the total area and a running total of the same length starting at 0. Use Trapezoid for straight segments or Simpson for smoother curves. Values in x must strictly rise or strictly fall all the way; falling x gives a negative signed area. Expects 1-D real arrays without NaN or infinity. On uneven spacing, Simpson averages forward and backward quadratic estimates on interior intervals, which differs slightly from SciPy's cumulative_simpson. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "sum",
    "name": "Integrate",
    "subclass": "Calculus",
@@ -1986,15 +1986,15 @@
   "ports": {
    "inputs": [
     {
-     "description": "1-D array of values to integrate.",
-     "name": "y",
-     "required": true,
-     "type": "ndarray"
-    },
-    {
      "description": "Optional 1-D array of x coordinates matching y length. Defaults to 0, 1, 2, ...",
      "name": "x",
      "required": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of values to integrate.",
+     "name": "y",
+     "required": true,
      "type": "ndarray"
     }
    ],
@@ -2016,7 +2016,7 @@
   "provider": "native",
   "state": {
    "api": 2,
-   "signature": "sha256:392a1bcd53d2831348a2c0833f54f55bbbcc6a7c1f561c1b59cfc07ba02703fb"
+   "signature": "sha256:b15a6eaf3f552268b45b4ac8096e8058cb2a53cf52016302ece84cf113f9879a"
   },
   "structure": {
    "dynamic": false,
@@ -2183,7 +2183,7 @@
     "calculus"
    ],
    "class": "Math",
-   "description": "Calculates how steeply a 1-D curve (y, with optional x positions starting at 0, 1, 2, ...) is rising or falling at each point. Works with uneven or falling x spacing. Values in x must strictly rise or strictly fall all the way, and at least 2 points are needed. Expects 1-D real arrays without NaN or infinity. Uses central differences inside and second-order one-sided differences at both ends. Large integers beyond 2^53 may lose precision as floats.",
+   "description": "Calculates how steeply a 1-D curve (optional x positions starting at 0, 1, 2, ..., and y) is rising or falling at each point. Works with uneven or falling x spacing. Values in x must strictly rise or strictly fall all the way, and at least 2 points are needed. Expects 1-D real arrays without NaN or infinity. Uses central differences inside and second-order one-sided differences at both ends. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "trending-up-down",
    "name": "Differentiate",
    "subclass": "Calculus",
@@ -2204,15 +2204,15 @@
   "ports": {
    "inputs": [
     {
-     "description": "1-D array of values to differentiate.",
-     "name": "y",
-     "required": true,
-     "type": "ndarray"
-    },
-    {
      "description": "Optional 1-D array of x coordinates matching y length. Defaults to 0, 1, 2, ...",
      "name": "x",
      "required": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of values to differentiate.",
+     "name": "y",
+     "required": true,
      "type": "ndarray"
     }
    ],
@@ -2228,7 +2228,7 @@
   "provider": "native",
   "state": {
    "api": 2,
-   "signature": "sha256:0f9c02d487e0bc3a92c295c527b58a3010caff5445b65dbeffd5a3bb102e79fe"
+   "signature": "sha256:5bbb53c4d4d4918650a82a9f0e260184c759c7b0e4de26938c9c99a284f9d355"
   },
   "structure": {
    "dynamic": false,

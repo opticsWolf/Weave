@@ -122,7 +122,62 @@
     "text": "Show points"
    },
    {
-    "kind": "separator"
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide the settings for this chart.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "settings",
+    "owns": [
+     "series_count",
+     "title",
+     "x_label",
+     "y_label",
+     "x_scale",
+     "y_scale",
+     "series_names",
+     "show_points"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "series_count"
+        },
+        {
+         "field": "title"
+        },
+        {
+         "field": "x_label"
+        },
+        {
+         "field": "y_label"
+        },
+        {
+         "field": "x_scale"
+        },
+        {
+         "field": "y_scale"
+        },
+        {
+         "field": "series_names"
+        },
+        {
+         "field": "show_points"
+        }
+       ],
+       "open": "ui:settings",
+       "title": "Chart settings"
+      }
+     },
+     "ui": {
+      "settings": false
+     }
+    }
    },
    {
     "datatype": "any",
@@ -151,14 +206,24 @@
    {
     "facts": {},
     "inputs": {
-     "y": [1, 3, 2, 5]
+     "y": [
+      1,
+      3,
+      2,
+      5
+     ]
     },
     "outputs": {
      "chart": {
       "series": [
        {
         "name": "Y",
-        "y": [1.0, 3.0, 2.0, 5.0]
+        "y": [
+         1.0,
+         3.0,
+         2.0,
+         5.0
+        ]
        }
       ],
       "type": "line"
@@ -171,16 +236,32 @@
    {
     "facts": {},
     "inputs": {
-     "x": [1, 10, 100],
-     "y": [2, 4, 8]
+     "x": [
+      1,
+      10,
+      100
+     ],
+     "y": [
+      2,
+      4,
+      8
+     ]
     },
     "outputs": {
      "chart": {
       "series": [
        {
         "name": "Y",
-        "x": [1.0, 10.0, 100.0],
-        "y": [2.0, 4.0, 8.0]
+        "x": [
+         1.0,
+         10.0,
+         100.0
+        ],
+        "y": [
+         2.0,
+         4.0,
+         8.0
+        ]
        }
       ],
       "show_points": true,
@@ -201,8 +282,15 @@
     "error": "X has length 2 but Y has length 3.",
     "facts": {},
     "inputs": {
-     "x": [0, 1],
-     "y": [1, 2, 3]
+     "x": [
+      0,
+      1
+     ],
+     "y": [
+      1,
+      2,
+      3
+     ]
     },
     "params": {},
     "title": "Mismatched X and Y lengths fail clearly"
@@ -244,31 +332,31 @@
   "ports": {
    "inputs": [
     {
-     "description": "Y values: a 1-D array or list, or a 2-D array with one line per column.",
-     "name": "y",
-     "required": true,
-     "type": "any"
-    },
-    {
      "description": "Optional shared X values matching the length of each Y series.",
      "name": "x",
      "required": false,
-     "type": "any"
+     "type": "ndarray"
+    },
+    {
+     "description": "Y values: a 1-D array or list, or a 2-D array with one line per column.",
+     "name": "y",
+     "required": true,
+     "type": "ndarray"
     }
    ],
    "outputs": [
     {
-     "description": "Plain-JSON chart value matching the display.",
+     "description": "Chart data as a dictionary matching the display, ready to pass to another node, save as JSON, or inspect.",
      "name": "chart",
      "streams": false,
-     "type": "any"
+     "type": "dict"
     }
    ]
   },
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:e5fba739f57628d35a9c4c8e8e630407e8d03956e045b6a8fc9f38b5bba4f9b3"
+   "signature": "sha256:b6b8553becdecd388c5ebf8519265ad0bb6c87cbe071b3d644f806623328e2b3"
   },
   "structure": {
    "dynamic": true,
@@ -428,7 +516,54 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide the settings for this chart.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "settings",
+    "owns": [
+     "title",
+     "x_label",
+     "y_label",
+     "x_scale",
+     "y_scale",
+     "color_scale"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "title"
+        },
+        {
+         "field": "x_label"
+        },
+        {
+         "field": "y_label"
+        },
+        {
+         "field": "x_scale"
+        },
+        {
+         "field": "y_scale"
+        },
+        {
+         "field": "color_scale"
+        }
+       ],
+       "open": "ui:settings",
+       "title": "Chart settings"
+      }
+     },
+     "ui": {
+      "settings": false
+     }
+    }
    },
    {
     "datatype": "any",
@@ -457,14 +592,30 @@
    {
     "facts": {},
     "inputs": {
-     "x": [1, 2, 3],
-     "y": [2, 4, 3]
+     "x": [
+      1,
+      2,
+      3
+     ],
+     "y": [
+      2,
+      4,
+      3
+     ]
     },
     "outputs": {
      "chart": {
       "type": "scatter",
-      "x": [1.0, 2.0, 3.0],
-      "y": [2.0, 4.0, 3.0]
+      "x": [
+       1.0,
+       2.0,
+       3.0
+      ],
+      "y": [
+       2.0,
+       4.0,
+       3.0
+      ]
      }
     },
     "params": {},
@@ -474,17 +625,41 @@
    {
     "facts": {},
     "inputs": {
-     "colour": [0, 0.5, 1],
-     "x": [1, 2, 3],
-     "y": [2, 4, 3]
+     "colour": [
+      0,
+      0.5,
+      1
+     ],
+     "x": [
+      1,
+      2,
+      3
+     ],
+     "y": [
+      2,
+      4,
+      3
+     ]
     },
     "outputs": {
      "chart": {
-      "color": [0.0, 0.5, 1.0],
+      "color": [
+       0.0,
+       0.5,
+       1.0
+      ],
       "color_scale": "plasma",
       "type": "scatter",
-      "x": [1.0, 2.0, 3.0],
-      "y": [2.0, 4.0, 3.0]
+      "x": [
+       1.0,
+       2.0,
+       3.0
+      ],
+      "y": [
+       2.0,
+       4.0,
+       3.0
+      ]
      }
     },
     "params": {
@@ -497,8 +672,15 @@
     "error": "X has length 2 but Y has length 3.",
     "facts": {},
     "inputs": {
-     "x": [1, 2],
-     "y": [2, 4, 6]
+     "x": [
+      1,
+      2
+     ],
+     "y": [
+      2,
+      4,
+      6
+     ]
     },
     "params": {},
     "title": "Mismatched X and Y lengths fail clearly"
@@ -543,34 +725,34 @@
      "description": "Horizontal coordinate values.",
      "name": "x",
      "required": true,
-     "type": "any"
+     "type": "ndarray"
     },
     {
      "description": "Vertical coordinate values.",
      "name": "y",
      "required": true,
-     "type": "any"
+     "type": "ndarray"
     },
     {
      "description": "Optional numeric values mapped through the colour scale.",
      "name": "colour",
      "required": false,
-     "type": "any"
+     "type": "ndarray"
     }
    ],
    "outputs": [
     {
-     "description": "Plain-JSON chart value matching the display.",
+     "description": "Chart data as a dictionary matching the display, ready to pass to another node, save as JSON, or inspect.",
      "name": "chart",
      "streams": false,
-     "type": "any"
+     "type": "dict"
     }
    ]
   },
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:ebe934d38fb17b5e6410d348a706194d486a772994b6254eb24bd1aa67ad4f83"
+   "signature": "sha256:9b51d649bd0b5b8d79c5cf64234e035962411609f9eb7b6254043f5c65c58337"
   }
  },
  {
@@ -671,7 +853,54 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide the settings for this chart.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "settings",
+    "owns": [
+     "title",
+     "x_label",
+     "y_label",
+     "y_scale",
+     "series_names",
+     "mode"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "title"
+        },
+        {
+         "field": "x_label"
+        },
+        {
+         "field": "y_label"
+        },
+        {
+         "field": "y_scale"
+        },
+        {
+         "field": "series_names"
+        },
+        {
+         "field": "mode"
+        }
+       ],
+       "open": "ui:settings",
+       "title": "Chart settings"
+      }
+     },
+     "ui": {
+      "settings": false
+     }
+    }
    },
    {
     "datatype": "any",
@@ -700,16 +929,32 @@
    {
     "facts": {},
     "inputs": {
-     "labels": ["A", "B", "C"],
-     "values": [3, 7, 5]
+     "labels": [
+      "A",
+      "B",
+      "C"
+     ],
+     "values": [
+      3,
+      7,
+      5
+     ]
     },
     "outputs": {
      "chart": {
-      "labels": ["A", "B", "C"],
+      "labels": [
+       "A",
+       "B",
+       "C"
+      ],
       "series": [
        {
         "name": "Values",
-        "values": [3.0, 7.0, 5.0]
+        "values": [
+         3.0,
+         7.0,
+         5.0
+        ]
        }
       ],
       "type": "bar"
@@ -722,16 +967,25 @@
    {
     "facts": {},
     "inputs": {
-     "values": [10, 20]
+     "values": [
+      10,
+      20
+     ]
     },
     "outputs": {
      "chart": {
-      "labels": ["1", "2"],
+      "labels": [
+       "1",
+       "2"
+      ],
       "mode": "stacked",
       "series": [
        {
         "name": "Values",
-        "values": [10.0, 20.0]
+        "values": [
+         10.0,
+         20.0
+        ]
        }
       ],
       "type": "bar"
@@ -747,8 +1001,15 @@
     "error": "Labels has length 2 but Values has length 3.",
     "facts": {},
     "inputs": {
-     "labels": ["A", "B"],
-     "values": [1, 2, 3]
+     "labels": [
+      "A",
+      "B"
+     ],
+     "values": [
+      1,
+      2,
+      3
+     ]
     },
     "params": {},
     "title": "Mismatched label count fails clearly"
@@ -792,7 +1053,7 @@
      "description": "Bar heights: a 1-D array or list, or a 2-D array with one series per column.",
      "name": "values",
      "required": true,
-     "type": "any"
+     "type": "ndarray"
     },
     {
      "description": "Optional list of category labels matching the number of rows.",
@@ -803,17 +1064,17 @@
    ],
    "outputs": [
     {
-     "description": "Plain-JSON chart value matching the display.",
+     "description": "Chart data as a dictionary matching the display, ready to pass to another node, save as JSON, or inspect.",
      "name": "chart",
      "streams": false,
-     "type": "any"
+     "type": "dict"
     }
    ]
   },
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:030e24e8d8d88babfde1285347e6bf77b3d04faef941fce84301de685d0710d1"
+   "signature": "sha256:0384b2bb785a39eb583aceccaefad10fd0b4fb606cf366655a41328e603a1287"
   }
  },
  {
@@ -959,7 +1220,54 @@
     "suffix": ""
    },
    {
-    "kind": "separator"
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide the settings for this chart.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "settings",
+    "owns": [
+     "title",
+     "x_label",
+     "y_label",
+     "bin_mode",
+     "bin_rule",
+     "bin_count"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "title"
+        },
+        {
+         "field": "x_label"
+        },
+        {
+         "field": "y_label"
+        },
+        {
+         "field": "bin_mode"
+        },
+        {
+         "field": "bin_rule"
+        },
+        {
+         "field": "bin_count"
+        }
+       ],
+       "open": "ui:settings",
+       "title": "Chart settings"
+      }
+     },
+     "ui": {
+      "settings": false
+     }
+    }
    },
    {
     "datatype": "any",
@@ -988,12 +1296,24 @@
    {
     "facts": {},
     "inputs": {
-     "values": [0, 1, 2, 3]
+     "values": [
+      0,
+      1,
+      2,
+      3
+     ]
     },
     "outputs": {
      "chart": {
-      "counts": [2.0, 2.0],
-      "edges": [0.0, 1.5, 3.0],
+      "counts": [
+       2.0,
+       2.0
+      ],
+      "edges": [
+       0.0,
+       1.5,
+       3.0
+      ],
       "type": "histogram"
      }
     },
@@ -1007,12 +1327,21 @@
    {
     "facts": {},
     "inputs": {
-     "values": [5, 5, 5]
+     "values": [
+      5,
+      5,
+      5
+     ]
     },
     "outputs": {
      "chart": {
-      "counts": [3.0],
-      "edges": [4.5, 5.5],
+      "counts": [
+       3.0
+      ],
+      "edges": [
+       4.5,
+       5.5
+      ],
       "type": "histogram"
      }
     },
@@ -1071,22 +1400,22 @@
      "description": "Values to bin; multi-dimensional arrays are flattened and non-finite entries are ignored.",
      "name": "values",
      "required": true,
-     "type": "any"
+     "type": "ndarray"
     }
    ],
    "outputs": [
     {
-     "description": "Plain-JSON chart value matching the display.",
+     "description": "Chart data as a dictionary matching the display, ready to pass to another node, save as JSON, or inspect.",
      "name": "chart",
      "streams": false,
-     "type": "any"
+     "type": "dict"
     }
    ]
   },
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:645e81aea8c74f6504469ae5cb915ecc3b74a0d7317fe1c29cbded79e79c82b8"
+   "signature": "sha256:ee993f50d094962575fac5c0b24dfbdab48b688646f867e141f01c2822f31cba"
   }
  },
  {
@@ -1182,7 +1511,46 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide the settings for this chart.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "settings",
+    "owns": [
+     "title",
+     "x_label",
+     "y_label",
+     "color_scale"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "title"
+        },
+        {
+         "field": "x_label"
+        },
+        {
+         "field": "y_label"
+        },
+        {
+         "field": "color_scale"
+        }
+       ],
+       "open": "ui:settings",
+       "title": "Chart settings"
+      }
+     },
+     "ui": {
+      "settings": false
+     }
+    }
    },
    {
     "datatype": "any",
@@ -1212,16 +1580,28 @@
     "facts": {},
     "inputs": {
      "values": [
-      [0, 1],
-      [2, 3]
+      [
+       0,
+       1
+      ],
+      [
+       2,
+       3
+      ]
      ]
     },
     "outputs": {
      "chart": {
       "type": "heatmap",
       "values": [
-       [0.0, 1.0],
-       [2.0, 3.0]
+       [
+        0.0,
+        1.0
+       ],
+       [
+        2.0,
+        3.0
+       ]
       ]
      }
     },
@@ -1233,8 +1613,14 @@
     "facts": {},
     "inputs": {
      "values": [
-      [1, 2],
-      [3, 4]
+      [
+       1,
+       2
+      ],
+      [
+       3,
+       4
+      ]
      ]
     },
     "outputs": {
@@ -1242,8 +1628,14 @@
       "color_scale": "inferno",
       "type": "heatmap",
       "values": [
-       [1.0, 2.0],
-       [3.0, 4.0]
+       [
+        1.0,
+        2.0
+       ],
+       [
+        3.0,
+        4.0
+       ]
       ]
      }
     },
@@ -1302,22 +1694,22 @@
      "description": "2-D array or rectangular list of numbers.",
      "name": "values",
      "required": true,
-     "type": "any"
+     "type": "ndarray"
     }
    ],
    "outputs": [
     {
-     "description": "Plain-JSON chart value matching the display.",
+     "description": "Chart data as a dictionary matching the display, ready to pass to another node, save as JSON, or inspect.",
      "name": "chart",
      "streams": false,
-     "type": "any"
+     "type": "dict"
     }
    ]
   },
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:3efeddf84529c38802775ff21700150d70a79fd7e8722a12e3cc2c2bc6f3ca34"
+   "signature": "sha256:29c7c104666b8ceb39d580e91b040bd91c3bcc1c058a3697843f464995297c47"
   }
  },
  {
@@ -1360,7 +1752,42 @@
     "role": "INTERNAL"
    },
    {
-    "kind": "separator"
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide the settings for this chart.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "settings",
+    "owns": [
+     "title",
+     "x_label",
+     "y_label"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "title"
+        },
+        {
+         "field": "x_label"
+        },
+        {
+         "field": "y_label"
+        }
+       ],
+       "open": "ui:settings",
+       "title": "Chart settings"
+      }
+     },
+     "ui": {
+      "settings": false
+     }
+    }
    },
    {
     "datatype": "any",
@@ -1389,7 +1816,13 @@
    {
     "facts": {},
     "inputs": {
-     "values": [1, 2, 3, 4, 5]
+     "values": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ]
     },
     "outputs": {
      "chart": {
@@ -1414,9 +1847,18 @@
     "facts": {},
     "inputs": {
      "values": [
-      [1, 2],
-      [3, 4],
-      [5, 6]
+      [
+       1,
+       2
+      ],
+      [
+       3,
+       4
+      ],
+      [
+       5,
+       6
+      ]
      ]
     },
     "outputs": {
@@ -1500,7 +1942,7 @@
   "ports": {
    "inputs": [
     {
-     "description": "1-D array or list, 2-D array (one group per column), or list of groups.",
+     "description": "1-D array or list, 2-D array (one group per column), or list of groups. Uses Any because groups can have different lengths, which no single array can hold.",
      "name": "values",
      "required": true,
      "type": "any"
@@ -1508,17 +1950,17 @@
    ],
    "outputs": [
     {
-     "description": "Plain-JSON chart value matching the display.",
+     "description": "Chart data as a dictionary matching the display, ready to pass to another node, save as JSON, or inspect.",
      "name": "chart",
      "streams": false,
-     "type": "any"
+     "type": "dict"
     }
    ]
   },
   "provider": "native",
   "state": {
    "api": 1,
-   "signature": "sha256:2cd5c1c7227bea5d23d9e877b1fb9fb0f2c563aa60dc01dbdc7c38401afeeb68"
+   "signature": "sha256:fc39f283ba02ca87a3e722c4ca0165044b6f71c11192a8404f421d15c8282417"
   }
  }
 ]

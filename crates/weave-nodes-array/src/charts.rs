@@ -8,8 +8,8 @@
 //! rejecting complex numbers and text with a plain-English message that names
 //! the port's visible label), reduces very large datasets deterministically
 //! with a status note that says how many points or cells were kept, validates
-//! the result with [`ChartData::parse`], outputs the plain-JSON chart on port
-//! `chart`, and displays the same JSON in its `chart_view` display control.
+//! the result with [`ChartData::parse`], outputs the chart dictionary on port
+//! `chart`, and displays the same dictionary in its `chart_view` display control.
 
 use std::sync::Arc;
 
@@ -514,6 +514,9 @@ fn emit_chart(ctx: &mut Context, chart: &ChartData, status: &str) -> Result<Kern
     // Every node verifies its own output against the strict reader.
     ChartData::parse(&json).map_err(|e| KernelError::new(format!("Generated invalid chart: {e}")))?;
     let val = Value::from_json(&json);
+    if !matches!(val, Value::Map(_)) {
+        return Err(KernelError::new("Generated chart must be a dictionary."));
+    }
     ctx.display("status", status);
     ctx.display("chart_view", val.clone());
     out([("chart", val)])
