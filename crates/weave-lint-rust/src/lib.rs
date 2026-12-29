@@ -87,6 +87,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("WL554", "warning", "let _ = name; hides a leftover variable in compute"),
     ("WL555", "warning", "a number placeholder sits in front of a fixed plural in a message"),
     ("WL556", "warning", "allow(dead_code) or cfg_attr(not(test), allow(dead_code)) hides unused code"),
+    ("WL557", "warning", "an error text names a control differently from its label"),
     ("WL559", "warning", "a type name is registered by two different types or crates"),
 ];
 
@@ -902,7 +903,9 @@ pub fn lint_source_report_with(source: &str, path: &str, opts: &Options) -> Crat
     };
     let files = vec![(path.to_string(), Vec::new(), file)];
     let file_sources = vec![(path.to_string(), source.to_string())];
-    scan_parsed_files(&files, &file_sources, opts)
+    let mut report = scan_parsed_files(&files, &file_sources, opts);
+    style::check_control_label_mismatches(None, &files, &opts.plugin, &mut report.findings);
+    report
 }
 
 /// Tier-3 findings and node count for the Rust *source* of one file.
@@ -992,6 +995,7 @@ fn lint_crate_report_inner(
     }
     let regs = type_check::collect_type_regs(crate_label, &parsed);
     let mut report = scan_parsed_files(&parsed, &file_sources, opts);
+    style::check_control_label_mismatches(Some(dir), &parsed, plugin, &mut report.findings);
     report.findings.splice(0..0, parse_errors);
     if report.nodes == 0 {
         let loc = dir.display().to_string();
@@ -2328,6 +2332,32 @@ impl Kernel for Alive {
         assert_eq!(found.len(), 2, "{found:#?}");
         assert!(found[0].message.contains("cfg_attr(not(test), allow(dead_code))"));
         assert!(found[1].message.contains("allow(dead_code)"));
+    }
+
+    #[test]
+    fn wl557_flags_control_named_differently_from_its_label() {
+        let src = r#"
+fn build_label(d: usize) -> String {
+    format!("Dim {d} Stop")
+}
+pub struct Slicer;
+impl Kernel for Slicer {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        let d = 0;
+        if false {
+            return Err(KernelError::new(format!("Stop {d} must be >= 0")));
+        }
+        if false {
+            return Err(KernelError::new(format!("Dim {d} Stop must be >= 0")));
+        }
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "slice.rs", "").into_iter().filter(|f| f.rule == "WL557").collect();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].message.contains("Stop {d}") && found[0].message.contains("Dim {d} Stop"), "{found:?}");
     }
 
     #[test]

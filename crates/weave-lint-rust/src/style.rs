@@ -439,3 +439,245 @@ pub(crate) fn check_dead_code_attrs(file: &syn::File, path: &str, plugin: &str, 
     v.visit_file(file);
     out.extend(v.out);
 }
+
+// --- WL557: error text names a control differently from its label ---------
+
+#[derive(Clone, Debug)]
+struct IndexedLabel {
+    full: String,
+    flipped: String,
+}
+
+fn as_indexed_label(label: &str) -> Option<IndexedLabel> {
+    let parts: Vec<&str> = label.split_whitespace().collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let mid = parts[1];
+    let is_idx = mid.chars().all(|c| c.is_ascii_digit()) || (mid.starts_with('{') && mid.ends_with('}'));
+    if !is_idx {
+        return None;
+    }
+    let prefix = parts[0];
+    let last = parts[2];
+    if !prefix.chars().any(char::is_alphabetic) || !last.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    Some(IndexedLabel {
+        full: label.to_string(),
+        flipped: format!("{last} {mid}"),
+    })
+}
+
+fn collect_decl_labels(dir: &std::path::Path) -> (HashSet<String>, Vec<IndexedLabel>) {
+    let mut exact = HashSet::new();
+    let mut indexed = Vec::new();
+    let decl_dir = dir.join("declarations");
+    let Ok(entries) = std::fs::read_dir(decl_dir) else {
+        return (exact, indexed);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let list = val.as_array().cloned().unwrap_or_else(|| vec![val]);
+        for d in list {
+            if let Some(controls) = d.get("controls").and_then(serde_json::Value::as_array) {
+                for c in controls {
+                    if let Some(lbl) = c.get("label").and_then(serde_json::Value::as_str) {
+                        let trimmed = lbl.trim();
+                        if !trimmed.is_empty() {
+                            exact.insert(trimmed.to_ascii_lowercase());
+                            if let Some(ix) = as_indexed_label(trimmed) {
+                                indexed.push(ix);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (exact, indexed)
+}
+
+fn collect_str_and_format(expr: &syn::Expr, out: &mut Vec<(proc_macro2::Span, String)>) {
+    match expr {
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => {
+            out.push((s.span(), s.value()));
+        }
+        syn::Expr::Macro(m) if is_message_format_macro(&m.mac) => {
+            if let Ok(lit) = syn::parse2::<syn::LitStr>(
+                m.mac.tokens.clone().into_iter().take(1).collect::<proc_macro2::TokenStream>(),
+            ) {
+                out.push((lit.span(), lit.value()));
+            }
+        }
+        syn::Expr::Paren(p) => collect_str_and_format(&p.expr, out),
+        syn::Expr::Group(g) => collect_str_and_format(&g.expr, out),
+        syn::Expr::Reference(r) => collect_str_and_format(&r.expr, out),
+        syn::Expr::Call(c) => {
+            for arg in &c.args {
+                collect_str_and_format(arg, out);
+            }
+        }
+        syn::Expr::MethodCall(m) => {
+            collect_str_and_format(&m.receiver, out);
+            for arg in &m.args {
+                collect_str_and_format(arg, out);
+            }
+        }
+        syn::Expr::Closure(cl) => collect_str_and_format(&cl.body, out),
+        _ => {}
+    }
+}
+
+struct LabelCollector {
+    exact: HashSet<String>,
+    indexed: Vec<IndexedLabel>,
+}
+
+impl<'ast> Visit<'ast> for LabelCollector {
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        if is_cfg_test(&m.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, m);
+    }
+    fn visit_expr_macro(&mut self, m: &'ast syn::ExprMacro) {
+        if ends_with(&path_text(&m.mac.path), "json") {
+            let text = m.mac.tokens.to_string();
+            if let Some(pos) = text.find("\"label\"") {
+                let rest = &text[pos..];
+                if let Some(start) = rest.find("format!(") {
+                    let inside = &rest[start + 7..];
+                    if let Some(q1) = inside.find('"')
+                        && let Some(q2) = inside[q1 + 1..].find('"')
+                    {
+                        let lbl = &inside[q1 + 1..q1 + 1 + q2];
+                        self.exact.insert(lbl.to_ascii_lowercase());
+                        if let Some(ix) = as_indexed_label(lbl) {
+                            self.indexed.push(ix);
+                        }
+                    }
+                }
+            }
+        } else if is_message_format_macro(&m.mac)
+            && let Ok(lit) = syn::parse2::<syn::LitStr>(
+                m.mac.tokens.clone().into_iter().take(1).collect::<proc_macro2::TokenStream>(),
+            )
+        {
+            let lbl = lit.value();
+            if let Some(ix) = as_indexed_label(&lbl) {
+                self.exact.insert(lbl.to_ascii_lowercase());
+                self.indexed.push(ix);
+            }
+        }
+        syn::visit::visit_expr_macro(self, m);
+    }
+}
+
+struct LabelMismatchVisitor<'a> {
+    plugin: &'a str,
+    file: &'a str,
+    exact: &'a HashSet<String>,
+    indexed: &'a [IndexedLabel],
+    seen: HashSet<String>,
+    out: Vec<Finding>,
+}
+
+impl LabelMismatchVisitor<'_> {
+    fn check_expr(&mut self, expr: &syn::Expr) {
+        let mut texts = Vec::new();
+        collect_str_and_format(expr, &mut texts);
+        for (span, text) in texts {
+            let lower = text.to_ascii_lowercase();
+            for ix in self.indexed {
+                let flipped_lower = ix.flipped.to_ascii_lowercase();
+                if self.exact.contains(&flipped_lower) {
+                    continue;
+                }
+                if lower.contains(&flipped_lower) {
+                    let at = span.start();
+                    let loc = format!("{}:{}:{}", self.file, at.line, at.column + 1);
+                    if self.seen.insert(loc) {
+                        push_finding(
+                            &mut self.out,
+                            self.plugin,
+                            self.file,
+                            None,
+                            span,
+                            "WL557",
+                            format!(
+                                "error text {text:?} names control as {:?} instead of its label {:?}",
+                                ix.flipped, ix.full
+                            ),
+                            &format!("use {:?} so the error matches the control label", ix.full),
+                        );
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for LabelMismatchVisitor<'_> {
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        if is_cfg_test(&m.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, m);
+    }
+    fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+        if is_error_or_display_call(c) {
+            for arg in &c.args {
+                self.check_expr(arg);
+            }
+        }
+        syn::visit::visit_expr_call(self, c);
+    }
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        if matches!(m.method.to_string().as_str(), "map_err" | "ok_or" | "ok_or_else") {
+            for arg in &m.args {
+                self.check_expr(arg);
+            }
+        }
+        syn::visit::visit_expr_method_call(self, m);
+    }
+}
+
+pub(crate) fn check_control_label_mismatches(
+    dir: Option<&std::path::Path>,
+    files: &[(String, Vec<String>, syn::File)],
+    plugin: &str,
+    out: &mut Vec<Finding>,
+) {
+    let (mut exact, mut indexed) = match dir {
+        Some(d) => collect_decl_labels(d),
+        None => (HashSet::new(), Vec::new()),
+    };
+    for (_, _, file) in files {
+        let mut col = LabelCollector { exact: HashSet::new(), indexed: Vec::new() };
+        col.visit_file(file);
+        exact.extend(col.exact);
+        indexed.extend(col.indexed);
+    }
+    if indexed.is_empty() {
+        return;
+    }
+    for (path, _, file) in files {
+        let mut v = LabelMismatchVisitor {
+            plugin,
+            file: path,
+            exact: &exact,
+            indexed: &indexed,
+            seen: HashSet::new(),
+            out: Vec::new(),
+        };
+        v.visit_file(file);
+        out.extend(v.out);
+    }
+}
