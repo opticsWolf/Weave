@@ -89,9 +89,11 @@ use lace_widgets::style::{ActiveStyle as _, State, hsla};
 use weave_view::form::ColumnChoice;
 
 use super::*;
-use crate::inspector_pane::{Emitter, FieldRef, InspectorCommand, TallBox};
 
 type PickName = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Called with the field's new widget value when the person changes it.
+pub(crate) type SetValue = Rc<dyn Fn(J, &mut App)>;
 
 const MAX_VISIBLE_ROWS: usize = 10;
 const NO_TABLE_MSG: &str = "Connect a table to see its columns.";
@@ -630,7 +632,8 @@ impl RenderOnce for ColumnDropdown {
             .on_mouse_down_out(move |ev, window, cx| {
                 let on_trigger = close_ui.read(cx).trigger_bounds.contains(&ev.position);
                 close_picker(&close_ui, &close_search, None, window, cx);
-                if on_trigger {
+                // Only the left button's press is followed by a click on the field.
+                if on_trigger && ev.button == MouseButton::Left {
                     close_ui.update(cx, |u, _| u.skip_next_click = true);
                 }
             });
@@ -647,17 +650,10 @@ impl RenderOnce for ColumnDropdown {
 }
 
 /// Single-column chooser for a `text` control carrying `columns_of`.
-pub(crate) fn column_combo(emit: &Emitter, target: FieldRef<'_>, id: String) -> AnyElement {
-    let f = target.f;
+pub(crate) fn column_combo(f: &Field, id: String, set: SetValue) -> AnyElement {
     let current = input_text(f);
     let missing_tip = f.missing_column_message(&current);
-    let (emit, u, field) = (emit.clone(), target.uid.to_string(), f.clone());
-    let on_pick: PickName = Rc::new(move |name, _, cx| {
-        emit.emit(
-            InspectorCommand::SetParam { uid: u.clone(), field: field.clone(), value: json!(name) },
-            cx,
-        );
-    });
+    let on_pick: PickName = Rc::new(move |name, _, cx| set(json!(name), cx));
     ColumnDropdown {
         id,
         face_label: current.clone(),
@@ -674,8 +670,7 @@ pub(crate) fn column_combo(emit: &Emitter, target: FieldRef<'_>, id: String) -> 
 
 /// Multi-column chooser for a `list` control carrying `columns_of`.
 struct ColumnList {
-    emit: Emitter,
-    uid: String,
+    set: SetValue,
     field: Field,
     id: String,
     height: Pixels,
@@ -831,9 +826,7 @@ impl RenderOnce for ColumnList {
         };
 
         let can_edit = f.name.is_some() && f.enabled;
-        let emit_keys = self.emit.clone();
-        let uid_keys = self.uid.clone();
-        let field_keys = self.field.clone();
+        let set_keys = self.set.clone();
         let chosen_keys = chosen.clone();
         let st_keys = state.clone();
 
@@ -869,14 +862,7 @@ impl RenderOnce for ColumnList {
                                         s.scroll.scroll_to_item(i - 1, ScrollStrategy::Nearest);
                                         cx.notify();
                                     });
-                                    emit_keys.emit(
-                                        InspectorCommand::SetParam {
-                                            uid: uid_keys.clone(),
-                                            field: field_keys.clone(),
-                                            value: json!(next),
-                                        },
-                                        cx,
-                                    );
+                                    set_keys(json!(next), cx);
                                     cx.stop_propagation();
                                 }
                             }
@@ -889,14 +875,7 @@ impl RenderOnce for ColumnList {
                                         s.scroll.scroll_to_item(i + 1, ScrollStrategy::Nearest);
                                         cx.notify();
                                     });
-                                    emit_keys.emit(
-                                        InspectorCommand::SetParam {
-                                            uid: uid_keys.clone(),
-                                            field: field_keys.clone(),
-                                            value: json!(next),
-                                        },
-                                        cx,
-                                    );
+                                    set_keys(json!(next), cx);
                                     cx.stop_propagation();
                                 }
                             }
@@ -926,14 +905,7 @@ impl RenderOnce for ColumnList {
                                         s.selected = (!next.is_empty()).then(|| i.min(next.len() - 1));
                                         cx.notify();
                                     });
-                                    emit_keys.emit(
-                                        InspectorCommand::SetParam {
-                                            uid: uid_keys.clone(),
-                                            field: field_keys.clone(),
-                                            value: json!(next),
-                                        },
-                                        cx,
-                                    );
+                                    set_keys(json!(next), cx);
                                     cx.stop_propagation();
                                 }
                             }
@@ -948,8 +920,7 @@ impl RenderOnce for ColumnList {
         }
 
         // Add drop-down (lazily filters out chosen columns only while open).
-        let (emit_add, u_add, f_add, chosen_add, st_add) =
-            (self.emit.clone(), self.uid.clone(), self.field.clone(), chosen.clone(), state.clone());
+        let (set_add, chosen_add, st_add) = (self.set.clone(), chosen.clone(), state.clone());
         let on_add: PickName = Rc::new(move |name, _, cx| {
             if chosen_add.iter().any(|c| c == &name) {
                 return;
@@ -962,10 +933,7 @@ impl RenderOnce for ColumnList {
                 s.scroll.scroll_to_item(idx, ScrollStrategy::Nearest);
                 cx.notify();
             });
-            emit_add.emit(
-                InspectorCommand::SetParam { uid: u_add.clone(), field: f_add.clone(), value: json!(next) },
-                cx,
-            );
+            set_add(json!(next), cx);
         });
         let add_combo = ColumnDropdown {
             id: format!("{}:add-combo", self.id),
@@ -987,14 +955,8 @@ impl RenderOnce for ColumnList {
             div().flex_none().h(px(h)).debug_selector(sel(id)).child(button).into_any_element()
         };
 
-        let (emit_all, u_all, f_all, chosen_all, choices_all, set_all) = (
-            self.emit.clone(),
-            self.uid.clone(),
-            self.field.clone(),
-            chosen.clone(),
-            f.column_choices.clone(),
-            chosen_set,
-        );
+        let (set_all, chosen_all, choices_all, taken) =
+            (self.set.clone(), chosen.clone(), f.column_choices.clone(), chosen_set);
         let add_all_btn = btn(
             "add-all",
             "Add all",
@@ -1003,23 +965,15 @@ impl RenderOnce for ColumnList {
                 let Some(cols) = choices_all.as_deref() else { return };
                 let mut next = (*chosen_all).clone();
                 for c in cols {
-                    if !set_all.contains(&c.name) {
+                    if !taken.contains(&c.name) {
                         next.push(c.name.clone());
                     }
                 }
-                emit_all.emit(
-                    InspectorCommand::SetParam {
-                        uid: u_all.clone(),
-                        field: f_all.clone(),
-                        value: json!(next),
-                    },
-                    cx,
-                );
+                set_all(json!(next), cx);
             }),
         );
 
-        let (emit_rm, u_rm, f_rm, chosen_rm, st_rm) =
-            (self.emit.clone(), self.uid.clone(), self.field.clone(), chosen.clone(), state.clone());
+        let (set_rm, chosen_rm, st_rm) = (self.set.clone(), chosen.clone(), state.clone());
         let rm_btn = btn(
             "remove",
             "\u{2212}",
@@ -1032,15 +986,11 @@ impl RenderOnce for ColumnList {
                     s.selected = (!next.is_empty()).then(|| i.min(next.len() - 1));
                     cx.notify();
                 });
-                emit_rm.emit(
-                    InspectorCommand::SetParam { uid: u_rm.clone(), field: f_rm.clone(), value: json!(next) },
-                    cx,
-                );
+                set_rm(json!(next), cx);
             }),
         );
 
-        let (emit_up, u_up, f_up, chosen_up, st_up) =
-            (self.emit.clone(), self.uid.clone(), self.field.clone(), chosen.clone(), state.clone());
+        let (set_up, chosen_up, st_up) = (self.set.clone(), chosen.clone(), state.clone());
         let up_btn = btn(
             "up",
             "\u{2191}",
@@ -1054,15 +1004,11 @@ impl RenderOnce for ColumnList {
                     s.scroll.scroll_to_item(i - 1, ScrollStrategy::Nearest);
                     cx.notify();
                 });
-                emit_up.emit(
-                    InspectorCommand::SetParam { uid: u_up.clone(), field: f_up.clone(), value: json!(next) },
-                    cx,
-                );
+                set_up(json!(next), cx);
             }),
         );
 
-        let (emit_dn, u_dn, f_dn, chosen_dn, st_dn) =
-            (self.emit.clone(), self.uid.clone(), self.field.clone(), chosen.clone(), state.clone());
+        let (set_dn, chosen_dn, st_dn) = (self.set.clone(), chosen.clone(), state.clone());
         let dn_btn = btn(
             "down",
             "\u{2193}",
@@ -1076,10 +1022,7 @@ impl RenderOnce for ColumnList {
                     s.scroll.scroll_to_item(i + 1, ScrollStrategy::Nearest);
                     cx.notify();
                 });
-                emit_dn.emit(
-                    InspectorCommand::SetParam { uid: u_dn.clone(), field: f_dn.clone(), value: json!(next) },
-                    cx,
-                );
+                set_dn(json!(next), cx);
             }),
         );
 
@@ -1098,13 +1041,6 @@ impl RenderOnce for ColumnList {
 }
 
 /// Multi-column chooser for a `list` control carrying `columns_of`.
-pub(crate) fn column_list_box(emit: &Emitter, target: FieldRef<'_>, tall: TallBox) -> AnyElement {
-    ColumnList {
-        emit: emit.clone(),
-        uid: target.uid.to_string(),
-        field: target.f.clone(),
-        id: tall.id,
-        height: tall.height,
-    }
-    .into_any_element()
+pub(crate) fn column_list_box(f: &Field, id: String, height: Pixels, set: SetValue) -> AnyElement {
+    ColumnList { set, field: f.clone(), id, height }.into_any_element()
 }

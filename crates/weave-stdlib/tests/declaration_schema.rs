@@ -109,6 +109,7 @@ fn full() -> Declaration {
             format: Some("plain".into()),
             language: Some("rust".into()),
             columns: Some(vec!["a".into()]),
+            columns_of: Some("t".into()),
             editable: Some(true),
             checkable: Some(true),
             on_click: Some("go".into()),
