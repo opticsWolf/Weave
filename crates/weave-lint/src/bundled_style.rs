@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use weave_core::declaration::{Declaration, OptionDecl};
+use weave_core::declaration::{Declaration, OptionDecl, PortDecl};
 
 use crate::{Finding, Options, Severity};
 
@@ -258,11 +258,105 @@ pub(crate) fn check_type_names(decl: &Declaration, opts: &Options, out: &mut Vec
     }
 }
 
+fn is_y_before_x_pair(first: &str, second: &str) -> bool {
+    let a = first.to_ascii_lowercase();
+    let b = second.to_ascii_lowercase();
+    if a == "y" && b == "x" {
+        return true;
+    }
+    if let Some(rest) = a.strip_prefix("y_")
+        && b == format!("x_{rest}")
+    {
+        return true;
+    }
+    if let Some(stem) = a.strip_suffix("_y")
+        && b == format!("{stem}_x")
+    {
+        return true;
+    }
+    false
+}
+
+/// WL157: in a node's inputs, `x` comes before `y`.
+pub(crate) fn check_xy_order(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    let check_ports = |ports: &[PortDecl], out: &mut Vec<Finding>| {
+        for (i, p) in ports.iter().enumerate() {
+            for q in &ports[i + 1..] {
+                if is_y_before_x_pair(&p.name, &q.name) {
+                    push(
+                        out,
+                        decl,
+                        opts,
+                        "WL157",
+                        format!("inputs[{i}] ({})", p.name),
+                        format!("input {:?} appears before {:?}", p.name, q.name),
+                        format!("put {:?} before {:?}", q.name, p.name),
+                    );
+                }
+            }
+        }
+    };
+    check_ports(&decl.inputs, out);
+}
+
+fn names_one_based_label(stem: &str, text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let stem_lower = stem.to_ascii_lowercase().replace('_', " ");
+    let needle = format!("{stem_lower} 1");
+    let mut from = 0;
+    while let Some(pos) = lower[from..].find(&needle) {
+        let abs = from + pos;
+        let end = abs + needle.len();
+        let before_ok = abs == 0 || !lower[..abs].chars().next_back().is_some_and(is_ident_char);
+        let after_ok = end == lower.len() || !lower[end..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// WL158: numbered input names counting from 0 beside labels/descriptions counting from 1.
+pub(crate) fn check_port_numbering(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    let empty = serde_json::Map::new();
+    let active = if decl.structure.dynamic {
+        crate::examples::active_declaration(decl, &empty).ok()
+    } else {
+        None
+    };
+    let eff = active.as_ref().unwrap_or(decl);
+    for (i, p) in eff.inputs.iter().enumerate() {
+        let Some(stem) = p.name.strip_suffix("_0") else { continue };
+        if stem.is_empty() {
+            continue;
+        }
+        let desc_mismatch = names_one_based_label(stem, &p.description);
+        let ctrl_mismatch = eff.controls.iter().any(|c| {
+            c.name.as_deref() == Some(p.name.as_str())
+                && c.label.as_deref().is_some_and(|lbl| names_one_based_label(stem, lbl))
+        });
+        if desc_mismatch || ctrl_mismatch {
+            push(
+                out,
+                decl,
+                opts,
+                "WL158",
+                format!("inputs[{i}] ({})", p.name),
+                format!("input {:?} counts from 0 while its text counts from 1", p.name),
+                format!("number the port from 1 (\"{stem}_1\") or update its label/description to match 0"),
+            );
+        }
+    }
+}
+
 /// Run all bundled style checks enabled behind `--classes`.
 pub(crate) fn check(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
     check_icon(decl, opts, out);
     check_state_signature(decl, opts, out);
     check_type_names(decl, opts, out);
+    check_xy_order(decl, opts, out);
+    check_port_numbering(decl, opts, out);
 }
 
 #[cfg(test)]
@@ -370,5 +464,59 @@ mod tests {
 
         // Off for plugins.
         assert!(lint(&bad, &Options::default()).iter().all(|f| f.rule != "WL156"));
+    }
+
+    #[test]
+    fn wl157_flags_y_before_x_inputs_only() {
+        let bundled =
+            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+
+        let mut bad = base_decl(None);
+        bad.inputs = vec![
+            PortDecl { name: "y".into(), datatype: "ndarray".into(), ..Default::default() },
+            PortDecl { name: "x".into(), datatype: "ndarray".into(), ..Default::default() },
+        ];
+        bad.state.signature = bad.signature();
+        let got: Vec<_> = lint(&bad, &bundled).into_iter().filter(|f| f.rule == "WL157").collect();
+        assert_eq!(got.len(), 1, "{got:#?}");
+        assert!(got[0].message.contains("\"y\"") && got[0].message.contains("\"x\""), "{got:?}");
+
+        // x before y -> clean.
+        bad.inputs.reverse();
+        bad.state.signature = bad.signature();
+        assert!(lint(&bad, &bundled).iter().all(|f| f.rule != "WL157"));
+
+        // Off for plugins.
+        bad.inputs.reverse();
+        bad.state.signature = bad.signature();
+        assert!(lint(&bad, &Options::default()).iter().all(|f| f.rule != "WL157"));
+    }
+
+    #[test]
+    fn wl158_flags_zero_based_input_beside_one_based_text() {
+        let bundled =
+            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+
+        let mut bad = base_decl(None);
+        bad.inputs = vec![PortDecl {
+            name: "table_0".into(),
+            datatype: "dataframe".into(),
+            description: "Table 1 to append.".into(),
+            ..Default::default()
+        }];
+        bad.state.signature = bad.signature();
+        let got: Vec<_> = lint(&bad, &bundled).into_iter().filter(|f| f.rule == "WL158").collect();
+        assert_eq!(got.len(), 1, "{got:#?}");
+
+        // Matching 1-based name and description -> clean.
+        bad.inputs[0].name = "table_1".into();
+        bad.state.signature = bad.signature();
+        assert!(lint(&bad, &bundled).iter().all(|f| f.rule != "WL158"));
+
+        // Matching 0-based name and description -> clean.
+        bad.inputs[0].name = "part_0".into();
+        bad.inputs[0].description = "Part 0 to join.".into();
+        bad.state.signature = bad.signature();
+        assert!(lint(&bad, &bundled).iter().all(|f| f.rule != "WL158"));
     }
 }

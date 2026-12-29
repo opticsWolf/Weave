@@ -120,6 +120,12 @@ pub const RULES: &[(&str, Severity, &str)] = &[
         Severity::Warning,
         "a user-facing text uses a type identifier instead of its display name",
     ),
+    ("WL157", Severity::Warning, "an input for y appears before the matching input for x"),
+    (
+        "WL158",
+        Severity::Warning,
+        "a numbered input counts from 0 beside a label or description counting from 1",
+    ),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL171", Severity::Warning, "a bundled declaration has no state.signature"),
