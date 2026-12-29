@@ -125,6 +125,7 @@ pub(crate) struct InspectorCtx<'a> {
     pub(crate) extensions: &'a weave_gpui_ext::ExtensionRegistry,
     pub(crate) panels: &'a weave_view::panels::Panels,
     pub(crate) font_scale: f32,
+    pub(crate) font: Option<&'a SharedString>,
     pub(crate) panel_accent: bool,
     pub(crate) edits: &'a mut EditBuffer,
     pub(crate) host: Rc<dyn weave_gpui_ext::ExtensionHost>,
@@ -143,6 +144,7 @@ macro_rules! inspector_ctx {
             extensions: &$w.extensions,
             panels: &$w.panels,
             font_scale: $w.style.font_scale,
+            font: $w.style.font.as_ref(),
             panel_accent: $w.style.panel_accent,
             edits: &mut $w.edits,
         }
@@ -162,10 +164,21 @@ struct RenderCx<'a, 'b, 'w> {
 /// A field of a node as a row draws it: the node, the field, and the place
 /// it is drawn in (a panel's key, or `node`).
 #[derive(Clone, Copy)]
-struct FieldRef<'a> {
-    uid: &'a str,
-    f: &'a Field,
-    place: &'a str,
+pub(crate) struct FieldRef<'a> {
+    pub(crate) uid: &'a str,
+    pub(crate) f: &'a Field,
+    pub(crate) place: &'a str,
+}
+
+impl FieldRef<'_> {
+    /// Sets the field to a widget value, as one `param.set`.
+    fn setter(self, emit: &Emitter) -> column_picker::SetValue {
+        let (emit, uid, field) = (emit.clone(), self.uid.to_string(), self.f.clone());
+        std::rc::Rc::new(move |value, cx| {
+            let command = InspectorCommand::SetParam { uid: uid.clone(), field: field.clone(), value };
+            emit.emit(command, cx);
+        })
+    }
 }
 
 use component_pane::component;
@@ -232,8 +245,16 @@ pub(crate) struct RowGeometry {
 /// The width of a form's caption column in text of *size*: the widest
 /// caption among the visible *fields* in it (Qt's `QFormLayout` label
 /// column).
-pub(crate) fn caption_column(fields: &[Field], size: Pixels, window: &mut Window) -> Pixels {
-    let font = window.text_style().font();
+pub(crate) fn caption_column(
+    fields: &[Field],
+    size: Pixels,
+    font_family: Option<&SharedString>,
+    window: &mut Window,
+) -> Pixels {
+    let mut font = window.text_style().font();
+    if let Some(family) = font_family {
+        font.family = family.clone();
+    }
     fields
         .iter()
         .filter(|f| f.has_row() && f.in_caption_column())
@@ -1228,9 +1249,9 @@ struct ViewWatch<'a> {
 
 /// A tall control's box in a row: the selector id of its parts, and the
 /// height it is drawn at.
-struct TallBox {
-    id: String,
-    height: Pixels,
+pub(crate) struct TallBox {
+    pub(crate) id: String,
+    pub(crate) height: Pixels,
 }
 
 /// The inspector's queries, what its views report, and its drawing: a
@@ -1761,11 +1782,19 @@ impl InspectorPanel {
         col = col.child(div().flex_1().min_h_0().debug_selector(sel(format!("{id}:items"))).child(view));
         let entry = self.list_entry_for(&paint.ctx.emit, &slot, paint.window, paint.cx);
         let Some(entry) = entry else { return col.into_any_element() };
+        use lace_widgets::style::ActiveStyle as _;
         let key = slot_of(&slot);
         let emit = paint.ctx.emit.clone();
+        let list_style = paint.cx.lace().clone();
         let button = |name: &str, label: &str, op: ListOp| {
             let (emit, slot) = (emit.clone(), key.clone());
             stepper(format!("{id}:{name}"), label, move |cx| {
+                emit.emit(InspectorCommand::ListEdit { slot: slot.clone(), op }, cx);
+            })
+        };
+        let arrow = |name: &str, dir: lace_widgets::glyph::Dir, op: ListOp| {
+            let (emit, slot) = (emit.clone(), key.clone());
+            super::column_picker::chevron_button(format!("{id}:{name}"), dir, false, &list_style, move |cx| {
                 emit.emit(InspectorCommand::ListEdit { slot: slot.clone(), op }, cx);
             })
         };
@@ -1782,8 +1811,8 @@ impl InspectorPanel {
             )
             .child(button("add", "+", ListOp::Add))
             .child(button("remove", "\u{2212}", ListOp::Remove))
-            .child(button("up", "\u{2191}", ListOp::Move(-1)))
-            .child(button("down", "\u{2193}", ListOp::Move(1)));
+            .child(arrow("up", lace_widgets::glyph::Dir::Up, ListOp::Move(-1)))
+            .child(arrow("down", lace_widgets::glyph::Dir::Down, ListOp::Move(1)));
         let row = match &target.f.widget {
             Widget::List { browse, .. } if !browse.is_empty() => {
                 row.child(button("browse", "\u{2026}", ListOp::Browse))
@@ -1995,6 +2024,21 @@ impl InspectorPanel {
                 row.items_start().child(div().flex_1().min_w_0().child(area))
             }
             Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field(), 1.0)),
+            Widget::Text { .. } if f.is_column_chooser() => {
+                let picker = column_picker::column_combo(
+                    f,
+                    format!("{id}:combo"),
+                    target.field().setter(&paint.ctx.emit),
+                );
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(gpui_kit::rems(1.5))
+                        .debug_selector(sel(format!("{id}:select")))
+                        .child(picker),
+                )
+            }
             _ => {
                 let state = paint.ctx.edits.input_for(uid, f, place, paint.window, paint.cx);
                 let edit = line_edit(format!("{id}:edit"), &state, f.enabled).fill();
@@ -2042,6 +2086,10 @@ impl InspectorPanel {
                 true,
                 paint.cx,
             ),
+            Widget::List { .. } if f.is_column_chooser() => {
+                let set = target.field().setter(&paint.ctx.emit);
+                column_picker::column_list_box(f, format!("{id}:list"), px(180.0), set)
+            }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
                 self.list_box(paint, tall, target.field())
@@ -2141,7 +2189,7 @@ impl InspectorPanel {
         // In the size of the controls' own text, as in a node, and in one
         // caption column, so the controls beside the captions line up.
         let size = px(paint.cx.global::<lace_widgets::LaceStyle>().font_size);
-        let column = caption_column(&fields, size, paint.window);
+        let column = caption_column(&fields, size, paint.ctx.font, paint.window);
         let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1().text_size(size);
         for mut f in fields {
             if let Some(name) = f.name.as_deref() {
@@ -2446,6 +2494,9 @@ impl InspectorPanel {
         } else {
             let editable = f.name.is_some() && f.enabled;
             match &f.widget {
+                Widget::Text { .. } if f.is_column_chooser() => {
+                    Self::node_field_editor(&mut paint, target, fr)
+                }
                 Widget::Float { .. } | Widget::Int { .. } | Widget::Text { .. } | Widget::Path { .. }
                     if editable =>
                 {
@@ -2501,6 +2552,13 @@ impl InspectorPanel {
                 let path = Self::path_field(paint, &id, target, z * fs);
                 return with_caption(row, f, column, &id).child(path).into_any_element();
             }
+            Widget::Text { .. } if f.is_column_chooser() => {
+                let picker =
+                    column_picker::column_combo(f, format!("{id}:combo"), target.setter(&paint.ctx.emit));
+                return with_caption(row, f, column, &id)
+                    .child(control_box(format!("{id}:select"), picker))
+                    .into_any_element();
+            }
             Widget::Text { .. } => {
                 let state = paint.ctx.edits.input_for(uid, f, "node", paint.window, paint.cx);
                 line_edit(format!("{id}:edit"), &state, f.enabled).fill().into_any_element()
@@ -2547,6 +2605,10 @@ impl InspectorPanel {
                     selected,
                     paint.cx,
                 )
+            }
+            Widget::List { .. } if f.is_column_chooser() => {
+                let set = target.setter(&paint.ctx.emit);
+                column_picker::column_list_box(f, format!("{id}:list"), h, set)
             }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: h };

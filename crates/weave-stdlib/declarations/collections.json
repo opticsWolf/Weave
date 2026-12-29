@@ -111,7 +111,7 @@
     "path"
    ],
    "class": "List",
-   "description": "Reads one entry from a list or dictionary. A whole number selects from a list starting at 0 (-1 is the last); text selects from a dictionary. Numeric text is never converted into a list position. Set Path (for example users[0].name) to read nested data; escape dots with a backslash (a\\.b) or quote the key in brackets ([\"a.b\"]). If missing, returns default when connected, or an error naming the key and what exists.",
+   "description": "Reads one entry from a list, dictionary, or table. A whole number selects from a list or table row starting at 0 (-1 is the last); text selects a dictionary entry or a table column as a list (missing cells become None). Numeric text is never converted into a position. Set Path (for example users[0].name) to read nested data; escape dots with a backslash (a\\.b) or quote the key in brackets ([\"a.b\"]). If missing, returns default when connected, or an error naming the key and what exists.",
    "icon": "list-search",
    "name": "Get Item",
    "subclass": "Access",
@@ -379,7 +379,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Data must be a list, dictionary, or text, got a number.",
+    "error": "Data must be a list, dictionary, text, or table, got a number.",
     "facts": {},
     "inputs": {
      "data": 42
@@ -403,7 +403,7 @@
     "number of items"
    ],
    "class": "List",
-   "description": "Returns the number of elements in a list, entries in a dictionary, or visible characters (grapheme clusters) in text, matching Text Length. Use Text Length for other units such as code points or bytes. Empty containers return 0.",
+   "description": "Returns the number of elements in a list, entries in a dictionary, rows in a table, or visible characters (grapheme clusters) in text, matching Text Length. Use Text Length for other units such as code points or bytes. Empty containers return 0.",
    "icon": "ruler-measure-2",
    "name": "Length",
    "subclass": "Measure",

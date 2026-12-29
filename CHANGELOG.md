@@ -5,6 +5,56 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Cleaning, describing, and reshaping table nodes
+
+- Added nine **Table / Transform** nodes:
+  - **Rename Columns**: rename one to eight columns strictly (swaps allowed, duplicate targets error, blank pairs skipped as unfinished).
+  - **Change Column Type**: convert one column to Integer, Float, True/False, Text, Date, or Date and time with error or missing handling, decimal sign, and custom true/false words.
+  - **Missing Values**: fill missing cells (with a value, cell above, cell below, or average) or drop rows with any or all chosen columns missing, reporting skipped columns in the status.
+  - **Remove Duplicates**: keep first, last, or no copy of repeated rows using Group key rules.
+  - **Describe Table**: summarize every column with type, counts, missing, NaN, distinct values, smallest, largest, average, median, and sample standard deviation.
+  - **Append Tables**: stack two to eight tables vertically by column name, preserving visible input numbers when an input is unconnected, with optional table number or name source column.
+  - **Take Rows**: keep first, last, 1-based inclusive range, every n-th, or deterministic seeded random rows in original order.
+  - **Pivot**: turn unique values of a column into new columns with optional calculation (default **None**, erroring on duplicate cells) and collapsible **Limits** section.
+  - **Unpivot**: melt chosen columns (or all others) into `name` and `value` rows with a row limit and strict type checks.
+
+### Group, Join Tables, Table/Array conversion nodes, and table inspection
+
+- Added **Group** and **Join Tables** (**Table / Transform**):
+  - **Group**: group by zero or more columns (empty = one group of the whole table) with up to
+    eight calculations (all 11 aggregates), automatic readable result names, row-count for blank
+    **Count**, and unfinished-result notes in the status.
+  - **Join Tables**: join two tables on up to four pairs of columns (with per-side column
+    drop-downs), all five join kinds, and a folding **Join settings** section for equal-name
+    suffix and row limit (default 10 million rows).
+- Added **Table to Array** and **Array to Table** (**Table / Convert**), with explicit handling
+  of missing cells, exact 64-bit integers, mixed numeric promotion, True/False arrays, and
+  column naming rules.
+- Updated **Length**, **Is Empty**, and **Get Item** to support tables (row count, empty table,
+  column lookup as a list with `None` for missing cells, and row lookup as a dictionary with
+  negative indices).
+
+### Column chooser, Select Columns, Filter Rows, and Sort Rows
+
+- Added column-chooser support via the optional `columns_of` property on `text` and `list`
+  controls (declared in `weave-declaration 2.1-draft` and validated by `weave-lint` rule
+  `WL138`). Connected tables populate searchable, scrollable drop-downs showing each column's
+  name and type, with an **Add all** action for lists. Saved column names stay saved when a
+  table changes and are marked with a tooltip when missing from the connected table. Works in
+  nodes, mirrors, and inspectors, and is visible to agents in `node.describe`.
+- Added three **Table / Transform** nodes:
+  - **Select Columns**: keep (reordering to match the list) or remove chosen columns; an empty
+    list passes all columns through unchanged.
+  - **Filter Rows**: up to eight typed tests joined by **All tests** or **Any test**, with
+    `matched` and `not_matched` outputs holding every row exactly once. Unfinished tests are
+    ignored with a status note instead of failing. Handles missing cells, NaN, `-0.0`/`+0.0`,
+    exact 64-bit integers above 2^53 (and comparisons against fractions like `2.5`), ISO dates
+    and date-times (a bare date reads as midnight), quoted **One of a list** values, and
+    Unicode case-insensitive text matching (including `ß`, `İ`, and Greek final sigma).
+  - **Sort Rows**: stable multi-column sort (up to four columns, ascending or descending) with
+    missing cells last, NaN after all numbers, `-0.0` equal to `+0.0`, chunked cancellation
+    support for large tables, and optional Unicode case-insensitive text sorting.
+
 ### Shared table type and table repairs
 
 - Moved the native table type to `weave-core` as `weave_core::table::Table` (renaming the

@@ -253,7 +253,7 @@ fn item_count_measures_list_dict_and_unicode_text() {
     assert_eq!(run("ItemCount", &[("data", Value::str(""))]).0["length"], Value::Int(0));
     assert_eq!(run("ItemCount", &[("data", Value::str("café👋"))]).0["length"], Value::Int(5));
     let err = run_err("ItemCount", &[("data", Value::Int(42))]);
-    assert!(err.contains("list, dictionary, or text"), "{err}");
+    assert!(err.contains("list, dictionary, text, or table"), "{err}");
 }
 
 #[test]

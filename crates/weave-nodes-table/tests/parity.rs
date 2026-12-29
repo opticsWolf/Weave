@@ -61,12 +61,59 @@ fn as_json(f: &Frame) -> Json {
 fn saved_state_matches_the_v6_manifest() {
     let manifest: Json = serde_json::from_str(MANIFEST).unwrap();
     let kinds = weave_nodes_table::kinds();
-    assert_eq!(kinds, ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView"]);
-    let decls: Vec<_> = kinds.iter().map(|k| (*weave_nodes_table::declaration(k)).clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "AppendTables",
+            "ArrayToTable",
+            "ChangeColumnType",
+            "CsvReader",
+            "CsvWriter",
+            "DescribeTable",
+            "ExcelReader",
+            "ExcelWriter",
+            "FilterRows",
+            "Group",
+            "JoinTables",
+            "MissingValues",
+            "Pivot",
+            "RemoveDuplicates",
+            "RenameColumns",
+            "SelectColumns",
+            "SortRows",
+            "TableToArray",
+            "TableView",
+            "TakeRows",
+            "Unpivot",
+        ]
+    );
+    let v6_kinds = ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView"];
+    let decls: Vec<_> = v6_kinds.iter().map(|k| (*weave_nodes_table::declaration(k)).clone()).collect();
     for d in &decls {
         let recorded = manifest["classes"][&d.kind]["declaration_signature"].as_str();
         assert_eq!(recorded, Some(d.signature().as_str()), "{}: declaration signature", d.kind);
         assert_eq!(d.state.signature, d.signature(), "{}: the exported signature is V6's", d.kind);
+    }
+    for k in [
+        "AppendTables",
+        "ArrayToTable",
+        "ChangeColumnType",
+        "DescribeTable",
+        "FilterRows",
+        "Group",
+        "JoinTables",
+        "MissingValues",
+        "Pivot",
+        "RemoveDuplicates",
+        "RenameColumns",
+        "SelectColumns",
+        "SortRows",
+        "TableToArray",
+        "TakeRows",
+        "Unpivot",
+    ] {
+        let d = weave_nodes_table::declaration(k);
+        assert_eq!(d.state.signature, d.signature(), "{k}: declaration signature");
     }
     let findings = check_manifest(&manifest, &decls, &Options::default()).unwrap();
     let ours: Vec<_> = findings
@@ -101,9 +148,11 @@ fn the_reader_reads_a_sheet_as_polars_does() {
         assert_eq!(
             status(&displays),
             format!(
-                "fixture.xlsx [{shown}]: {} rows x {} columns. Sheets: Data, Second.",
+                "fixture.xlsx [{shown}]: {} {} x {} {}. Sheets: Data, Second.",
                 df.height(),
-                df.width()
+                if df.height() == 1 { "row" } else { "rows" },
+                df.width(),
+                if df.width() == 1 { "column" } else { "columns" }
             )
         );
         assert_eq!(out["sheets"].to_json().unwrap(), serde_json::json!(["Data", "Second"]));
@@ -240,7 +289,7 @@ fn the_table_shows_a_frame_and_its_size() {
     m.insert("a".to_string(), Value::list(vec![Value::Int(1), Value::Float(2.5)]));
     let (_, displays) = run("TableView", inputs(&[("table", Value::map(m))]));
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
-    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 1 cols".into()));
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 1 col".into()));
 }
 
 #[test]
@@ -260,7 +309,7 @@ fn the_table_shows_arrays_and_rejects_unreadable_values() {
     let vec1 = Array::from_vec(vec![2.0f64, -3.5, 4.0], vec![3]).unwrap();
     let (_, displays) = run("TableView", inputs(&[("table", Value::Array(Arc::new(vec1)))]));
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
-    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 col".into()));
     let Value::Array(a) = &shown["table_data"] else { panic!("kept as array") };
     assert_eq!((a.cell_text(0, 0).as_str(), a.cell_text(1, 0).as_str()), ("2", "-3.5"));
 
@@ -312,7 +361,7 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
         inputs(&[("table", Value::list(vec![Value::Int(1), Value::Int(big), Value::None]))]),
     );
     let shown: std::collections::HashMap<_, _> = displays.into_iter().collect();
-    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
+    assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 col".into()));
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
     assert_eq!(t.columns(), vec!["column_1"]);

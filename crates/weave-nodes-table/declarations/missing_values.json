@@ -1,0 +1,232 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "list",
+    "default": [],
+    "description": "Columns to check or repair. When empty, all columns are used.",
+    "kind": "list",
+    "label": "Columns",
+    "name": "columns",
+    "persisted": true,
+    "placeholder": "All columns",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "fill_value",
+    "description": "How to handle missing cells (NaN is not treated as missing).",
+    "kind": "choice",
+    "label": "Action",
+    "name": "action",
+    "options": [
+     {
+      "doc": "Fill missing cells with the value below, parsed by each column's type.",
+      "label": "Fill with a value",
+      "value": "fill_value"
+     },
+     {
+      "doc": "Fill missing cells with the nearest present cell above.",
+      "label": "Fill with the cell above",
+      "value": "fill_above"
+     },
+     {
+      "doc": "Fill missing cells with the nearest present cell below.",
+      "label": "Fill with the cell below",
+      "value": "fill_below"
+     },
+     {
+      "doc": "Fill missing cells in numeric columns with the column average.",
+      "label": "Fill with the average",
+      "value": "fill_mean"
+     },
+     {
+      "doc": "Remove rows where any of the chosen columns is missing.",
+      "label": "Drop rows with any missing cell",
+      "value": "drop_any"
+     },
+     {
+      "doc": "Remove rows where all of the chosen columns are missing.",
+      "label": "Drop rows where all are missing",
+      "value": "drop_all"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "",
+    "description": "Value to write into missing cells (parsed by each column's type).",
+    "kind": "text",
+    "label": "Value",
+    "name": "value",
+    "persisted": true,
+    "placeholder": "Replacement value",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "action",
+     "values": [
+      "fill_value"
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "point",
+    "description": "Decimal sign used when parsing the replacement value for Float columns.",
+    "kind": "choice",
+    "label": "Decimal sign",
+    "name": "decimal",
+    "options": [
+     {
+      "doc": "Use point (.) as the decimal sign.",
+      "label": "Point (.)",
+      "value": "point"
+     },
+     {
+      "doc": "Use comma (,) as the decimal sign.",
+      "label": "Comma (,)",
+      "value": "comma"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "action",
+     "values": [
+      "fill_value"
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Cells filled or rows dropped, and any columns skipped.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1, null, 3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "a": [1, 1, 3]
+     }
+    },
+    "params": {
+     "columns": ["a"],
+     "action": "fill_above"
+    },
+    "title": "Fill missing cell with the value above"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1, null, 3],
+      "b": [10, 20, null]
+     }
+    },
+    "outputs": {
+     "table": {
+      "a": [1],
+      "b": [10]
+     }
+    },
+    "params": {
+     "columns": [],
+     "action": "drop_any"
+    },
+    "title": "Drop rows with any missing cell"
+   },
+   {
+    "error": "Cannot fill column \"a\" (Integer): value \"oops\" is not a valid integer.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1, null]
+     }
+    },
+    "params": {
+     "columns": ["a"],
+     "action": "fill_value",
+     "value": "oops"
+    },
+    "title": "Unparseable fill value returns an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "MissingValues",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "missing",
+    "null",
+    "fill null",
+    "dropna",
+    "fillna",
+    "impute"
+   ],
+   "class": "Table",
+   "description": "Fills missing cells with a value, the cell above, the cell below, or the column average, or drops rows with any or all chosen columns missing. NaN is not treated as missing. Columns without missing cells are left untouched.",
+   "icon": "eraser",
+   "name": "Missing Values",
+   "subclass": "Transform",
+   "summary": "Fill missing cells or drop rows with missing cells.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "missing",
+    "null",
+    "fill",
+    "drop",
+    "clean"
+   ],
+   "title": "Missing Values",
+   "version": 1
+  },
+  "module": "weave_nodes_table::missing_values",
+  "native_kernel": "MissingValues",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to clean missing cells from.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with missing cells filled or rows dropped.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a4415f11f31ae6eb1d0c39abc9b7cf9af23a826ba8d805a902a34f96aa95ab30"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

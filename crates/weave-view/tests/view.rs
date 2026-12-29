@@ -623,6 +623,56 @@ fn list_rows_hold_their_items_as_text() {
 }
 
 #[test]
+fn column_chooser_fields_read_columns_from_display_and_flag_missing_names() {
+    use weave_view::form::ColumnChoice;
+    let rows = vec![
+        json!({"kind": "text", "name": "col", "label": "Column", "columns_of": "table", "default": "price"}),
+        json!({"kind": "list", "name": "cols", "label": "Columns", "columns_of": "table", "default": ["id", "price"]}),
+    ];
+    let form = Form::from_rows(&rows);
+    // No table yet: saved names are kept without any error mark.
+    assert!(form.get("col").unwrap().is_column_chooser());
+    assert!(form.get("cols").unwrap().is_column_chooser());
+    assert_eq!(form.get("col").unwrap().missing_column_message("price"), None);
+    assert_eq!(form.get("col").unwrap().column_choices, None);
+
+    // Table arrives: valid column clears, missing column reports a message while keeping saved value.
+    let displays = std::collections::BTreeMap::from([
+        ("col".to_string(), json!([{"name": "id", "type": "Integer"}, {"name": "total", "type": "Float"}])),
+        ("cols".to_string(), json!([{"name": "id", "type": "Integer"}, {"name": "total", "type": "Float"}])),
+    ]);
+    let form = form.with_displays(&displays, 1);
+    let col = form.get("col").unwrap();
+    assert_eq!(col.value, json!("price"));
+    assert_eq!(col.missing_column_message("id"), None);
+    assert_eq!(col.missing_column_message("price").as_deref(), Some("The table has no column \"price\"."));
+    assert_eq!(
+        col.column_choices.as_deref().map(Vec::as_slice),
+        Some(
+            &[
+                ColumnChoice { name: "id".into(), dtype: "Integer".into() },
+                ColumnChoice { name: "total".into(), dtype: "Float".into() },
+            ][..],
+        )
+    );
+
+    // Clearing the display (null) restores the no-table state.
+    let cleared = std::collections::BTreeMap::from([("col".to_string(), json!(null))]);
+    let form = form.with_displays(&cleared, 2);
+    assert_eq!(form.get("col").unwrap().column_choices, None);
+    assert_eq!(form.get("col").unwrap().missing_column_message("price"), None);
+
+    // Empty array means a table ran with zero columns: saved name IS missing.
+    let empty = std::collections::BTreeMap::from([("col".to_string(), json!([]))]);
+    let form = form.with_displays(&empty, 3);
+    assert_eq!(form.get("col").unwrap().column_choices.as_deref().map(Vec::as_slice), Some(&[][..]));
+    assert_eq!(
+        form.get("col").unwrap().missing_column_message("price").as_deref(),
+        Some("The table has no column \"price\".")
+    );
+}
+
+#[test]
 fn a_list_with_a_mode_adds_through_that_dialog() {
     let rows = vec![json!({"kind": "list", "name": "roots", "mode": "folder", "default": []})];
     let form = Form::from_rows(&rows);

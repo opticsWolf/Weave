@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use weave_core::table::{Column, Table, canonical_float_bits, normalize_column_names};
 
-use crate::group::{FastBuildHasher, FastHasher, check_cancel, friendly_dtype};
+use crate::group::{FastBuildHasher, FastHasher, check_cancel, gather_rows};
 
 /// Default maximum number of rows a join may produce.
 pub const DEFAULT_MAX_JOIN_ROWS: usize = 10_000_000;
@@ -177,8 +177,8 @@ fn check_pair_types(l_name: &str, l_col: &Column, r_name: &str, r_col: &Column) 
         (Column::Int(_), Column::Float(_)) | (Column::Float(_), Column::Int(_)) => Ok(PairKind::IntFloat),
         _ => Err(format!(
             "Cannot join column {l_name:?} ({}) with column {r_name:?} ({}): types do not match.",
-            friendly_dtype(l_col),
-            friendly_dtype(r_col)
+            l_col.type_label(),
+            r_col.type_label()
         )),
     }
 }
@@ -572,27 +572,6 @@ fn probe_multi(
     Ok((counter, index.next))
 }
 
-fn gather_optional(col: &Column, indices: &[usize], cancelled: &dyn Fn() -> bool) -> Result<Column, String> {
-    macro_rules! go {
-        ($v:expr, $wrap:expr) => {{
-            let mut out = Vec::with_capacity(indices.len());
-            for (i, &idx) in indices.iter().enumerate() {
-                check_cancel(i, cancelled)?;
-                out.push(if idx == usize::MAX { None } else { $v[idx].clone() });
-            }
-            Ok($wrap(out))
-        }};
-    }
-    match col {
-        Column::Int(v) => go!(v, Column::Int),
-        Column::Float(v) => go!(v, Column::Float),
-        Column::Bool(v) => go!(v, Column::Bool),
-        Column::Str(v) => go!(v, Column::Str),
-        Column::Date(v) => go!(v, Column::Date),
-        Column::Datetime(v) => go!(v, Column::Datetime),
-    }
-}
-
 fn coalesce_same_type(
     left_col: &Column,
     right_col: &Column,
@@ -650,8 +629,8 @@ fn coalesce_full_int_float(
                         format!(
                             "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) as Float: \
                              integer {i} cannot be represented exactly as a float.",
-                            friendly_dtype(left_col),
-                            friendly_dtype(right_col)
+                            left_col.type_label(),
+                            right_col.type_label()
                         )
                     })?),
                     None => None,
@@ -666,8 +645,8 @@ fn coalesce_full_int_float(
                         format!(
                             "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) as Float: \
                              integer {i} cannot be represented exactly as a float.",
-                            friendly_dtype(left_col),
-                            friendly_dtype(right_col)
+                            left_col.type_label(),
+                            right_col.type_label()
                         )
                     })?),
                     None => None,
@@ -792,7 +771,7 @@ pub fn join_tables(
     if kind == JoinKind::Anti {
         let mut out_cols = Vec::with_capacity(left.width());
         for l_col in left.columns() {
-            out_cols.push(Arc::new(gather_optional(l_col, &plan.left_rows, cancelled)?));
+            out_cols.push(Arc::new(gather_rows(l_col, &plan.left_rows, cancelled)?));
         }
         let table = Table::from_columns(left.names().to_vec(), out_cols)?;
         return Ok(JoinResult {
@@ -819,9 +798,9 @@ pub fn join_tables(
             let r_name = &right.names()[ri];
             match kind {
                 JoinKind::Inner | JoinKind::Left | JoinKind::Anti => {
-                    gather_optional(l_col, &plan.left_rows, cancelled)?
+                    gather_rows(l_col, &plan.left_rows, cancelled)?
                 }
-                JoinKind::Right => gather_optional(r_col, &plan.right_rows, cancelled)?,
+                JoinKind::Right => gather_rows(r_col, &plan.right_rows, cancelled)?,
                 JoinKind::Full => {
                     if pk == PairKind::IntFloat {
                         coalesce_full_int_float(
@@ -839,7 +818,7 @@ pub fn join_tables(
                 }
             }
         } else {
-            gather_optional(l_col, &plan.left_rows, cancelled)?
+            gather_rows(l_col, &plan.left_rows, cancelled)?
         };
         out_cols.push(Arc::new(col));
     }
@@ -854,7 +833,7 @@ pub fn join_tables(
             r_name.clone()
         };
         raw_names.push(name);
-        out_cols.push(Arc::new(gather_optional(r_col, &plan.right_rows, cancelled)?));
+        out_cols.push(Arc::new(gather_rows(r_col, &plan.right_rows, cancelled)?));
     }
 
     let (names, _, _) = normalize_column_names(raw_names);
@@ -957,7 +936,7 @@ mod tests {
             let cols = left
                 .columns()
                 .iter()
-                .map(|c| Arc::new(gather_optional(c, &left_rows, &never_cancelled).unwrap()))
+                .map(|c| Arc::new(gather_rows(c, &left_rows, &never_cancelled).unwrap()))
                 .collect();
             return JoinResult {
                 table: Table::from_columns(left.names().to_vec(), cols).unwrap(),
@@ -979,9 +958,9 @@ mod tests {
                 let rc = &right.columns()[ri];
                 match kind {
                     JoinKind::Inner | JoinKind::Left | JoinKind::Anti => {
-                        gather_optional(lc, &left_rows, &never_cancelled).unwrap()
+                        gather_rows(lc, &left_rows, &never_cancelled).unwrap()
                     }
-                    JoinKind::Right => gather_optional(rc, &right_rows, &never_cancelled).unwrap(),
+                    JoinKind::Right => gather_rows(rc, &right_rows, &never_cancelled).unwrap(),
                     JoinKind::Full => {
                         if matches!(
                             (lc.as_ref(), rc.as_ref()),
@@ -1003,7 +982,7 @@ mod tests {
                     }
                 }
             } else {
-                gather_optional(lc, &left_rows, &never_cancelled).unwrap()
+                gather_rows(lc, &left_rows, &never_cancelled).unwrap()
             };
             cols.push(Arc::new(c));
         }
@@ -1012,7 +991,7 @@ mod tests {
                 continue;
             }
             raw_names.push(if l_names.contains(rn.as_str()) { format!("{rn}{suffix}") } else { rn.clone() });
-            cols.push(Arc::new(gather_optional(rc, &right_rows, &never_cancelled).unwrap()));
+            cols.push(Arc::new(gather_rows(rc, &right_rows, &never_cancelled).unwrap()));
         }
         let (names, _, _) = normalize_column_names(raw_names);
         JoinResult {

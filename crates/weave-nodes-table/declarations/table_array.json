@@ -1,0 +1,337 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "list",
+    "default": [],
+    "description": "Columns to include in the array, in order. Leave empty to include all columns.",
+    "kind": "list",
+    "label": "Columns",
+    "name": "columns",
+    "persisted": true,
+    "placeholder": "All columns",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "error",
+    "description": "How to handle missing cells. Choosing Replace with NaN on an Integer column produces a Float array.",
+    "kind": "choice",
+    "label": "Missing cells",
+    "name": "missing",
+    "options": [
+     {
+      "doc": "Stop with an error that names the column and row.",
+      "label": "Stop with an error",
+      "value": "error"
+     },
+     {
+      "doc": "Replace missing cells with NaN (converts Integer columns to a Float array).",
+      "label": "Replace with NaN",
+      "value": "nan"
+     },
+     {
+      "doc": "Replace missing cells with the value typed below.",
+      "label": "Replace with a value",
+      "value": "value"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "",
+    "description": "Replacement value for missing cells (parsed by the array type: number or true/false).",
+    "kind": "text",
+    "label": "Replacement value",
+    "name": "fill_value",
+    "persisted": true,
+    "placeholder": "0 or true",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "missing",
+     "values": [
+      "value"
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Output array shape and type.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1, 2],
+      "b": [3, 4]
+     }
+    },
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [1, 3, 2, 4],
+       "dtype": "int64",
+       "shape": [2, 2]
+      }
+     }
+    },
+    "params": {
+     "columns": ["a", "b"],
+     "missing": "error"
+    },
+    "title": "Convert two Integer columns to a 2-D array"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "x": [1, 2, 3],
+      "y": [4, 5, 6]
+     }
+    },
+    "outputs": {
+     "array": {
+      "__array__": {
+       "data": [1, 2, 3],
+       "dtype": "int64",
+       "shape": [3]
+      }
+     }
+    },
+    "params": {
+     "columns": ["x"],
+     "missing": "error"
+    },
+    "title": "Convert one column to a 1-D array"
+   },
+   {
+    "error": "Cannot convert column \"name\" (Text) to an array. Only Integer, Float, and True/False columns are supported.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "name": ["Alice"]
+     }
+    },
+    "params": {
+     "columns": [],
+     "missing": "error"
+    },
+    "title": "Text column errors"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TableToArray",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "table to array",
+    "dataframe to array",
+    "to ndarray",
+    "matrix"
+   ],
+   "class": "Table",
+   "description": "Converts selected columns of a table into a 1-D array (one column) or a 2-D array (multiple columns, rows as rows). Empty column list uses all columns. Integer stays Integer, Integer with Float gives Float (erroring if an integer cannot be held exactly), and True/False stays True/False (cannot mix with numbers). Text, Date, and Date and time columns are errors. Replacing missing cells with NaN on an Integer column gives a Float array.",
+   "icon": "layout-grid",
+   "name": "Table to Array",
+   "subclass": "Convert",
+   "summary": "Convert numeric or True/False table columns to an array.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "array",
+    "convert",
+    "matrix"
+   ],
+   "title": "Table to Array",
+   "version": 1
+  },
+  "module": "weave_nodes_table::array_table",
+  "native_kernel": "TableToArray",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose columns to convert.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "1-D (single column) or 2-D (multiple columns) array.",
+     "name": "array",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:dfe294c0e56fe32cbf9ac5e353cafc52f71e072d69aaabbff24fa2c339de86aa"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "list",
+    "default": [],
+    "description": "Names for the table columns, in order. Fewer names are filled up as column_3, etc.; blank or duplicate names follow the table naming rule; more names than columns is an error.",
+    "kind": "list",
+    "label": "Column names",
+    "name": "names",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for an array",
+    "description": "Size and type of the resulting table.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "array": {
+      "__array__": {
+       "data": [1, 2, 3, 4],
+       "dtype": "int64",
+       "shape": [2, 2]
+      }
+     }
+    },
+    "outputs": {
+     "table": {
+      "x": [1, 3],
+      "y": [2, 4]
+     }
+    },
+    "params": {
+     "names": ["x", "y"]
+    },
+    "title": "Convert a 2-D array into a named table"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "array": {
+      "__array__": {
+       "data": [10, 20],
+       "dtype": "int64",
+       "shape": [2]
+      }
+     }
+    },
+    "outputs": {
+     "table": {
+      "score": [10, 20]
+     }
+    },
+    "params": {
+     "names": ["score"]
+    },
+    "title": "Convert a 1-D array into a one-column table"
+   },
+   {
+    "error": "Too many column names: got 3, but the array has only 2 columns.",
+    "facts": {},
+    "inputs": {
+     "array": {
+      "__array__": {
+       "data": [1, 2],
+       "dtype": "int64",
+       "shape": [1, 2]
+      }
+     }
+    },
+    "params": {
+     "names": ["a", "b", "c"]
+    },
+    "title": "More names than columns errors"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ArrayToTable",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "array to table",
+    "array to dataframe",
+    "from ndarray",
+    "matrix to table"
+   ],
+   "class": "Table",
+   "description": "Converts a 1-D array into a one-column table or a 2-D array into a table with one column per array column. Uses the same conversion as array-to-table wires. Missing names are filled up (column_3, etc.), blank or duplicate names follow the table naming rule, and more names than columns is an error. Arrays with more than two dimensions are errors naming the shape.",
+   "icon": "table-import",
+   "name": "Array to Table",
+   "subclass": "Convert",
+   "summary": "Convert a 1-D or 2-D array into a table.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "array",
+    "convert"
+   ],
+   "title": "Array to Table",
+   "version": 1
+  },
+  "module": "weave_nodes_table::array_table",
+  "native_kernel": "ArrayToTable",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D or 2-D array to convert.",
+     "name": "array",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with one column (1-D) or one column per array column (2-D).",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:31fa2268d7df05f385d9916f34678b0bfa724d239ec1a19956100c9f816cbf36"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ }
+]

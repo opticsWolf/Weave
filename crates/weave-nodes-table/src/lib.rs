@@ -28,15 +28,49 @@ use weave_core::table::{
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
+pub mod append_tables;
+pub mod array_table;
+pub mod change_column_type;
+pub mod clean;
 pub mod csv_io;
+pub mod describe;
+pub mod describe_table;
 pub mod excel;
+pub mod filter_rows;
 pub mod group;
+pub mod group_node;
 pub mod join;
+pub mod join_node;
+pub mod missing_values;
+pub mod pivot;
+pub mod remove_duplicates;
+pub mod rename_columns;
+pub mod reshape;
+pub mod select_columns;
+pub mod sort_rows;
+pub(crate) mod table_node;
+pub mod take_rows;
+pub mod unpivot;
 
 const DECLARATIONS: &[&str] = &[
+    include_str!("../declarations/append_tables.json"),
+    include_str!("../declarations/change_column_type.json"),
     include_str!("../declarations/csv.json"),
+    include_str!("../declarations/describe_table.json"),
     include_str!("../declarations/excel.json"),
+    include_str!("../declarations/filter_rows.json"),
+    include_str!("../declarations/missing_values.json"),
+    include_str!("../declarations/pivot.json"),
+    include_str!("../declarations/remove_duplicates.json"),
+    include_str!("../declarations/rename_columns.json"),
+    include_str!("../declarations/group.json"),
+    include_str!("../declarations/join_tables.json"),
+    include_str!("../declarations/select_columns.json"),
+    include_str!("../declarations/sort_rows.json"),
+    include_str!("../declarations/table_array.json"),
     include_str!("../declarations/tableview.json"),
+    include_str!("../declarations/take_rows.json"),
+    include_str!("../declarations/unpivot.json"),
 ];
 
 fn table() -> &'static HashMap<String, Arc<Declaration>> {
@@ -86,8 +120,36 @@ pub(crate) fn entry<K: Kernel + Default + 'static>(kind: &'static str) -> Entry 
 pub fn entries() -> Vec<Entry> {
     let mut out = csv_io::entries();
     out.extend(excel::entries());
+    out.extend(select_columns::entries());
+    out.extend(filter_rows::entries());
+    out.extend(group_node::entries());
+    out.extend(join_node::entries());
+    out.extend(sort_rows::entries());
+    out.extend(rename_columns::entries());
+    out.extend(change_column_type::entries());
+    out.extend(missing_values::entries());
+    out.extend(remove_duplicates::entries());
+    out.extend(describe_table::entries());
+    out.extend(append_tables::entries());
+    out.extend(take_rows::entries());
+    out.extend(pivot::entries());
+    out.extend(unpivot::entries());
+    out.extend(array_table::entries());
     out.push(entry::<TableView>("TableView"));
     out
+}
+
+/// Dynamic structure JSON for a table node (*kind*) with *facts*.
+pub fn structure(kind: &str, facts: &serde_json::Value) -> serde_json::Value {
+    match kind {
+        "FilterRows" => filter_rows::filter_structure(facts),
+        "Group" => group_node::group_structure(facts),
+        "JoinTables" => join_node::join_structure(facts),
+        "SortRows" => sort_rows::sort_structure(facts),
+        "RenameColumns" => rename_columns::rename_structure(facts),
+        "AppendTables" => append_tables::append_structure(facts),
+        _ => serde_json::json!({"inputs": [], "outputs": [], "controls": []}),
+    }
 }
 
 /// The Polars suite's kernels added to *catalog*.
@@ -495,12 +557,14 @@ pub fn columns_map(f: &Table) -> IndexMap<String, Value> {
 
 fn array_shape_text(a: &weave_core::array::Array) -> String {
     let (rows, cols) = a.grid();
+    let base =
+        format!("{} × {}", table_node::plural(rows, "row", "rows"), table_node::plural(cols, "col", "cols"));
     match a.shape() {
-        [] => "scalar (1 row × 1 col)".into(),
-        [_] | [_, _] => format!("{rows} rows × {cols} cols"),
+        [] => format!("scalar ({base})"),
+        [_] | [_, _] => base,
         shape => {
             let dims = shape.iter().map(usize::to_string).collect::<Vec<_>>().join("×");
-            format!("{rows} rows × {cols} cols (shape {dims})")
+            format!("{base} (shape {dims})")
         }
     }
 }
@@ -586,7 +650,14 @@ impl Kernel for TableView {
                 } else if let Value::Opaque(o) = v
                     && let Some(src) = o.as_table()
                 {
-                    (format!("{} rows × {} cols", src.rows(), src.columns().len()), v.clone())
+                    (
+                        format!(
+                            "{} × {}",
+                            table_node::plural(src.rows(), "row", "rows"),
+                            table_node::plural(src.columns().len(), "col", "cols")
+                        ),
+                        v.clone(),
+                    )
                 } else {
                     let native = v.native();
                     match &native {

@@ -87,6 +87,7 @@ pub mod app_shell;
 pub mod canvas_pane;
 pub mod chart;
 pub mod chart_view;
+mod column_picker;
 pub mod dock;
 pub mod edit_buffer;
 pub mod file;

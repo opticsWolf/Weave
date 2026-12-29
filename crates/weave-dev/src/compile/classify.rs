@@ -113,6 +113,10 @@ const ARRAY_SHAPE_KINDS: &[&str] = &[
     "ZScoreFilter",
 ];
 
+/// The same for `weave_nodes_table::structure`.
+const TABLE_SHAPE_KINDS: &[&str] =
+    &["AppendTables", "FilterRows", "Group", "JoinTables", "RenameColumns", "SortRows"];
+
 // --- the class table ---------------------------------------------------------
 
 /// A node's ports as `(name, datatype)` pairs, in declaration order.
@@ -219,6 +223,9 @@ fn dynamic_ports(info: &ClassInfo, facts: &Json) -> Option<(Ports, Ports)> {
         Suite::Stdlib if STDLIB_SHAPE_KINDS.contains(&info.kind) => weave_stdlib::structure(info.kind, facts),
         Suite::Array if ARRAY_SHAPE_KINDS.contains(&info.kind) => {
             weave_nodes_array::structure(info.kind, facts)
+        }
+        Suite::Table if TABLE_SHAPE_KINDS.contains(&info.kind) => {
+            weave_nodes_table::structure(info.kind, facts)
         }
         _ => return None,
     };

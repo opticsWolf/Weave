@@ -78,12 +78,17 @@ fn every_dynamic_class_has_a_shape_builder() {
         let known = match info.suite {
             Suite::Stdlib => STDLIB_SHAPE_KINDS,
             Suite::Array => ARRAY_SHAPE_KINDS,
+            Suite::Table => TABLE_SHAPE_KINDS,
             other => panic!("{} is dynamic in {other:?}, which has no shape builder", info.kind),
         };
         assert!(known.contains(&info.kind), "{} is missing from its shape list", info.kind);
     }
     // ... and the lists hold nothing stale.
-    for (suite, known) in [(Suite::Stdlib, STDLIB_SHAPE_KINDS), (Suite::Array, ARRAY_SHAPE_KINDS)] {
+    for (suite, known) in [
+        (Suite::Stdlib, STDLIB_SHAPE_KINDS),
+        (Suite::Array, ARRAY_SHAPE_KINDS),
+        (Suite::Table, TABLE_SHAPE_KINDS),
+    ] {
         for kind in known {
             let info =
                 classes().get(*kind).unwrap_or_else(|| panic!("{kind} is listed but no suite declares it"));

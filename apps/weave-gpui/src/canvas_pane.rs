@@ -1609,7 +1609,7 @@ impl CanvasRenderer<'_> {
                     } else {
                         self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
                     };
-                    let column = caption_column(&fields, px(12.0 * z), window);
+                    let column = caption_column(&fields, px(12.0 * z), self.style.font.as_ref(), window);
                     let mut form = div()
                         .absolute()
                         .top(px(top))
@@ -1672,6 +1672,7 @@ impl CanvasRenderer<'_> {
                             extensions: self.extensions,
                             panels: self.panels,
                             font_scale: self.style.font_scale,
+                            font: self.style.font.as_ref(),
                             panel_accent: self.style.panel_accent,
                             edits: &mut *self.edits,
                         };

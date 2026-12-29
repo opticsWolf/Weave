@@ -229,7 +229,7 @@ fn component_stack(
         } else {
             px(paint.cx.global::<lace_widgets::LaceStyle>().font_size)
         };
-        caption_column(&stack_fields, size, paint.window)
+        caption_column(&stack_fields, size, paint.ctx.font, paint.window)
     };
     let mut col = div().flex().flex_col().w_full().min_w_0().gap(px(COLUMN_GAP as f32 * c.k));
     for part in parts {
@@ -334,7 +334,7 @@ fn component_field(
         } else {
             px(paint.cx.global::<lace_widgets::LaceStyle>().font_size)
         };
-        caption_column(std::slice::from_ref(&f), size, paint.window)
+        caption_column(std::slice::from_ref(&f), size, paint.ctx.font, paint.window)
     };
     rows(paint, &f, column)
 }
@@ -672,7 +672,9 @@ fn component_edit(
         }
         Edit::Text => {
             let row = div().w_full().h(px(24.0 * c.k));
-            if f.enabled {
+            if f.is_column_chooser() {
+                row.child(column_picker::column_combo(f, format!("{widget}:combo"), target.setter(emit)))
+            } else if f.enabled {
                 let state = paint.ctx.edits.input_for(c.uid, f, c.place, paint.window, paint.cx);
                 row.child(line_edit(widget.to_string(), &state, true).fill())
             } else {

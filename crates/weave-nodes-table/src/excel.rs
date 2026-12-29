@@ -283,10 +283,12 @@ impl ExcelReader {
         };
         let df = read_excel(&path, &sheet, has_header)?;
         let shown = if sheet.is_empty() { sheets.first().cloned().unwrap_or_default() } else { sheet };
+        let row_word = if df.height() == 1 { "row" } else { "rows" };
+        let col_word = if df.width() == 1 { "column" } else { "columns" };
         ctx.display(
             "status",
             Value::str(format!(
-                "{} [{shown}]: {} rows x {} columns. Sheets: {}.",
+                "{} [{shown}]: {} {row_word} x {} {col_word}. Sheets: {}.",
                 file_name(&path),
                 grouped(df.height()),
                 df.width(),
@@ -438,10 +440,12 @@ impl ExcelWriter {
         let sheet = Some(text(inputs, "sheet")).filter(|s| !s.is_empty()).unwrap_or_else(|| "Sheet1".into());
         let autofit = inputs.get("autofit").is_some_and(py::truthy);
         let used = write_excel(&df, &sheet, &path, autofit)?;
+        let row_word = if df.height() == 1 { "row" } else { "rows" };
+        let col_word = if df.width() == 1 { "column" } else { "columns" };
         ctx.display(
             "status",
             Value::str(format!(
-                "Saved {} rows x {} columns to {} [{sheet}] with {used}.",
+                "Saved {} {row_word} x {} {col_word} to {} [{sheet}] with {used}.",
                 grouped(df.height()),
                 df.width(),
                 file_name(&path)

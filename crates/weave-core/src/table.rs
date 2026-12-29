@@ -94,6 +94,43 @@ pub enum Column {
     Date(Vec<Option<i32>>),
 }
 
+/// The type of a [`Column`], without its cells.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ColumnType {
+    Int,
+    Float,
+    Bool,
+    Str,
+    Datetime,
+    Date,
+}
+
+impl ColumnType {
+    /// The name shown to people.
+    pub fn label(self) -> &'static str {
+        match self {
+            ColumnType::Int => "Integer",
+            ColumnType::Float => "Float",
+            ColumnType::Bool => "True/False",
+            ColumnType::Str => "Text",
+            ColumnType::Datetime => "Date and time",
+            ColumnType::Date => "Date",
+        }
+    }
+
+    /// An empty column of this type with room for *cap* cells.
+    pub fn empty_with_capacity(self, cap: usize) -> Column {
+        match self {
+            ColumnType::Int => Column::Int(Vec::with_capacity(cap)),
+            ColumnType::Float => Column::Float(Vec::with_capacity(cap)),
+            ColumnType::Bool => Column::Bool(Vec::with_capacity(cap)),
+            ColumnType::Str => Column::Str(Vec::with_capacity(cap)),
+            ColumnType::Datetime => Column::Datetime(Vec::with_capacity(cap)),
+            ColumnType::Date => Column::Date(Vec::with_capacity(cap)),
+        }
+    }
+}
+
 impl Column {
     pub fn len(&self) -> usize {
         match self {
@@ -119,6 +156,23 @@ impl Column {
             Column::Datetime(_) => "Datetime(time_unit='ms', time_zone=None)",
             Column::Date(_) => "Date",
         }
+    }
+
+    /// The type of the cells.
+    pub fn column_type(&self) -> ColumnType {
+        match self {
+            Column::Int(_) => ColumnType::Int,
+            Column::Float(_) => ColumnType::Float,
+            Column::Bool(_) => ColumnType::Bool,
+            Column::Str(_) => ColumnType::Str,
+            Column::Datetime(_) => ColumnType::Datetime,
+            Column::Date(_) => ColumnType::Date,
+        }
+    }
+
+    /// The friendly column type name shown to people.
+    pub fn type_label(&self) -> &'static str {
+        self.column_type().label()
     }
 
     pub fn is_null(&self, row: usize) -> bool {
@@ -283,8 +337,19 @@ impl Column {
     }
 }
 
-fn cmp_str_ignore_case(a: &str, b: &str) -> Ordering {
-    a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase))
+/// Case-fold *s* consistently across Sort, Filter, and column search.
+/// Uses `str::to_lowercase` so context-sensitive characters such as Greek
+/// final sigma (`"ΟΔΟΣ"` / `"οδος"`) compare equal.
+pub fn fold_case(s: &str) -> String {
+    s.to_lowercase()
+}
+
+/// Compare two strings ignoring case using the same folding as [`fold_case`].
+pub fn cmp_str_ignore_case(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a.bytes().map(|x| x.to_ascii_lowercase()).cmp(b.bytes().map(|x| x.to_ascii_lowercase()));
+    }
+    fold_case(a).cmp(&fold_case(b))
 }
 
 /// A table: named, typed columns of equal length, with columns shared via
@@ -568,7 +633,46 @@ impl TableSource for Table {
 pub fn shape_text(table: Option<&Table>) -> String {
     match table {
         None => "empty".into(),
-        Some(t) => format!("{} rows × {} cols", t.height(), t.width()),
+        Some(t) => {
+            let r = t.height();
+            let c = t.width();
+            format!(
+                "{r} {} × {c} {}",
+                if r == 1 { "row" } else { "rows" },
+                if c == 1 { "col" } else { "cols" }
+            )
+        }
+    }
+}
+
+/// The display payload describing *table*'s columns (`[{"name", "type"}]`),
+/// or `Value::None` when no table is connected.
+pub fn columns_display(table: Option<&Table>) -> Value {
+    let Some(t) = table else {
+        return Value::None;
+    };
+    let mut items = Vec::with_capacity(t.width());
+    for (name, col) in t.names().iter().zip(t.columns()) {
+        let mut entry = IndexMap::with_capacity(2);
+        entry.insert("name".into(), Value::str(name.as_str()));
+        entry.insert("type".into(), Value::str(col.type_label()));
+        items.push(Value::Map(Arc::new(entry)));
+    }
+    Value::list(items)
+}
+
+/// Send column names and types as displays for all column-chooser controls in
+/// *control_names*. Pass `None` to clear them when no table is connected.
+/// Call this before validating node settings so columns still arrive when a
+/// run ends in an error.
+pub fn publish_columns(
+    ctx: &mut crate::node::Context,
+    control_names: &[impl AsRef<str>],
+    table: Option<&Table>,
+) {
+    let payload = columns_display(table);
+    for name in control_names {
+        ctx.display(name.as_ref(), payload.clone());
     }
 }
 
@@ -1326,5 +1430,51 @@ mod tests {
         assert_eq!(t.columns()[2].value(1), Value::str(""));
         assert!(t.columns()[1].is_null(1));
         assert!(t.columns()[4].is_null(1));
+    }
+
+    #[test]
+    fn publish_columns_sends_names_and_labels_and_clears_when_none() {
+        let t = Table::new(
+            vec!["id".into(), "price".into(), "ok".into(), "name".into(), "day".into(), "when".into()],
+            vec![
+                Column::Int(vec![Some(1)]),
+                Column::Float(vec![Some(2.5)]),
+                Column::Bool(vec![Some(true)]),
+                Column::Str(vec![Some("a".into())]),
+                Column::Date(vec![Some(0)]),
+                Column::Datetime(vec![Some(0)]),
+            ],
+        )
+        .unwrap();
+        let mut ctx = crate::node::Context::new(Arc::new(std::sync::atomic::AtomicBool::new(false)), vec![]);
+        publish_columns(&mut ctx, &["col", "cols"], Some(&t));
+        let find = |c: &crate::node::Context, key: &str| {
+            c.displays().iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        };
+        let Value::List(items) = find(&ctx, "col").unwrap() else {
+            panic!("expected list display");
+        };
+        let got: Vec<(&str, &str)> = items
+            .iter()
+            .map(|v| match v {
+                Value::Map(m) => (m["name"].as_str().unwrap(), m["type"].as_str().unwrap()),
+                _ => panic!("expected map"),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("id", "Integer"),
+                ("price", "Float"),
+                ("ok", "True/False"),
+                ("name", "Text"),
+                ("day", "Date"),
+                ("when", "Date and time"),
+            ]
+        );
+        assert_eq!(find(&ctx, "cols"), find(&ctx, "col"));
+
+        publish_columns(&mut ctx, &["col"], None);
+        assert_eq!(find(&ctx, "col"), Some(Value::None));
     }
 }

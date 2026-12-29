@@ -1,0 +1,128 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Number of columns and rows described.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "n": [1, 2, 3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "column": ["n"],
+      "type": ["Integer"],
+      "rows": [3],
+      "missing": [0],
+      "NaN": [null],
+      "different values": [3],
+      "smallest": ["1"],
+      "largest": ["3"],
+      "average": [2.0],
+      "median": [2.0],
+      "standard deviation": [1.0]
+     }
+    },
+    "params": {},
+    "title": "Describe a single numeric column"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "s": ["b", null, "a"]
+     }
+    },
+    "outputs": {
+     "table": {
+      "column": ["s"],
+      "type": ["Text"],
+      "rows": [3],
+      "missing": [1],
+      "NaN": [null],
+      "different values": [2],
+      "smallest": ["a"],
+      "largest": ["b"],
+      "average": [null],
+      "median": [null],
+      "standard deviation": [null]
+     }
+    },
+    "params": {},
+    "title": "Describe a text column with a missing cell"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "DescribeTable",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "describe",
+    "summary",
+    "profile",
+    "statistics",
+    "schema"
+   ],
+   "class": "Table",
+   "description": "Produces one summary row per column showing its name, type, row count, missing count, NaN count (Float only), distinct values, smallest, largest, average, median, and sample standard deviation.",
+   "icon": "report-analytics",
+   "name": "Describe Table",
+   "subclass": "Transform",
+   "summary": "Summarize every column of a table.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "describe",
+    "summary",
+    "stats",
+    "profile"
+   ],
+   "title": "Describe Table",
+   "version": 1
+  },
+  "module": "weave_nodes_table::describe_table",
+  "native_kernel": "DescribeTable",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to summarize.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Summary table with one row per input column.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:de955e06ab253db62f81d0fbd500d53c74094b79a4f3fa017428349af8ca211b"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

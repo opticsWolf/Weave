@@ -1,0 +1,189 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "keep",
+    "description": "Whether to keep only the chosen columns (in the listed order) or remove them.",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "options": [
+     {
+      "doc": "Keep only the chosen columns, reordered to match the list.",
+      "label": "Keep",
+      "value": "keep"
+     },
+     {
+      "doc": "Remove the chosen columns and keep the rest in their original order.",
+      "label": "Remove",
+      "value": "remove"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "columns_of": "table",
+    "datatype": "list",
+    "default": [],
+    "description": "Columns to keep (in order) or remove. When empty, all columns pass through unchanged.",
+    "kind": "list",
+    "label": "Columns",
+    "name": "columns",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Number of rows and columns passed through.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1, 2],
+      "b": ["x", "y"],
+      "c": [10.0, 20.0]
+     }
+    },
+    "outputs": {
+     "table": {
+      "c": [10.0, 20.0],
+      "a": [1, 2]
+     }
+    },
+    "params": {
+     "mode": "keep",
+     "columns": ["c", "a"]
+    },
+    "title": "Keep and reorder two columns"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1, 2],
+      "b": ["x", "y"],
+      "c": [10.0, 20.0]
+     }
+    },
+    "outputs": {
+     "table": {
+      "a": [1, 2],
+      "c": [10.0, 20.0]
+     }
+    },
+    "params": {
+     "mode": "remove",
+     "columns": ["b"]
+    },
+    "title": "Remove one column"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1],
+      "b": [2]
+     }
+    },
+    "outputs": {
+     "table": {
+      "a": [1],
+      "b": [2]
+     }
+    },
+    "params": {
+     "mode": "keep",
+     "columns": []
+    },
+    "title": "Empty keep list passes all columns"
+   },
+   {
+    "error": "Column \"missing\" does not exist. Available columns: a, b.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1],
+      "b": [2]
+     }
+    },
+    "params": {
+     "mode": "keep",
+     "columns": ["missing"]
+    },
+    "title": "Missing column reports an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "SelectColumns",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "select",
+    "columns",
+    "pick columns",
+    "drop columns",
+    "reorder",
+    "project"
+   ],
+   "class": "Table",
+   "description": "Keeps only the chosen columns in the listed order (reordering them), or removes them while keeping the rest. An empty list passes all columns through unchanged. Missing column names produce an error listing the columns in the table.",
+   "icon": "columns-3",
+   "name": "Select Columns",
+   "subclass": "Transform",
+   "summary": "Keep, remove, or reorder table columns.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "columns",
+    "select",
+    "drop",
+    "reorder"
+   ],
+   "title": "Select Columns",
+   "version": 1
+  },
+  "module": "weave_nodes_table::select_columns",
+  "native_kernel": "SelectColumns",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose columns to keep, remove, or reorder.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with the selected columns in order.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:e0cc06cd25b034547055e8e6508766b047d4c44f6522b18e5b6e1cd58c71dbbc"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]
