@@ -30,6 +30,7 @@ use weave_core::declaration::{
     is_extension_control_kind, is_valid_control_kind,
 };
 
+pub mod bundled_style;
 pub mod examples;
 pub use examples::{bundled_catalog, run_examples, run_examples_with};
 
@@ -113,6 +114,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL152", Severity::Warning, "two nodes in a set show the same name"),
     ("WL153", Severity::Warning, "a bundled kind ends in Node, or its texts name NumPy, Polars or Python"),
     ("WL154", Severity::Warning, "a declaration's meta holds an unknown field that would be dropped"),
+    ("WL155", Severity::Warning, "meta.icon names an icon not found in weave/resources/node_icons"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL180", Severity::Warning, "an unknown capability"),
@@ -142,8 +144,10 @@ pub struct Options {
     /// Port type names the registry knows; `None` skips the check.
     pub known_types: Option<HashSet<String>>,
     /// Agreed bundled classes and groups (`weave_lint/node_classes.json`).
-    /// When `Some`, WL151 and WL153 run.
+    /// When `Some`, WL151, WL153, and bundled style rules run.
     pub classes: Option<BTreeMap<String, Vec<String>>>,
+    /// Override directory for `WL155` icon checks (`weave/resources/node_icons`).
+    pub icons_dir: Option<std::path::PathBuf>,
 }
 
 /// Parse an agreed class/group list (`{"version": 1, "classes": {...}}` or
@@ -956,6 +960,7 @@ fn meta(cx: &mut Ctx<'_>) {
             }
         }
         bundled_naming(cx);
+        bundled_style::check(cx.decl, cx.opts, &mut cx.out);
     }
 }
 

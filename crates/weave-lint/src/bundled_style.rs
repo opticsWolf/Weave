@@ -1,0 +1,168 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Bundled declaration style rules (tier 1), enabled behind `--classes`.
+//!
+//! These rules check Weave's own bundled conventions and do not run on
+//! plugins, which choose their own icons, labels, and naming.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use weave_core::declaration::Declaration;
+
+use crate::{Finding, Options, Severity};
+
+fn push(
+    out: &mut Vec<Finding>,
+    decl: &Declaration,
+    opts: &Options,
+    rule: &str,
+    location: impl Into<String>,
+    message: impl Into<String>,
+    fix: impl Into<String>,
+) {
+    out.push(Finding {
+        rule: rule.into(),
+        severity: Severity::Warning,
+        plugin: opts.plugin.clone(),
+        kind: decl.kind.clone(),
+        location: location.into(),
+        message: message.into(),
+        fix: Some(fix.into()),
+    });
+}
+
+fn find_icons_dir() -> Option<PathBuf> {
+    let start = std::env::current_dir().ok()?;
+    let mut dir: Option<&Path> = Some(&start);
+    for _ in 0..5 {
+        let cur = dir?;
+        let candidate = cur.join("weave").join("resources").join("node_icons");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+        dir = cur.parent();
+    }
+    None
+}
+
+fn read_icon_stems(dir: &Path) -> Option<HashSet<String>> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut stems = HashSet::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            stems.insert(stem.to_string());
+        }
+    }
+    Some(stems)
+}
+
+fn default_icon_stems() -> Option<&'static HashSet<String>> {
+    static CACHE: OnceLock<Option<HashSet<String>>> = OnceLock::new();
+    CACHE.get_or_init(|| find_icons_dir().and_then(|d| read_icon_stems(&d))).as_ref()
+}
+
+/// WL155: `meta.icon` must match an `<icon>.svg` file in `weave/resources/node_icons`.
+pub(crate) fn check_icon(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    let Some(raw) = decl.meta.icon.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    if raw.starts_with(":/") {
+        return;
+    }
+    let stem = raw.strip_suffix(".svg").unwrap_or(raw);
+    let owned;
+    let stems = match &opts.icons_dir {
+        Some(dir) => {
+            owned = read_icon_stems(dir);
+            owned.as_ref()
+        }
+        None => default_icon_stems(),
+    };
+    let Some(stems) = stems else {
+        return;
+    };
+    if !stems.contains(stem) {
+        push(
+            out,
+            decl,
+            opts,
+            "WL155",
+            "meta.icon",
+            format!("icon {raw:?} has no matching {stem}.svg in weave/resources/node_icons"),
+            "use an existing icon stem from weave/resources/node_icons or add the SVG file",
+        );
+    }
+}
+
+/// Run all bundled style checks enabled behind `--classes`.
+pub(crate) fn check(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    check_icon(decl, opts, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lint, parse_classes};
+    use serde_json::json;
+    use weave_core::declaration::{FORMAT, Meta, StateDecl};
+
+    fn opts_with_icons(dir: PathBuf) -> Options {
+        Options {
+            classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()),
+            icons_dir: Some(dir),
+            ..Default::default()
+        }
+    }
+
+    fn base_decl(icon: Option<&str>) -> Declaration {
+        let mut d = Declaration {
+            format: FORMAT.into(),
+            kind: "Sample".into(),
+            meta: Meta {
+                name: Some("Sample".into()),
+                class: Some("Test".into()),
+                subclass: Some("Group".into()),
+                description: Some("A sample node.".into()),
+                icon: icon.map(str::to_string),
+                ..Default::default()
+            },
+            state: StateDecl { api: 1, signature: String::new() },
+            ..Default::default()
+        };
+        d.state.signature = d.signature();
+        d
+    }
+
+    #[test]
+    fn wl155_flags_missing_icon_and_allows_existing_or_resource_icon() {
+        let dir = std::env::temp_dir().join(format!("weave-lint-icons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("chart-line.svg"), "<svg/>").unwrap();
+        let opts = opts_with_icons(dir.clone());
+
+        // Missing icon -> WL155 warning.
+        let bad = lint(&base_decl(Some("no-such-icon")), &opts);
+        assert!(bad.iter().any(|f| f.rule == "WL155" && f.severity == Severity::Warning), "{bad:#?}");
+
+        // Existing icon -> clean (with or without .svg suffix).
+        assert!(lint(&base_decl(Some("chart-line")), &opts).iter().all(|f| f.rule != "WL155"));
+        assert!(lint(&base_decl(Some("chart-line.svg")), &opts).iter().all(|f| f.rule != "WL155"));
+
+        // Resource path or unset icon -> clean.
+        assert!(lint(&base_decl(Some(":/icons/custom.svg")), &opts).iter().all(|f| f.rule != "WL155"));
+        assert!(lint(&base_decl(None), &opts).iter().all(|f| f.rule != "WL155"));
+
+        // Off without --classes.
+        let plugin_opts = Options { icons_dir: Some(dir.clone()), ..Default::default() };
+        assert!(lint(&base_decl(Some("no-such-icon")), &plugin_opts).iter().all(|f| f.rule != "WL155"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
