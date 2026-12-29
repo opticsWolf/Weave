@@ -75,7 +75,7 @@ fn an_unconnected_input_falls_back_to_its_parameter() {
     let e = catalog.get("weave.math.arithmetic").unwrap();
     let n = eng.add_node(&e.spec, (e.make)());
     // A unconnected and without a parameter: "Waiting for input".
-    assert_eq!(eng.request(n, "result").unwrap(), Value::Float(0.0));
+    assert_eq!(eng.request(n, "result").unwrap(), Value::None);
     assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Waiting for input"));
     let c = catalog.get("weave.core.constant").unwrap();
     let a = eng.add_node(&c.spec, (c.make)());
@@ -431,8 +431,20 @@ fn a_graph_saved_by_python_runs_here() {
     eng.run(None);
     assert_eq!(eng.node(ids[2]).unwrap().cached("result"), Value::Float(4.0));
     assert_eq!(eng.node(ids[2]).unwrap().displays()["status"], Value::str("Result: 4.000000"));
-    // And it saves back to what Python wrote.
-    assert_eq!(serial::save(&eng, None).unwrap(), data);
+    // The old Python file saved float ports; loading binds them to the native
+    // kernel's number ports, and saving writes those.
+    let mut expected = data;
+    for node in expected["nodes"].as_array_mut().unwrap() {
+        if matches!(node["class"].as_str(), Some("ScalarMath" | "ScalarFunction")) {
+            for port in node["inputs"].as_array_mut().unwrap() {
+                port[1] = serde_json::json!("number");
+            }
+            for port in node["outputs"].as_array_mut().unwrap() {
+                port[1] = serde_json::json!("number");
+            }
+        }
+    }
+    assert_eq!(serial::save(&eng, None).unwrap(), expected);
 }
 
 // ── a host that gathers inputs and applies results itself (the canvas) ──
@@ -1393,4 +1405,659 @@ mod detached {
         assert_eq!(runs.load(Ordering::SeqCst), 1);
         assert_eq!(DetachedRun { token: "t".into(), run_gen: 3 }.token, "t");
     }
+}
+
+fn typed_source(eng: &mut Engine, ty: &str, value: Value) -> NodeId {
+    let spec = NodeSpec::new("TypedSrc").output("out", ty).param("v", Role::Internal, value);
+    eng.add_node(&spec, Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["v"].clone()))))
+}
+
+#[test]
+fn a_failing_math_node_leaves_downstream_without_a_value() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let f_entry = catalog.get("weave.math.unary").unwrap();
+
+    let a = typed_source(&mut eng, "int", Value::Int(10));
+    let b = typed_source(&mut eng, "int", Value::Int(0));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(div, "Divide").unwrap();
+    let next = eng.add_node(&f_entry.spec, (f_entry.make)());
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.set_param(next, "op", Value::str("abs")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+    eng.connect(div, "result", next, "val", true).unwrap();
+
+    let res = eng.request(next, "result").unwrap();
+    assert_eq!(res, Value::None, "downstream receives None instead of 0.0");
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    let root_err = eng.node(div).unwrap().last_error().unwrap();
+    assert_eq!(root_err.message, "Cannot divide by zero");
+    assert!(!root_err.upstream);
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
+    assert_eq!(eng.node(next).unwrap().state(), NodeState::Error);
+    let next_err = eng.node(next).unwrap().last_error().unwrap();
+    assert_eq!(next_err.message, "No value for val: \"Divide\" failed");
+    assert!(next_err.upstream);
+    assert_eq!(eng.node(next).unwrap().displays()["status"], Value::str(""));
+}
+
+#[test]
+fn scalar_math_division_by_zero_clears_status_instead_of_showing_waiting_for_input() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+
+    let a = typed_source(&mut eng, "int", Value::Int(10));
+    let b = typed_source(&mut eng, "int", Value::Int(2));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+
+    assert_eq!(eng.request(div, "result").unwrap(), Value::Float(5.0));
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str("Result: 5.000000"));
+
+    eng.set_param(b, "v", Value::Int(0)).unwrap();
+    let _ = eng.request(div, "result").unwrap();
+    assert!(!eng.node(div).unwrap().cache_entry("result").unwrap().valid);
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(div).unwrap().last_error().unwrap().message, "Cannot divide by zero");
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
+
+    eng.set_param(b, "v", Value::Int(5)).unwrap();
+    assert_eq!(eng.request(div, "result").unwrap(), Value::Float(2.0));
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str("Result: 2.000000"));
+}
+
+#[test]
+fn upstream_failure_blocks_field_fallback_and_recovers() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let f_entry = catalog.get("weave.math.unary").unwrap();
+
+    let a = typed_source(&mut eng, "int", Value::Int(10));
+    let b = typed_source(&mut eng, "int", Value::Int(2));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(div, "Divide").unwrap();
+    let add = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(add, "Add").unwrap();
+    let tail = eng.add_node(&f_entry.spec, (f_entry.make)());
+    eng.set_title(tail, "Abs").unwrap();
+
+    let one = typed_source(&mut eng, "int", Value::Int(1));
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.set_param(add, "B", Value::Float(1.0)).unwrap();
+    eng.set_param(tail, "op", Value::str("abs")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+    eng.connect(one, "out", add, "A", true).unwrap();
+    eng.connect(div, "result", add, "B", true).unwrap();
+    eng.connect(add, "result", tail, "val", true).unwrap();
+
+    // Works first: 1 + (10 / 2) = 6.0.
+    eng.run(None);
+    assert_eq!(eng.node(tail).unwrap().cached("result"), Value::Float(6.0));
+
+    // Divide fails: Add must NOT fall back to its B field (1.0).
+    eng.set_param(b, "v", Value::Int(0)).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert!(!eng.node(div).unwrap().last_error().unwrap().upstream);
+    assert_eq!(eng.node(add).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(add).unwrap().last_error().unwrap().message, "No value for B: \"Divide\" failed");
+    assert!(eng.node(add).unwrap().last_error().unwrap().upstream);
+    assert!(!eng.node(add).unwrap().cache_entry("result").unwrap().valid);
+    assert_eq!(eng.node(tail).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(tail).unwrap().last_error().unwrap().message, "No value for val: \"Add\" failed");
+    assert!(eng.node(tail).unwrap().last_error().unwrap().upstream);
+
+    // Fix root cause: entire chain recovers by itself with no edit to Add or Abs.
+    eng.set_param(b, "v", Value::Int(5)).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(add).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(tail).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(tail).unwrap().cached("result"), Value::Float(3.0));
+
+    // Same behaviour in run_parallel.
+    eng.set_param(b, "v", Value::Int(0)).unwrap();
+    eng.run_parallel(None, Some(2));
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(add).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(tail).unwrap().state(), NodeState::Error);
+}
+
+#[test]
+fn upstream_failure_edge_cases_defaults_disabled_none_passthrough_cancel_and_host() {
+    let catalog = Catalog::builtin();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+
+    // 1. Node reading a missing input with a default (like get_or("x", 10)) still fails.
+    let mut eng = Engine::new();
+    let a = typed_source(&mut eng, "int", Value::Int(1));
+    let b = typed_source(&mut eng, "int", Value::Int(0));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(div, "Div").unwrap();
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+
+    let default_runs = counter();
+    let dr = default_runs.clone();
+    let def_node = eng.add_node(
+        &NodeSpec::new("WithDefault").input("x", "number").output("out", "int"),
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            dr.fetch_add(1, Ordering::SeqCst);
+            let v = i.get("x").and_then(Value::as_f64).unwrap_or(10.0) as i64;
+            out("out", Value::Int(v))
+        })),
+    );
+    eng.connect(div, "result", def_node, "x", true).unwrap();
+    eng.run(None);
+    assert_eq!(default_runs.load(Ordering::SeqCst), 0, "downstream kernel must not run");
+    assert_eq!(eng.node(def_node).unwrap().last_error().unwrap().message, "No value for x: \"Div\" failed");
+
+    // 2. Host-gathered inputs (prepare_labelled) also fail when upstream failed.
+    let job = eng.prepare_labelled(def_node, ValueMap::new(), None).unwrap().unwrap();
+    eng.finish(job);
+    assert!(eng.node(def_node).unwrap().last_error().unwrap().upstream);
+
+    // 3. prepare_host with an override on the wire bypasses the failed source.
+    let mut overrides = ValueMap::new();
+    overrides.insert("x".into(), Value::Int(42));
+    let mut job = eng.prepare_host(def_node, overrides, "main", None).unwrap().unwrap();
+    job.run();
+    eng.finish(job);
+    assert_eq!(eng.node(def_node).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(def_node).unwrap().cached("out"), Value::Int(42));
+
+    // 4. Two wires from the same failed node fail cleanly on the first input port.
+    let both = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.connect(div, "result", both, "A", true).unwrap();
+    eng.connect(div, "result", both, "B", true).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(both).unwrap().last_error().unwrap().message, "No value for A: \"Div\" failed");
+
+    // 5. Passthrough downstream does NOT turn into Error.
+    let pass = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_state(pass, NodeState::Passthrough).unwrap();
+    eng.connect(div, "result", pass, "A", true).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(pass).unwrap().state(), NodeState::Passthrough);
+    assert!(eng.node(pass).unwrap().last_error().is_none());
+
+    // 6. Disabled source, Normal-None source, and cancelled source still allow fallback.
+    let mut eng2 = Engine::new();
+    let src_disabled = typed_source(&mut eng2, "int", Value::Int(99));
+    eng2.set_state(src_disabled, NodeState::Disabled).unwrap();
+    let src_none = typed_source(&mut eng2, "number", Value::None);
+    let src_cancel = eng2.add_node(
+        &NodeSpec::new("CancelSrc").output("out", "number"),
+        Box::new(FnKernel(|_: &ValueMap, ctx: &mut Context| {
+            ctx.cancel_flag().store(true, Ordering::Relaxed);
+            Err(KernelError::cancelled("Cancelled"))
+        })),
+    );
+    let one = typed_source(&mut eng2, "int", Value::Int(1));
+    for src in [src_disabled, src_none, src_cancel] {
+        let m = eng2.add_node(&m_entry.spec, (m_entry.make)());
+        eng2.set_param(m, "B", Value::Float(7.0)).unwrap();
+        eng2.connect(one, "out", m, "A", true).unwrap();
+        eng2.connect(src, "out", m, "B", true).unwrap();
+        assert_eq!(eng2.request(m, "result").unwrap(), Value::Int(8));
+        assert_eq!(eng2.node(m).unwrap().state(), NodeState::Normal);
+    }
+
+    // 7. Cycle with a failed node terminates cleanly and names the direct neighbour.
+    let mut eng3 = Engine::new();
+    let cyc_a = eng3.add_node(
+        &NodeSpec::new("CycA").input("x", "number").output("y", "number"),
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| Err(KernelError::new("root")))),
+    );
+    eng3.set_title(cyc_a, "CycA").unwrap();
+    let cyc_b = eng3.add_node(
+        &NodeSpec::new("CycB").input("x", "number").output("y", "number"),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("y", i["x"].clone()))),
+    );
+    eng3.connect(cyc_a, "y", cyc_b, "x", true).unwrap();
+    eng3.connect(cyc_b, "y", cyc_a, "x", true).unwrap();
+    eng3.run(None);
+    assert_eq!(eng3.node(cyc_a).unwrap().last_error().unwrap().message, "root");
+    assert_eq!(eng3.node(cyc_b).unwrap().last_error().unwrap().message, "No value for x: \"CycA\" failed");
+}
+
+#[test]
+fn unwritten_displays_reset_on_failure_and_recover_in_pull_and_background_paths() {
+    let make_spec = || {
+        let mut spec = NodeSpec::new("DisplayFail")
+            .input("x", "int")
+            .output("out", "int")
+            .param("fail", Role::Internal, false)
+            .param("status", Role::Display, "Waiting for input")
+            .param("detail", Role::Display, "")
+            .param("content", Role::Display, "")
+            .param("count", Role::Display, 0_i64)
+            .param("kept", Role::Display, "init");
+        spec.params.iter_mut().find(|p| p.name == "kept").unwrap().persist = true;
+        spec
+    };
+    let make_kernel = || {
+        Box::new(FnKernel(|i: &ValueMap, ctx: &mut Context| {
+            if i.get("fail") == Some(&Value::Bool(true)) {
+                ctx.display("detail", "Failed: bad input");
+                return Err(KernelError::new("bad input"));
+            }
+            ctx.display("status", "Shape: (3)");
+            ctx.display("detail", "ok");
+            ctx.display("content", "# Heading");
+            ctx.display("count", Value::Int(7));
+            ctx.display("kept", "keep me");
+            let x = match i.get("x") {
+                Some(Value::Int(v)) => *v,
+                _ => 1,
+            };
+            out("out", Value::Int(x))
+        }))
+    };
+
+    // 1. Pull path: succeed -> fail -> succeed, plus blocked downstream node.
+    let mut eng = Engine::new();
+    eng.events().record_events(true);
+    let n = eng.add_node(&make_spec(), make_kernel());
+    let down = eng.add_node(&make_spec(), make_kernel());
+    eng.connect(n, "out", down, "x", true).unwrap();
+
+    assert_eq!(eng.request(down, "out").unwrap(), Value::Int(1));
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng.node(n).unwrap().displays()["content"], Value::str("# Heading"));
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    let _ = eng.events().take_events();
+
+    eng.set_param(n, "fail", Value::Bool(true)).unwrap();
+    let _ = eng.events().take_events();
+    eng.run(None);
+    let events = eng.events().take_events();
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str(""));
+    assert_eq!(eng.node(n).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng.node(n).unwrap().displays()["count"], Value::Int(0));
+    assert_eq!(eng.node(n).unwrap().displays()["detail"], Value::str("Failed: bad input"));
+    assert_eq!(eng.node(n).unwrap().displays()["kept"], Value::str("keep me"));
+    assert!(events.contains(&Event::Display(n, "status".into())));
+    assert!(events.contains(&Event::Display(n, "content".into())));
+    assert!(events.contains(&Event::Display(n, "count".into())));
+    // Downstream blocked by upstream failure clears unwritten text displays and resets others.
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str(""));
+    assert_eq!(eng.node(down).unwrap().displays()["detail"], Value::str(""));
+    assert_eq!(eng.node(down).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng.node(down).unwrap().displays()["count"], Value::Int(0));
+    assert_eq!(eng.node(down).unwrap().displays()["kept"], Value::str("keep me"));
+    assert!(events.contains(&Event::Display(down, "status".into())));
+
+    eng.set_param(n, "fail", Value::Bool(false)).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str("Shape: (3)"));
+
+    // 2. Background job path with live channel.
+    let mut eng2 = Engine::new();
+    eng2.events().record_events(true);
+    let m = eng2.add_node(&make_spec(), make_kernel());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let run_live =
+        |eng: &mut Engine, id: NodeId, tx: &std::sync::mpsc::Sender<_>, rx: &std::sync::mpsc::Receiver<_>| {
+            let mut job = eng.prepare_live(id, tx.clone()).unwrap().unwrap();
+            std::thread::spawn(move || {
+                job.run();
+                job
+            })
+            .join()
+            .map(|job| {
+                while let Ok(frame) = rx.try_recv() {
+                    let _ = eng.apply_live(&frame);
+                }
+                eng.finish(job);
+            })
+            .unwrap();
+        };
+    run_live(&mut eng2, m, &tx, &rx);
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng2.node(m).unwrap().displays()["content"], Value::str("# Heading"));
+    let _ = eng2.events().take_events();
+
+    eng2.set_param(m, "fail", Value::Bool(true)).unwrap();
+    let _ = eng2.events().take_events();
+    run_live(&mut eng2, m, &tx, &rx);
+    let events = eng2.events().take_events();
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str(""));
+    assert_eq!(eng2.node(m).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng2.node(m).unwrap().displays()["count"], Value::Int(0));
+    assert_eq!(eng2.node(m).unwrap().displays()["detail"], Value::str("Failed: bad input"));
+    assert_eq!(eng2.node(m).unwrap().displays()["kept"], Value::str("keep me"));
+    assert!(events.contains(&Event::Display(m, "status".into())));
+    assert!(events.contains(&Event::Display(m, "content".into())));
+
+    eng2.set_param(m, "fail", Value::Bool(false)).unwrap();
+    run_live(&mut eng2, m, &tx, &rx);
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng2.node(m).unwrap().displays()["detail"], Value::str("ok"));
+}
+
+#[test]
+fn math_number_output_connects_to_float_int_string_and_array_ports() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let big = (1_i64 << 53) + 1;
+
+    let a = typed_source(&mut eng, "int", Value::Int(big));
+    let b = typed_source(&mut eng, "int", Value::Int(1));
+    let add = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.connect(a, "out", add, "A", true).unwrap();
+    eng.connect(b, "out", add, "B", true).unwrap();
+
+    let echo = |ty: &str| NodeSpec::new("Echo").input("x", ty).output("y", ty);
+    let passthrough = |i: &ValueMap, _: &mut Context| out("y", i["x"].clone());
+    let to_int = eng.add_node(&echo("int"), Box::new(FnKernel(passthrough)));
+    let to_float = eng.add_node(&echo("float"), Box::new(FnKernel(passthrough)));
+    let to_str = eng.add_node(&echo("string"), Box::new(FnKernel(passthrough)));
+    let to_arr = eng.add_node(&echo("ndarray"), Box::new(FnKernel(passthrough)));
+
+    eng.connect(add, "result", to_int, "x", true).unwrap();
+    eng.connect(add, "result", to_float, "x", true).unwrap();
+    eng.connect(add, "result", to_str, "x", true).unwrap();
+    eng.connect(add, "result", to_arr, "x", true).unwrap();
+
+    assert!(matches!(eng.request(to_int, "y").unwrap(), Value::Int(x) if x == big + 1));
+    assert!(matches!(eng.request(to_float, "y").unwrap(), Value::Float(_)));
+    assert_eq!(eng.request(to_str, "y").unwrap(), Value::str("9007199254740994"));
+    let Value::Array(arr) = eng.request(to_arr, "y").unwrap() else { panic!("expected 0-d array") };
+    assert_eq!(arr.as_slice::<i64>().unwrap(), &[big + 1]);
+}
+
+#[test]
+fn unwired_b_takes_type_of_a_while_wired_b_keeps_its_type_across_save_and_load() {
+    let catalog = Catalog::builtin();
+    let big = (1_i64 << 53) + 1;
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let c_entry = catalog.get("weave.core.constant").unwrap();
+
+    // Unwired B = 2.0 with integer A gives exact integer result.
+    let mut eng = Engine::new();
+    let a = eng.add_node(&c_entry.spec, (c_entry.make)());
+    let add_unwired = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_param(a, "value", Value::Int(big)).unwrap();
+    eng.set_param(add_unwired, "B", Value::Float(2.0)).unwrap();
+    eng.connect(a, "out", add_unwired, "A", false).unwrap();
+    assert!(matches!(eng.request(add_unwired, "result").unwrap(), Value::Int(x) if x == big + 2));
+    assert_eq!(eng.node(add_unwired).unwrap().displays()["status"], Value::str("Result: 9007199254740995"));
+
+    // Unwired B = 2.0 with float A gives float result.
+    eng.set_param(a, "value", Value::Float(5.0)).unwrap();
+    assert!(matches!(eng.request(add_unwired, "result").unwrap(), Value::Float(x) if x == 7.0));
+
+    // Wired B = 2.0 with integer A keeps float type -> float result.
+    let b_float = eng.add_node(&c_entry.spec, (c_entry.make)());
+    let add_wired = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_param(a, "value", Value::Int(5)).unwrap();
+    eng.set_param(b_float, "value", Value::Float(2.0)).unwrap();
+    eng.connect(a, "out", add_wired, "A", false).unwrap();
+    eng.connect(b_float, "out", add_wired, "B", false).unwrap();
+    assert!(matches!(eng.request(add_wired, "result").unwrap(), Value::Float(x) if x == 7.0));
+
+    // Save and reload keeps Int(5) and Float(2.0) distinct.
+    let saved = serial::save(&eng, None).unwrap();
+    let mut loaded = Engine::new();
+    let (ids, warnings) = serial::load(&mut loaded, &saved, &catalog).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (loaded_a, loaded_unwired, loaded_b, loaded_wired) = (ids[0], ids[1], ids[2], ids[3]);
+    assert!(matches!(loaded.node(loaded_a).unwrap().params()["value"].value, Value::Int(5)));
+    assert!(matches!(loaded.node(loaded_b).unwrap().params()["value"].value, Value::Float(x) if x == 2.0));
+    assert!(matches!(loaded.node(loaded_unwired).unwrap().params()["B"].value, Value::Float(x) if x == 2.0));
+    assert!(matches!(loaded.request(loaded_unwired, "result").unwrap(), Value::Int(7)));
+    assert!(matches!(loaded.request(loaded_wired, "result").unwrap(), Value::Float(x) if x == 7.0));
+
+    // Wired B = Int(2) with integer A gives exact integer result.
+    loaded.set_param(loaded_b, "value", Value::Int(2)).unwrap();
+    assert!(matches!(loaded.request(loaded_wired, "result").unwrap(), Value::Int(7)));
+}
+
+fn build_failing_fanout(
+    wide: bool,
+    downstream_count: usize,
+) -> (Engine, NodeId, Vec<NodeId>, Arc<AtomicUsize>) {
+    let mut eng = Engine::new();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_c = runs.clone();
+    let fail_spec = NodeSpec::new("FailOnce").output("out", "int").param("fail", Role::Internal, true);
+    let fail = eng.add_node(
+        &fail_spec,
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            runs_c.fetch_add(1, Ordering::SeqCst);
+            if i.get("fail") == Some(&Value::Bool(true)) {
+                Err(KernelError::new("boom"))
+            } else {
+                out("out", Value::Int(42))
+            }
+        })),
+    );
+    eng.set_title(fail, "FailOnce").unwrap();
+    let mut down = Vec::with_capacity(downstream_count);
+    let mut prev = fail;
+    for k in 0..downstream_count {
+        let d = eng.add_node(
+            &NodeSpec::new("Pass").input("x", "int").output("out", "int").param("x", Role::Input, 1_i64),
+            Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
+        );
+        eng.set_title(d, &format!("D{k}")).unwrap();
+        let src = if wide { fail } else { prev };
+        eng.connect(src, "out", d, "x", true).unwrap();
+        down.push(d);
+        prev = d;
+    }
+    (eng, fail, down, runs)
+}
+
+#[test]
+fn a_failing_node_runs_once_for_chain_and_wide_graphs_across_all_paths() {
+    for wide in [false, true] {
+        let shape = if wide { "wide" } else { "chain" };
+
+        // 1. evaluate(last)
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        let last = *down.last().unwrap();
+        eng.evaluate(last).unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: evaluate(last)");
+        assert!(eng.node(fail).unwrap().is_dirty(), "{shape}: failed node stays dirty");
+        assert!(eng.node(last).unwrap().is_dirty(), "{shape}: blocked node stays dirty");
+        assert_eq!(eng.node(fail).unwrap().last_error().unwrap().message, "boom");
+        assert!(eng.node(last).unwrap().last_error().unwrap().upstream);
+
+        // 2. evaluate each node in order
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.evaluate(fail).unwrap();
+        for &d in &down {
+            eng.evaluate(d).unwrap();
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: evaluate each in order");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+
+        // 3. run(None) and a second run(None)
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.run(None);
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: first run(None)");
+        eng.run(None);
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "{shape}: second run(None) retries once more");
+
+        // Changing a setting of the failed node recovers the whole graph in one run.
+        eng.set_param(fail, "fail", Value::Bool(false)).unwrap();
+        eng.run(None);
+        assert_eq!(runs.load(Ordering::SeqCst), 3, "{shape}: recovery run");
+        for &d in &down {
+            assert_eq!(eng.node(d).unwrap().state(), NodeState::Normal, "{shape}: recovered");
+            assert_eq!(eng.node(d).unwrap().cache_entry("out").unwrap().value, Value::Int(42));
+            assert!(!eng.node(d).unwrap().is_dirty());
+        }
+
+        // 4. run_parallel(None, None) and with explicit threads
+        let (mut eng, _fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.run_parallel(None, None);
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: run_parallel(None, None)");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+
+        let (mut eng, _fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.run_parallel(None, Some(4));
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: run_parallel(None, Some(4))");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+
+        // 5. Background path (prepare_live for each node in order)
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        let (tx, rx) = std::sync::mpsc::channel();
+        for id in std::iter::once(fail).chain(down.iter().copied()) {
+            let mut job = eng.prepare_live(id, tx.clone()).unwrap().unwrap();
+            std::thread::spawn(move || {
+                job.run();
+                job
+            })
+            .join()
+            .map(|job| {
+                while let Ok(frame) = rx.try_recv() {
+                    let _ = eng.apply_live(&frame);
+                }
+                eng.finish(job);
+            })
+            .unwrap();
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: background prepare_live in order");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+    }
+}
+
+#[test]
+fn failing_node_with_two_failing_inputs_and_recovery_edges() {
+    // 1. Two failing inputs feeding one node: each failing node runs once per graph run.
+    let mut eng = Engine::new();
+    let r1 = Arc::new(AtomicUsize::new(0));
+    let r2 = Arc::new(AtomicUsize::new(0));
+    let (r1c, r2c) = (r1.clone(), r2.clone());
+    let f1 = eng.add_node(
+        &NodeSpec::new("F1").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            r1c.fetch_add(1, Ordering::SeqCst);
+            Err(KernelError::new("f1 boom"))
+        })),
+    );
+    let f2 = eng.add_node(
+        &NodeSpec::new("F2").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            r2c.fetch_add(1, Ordering::SeqCst);
+            Err(KernelError::new("f2 boom"))
+        })),
+    );
+    let sink = eng.add_node(
+        &NodeSpec::new("Sink")
+            .input("a", "int")
+            .input("b", "int")
+            .output("out", "int")
+            .param("a", Role::Input, 1_i64)
+            .param("b", Role::Input, 2_i64),
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", Value::Int(0)))),
+    );
+    eng.connect(f1, "out", sink, "a", true).unwrap();
+    eng.connect(f2, "out", sink, "b", true).unwrap();
+
+    eng.run_parallel(None, None);
+    assert_eq!(r1.load(Ordering::SeqCst), 1);
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+    assert!(eng.node(sink).unwrap().last_error().unwrap().upstream);
+
+    // Re-evaluating sink directly does not re-run either failed input.
+    eng.evaluate(sink).unwrap();
+    assert_eq!(r1.load(Ordering::SeqCst), 1);
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+
+    // prepare_host pulling from the already-failed node does not re-run it.
+    let job = eng.prepare_host(sink, ValueMap::new(), "main", Some("host")).unwrap().unwrap();
+    eng.finish(job);
+    assert_eq!(r1.load(Ordering::SeqCst), 1);
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+
+    // prepare_labelled fails immediately with upstream error.
+    let mut manual_inputs = ValueMap::new();
+    manual_inputs.insert("a".into(), Value::Int(1));
+    manual_inputs.insert("b".into(), Value::Int(2));
+    let job = eng.prepare_labelled(sink, manual_inputs, Some("host")).unwrap().unwrap();
+    eng.finish(job);
+    assert!(eng.node(sink).unwrap().last_error().unwrap().upstream);
+
+    // Replacing the kernel clears the cached failure so the next pull runs it.
+    eng.node_mut(f1)
+        .unwrap()
+        .set_kernel(Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", Value::Int(10)))))
+        .unwrap();
+    assert!(eng.is_pullable(f1).unwrap());
+    assert_eq!(eng.request(f1, "out").unwrap(), Value::Int(10));
+
+    // 2. Cancelled is not failed: next pull runs it again.
+    let mut eng2 = Engine::new();
+    let cancel_runs = Arc::new(AtomicUsize::new(0));
+    let cc = cancel_runs.clone();
+    let csrc = eng2.add_node(
+        &NodeSpec::new("CancelOnce").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, ctx: &mut Context| {
+            let n = cc.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                ctx.cancel_flag().store(true, Ordering::Relaxed);
+                Err(KernelError::cancelled("cancelled"))
+            } else {
+                out("out", Value::Int(99))
+            }
+        })),
+    );
+    let cdown = eng2.add_node(
+        &NodeSpec::new("Down").input("x", "int").output("out", "int"),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
+    );
+    eng2.connect(csrc, "out", cdown, "x", true).unwrap();
+    eng2.evaluate(csrc).unwrap();
+    assert_eq!(cancel_runs.load(Ordering::SeqCst), 1);
+    assert!(eng2.is_pullable(csrc).unwrap(), "cancelled node stays pullable");
+    assert_eq!(eng2.request(cdown, "out").unwrap(), Value::Int(99));
+    assert_eq!(cancel_runs.load(Ordering::SeqCst), 2);
+
+    // 3. Detached failure caches failure so downstream pull does not re-run it.
+    let mut eng3 = Engine::new();
+    let det_runs = Arc::new(AtomicUsize::new(0));
+    let dc = det_runs.clone();
+    let det = eng3.add_node(
+        &NodeSpec::new("DetFail").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            dc.fetch_add(1, Ordering::SeqCst);
+            Ok(KernelOutput::Detached { token: "tok-1".into() })
+        })),
+    );
+    let det_down = eng3.add_node(
+        &NodeSpec::new("DetDown").input("x", "int").output("out", "int").param("x", Role::Input, 1_i64),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
+    );
+    eng3.connect(det, "out", det_down, "x", true).unwrap();
+    let mut job = eng3.prepare(det).unwrap().unwrap();
+    let run_gen = job.run_gen();
+    job.run();
+    eng3.finish(job);
+    assert_eq!(det_runs.load(Ordering::SeqCst), 1);
+    eng3.finish_detached(
+        det,
+        run_gen,
+        weave_core::node::DetachedOutcome::Failed { message: "remote boom".into(), traceback: None },
+    )
+    .unwrap();
+    assert!(!eng3.is_pullable(det).unwrap());
+    eng3.evaluate(det_down).unwrap();
+    assert_eq!(det_runs.load(Ordering::SeqCst), 1);
+    assert!(eng3.node(det_down).unwrap().last_error().unwrap().upstream);
 }

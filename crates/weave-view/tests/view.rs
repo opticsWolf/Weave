@@ -115,11 +115,11 @@ fn a_wire_is_drawn_port_to_port() {
     );
     assert_eq!(v.graph.wire_into(&m, "A").map(|w| w.src.clone()), Some(a.clone()));
     v.evaluate().unwrap();
-    let first = v.client.call("node.request", json!({"uid": a, "port": "result"})).unwrap()["value"]
-        .as_f64()
-        .unwrap();
+    // Neither node has a value for A, so both wait for input with null.
+    let first = v.client.call("node.request", json!({"uid": a, "port": "result"})).unwrap();
+    assert!(first["value"].is_null(), "{first}");
     let value = v.client.call("node.request", json!({"uid": m, "port": "result"})).unwrap();
-    assert_eq!(value["value"].as_f64().unwrap(), first + 5.0);
+    assert!(value["value"].is_null(), "{value}");
 
     // A wire's curve is hit near its middle.
     let curve = v.layout.wires[0].clone();

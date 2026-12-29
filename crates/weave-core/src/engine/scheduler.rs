@@ -210,4 +210,5 @@ pub(super) fn invalidate(node: &mut Node, preserve_last_valid: bool) {
         entry.valid = false;
     }
     node.dirty = true;
+    node.failed_unchanged = false;
 }

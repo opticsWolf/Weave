@@ -328,6 +328,13 @@ struct Node {
     state: NodeState,
     cache: IndexMap<String, CacheEntry>,
     last_error: Option<KernelError>,
+    /// The last run failed with a non-cancelled error and nothing that could
+    /// change its outcome has happened since: a downstream pull serves the
+    /// failure immediately instead of running the node again.
+    failed_unchanged: bool,
+    /// Displays written by the current run (cleared in `start_run`), so a
+    /// failing run resets only the unwritten non-persisted displays.
+    displays_written: HashSet<String>,
     cancel: Arc<AtomicBool>,
     /// What decides a dynamic node's shape (R6); empty for a static node.
     structure_keys: Vec<String>,
@@ -815,8 +822,8 @@ impl Engine {
     // ── pulling ──────────────────────────────────────────────────
 
     /// Whether a pull would evaluate the node now (`request_data`'s
-    /// conditions: not disabled, dirty, not manual unless passing
-    /// through, not computing).
+    /// conditions: not disabled, dirty, not already failed with unchanged
+    /// inputs, not manual unless passing through, not computing).
     pub fn is_pullable(&self, id: NodeId) -> Result<bool, EngineError> {
         self.topo.node(id)?;
         Ok(self.sched.eval.pullable(&self.topo, id))

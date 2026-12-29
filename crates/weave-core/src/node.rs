@@ -285,11 +285,29 @@ pub struct KernelError {
     pub traceback: Option<String>,
     /// The host's error object (a Python exception), handed back as is.
     pub payload: Option<Value>,
+    /// `true` when this node failed only because an upstream node failed.
+    pub upstream: bool,
+    /// `true` when the node stopped because cancellation was requested.
+    pub cancelled: bool,
 }
 
 impl KernelError {
     pub fn new(message: impl Into<String>) -> Self {
-        KernelError { message: message.into(), traceback: None, payload: None }
+        KernelError {
+            message: message.into(),
+            traceback: None,
+            payload: None,
+            upstream: false,
+            cancelled: false,
+        }
+    }
+
+    pub fn upstream(message: impl Into<String>) -> Self {
+        KernelError { upstream: true, ..Self::new(message) }
+    }
+
+    pub fn cancelled(message: impl Into<String>) -> Self {
+        KernelError { cancelled: true, ..Self::new(message) }
     }
 }
 
@@ -411,12 +429,24 @@ pub struct Context {
     pub(crate) streams: Vec<(String, Value)>,
     pub(crate) progress: Option<i32>,
     pub(crate) output_names: Vec<String>,
+    pub(crate) wired_inputs: Vec<String>,
     pub(crate) live: Option<(crate::engine::NodeId, u64, std::sync::mpsc::Sender<LiveFrame>)>,
 }
 
 impl Context {
     pub fn new(cancel: Arc<AtomicBool>, output_names: Vec<String>) -> Self {
         Context { cancel, output_names, ..Default::default() }
+    }
+    /// Record which input ports delivered a value from a wire (rather than
+    /// falling back to a backing control).
+    pub fn with_wired_inputs(mut self, wired: Vec<String>) -> Self {
+        self.wired_inputs = wired;
+        self
+    }
+    /// Whether input port *name* received its value from a wire (or host
+    /// override) instead of a backing control on the node.
+    pub fn is_input_wired(&self, name: &str) -> bool {
+        self.wired_inputs.iter().any(|w| w == name)
     }
     /// Attach a non-blocking live sink for mid-compute `display`, `stream`,
     /// and `progress` updates tagged with `(node, run_gen)`.

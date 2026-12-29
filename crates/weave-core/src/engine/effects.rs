@@ -57,16 +57,33 @@ impl Effects {
                 node.rerun = true;
             }
         }
-        if node.dirty {
+        let cleared_failure = std::mem::take(&mut node.failed_unchanged);
+        if node.dirty && !cleared_failure {
             return;
         }
-        node.dirty = true;
-        self.emit(Event::Dirty(id));
+        if !node.dirty {
+            node.dirty = true;
+            self.emit(Event::Dirty(id));
+        }
         self.mark_downstream_dirty(topo, id);
     }
 
-    /// Dirty the whole downstream closure of `id` -- iteratively.
+    /// Dirty the whole downstream closure of `id` -- iteratively, and clear
+    /// cached failures so changed inputs or settings make failed nodes run
+    /// again on the next pull.
     pub(super) fn mark_downstream_dirty(&mut self, topo: &mut Topology, id: NodeId) {
+        self.mark_downstream_dirty_inner(topo, id, true);
+    }
+
+    /// As [`Effects::mark_downstream_dirty`], without clearing
+    /// `failed_unchanged` on already-failed nodes (used after a failure, so a
+    /// cycle or repeated failure cannot bounce a failed node back into being
+    /// pullable).
+    pub(super) fn mark_downstream_dirty_on_failure(&mut self, topo: &mut Topology, id: NodeId) {
+        self.mark_downstream_dirty_inner(topo, id, false);
+    }
+
+    fn mark_downstream_dirty_inner(&mut self, topo: &mut Topology, id: NodeId, clear_failure: bool) {
         let mut stack = vec![id];
         let mut seen = HashSet::from([id]);
         while let Some(node) = stack.pop() {
@@ -83,9 +100,13 @@ impl Effects {
                         d.rerun = true;
                     }
                 }
-                if !d.dirty {
-                    d.dirty = true;
-                    self.emit(Event::Dirty(downstream));
+                let cleared_failure =
+                    if clear_failure { std::mem::take(&mut d.failed_unchanged) } else { false };
+                if !d.dirty || cleared_failure {
+                    if !d.dirty {
+                        d.dirty = true;
+                        self.emit(Event::Dirty(downstream));
+                    }
                     stack.push(downstream);
                 }
             }
@@ -109,11 +130,14 @@ impl Effects {
                     continue;
                 }
                 let d = topo.n_mut(downstream);
+                let cleared_failure = std::mem::take(&mut d.failed_unchanged);
                 let turned = !d.dirty;
                 d.dirty = true;
                 visits.push((downstream, turned));
-                if turned {
-                    self.emit(Event::Dirty(downstream));
+                if turned || cleared_failure {
+                    if turned {
+                        self.emit(Event::Dirty(downstream));
+                    }
                     stack.push(downstream);
                 }
             }
@@ -168,6 +192,7 @@ impl Effects {
         }
         node.state = state;
         node.dirty = true;
+        node.failed_unchanged = false;
         self.emit(Event::Dirty(id));
         self.mark_downstream_dirty(topo, id);
         Ok(())
@@ -215,7 +240,11 @@ impl Effects {
     /// `display`: a value the hook showed.  The event names it, so a view
     /// redraws that one control.
     fn show(&mut self, topo: &mut Topology, id: NodeId, name: String, value: Value) {
-        topo.n_mut(id).store.displays.insert(name.clone(), value);
+        let node = topo.n_mut(id);
+        if node.computing {
+            node.displays_written.insert(name.clone());
+        }
+        node.store.displays.insert(name.clone(), value);
         self.emit(Event::Display(id, name));
     }
 
@@ -343,7 +372,9 @@ impl Effects {
         }
         match &frame.effect {
             LiveEffect::Display { name, value } => {
-                ctx.topo.n_mut(frame.node).store.displays.insert(name.clone(), value.clone());
+                let node = ctx.topo.n_mut(frame.node);
+                node.displays_written.insert(name.clone());
+                node.store.displays.insert(name.clone(), value.clone());
                 self.emit(Event::Display(frame.node, name.clone()));
             }
             LiveEffect::Progress { percent } => {
@@ -375,14 +406,15 @@ impl Effects {
         let mut shown = Vec::new();
         let streams = compute.streams;
         {
-            let store = &mut ctx.topo.n_mut(id).store;
+            let node = ctx.topo.n_mut(id);
             for (name, value) in compute.displays {
-                store.displays.insert(name.clone(), value);
+                node.displays_written.insert(name.clone());
+                node.store.displays.insert(name.clone(), value);
                 shown.push(name);
             }
-            store.streams.extend(streams.iter().cloned());
+            node.store.streams.extend(streams.iter().cloned());
             if let Some(p) = compute.progress {
-                store.progress = p;
+                node.store.progress = p;
             }
         }
         for name in shown {
@@ -392,6 +424,41 @@ impl Effects {
         // that read streams, as the live ones did (`forward_stream`).
         for (port, value) in streams {
             self.forward_stream(eval, ctx, id, &port, &value);
+        }
+    }
+
+    /// Reset every non-persisted display that the current run did not write
+    /// itself: text displays become empty text (so defaults such as "Waiting
+    /// for input", "Ready" or "Idle" never appear beside an error), and all
+    /// other displays go back to their declared default. Emits
+    /// `Event::Display` for each one that changed.
+    pub(super) fn reset_unwritten_displays(&mut self, topo: &mut Topology, id: NodeId) {
+        let reset: Vec<String> = {
+            let node = topo.n_mut(id);
+            let mut out = Vec::new();
+            for (name, param) in &node.store.params {
+                if param.role != Role::Display || param.persist || node.displays_written.contains(name) {
+                    continue;
+                }
+                let target = match &param.default {
+                    Value::Str(_) => Value::str(""),
+                    other => other.clone(),
+                };
+                let changed = match node.store.displays.get(name) {
+                    Some(cur) => {
+                        std::mem::discriminant(cur) != std::mem::discriminant(&target) || *cur != target
+                    }
+                    None => true,
+                };
+                if changed {
+                    node.store.displays.insert(name.clone(), target);
+                    out.push(name.clone());
+                }
+            }
+            out
+        };
+        for name in reset {
+            self.emit(Event::Display(id, name));
         }
     }
 }
