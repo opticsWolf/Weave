@@ -294,6 +294,7 @@ an error.
 | Task | Nodes | Class |
 |---|---|---|
 | **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
+| **C3** | Working in a chart with the mouse (zoom, move, hide a series) in node, mirror and inspector, and its right-click menu with Tabler icons | C2 |
 | **C2** | Chart nodes after the first look: inputs of type Array, output of type Dict, x before y in every node, settings in a section that folds | Display, Math |
 | **B1** | Shared table type, then Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table, and the nodes to clean up, reshape and describe a table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
 | **B1.5** | Calculate Column, after B1 | Table |
@@ -409,3 +410,6 @@ in the window in a dark and a light theme.
 | C2 | wrong check | `--run-examples` | Examples ran with raw values; a real wire converts them first | Fixed in C2: examples convert like a wire |
 | B1a | missed problem | – | A second table type outside weave-core, or its own reading of a table beside the shared one | L3 |
 | coordinator | missed check | – | The compiler tests (compile_m7, compile_m7_2) run in CI only; two had old names of the node suites for days | Fixed: part of the local checks |
+| B1b | missed problem | WL138 (new) | A control that offers the columns of an input that is missing or not a table | Fixed in B1b |
+| B1b | wrong check | `--run-examples` | Could not compare tables, and did not build the ports of dynamic table nodes | Fixed in B1b |
+| coordinator | missed problem | – | A dynamic node whose ports the graph compiler cannot build; only a test in weave-dev notices it | L3 |

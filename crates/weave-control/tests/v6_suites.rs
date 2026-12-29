@@ -38,10 +38,15 @@ fn a_v6_session_of_the_numpy_and_polars_nodes_opens_evaluates_and_saves_back() {
     let (mut eng, mut doc, loaded) = open(&session);
 
     assert_eq!(loaded.nodes.len(), 35);
-    assert_eq!(
-        weave_nodes_array::entries().len() + weave_nodes_table::entries().len(),
-        loaded.nodes.len() + 15, // plus native-only CsvReader, CsvWriter, 7 science nodes and 6 chart nodes
-    );
+    // Every one is a node of the two suites; nodes V6 never had may come on top.
+    let suites: Vec<_> = weave_nodes_array::entries()
+        .into_iter()
+        .chain(weave_nodes_table::entries())
+        .map(|e| e.spec.class_name)
+        .collect();
+    for node in &loaded.nodes {
+        assert!(suites.contains(&node.class_name), "{} is in neither suite", node.class_name);
+    }
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);
