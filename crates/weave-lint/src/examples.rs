@@ -54,7 +54,9 @@ pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
 /// The same, with an explicit catalog (a test can supply its own kernels).
 pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
-    let needs_temp = decls.iter().any(|d| d.kind == "ExcelWriter" && !d.examples.is_empty());
+    let needs_temp = decls
+        .iter()
+        .any(|d| matches!(d.kind.as_str(), "ExcelWriter" | "CsvWriter") && !d.examples.is_empty());
     let _guard = if needs_temp { TempCwd::enter() } else { None };
     for decl in decls {
         let Some(entry) = catalog.get(&decl.kind) else {

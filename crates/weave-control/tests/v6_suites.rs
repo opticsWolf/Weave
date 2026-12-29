@@ -37,8 +37,11 @@ fn a_v6_session_of_the_numpy_and_polars_nodes_opens_evaluates_and_saves_back() {
     let session: J = serde_json::from_str(SESSION).unwrap();
     let (mut eng, mut doc, loaded) = open(&session);
 
-    assert_eq!(loaded.nodes.len(), weave_nodes_array::entries().len() + weave_nodes_table::entries().len());
     assert_eq!(loaded.nodes.len(), 36);
+    assert_eq!(
+        weave_nodes_array::entries().len() + weave_nodes_table::entries().len(),
+        loaded.nodes.len() + 2, // plus native-only CsvReader and CsvWriter
+    );
     let stand_ins: Vec<_> = loaded.nodes.iter().filter(|n| n.placeholder).map(|n| &n.class_name).collect();
     assert!(stand_ins.is_empty(), "no stand-ins: {stand_ins:?}");
     assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);

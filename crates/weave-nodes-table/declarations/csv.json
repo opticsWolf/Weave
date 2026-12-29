@@ -1,0 +1,607 @@
+[
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "CSV or TSV file path used when no path input is wired.",
+    "filters": [
+     "CSV and TSV (*.csv *.tsv *.txt)",
+     "All Files (*)"
+    ],
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "file",
+    "name": "path",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Text encoding of the file. Auto checks byte order marks, UTF-16 zero bytes, and UTF-8 validity before falling back to Windows-1252.",
+    "kind": "choice",
+    "label": "Encoding",
+    "name": "encoding",
+    "options": [
+     {
+      "doc": "Detect the encoding from the file contents.",
+      "label": "Auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Decode as UTF-8.",
+      "label": "UTF-8",
+      "value": "utf-8"
+     },
+     {
+      "doc": "Decode as UTF-16 little-endian.",
+      "label": "UTF-16 LE",
+      "value": "utf-16le"
+     },
+     {
+      "doc": "Decode as UTF-16 big-endian.",
+      "label": "UTF-16 BE",
+      "value": "utf-16be"
+     },
+     {
+      "doc": "Decode as Windows-1252.",
+      "label": "Windows-1252",
+      "value": "windows-1252"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Field separator character. Auto honours a leading sep= line or detects the separator by how consistently it splits quoted records.",
+    "kind": "choice",
+    "label": "Separator",
+    "name": "separator",
+    "options": [
+     {
+      "doc": "Detect the separator automatically.",
+      "label": "Auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Separate fields with commas (,).",
+      "label": "Comma (,)",
+      "value": "comma"
+     },
+     {
+      "doc": "Separate fields with semicolons (;).",
+      "label": "Semicolon (;)",
+      "value": "semicolon"
+     },
+     {
+      "doc": "Separate fields with tabs (\\t).",
+      "label": "Tab",
+      "value": "tab"
+     },
+     {
+      "doc": "Separate fields with pipes (|).",
+      "label": "Pipe (|)",
+      "value": "pipe"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Whether the first row after any skipped lines contains column names.",
+    "kind": "choice",
+    "label": "Header Row",
+    "name": "has_header",
+    "options": [
+     {
+      "doc": "Compare the first row against the types of the rows below it.",
+      "label": "Auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Treat the first row as column names.",
+      "label": "Yes",
+      "value": "yes"
+     },
+     {
+      "doc": "Generate column names (column_1, column_2, ...).",
+      "label": "No",
+      "value": "no"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Decimal sign for numbers. Thousands separators are accepted only when grouping is unmistakable (for example 1.234,56).",
+    "kind": "choice",
+    "label": "Decimal Sign",
+    "name": "decimal",
+    "options": [
+     {
+      "doc": "Detect point or comma from unambiguous numbers.",
+      "label": "Auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Use point (.) as the decimal sign.",
+      "label": "Point (.)",
+      "value": "point"
+     },
+     {
+      "doc": "Use comma (,) as the decimal sign.",
+      "label": "Comma (,)",
+      "value": "comma"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 0,
+    "description": "Number of lines to skip at the top of the file before reading.",
+    "kind": "int",
+    "label": "Skip Lines",
+    "maximum": 1000000,
+    "minimum": 0,
+    "name": "skip_lines",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Keep every column as text without parsing numbers, booleans, or dates.",
+    "kind": "bool",
+    "label": null,
+    "name": "all_text",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Read everything as text"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Ignore extra fields on rows that are too long instead of failing, and report how many rows were affected.",
+    "kind": "bool",
+    "label": null,
+    "name": "keep_going",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Keep going on long rows"
+   },
+   {
+    "datatype": "string",
+    "default": "Pick a CSV file.",
+    "description": "Summary of detected settings, table size, and warnings.",
+    "kind": "display",
+    "label": "Info",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate",
+   "reads": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {},
+    "outputs": {
+     "info": null,
+     "table": null
+    },
+    "params": {
+     "all_text": false,
+     "decimal": "auto",
+     "encoding": "auto",
+     "has_header": "auto",
+     "keep_going": false,
+     "path": "",
+     "separator": "auto",
+     "skip_lines": 0
+    },
+    "title": "No CSV file selected gives no table or info",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CsvReader",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "csv reader",
+    "read csv",
+    "csv",
+    "tsv",
+    "import table",
+    "import csv",
+    "delimited text"
+   ],
+   "class": "Table",
+   "description": "Streams a delimited text file (CSV, TSV, or pipe-separated) into a DataFrame. Detects encoding, separator, header row, decimal sign, dates, and column types from the whole file while keeping each setting overridable.",
+   "icon": "file-import",
+   "name": "CSV Reader",
+   "subclass": "Read",
+   "summary": "Read a CSV or TSV file into a DataFrame.",
+   "supersedes": [],
+   "tags": [
+    "dataframe",
+    "table",
+    "csv",
+    "tsv",
+    "read",
+    "import",
+    "io"
+   ],
+   "title": "CSV Reader",
+   "version": 1
+  },
+  "module": "weave_nodes_table::csv_io",
+  "native_kernel": "CsvReader",
+  "ports": {
+   "inputs": [
+    {
+     "description": "CSV file to read; falls back to the path control when unconnected.",
+     "fallback": "control:path",
+     "name": "path",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Parsed table as a DataFrame, or null when no file is selected.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    },
+    {
+     "description": "Dictionary describing detected encoding, separator, header, decimal sign, dimensions, column types, and warnings.",
+     "name": "info",
+     "streams": false,
+     "type": "dict"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:4cb808f5a63728161a5934874a8d475c8d76ef06e6e159e9c2fc51747241e3d3"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [
+   "fs"
+  ],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Destination CSV path used when no target input is connected.",
+    "filters": [
+     "CSV (*.csv)",
+     "TSV (*.tsv)",
+     "All Files (*)"
+    ],
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "save_file",
+    "name": "target",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "comma",
+    "description": "Field separator character written between columns.",
+    "kind": "choice",
+    "label": "Separator",
+    "name": "separator",
+    "options": [
+     {
+      "doc": "Separate fields with commas (,).",
+      "label": "Comma (,)",
+      "value": "comma"
+     },
+     {
+      "doc": "Separate fields with semicolons (;).",
+      "label": "Semicolon (;)",
+      "value": "semicolon"
+     },
+     {
+      "doc": "Separate fields with tabs (\\t).",
+      "label": "Tab",
+      "value": "tab"
+     },
+     {
+      "doc": "Separate fields with pipes (|).",
+      "label": "Pipe (|)",
+      "value": "pipe"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "utf-8",
+    "description": "Text encoding for the output file. Characters that cannot be represented in the chosen encoding produce an error.",
+    "kind": "choice",
+    "label": "Encoding",
+    "name": "encoding",
+    "options": [
+     {
+      "doc": "Write UTF-8 without a byte order mark.",
+      "label": "UTF-8",
+      "value": "utf-8"
+     },
+     {
+      "doc": "Write UTF-8 with a byte order mark for spreadsheet compatibility.",
+      "label": "UTF-8 with BOM",
+      "value": "utf-8-bom"
+     },
+     {
+      "doc": "Write UTF-16 little-endian with a byte order mark.",
+      "label": "UTF-16 LE",
+      "value": "utf-16le"
+     },
+     {
+      "doc": "Write Windows-1252.",
+      "label": "Windows-1252",
+      "value": "windows-1252"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "point",
+    "description": "Decimal sign used when formatting floating-point values.",
+    "kind": "choice",
+    "label": "Decimal Sign",
+    "name": "decimal",
+    "options": [
+     {
+      "doc": "Use point (.) for decimals.",
+      "label": "Point (.)",
+      "value": "point"
+     },
+     {
+      "doc": "Use comma (,) for decimals; fields are quoted when the separator is also a comma.",
+      "label": "Comma (,)",
+      "value": "comma"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "Write column names as the first line of the file.",
+    "kind": "bool",
+    "label": null,
+    "name": "has_header",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Write header row"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "minimal",
+    "description": "When to wrap fields in double quotes. Text cells starting with =, +, - or @ are written as they are; spreadsheet programs may evaluate them as formulas.",
+    "kind": "choice",
+    "label": "Quoting",
+    "name": "quoting",
+    "options": [
+     {
+      "doc": "Quote only fields containing the separator, quotes, line breaks, or empty text values.",
+      "label": "Only where needed",
+      "value": "minimal"
+     },
+     {
+      "doc": "Quote every non-missing field.",
+      "label": "Always",
+      "value": "always"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "windows",
+    "description": "Line ending written after each record.",
+    "kind": "choice",
+    "label": "Line Ending",
+    "name": "line_ending",
+    "options": [
+     {
+      "doc": "Write Windows line endings (CRLF).",
+      "label": "Windows (CRLF)",
+      "value": "windows"
+     },
+     {
+      "doc": "Write Unix line endings (LF).",
+      "label": "Unix (LF)",
+      "value": "unix"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "any",
+    "description": "Write the input DataFrame to the destination CSV file.",
+    "effect": "save",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "default": "Wire a DataFrame, pick a file, press Save.",
+    "description": "CSV save status or error message.",
+    "kind": "display",
+    "label": "Info",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate",
+   "destructive": true,
+   "writes": [
+    "fs"
+   ]
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [
+       1,
+       2
+      ],
+      "b": [
+       "x",
+       "y"
+      ]
+     }
+    },
+    "outputs": {
+     "path": "weave_example.csv"
+    },
+    "params": {
+     "decimal": "point",
+     "encoding": "utf-8",
+     "has_header": true,
+     "line_ending": "windows",
+     "quoting": "minimal",
+     "separator": "comma",
+     "target": "weave_example.csv"
+    },
+    "title": "Save a small frame to a relative CSV file",
+    "tolerance": 1e-09
+   }
+  ],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-2",
+  "kind": "CsvWriter",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "csv writer",
+    "write csv",
+    "save csv",
+    "export csv",
+    "export table",
+    "tsv"
+   ],
+   "class": "Table",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input DataFrame to a CSV file beside the target and move it into place. Text cells starting with =, +, - or @ are written as they are, and spreadsheet programs may run them as formulas.",
+   "icon": "file-export",
+   "name": "CSV Writer",
+   "subclass": "Write",
+   "summary": "Save a DataFrame as a CSV file on Save.",
+   "supersedes": [],
+   "tags": [
+    "dataframe",
+    "table",
+    "csv",
+    "tsv",
+    "write",
+    "save",
+    "export",
+    "io"
+   ],
+   "title": "CSV Writer",
+   "version": 1
+  },
+  "module": "weave_nodes_table::csv_io",
+  "native_kernel": "CsvWriter",
+  "ports": {
+   "inputs": [
+    {
+     "description": "DataFrame to save as a CSV file. Text cells starting with =, +, - or @ are written as they are; spreadsheet programs may evaluate them as formulas.",
+     "name": "table",
+     "required": true,
+     "type": "dataframe"
+    },
+    {
+     "description": "Destination CSV path; falls back to the target control.",
+     "fallback": "control:target",
+     "name": "target",
+     "required": false,
+     "type": "filepath"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Path of the saved CSV file on success, or null when nothing was saved.",
+     "name": "path",
+     "streams": false,
+     "type": "filepath"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:a5a219b9b4a4ee2405800f973aefb142c883440f2f87916f3cb8db45d57250d2"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]
