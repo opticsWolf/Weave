@@ -152,6 +152,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
         Severity::Warning,
         "a chart display example output fails the strict chart reader",
     ),
+    (
+        "WL205",
+        Severity::Warning,
+        "an example error text is over 300 characters or repeats a long input",
+    ),
     ("WL501", Severity::Warning, "a class in the state manifest has no declaration"),
     ("WL502", Severity::Error, "saved state changed shape without a state_api bump"),
     ("WL503", Severity::Error, "state_api differs from the state manifest"),

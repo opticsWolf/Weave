@@ -37,6 +37,49 @@ pub fn bundled_catalog() -> Catalog {
     catalog
 }
 
+const MAX_ERROR_CHARS: usize = 300;
+const LONG_INPUT_CHARS: usize = 50;
+
+fn check_error_text(
+    err: &str,
+    example: &Map<String, J>,
+    decl: &Declaration,
+    at: &str,
+    opts: &Options,
+    out: &mut Vec<Finding>,
+) {
+    let err_len = err.chars().count();
+    if err_len > MAX_ERROR_CHARS {
+        out.push(Finding {
+            rule: "WL205".into(),
+            severity: Severity::Warning,
+            plugin: opts.plugin.clone(),
+            kind: decl.kind.clone(),
+            location: at.to_string(),
+            message: format!("error text is {err_len} characters long (limit: {MAX_ERROR_CHARS})"),
+            fix: Some("shorten the error message and summarize or truncate long values".into()),
+        });
+    }
+    for section in ["inputs", "params"] {
+        let Some(map) = example.get(section).and_then(J::as_object) else { continue };
+        for (key, val) in map {
+            let Some(text) = val.as_str() else { continue };
+            let len = text.chars().count();
+            if len >= LONG_INPUT_CHARS && err.contains(text) {
+                out.push(Finding {
+                    rule: "WL205".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: decl.kind.clone(),
+                    location: at.to_string(),
+                    message: format!("error text repeats long {section} value {key:?} ({len} characters)"),
+                    fix: Some("truncate or describe the input instead of echoing it verbatim in errors".into()),
+                });
+            }
+        }
+    }
+}
+
 fn facility_finding(
     opts: &Options,
     kind: &str,
@@ -206,6 +249,7 @@ fn run_one(
             }
             Err(why) => {
                 let got = why.strip_prefix("kernel error: ").unwrap_or(&why);
+                check_error_text(got, example_obj, decl, &at, opts, &mut out);
                 if got != want_err {
                     out.push(facility_finding(
                         opts,
@@ -223,6 +267,8 @@ fn run_one(
     let outputs = match compute_example(decl, entry, types, example_obj) {
         Ok(outputs) => outputs,
         Err(why) => {
+            let got = why.strip_prefix("kernel error: ").unwrap_or(&why);
+            check_error_text(got, example_obj, decl, &at, opts, &mut out);
             out.push(facility_finding(
                 opts,
                 &decl.kind,
@@ -748,5 +794,48 @@ mod tests {
         let line = bundled.get("LineChart").expect("LineChart is bundled").declaration.clone();
         let ok = run_examples_with(&[line], &bundled, &Options::default());
         assert!(ok.iter().all(|f| f.rule != "WL204"), "{ok:#?}");
+    }
+
+    #[test]
+    fn wl205_flags_long_or_echoed_error_texts_and_allows_short_ones() {
+        use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
+        struct EchoErr;
+        impl Kernel for EchoErr {
+            fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+                let s = inputs.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                Err(KernelError::new(format!("Bad value: {s}")))
+            }
+        }
+        let long_input = "x".repeat(60);
+        let decl: Declaration = serde_json::from_value(json!({
+            "format": weave_core::declaration::FORMAT,
+            "kind": "EchoErr",
+            "language": "rust",
+            "provider": "native",
+            "ports": {"inputs": [{"name": "text", "type": "string", "description": ""}], "outputs": []},
+            "examples": [
+                {"title": "echoed", "inputs": {"text": long_input}, "error": format!("Bad value: {long_input}")},
+                {"title": "short", "inputs": {"text": "abc"}, "error": "Bad value: abc"}
+            ]
+        }))
+        .unwrap();
+        let mut catalog = Catalog::builtin();
+        catalog.add(Entry::new("EchoErr", decl.clone(), || Box::new(EchoErr)));
+        let found = run_examples_with(&[decl], &catalog, &Options::default());
+        let wl205: Vec<_> = found.iter().filter(|f| f.rule == "WL205").collect();
+        assert_eq!(wl205.len(), 1, "{found:#?}");
+        assert!(wl205[0].message.contains("repeats long inputs value \"text\""), "{wl205:?}");
+
+        let mut too_long = Vec::new();
+        let dummy: Declaration = serde_json::from_value(json!({
+            "format": weave_core::declaration::FORMAT,
+            "kind": "LongErr",
+            "language": "rust",
+            "provider": "native"
+        }))
+        .unwrap();
+        check_error_text(&"e".repeat(301), &Map::new(), &dummy, "examples[0]", &Options::default(), &mut too_long);
+        assert_eq!(too_long.len(), 1);
+        assert!(too_long[0].message.contains("301 characters"), "{too_long:?}");
     }
 }
