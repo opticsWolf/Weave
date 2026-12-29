@@ -630,10 +630,7 @@ impl Kernel for Arithmetic {
                 ctx.display("status", format!("Result: {}", format_result(&res)));
                 done(res)
             }
-            Err(message) => {
-                ctx.display("status", "");
-                Err(KernelError::new(message))
-            }
+            Err(message) => Err(KernelError::new(message)),
         }
     }
 }
@@ -668,10 +665,7 @@ impl Kernel for UnaryMath {
                 ctx.display("status", format!("Result: {}", format_result(&res)));
                 done(res)
             }
-            Err(message) => {
-                ctx.display("status", "");
-                Err(KernelError::new(message))
-            }
+            Err(message) => Err(KernelError::new(message)),
         }
     }
 }

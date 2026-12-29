@@ -328,6 +328,9 @@ struct Node {
     state: NodeState,
     cache: IndexMap<String, CacheEntry>,
     last_error: Option<KernelError>,
+    /// Displays written by the current run (cleared in `start_run`), so a
+    /// failing run resets only the unwritten non-persisted displays.
+    displays_written: HashSet<String>,
     cancel: Arc<AtomicBool>,
     /// What decides a dynamic node's shape (R6); empty for a static node.
     structure_keys: Vec<String>,

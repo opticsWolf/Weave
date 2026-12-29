@@ -215,7 +215,11 @@ impl Effects {
     /// `display`: a value the hook showed.  The event names it, so a view
     /// redraws that one control.
     fn show(&mut self, topo: &mut Topology, id: NodeId, name: String, value: Value) {
-        topo.n_mut(id).store.displays.insert(name.clone(), value);
+        let node = topo.n_mut(id);
+        if node.computing {
+            node.displays_written.insert(name.clone());
+        }
+        node.store.displays.insert(name.clone(), value);
         self.emit(Event::Display(id, name));
     }
 
@@ -343,7 +347,9 @@ impl Effects {
         }
         match &frame.effect {
             LiveEffect::Display { name, value } => {
-                ctx.topo.n_mut(frame.node).store.displays.insert(name.clone(), value.clone());
+                let node = ctx.topo.n_mut(frame.node);
+                node.displays_written.insert(name.clone());
+                node.store.displays.insert(name.clone(), value.clone());
                 self.emit(Event::Display(frame.node, name.clone()));
             }
             LiveEffect::Progress { percent } => {
@@ -375,14 +381,15 @@ impl Effects {
         let mut shown = Vec::new();
         let streams = compute.streams;
         {
-            let store = &mut ctx.topo.n_mut(id).store;
+            let node = ctx.topo.n_mut(id);
             for (name, value) in compute.displays {
-                store.displays.insert(name.clone(), value);
+                node.displays_written.insert(name.clone());
+                node.store.displays.insert(name.clone(), value);
                 shown.push(name);
             }
-            store.streams.extend(streams.iter().cloned());
+            node.store.streams.extend(streams.iter().cloned());
             if let Some(p) = compute.progress {
-                store.progress = p;
+                node.store.progress = p;
             }
         }
         for name in shown {
@@ -392,6 +399,36 @@ impl Effects {
         // that read streams, as the live ones did (`forward_stream`).
         for (port, value) in streams {
             self.forward_stream(eval, ctx, id, &port, &value);
+        }
+    }
+
+    /// Reset every non-persisted display that the current run did not write
+    /// itself back to its declared default, emitting `Event::Display` for
+    /// each one that changed.
+    pub(super) fn reset_unwritten_displays(&mut self, topo: &mut Topology, id: NodeId) {
+        let reset: Vec<String> = {
+            let node = topo.n_mut(id);
+            let mut out = Vec::new();
+            for (name, param) in &node.store.params {
+                if param.role != Role::Display || param.persist || node.displays_written.contains(name) {
+                    continue;
+                }
+                let default = param.default.clone();
+                let changed = match node.store.displays.get(name) {
+                    Some(cur) => {
+                        std::mem::discriminant(cur) != std::mem::discriminant(&default) || *cur != default
+                    }
+                    None => true,
+                };
+                if changed {
+                    node.store.displays.insert(name.clone(), default);
+                    out.push(name.clone());
+                }
+            }
+            out
+        };
+        for name in reset {
+            self.emit(Event::Display(id, name));
         }
     }
 }

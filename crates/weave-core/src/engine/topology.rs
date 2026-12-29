@@ -73,6 +73,7 @@ impl Topology {
             state: NodeState::Normal,
             cache: IndexMap::new(),
             last_error: None,
+            displays_written: HashSet::new(),
             cancel: Arc::new(AtomicBool::new(false)),
             structure_keys: spec.structure_keys.clone(),
             facts: spec.facts.clone(),

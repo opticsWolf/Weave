@@ -1436,7 +1436,7 @@ fn a_failing_math_node_leaves_downstream_without_a_value() {
     let root_err = eng.node(div).unwrap().last_error().unwrap();
     assert_eq!(root_err.message, "Cannot divide by zero");
     assert!(!root_err.upstream);
-    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
+    assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str("Waiting for input"));
     assert_eq!(eng.node(next).unwrap().state(), NodeState::Error);
     let next_err = eng.node(next).unwrap().last_error().unwrap();
     assert_eq!(next_err.message, "No value for val: \"Divide\" failed");
@@ -1599,6 +1599,116 @@ fn upstream_failure_edge_cases_defaults_disabled_none_passthrough_cancel_and_hos
     eng3.run(None);
     assert_eq!(eng3.node(cyc_a).unwrap().last_error().unwrap().message, "root");
     assert_eq!(eng3.node(cyc_b).unwrap().last_error().unwrap().message, "No value for x: \"CycA\" failed");
+}
+
+#[test]
+fn unwritten_displays_reset_on_failure_and_recover_in_pull_and_background_paths() {
+    let make_spec = || {
+        let mut spec = NodeSpec::new("DisplayFail")
+            .input("x", "int")
+            .output("out", "int")
+            .param("fail", Role::Internal, false)
+            .param("status", Role::Display, "Waiting for input")
+            .param("detail", Role::Display, "")
+            .param("content", Role::Display, "")
+            .param("kept", Role::Display, "init");
+        spec.params.iter_mut().find(|p| p.name == "kept").unwrap().persist = true;
+        spec
+    };
+    let make_kernel = || {
+        Box::new(FnKernel(|i: &ValueMap, ctx: &mut Context| {
+            if i.get("fail") == Some(&Value::Bool(true)) {
+                ctx.display("detail", "Failed: bad input");
+                return Err(KernelError::new("bad input"));
+            }
+            ctx.display("status", "Shape: (3)");
+            ctx.display("detail", "ok");
+            ctx.display("content", "# Heading");
+            ctx.display("kept", "keep me");
+            let x = match i.get("x") {
+                Some(Value::Int(v)) => *v,
+                _ => 1,
+            };
+            out("out", Value::Int(x))
+        }))
+    };
+
+    // 1. Pull path: succeed -> fail -> succeed, plus blocked downstream node.
+    let mut eng = Engine::new();
+    eng.events().record_events(true);
+    let n = eng.add_node(&make_spec(), make_kernel());
+    let down = eng.add_node(&make_spec(), make_kernel());
+    eng.connect(n, "out", down, "x", true).unwrap();
+
+    assert_eq!(eng.request(down, "out").unwrap(), Value::Int(1));
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng.node(n).unwrap().displays()["content"], Value::str("# Heading"));
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    let _ = eng.events().take_events();
+
+    eng.set_param(n, "fail", Value::Bool(true)).unwrap();
+    let _ = eng.events().take_events();
+    eng.run(None);
+    let events = eng.events().take_events();
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert_eq!(eng.node(n).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng.node(n).unwrap().displays()["detail"], Value::str("Failed: bad input"));
+    assert_eq!(eng.node(n).unwrap().displays()["kept"], Value::str("keep me"));
+    assert!(events.contains(&Event::Display(n, "status".into())));
+    assert!(events.contains(&Event::Display(n, "content".into())));
+    // Downstream blocked by upstream failure resets all its unwritten non-persisted displays.
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert_eq!(eng.node(down).unwrap().displays()["detail"], Value::str(""));
+    assert_eq!(eng.node(down).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng.node(down).unwrap().displays()["kept"], Value::str("keep me"));
+    assert!(events.contains(&Event::Display(down, "status".into())));
+
+    eng.set_param(n, "fail", Value::Bool(false)).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(n).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng.node(down).unwrap().displays()["status"], Value::str("Shape: (3)"));
+
+    // 2. Background job path with live channel.
+    let mut eng2 = Engine::new();
+    eng2.events().record_events(true);
+    let m = eng2.add_node(&make_spec(), make_kernel());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let run_live =
+        |eng: &mut Engine, id: NodeId, tx: &std::sync::mpsc::Sender<_>, rx: &std::sync::mpsc::Receiver<_>| {
+            let mut job = eng.prepare_live(id, tx.clone()).unwrap().unwrap();
+            std::thread::spawn(move || {
+                job.run();
+                job
+            })
+            .join()
+            .map(|job| {
+                while let Ok(frame) = rx.try_recv() {
+                    let _ = eng.apply_live(&frame);
+                }
+                eng.finish(job);
+            })
+            .unwrap();
+        };
+    run_live(&mut eng2, m, &tx, &rx);
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng2.node(m).unwrap().displays()["content"], Value::str("# Heading"));
+    let _ = eng2.events().take_events();
+
+    eng2.set_param(m, "fail", Value::Bool(true)).unwrap();
+    let _ = eng2.events().take_events();
+    run_live(&mut eng2, m, &tx, &rx);
+    let events = eng2.events().take_events();
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str("Waiting for input"));
+    assert_eq!(eng2.node(m).unwrap().displays()["content"], Value::str(""));
+    assert_eq!(eng2.node(m).unwrap().displays()["detail"], Value::str("Failed: bad input"));
+    assert_eq!(eng2.node(m).unwrap().displays()["kept"], Value::str("keep me"));
+    assert!(events.contains(&Event::Display(m, "status".into())));
+    assert!(events.contains(&Event::Display(m, "content".into())));
+
+    eng2.set_param(m, "fail", Value::Bool(false)).unwrap();
+    run_live(&mut eng2, m, &tx, &rx);
+    assert_eq!(eng2.node(m).unwrap().displays()["status"], Value::str("Shape: (3)"));
+    assert_eq!(eng2.node(m).unwrap().displays()["detail"], Value::str("ok"));
 }
 
 #[test]

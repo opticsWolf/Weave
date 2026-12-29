@@ -485,6 +485,7 @@ impl Evaluator {
             fx.emit(Event::Evaluated(id));
             fx.mark_downstream_dirty(ctx.topo, id);
         } else {
+            fx.reset_unwritten_displays(ctx.topo, id);
             fx.emit(Event::Failed(id));
             fx.mark_downstream_dirty(ctx.topo, id);
         }
@@ -561,14 +562,17 @@ impl Evaluator {
                 (outputs, pulses, displays, state)
             }
             DetachedOutcome::Failed { message, traceback } => {
-                let node = ctx.topo.n_mut(id);
-                let cancelled = node.cancel.load(Ordering::Relaxed);
-                fail_node(
-                    node,
-                    KernelError { message, traceback, payload: None, upstream: false, cancelled },
-                );
-                node.computing = false;
-                node.dirty = true;
+                {
+                    let node = ctx.topo.n_mut(id);
+                    let cancelled = node.cancel.load(Ordering::Relaxed);
+                    fail_node(
+                        node,
+                        KernelError { message, traceback, payload: None, upstream: false, cancelled },
+                    );
+                    node.computing = false;
+                    node.dirty = true;
+                }
+                fx.reset_unwritten_displays(ctx.topo, id);
                 fx.emit(Event::Failed(id));
                 fx.mark_downstream_dirty(ctx.topo, id);
                 return Ok(true);
@@ -579,7 +583,9 @@ impl Evaluator {
         // keeps, then the pulses: a node woken by a pulse reads the cache
         // this run filled.
         for (name, value) in displays {
-            ctx.topo.n_mut(id).store.displays.insert(name.clone(), value);
+            let node = ctx.topo.n_mut(id);
+            node.displays_written.insert(name.clone());
+            node.store.displays.insert(name.clone(), value);
             fx.emit(Event::Display(id, name));
         }
         let results = normalize(KernelOutput::Map(outputs), &output_names).unwrap_or_default();
@@ -615,6 +621,7 @@ impl Evaluator {
             fx.pulse_with(self, ctx, id, &port, &payload)?;
         }
         if failed_hook {
+            fx.reset_unwritten_displays(ctx.topo, id);
             fx.emit(Event::Failed(id));
         } else {
             fx.emit(Event::Evaluated(id));
@@ -748,6 +755,7 @@ fn start_run(node: &mut Node, clear_inputs_changed: bool) -> Option<u64> {
         node.inputs_changed = false;
     }
     node.run_gen = node.run_gen.wrapping_add(1);
+    node.displays_written.clear();
     node.cancel.store(false, Ordering::Relaxed);
     Some(node.run_gen)
 }

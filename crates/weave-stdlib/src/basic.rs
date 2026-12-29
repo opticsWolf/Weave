@@ -175,10 +175,7 @@ impl Kernel for FloatToInt {
                 ctx.display("status", format!("Converted: {i}"));
                 out([("result", Value::Int(i))])
             }
-            Err(e) => {
-                ctx.display("status", "");
-                Err(KernelError::new(e))
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }
