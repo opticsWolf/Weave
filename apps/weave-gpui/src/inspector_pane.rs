@@ -1128,6 +1128,8 @@ fn drop_unshown(
     edits.markdown_edits.retain(|k, _| !gone(k));
     edits.code_editors.retain(|k, _| !gone(k));
     edits.text_areas.retain(|k, _| !gone(k));
+    edits.charts.retain(|k, _| !gone(k));
+    edits.sync_chart_refs();
     item_views.retain(|k, _| !gone(k));
 }
 
@@ -2023,11 +2025,18 @@ impl InspectorPanel {
                 .edits
                 .code_box(format!("{id}:code"), uid, f, place, px(150.0), paint.window, paint.cx),
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, paint.cx)
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, true, paint.cx)
             }
-            Widget::Display { format: DisplayFormat::Chart, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, place, px(200.0), 1.0, paint.cx)
-            }
+            Widget::Display { format: DisplayFormat::Chart, .. } => paint.ctx.edits.chart_box(
+                format!("{id}:chart"),
+                uid,
+                f,
+                place,
+                px(200.0),
+                1.0,
+                true,
+                paint.cx,
+            ),
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
                 self.list_box(paint, tall, target.field())
@@ -2511,10 +2520,21 @@ impl InspectorPanel {
                 paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
             }
             Widget::Display { format: DisplayFormat::Plot, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, paint.cx)
+                let selected = paint.ctx.canvas.selection.contains(uid);
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, selected, paint.cx)
             }
             Widget::Display { format: DisplayFormat::Chart, .. } => {
-                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, "node", h, z * fs, paint.cx)
+                let selected = paint.ctx.canvas.selection.contains(uid);
+                paint.ctx.edits.chart_box(
+                    format!("{id}:chart"),
+                    uid,
+                    f,
+                    "node",
+                    h,
+                    z * fs,
+                    selected,
+                    paint.cx,
+                )
             }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: h };

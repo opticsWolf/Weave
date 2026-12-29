@@ -86,6 +86,7 @@ pub use weave_view;
 pub mod app_shell;
 pub mod canvas_pane;
 pub mod chart;
+pub mod chart_view;
 pub mod dock;
 pub mod edit_buffer;
 pub mod file;
@@ -1086,6 +1087,7 @@ impl WeaveWindow {
                         // The right press's form row is spent with the menu it
                         // asked for, as it was while the press was handled.
                         self.menus.right_field = None;
+                        self.menus.right_chart = None;
                     }
                 }
                 CanvasEffect::Minimap(command) => self.minimap_command(command),
@@ -1431,10 +1433,64 @@ impl WeaveWindow {
 /// afresh, and a click let go where a panel was pressed opens the menu of
 /// what was there.
 pub(crate) fn panel_menus(root: gpui_kit::Div, cx: &mut Context<WeaveWindow>) -> gpui_kit::Div {
-    root.capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+    root.capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
         if ev.button == MouseButton::Right {
             this.menus.right_field = None;
+            this.menus.right_chart = None;
             this.menus.right_panel = None;
+        }
+        if this.menus.menu().is_none() {
+            let pos = [f32::from(ev.position.x), f32::from(ev.position.y)];
+            if this.edits.chart_press_at(pos) {
+                cx.notify();
+            }
+        }
+    }))
+    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+        if this.edits.has_active_chart_drag() {
+            let pos = [f32::from(ev.position.x), f32::from(ev.position.y)];
+            if this.edits.chart_drag_move(pos) {
+                cx.notify();
+            }
+        }
+    }))
+    .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+            this.edits.clear_pending_chart_activate();
+            if this.edits.has_active_chart_drag() && this.edits.chart_drag_finish() {
+                cx.notify();
+            }
+        }),
+    )
+    .on_mouse_up(
+        MouseButton::Middle,
+        cx.listener(|this, _, _, cx| {
+            if this.edits.has_active_chart_drag() && this.edits.chart_drag_finish() {
+                cx.notify();
+            }
+        }),
+    )
+    .on_mouse_up_out(
+        MouseButton::Left,
+        cx.listener(|this, _, _, cx| {
+            if this.edits.has_active_chart_drag() && this.edits.chart_drag_finish() {
+                cx.notify();
+            }
+        }),
+    )
+    .on_mouse_up_out(
+        MouseButton::Middle,
+        cx.listener(|this, _, _, cx| {
+            if this.edits.has_active_chart_drag() && this.edits.chart_drag_finish() {
+                cx.notify();
+            }
+        }),
+    )
+    .on_key_down(cx.listener(|this, ev: &gpui_kit::KeyDownEvent, _, cx| {
+        if this.menus.menu().is_none() && ev.keystroke.key == "escape" && this.edits.chart_escape() {
+            cx.stop_propagation();
+            cx.notify();
         }
     }))
     .on_mouse_up(
@@ -1446,6 +1502,7 @@ pub(crate) fn panel_menus(root: gpui_kit::Div, cx: &mut Context<WeaveWindow>) ->
                 this.dispatch_menu_command(MenuCommand::PanelMenu { shown, at }, window, cx);
             }
             this.menus.right_field = None;
+            this.menus.right_chart = None;
         }),
     )
 }
@@ -1527,6 +1584,10 @@ impl Render for WeaveWindow {
                 let f = focus.clone();
                 root = root.on_action(cx.listener(move |this, _: &canvas_action::$t, window, cx| {
                     if f.is_focused(window) {
+                        if actions::$id == actions::CANCEL && this.edits.chart_escape() {
+                            cx.notify();
+                            return;
+                        }
                         this.dispatch_menu_command(MenuCommand::Action(actions::$id), window, cx);
                     } else {
                         cx.propagate();

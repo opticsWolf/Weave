@@ -31,6 +31,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::chart_view::{ChartMenuCommand, ChartMenuInfo};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyElement, Context, Entity, MouseButton, SharedString, Window, div, px};
 use lace_widgets::ActiveStyle as _;
@@ -93,6 +94,9 @@ pub enum MenuTarget {
         row: Option<String>,
         without: Option<J>,
     },
+    /// A chart display field (line, scatter, bar, histogram, heatmap, box, or
+    /// legacy plot), with its read-only menu snapshot.
+    Chart { node: String, field: String, place: String, info: ChartMenuInfo },
 }
 
 /// What a field's text box allowed when its menu opened.
@@ -190,6 +194,8 @@ pub enum MenuItem {
     OpenRecent(usize),
     /// A field menu entry, on the target field.
     Field(FieldCommand),
+    /// A chart menu entry, on the target chart.
+    Chart(ChartMenuCommand),
     /// An edit of the target field's text box.
     Text(TextEdit),
     /// An entry that cannot run now: shown greyed out, not chosen by a
@@ -890,6 +896,14 @@ pub enum MenuCommand {
         name: String,
         command: FieldCommand,
     },
+    /// A chart menu entry on (*uid*, *name*) at *place*.
+    Chart {
+        uid: String,
+        name: String,
+        place: String,
+        command: ChartMenuCommand,
+        pointer_text: Option<String>,
+    },
     /// A new value for field (*uid*, *name*).
     SetField {
         uid: String,
@@ -1320,6 +1334,7 @@ impl<'a> MenuSnapshot<'a> {
                 rows.extend(self.field_rows(node, field, *can_paste, *text, row.as_deref()));
                 rows
             }
+            MenuTarget::Chart { node, field, info, .. } => self.chart_rows(node, field, info),
             MenuTarget::Drop { node, port, output } => self.drop_rows(node, port, *output, &menu.query),
         };
         tidy(rows)
@@ -1543,6 +1558,100 @@ impl<'a> MenuSnapshot<'a> {
         out.extend(value_rows(field_menu::entries(&f, default.as_ref(), can_paste)));
         out
     }
+
+    /// A chart's context menu: view/zoom commands, toggles, copy commands,
+    /// and the display field's own Copy value entry.
+    fn chart_rows(&self, node: &str, field: &str, info: &ChartMenuInfo) -> Vec<Row> {
+        let mut rows = vec![
+            Entry::new(
+                "Reset view",
+                MenuItem::Chart(ChartMenuCommand::ResetView).enabled_if(info.is_changed()),
+                "menu:chart:reset-view",
+            )
+            .icon("restore")
+            .row(),
+            Entry::new("Zoom in", MenuItem::Chart(ChartMenuCommand::ZoomIn), "menu:chart:zoom-in")
+                .icon("zoom-in")
+                .row(),
+            Entry::new("Zoom out", MenuItem::Chart(ChartMenuCommand::ZoomOut), "menu:chart:zoom-out")
+                .icon("zoom-out")
+                .row(),
+            Row::Separator,
+            Entry::new(
+                "Reset X axis",
+                MenuItem::Chart(ChartMenuCommand::ResetXAxis).enabled_if(info.x_changed),
+                "menu:chart:reset-x",
+            )
+            .icon("arrow-autofit-width")
+            .row(),
+            Entry::new(
+                "Reset Y axis",
+                MenuItem::Chart(ChartMenuCommand::ResetYAxis).enabled_if(info.y_changed),
+                "menu:chart:reset-y",
+            )
+            .icon("arrow-autofit-height")
+            .row(),
+            Row::Separator,
+            Entry::new(
+                "Show crosshair",
+                MenuItem::Chart(ChartMenuCommand::ToggleCrosshair),
+                "menu:chart:crosshair",
+            )
+            .icon("crosshair")
+            .checked(info.show_crosshair)
+            .row(),
+            Entry::new(
+                "Show tooltips",
+                MenuItem::Chart(ChartMenuCommand::ToggleTooltips),
+                "menu:chart:tooltips",
+            )
+            .icon("eye")
+            .checked(info.show_tooltips)
+            .row(),
+            Entry::new("Show grid", MenuItem::Chart(ChartMenuCommand::ToggleGrid), "menu:chart:grid")
+                .icon("layout-grid")
+                .checked(info.show_grid)
+                .row(),
+        ];
+        if info.has_legend {
+            rows.push(
+                Entry::new(
+                    "Show legend",
+                    MenuItem::Chart(ChartMenuCommand::ToggleLegend),
+                    "menu:chart:legend",
+                )
+                .icon("list")
+                .checked(info.show_legend)
+                .row(),
+            );
+        }
+        rows.push(Row::Separator);
+        rows.push(
+            Entry::new(
+                "Copy values at pointer",
+                MenuItem::Chart(ChartMenuCommand::CopyAtPointer).enabled_if(info.pointer_text.is_some()),
+                "menu:chart:copy-pointer",
+            )
+            .icon("focus-2")
+            .row(),
+        );
+        rows.push(
+            Entry::new(
+                "Copy data",
+                MenuItem::Chart(ChartMenuCommand::CopyData).enabled_if(info.has_data),
+                "menu:chart:copy-data",
+            )
+            .icon("table")
+            .row(),
+        );
+        // Keep the display field's own entries (Copy value = full JSON) below Copy data.
+        let field_extra = self.field_rows(node, field, false, None, None);
+        if !field_extra.is_empty() {
+            rows.push(Row::Separator);
+            rows.extend(field_extra);
+        }
+        rows
+    }
 }
 
 /// Every theme the window can draw in: the sixteen, then those loaded from
@@ -1674,7 +1783,9 @@ fn picked(
         M::NewSession | M::OpenSession | M::SaveSession | M::SaveSessionAs | M::OpenRecent(_) => {
             (session_command(item, snap).map(MenuCommand::Session), Closes::Before)
         }
-        M::Text(_) | M::AddFor | M::Action(_) | M::Field(_) | M::SetField(_) => target_command(item, menu),
+        M::Text(_) | M::AddFor | M::Action(_) | M::Field(_) | M::Chart(_) | M::SetField(_) => {
+            target_command(item, menu)
+        }
         M::AddInspector
         | M::TogglePanel(_)
         | M::ToggleExtPanel(_)
@@ -1711,7 +1822,9 @@ fn session_command(item: MenuItem, snap: &MenuSnapshot) -> Option<SessionCommand
 /// a canvas command, or a port's Add menu (which the menu turns into).
 fn target_command(item: MenuItem, menu: &CanvasMenu) -> (Option<MenuCommand>, Closes) {
     let field = match &menu.target {
-        MenuTarget::Field { node, field, .. } => Some((node.clone(), field.clone())),
+        MenuTarget::Field { node, field, .. } | MenuTarget::Chart { node, field, .. } => {
+            Some((node.clone(), field.clone()))
+        }
         _ => None,
     };
     match item {
@@ -1729,6 +1842,19 @@ fn target_command(item: MenuItem, menu: &CanvasMenu) -> (Option<MenuCommand>, Cl
         }
         MenuItem::Field(command) => {
             (field.map(|(uid, name)| MenuCommand::Field { uid, name, command }), Closes::After)
+        }
+        MenuItem::Chart(command) => {
+            let chart_cmd = match &menu.target {
+                MenuTarget::Chart { node, field, place, info } => Some(MenuCommand::Chart {
+                    uid: node.clone(),
+                    name: field.clone(),
+                    place: place.clone(),
+                    command,
+                    pointer_text: info.pointer_text.clone(),
+                }),
+                _ => None,
+            };
+            (chart_cmd, Closes::After)
         }
         _ => (None, Closes::After),
     }
@@ -1854,6 +1980,15 @@ pub(crate) struct FieldPress {
     pub without: Option<J>,
 }
 
+/// A right press on a chart display field, with its read-only menu snapshot.
+#[derive(Clone, Debug)]
+pub(crate) struct ChartPress {
+    pub node: String,
+    pub field: String,
+    pub place: String,
+    pub info: ChartMenuInfo,
+}
+
 /// A right press in a panel: the node (or group) shown there, and where it
 /// was (window px).
 #[derive(Clone, Debug)]
@@ -1877,6 +2012,8 @@ pub struct MenuController {
     pub(crate) right_down: Option<Point>,
     /// The form row the right button went down on.
     pub(crate) right_field: Option<FieldPress>,
+    /// The chart the right button went down on.
+    pub(crate) right_chart: Option<ChartPress>,
     /// The panel content it went down on.
     pub(crate) right_panel: Option<PanelPress>,
     /// The pointer's rest on an entry, before a submenu opens or closes.

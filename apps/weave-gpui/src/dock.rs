@@ -2045,6 +2045,7 @@ impl CanvasController<'_> {
             effects.push(CanvasEffect::Menu(menu::MenuCommand::ContextMenu(p)));
         } else {
             self.menus.right_field = None;
+            self.menus.right_chart = None;
         }
         cx.notify();
         effects

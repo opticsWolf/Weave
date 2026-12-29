@@ -106,6 +106,13 @@ pub struct EditBuffer {
     pub(crate) code_dirty: BTreeSet<FieldKey>,
     /// Cached parsed charts and hover state, per field and place.
     pub(crate) charts: BTreeMap<FieldKey, crate::chart::ChartSlot>,
+    /// Shared view state (zoom, hidden series, toggles) per `(uid, field)`.
+    pub(crate) chart_views:
+        BTreeMap<(String, String), std::rc::Rc<std::cell::RefCell<crate::chart_view::ChartViewState>>>,
+    /// The currently active node chart on the canvas (at most one).
+    pub(crate) active_chart: Option<FieldKey>,
+    /// The chart currently running a pointer drag (node or panel).
+    pub(crate) dragging_chart: Option<FieldKey>,
     /// What the editors report to the window through (kept while they live).
     subscriptions: Vec<Subscription>,
 }
@@ -117,6 +124,24 @@ impl EditBuffer {
         self.charts.keys().filter(|k| k.uid == uid).count()
     }
 
+    /// The shared view state of `(uid, field)`, if any.
+    #[doc(hidden)]
+    pub fn chart_view_state(&self, uid: &str, field: &str) -> Option<crate::chart_view::ChartViewState> {
+        self.chart_views.get(&(uid.to_string(), field.to_string())).map(|v| v.borrow().clone())
+    }
+
+    /// Whether node chart `(uid, field)` is active on the canvas.
+    #[doc(hidden)]
+    pub fn is_chart_active(&self, uid: &str, field: &str) -> bool {
+        self.active_chart.as_ref().is_some_and(|k| k.is_node() && k.uid == uid && k.field == field)
+    }
+
+    /// Last hover tooltip text for chart `(uid, field)` at `place`.
+    #[doc(hidden)]
+    pub fn chart_last_tip(&self, uid: &str, field: &str, place: &str) -> Option<String> {
+        self.charts.get(&FieldKey::at(uid, field, place)).and_then(|s| s.last_tip())
+    }
+
     /// Drop every editor: the session they drew has gone.
     pub(crate) fn clear(&mut self) {
         self.inputs.clear();
@@ -126,6 +151,87 @@ impl EditBuffer {
         self.text_dirty.clear();
         self.code_dirty.clear();
         self.charts.clear();
+        self.chart_views.clear();
+        self.active_chart = None;
+        self.dragging_chart = None;
+    }
+
+    /// True when any node chart recorded a press that should bubble to the canvas.
+    pub(crate) fn has_pending_chart_activate(&self) -> bool {
+        self.charts.values().any(|s| s.has_pending_activate())
+    }
+
+    /// Clears pending click-to-activate presses on all charts.
+    pub(crate) fn clear_pending_chart_activate(&self) {
+        for s in self.charts.values() {
+            s.clear_pending_activate();
+        }
+    }
+
+    /// True when any chart (node or panel) is running a pointer drag.
+    pub(crate) fn has_active_chart_drag(&self) -> bool {
+        self.dragging_chart.as_ref().is_some_and(|k| self.charts.get(k).is_some_and(|s| s.has_drag()))
+    }
+
+    /// Forward a window-space pointer move to the dragging chart, if any.
+    pub(crate) fn chart_drag_move(&self, window_pos: [f32; 2]) -> bool {
+        let Some(k) = &self.dragging_chart else { return false };
+        self.charts.get(k).is_some_and(|s| s.drag_move(window_pos))
+    }
+
+    /// Finish a running chart drag on button release anywhere.
+    pub(crate) fn chart_drag_finish(&mut self) -> bool {
+        let Some(k) = self.dragging_chart.take() else { return false };
+        self.charts.get(&k).is_some_and(|s| s.drag_finish())
+    }
+
+    /// Handle Escape: cancels a running chart drag first; otherwise ends an
+    /// active node chart. Returns `true` when consumed.
+    pub(crate) fn chart_escape(&mut self) -> bool {
+        if let Some(k) = self.dragging_chart.take()
+            && self.charts.get(&k).is_some_and(|s| s.drag_cancel())
+        {
+            return true;
+        }
+        self.active_chart.take().is_some()
+    }
+
+    /// Deactivates the active node chart if a press fell outside its bounds.
+    pub(crate) fn chart_press_at(&mut self, window_pos: [f32; 2]) -> bool {
+        let Some(k) = self.active_chart.as_ref() else { return false };
+        let inside = self.charts.get(k).is_some_and(|s| s.contains_window_point(window_pos));
+        if !inside {
+            self.active_chart = None;
+            return true;
+        }
+        false
+    }
+
+    /// Drops `active_chart` / `dragging_chart` if their slot was removed.
+    pub(crate) fn sync_chart_refs(&mut self) {
+        if self.active_chart.as_ref().is_some_and(|k| !self.charts.contains_key(k)) {
+            self.active_chart = None;
+        }
+        if self.dragging_chart.as_ref().is_some_and(|k| !self.charts.contains_key(k)) {
+            self.dragging_chart = None;
+        }
+    }
+
+    /// Runs a chart context menu command on the slot (or shared view state).
+    /// Returns `Some(tsv)` when `CopyData` should write to the clipboard.
+    pub(crate) fn apply_chart_command(
+        &self,
+        uid: &str,
+        field: &str,
+        place: &str,
+        command: crate::chart_view::ChartMenuCommand,
+    ) -> (bool, Option<String>) {
+        let key = FieldKey::at(uid, field, place);
+        let Some(slot) = self.charts.get(&key) else { return (false, None) };
+        if command == crate::chart_view::ChartMenuCommand::CopyData {
+            return (false, Some(slot.tsv_data()));
+        }
+        (slot.apply_menu_command(command), None)
     }
 
     /// The text box of *key*, whichever kind it is.
@@ -581,7 +687,8 @@ impl EditBuffer {
     }
 
     /// A chart or plot field as a drawn chart, its hover state and layout kept per
-    /// field and place. `scale` is the canvas zoom, `1.0` in a panel.
+    /// field and place, and its view state shared per `(uid, field)`.
+    /// `scale` is the canvas zoom, `1.0` in a panel.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn chart_box(
         &mut self,
@@ -591,11 +698,50 @@ impl EditBuffer {
         place: &str,
         height: Pixels,
         scale: f32,
+        node_selected: bool,
         cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         let plot = matches!(f.widget, Widget::Display { format: DisplayFormat::Plot, .. });
-        let slot = self.charts.entry(FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place));
-        crate::chart::chart_box(id, slot.or_default(), &f.value, plot, height, scale, cx)
+        let field_name = f.name.as_deref().unwrap_or_default();
+        let key = FieldKey::at(uid, field_name, place);
+        let is_panel = place != "node";
+        let is_active = !is_panel && node_selected && self.active_chart.as_ref() == Some(&key);
+        let view = self.chart_views.entry((uid.to_string(), field_name.to_string())).or_default().clone();
+        let slot = self.charts.entry(key.clone()).or_default();
+        crate::chart::chart_box(
+            id,
+            slot,
+            view,
+            &f.value,
+            plot,
+            height,
+            scale,
+            is_panel,
+            is_active,
+            move |w: &mut WeaveWindow, ev, _window, cx| match ev {
+                crate::chart::ChartEvent::Activate => {
+                    w.edits.active_chart = Some(key.clone());
+                    cx.notify();
+                }
+                crate::chart::ChartEvent::DragStarted => {
+                    w.edits.dragging_chart = Some(key.clone());
+                }
+                crate::chart::ChartEvent::DragFinished => {
+                    if w.edits.dragging_chart.as_ref() == Some(&key) {
+                        w.edits.dragging_chart = None;
+                    }
+                }
+                crate::chart::ChartEvent::RightClick(info) => {
+                    w.menus.right_chart = Some(menu::ChartPress {
+                        node: key.uid.clone(),
+                        field: key.field.clone(),
+                        place: key.part.place().to_string(),
+                        info,
+                    });
+                }
+            },
+            cx,
+        )
     }
 
     /// Markdown, rendered with Lace's Mordant-backed `MarkdownView`: GFM
