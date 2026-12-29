@@ -17,11 +17,10 @@
 //! leaves a partial one behind.
 
 use std::collections::HashSet;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use encoding_rs::{Decoder, DecoderResult, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 use indexmap::IndexMap;
@@ -38,8 +37,6 @@ const SAMPLE_BYTES: usize = 64 * 1024;
 const SAMPLE_MAX_ROWS: usize = 64;
 const PROGRESS_INTERVAL_ROWS: usize = 16_384;
 const WRITER_PROGRESS_ROWS: usize = 4_096;
-
-static PARTIAL_SEQ: AtomicU64 = AtomicU64::new(0);
 
 // --- settings ---------------------------------------------------------------
 
@@ -2590,20 +2587,7 @@ pub fn write_csv(
     opts: &WriteOptions,
     mut ctx: Option<&mut Context>,
 ) -> Result<(), String> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if !parent.exists() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Could not create folder: {e}"))?;
-    }
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "csv".into());
-    let seq = PARTIAL_SEQ.fetch_add(1, Ordering::Relaxed);
-    let partial = parent.join(format!(".{stem}.{}.{seq}.partial.csv", std::process::id()));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&partial)
-        .map_err(|e| format!("Could not create temporary file: {e}"))?;
-
-    let result = (|| -> Result<(), String> {
+    weave_stdlib::text_files::write_atomic(path, "csv", |file| {
         let mut w = BufWriter::with_capacity(CHUNK_SIZE, file);
         match opts.encoding {
             WriteEncoding::Utf8Bom => w.write_all(&[0xEF, 0xBB, 0xBF]).map_err(|e| e.to_string())?,
@@ -2692,20 +2676,12 @@ pub fn write_csv(
         w.flush().map_err(|e| format!("Could not finish writing {}: {e}", file_name(path)))?;
         let inner =
             w.into_inner().map_err(|e| format!("Could not finish writing {}: {e}", file_name(path)))?;
-        inner.sync_all().map_err(|e| format!("Could not sync {}: {e}", file_name(path)))?;
-        drop(inner);
-        std::fs::rename(&partial, path)
-            .map_err(|e| format!("Could not move temporary file into {}: {e}", path.to_string_lossy()))?;
+        let _ = inner;
         if let Some(c) = ctx {
             c.progress(100);
         }
         Ok(())
-    })();
-
-    if result.is_err() {
-        let _ = std::fs::remove_file(&partial);
-    }
-    result
+    })
 }
 
 // --- writer kernel ----------------------------------------------------------
