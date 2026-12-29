@@ -1489,26 +1489,39 @@
         "inputs": [
           [
             "files",
-            "List"
+            "Generic"
           ],
           [
-            "keyword",
+            "query",
             "String"
-          ],
-          [
-            "char_limit",
-            "Int"
           ]
         ],
         "outputs": [
           [
-            "results",
+            "matches",
+            "List"
+          ],
+          [
+            "passages",
+            "Dict"
+          ],
+          [
+            "summary",
             "Dict"
           ]
         ],
         "params": {
-          "keyword": "",
-          "char_limit": 2000,
+          "query": "",
+          "mode": "text",
+          "match_case": false,
+          "whole_word": false,
+          "include_patterns": "",
+          "exclude_patterns": "",
+          "respect_gitignore": true,
+          "context_before": 2,
+          "context_after": 2,
+          "max_matches": 1000,
+          "max_file_size_mb": 16.0,
           "search_btn": "Search Files"
         }
       }
