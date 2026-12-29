@@ -525,9 +525,9 @@ impl<'a> Walker<'a> {
 
                 let mut then_scope = scope.clone();
                 let mut then_env = env.clone();
-                if wl519::cond_has_err_let(&e.cond) {
+                if crate::pattern::cond_has_err_let(&e.cond) {
                     then_scope.in_err_context = true;
-                    if let Some(var) = wl519::cond_err_let_var(&e.cond) {
+                    if let Some(var) = crate::pattern::cond_err_let_var(&e.cond) {
                         then_env.checked_err_vars.insert(var);
                     }
                 }
@@ -548,7 +548,7 @@ impl<'a> Walker<'a> {
                     summary.pending_waits.extend(else_sum.pending_waits);
                 }
                 // Propagate `checked_err_vars` if this was `if let Err(..) = &r { ... }`.
-                if let Some(var) = wl519::cond_err_let_var(&e.cond) {
+                if let Some(var) = crate::pattern::cond_err_let_var(&e.cond) {
                     summary.checked_err_vars.insert(var);
                 }
             }
@@ -562,7 +562,7 @@ impl<'a> Walker<'a> {
                         merge(&mut summary, self.walk_expr(guard, env, scope, false));
                     }
                     let mut arm_scope = scope.clone();
-                    if wl518::is_err_pattern(&arm.pat) {
+                    if crate::pattern::is_err_pattern(&arm.pat) {
                         arm_scope.in_err_context = true;
                     }
                     merge(&mut summary, self.walk_expr(&arm.body, env, &arm_scope, is_tail));

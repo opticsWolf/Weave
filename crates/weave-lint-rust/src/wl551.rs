@@ -11,8 +11,8 @@
 use std::collections::HashSet;
 
 use crate::index::FnIndex;
+use crate::pattern::humanize_format;
 use crate::walk::{Env, Scope, Walker};
-use crate::wl518::humanize_format;
 use crate::{Finding, TraitFlavor, ends_with, path_text};
 
 const FOREIGN_PHRASES: &[(&str, &str)] = &[

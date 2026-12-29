@@ -51,6 +51,7 @@ use syn::visit::Visit;
 mod allow;
 mod index;
 mod macros;
+mod pattern;
 mod walk;
 mod wl518;
 mod wl519;
