@@ -707,26 +707,33 @@ fn structure(cx: &mut Ctx<'_>) {
                 format!("structure.keys[{i}]"),
                 format!("structure key {key:?} is not a declared input or control"),
             );
+            cx.fix("rename it to a declared input or control name, or remove it from structure.keys");
         }
     }
     let markers = d.controls.iter().filter(|c| c.kind == "dynamic").count();
     if markers > 1 {
         cx.add("WL140", Severity::Error, "controls", "more than one dynamic marker");
+        cx.fix("keep a single {\"kind\": \"dynamic\"} control where the generated rows appear");
     }
     if d.structure.dynamic && d.structure.keys.is_empty() {
         cx.add("WL140", Severity::Error, "structure", "a dynamic node with no structure keys");
+        cx.fix("list the inputs or controls that change the node's shape in structure.keys");
     }
     if !d.structure.keys.is_empty() && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "structure", "structure keys on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or clear structure.keys");
     }
     if markers > 0 && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "controls", "a dynamic marker on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or remove the {\"kind\": \"dynamic\"} control");
     }
     if !d.structure.facts.is_empty() && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "structure.facts", "structure facts on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or remove structure.facts");
     }
-    if d.structure.shape_doc.is_some() && !d.structure.dynamic {
+    if d.structure.shape_doc.as_deref().is_some_and(|s| !s.trim().is_empty()) && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "structure.shape_doc", "a shape_doc on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or clear structure.shape_doc");
     }
     let mut seen = HashSet::new();
     for (i, fact) in d.structure.facts.iter().enumerate() {
@@ -1041,6 +1048,7 @@ fn state(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     if d.state.api < 1 {
         cx.add("WL170", Severity::Error, "state.api", format!("state api {} is below 1", d.state.api));
+        cx.fix("set state.api to 1 or higher");
     }
     if !d.state.signature.is_empty() {
         let actual = d.signature();
@@ -1051,7 +1059,7 @@ fn state(cx: &mut Ctx<'_>) {
                 "state.signature",
                 format!("the signature {} is not this declaration's ({actual})", d.state.signature),
             );
-            cx.fix("emit the declaration again");
+            cx.fix(format!("update state.signature to \"{actual}\" (or emit the declaration again)"));
         }
     }
 }
@@ -1495,13 +1503,19 @@ pub fn check_manifest(manifest: &J, decls: &[Declaration], opts: &Options) -> Re
     for (kind, entry) in classes {
         let loc = format!("manifest.classes.{kind}");
         let Some(decl) = by_kind.get(kind.as_str()) else {
+            let suite_note = entry
+                .get("suite")
+                .and_then(J::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" (suite {s})"))
+                .unwrap_or_default();
             out.push(finding(
                 "WL501",
                 Severity::Warning,
                 kind,
                 loc,
-                format!("{kind} is in the state manifest but emitted no declaration"),
-                Some("remove it from the manifest if the class is gone, or check its plugin loads"),
+                format!("{kind}{suite_note} is in the state manifest but was not in the checked declarations"),
+                Some("remove it from the manifest if retired, load its plugin, or pass all declarations when checking a subset"),
             ));
             continue;
         };
@@ -1912,6 +1926,37 @@ mod tests {
         d.controls[2].role = Some("BIDIRECTIONAL".into()); // no input "mode"
         let got = lint(&d, &Options::default());
         assert_eq!(rules(&got), ["WL125", "WL125"], "{got:#?}");
+    }
+
+    #[test]
+    fn wl140_ignores_empty_shape_doc_and_wl170_wl501_give_clear_fixes() {
+        let mut d = clean();
+        d.structure.shape_doc = Some(String::new());
+        d.state.signature = d.signature();
+        assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r == "WL140"));
+
+        d.structure.shape_doc = Some("   ".into());
+        assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r == "WL140"));
+
+        d.structure.shape_doc = Some("One port per axis.".into());
+        let wl140 = lint(&d, &Options::default());
+        let f140 = wl140.iter().find(|f| f.rule == "WL140").unwrap();
+        assert!(f140.fix.as_deref().is_some_and(|s| s.contains("shape_doc")), "{f140:?}");
+
+        d.structure.shape_doc = None;
+        d.state.api = 0;
+        d.state.signature = "sha256:bad".into();
+        let wl170: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL170").collect();
+        assert_eq!(wl170.len(), 2, "{wl170:#?}");
+        assert!(wl170.iter().all(|f| f.fix.is_some()), "{wl170:#?}");
+        assert!(wl170[1].fix.as_deref().unwrap().contains(&d.signature()), "{wl170:#?}");
+
+        let manifest = json!({"version": 2, "classes": {"OldNode": {"state_api": 1, "suite": "my.plugin"}}});
+        let m_findings = check_manifest(&manifest, &[], &Options::default()).unwrap();
+        assert_eq!(m_findings.len(), 1);
+        assert_eq!(m_findings[0].rule, "WL501");
+        assert!(m_findings[0].message.contains("my.plugin"), "{m_findings:?}");
+        assert!(m_findings[0].fix.as_deref().is_some_and(|s| s.contains("subset")), "{m_findings:?}");
     }
 
     #[test]

@@ -36,7 +36,14 @@ pub fn bundled_catalog() -> Catalog {
     catalog
 }
 
-fn facility_finding(opts: &Options, kind: &str, location: String, rule: &str, message: String) -> Finding {
+fn facility_finding(
+    opts: &Options,
+    kind: &str,
+    location: String,
+    rule: &str,
+    message: String,
+    fix: Option<&str>,
+) -> Finding {
     Finding {
         rule: rule.into(),
         severity: Severity::Error,
@@ -44,7 +51,7 @@ fn facility_finding(opts: &Options, kind: &str, location: String, rule: &str, me
         kind: kind.into(),
         location,
         message,
-        fix: None,
+        fix: fix.map(str::to_string),
     }
 }
 
@@ -83,6 +90,7 @@ pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Option
                         "{} has examples, but no native kernel of that kind is in the catalog",
                         decl.kind
                     ),
+                    Some("register the kernel in the bundled catalog, or omit --run-examples for external plugins"),
                 ));
             }
             continue;
@@ -141,7 +149,14 @@ fn run_one(
     let mut out = Vec::new();
     let at = format!("examples[{index}]");
     let Some(example_obj) = example.as_object() else {
-        out.push(facility_finding(opts, &decl.kind, at, "WL201", "an example is an object".into()));
+        out.push(facility_finding(
+            opts,
+            &decl.kind,
+            at,
+            "WL201",
+            "an example is an object".into(),
+            Some("write the example as a JSON object with inputs, params, and outputs or error"),
+        ));
         return out;
     };
     let tolerance = match example_obj.get("tolerance") {
@@ -155,6 +170,7 @@ fn run_one(
                     format!("{at}.tolerance"),
                     "WL201",
                     format!("tolerance {v} is not a non-negative number"),
+                    Some("set tolerance to a finite number >= 0, or remove it"),
                 ));
                 return out;
             }
@@ -170,6 +186,7 @@ fn run_one(
                 format!("{at}.error"),
                 "WL201",
                 format!("error {other} is not a string"),
+                Some("set error to the expected error message string"),
             ));
             return out;
         }
@@ -183,6 +200,7 @@ fn run_one(
                     at,
                     "WL202",
                     format!("expected error {want_err:?}, got outputs {outputs:?}"),
+                    Some("fix the node to return that error, or update the example to expect outputs"),
                 ));
             }
             Err(why) => {
@@ -194,6 +212,7 @@ fn run_one(
                         at,
                         "WL202",
                         format!("expected error {want_err:?}, got {got:?}"),
+                        Some("update the example's expected error text, or fix the node's error message"),
                     ));
                 }
             }
@@ -203,7 +222,14 @@ fn run_one(
     let outputs = match compute_example(decl, entry, types, example_obj) {
         Ok(outputs) => outputs,
         Err(why) => {
-            out.push(facility_finding(opts, &decl.kind, at, "WL201", why));
+            out.push(facility_finding(
+                opts,
+                &decl.kind,
+                at,
+                "WL201",
+                why,
+                Some("fix the node error or add \"error\" to the example if failing is expected"),
+            ));
             return out;
         }
     };
@@ -214,6 +240,7 @@ fn run_one(
             format!("{at}.outputs"),
             "WL201",
             "an example needs an outputs object".into(),
+            Some("add an \"outputs\" object, or an \"error\" string for an error example"),
         ));
         return out;
     };
@@ -224,6 +251,7 @@ fn run_one(
             format!("{at}.outputs"),
             "WL201",
             "an example's outputs is an object".into(),
+            Some("set \"outputs\" to a JSON object keyed by output port name"),
         ));
         return out;
     };
@@ -236,6 +264,7 @@ fn run_one(
                 format!("{at}.outputs.{name}"),
                 "WL202",
                 format!("output {name:?} differs: {why}"),
+                Some("fix the node's calculation or update the example's expected output"),
             ));
         }
     }
