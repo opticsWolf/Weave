@@ -514,7 +514,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Value needs true or false, got an array.",
+    "error": "Value needs true or false, got an array. Use Array Logic to test each element.",
     "facts": {},
     "inputs": {
      "value": {
@@ -531,7 +531,7 @@
      }
     },
     "params": {},
-    "title": "Array input is rejected"
+    "title": "Array input points to Array Logic"
    }
   ],
   "execution": "active",
@@ -655,7 +655,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Condition needs true or false, got an array.",
+    "error": "Condition needs true or false, got an array. Use Array Logic to test each element.",
     "facts": {},
     "inputs": {
      "condition": {

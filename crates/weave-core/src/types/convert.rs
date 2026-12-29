@@ -58,6 +58,8 @@ pub fn by_value_mismatch(port_name: &str, target_id: i32, target_name: &str, val
     let got = value_type_phrase(value);
     if target_id == BOOL && matches!(value, Value::List(_) | Value::Map(_)) {
         format!("{port} needs {want}, got {got}. Use Is Empty to check if it is empty.")
+    } else if target_id == BOOL && matches!(value, Value::Array(_)) {
+        format!("{port} needs {want}, got {got}. Use Array Logic to test each element.")
     } else {
         format!("{port} needs {want}, got {got}.")
     }

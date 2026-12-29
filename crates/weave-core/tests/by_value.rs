@@ -253,7 +253,7 @@ fn bool_native_conversions_cover_every_case() {
         "Condition needs true or false, got a dictionary. Use Is Empty to check if it is empty."
     );
     let arr_err = run_bool(Value::from(Array::from_vec(vec![true], vec![1]).unwrap())).unwrap_err();
-    assert_eq!(arr_err, "Condition needs true or false, got an array.");
+    assert_eq!(arr_err, "Condition needs true or false, got an array. Use Array Logic to test each element.");
     let tbl_err = run_bool(Value::Opaque(Arc::new(FakeTable))).unwrap_err();
     assert_eq!(tbl_err, "Condition needs true or false, got a table.");
 }
