@@ -5,6 +5,16 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Markdown
+
+- Markdown fields and displays in the window (on nodes, in the inspector, in
+  panels and in mirrors) now render with Mordant through Lace: GFM tables and
+  task lists, footnotes, math, frontmatter cards, theme-coloured code blocks
+  and lazy Mermaid diagrams. Raw HTML stays literal and remote images are not
+  fetched.
+- Markdown Display's HTML output now uses Mordant instead of the `markdown`
+  crate, keeping raw HTML escaped and dangerous link schemes dropped.
+
 ### Window and dialogs
 
 - The window has a title bar of its own, in the theme's background: Weave's icon,
