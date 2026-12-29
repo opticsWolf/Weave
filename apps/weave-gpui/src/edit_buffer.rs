@@ -921,6 +921,14 @@ impl EditBuffer {
         state
     }
 
+    pub(crate) fn live_text_area_value(&self, uid: &str, f: &Field, place: &str, cx: &App) -> String {
+        let slot = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
+        match self.text_areas.get(&slot) {
+            Some(state) => state.read(cx).value().to_string(),
+            None => input_text(f),
+        }
+    }
+
     /// A multi-line text field, as Qt's `QTextEdit`: plain text in a box
     /// of `height` where Enter starts a new line, committed when the box
     /// loses the keyboard.

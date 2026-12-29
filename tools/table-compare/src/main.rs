@@ -13,6 +13,7 @@ use std::sync::Arc;
 use polars::prelude::*;
 use weave_core::table::{Column as WCol, Table as WTable};
 use weave_nodes_table::clean::{KeepDuplicate, MissingAction, handle_missing, remove_duplicates};
+use weave_nodes_table::formula::eval_formula as w_eval_formula;
 use weave_nodes_table::group::{Agg, AggKind, group_by as w_group_by};
 use weave_nodes_table::join::{DEFAULT_MAX_JOIN_ROWS, JoinKind, join_tables as w_join_tables};
 use weave_nodes_table::reshape::{
@@ -36,6 +37,14 @@ const INTENTIONAL_DIFFERENCES: &[(&str, &str)] = &[
         "Weave returns missing for an empty pivot cell; Polars 0.55.2 returns 0 for sum in some aggregations.",
     ),
     ("Sum, average, standard deviation of Float", "Compared with a relative tolerance of 1e-9."),
+    (
+        "Formula division by zero",
+        "Weave returns an error naming column and row; Polars returns inf or null.",
+    ),
+    (
+        "Formula if with missing test",
+        "Weave returns missing; Polars when/then/otherwise takes the otherwise branch unless gated.",
+    ),
 ];
 
 const FLOAT_REL_TOL: f64 = 1e-9;
@@ -73,6 +82,7 @@ const CHECKS: &[(&str, CheckFn)] = &[
     ("append", check_append),
     ("pivot", check_pivot),
     ("unpivot", check_unpivot),
+    ("formula", check_formula),
 ];
 
 fn parse_args() -> Config {
@@ -109,6 +119,9 @@ fn to_polars_col(name: &str, col: &WCol) -> Column {
         WCol::Datetime(v) => Column::new(n, v.as_slice())
             .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
             .expect("cast i64 to Datetime"),
+        WCol::Duration(v) => Column::new(n, v.as_slice())
+            .cast(&DataType::Duration(TimeUnit::Milliseconds))
+            .expect("cast i64 to Duration"),
     }
 }
 
@@ -133,7 +146,7 @@ fn read_w_cell(col: &WCol, row: usize) -> Cell {
         WCol::Bool(v) => v[row].map_or(Cell::Null, Cell::Bool),
         WCol::Str(v) => v[row].as_ref().map_or(Cell::Null, |s| Cell::Str(s.to_string())),
         WCol::Date(v) => v[row].map_or(Cell::Null, |d| Cell::Int(i64::from(d))),
-        WCol::Datetime(v) => v[row].map_or(Cell::Null, Cell::Int),
+        WCol::Datetime(v) | WCol::Duration(v) => v[row].map_or(Cell::Null, Cell::Int),
     }
 }
 
@@ -734,6 +747,115 @@ fn check_unpivot(rng: &mut Rng, trial: usize) -> Result<(), String> {
         .collect()
         .map_err(|e| e.to_string())?;
     cmp_tables(&format!("unpivot trial {trial}"), &w_out, &p_out, &[])
+}
+
+fn check_formula(rng: &mut Rng, trial: usize) -> Result<(), String> {
+    let n = 1 + rng.pick(40);
+    let mut a: Vec<Option<i64>> = Vec::with_capacity(n);
+    let mut b: Vec<Option<i64>> = Vec::with_capacity(n);
+    let mut x: Vec<Option<f64>> = Vec::with_capacity(n);
+    let mut y: Vec<Option<f64>> = Vec::with_capacity(n);
+    for _ in 0..n {
+        a.push(if rng.pick(5) == 0 { None } else { Some((rng.pick(41) as i64) - 20) });
+        b.push(if rng.pick(5) == 0 { None } else { Some((rng.pick(21) as i64) - 10) });
+        x.push(match rng.pick(6) {
+            0 => None,
+            1 => Some(-0.0),
+            _ => Some(((rng.pick(200) as f64) - 100.0) / 4.0),
+        });
+        y.push(match rng.pick(6) {
+            0 => None,
+            1 => Some(0.0),
+            _ => Some(((rng.pick(200) as f64) - 100.0) / 4.0),
+        });
+    }
+
+    let wt = WTable::new(
+        vec!["a".into(), "b".into(), "x".into(), "y".into()],
+        vec![WCol::Int(a.clone()), WCol::Int(b.clone()), WCol::Float(x.clone()), WCol::Float(y.clone())],
+    )
+    .unwrap();
+    let pdf = df!("a" => a, "b" => b, "x" => x, "y" => y).map_err(|e| e.to_string())?;
+
+    let never = || false;
+    let cmp_int = |label: &str, expr_w: &str, expr_p: Expr| -> Result<(), String> {
+        let (wc, _) = w_eval_formula(expr_w, &wt, &never).map_err(|e| format!("t{trial} {label}: {e}"))?;
+        let pr = pdf.clone().lazy().select([expr_p.alias("out")]).collect().map_err(|e| e.to_string())?;
+        let pc = pr.column("out").unwrap();
+        let WCol::Int(wv) = wc else { return Err(format!("t{trial} {label}: expected Int")) };
+        for i in 0..n {
+            let pv = match pc.get(i).unwrap() {
+                AnyValue::Null => None,
+                AnyValue::Int64(v) => Some(v),
+                other => return Err(format!("t{trial} {label} row {i}: unexpected polars {other:?}")),
+            };
+            if wv[i] != pv {
+                return Err(format!("t{trial} {label} row {i}: weave={:?} polars={pv:?}", wv[i]));
+            }
+        }
+        Ok(())
+    };
+    let cmp_float = |label: &str, expr_w: &str, expr_p: Expr| -> Result<(), String> {
+        let (wc, _) = w_eval_formula(expr_w, &wt, &never).map_err(|e| format!("t{trial} {label}: {e}"))?;
+        let pr = pdf.clone().lazy().select([expr_p.alias("out")]).collect().map_err(|e| e.to_string())?;
+        let pc = pr.column("out").unwrap();
+        let WCol::Float(wv) = wc else { return Err(format!("t{trial} {label}: expected Float")) };
+        for i in 0..n {
+            let pv = match pc.get(i).unwrap() {
+                AnyValue::Null => None,
+                AnyValue::Float64(v) => Some(v),
+                other => return Err(format!("t{trial} {label} row {i}: unexpected polars {other:?}")),
+            };
+            match (wv[i], pv) {
+                (None, None) => {}
+                (Some(w), Some(p)) if (w == 0.0 && p == 0.0) || (w - p).abs() <= FLOAT_REL_TOL * w.abs().max(p.abs()).max(1.0) => {}
+                _ => return Err(format!("t{trial} {label} row {i}: weave={:?} polars={pv:?}", wv[i])),
+            }
+        }
+        Ok(())
+    };
+    let cmp_bool = |label: &str, expr_w: &str, expr_p: Expr| -> Result<(), String> {
+        let (wc, _) = w_eval_formula(expr_w, &wt, &never).map_err(|e| format!("t{trial} {label}: {e}"))?;
+        let pr = pdf.clone().lazy().select([expr_p.alias("out")]).collect().map_err(|e| e.to_string())?;
+        let pc = pr.column("out").unwrap();
+        let WCol::Bool(wv) = wc else { return Err(format!("t{trial} {label}: expected Bool")) };
+        for i in 0..n {
+            let pv = match pc.get(i).unwrap() {
+                AnyValue::Null => None,
+                AnyValue::Boolean(v) => Some(v),
+                other => return Err(format!("t{trial} {label} row {i}: unexpected polars {other:?}")),
+            };
+            if wv[i] != pv {
+                return Err(format!("t{trial} {label} row {i}: weave={:?} polars={pv:?}", wv[i]));
+            }
+        }
+        Ok(())
+    };
+
+    cmp_int("a + b", "a + b", col("a") + col("b"))?;
+    cmp_int("a - b", "a - b", col("a") - col("b"))?;
+    cmp_int("a * b", "a * b", col("a") * col("b"))?;
+    cmp_float("x * y", "x * y", col("x") * col("y"))?;
+    cmp_float("x * 1.19", "x * 1.19", col("x") * lit(1.19))?;
+    cmp_bool("x == y", "x == y", col("x").eq(col("y")))?;
+    cmp_bool("x != y", "x != y", col("x").neq(col("y")))?;
+    cmp_bool("a < b", "a < b", col("a").lt(col("b")))?;
+    cmp_bool("a >= b", "a >= b", col("a").gt_eq(col("b")))?;
+    // Guarded division matches Polars when null test yields null.
+    let p_div = when(col("b").eq(lit(0)))
+        .then(lit(NULL))
+        .when(col("b").neq(lit(0)))
+        .then(col("a").cast(DataType::Float64) / col("b").cast(DataType::Float64))
+        .otherwise(lit(NULL));
+    cmp_float("if(b == 0, missing, a / b)", "if(b == 0, missing, a / b)", p_div)?;
+    // Conditional arithmetic with explicit null handling on missing test.
+    let p_if = when(col("a").gt(col("b")))
+        .then(col("a") + col("b"))
+        .when(col("a").lt_eq(col("b")))
+        .then(col("a") - col("b"))
+        .otherwise(lit(NULL));
+    cmp_int("if(a > b, a + b, a - b)", "if(a > b, a + b, a - b)", p_if)?;
+    Ok(())
 }
 
 fn measure_nan_and_signed_zero() {

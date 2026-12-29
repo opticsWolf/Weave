@@ -163,6 +163,7 @@ enum PairKind {
     Str,
     Date,
     Datetime,
+    Duration,
     IntFloat,
 }
 
@@ -174,6 +175,7 @@ fn check_pair_types(l_name: &str, l_col: &Column, r_name: &str, r_col: &Column) 
         (Column::Str(_), Column::Str(_)) => Ok(PairKind::Str),
         (Column::Date(_), Column::Date(_)) => Ok(PairKind::Date),
         (Column::Datetime(_), Column::Datetime(_)) => Ok(PairKind::Datetime),
+        (Column::Duration(_), Column::Duration(_)) => Ok(PairKind::Duration),
         (Column::Int(_), Column::Float(_)) | (Column::Float(_), Column::Int(_)) => Ok(PairKind::IntFloat),
         _ => Err(format!(
             "Cannot join column {l_name:?} ({}) with column {r_name:?} ({}): types do not match.",
@@ -502,6 +504,7 @@ fn hash_join_row(cols: &[&Column], row: usize) -> Option<u64> {
             Column::Str(v) => v[row].as_deref()?.hash(&mut hasher),
             Column::Date(v) => v[row]?.hash(&mut hasher),
             Column::Datetime(v) => v[row]?.hash(&mut hasher),
+            Column::Duration(v) => v[row]?.hash(&mut hasher),
         }
     }
     Some(hasher.finish())
@@ -511,7 +514,9 @@ fn hash_join_row(cols: &[&Column], row: usize) -> Option<u64> {
 fn rows_equal(cols_a: &[&Column], ra: usize, cols_b: &[&Column], rb: usize) -> bool {
     for (ca, cb) in cols_a.iter().zip(cols_b.iter()) {
         let eq = match (ca, cb) {
-            (Column::Int(a), Column::Int(b)) | (Column::Datetime(a), Column::Datetime(b)) => {
+            (Column::Int(a), Column::Int(b))
+            | (Column::Datetime(a), Column::Datetime(b))
+            | (Column::Duration(a), Column::Duration(b)) => {
                 matches!((a[ra], b[rb]), (Some(x), Some(y)) if x == y)
             }
             (Column::Float(a), Column::Float(b)) => match (a[ra], b[rb]) {
@@ -603,6 +608,7 @@ fn coalesce_same_type(
         (Column::Str(l), Column::Str(r)) => go!(l, r, Column::Str),
         (Column::Date(l), Column::Date(r)) => go!(l, r, Column::Date),
         (Column::Datetime(l), Column::Datetime(r)) => go!(l, r, Column::Datetime),
+        (Column::Duration(l), Column::Duration(r)) => go!(l, r, Column::Duration),
         _ => unreachable!("types validated"),
     }
 }
@@ -708,6 +714,12 @@ pub fn join_tables(
             }
             PairKind::Datetime => {
                 let (Column::Datetime(b), Column::Datetime(p)) = (build_col, probe_col) else {
+                    unreachable!()
+                };
+                probe_single_map(b.len(), p.len(), kind, cancelled, |r| b[r], |r| p[r])?
+            }
+            PairKind::Duration => {
+                let (Column::Duration(b), Column::Duration(p)) = (build_col, probe_col) else {
                     unreachable!()
                 };
                 probe_single_map(b.len(), p.len(), kind, cancelled, |r| b[r], |r| p[r])?
