@@ -229,7 +229,7 @@ fn component_stack(
         } else {
             px(paint.cx.global::<lace_widgets::LaceStyle>().font_size)
         };
-        caption_column(&stack_fields, size, paint.window)
+        caption_column(&stack_fields, size, paint.ctx.font, paint.window)
     };
     let mut col = div().flex().flex_col().w_full().min_w_0().gap(px(COLUMN_GAP as f32 * c.k));
     for part in parts {
@@ -334,7 +334,7 @@ fn component_field(
         } else {
             px(paint.cx.global::<lace_widgets::LaceStyle>().font_size)
         };
-        caption_column(std::slice::from_ref(&f), size, paint.window)
+        caption_column(std::slice::from_ref(&f), size, paint.ctx.font, paint.window)
     };
     rows(paint, &f, column)
 }

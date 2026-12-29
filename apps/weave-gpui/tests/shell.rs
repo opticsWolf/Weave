@@ -6646,7 +6646,65 @@ fn real_csv_join_window_lists_both_sides_adds_second_pair_and_shows_table_view(c
     let shape = s.view.read_with(&s.vcx, |w, _| {
         w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
     });
-    assert_eq!(shape.as_deref(), Some("1 rows × 4 cols"));
+    assert_eq!(shape.as_deref(), Some("1 row × 4 cols"));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn column_combo_placeholder_list_placeholder_and_caption_width_use_panel_font(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let jn = add(&mut s, "JoinTables", [40.0, 40.0], json!({"count": 1}));
+    let mv = add(&mut s, "MissingValues", [400.0, 40.0], json!({}));
+    refresh(&mut s);
+
+    // A.4: JoinTables right_0 keeps its own placeholder ("Same as left").
+    let right_field = s
+        .view
+        .read_with(&s.vcx, |w, _| w.canvas.form(&jn).expect("form").get("right_0").expect("right_0").clone());
+    assert!(
+        matches!(&right_field.widget, weave_view::form::Widget::Text { placeholder, .. } if placeholder == "Same as left"),
+        "expected JoinTables right_0 placeholder, got {:?}",
+        right_field.widget
+    );
+
+    // A.15: MissingValues columns list carries "All columns" placeholder.
+    let cols_field = s
+        .view
+        .read_with(&s.vcx, |w, _| w.canvas.form(&mv).expect("form").get("columns").expect("columns").clone());
+    assert!(
+        matches!(&cols_field.widget, weave_view::form::Widget::List { placeholder, .. } if placeholder == "All columns"),
+        "expected MissingValues columns placeholder, got {:?}",
+        cols_field.widget
+    );
+
+    // A.8: the rendered caption box is at least as wide as its text drawn in style.font.
+    let cap_bounds = s
+        .vcx
+        .debug_bounds(leak(format!("caption:node-field:{jn}:right_0")))
+        .expect("JoinTables right_0 caption bounds");
+    let panel_font = s.view.read_with(&s.vcx, |w, _| w.style.font.clone());
+    let z = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom as f32);
+    let text = "Right column 1:";
+    let expected_w = s.vcx.update(|win, _| {
+        let mut f = win.text_style().font();
+        if let Some(fam) = panel_font {
+            f.family = fam;
+        }
+        let run = gpui_kit::TextRun {
+            len: text.len(),
+            font: f,
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f32::from(win.text_system().layout_line(text, gpui_kit::px(12.0 * z), &[run], None).width)
+    });
+    assert!(
+        f32::from(cap_bounds.size.width) + 0.01 >= expected_w,
+        "caption width {} < drawn text width {}",
+        f32::from(cap_bounds.size.width),
+        expected_w
+    );
 }

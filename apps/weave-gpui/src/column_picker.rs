@@ -664,11 +664,15 @@ impl RenderOnce for ColumnDropdown {
 pub(crate) fn column_combo(f: &Field, id: String, set: SetValue) -> AnyElement {
     let current = input_text(f);
     let missing_tip = f.missing_column_message(&current);
+    let placeholder = match &f.widget {
+        Widget::Text { placeholder, .. } if !placeholder.is_empty() => placeholder.clone(),
+        _ => CHOOSE_PLACEHOLDER.into(),
+    };
     let on_pick: PickName = Rc::new(move |name, _, cx| set(json!(name), cx));
     ColumnDropdown {
         id,
         face_label: current.clone(),
-        placeholder: CHOOSE_PLACEHOLDER.into(),
+        placeholder: placeholder.into(),
         choices: f.column_choices.clone(),
         exclude: None,
         selected_name: (!current.is_empty()).then_some(current),
@@ -727,7 +731,14 @@ impl RenderOnce for ColumnList {
 
         let (fill, line) = rules::popup(&style, State::NORMAL);
         let list_area = if chosen.is_empty() {
-            let msg = if f.column_choices.is_none() { NO_TABLE_MSG } else { "No columns selected." };
+            let empty_msg: SharedString = match &f.widget {
+                Widget::List { placeholder, .. } if !placeholder.is_empty() => {
+                    SharedString::from(placeholder.clone())
+                }
+                _ => SharedString::from("No columns selected."),
+            };
+            let msg: SharedString =
+                if f.column_choices.is_none() { SharedString::from(NO_TABLE_MSG) } else { empty_msg };
             div()
                 .flex_1()
                 .min_h_0()
@@ -966,31 +977,8 @@ impl RenderOnce for ColumnList {
             div().flex_none().h(px(h)).debug_selector(sel(id)).child(button).into_any_element()
         };
 
-        // Draw monochrome vector chevrons so disabled arrows always take the
-        // theme's disabled text color instead of a font/emoji fallback glyph.
         let arrow_btn = |slug: &str, dir: Dir, disabled: bool, on_click: Box<dyn Fn(&mut App) + 'static>| {
-            let id = format!("{}:{slug}", self.id);
-            let s = State { disabled, ..State::NORMAL };
-            let face = rules::button_face(&style, s, ButtonKind::Normal);
-            let ink = hsla(face.text);
-            let btn_el = div()
-                .id(ElementId::Name(SharedString::from(id.clone())))
-                .flex_none()
-                .w(px(h))
-                .h(px(h))
-                .flex()
-                .items_center()
-                .justify_center()
-                .debug_selector(sel(id))
-                .child(glyph::painter(move |b, window, _| {
-                    glyph::paint_chevron_at(window, b, dir, ink, 7.0, sk)
-                }));
-            let btn_el = apply_face(btn_el, &face, &style, style.control_radius);
-            if disabled {
-                btn_el.into_any_element()
-            } else {
-                btn_el.cursor_pointer().on_click(move |_, _, cx| on_click(cx)).into_any_element()
-            }
+            chevron_button(format!("{}:{slug}", self.id), dir, disabled, &style, on_click)
         };
 
         let (set_all, chosen_all, choices_all, taken) =
@@ -1075,6 +1063,61 @@ impl RenderOnce for ColumnList {
             .child(dn_btn);
 
         outer.child(controls).into_any_element()
+    }
+}
+
+/// Square monochrome chevron button with normal, hover, active, and disabled
+/// states matching `ToolButton`, shared by column lists and plain lists.
+pub(crate) fn chevron_button(
+    id: String,
+    dir: Dir,
+    disabled: bool,
+    style: &lace_widgets::LaceStyle,
+    on_click: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    let sk = style.font_scale;
+    let h = style.control_height;
+    let s = State { disabled, ..State::NORMAL };
+    let face = rules::button_face(style, s, ButtonKind::Normal);
+    let hover_face = rules::button_face(style, State { hovered: true, ..s }, ButtonKind::Normal);
+    let active_face = rules::button_face(style, State { pressed: true, ..s }, ButtonKind::Normal);
+    let ink = hsla(face.text);
+    let btn_el = div()
+        .id(ElementId::Name(SharedString::from(id.clone())))
+        .flex_none()
+        .w(px(h))
+        .h(px(h))
+        .flex()
+        .items_center()
+        .justify_center()
+        .debug_selector(sel(id))
+        .child(glyph::painter(move |b, window, _| glyph::paint_chevron_at(window, b, dir, ink, 7.0, sk)));
+    let btn_el = apply_face(btn_el, &face, style, style.control_radius);
+    if disabled {
+        btn_el.into_any_element()
+    } else {
+        btn_el
+            .cursor_pointer()
+            .hover(move |mut d| {
+                if let Some(fill) = hover_face.fill {
+                    d = d.bg(hsla(fill));
+                }
+                if let Some(line) = hover_face.line {
+                    d = d.border_color(hsla(line));
+                }
+                d.text_color(hsla(hover_face.text))
+            })
+            .active(move |mut d| {
+                if let Some(fill) = active_face.fill {
+                    d = d.bg(hsla(fill));
+                }
+                if let Some(line) = active_face.line {
+                    d = d.border_color(hsla(line));
+                }
+                d.text_color(hsla(active_face.text))
+            })
+            .on_click(move |_, _, cx| on_click(cx))
+            .into_any_element()
     }
 }
 
