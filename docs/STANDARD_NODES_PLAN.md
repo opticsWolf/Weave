@@ -374,3 +374,6 @@ in the window in a dark and a light theme.
 | coordinator | false alarm | WL518, WL551 | "Standard error: 0.25", "The selected object is not on the canvas" (made-up cases) | L2 |
 | G1 | false alarm | WL191 | An example that expects an error may not use a value of the wrong type | G1 |
 | coordinator | missed problem | – | Merging two nodes lost what one could show: a plain list in Table View | review only |
+| L2 | missed problem | tier 3 | Closures written directly in the arguments of a macro are not followed | L3 |
+| L2 | unclear | WL519 | A fault in a helper that three nodes share is reported three times | L3 |
+| coordinator | missed problem | – | An allowed finding needs a reason in the code (`// weave-lint: allow(WL519) …`), and unused ones are reported | L2 (WL552) |
