@@ -52,6 +52,7 @@ mod allow;
 mod index;
 mod macros;
 mod pattern;
+mod style;
 mod type_check;
 mod walk;
 mod wl518;
@@ -82,6 +83,9 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ),
     ("WL551", "warning", "error or status text uses words from another language or runtime"),
     ("WL552", "warning", "invalid or unused weave-lint allow comment"),
+    ("WL553", "warning", "a message casts a byte to char, splitting multi-byte UTF-8 letters"),
+    ("WL554", "warning", "let _ = name; hides a leftover variable in compute"),
+    ("WL555", "warning", "a number placeholder sits in front of a fixed plural in a message"),
     ("WL559", "warning", "a type name is registered by two different types or crates"),
 ];
 
@@ -640,6 +644,7 @@ impl<'a> SourceScan<'a> {
                 };
                 v.visit_block(&f.block);
                 if name == "compute" {
+                    style::check_compute_block(self.plugin, self.path, &kind, &f.block, &mut v.out);
                     let ctx_names = context_param_names(&f.sig, true);
                     self.sites.push(ComputeSite {
                         file: self.path,
@@ -1145,7 +1150,7 @@ pub fn helper() { println!("not compute: fine"); }
         let mut rules: Vec<&str> = found.iter().map(|f| f.rule.as_str()).collect();
         rules.sort();
         rules.dedup();
-        assert_eq!(rules, ["WL511", "WL512", "WL513", "WL514", "WL515", "WL516"], "{found:#?}");
+        assert_eq!(rules, ["WL511", "WL512", "WL513", "WL514", "WL515", "WL516", "WL554"], "{found:#?}");
         assert!(found.iter().all(|f| f.kind.as_deref() == Some("Leaky")));
         assert_eq!(
             found.iter().filter(|f| f.rule == "WL511").count(),
@@ -2249,6 +2254,51 @@ impl Kernel for NodeB {
         assert_eq!(report.nodes, 2, "{report:#?}");
         let kinds: Vec<_> = report.findings.iter().filter_map(|f| f.kind.as_deref()).collect();
         assert_eq!(kinds, ["NodeA", "NodeB"], "{report:#?}");
+    }
+
+    #[test]
+    fn wl553_wl554_wl555_check_byte_char_leftover_let_and_fixed_plurals() {
+        let bad = r#"
+pub struct Messy;
+impl Kernel for Messy {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let leftover = 42;
+        let _ = leftover;
+        let b: u8 = 0xc3;
+        ctx.display("status", format!("Found {} points", 1));
+        ctx.display("status", format!("Unexpected byte '{}'", b as char));
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> = lint_source(bad, "messy.rs", "")
+            .into_iter()
+            .filter(|f| matches!(f.rule.as_str(), "WL553" | "WL554" | "WL555"))
+            .collect();
+        let rules: Vec<_> = found.iter().map(|f| f.rule.as_str()).collect();
+        assert!(rules.contains(&"WL553"), "{found:#?}");
+        assert!(rules.contains(&"WL554"), "{found:#?}");
+        assert!(rules.contains(&"WL555"), "{found:#?}");
+        assert!(found.iter().all(|f| f.severity == "warning"));
+
+        let good = r#"
+pub struct Tidy;
+impl Kernel for Tidy {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let n = 1;
+        let noun = if n == 1 { "point" } else { "points" };
+        ctx.display("status", format!("Found {n} {noun}"));
+        ctx.display("status", format!("Requested {n} of {n} series"));
+        ctx.display("status", format!("At most {n} points"));
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let clean: Vec<_> = lint_source(good, "tidy.rs", "")
+            .into_iter()
+            .filter(|f| matches!(f.rule.as_str(), "WL553" | "WL554" | "WL555"))
+            .collect();
+        assert!(clean.is_empty(), "{clean:#?}");
     }
 
     #[test]

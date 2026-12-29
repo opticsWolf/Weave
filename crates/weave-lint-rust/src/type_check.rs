@@ -7,7 +7,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 use crate::index::is_cfg_test;

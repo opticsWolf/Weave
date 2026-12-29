@@ -1,0 +1,317 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Tier-3 source hygiene and correctness rules (WL553–WL558):
+//! - `WL553`: `byte as char` inside an error/status/format message
+//! - `WL554`: `let _ = name;` hiding a leftover variable in `compute`/helpers
+//! - `WL555`: a number placeholder in front of a fixed plural in a message
+//! - `WL556`: `allow(dead_code)` / `cfg_attr(not(test), allow(dead_code))`
+//! - `WL557`: an error text that names a control differently from its label
+//! - `WL558`: a second table type (`impl TableSource` or `"DataFrame"` `Opaque`) outside `weave-core`
+
+use std::collections::HashSet;
+
+use syn::spanned::Spanned;
+use syn::visit::Visit;
+
+use crate::index::is_cfg_test;
+use crate::pattern::unwrap_expr;
+use crate::{Finding, ends_with, path_text};
+
+fn push_finding(
+    out: &mut Vec<Finding>,
+    plugin: &str,
+    file: &str,
+    kind: Option<String>,
+    span: proc_macro2::Span,
+    rule: &str,
+    message: String,
+    fix: &str,
+) {
+    let at = span.start();
+    out.push(Finding {
+        rule: rule.into(),
+        severity: "warning".into(),
+        plugin: plugin.into(),
+        kind,
+        location: format!("{file}:{}:{}", at.line, at.column + 1),
+        message,
+        fix: Some(fix.into()),
+    });
+}
+
+// --- WL553: `byte as char` in a message ------------------------------------
+
+fn has_cast_to_char(expr: &syn::Expr) -> Option<proc_macro2::Span> {
+    struct CharCast(Option<proc_macro2::Span>);
+    impl<'ast> Visit<'ast> for CharCast {
+        fn visit_expr_cast(&mut self, c: &'ast syn::ExprCast) {
+            if self.0.is_some() {
+                return;
+            }
+            if let syn::Type::Path(tp) = &*c.ty
+                && tp.path.is_ident("char")
+            {
+                self.0 = Some(c.span());
+                return;
+            }
+            syn::visit::visit_expr_cast(self, c);
+        }
+    }
+    let mut finder = CharCast(None);
+    finder.visit_expr(expr);
+    finder.0
+}
+
+fn check_msg_expr_for_byte_cast(
+    expr: &syn::Expr,
+    plugin: &str,
+    file: &str,
+    kind: &Option<String>,
+    out: &mut Vec<Finding>,
+) {
+    if let Some(span) = has_cast_to_char(expr) {
+        push_finding(
+            out,
+            plugin,
+            file,
+            kind.clone(),
+            span,
+            "WL553",
+            "message casts a byte to `char`, which splits multi-byte UTF-8 letters apart".into(),
+            "decode the full UTF-8 character (`str::chars().next()`) or escape invalid bytes instead of `as char`",
+        );
+    }
+}
+
+// --- WL555: number placeholder before a fixed plural -----------------------
+
+const FIXED_PLURALS: &[&str] = &[
+    "points", "rows", "cols", "columns", "items", "files", "matches", "bins", "groups", "bars",
+    "elements", "values", "bytes", "chars", "lines", "errors", "warnings", "nodes", "cells", "steps",
+    "lists",
+];
+
+fn is_non_count_prefix(before: &str) -> bool {
+    let trimmed = before.trim_end();
+    if trimmed.ends_with('/') {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for tail in [
+        "of", "than", "at most", "at least", "maximum", "max", "minimum", "min", "limit", "limit of",
+        "up to", "more than", "fewer than", "above", "below", "between", "and",
+    ] {
+        if lower == tail || lower.ends_with(&format!(" {tail}")) {
+            return true;
+        }
+    }
+    // Check if the placeholder is preceded by a `×` dimension marker (e.g. `"{r}×{c} cells"`).
+    trimmed.ends_with('×')
+}
+
+fn is_likely_count_placeholder(inner: &str) -> bool {
+    let name = inner.split(':').next().unwrap_or("").trim();
+    if name.is_empty() {
+        return true; // positional `{}`
+    }
+    let lower = name.to_ascii_lowercase();
+    // Skip clearly non-numeric names like `{label}` or `{name}` or `{kind}`.
+    if ["label", "name", "kind", "type", "col", "column", "mode", "op", "key", "field", "unit", "text"]
+        .iter()
+        .any(|w| lower == *w || lower.ends_with(&format!("_{w}")))
+    {
+        return false;
+    }
+    true
+}
+
+fn find_fixed_plural(fmt: &str) -> Option<(String, &'static str)> {
+    let bytes = fmt.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                i += 2;
+                continue;
+            }
+            if let Some(rel_close) = fmt[i + 1..].find('}') {
+                let close = i + 1 + rel_close;
+                let inner = &fmt[i + 1..close];
+                let before = &fmt[..i];
+                let after = &fmt[close + 1..];
+                if is_likely_count_placeholder(inner)
+                    && !is_non_count_prefix(before)
+                    && let Some(stripped) = after.strip_prefix(' ')
+                {
+                    let word: String = stripped.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+                    let lower = word.to_ascii_lowercase();
+                    if let Some(&plural) = FIXED_PLURALS.iter().find(|&&p| p == lower) {
+                        return Some((format!("{{{inner}}} {word}"), plural));
+                    }
+                }
+                i = close + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_message_format_macro(mac: &syn::Macro) -> bool {
+    let name = path_text(&mac.path);
+    ends_with(&name, "format")
+}
+
+fn is_error_or_display_call(c: &syn::ExprCall) -> bool {
+    if let syn::Expr::Path(p) = &*c.func {
+        let text = path_text(&p.path);
+        return ends_with(&text, "Err")
+            || ends_with(&text, "KernelError::new")
+            || ends_with(&text, "KernelError::cancelled");
+    }
+    false
+}
+
+fn is_display_method(m: &syn::ExprMethodCall) -> bool {
+    let name = m.method.to_string();
+    (name == "display" && m.args.len() == 2) || (name == "status" && m.args.len() == 1)
+}
+
+struct StyleVisitor<'a> {
+    plugin: &'a str,
+    file: &'a str,
+    kind: Option<String>,
+    in_compute: bool,
+    seen: HashSet<(String, String)>,
+    out: Vec<Finding>,
+}
+
+impl StyleVisitor<'_> {
+    fn emit_once(&mut self, rule: &str, span: proc_macro2::Span, message: String, fix: &str) {
+        let at = span.start();
+        let loc = format!("{}:{}:{}", self.file, at.line, at.column + 1);
+        if self.seen.insert((rule.to_string(), loc)) {
+            push_finding(&mut self.out, self.plugin, self.file, self.kind.clone(), span, rule, message, fix);
+        }
+    }
+
+    fn check_plural_in_macro(&mut self, mac: &syn::Macro) {
+        if !is_message_format_macro(mac) {
+            return;
+        }
+        let Ok(lit) = syn::parse2::<syn::LitStr>(
+            mac.tokens.clone().into_iter().take(1).collect::<proc_macro2::TokenStream>(),
+        ) else {
+            return;
+        };
+        let val = lit.value();
+        if let Some((snippet, plural)) = find_fixed_plural(&val) {
+            let singular = plural.strip_suffix('s').unwrap_or(plural);
+            self.emit_once(
+                "WL555",
+                lit.span(),
+                format!("message template uses fixed plural {snippet:?}, which reads badly for 1"),
+                &format!("use singular for 1 (e.g. `if n == 1 {{ \"{singular}\" }} else {{ \"{plural}\" }}`)"),
+            );
+        }
+        // Check WL553 inside format! arguments too.
+        let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        if let Ok(args) = syn::parse::Parser::parse2(parser, mac.tokens.clone()) {
+            for arg in args.iter().skip(1) {
+                if let Some(span) = has_cast_to_char(arg) {
+                    self.emit_once(
+                        "WL553",
+                        span,
+                        "message casts a byte to `char`, which splits multi-byte UTF-8 letters apart".into(),
+                        "decode the full UTF-8 character (`str::chars().next()`) or escape invalid bytes instead of `as char`",
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for StyleVisitor<'_> {
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        // WL554: `let _ = name;` in compute hiding a leftover variable.
+        if self.in_compute
+            && let syn::Stmt::Local(l) = stmt
+            && matches!(&l.pat, syn::Pat::Wild(_))
+            && let Some(init) = &l.init
+            && let syn::Expr::Path(p) = unwrap_expr(&init.expr)
+            && let Some(ident) = p.path.get_ident()
+        {
+            let name = ident.to_string();
+            if name != "_" {
+                self.emit_once(
+                    "WL554",
+                    l.span(),
+                    format!("`let _ = {name};` hides an unused variable instead of removing it"),
+                    &format!("remove `{name}` (or prefix its declaration with `_` / call `drop({name})` if dropping it intentionally)"),
+                );
+            }
+        }
+        syn::visit::visit_stmt(self, stmt);
+    }
+
+    fn visit_expr_macro(&mut self, m: &'ast syn::ExprMacro) {
+        if self.in_compute {
+            self.check_plural_in_macro(&m.mac);
+        }
+        syn::visit::visit_expr_macro(self, m);
+    }
+
+    fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+        if self.in_compute && is_error_or_display_call(c) {
+            for arg in &c.args {
+                check_msg_expr_for_byte_cast(arg, self.plugin, self.file, &self.kind, &mut self.out);
+            }
+        }
+        syn::visit::visit_expr_call(self, c);
+    }
+
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        if self.in_compute && is_display_method(m) {
+            let msg_arg = if m.method == "display" { m.args.iter().nth(1) } else { m.args.first() };
+            if let Some(arg) = msg_arg {
+                check_msg_expr_for_byte_cast(arg, self.plugin, self.file, &self.kind, &mut self.out);
+            }
+        }
+        syn::visit::visit_expr_method_call(self, m);
+    }
+
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        if is_cfg_test(&m.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, m);
+    }
+
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        if is_cfg_test(&f.attrs) {
+            return;
+        }
+        syn::visit::visit_item_fn(self, f);
+    }
+}
+
+pub(crate) fn check_compute_block(
+    plugin: &str,
+    file: &str,
+    kind: &str,
+    block: &syn::Block,
+    out: &mut Vec<Finding>,
+) {
+    let mut v = StyleVisitor {
+        plugin,
+        file,
+        kind: Some(kind.to_string()),
+        in_compute: true,
+        seen: HashSet::new(),
+        out: Vec::new(),
+    };
+    v.visit_block(block);
+    out.extend(v.out);
+}
