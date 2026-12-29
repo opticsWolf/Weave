@@ -190,37 +190,37 @@ fn reader_detects_separators_decimal_comma_and_sep_directive() {
     let p = write_bytes(&dir, "semi_dec.csv", b"a;1,5\nb;2,75\n");
     let (frame, info) =
         read_csv(&p, &ReadOptions { has_header: HeaderMode::No, ..Default::default() }, None).unwrap();
-    assert_eq!(info.separator, Separator::Semicolon);
+    assert_eq!(info.separator, Some(Separator::Semicolon));
     assert_eq!(info.decimal, DecimalSign::Comma);
     assert_eq!(frame.columns()[1], Column::Float(vec![Some(1.5), Some(2.75)]));
 
     // Single row "a;1,5" detection.
     let p1 = write_bytes(&dir, "single.csv", b"a;1,5");
     let (_, info1) = read_csv(&p1, &ReadOptions::default(), None).unwrap();
-    assert_eq!(info1.separator, Separator::Semicolon);
+    assert_eq!(info1.separator, Some(Separator::Semicolon));
     assert_eq!(info1.decimal, DecimalSign::Comma);
 
     // Excel sep=; directive.
     let p2 = write_bytes(&dir, "directive.csv", b"sep=;\r\nname;val\r\nalpha;10\r\nbeta;20\r\n");
     let (frame2, info2) = read_csv(&p2, &ReadOptions::default(), None).unwrap();
     assert!(info2.sep_directive);
-    assert_eq!(info2.separator, Separator::Semicolon);
+    assert_eq!(info2.separator, Some(Separator::Semicolon));
     assert_eq!(frame2.names(), &["name", "val"]);
     assert_eq!(frame2.height(), 2);
 
     // Tab and pipe.
     let pt = write_bytes(&dir, "tab.tsv", b"a\tb\tc\n1\t2\t3\n4\t5\t6\n");
     let (_, it) = read_csv(&pt, &ReadOptions::default(), None).unwrap();
-    assert_eq!(it.separator, Separator::Tab);
+    assert_eq!(it.separator, Some(Separator::Tab));
 
     let pp = write_bytes(&dir, "pipe.csv", b"a|b|c\n1|2|3\n4|5|6\n");
     let (_, ip) = read_csv(&pp, &ReadOptions::default(), None).unwrap();
-    assert_eq!(ip.separator, Separator::Pipe);
+    assert_eq!(ip.separator, Some(Separator::Pipe));
 
     // Quoted comma must not fool separator detection.
     let pq = write_bytes(&dir, "quoted_sep.csv", b"a;b\n\"1,2,3,4\";5\n\"6,7,8,9\";10\n");
     let (fq, iq) = read_csv(&pq, &ReadOptions::default(), None).unwrap();
-    assert_eq!(iq.separator, Separator::Semicolon);
+    assert_eq!(iq.separator, Some(Separator::Semicolon));
     assert_eq!(fq.columns()[0].text(0).as_deref(), Some("1,2,3,4"));
 
     // Manual separator overriding sep= emits a warning.
@@ -243,7 +243,7 @@ eu_num;ambig;leading;big_int;exact_i64;bools;mixed_bool
     let p = write_bytes(&dir, "nums.csv", content.as_bytes());
     let (frame, info) =
         read_csv(&p, &ReadOptions { decimal: Some(DecimalSign::Point), ..Default::default() }, None).unwrap();
-    assert_eq!(info.separator, Separator::Semicolon);
+    assert_eq!(info.separator, Some(Separator::Semicolon));
 
     // With decimal=point, "1,234" is ambiguous and must NOT be parsed as 1234.
     assert!(matches!(&frame.columns()[1], Column::Str(_)), "expected Str, got {:?}", frame.columns()[1]);
@@ -316,7 +316,7 @@ iso,when,dmy,mdy,ambig
     // Duplicate and empty header names are made unique with warnings.
     let ph = write_bytes(&dir, "dup_hdr.csv", b"a,,a,a_1\n1,2,3,4\n");
     let (fh, ih) = read_csv(&ph, &ReadOptions::default(), None).unwrap();
-    assert_eq!(fh.names(), &["a", "__UNNAMED__1", "a_1", "a_1_1"]);
+    assert_eq!(fh.names(), &["a", "column_2", "a_1", "a_1_1"]);
     assert!(ih.warnings.iter().any(|w| w.contains("empty header")), "{:?}", ih.warnings);
     assert!(ih.warnings.iter().any(|w| w.contains("duplicate header")), "{:?}", ih.warnings);
 
@@ -388,9 +388,10 @@ fn reader_handles_quotes_newlines_edge_files_and_empty_vs_null() {
     assert_eq!(il.long_rows, 2);
     assert!(il.warnings.iter().any(|w| w.contains("2 long rows")), "{:?}", il.warnings);
 
-    // Unclosed quote errors with line number.
+    // Unclosed quote errors with line number when separator is known.
     let pu = write_bytes(&dir, "unclosed.csv", b"a,b\n1,\"oops\nstill open");
-    let err = read_csv(&pu, &ReadOptions::default(), None).unwrap_err();
+    let err = read_csv(&pu, &ReadOptions { separator: Some(Separator::Comma), ..Default::default() }, None)
+        .unwrap_err();
     assert!(err.contains("line 2") || err.contains("Unclosed"), "{err}");
 
     let _ = fs::remove_dir_all(&dir);
@@ -493,7 +494,7 @@ fn writer_round_trips_all_combinations_with_nasty_content() {
                     panic!("combo {idx} ({sep:?} {dec:?} {enc:?}): {e}");
                 });
                 assert_eq!(back, frame, "combo {idx} ({sep:?} {dec:?} {enc:?})");
-                assert_eq!(info.separator, sep);
+                assert_eq!(info.separator, Some(sep));
                 assert_eq!(info.decimal, dec);
             }
         }
@@ -595,6 +596,11 @@ fn randomised_round_trip_with_fixed_seed() {
         "e\tf",
         "g|h",
         "say \"hi\"",
+        "5\" pipe",
+        "Size 10\" x 4\"",
+        "+491701234567",
+        "1E10",
+        "12E5",
         "l1\nl2",
         "l1\r\nl2",
         "=1+1",
@@ -603,14 +609,28 @@ fn randomised_round_trip_with_fixed_seed() {
         "  spaced  ",
     ];
 
-    for trial in 0..40 {
+    for trial in 0..50 {
         let rows = 5 + rng.range(60);
+        let enc = encs[rng.range(encs.len())];
         let mut ints = Vec::with_capacity(rows);
         let mut floats = Vec::with_capacity(rows);
         let mut strs = Vec::with_capacity(rows);
         let mut bools = Vec::with_capacity(rows);
         let mut dates = Vec::with_capacity(rows);
-        for _ in 0..rows {
+        let mut plus_nums = Vec::with_capacity(rows);
+        let mut part_nums = Vec::with_capacity(rows);
+        for r in 0..rows {
+            // Include an all-missing multi-column row periodically.
+            if r == 2 {
+                ints.push(None);
+                floats.push(None);
+                strs.push(None);
+                bools.push(None);
+                dates.push(None);
+                plus_nums.push(None);
+                part_nums.push(None);
+                continue;
+            }
             ints.push(if rng.range(5) == 0 { None } else { Some((rng.next_u64() as i64) / 2) });
             floats.push(if rng.range(5) == 0 {
                 None
@@ -626,27 +646,40 @@ fn randomised_round_trip_with_fixed_seed() {
                 for _ in 0..parts {
                     s.push_str(text_pieces[rng.range(text_pieces.len())]);
                 }
-                // Keep exact text column guarantee when all random picks were empty after prefix.
+                if enc != WriteEncoding::Windows1252 && rng.range(8) == 0 {
+                    s.push('\0');
+                }
                 Some(Arc::from(s))
             });
             bools.push(if rng.range(5) == 0 { None } else { Some(rng.range(2) == 1) });
             dates.push(if rng.range(5) == 0 { None } else { Some(18_000 + rng.range(3_000) as i32) });
+            plus_nums.push(if rng.range(4) == 0 {
+                None
+            } else {
+                Some(Arc::from(format!("+{}", 1000 + rng.range(9_999_999))))
+            });
+            part_nums.push(if rng.range(4) == 0 {
+                None
+            } else {
+                Some(Arc::from(format!("{}E{}", 1 + rng.range(99), 1 + rng.range(12))))
+            });
         }
         let frame = Frame::new(
-            vec!["i".into(), "f".into(), "s".into(), "b".into(), "d".into()],
+            vec!["i".into(), "f".into(), "s".into(), "b".into(), "d".into(), "p".into(), "e".into()],
             vec![
                 Column::Int(ints),
                 Column::Float(floats),
                 Column::Str(strs),
                 Column::Bool(bools),
                 Column::Date(dates),
+                Column::Str(plus_nums),
+                Column::Str(part_nums),
             ],
         )
         .unwrap();
 
         let sep = seps[rng.range(seps.len())];
         let dec = decs[rng.range(decs.len())];
-        let enc = encs[rng.range(encs.len())];
         let quoting = if rng.range(2) == 0 { Quoting::Minimal } else { Quoting::Always };
         let eol = if rng.range(2) == 0 { LineEnding::Windows } else { LineEnding::Unix };
 
@@ -678,6 +711,196 @@ fn randomised_round_trip_with_fixed_seed() {
         .unwrap_or_else(|e| panic!("trial {trial} ({sep:?} {dec:?} {enc:?}): {e}"));
         assert_eq!(back, frame, "trial {trial} ({sep:?} {dec:?} {enc:?} {quoting:?} {eol:?})");
     }
+
+    // Single-column round-trip with missing values, empty text, quotes, and NUL.
+    let single = Frame::new(
+        vec!["col".into()],
+        vec![Column::Str(vec![Some("a\0b".into()), None, Some("".into()), Some("5\" pipe".into()), None])],
+    )
+    .unwrap();
+    let ps = dir.join("single_roundtrip.csv");
+    write_csv(&single, &ps, &WriteOptions::default(), None).unwrap();
+    let (back, info) = read_csv(&ps, &ReadOptions::default(), None).unwrap();
+    assert_eq!(back, single);
+    assert_eq!(info.separator, None);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_plus_integers_and_unsigned_exponents_stay_text() {
+    let dir = scratch_dir("rev_nums");
+    let content = "\
+phone,signed_float,part,sci_dec,sci_plus,sci_minus,big_mix
++491701234567,+1.5,12E5,1.5e3,1e+16,1e-05,9007199254740993
++493012345678,-2.5,1E10,2.5e2,2e+17,2e-06,1.5
+";
+    let p = write_bytes(&dir, "nums.csv", content.as_bytes());
+    let (frame, _) = read_csv(&p, &ReadOptions::default(), None).unwrap();
+
+    // 1. Plain whole number with leading '+' stays text; '+1.5' is float.
+    assert!(matches!(&frame.columns()[0], Column::Str(_)), "{:?}", frame.columns()[0]);
+    assert_eq!(frame.columns()[0].text(0).as_deref(), Some("+491701234567"));
+    assert_eq!(frame.columns()[1], Column::Float(vec![Some(1.5), Some(-2.5)]));
+
+    // 2. '12E5' and '1E10' stay text; decimal or signed exponents are floats.
+    assert!(matches!(&frame.columns()[2], Column::Str(_)), "{:?}", frame.columns()[2]);
+    assert_eq!(frame.columns()[2].text(0).as_deref(), Some("12E5"));
+    assert_eq!(frame.columns()[2].text(1).as_deref(), Some("1E10"));
+    assert_eq!(frame.columns()[3], Column::Float(vec![Some(1500.0), Some(250.0)]));
+    assert_eq!(frame.columns()[4], Column::Float(vec![Some(1e16), Some(2e17)]));
+    assert_eq!(frame.columns()[5], Column::Float(vec![Some(1e-5), Some(2e-6)]));
+
+    // 3. Integer above 2^53 mixed with float stays text (no lost digits).
+    assert!(matches!(&frame.columns()[6], Column::Str(_)), "{:?}", frame.columns()[6]);
+    assert_eq!(frame.columns()[6].text(0).as_deref(), Some("9007199254740993"));
+    assert_eq!(frame.columns()[6].text(1).as_deref(), Some("1.5"));
+
+    // Writer output for large/small floats still reads back as float.
+    let floats = Frame::new(
+        vec!["x".into()],
+        vec![Column::Float(vec![Some(1e16), Some(1e-5), Some(1.0), Some(-2.5e20)])],
+    )
+    .unwrap();
+    let pw = dir.join("sci_rt.csv");
+    write_csv(&floats, &pw, &WriteOptions::default(), None).unwrap();
+    let (back, _) = read_csv(&pw, &ReadOptions::default(), None).unwrap();
+    assert_eq!(back, floats);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_utc_z_datetimes_mixed_vs_all_utc() {
+    let dir = scratch_dir("rev_utc");
+    let content = "\
+utc_only,mixed
+2024-01-02T03:04:05Z,2024-01-02T03:04:05Z
+2024-01-03T04:05:06Z,2024-01-03T04:05:06
+";
+    let p = write_bytes(&dir, "utc.csv", content.as_bytes());
+    let (frame, info) = read_csv(&p, &ReadOptions::default(), None).unwrap();
+    assert!(matches!(&frame.columns()[0], Column::Datetime(_)));
+    assert!(matches!(&frame.columns()[1], Column::Str(_)));
+    assert_eq!(info.utc_columns, vec!["utc_only".to_string()]);
+    assert!(info.notes.iter().any(|n| n.contains("times are UTC")), "{:?}", info.notes);
+    assert!(info.status_text("utc.csv").contains("times are UTC"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_auto_utf8_with_non_ascii_before_bad_byte_errors() {
+    let dir = scratch_dir("rev_utf8");
+
+    // Within first 64 KiB: valid UTF-8 umlaut followed by invalid byte 0xE4.
+    let mut short_bad = "stadt,n\nMünchen,1\n".as_bytes().to_vec();
+    short_bad.extend_from_slice(b"K\xF6ln,2\n");
+    let ps = write_bytes(&dir, "short_bad.csv", &short_bad);
+    let err = read_csv(&ps, &ReadOptions::default(), None).unwrap_err();
+    assert!(err.contains("Invalid UTF-8") && err.contains("line 3") && err.contains("by hand"), "{err}");
+
+    // Past first 64 KiB: valid UTF-8 umlaut in prefix, invalid byte after 64 KiB.
+    let mut long_bad = "stadt,n\nMünchen,0\n".as_bytes().to_vec();
+    for i in 1..10_000 {
+        long_bad.extend_from_slice(format!("item_{i},{i}\n").as_bytes());
+    }
+    long_bad.extend_from_slice(b"K\xF6ln,10000\n");
+    let pl = write_bytes(&dir, "long_bad.csv", &long_bad);
+    let err = read_csv(&pl, &ReadOptions::default(), None).unwrap_err();
+    assert!(err.contains("Invalid UTF-8") && err.contains("line 10002") && err.contains("by hand"), "{err}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_quotes_in_unquoted_fields_and_closing_quote_error() {
+    let dir = scratch_dir("rev_quotes");
+    let p = write_bytes(&dir, "pipes.csv", b"desc,qty\n5\" pipe,10\nSize 10\" x 4\",20\n");
+    let (frame, info) = read_csv(&p, &ReadOptions::default(), None).unwrap();
+    assert_eq!(info.separator, Some(Separator::Comma));
+    assert_eq!(frame.columns()[0].text(0).as_deref(), Some("5\" pipe"));
+    assert_eq!(frame.columns()[0].text(1).as_deref(), Some("Size 10\" x 4\""));
+
+    // Text after a closing quote stays an error naming the line.
+    let pb = write_bytes(&dir, "after_close.csv", b"desc,qty\n\"5\" pipe,10\n");
+    let err = read_csv(&pb, &ReadOptions::default(), None).unwrap_err();
+    assert!(err.contains("Malformed quoted field") && err.contains("line 2"), "{err}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_empty_lines_multi_vs_single_column_and_nul() {
+    let dir = scratch_dir("rev_empty");
+
+    // Multi-column: empty lines before header and between rows are skipped and counted.
+    let pm = write_bytes(&dir, "multi_empty.csv", b"\n\na,b\n1,2\n\n3,4\n\n");
+    let (fm, im) = read_csv(&pm, &ReadOptions::default(), None).unwrap();
+    assert_eq!(fm.names(), &["a", "b"]);
+    assert_eq!(fm.height(), 2);
+    assert_eq!(im.empty_lines, 4);
+
+    // Single-column: empty line stays a missing value; NUL is preserved; separator is "none".
+    let ps = write_bytes(&dir, "single_nul.csv", b"item\na\0b\n\nc\n");
+    let (fs_frame, is_info) = read_csv(&ps, &ReadOptions::default(), None).unwrap();
+    assert_eq!(fs_frame.height(), 3);
+    assert_eq!(fs_frame.columns()[0].text(0).as_deref(), Some("a\0b"));
+    assert!(fs_frame.columns()[0].is_null(1));
+    assert_eq!(fs_frame.columns()[0].text(2).as_deref(), Some("c"));
+    assert_eq!(is_info.separator, None);
+    let info_val = is_info.to_value().to_json().unwrap();
+    assert_eq!(info_val["separator"], serde_json::json!("none"));
+    assert!(is_info.status_text("single_nul.csv").contains("none"));
+
+    // Multi-column all-null row still has its separator and is NOT skipped.
+    let all_null = Frame::new(
+        vec!["a".into(), "b".into()],
+        vec![
+            Column::Int(vec![Some(1), None, Some(3)]),
+            Column::Str(vec![Some("x".into()), None, Some("z".into())]),
+        ],
+    )
+    .unwrap();
+    let p_rt = dir.join("all_null_rt.csv");
+    write_csv(&all_null, &p_rt, &WriteOptions::default(), None).unwrap();
+    let (back, back_info) = read_csv(&p_rt, &ReadOptions::default(), None).unwrap();
+    assert_eq!(back, all_null);
+    assert_eq!(back_info.empty_lines, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn review_late_decimal_comma_and_leading_zero_decimals() {
+    let dir = scratch_dir("rev_dec");
+
+    // 100 integer rows, first decimal comma arrives in row 100 (past 64-row sample).
+    let mut buf = String::from("name;val\n");
+    for i in 0..100 {
+        buf.push_str(&format!("r{i};{i}\n"));
+    }
+    buf.push_str("r100;1,5\n");
+    let p = write_bytes(&dir, "late_dec.csv", buf.as_bytes());
+    let (frame, info) = read_csv(&p, &ReadOptions::default(), None).unwrap();
+    assert_eq!(info.decimal, DecimalSign::Comma);
+    assert!(matches!(&frame.columns()[1], Column::Float(_)), "{:?}", frame.columns()[1]);
+    assert_eq!(frame.columns()[1].text(100).as_deref(), Some("1.5"));
+
+    // 0,125 is unmistakable comma decimal; 0.125 is unmistakable point decimal.
+    let pc = write_bytes(&dir, "zero_comma.csv", b"v\n0,125\n");
+    let (fc, ic) = read_csv(&pc, &ReadOptions::default(), None).unwrap();
+    assert_eq!(ic.decimal, DecimalSign::Comma);
+    assert_eq!(fc.columns()[0], Column::Float(vec![Some(0.125)]));
+
+    let pp = write_bytes(&dir, "zero_point.csv", b"v\n0.125\n");
+    let (fp, ip) = read_csv(&pp, &ReadOptions::default(), None).unwrap();
+    assert_eq!(ip.decimal, DecimalSign::Point);
+    assert_eq!(fp.columns()[0], Column::Float(vec![Some(0.125)]));
+
+    // Empty headers use 1-based column_N naming.
+    let peh = write_bytes(&dir, "empty_hdr3.csv", b"a,b,,d\n1,2,3,4\n");
+    let (feh, _) = read_csv(&peh, &ReadOptions::default(), None).unwrap();
+    assert_eq!(feh.names(), &["a", "b", "column_3", "d"]);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -733,6 +956,6 @@ fn bench_100mb_csv_read_release() {
         elapsed.as_secs_f64(),
         (size as f64 / (1024.0 * 1024.0)) / elapsed.as_secs_f64(),
         info.encoding.name(),
-        info.separator.name()
+        info.separator.map_or("none", Separator::name)
     );
 }

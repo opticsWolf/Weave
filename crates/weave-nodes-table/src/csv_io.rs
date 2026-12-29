@@ -340,16 +340,19 @@ impl Default for WriteOptions {
 pub struct CsvInfo {
     pub encoding: CsvEncoding,
     pub bom: bool,
-    pub separator: Separator,
+    pub separator: Option<Separator>,
     pub sep_directive: bool,
     pub has_header: bool,
     pub decimal: DecimalSign,
     pub rows: usize,
     pub columns: usize,
     pub column_types: IndexMap<String, &'static str>,
+    pub utc_columns: Vec<String>,
     pub short_rows: usize,
     pub long_rows: usize,
+    pub empty_lines: usize,
     pub skipped_lines: usize,
+    pub notes: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -358,8 +361,8 @@ impl CsvInfo {
         let mut m = IndexMap::new();
         m.insert("encoding".into(), Value::str(self.encoding.name()));
         m.insert("bom".into(), Value::Bool(self.bom));
-        m.insert("separator".into(), Value::str(self.separator.name()));
-        m.insert("separator_char".into(), Value::str(self.separator.char_str()));
+        m.insert("separator".into(), Value::str(self.separator.map_or("none", Separator::name)));
+        m.insert("separator_char".into(), Value::str(self.separator.map_or("", Separator::char_str)));
         m.insert("sep_directive".into(), Value::Bool(self.sep_directive));
         m.insert("header".into(), Value::Bool(self.has_header));
         m.insert("decimal".into(), Value::str(self.decimal.name()));
@@ -370,23 +373,32 @@ impl CsvInfo {
             types.insert(name.clone(), Value::str(*dt));
         }
         m.insert("column_types".into(), Value::map(types));
+        m.insert(
+            "utc_columns".into(),
+            Value::list(self.utc_columns.iter().map(|c| Value::str(&**c)).collect()),
+        );
         m.insert("short_rows".into(), Value::Int(self.short_rows as i64));
         m.insert("long_rows".into(), Value::Int(self.long_rows as i64));
+        m.insert("empty_lines".into(), Value::Int(self.empty_lines as i64));
         m.insert("skipped_lines".into(), Value::Int(self.skipped_lines as i64));
+        m.insert("notes".into(), Value::list(self.notes.iter().map(|n| Value::str(&**n)).collect()));
         m.insert("warnings".into(), Value::list(self.warnings.iter().map(|w| Value::str(&**w)).collect()));
         Value::map(m)
     }
 
     pub fn status_text(&self, file_name: &str) -> String {
         let hdr = if self.has_header { "header" } else { "no header" };
-        let line1 = format!(
-            "{file_name}: {} rows × {} cols | {}, {}, {hdr}, dec {}",
+        let sep = self.separator.map_or("none", Separator::name);
+        let mut line1 = format!(
+            "{file_name}: {} rows × {} cols | {}, {sep}, {hdr}, dec {}",
             grouped(self.rows),
             self.columns,
             self.encoding.label(),
-            self.separator.name(),
             self.decimal.name(),
         );
+        if !self.utc_columns.is_empty() {
+            line1.push_str(", times are UTC");
+        }
         if self.warnings.is_empty() {
             line1
         } else {
@@ -484,11 +496,44 @@ fn decodes_cleanly(enc: &'static encoding_rs::Encoding, sample: &[u8], last: boo
     }
 }
 
+/// Outcome of checking whether a UTF-8 sample decodes cleanly, tracking
+/// whether valid non-ASCII UTF-8 bytes appeared before any malformed byte.
+enum Utf8Check {
+    Valid { seen_non_ascii: bool },
+    Malformed { line: usize, seen_non_ascii: bool },
+}
+
+fn check_utf8_sample(sample: &[u8], last: bool) -> Utf8Check {
+    let mut dec = UTF_8.new_decoder_without_bom_handling();
+    let mut out = vec![0u8; sample.len().saturating_mul(2).max(16)];
+    let mut src = sample;
+    let mut seen_non_ascii = false;
+    let mut line = 1usize;
+    loop {
+        let (res, read, written) = dec.decode_to_utf8_without_replacement(src, &mut out, last);
+        let chunk = &out[..written];
+        if !seen_non_ascii && chunk.iter().any(|&b| b >= 0x80) {
+            seen_non_ascii = true;
+        }
+        line += chunk.iter().filter(|&&b| b == b'\n').count();
+        match res {
+            DecoderResult::InputEmpty => return Utf8Check::Valid { seen_non_ascii },
+            DecoderResult::Malformed(_, _) => return Utf8Check::Malformed { line, seen_non_ascii },
+            DecoderResult::OutputFull => {
+                src = &src[read..];
+                if src.is_empty() && !last {
+                    return Utf8Check::Valid { seen_non_ascii };
+                }
+            }
+        }
+    }
+}
+
 fn resolve_encoding(
     file: &mut File,
     file_len: u64,
     manual: Option<CsvEncoding>,
-) -> Result<(CsvEncoding, bool, bool), String> {
+) -> Result<(CsvEncoding, bool, bool, bool), String> {
     let mut sample = vec![0u8; SAMPLE_BYTES.min(file_len as usize)];
     let mut filled = 0;
     while filled < sample.len() {
@@ -515,23 +560,27 @@ fn resolve_encoding(
                 return Err(format!("Invalid {}: file has an odd number of bytes.", enc.label()));
             }
         }
-        return Ok((enc, has_bom, false));
+        return Ok((enc, has_bom, false, false));
     }
 
     if let Some((enc, _)) = bom {
-        return Ok((enc, true, false));
+        return Ok((enc, true, false, false));
     }
     if sample.is_empty() {
-        return Ok((CsvEncoding::Utf8, false, false));
+        return Ok((CsvEncoding::Utf8, false, false, false));
     }
     if let Some(enc) = looks_like_utf16(&sample, file_len) {
-        return Ok((enc, false, false));
+        return Ok((enc, false, false, false));
     }
     let last = sample.len() as u64 == file_len;
-    if decodes_cleanly(UTF_8, &sample, last) {
-        Ok((CsvEncoding::Utf8, false, true))
-    } else {
-        Ok((CsvEncoding::Windows1252, false, false))
+    match check_utf8_sample(&sample, last) {
+        Utf8Check::Valid { seen_non_ascii } => Ok((CsvEncoding::Utf8, false, true, seen_non_ascii)),
+        Utf8Check::Malformed { line, seen_non_ascii: true } => Err(format!(
+            "Invalid UTF-8 byte sequence on line {line}. Choose the encoding by hand if the file uses another encoding."
+        )),
+        Utf8Check::Malformed { seen_non_ascii: false, .. } => {
+            Ok((CsvEncoding::Windows1252, false, false, false))
+        }
     }
 }
 
@@ -543,9 +592,10 @@ enum DecodeOutcome {
 }
 
 struct Utf8Stream {
-    file: File,
+    file: Option<File>,
     encoding: CsvEncoding,
-    auto_utf8_fallback: bool,
+    auto_utf8: bool,
+    seen_non_ascii: bool,
     decoder: Decoder,
     raw: Vec<u8>,
     raw_pos: usize,
@@ -561,12 +611,34 @@ struct Utf8Stream {
 }
 
 impl Utf8Stream {
+    fn from_memory(sample: &[u8]) -> Self {
+        Self {
+            file: None,
+            encoding: CsvEncoding::Utf8,
+            auto_utf8: false,
+            seen_non_ascii: false,
+            decoder: UTF_8.new_decoder_without_bom_handling(),
+            raw: Vec::new(),
+            raw_pos: 0,
+            raw_len: 0,
+            raw_eof: true,
+            utf8: sample.to_vec(),
+            pos: 0,
+            eof: true,
+            bytes_read: sample.len() as u64,
+            file_len: sample.len() as u64,
+            line_no: 1,
+            bom_bytes: 0,
+        }
+    }
+
     fn open(
         path: &Path,
         display_path: &str,
         encoding: CsvEncoding,
         has_bom: bool,
-        auto_utf8_fallback: bool,
+        auto_utf8: bool,
+        seen_non_ascii: bool,
         file_len: u64,
     ) -> Result<Self, String> {
         let mut file = open_readable(path, display_path)?;
@@ -583,9 +655,10 @@ impl Utf8Stream {
             CsvEncoding::Windows1252 => WINDOWS_1252.new_decoder_without_bom_handling(),
         };
         Ok(Self {
-            file,
+            file: Some(file),
             encoding,
-            auto_utf8_fallback,
+            auto_utf8,
+            seen_non_ascii,
             decoder: dec,
             raw: vec![0u8; CHUNK_SIZE],
             raw_pos: 0,
@@ -613,6 +686,10 @@ impl Utf8Stream {
         if self.eof {
             return Ok(DecodeOutcome::Ok);
         }
+        let Some(file) = self.file.as_mut() else {
+            self.eof = true;
+            return Ok(DecodeOutcome::Ok);
+        };
 
         let start_len = self.utf8.len();
         self.utf8.resize(start_len + CHUNK_SIZE * 2, 0);
@@ -620,8 +697,7 @@ impl Utf8Stream {
 
         loop {
             if self.raw_pos == self.raw_len && !self.raw_eof {
-                let n = self
-                    .file
+                let n = file
                     .read(&mut self.raw)
                     .map_err(|e| format!("Read error near line {}: {e}", self.line_no))?;
                 if n == 0 {
@@ -645,6 +721,12 @@ impl Utf8Stream {
             let (res, read, written) =
                 self.decoder.decode_to_utf8_without_replacement(src, &mut self.utf8[out_off..], last);
             self.raw_pos += read;
+            if self.encoding == CsvEncoding::Utf8
+                && !self.seen_non_ascii
+                && self.utf8[out_off..out_off + written].iter().any(|&b| b >= 0x80)
+            {
+                self.seen_non_ascii = true;
+            }
             out_off += written;
 
             match res {
@@ -659,14 +741,18 @@ impl Utf8Stream {
                 }
                 DecoderResult::OutputFull => break,
                 DecoderResult::Malformed(_, _) => {
-                    if self.auto_utf8_fallback && self.encoding == CsvEncoding::Utf8 {
+                    if self.auto_utf8 && self.encoding == CsvEncoding::Utf8 && !self.seen_non_ascii {
                         self.utf8.truncate(out_off);
                         return Ok(DecodeOutcome::FallbackWindows1252);
                     }
-                    // Advance line_no to the malformed byte inside the decoded output so far.
                     let extra_lines = self.utf8[start_len..out_off].iter().filter(|&&b| b == b'\n').count();
                     let approx_line = self.line_no + extra_lines;
                     self.utf8.truncate(out_off);
+                    if self.auto_utf8 && self.encoding == CsvEncoding::Utf8 {
+                        return Err(format!(
+                            "Invalid UTF-8 byte sequence on line {approx_line}. Choose the encoding by hand if the file uses another encoding."
+                        ));
+                    }
                     return Err(format!(
                         "Invalid {} byte sequence on line {approx_line}.",
                         self.encoding.label()
@@ -962,14 +1048,14 @@ fn read_record(stream: &mut Utf8Stream, sep: u8, rec: &mut RecordBuf) -> Result<
                     rec.fields.push(FieldSpan { start, end, quoted: false });
                     return Ok(ReadRecResult::Record);
                 }
-                match memchr::memchr3(sep, b'\n', b'\r', &stream.utf8[stream.pos..]) {
+                let hit = if sep == 0 {
+                    memchr::memchr2(b'\n', b'\r', &stream.utf8[stream.pos..])
+                } else {
+                    memchr::memchr3(sep, b'\n', b'\r', &stream.utf8[stream.pos..])
+                };
+                match hit {
                     Some(idx) => {
                         let chunk = &stream.utf8[stream.pos..stream.pos + idx];
-                        if memchr::memchr(b'"', chunk).is_some() {
-                            return Err(format!(
-                                "Unexpected quote inside unquoted field on line {field_line}."
-                            ));
-                        }
                         rec.bytes.extend_from_slice(chunk);
                         let delim = stream.utf8[stream.pos + idx];
                         stream.pos += idx + 1;
@@ -992,11 +1078,6 @@ fn read_record(stream: &mut Utf8Stream, sep: u8, rec: &mut RecordBuf) -> Result<
                     }
                     None => {
                         let chunk = &stream.utf8[stream.pos..];
-                        if memchr::memchr(b'"', chunk).is_some() {
-                            return Err(format!(
-                                "Unexpected quote inside unquoted field on line {field_line}."
-                            ));
-                        }
                         rec.bytes.extend_from_slice(chunk);
                         stream.pos = stream.utf8.len();
                     }
@@ -1006,108 +1087,48 @@ fn read_record(stream: &mut Utf8Stream, sep: u8, rec: &mut RecordBuf) -> Result<
     }
 }
 
-/// Parses up to `max_rows` records from an in-memory UTF-8 sample buffer.
-/// Returns `None` if quoting is broken in the sample (e.g. wrong separator).
-fn parse_sample_rows(
+fn is_empty_record(rec: &RecordBuf) -> bool {
+    rec.len() == 1 && {
+        let (s, quoted) = rec.field(0);
+        s.is_empty() && !quoted
+    }
+}
+
+fn is_empty_sample_row(row: &[(String, bool)]) -> bool {
+    row.len() == 1 && row[0].0.is_empty() && !row[0].1
+}
+
+/// Parses up to `max_rows` records from an in-memory UTF-8 sample buffer
+/// using the exact same [`read_record`] parser used for streaming reads.
+fn read_sample_records(
     sample: &[u8],
     sep: u8,
     max_rows: usize,
     partial_eof_ok: bool,
 ) -> Option<Vec<Vec<(String, bool)>>> {
+    let mut stream = Utf8Stream::from_memory(sample);
+    let mut rec = RecordBuf::default();
     let mut rows = Vec::new();
-    let mut pos = 0usize;
-    while pos < sample.len() && rows.len() < max_rows {
-        let mut fields = Vec::new();
-        loop {
-            if pos >= sample.len() {
-                fields.push((String::new(), false));
-                break;
+    while rows.len() < max_rows {
+        match read_record(&mut stream, sep, &mut rec) {
+            Ok(ReadRecResult::Record) => {
+                let row = (0..rec.len())
+                    .map(|i| {
+                        let (s, q) = rec.field(i);
+                        (s.to_string(), q)
+                    })
+                    .collect();
+                rows.push(row);
             }
-            if sample[pos] == b'"' {
-                pos += 1;
-                let mut val = Vec::new();
-                let mut closed = false;
-                while pos < sample.len() {
-                    if sample[pos] == b'"' {
-                        if sample.get(pos + 1) == Some(&b'"') {
-                            val.push(b'"');
-                            pos += 2;
-                        } else {
-                            pos += 1;
-                            closed = true;
-                            break;
-                        }
-                    } else {
-                        val.push(sample[pos]);
-                        pos += 1;
-                    }
-                }
-                if !closed {
-                    return if partial_eof_ok && !rows.is_empty() { Some(rows) } else { None };
-                }
-                fields.push((String::from_utf8_lossy(&val).into_owned(), true));
-                match sample.get(pos) {
-                    Some(&c) if sep != 0 && c == sep => pos += 1,
-                    Some(b'\n') => {
-                        pos += 1;
-                        break;
-                    }
-                    Some(b'\r') => {
-                        pos += 1;
-                        if sample.get(pos) == Some(&b'\n') {
-                            pos += 1;
-                        }
-                        break;
-                    }
-                    None => break,
-                    Some(_) => return None,
-                }
-            } else {
-                let start = pos;
-                let mut hit_sep = false;
-                while pos < sample.len() {
-                    let b = sample[pos];
-                    if b == b'"' {
-                        return None;
-                    }
-                    if sep != 0 && b == sep {
-                        let s = String::from_utf8_lossy(&sample[start..pos]).into_owned();
-                        fields.push((s, false));
-                        pos += 1;
-                        hit_sep = true;
-                        break;
-                    }
-                    if b == b'\n' {
-                        let s = String::from_utf8_lossy(&sample[start..pos]).into_owned();
-                        fields.push((s, false));
-                        pos += 1;
-                        break;
-                    }
-                    if b == b'\r' {
-                        let s = String::from_utf8_lossy(&sample[start..pos]).into_owned();
-                        fields.push((s, false));
-                        pos += 1;
-                        if sample.get(pos) == Some(&b'\n') {
-                            pos += 1;
-                        }
-                        break;
-                    }
-                    pos += 1;
-                }
-                if !hit_sep {
-                    if (fields.is_empty()
-                        || sample.get(pos.saturating_sub(1)).is_none_or(|&b| b != b'\n' && b != b'\r'))
-                        && pos >= sample.len()
-                        && (start < pos || sample.get(start.saturating_sub(1)) == Some(&sep))
-                    {
-                        let s = String::from_utf8_lossy(&sample[start..pos]).into_owned();
-                        fields.push((s, false));
-                    }
+            Ok(ReadRecResult::Eof) => break,
+            Ok(ReadRecResult::FallbackWindows1252) => return None,
+            Err(err) => {
+                if partial_eof_ok && !rows.is_empty() && err.starts_with("Unclosed quoted field") {
                     break;
                 }
+                return None;
             }
         }
-        rows.push(fields);
     }
     Some(rows)
 }
@@ -1131,9 +1152,11 @@ fn detect_separator(sample: &[u8], partial_eof_ok: bool) -> Option<Separator> {
     let mut best: Option<(Separator, f64)> = None;
 
     for (rank, &sep) in ALL_SEPARATORS.iter().enumerate() {
-        let Some(rows) = parse_sample_rows(sample, sep.byte(), SAMPLE_MAX_ROWS, partial_eof_ok) else {
+        let Some(raw_rows) = read_sample_records(sample, sep.byte(), SAMPLE_MAX_ROWS, partial_eof_ok) else {
             continue;
         };
+        let rows: Vec<&[(String, bool)]> =
+            raw_rows.iter().filter(|r| !is_empty_sample_row(r)).map(Vec::as_slice).collect();
         if rows.is_empty() {
             continue;
         }
@@ -1158,7 +1181,7 @@ fn detect_separator(sample: &[u8], partial_eof_ok: bool) -> Option<Separator> {
         let mut decimal_comma_hits = 0usize;
         let mut total_cells = 0usize;
         for r in rows {
-            for (cell, quoted) in r {
+            for (cell, quoted) in *r {
                 total_cells += 1;
                 if *quoted {
                     continue;
@@ -1214,13 +1237,7 @@ fn valid_plain_int_part(s: &str) -> bool {
 /// Parses an integer with optional unambiguous thousands grouping.
 /// Requires at least TWO groups of 3 digits so `"1,234"` alone stays ambiguous.
 fn parse_grouped_int(s: &str, group_sep: char) -> Option<i64> {
-    let (neg, rest) = if let Some(r) = s.strip_prefix('-') {
-        (true, r)
-    } else if let Some(r) = s.strip_prefix('+') {
-        (false, r)
-    } else {
-        (false, s)
-    };
+    let (neg, rest) = if let Some(r) = s.strip_prefix('-') { (true, r) } else { (false, s) };
     let mut parts = rest.split(group_sep);
     let first = parts.next()?;
     if first.is_empty()
@@ -1329,7 +1346,7 @@ fn decimal_evidence(s: &str) -> Option<DecimalSign> {
             && !frac.is_empty()
             && frac.bytes().all(|b| b.is_ascii_digit())
             && exp_ok
-            && (frac.len() != 3 || exp.is_some())
+            && (frac.len() != 3 || exp.is_some() || int_part == "0")
         {
             return Some(DecimalSign::Comma);
         }
@@ -1346,7 +1363,7 @@ fn decimal_evidence(s: &str) -> Option<DecimalSign> {
             && !frac.is_empty()
             && frac.bytes().all(|b| b.is_ascii_digit())
             && exp_ok
-            && (frac.len() != 3 || exp.is_some())
+            && (frac.len() != 3 || exp.is_some() || int_part == "0")
         {
             return Some(DecimalSign::Point);
         }
@@ -1354,7 +1371,10 @@ fn decimal_evidence(s: &str) -> Option<DecimalSign> {
     None
 }
 
-fn detect_decimal(rows: &[Vec<(String, bool)>]) -> DecimalSign {
+fn detect_decimal(rows: &[Vec<(String, bool)>]) -> Option<DecimalSign> {
+    if rows.is_empty() {
+        return None;
+    }
     let start = usize::from(rows.len() >= 2);
     let mut comma_hits = 0usize;
     let mut point_hits = 0usize;
@@ -1377,6 +1397,20 @@ fn detect_decimal(rows: &[Vec<(String, bool)>]) -> DecimalSign {
             }
         }
     }
+    if comma_hits == 0 && point_hits == 0 {
+        None
+    } else if comma_hits > 0 && point_hits == 0 {
+        Some(DecimalSign::Comma)
+    } else if point_hits > 0 && comma_hits == 0 {
+        Some(DecimalSign::Point)
+    } else if comma_hits > point_hits.saturating_mul(2) {
+        Some(DecimalSign::Comma)
+    } else {
+        Some(DecimalSign::Point)
+    }
+}
+
+fn decide_decimal(comma_hits: usize, point_hits: usize) -> DecimalSign {
     if comma_hits > 0 && point_hits == 0 {
         DecimalSign::Comma
     } else if point_hits > 0 && comma_hits == 0 {
@@ -1390,12 +1424,18 @@ fn detect_decimal(rows: &[Vec<(String, bool)>]) -> DecimalSign {
 
 // --- cell value parsers -----------------------------------------------------
 
+fn int_exact_as_f64(i: i64) -> bool {
+    let f = i as f64;
+    f.is_finite() && (f as i128) == i128::from(i)
+}
+
 fn parse_int(raw: &str, decimal: DecimalSign) -> Option<i64> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
     }
-    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
+    // Leading '+' keeps values such as phone numbers ("+491701234567") as text.
+    let unsigned = s.strip_prefix('-').unwrap_or(s);
     if valid_plain_int_part(unsigned) {
         return s.parse::<i64>().ok();
     }
@@ -1461,7 +1501,12 @@ fn parse_float(raw: &str, decimal: DecimalSign) -> Option<FloatKind> {
             (i, Some(f))
         }
         None => {
-            exp?;
+            // An integer mantissa with an exponent ("12E5", "1E10") is often a part number;
+            // only treat it as a float when the exponent carries an explicit sign ("1e+16", "1e-05").
+            let e = exp?;
+            if !e.starts_with(['+', '-']) {
+                return None;
+            }
             (mantissa, None)
         }
     };
@@ -1522,7 +1567,7 @@ fn parse_iso_date(raw: &str) -> Option<i32> {
     i32::try_from(days_from_civil(y, m, d)).ok()
 }
 
-fn parse_iso_datetime(raw: &str) -> Option<i64> {
+fn parse_iso_datetime(raw: &str) -> Option<(i64, bool)> {
     let s = raw.trim();
     let b = s.as_bytes();
     if b.len() < 16 {
@@ -1533,9 +1578,12 @@ fn parse_iso_datetime(raw: &str) -> Option<i64> {
     }
     let days = parse_iso_date(&s[..10])?;
     let mut time_str = &s[11..];
-    if let Some(stripped) = time_str.strip_suffix(['Z', 'z']) {
+    let has_z = if let Some(stripped) = time_str.strip_suffix(['Z', 'z']) {
         time_str = stripped;
-    }
+        true
+    } else {
+        false
+    };
     let (hms, frac) = match time_str.split_once('.') {
         Some((h, f)) => (h, Some(f)),
         None => (time_str, None),
@@ -1575,7 +1623,7 @@ fn parse_iso_datetime(raw: &str) -> Option<i64> {
         let d2 = i64::from(fb.get(2).copied().unwrap_or(b'0') - b'0');
         ms = d0 * 100 + d1 * 10 + d2;
     }
-    Some(i64::from(days) * 86_400_000 + ((h * 60 + mi) * 60 + sec) * 1000 + ms)
+    Some((i64::from(days) * 86_400_000 + ((h * 60 + mi) * 60 + sec) * 1000 + ms, has_z))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1629,11 +1677,11 @@ fn parse_dmy_or_mdy_date(raw: &str) -> Option<SlashDate> {
 #[derive(Clone, Copy, Debug)]
 enum ColState {
     Empty,
-    Int,
+    Int { has_inexact_f64: bool },
     Float { has_finite: bool },
     Bool,
     Date,
-    Datetime,
+    Datetime { has_z: bool, has_no_z: bool },
     RegionalDate { sep: u8, can_dmy: bool, can_mdy: bool },
     Text,
 }
@@ -1644,7 +1692,7 @@ enum FinalColType {
     Float,
     Bool,
     Date,
-    Datetime,
+    Datetime { utc: bool },
     DateDayFirst(u8),
     DateMonthFirst(u8),
     Text,
@@ -1660,16 +1708,16 @@ impl ColState {
         }
         match *self {
             ColState::Empty => {
-                if parse_int(raw, decimal).is_some() {
-                    *self = ColState::Int;
+                if let Some(i) = parse_int(raw, decimal) {
+                    *self = ColState::Int { has_inexact_f64: !int_exact_as_f64(i) };
                 } else if let Some(fk) = parse_float(raw, decimal) {
                     *self = ColState::Float { has_finite: matches!(fk, FloatKind::Finite(_)) };
                 } else if parse_bool(raw).is_some() {
                     *self = ColState::Bool;
                 } else if parse_iso_date(raw).is_some() {
                     *self = ColState::Date;
-                } else if parse_iso_datetime(raw).is_some() {
-                    *self = ColState::Datetime;
+                } else if let Some((_, has_z)) = parse_iso_datetime(raw) {
+                    *self = ColState::Datetime { has_z, has_no_z: !has_z };
                 } else if let Some(sd) = parse_dmy_or_mdy_date(raw) {
                     *self = ColState::RegionalDate {
                         sep: sd.sep,
@@ -1680,19 +1728,28 @@ impl ColState {
                     *self = ColState::Text;
                 }
             }
-            ColState::Int => {
-                if parse_int(raw, decimal).is_some() {
-                    // stays Int
-                } else if let Some(fk) = parse_float(raw, decimal) {
-                    let _ = fk;
-                    *self = ColState::Float { has_finite: true };
+            ColState::Int { has_inexact_f64 } => {
+                if let Some(i) = parse_int(raw, decimal) {
+                    *self = ColState::Int { has_inexact_f64: has_inexact_f64 || !int_exact_as_f64(i) };
+                } else if parse_float(raw, decimal).is_some() {
+                    // Preserve exactness: if an integer > 2^53 (not exact as f64) shares a column
+                    // with a float, keep the column as text instead of losing digits.
+                    if has_inexact_f64 {
+                        *self = ColState::Text;
+                    } else {
+                        *self = ColState::Float { has_finite: true };
+                    }
                 } else {
                     *self = ColState::Text;
                 }
             }
             ColState::Float { has_finite } => {
-                if parse_int(raw, decimal).is_some() {
-                    *self = ColState::Float { has_finite: true };
+                if let Some(i) = parse_int(raw, decimal) {
+                    if !int_exact_as_f64(i) {
+                        *self = ColState::Text;
+                    } else {
+                        *self = ColState::Float { has_finite: true };
+                    }
                 } else if let Some(fk) = parse_float(raw, decimal) {
                     *self = ColState::Float { has_finite: has_finite || matches!(fk, FloatKind::Finite(_)) };
                 } else {
@@ -1707,14 +1764,23 @@ impl ColState {
             ColState::Date => {
                 if parse_iso_date(raw).is_some() {
                     // stays Date
-                } else if parse_iso_datetime(raw).is_some() {
-                    *self = ColState::Datetime;
+                } else if let Some((_, has_z)) = parse_iso_datetime(raw) {
+                    *self = ColState::Datetime { has_z, has_no_z: !has_z };
                 } else {
                     *self = ColState::Text;
                 }
             }
-            ColState::Datetime => {
-                if parse_iso_datetime(raw).is_none() && parse_iso_date(raw).is_none() {
+            ColState::Datetime { has_z, has_no_z } => {
+                if let Some((_, z)) = parse_iso_datetime(raw) {
+                    let nz = has_z || z;
+                    let nn = has_no_z || !z;
+                    // Mixed Z and non-Z date-times stay text.
+                    if nz && nn {
+                        *self = ColState::Text;
+                    } else {
+                        *self = ColState::Datetime { has_z: nz, has_no_z: nn };
+                    }
+                } else if parse_iso_date(raw).is_none() {
                     *self = ColState::Text;
                 }
             }
@@ -1740,12 +1806,12 @@ impl ColState {
     fn finalize(self) -> FinalColType {
         match self {
             ColState::Empty | ColState::Text => FinalColType::Text,
-            ColState::Int => FinalColType::Int,
+            ColState::Int { .. } => FinalColType::Int,
             ColState::Float { has_finite: true } => FinalColType::Float,
             ColState::Float { has_finite: false } => FinalColType::Text,
             ColState::Bool => FinalColType::Bool,
             ColState::Date => FinalColType::Date,
-            ColState::Datetime => FinalColType::Datetime,
+            ColState::Datetime { has_z, .. } => FinalColType::Datetime { utc: has_z },
             ColState::RegionalDate { sep, can_dmy: true, can_mdy: false } => FinalColType::DateDayFirst(sep),
             ColState::RegionalDate { sep, can_dmy: false, can_mdy: true } => {
                 FinalColType::DateMonthFirst(sep)
@@ -1820,7 +1886,7 @@ fn detect_header(rows: &[Vec<(String, bool)>], decimal: DecimalSign) -> bool {
                     mismatch_typed += 1;
                 }
             }
-            FinalColType::Datetime => {
+            FinalColType::Datetime { .. } => {
                 if parse_iso_datetime(h).is_some() || parse_iso_date(h).is_some() {
                     match_typed += 1;
                 } else {
@@ -1873,7 +1939,7 @@ fn make_unique_headers(raw_names: Vec<String>) -> (Vec<String>, usize, usize) {
         let trimmed = given.trim();
         let base = if trimmed.is_empty() {
             empty_count += 1;
-            format!("__UNNAMED__{i}")
+            format!("column_{}", i + 1)
         } else {
             given
         };
@@ -1912,7 +1978,7 @@ impl ColBuilder {
             FinalColType::Float => ColBuilder::Float(Vec::with_capacity(cap)),
             FinalColType::Bool => ColBuilder::Bool(Vec::with_capacity(cap)),
             FinalColType::Date => ColBuilder::Date(Vec::with_capacity(cap)),
-            FinalColType::Datetime => ColBuilder::Datetime(Vec::with_capacity(cap)),
+            FinalColType::Datetime { .. } => ColBuilder::Datetime(Vec::with_capacity(cap)),
             FinalColType::DateDayFirst(_) => ColBuilder::DateDayFirst(Vec::with_capacity(cap)),
             FinalColType::DateMonthFirst(_) => ColBuilder::DateMonthFirst(Vec::with_capacity(cap)),
             FinalColType::Text => ColBuilder::Text(Vec::with_capacity(cap)),
@@ -1930,32 +1996,48 @@ impl ColBuilder {
         }
     }
 
-    fn push(&mut self, raw: &str, quoted: bool, decimal: DecimalSign, empty_arc: &Arc<str>) {
+    fn push(
+        &mut self,
+        raw: &str,
+        quoted: bool,
+        decimal: DecimalSign,
+        empty_arc: &Arc<str>,
+        line_no: usize,
+    ) -> Result<(), String> {
         if raw.is_empty() {
             self.push_null(empty_arc, quoted);
-            return;
+            return Ok(());
         }
+        let changed = || format!("The file changed while it was being read (line {line_no}).");
         match self {
-            ColBuilder::Int(v) => v.push(parse_int(raw, decimal)),
+            ColBuilder::Int(v) => v.push(Some(parse_int(raw, decimal).ok_or_else(changed)?)),
             ColBuilder::Float(v) => {
                 let val = parse_float(raw, decimal)
                     .map(|fk| match fk {
                         FloatKind::Finite(x) | FloatKind::NonFinite(x) => x,
                     })
-                    .or_else(|| parse_int(raw, decimal).map(|i| i as f64));
-                v.push(val);
+                    .or_else(|| parse_int(raw, decimal).filter(|&i| int_exact_as_f64(i)).map(|i| i as f64))
+                    .ok_or_else(changed)?;
+                v.push(Some(val));
             }
-            ColBuilder::Bool(v) => v.push(parse_bool(raw)),
-            ColBuilder::Date(v) => v.push(parse_iso_date(raw)),
+            ColBuilder::Bool(v) => v.push(Some(parse_bool(raw).ok_or_else(changed)?)),
+            ColBuilder::Date(v) => v.push(Some(parse_iso_date(raw).ok_or_else(changed)?)),
             ColBuilder::Datetime(v) => {
                 let val = parse_iso_datetime(raw)
-                    .or_else(|| parse_iso_date(raw).map(|d| i64::from(d) * 86_400_000));
-                v.push(val);
+                    .map(|(ms, _)| ms)
+                    .or_else(|| parse_iso_date(raw).map(|d| i64::from(d) * 86_400_000))
+                    .ok_or_else(changed)?;
+                v.push(Some(val));
             }
-            ColBuilder::DateDayFirst(v) => v.push(parse_dmy_or_mdy_date(raw).and_then(|sd| sd.dmy)),
-            ColBuilder::DateMonthFirst(v) => v.push(parse_dmy_or_mdy_date(raw).and_then(|sd| sd.mdy)),
+            ColBuilder::DateDayFirst(v) => {
+                v.push(Some(parse_dmy_or_mdy_date(raw).and_then(|sd| sd.dmy).ok_or_else(changed)?));
+            }
+            ColBuilder::DateMonthFirst(v) => {
+                v.push(Some(parse_dmy_or_mdy_date(raw).and_then(|sd| sd.mdy).ok_or_else(changed)?));
+            }
             ColBuilder::Text(v) => v.push(Some(Arc::from(raw))),
         }
+        Ok(())
     }
 
     fn finish(self) -> Column {
@@ -1984,11 +2066,12 @@ pub fn read_csv(
     let display_path = path.to_string_lossy().into_owned();
     let mut file = open_readable(path, &display_path)?;
     let file_len = file.metadata().map_err(|e| format!("Could not inspect {display_path}: {e}"))?.len();
-    let (mut encoding, mut has_bom, mut auto_utf8_fallback) =
+    let (mut encoding, mut has_bom, mut auto_utf8, mut seen_non_ascii) =
         resolve_encoding(&mut file, file_len, opts.encoding)?;
     drop(file);
 
-    // Retry once as Windows-1252 if Auto picked UTF-8 from the prefix and hit invalid UTF-8 later.
+    // Retry once as Windows-1252 only if Auto picked UTF-8 on an ASCII-only prefix
+    // and encountered a bad byte before any valid non-ASCII UTF-8 appeared.
     let mut ctx = ctx;
     loop {
         match read_csv_with_encoding(
@@ -1997,7 +2080,8 @@ pub fn read_csv(
             file_len,
             encoding,
             has_bom,
-            auto_utf8_fallback,
+            auto_utf8,
+            seen_non_ascii,
             opts,
             ctx.as_deref_mut(),
         )? {
@@ -2005,7 +2089,8 @@ pub fn read_csv(
             ReadAttempt::RetryWindows1252 => {
                 encoding = CsvEncoding::Windows1252;
                 has_bom = false;
-                auto_utf8_fallback = false;
+                auto_utf8 = false;
+                seen_non_ascii = false;
             }
         }
     }
@@ -2023,12 +2108,15 @@ fn read_csv_with_encoding(
     file_len: u64,
     encoding: CsvEncoding,
     has_bom: bool,
-    auto_utf8_fallback: bool,
+    auto_utf8: bool,
+    seen_non_ascii: bool,
     opts: &ReadOptions,
     mut ctx: Option<&mut Context>,
 ) -> Result<ReadAttempt, String> {
-    let mut stream = Utf8Stream::open(path, display_path, encoding, has_bom, auto_utf8_fallback, file_len)?;
+    let mut stream =
+        Utf8Stream::open(path, display_path, encoding, has_bom, auto_utf8, seen_non_ascii, file_len)?;
     let mut warnings = Vec::new();
+    let mut notes = Vec::new();
 
     if stream.skip_physical_lines(opts.skip_lines)? {
         return Ok(ReadAttempt::RetryWindows1252);
@@ -2055,36 +2143,64 @@ fn read_csv_with_encoding(
                     manual.name()
                 ));
             }
-            (manual, manual.byte())
+            (Some(manual), manual.byte())
         }
-        (Some(manual), None) => (manual, manual.byte()),
-        (None, Some(dir)) => (dir, dir.byte()),
+        (Some(manual), None) => (Some(manual), manual.byte()),
+        (None, Some(dir)) => (Some(dir), dir.byte()),
         (None, None) => match detect_separator(&sample, partial_eof_ok) {
-            Some(sep) => (sep, sep.byte()),
-            None => (Separator::Comma, 0),
+            Some(sep) => (Some(sep), sep.byte()),
+            None => (None, 0),
         },
     };
 
-    let sample_rows =
-        parse_sample_rows(&sample, parse_sep, SAMPLE_MAX_ROWS, partial_eof_ok).unwrap_or_default();
+    let raw_sample_rows =
+        read_sample_records(&sample, parse_sep, SAMPLE_MAX_ROWS, partial_eof_ok).unwrap_or_default();
+    let first_non_empty_width = raw_sample_rows.iter().find(|r| !is_empty_sample_row(r)).map_or(0, Vec::len);
+    let skip_empty_lines = parse_sep != 0 && first_non_empty_width > 1;
+    let sample_rows: Vec<Vec<(String, bool)>> = if skip_empty_lines {
+        raw_sample_rows.into_iter().filter(|r| !is_empty_sample_row(r)).collect()
+    } else {
+        raw_sample_rows
+    };
 
-    let decimal = opts.decimal.unwrap_or_else(|| detect_decimal(&sample_rows));
+    let fixed_decimal = opts.decimal.or_else(|| detect_decimal(&sample_rows));
+    let header_decimal = fixed_decimal.unwrap_or(DecimalSign::Point);
     let has_header = match opts.has_header {
         HeaderMode::Yes => true,
         HeaderMode::No => false,
-        HeaderMode::Auto => detect_header(&sample_rows, decimal),
+        HeaderMode::Auto => detect_header(&sample_rows, header_decimal),
     };
+
+    // Track both point and comma column states across pass 1 when the sample gave no decimal evidence.
+    let track_both = !opts.all_text && fixed_decimal.is_none();
+    let mut comma_evidence = 0usize;
+    let mut point_evidence = 0usize;
 
     // Pass 1: stream every row to determine exact width, row count, headers, and whole-column types.
     let mut rec = RecordBuf::default();
     let mut data_rows = 0usize;
     let mut short_rows = 0usize;
     let mut long_rows = 0usize;
+    let mut empty_lines = 0usize;
     let mut first_long_line: Option<usize> = None;
 
-    let (expected_width, raw_headers, mut states) = match read_record(&mut stream, parse_sep, &mut rec)? {
-        ReadRecResult::FallbackWindows1252 => return Ok(ReadAttempt::RetryWindows1252),
-        ReadRecResult::Eof => {
+    let first_record = loop {
+        match read_record(&mut stream, parse_sep, &mut rec)? {
+            ReadRecResult::FallbackWindows1252 => return Ok(ReadAttempt::RetryWindows1252),
+            ReadRecResult::Eof => break None,
+            ReadRecResult::Record => {
+                if skip_empty_lines && is_empty_record(&rec) {
+                    empty_lines += 1;
+                    continue;
+                }
+                break Some(());
+            }
+        }
+    };
+
+    let (expected_width, raw_headers, mut states_point, mut states_comma) = match first_record {
+        None => {
+            let decimal = fixed_decimal.unwrap_or(DecimalSign::Point);
             let info = CsvInfo {
                 encoding,
                 bom: has_bom,
@@ -2095,28 +2211,43 @@ fn read_csv_with_encoding(
                 rows: 0,
                 columns: 0,
                 column_types: IndexMap::new(),
+                utc_columns: Vec::new(),
                 short_rows: 0,
                 long_rows: 0,
+                empty_lines,
                 skipped_lines: opts.skip_lines,
+                notes,
                 warnings,
             };
             return Ok(ReadAttempt::Done(Frame::default(), info));
         }
-        ReadRecResult::Record => {
+        Some(()) => {
             let width = rec.len();
-            let mut st = vec![ColState::Empty; width];
+            let mut st_p = vec![ColState::Empty; width];
+            let mut st_c = if track_both { vec![ColState::Empty; width] } else { Vec::new() };
             let hdrs = if has_header {
                 (0..width).map(|i| rec.field(i).0.to_string()).collect()
             } else {
                 if !opts.all_text {
-                    for (i, s) in st.iter_mut().enumerate() {
-                        s.observe(rec.field(i).0, decimal);
+                    for i in 0..width {
+                        let cell = rec.field(i).0;
+                        if track_both {
+                            match decimal_evidence(cell) {
+                                Some(DecimalSign::Comma) => comma_evidence += 1,
+                                Some(DecimalSign::Point) => point_evidence += 1,
+                                None => {}
+                            }
+                            st_p[i].observe(cell, DecimalSign::Point);
+                            st_c[i].observe(cell, DecimalSign::Comma);
+                        } else {
+                            st_p[i].observe(cell, fixed_decimal.unwrap_or(DecimalSign::Point));
+                        }
                     }
                 }
                 data_rows = 1;
                 (1..=width).map(|i| format!("column_{i}")).collect()
             };
-            (width, hdrs, st)
+            (width, hdrs, st_p, st_c)
         }
     };
 
@@ -2133,6 +2264,10 @@ fn read_csv_with_encoding(
             ReadRecResult::FallbackWindows1252 => return Ok(ReadAttempt::RetryWindows1252),
             ReadRecResult::Eof => break,
             ReadRecResult::Record => {
+                if skip_empty_lines && is_empty_record(&rec) {
+                    empty_lines += 1;
+                    continue;
+                }
                 let n = rec.len();
                 if n < expected_width {
                     short_rows += 1;
@@ -2148,14 +2283,28 @@ fn read_csv_with_encoding(
                 }
                 if !opts.all_text {
                     let take = n.min(expected_width);
-                    for (i, st) in states.iter_mut().enumerate().take(take) {
-                        st.observe(rec.field(i).0, decimal);
+                    for i in 0..take {
+                        let cell = rec.field(i).0;
+                        if track_both {
+                            match decimal_evidence(cell) {
+                                Some(DecimalSign::Comma) => comma_evidence += 1,
+                                Some(DecimalSign::Point) => point_evidence += 1,
+                                None => {}
+                            }
+                            states_point[i].observe(cell, DecimalSign::Point);
+                            states_comma[i].observe(cell, DecimalSign::Comma);
+                        } else {
+                            states_point[i].observe(cell, fixed_decimal.unwrap_or(DecimalSign::Point));
+                        }
                     }
                 }
                 data_rows += 1;
             }
         }
     }
+
+    let decimal = fixed_decimal.unwrap_or_else(|| decide_decimal(comma_evidence, point_evidence));
+    let chosen_states = if track_both && decimal == DecimalSign::Comma { states_comma } else { states_point };
 
     let (names, empty_hdrs, dup_hdrs) =
         if has_header { make_unique_headers(raw_headers) } else { (raw_headers, 0, 0) };
@@ -2186,24 +2335,51 @@ fn read_csv_with_encoding(
     let final_types: Vec<FinalColType> = if opts.all_text {
         vec![FinalColType::Text; expected_width]
     } else {
-        states.into_iter().map(ColState::finalize).collect()
+        chosen_states.into_iter().map(ColState::finalize).collect()
     };
 
-    // Pass 2: stream data rows directly into pre-allocated typed columns.
-    let mut stream2 = Utf8Stream::open(path, display_path, encoding, has_bom, auto_utf8_fallback, file_len)?;
-    if stream2.skip_physical_lines(opts.skip_lines)? {
-        return Ok(ReadAttempt::RetryWindows1252);
-    }
-    if sep_directive {
-        let (_, fb) = stream2.try_consume_sep_directive()?;
-        if fb {
-            return Ok(ReadAttempt::RetryWindows1252);
+    let mut utc_columns = Vec::new();
+    for (name, ty) in names.iter().zip(&final_types) {
+        if matches!(ty, FinalColType::Datetime { utc: true }) {
+            utc_columns.push(name.clone());
+            notes.push(format!("{name}: times are UTC"));
         }
     }
+
+    // Pass 2: stream data rows directly into pre-allocated typed columns.
+    // Any mismatch in structure, row count, or parsing means the file changed between passes.
+    let changed_err = || "The file changed while it was being read.".to_string();
+    let mut stream2 = Utf8Stream::open(path, display_path, encoding, has_bom, false, false, file_len)?;
+    if stream2.skip_physical_lines(opts.skip_lines)? {
+        return Err(changed_err());
+    }
+    if sep_directive {
+        let (dir2, fb) = stream2.try_consume_sep_directive()?;
+        if fb || dir2 != directive_sep {
+            return Err(changed_err());
+        }
+    }
+
+    let mut pass2_empty_lines = 0usize;
+    let mut pass2_short_rows = 0usize;
+    let mut pass2_long_rows = 0usize;
+
     if has_header {
-        match read_record(&mut stream2, parse_sep, &mut rec)? {
-            ReadRecResult::FallbackWindows1252 => return Ok(ReadAttempt::RetryWindows1252),
-            ReadRecResult::Eof | ReadRecResult::Record => {}
+        loop {
+            match read_record(&mut stream2, parse_sep, &mut rec)? {
+                ReadRecResult::FallbackWindows1252 => return Err(changed_err()),
+                ReadRecResult::Eof => return Err(changed_err()),
+                ReadRecResult::Record => {
+                    if skip_empty_lines && is_empty_record(&rec) {
+                        pass2_empty_lines += 1;
+                        continue;
+                    }
+                    if rec.len() != expected_width {
+                        return Err(changed_err());
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -2222,14 +2398,29 @@ fn read_csv_with_encoding(
             c.progress(stream2.progress_pct(50, 50));
         }
         match read_record(&mut stream2, parse_sep, &mut rec)? {
-            ReadRecResult::FallbackWindows1252 => return Ok(ReadAttempt::RetryWindows1252),
+            ReadRecResult::FallbackWindows1252 => return Err(changed_err()),
             ReadRecResult::Eof => break,
             ReadRecResult::Record => {
+                if skip_empty_lines && is_empty_record(&rec) {
+                    pass2_empty_lines += 1;
+                    continue;
+                }
+                if loaded >= data_rows {
+                    return Err(changed_err());
+                }
                 let n = rec.len();
+                if n < expected_width {
+                    pass2_short_rows += 1;
+                } else if n > expected_width {
+                    if !opts.keep_going {
+                        return Err(changed_err());
+                    }
+                    pass2_long_rows += 1;
+                }
                 let take = n.min(expected_width);
                 for (i, b) in builders.iter_mut().enumerate().take(take) {
                     let (raw, quoted) = rec.field(i);
-                    b.push(raw, quoted, decimal, &empty_arc);
+                    b.push(raw, quoted, decimal, &empty_arc, rec.start_line)?;
                 }
                 for b in &mut builders[take..expected_width] {
                     b.push_null(&empty_arc, false);
@@ -2237,6 +2428,13 @@ fn read_csv_with_encoding(
                 loaded += 1;
             }
         }
+    }
+    if loaded != data_rows
+        || pass2_empty_lines != empty_lines
+        || pass2_short_rows != short_rows
+        || pass2_long_rows != long_rows
+    {
+        return Err(changed_err());
     }
     if let Some(c) = ctx {
         c.progress(100);
@@ -2258,9 +2456,12 @@ fn read_csv_with_encoding(
         rows: frame.height(),
         columns: frame.width(),
         column_types,
+        utc_columns,
         short_rows,
         long_rows,
+        empty_lines,
         skipped_lines: opts.skip_lines,
+        notes,
         warnings,
     };
     Ok(ReadAttempt::Done(frame, info))
@@ -2580,4 +2781,35 @@ impl Hooks for SaveOn {
 
 pub(crate) fn entries() -> Vec<weave_core::kernels::Entry> {
     vec![entry::<CsvReader>("CsvReader"), entry::<CsvWriter>("CsvWriter")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pass2_parse_failure_reports_file_changed() {
+        let empty: Arc<str> = Arc::from("");
+        let mut b = ColBuilder::with_capacity(FinalColType::Int, 1);
+        let err = b.push("not_an_int", false, DecimalSign::Point, &empty, 4).unwrap_err();
+        assert_eq!(err, "The file changed while it was being read (line 4).");
+
+        let mut bf = ColBuilder::with_capacity(FinalColType::Float, 1);
+        let err = bf.push("9007199254740993", false, DecimalSign::Point, &empty, 7).unwrap_err();
+        assert_eq!(err, "The file changed while it was being read (line 7).");
+
+        let mut bd = ColBuilder::with_capacity(FinalColType::Date, 1);
+        let err = bd.push("2024-02-30", false, DecimalSign::Point, &empty, 9).unwrap_err();
+        assert_eq!(err, "The file changed while it was being read (line 9).");
+    }
+
+    #[test]
+    fn sample_parser_reuses_read_record_with_unquoted_quotes() {
+        let sample = b"desc,qty\n5\" pipe,10\nSize 10\" x 4\",20\n";
+        let rows = read_sample_records(sample, b',', SAMPLE_MAX_ROWS, false).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1][0].0, "5\" pipe");
+        assert_eq!(rows[2][0].0, "Size 10\" x 4\"");
+        assert_eq!(detect_separator(sample, false), Some(Separator::Comma));
+    }
 }

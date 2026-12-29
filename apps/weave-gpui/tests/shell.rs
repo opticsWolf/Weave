@@ -2843,8 +2843,8 @@ fn v6_sessions_of_the_library_and_the_suites_open_drawn_and_round_trip(cx: &mut 
         s.view.update(&mut s.vcx, |w, cx| w.save_to(&copy, cx)).unwrap();
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), first, "{name}: byte-stable");
     }
-    // The Polars and function nodes are placed and drawn with their forms.
-    for kind in ["ExcelReader", "ExcelWriter", "TableView", "WasmFunction"] {
+    // The Table and function nodes are placed and drawn with their forms.
+    for kind in ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"] {
         let uid = add(&mut s, kind, [40.0, 600.0], json!({}));
         assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(&uid)), "{kind}");
         assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{kind} drawn");
