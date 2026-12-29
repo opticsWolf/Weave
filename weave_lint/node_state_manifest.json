@@ -245,10 +245,10 @@
    "suite": "weave.library.file_tree"
   },
   "FindInFiles": {
-   "declaration_signature": "sha256:3716108fe7d1203c70054d8cdc5b6413fbd4fd0a52937734901649c113383ea2",
+   "declaration_signature": "sha256:584be15d6526ff3e71ae44536871630677dbec8df863d1a8b97df8ed78bb45ba",
    "file": "weave/library/file_keyword_search.py",
    "signature": "sha256:9d8945d4923c241ec662a60947e5add222f651a5036a6f72a64abb4eaf76050b",
-   "state_api": 2,
+   "state_api": 3,
    "suite": "weave.library.file_keyword_search"
   },
   "FloatInput": {

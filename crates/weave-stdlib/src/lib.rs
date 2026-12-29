@@ -31,6 +31,7 @@ pub mod demo;
 pub mod difflib;
 pub mod display;
 pub mod files;
+pub mod find_in_files;
 pub mod paths;
 pub mod py;
 pub mod text_files;

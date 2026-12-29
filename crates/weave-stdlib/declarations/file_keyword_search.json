@@ -8,28 +8,149 @@
     "datatype": "string",
     "debounce_ms": 300,
     "default": "",
-    "description": "Case-insensitive keyword to search for.",
+    "description": "Text or regular expression to search for. Empty query returns no value.",
     "kind": "text",
-    "label": "Keyword",
-    "name": "keyword",
+    "label": "Query",
+    "name": "query",
     "persisted": true,
-    "placeholder": "Enter keyword...",
+    "placeholder": "Text or regular expression...",
     "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "default": "text",
+    "description": "Search as literal text or as a regular expression.",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "options": [
+     {
+      "doc": "Match the query as literal text without interpreting regex syntax.",
+      "label": "Text",
+      "value": "text"
+     },
+     {
+      "doc": "Interpret the query as a regular expression with size limits enforced.",
+      "label": "Regular Expression",
+      "value": "regex"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Match letter case exactly. Off by default (case-insensitive).",
+    "kind": "bool",
+    "name": "match_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Match case"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Match only complete words bounded by non-word characters.",
+    "kind": "bool",
+    "name": "whole_word",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Whole word"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Comma-separated glob patterns for files to include, such as \"*.rs, *.md\". Leave empty to include all files.",
+    "kind": "text",
+    "label": "Include",
+    "name": "include_patterns",
+    "persisted": true,
+    "placeholder": "*.rs, *.md",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Comma-separated glob patterns for files to skip, such as \"*.min.js, target/**\".",
+    "kind": "text",
+    "label": "Exclude",
+    "name": "exclude_patterns",
+    "persisted": true,
+    "placeholder": "*.min.js, target/**",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Skip ignored and hidden files when walking folders. Directly supplied files are always searched.",
+    "kind": "bool",
+    "name": "respect_gitignore",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Respect .gitignore & hidden files"
    },
    {
     "datatype": "int",
     "debounce_ms": 0,
-    "default": 2000,
-    "description": "Maximum characters kept in each context snippet.",
+    "default": 2,
+    "description": "Number of context lines to include before each matching line in passages.",
     "kind": "int",
-    "label": "Max Length",
-    "maximum": 10000,
-    "minimum": 100,
-    "name": "char_limit",
+    "label": "Context before",
+    "maximum": 50,
+    "minimum": 0,
+    "name": "context_before",
     "persisted": true,
-    "role": "BIDIRECTIONAL",
+    "role": "INTERNAL",
     "step": 1,
-    "suffix": " chars"
+    "suffix": " lines"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Number of context lines to include after each matching line in passages.",
+    "kind": "int",
+    "label": "Context after",
+    "maximum": 50,
+    "minimum": 0,
+    "name": "context_after",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": " lines"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1000,
+    "description": "Stop collecting matches once this deterministic total limit is reached.",
+    "kind": "int",
+    "label": "Max matches",
+    "maximum": 100000,
+    "minimum": 1,
+    "name": "max_matches",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 100
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 16.0,
+    "description": "Skip files larger than this size in MiB. Set to 0 for no file size limit.",
+    "kind": "float",
+    "label": "Max file size",
+    "maximum": 1024.0,
+    "minimum": 0.0,
+    "name": "max_file_size_mb",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1.0,
+    "suffix": " MB"
    },
    {
     "datatype": "float",
@@ -43,7 +164,7 @@
    },
    {
     "datatype": "any",
-    "description": "Run the keyword search over the file list.",
+    "description": "Run the search over the supplied files and folders.",
     "effect": "search",
     "enabled": true,
     "kind": "action",
@@ -79,15 +200,42 @@
     "facts": {},
     "inputs": {
      "files": [],
-     "keyword": "needle"
+     "query": "needle"
     },
     "outputs": {
-     "results": {}
+     "matches": [],
+     "passages": {},
+     "summary": {
+      "files_searched": 0,
+      "files_skipped": 0,
+      "files_with_matches": 0,
+      "limit_reached": false,
+      "matches": 0,
+      "skipped": {
+       "binary": 0,
+       "not_readable": 0,
+       "too_large": 0
+      },
+      "unreadable_files": []
+     }
     },
-    "params": {
-     "char_limit": 2000
+    "params": {},
+    "title": "No files gives empty matches, passages and zeroed summary",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "files": [],
+     "query": ""
     },
-    "title": "No files gives an empty result map",
+    "outputs": {
+     "matches": null,
+     "passages": null,
+     "summary": null
+    },
+    "params": {},
+    "title": "Empty query returns no value",
     "tolerance": 1e-09
    }
   ],
@@ -97,20 +245,25 @@
   "language": "python",
   "meta": {
    "aliases": [
-    "keyword search",
     "grep",
-    "search files",
-    "text search",
-    "find keyword"
+    "ripgrep",
+    "search text",
+    "keyword search",
+    "search files"
    ],
    "class": "Search",
-   "description": "Scans the supplied list of text files for a keyword, returning each matching file mapped to passages around its hits. Search runs when the Search Files action is pressed.",
+   "description": "Searches files and folders (recursively) for literal text or a regular expression using ripgrep's search libraries. Supports UTF-8, UTF-16 with BOM, and Windows-1252 fallback, skips binary files, respects .gitignore and hidden-file rules for folders, merges touching context passages, runs within the engine thread budget, and returns deterministic results ordered by file, line, and column.",
    "icon": "search",
    "name": "Find in Files",
    "subclass": "Files",
-   "summary": "Search files for a keyword and return context snippets.",
+   "summary": "Search files and folders for text or a regular expression.",
    "supersedes": [],
-   "tags": [],
+   "tags": [
+    "search",
+    "files",
+    "regex",
+    "text"
+   ],
    "title": "Find in Files",
    "version": null
   },
@@ -119,30 +272,35 @@
   "ports": {
    "inputs": [
     {
-     "description": "List of file paths to search.",
+     "description": "File path, folder path, or list of file and folder paths to search. Folders are searched recursively.",
      "name": "files",
      "required": true,
-     "type": "list"
+     "type": "any"
     },
     {
-     "description": "Text to find; falls back to the keyword control.",
-     "fallback": "control:keyword",
-     "name": "keyword",
+     "description": "Text or regular expression to find; falls back to the Query control.",
+     "fallback": "control:query",
+     "name": "query",
      "required": false,
      "type": "string"
-    },
-    {
-     "description": "Maximum snippet length; falls back to the char_limit control.",
-     "fallback": "control:char_limit",
-     "name": "char_limit",
-     "required": false,
-     "type": "int"
     }
    ],
    "outputs": [
     {
-     "description": "Map of matching file paths to lists of context snippets.",
-     "name": "results",
+     "description": "List of match dictionaries with keys file, line, column, text, and match. Line and column are 1-based; column counts Unicode characters.",
+     "name": "matches",
+     "streams": false,
+     "type": "list"
+    },
+    {
+     "description": "Map of file path to lists of context passages around hits. Overlapping or touching passages are merged.",
+     "name": "passages",
+     "streams": false,
+     "type": "dict"
+    },
+    {
+     "description": "Summary counts: matches, files_with_matches, files_searched, files_skipped, skipped (binary, too_large, not_readable), unreadable_files, and limit_reached.",
+     "name": "summary",
      "streams": false,
      "type": "dict"
     }
@@ -150,8 +308,8 @@
   },
   "provider": "python",
   "state": {
-   "api": 2,
-   "signature": "sha256:3716108fe7d1203c70054d8cdc5b6413fbd4fd0a52937734901649c113383ea2"
+   "api": 3,
+   "signature": "sha256:584be15d6526ff3e71ae44536871630677dbec8df863d1a8b97df8ed78bb45ba"
   },
   "structure": {
    "dynamic": false,
