@@ -488,9 +488,20 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
                 format!("{name}! in compute writes to standard output"),
                 self.print_fix(),
             );
-        } else if !["eprint", "eprintln", "format", "write", "writeln", "panic", "assert", "assert_eq", "assert_ne", "debug_assert"]
-            .iter()
-            .any(|t| ends_with(&name, t))
+        } else if ![
+            "eprint",
+            "eprintln",
+            "format",
+            "write",
+            "writeln",
+            "panic",
+            "assert",
+            "assert_eq",
+            "assert_ne",
+            "debug_assert",
+        ]
+        .iter()
+        .any(|t| ends_with(&name, t))
         {
             let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
             if let Ok(exprs) = syn::parse::Parser::parse2(parser, m.tokens.clone()) {
@@ -2359,7 +2370,10 @@ impl Kernel for Slicer {
         let found: Vec<_> =
             lint_source(src, "slice.rs", "").into_iter().filter(|f| f.rule == "WL557").collect();
         assert_eq!(found.len(), 1, "{found:#?}");
-        assert!(found[0].message.contains("Stop {d}") && found[0].message.contains("Dim {d} Stop"), "{found:?}");
+        assert!(
+            found[0].message.contains("Stop {d}") && found[0].message.contains("Dim {d} Stop"),
+            "{found:?}"
+        );
     }
 
     #[test]

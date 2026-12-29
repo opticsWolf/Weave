@@ -5,6 +5,15 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Sharper node linters (L3)
+
+- `weave-lint-rust` now checks every folder passed on the command line in one run with a single summary, follows closures written directly inside macro arguments, allows `if let Ok(..) = table.column_index(..)` existence checks, and reports a fault in a helper shared by several nodes once with all node names.
+- `weave-lint` now rejects lists passed as dictionaries, validates dynamic ports on examples, ignores empty `shape_doc` values in `WL140`, and adds actionable fix hints to `WL140`, `WL170`, `WL201`–`WL203`, and `WL501`.
+- Added declaration style and type rules as warnings: `WL139` (duplicate type names), `WL155` (missing `meta.icon` SVG), `WL156` (type identifiers in prose outside backticks), `WL157` (`y` input before `x`), `WL158` (0-based input name beside 1-based text), `WL159` (checkbox repeating label and text), `WL161` (status line without label `"Status"`), `WL162` (Title Case control labels instead of sentence case), and `WL171` (bundled declaration missing `state.signature`).
+- Added tier 2 example warnings `WL204` (validates `chart` display outputs with the strict chart reader) and `WL205` (flags error texts over 300 characters or repeating long inputs).
+- Added tier 3 source warnings `WL553` (`byte as char` in messages), `WL554` (`let _ = name;` leftover variables), `WL555` (number before a fixed plural in messages), `WL556` (`allow(dead_code)` outside tests), `WL557` (error text naming a control differently from its label), `WL558` (second table type outside `weave-core`), and `WL559` (duplicate type registrations across crates).
+- Fixed **Slice Array**'s slice stop minimum (`-(size + 1)` instead of `-size`) so users can reverse an entire axis using the control, and aligned bundled declaration labels (`WL159`, `WL161`, `WL162`: cleared 10 duplicate checkbox labels in `text.json`, set 45 status display labels to `"Status"`, and converted 55 Title Case control labels to sentence case).
+
 ### Cleaning, describing, and reshaping table nodes
 
 - Added nine **Table / Transform** nodes:

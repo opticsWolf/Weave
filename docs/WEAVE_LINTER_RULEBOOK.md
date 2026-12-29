@@ -73,7 +73,7 @@ python -m weave_lint widget path/to/widget.py
 
 The `WLxxx` rules are those of the Rust linters: `weave-lint` checks node
 declarations (`WL1xx`, `WL2xx`, `WL501`–`WL504`) and `weave-lint-rust` checks
-Rust kernel source (`WL509`–`WL519`, `WL550`–`WL552`). Run `weave-lint --help` or
+Rust kernel source (`WL509`–`WL519`, `WL550`–`WL559`). Run `weave-lint --help` or
 `weave-lint-rust --help` for usage.
 
 ---
@@ -839,6 +839,95 @@ skipping `#[cfg(test)]`).
   - Bad: `{"meta": {"name": "Gain", "class_icno": "star", "descr": "Scales input"}}`
   - Good: `{"meta": {"name": "Gain", "class_icon": "star", "description": "Scales input"}}`
 
+#### WL139 — Duplicate port type name across owners or crates
+- **Severity:** Warning
+- **Trigger:** Two different owners or crates register the same port type name (case-insensitive) via `weave_lint::check_duplicate_type_names`
+- **Fix:** Use a distinct type name or reuse the existing shared type
+- **Why:** Two types sharing one name connect on the canvas and then refuse each other's values at runtime
+- **Example:**
+  - Bad: `[("weave-core", "DataFrame"), ("my-plugin", "dataframe")]`
+  - Good: `[("weave-core", "DataFrame"), ("my-plugin", "custom_table")]`
+
+#### WL155 — `meta.icon` not found in `weave/resources/node_icons`
+- **Severity:** Warning
+- **Trigger:** `meta.icon` (not starting with `:/`) has no matching `<icon>.svg` in `weave/resources/node_icons`
+- **Fix:** Use an existing icon stem from `weave/resources/node_icons` or add the SVG file
+- **Why:** Missing icons leave the node without its intended icon in the palette and title bar
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"meta": {"icon": "missing-icon"}}`
+  - Good: `{"meta": {"icon": "chart-line"}}`
+
+#### WL156 — User-facing text uses a type identifier instead of its display name
+- **Severity:** Warning
+- **Trigger:** User-facing declaration texts (`meta.name`, `meta.summary`, `meta.description`, port descriptions, control texts, option labels/docs, example titles) mention `DataFrame`, `Generic` (except `"Generic Display"`), `ndarray`, or `int` outside backtick code spans
+- **Fix:** Use `Table`, `Any`, `Array`, or `Integer` in prose, or wrap the identifier in backticks
+- **Why:** Keeps user-facing wording aligned with the type names people see in the window
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"meta": {"description": "Reads a DataFrame and returns an int."}}`
+  - Good: `{"meta": {"description": "Reads a Table and returns an Integer (port type `int`)."}}`
+
+#### WL157 — Input for `y` appears before input for `x`
+- **Severity:** Warning
+- **Trigger:** A node declares an input named `y`, `y_*`, or `*_y` before the matching `x`, `x_*`, or `*_x`
+- **Fix:** Reorder the inputs so `x` comes before `y`
+- **Why:** Every chart and math node follows the agreed `x` before `y` input order
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `"inputs": [{"name": "y", "type": "ndarray"}, {"name": "x", "type": "ndarray"}]`
+  - Good: `"inputs": [{"name": "x", "type": "ndarray"}, {"name": "y", "type": "ndarray"}]`
+
+#### WL158 — Zero-based input name beside one-based text
+- **Severity:** Warning
+- **Trigger:** A static or default-fact dynamic input named `<stem>_0` has a description or matching control label naming `<stem> 1`
+- **Fix:** Number the port from 1 (`<stem>_1`) or update its text to start at 0
+- **Why:** Mismatched numbering confuses users and error messages
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"name": "table_0", "description": "Table 1 to append."}`
+  - Good: `{"name": "table_1", "description": "Table 1 to append."}`
+
+#### WL159 — Checkbox repeats the same words in `label` and `text`
+- **Severity:** Warning
+- **Trigger:** A `bool` control has non-empty `label` and `text` that match (case-insensitive)
+- **Fix:** Omit `label` (keeping `text` beside the checkbox) or make them say different things
+- **Why:** Repeating the same words renders them twice on the same row
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"kind": "bool", "name": "trim", "label": "Trim parts", "text": "Trim parts"}`
+  - Good: `{"kind": "bool", "name": "trim", "label": null, "text": "Trim parts"}`
+
+#### WL161 — Status display without the label `"Status"`
+- **Severity:** Warning
+- **Trigger:** A `display` control named `status` or `status_text` has no label or a label other than `"Status"`
+- **Fix:** Set `label` to `"Status"`
+- **Why:** Matches the majority of bundled nodes so status rows read the same everywhere
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"kind": "display", "name": "status", "label": "Info"}`
+  - Good: `{"kind": "display", "name": "status", "label": "Status"}`
+
+#### WL162 — Control label in Title Case instead of sentence case
+- **Severity:** Warning
+- **Trigger:** A multi-word control label capitalizes every non-stopword, non-acronym word after the first
+- **Fix:** Use sentence case (the majority across bundled nodes: 68 sentence case vs 55 Title Case)
+- **Why:** Keeps control labels visually consistent across nodes
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"kind": "int", "name": "window", "label": "Window Size"}`
+  - Good: `{"kind": "int", "name": "window", "label": "Window size"}`
+
+#### WL171 — Bundled declaration has no `state.signature`
+- **Severity:** Warning
+- **Trigger:** A bundled declaration has an empty `state.signature`
+- **Fix:** Set `state.signature` to the hash reported in the fix hint (or emit the declaration again)
+- **Why:** State signatures let the manifest detect saved-state shape changes
+- **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `{"state": {"api": 1, "signature": ""}}`
+  - Good: `{"state": {"api": 1, "signature": "sha256:..."}}`
+
 #### WL192 — Example expected error uses words from another language
 - **Severity:** Warning
 - **Trigger:** An example's `error` string contains phrasing from another language or runtime (`has no attribute`, `argument must be a string or a real number`, `NoneType`, `Traceback`, `object is not callable`, `object is not iterable`, `object is not subscriptable`, `panicked at`, or `module 'numpy'`/`'polars'`/`'python'`)
@@ -848,7 +937,25 @@ skipping `#[cfg(test)]`).
   - Bad: `{"error": "module 'numpy' has no attribute 'variance'"}`
   - Good: `{"error": "Variance is not available for this input."}`
 
-### WL509–WL519, WL550–WL552 — Rust Kernel Source (tier 3)
+#### WL204 — Chart display example output fails strict chart reader
+- **Severity:** Warning
+- **Trigger:** In tier 2 (`--run-examples`), the expected or actual `chart` output of a node with a `format: "chart"` display fails `weave_core::chart::ChartData::parse`
+- **Fix:** Fix the example's chart object or the node's output so `ChartData::parse` accepts it
+- **Why:** Catches malformed chart dictionaries that the node's own renderer would refuse
+- **Example:**
+  - Bad: `{"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]}`
+  - Good: `{"type": "line", "series": [{"name": "a", "x": [1, 2], "y": [1, 2]}]}`
+
+#### WL205 — Example error text is too long or repeats a long input
+- **Severity:** Warning
+- **Trigger:** In tier 2 (`--run-examples`), an error returned by an example exceeds 300 characters or repeats a string input/param of 50+ characters verbatim
+- **Fix:** Shorten the error message and truncate or summarize long inputs
+- **Why:** Long or echoed errors crowd node status lines and logs
+- **Example:**
+  - Bad: `Err("Bad value: <1000-character input>")`
+  - Good: `Err("Bad value (1000 characters): expected a number.")`
+
+### WL509–WL519, WL550–WL559 — Rust Kernel Source (tier 3)
 
 #### WL509 — No node implementation found in crate
 - **Severity:** Warning
@@ -924,6 +1031,69 @@ skipping `#[cfg(test)]`).
 - **Example:**
   - Bad: `// weave-lint: allow(WL519)`
   - Good: `// weave-lint: allow(WL519) optional cache file; missing file is expected`
+
+#### WL553 — `byte as char` in a message
+- **Severity:** Warning
+- **Trigger:** An error, status, or `format!` message inside `compute` casts a byte expression to `char`
+- **Fix:** Decode the full UTF-8 character (`str::chars().next()`) or escape invalid bytes
+- **Why:** Casting a raw UTF-8 byte with `as char` splits non-ASCII characters apart
+- **Example:**
+  - Bad: `Err(KernelError::new(format!("Unexpected byte '{}'", b as char)))`
+  - Good: `Err(KernelError::new(format!("Unexpected character '{ch}'")))`
+
+#### WL554 — `let _ = name;` hides a leftover variable
+- **Severity:** Warning
+- **Trigger:** A `let _ = name;` statement on a plain identifier inside `compute`
+- **Fix:** Remove the unused variable, prefix its declaration with `_`, or call `drop(name)` if intentional
+- **Why:** Hides leftover dead variables instead of cleaning them up
+- **Example:**
+  - Bad: `let leftover = 42; let _ = leftover;`
+  - Good: `// remove the unused variable, or use drop(guard)`
+
+#### WL555 — Number placeholder before a fixed plural in a message
+- **Severity:** Warning
+- **Trigger:** A `format!` template in `compute` places a count placeholder directly before a fixed plural noun (such as `"{} points"`, `"{n} items"`, `"{} chars"`), skipping invariant nouns like `series`, ratios like `"{done}/{total} files"`, and limit phrases like `"at most {} bars"`
+- **Fix:** Choose the singular noun when the count is 1
+- **Why:** Avoids messages such as `"1 points"` or `"1 items"`
+- **Example:**
+  - Bad: `format!("Found {} points", n)`
+  - Good: `format!("Found {n} {}", if n == 1 { "point" } else { "points" })`
+
+#### WL556 — `allow(dead_code)` hides unused code outside tests
+- **Severity:** Warning
+- **Trigger:** `#[allow(dead_code)]`, `#![allow(dead_code)]`, or `#[cfg_attr(not(test), allow(dead_code))]` outside `#[cfg(test)]`
+- **Fix:** Wire the code into the real path, move test-only helpers into `#[cfg(test)]`, or add `// weave-lint: allow(WL556) reason`
+- **Why:** Code kept alive only for tests can hide a broken real code path
+- **Example:**
+  - Bad: `#[cfg_attr(not(test), allow(dead_code))] fn parse_v2() {}`
+  - Good: `#[cfg(test)] fn test_fixture() {}`
+
+#### WL557 — Error text names a control differently from its label
+- **Severity:** Warning
+- **Trigger:** An error string uses a flipped/shortened form (such as `"Stop 0"` or `"Stop {d}"`) of a 3-word indexed control label (`"Dim 0 Stop"` or `"Dim {d} Stop"`) found in the crate's declarations or `format!` labels
+- **Fix:** Use the exact control label text in the error message
+- **Why:** Users look for the control name reported by the error
+- **Example:**
+  - Bad: `Err(KernelError::new(format!("Stop {d} must be >= 0"))) // label is "Dim {d} Stop"`
+  - Good: `Err(KernelError::new(format!("Dim {d} Stop must be >= 0")))`
+
+#### WL558 — Second table type or `TableSource` outside `weave-core`
+- **Severity:** Warning
+- **Trigger:** A crate other than `weave-core` implements `TableSource` or implements `Opaque` returning `"DataFrame"` (case-insensitive)
+- **Fix:** Reuse `weave_core::table::Table`
+- **Why:** Keeps one shared table type across all bundled and plugin nodes
+- **Example:**
+  - Bad: `impl TableSource for MyTable { ... }`
+  - Good: `// use weave_core::table::Table`
+
+#### WL559 — Duplicate type registration across types or crates
+- **Severity:** Warning
+- **Trigger:** Two different types or crates checked by `weave-lint-rust` register the same case-insensitive name via `Opaque::type_name`, `TypeRegistry::register`, or `TypeRegistry::register_declared`
+- **Fix:** Use a distinct type name or reuse the existing shared type
+- **Why:** Two types sharing one name connect on the canvas and then refuse each other's values at runtime
+- **Example:**
+  - Bad: `crate_a::TableA` and `crate_b::TableB` both return `"DataFrame"`
+  - Good: `crate_b::CustomTable` returns `"CustomTable"`
 
 ---
 

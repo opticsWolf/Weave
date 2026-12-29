@@ -138,12 +138,8 @@ fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-const TYPE_ID_NAMES: &[(&str, &str)] = &[
-    ("dataframe", "Table"),
-    ("generic", "Any"),
-    ("ndarray", "Array"),
-    ("int", "Integer"),
-];
+const TYPE_ID_NAMES: &[(&str, &str)] =
+    &[("dataframe", "Table"), ("generic", "Any"), ("ndarray", "Array"), ("int", "Integer")];
 
 fn find_type_id_in_prose(text: &str) -> Option<(&'static str, &'static str, String)> {
     let cleaned = strip_code_spans(text);
@@ -170,13 +166,7 @@ fn find_type_id_in_prose(text: &str) -> Option<(&'static str, &'static str, Stri
     None
 }
 
-fn check_prose_type_id(
-    decl: &Declaration,
-    opts: &Options,
-    loc: &str,
-    text: &str,
-    out: &mut Vec<Finding>,
-) {
+fn check_prose_type_id(decl: &Declaration, opts: &Options, loc: &str, text: &str, out: &mut Vec<Finding>) {
     if let Some((_, display_name, matched)) = find_type_id_in_prose(text) {
         push(
             out,
@@ -308,7 +298,8 @@ fn names_one_based_label(stem: &str, text: &str) -> bool {
         let abs = from + pos;
         let end = abs + needle.len();
         let before_ok = abs == 0 || !lower[..abs].chars().next_back().is_some_and(is_ident_char);
-        let after_ok = end == lower.len() || !lower[end..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+        let after_ok =
+            end == lower.len() || !lower[end..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
         if before_ok && after_ok {
             return true;
         }
@@ -320,11 +311,8 @@ fn names_one_based_label(stem: &str, text: &str) -> bool {
 /// WL158: numbered input names counting from 0 beside labels/descriptions counting from 1.
 pub(crate) fn check_port_numbering(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
     let empty = serde_json::Map::new();
-    let active = if decl.structure.dynamic {
-        crate::examples::active_declaration(decl, &empty).ok()
-    } else {
-        None
-    };
+    let active =
+        if decl.structure.dynamic { crate::examples::active_declaration(decl, &empty).ok() } else { None };
     let eff = active.as_ref().unwrap_or(decl);
     for (i, p) in eff.inputs.iter().enumerate() {
         let Some(stem) = p.name.strip_suffix("_0") else { continue };
@@ -418,8 +406,7 @@ fn is_acronym_or_special(word: &str) -> bool {
 }
 
 fn is_title_case_label(label: &str) -> bool {
-    let words: Vec<&str> =
-        label.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).collect();
+    let words: Vec<&str> = label.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).collect();
     if words.len() < 2 {
         return false;
     }
@@ -556,11 +543,15 @@ mod tests {
     fn wl171_flags_missing_state_signature_for_bundled_only() {
         let mut d = base_decl(None);
         d.state.signature.clear();
-        let bundled =
-            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+        let bundled = Options {
+            classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()),
+            ..Default::default()
+        };
         let bad = lint(&d, &bundled);
         assert!(bad.iter().any(|f| f.rule == "WL171" && f.severity == Severity::Warning), "{bad:#?}");
-        assert!(bad.iter().find(|f| f.rule == "WL171").unwrap().fix.as_deref().unwrap().contains(&d.signature()));
+        assert!(
+            bad.iter().find(|f| f.rule == "WL171").unwrap().fix.as_deref().unwrap().contains(&d.signature())
+        );
 
         // Off for plugins (without --classes).
         assert!(lint(&d, &Options::default()).iter().all(|f| f.rule != "WL171"));
@@ -572,8 +563,10 @@ mod tests {
 
     #[test]
     fn wl156_flags_type_identifiers_outside_code_spans_only() {
-        let bundled =
-            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+        let bundled = Options {
+            classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()),
+            ..Default::default()
+        };
 
         let mut bad = base_decl(None);
         bad.meta.description = Some("Reads a DataFrame and returns an ndarray or int.".into());
@@ -600,8 +593,10 @@ mod tests {
 
     #[test]
     fn wl157_flags_y_before_x_inputs_only() {
-        let bundled =
-            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+        let bundled = Options {
+            classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()),
+            ..Default::default()
+        };
 
         let mut bad = base_decl(None);
         bad.inputs = vec![
@@ -626,8 +621,10 @@ mod tests {
 
     #[test]
     fn wl158_flags_zero_based_input_beside_one_based_text() {
-        let bundled =
-            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+        let bundled = Options {
+            classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()),
+            ..Default::default()
+        };
 
         let mut bad = base_decl(None);
         bad.inputs = vec![PortDecl {
@@ -655,8 +652,10 @@ mod tests {
     #[test]
     fn wl159_wl161_wl162_check_bundled_control_style() {
         use weave_core::declaration::ControlDecl;
-        let bundled =
-            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+        let bundled = Options {
+            classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()),
+            ..Default::default()
+        };
 
         let mut bad = base_decl(None);
         bad.controls = vec![
@@ -707,11 +706,7 @@ mod tests {
             ..Default::default()
         });
         bad.state.signature = bad.signature();
-        assert!(
-            lint(&bad, &bundled)
-                .iter()
-                .all(|f| !matches!(f.rule.as_str(), "WL159" | "WL161" | "WL162"))
-        );
+        assert!(lint(&bad, &bundled).iter().all(|f| !matches!(f.rule.as_str(), "WL159" | "WL161" | "WL162")));
 
         // Off for plugins.
         bad.controls[1].label = Some("Info".into());

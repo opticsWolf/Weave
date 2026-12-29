@@ -99,11 +99,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
-    (
-        "WL139",
-        Severity::Warning,
-        "a port type name is registered by two different owners or crates",
-    ),
+    ("WL139", Severity::Warning, "a port type name is registered by two different owners or crates"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL131", Severity::Warning, "a control view with an unknown format, part, shape or property"),
     ("WL132", Severity::Error, "a control view that names a missing control, or one of the wrong kind"),
@@ -120,11 +116,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL153", Severity::Warning, "a bundled kind ends in Node, or its texts name NumPy, Polars or Python"),
     ("WL154", Severity::Warning, "a declaration's meta holds an unknown field that would be dropped"),
     ("WL155", Severity::Warning, "meta.icon names an icon not found in weave/resources/node_icons"),
-    (
-        "WL156",
-        Severity::Warning,
-        "a user-facing text uses a type identifier instead of its display name",
-    ),
+    ("WL156", Severity::Warning, "a user-facing text uses a type identifier instead of its display name"),
     ("WL157", Severity::Warning, "an input for y appears before the matching input for x"),
     (
         "WL158",
@@ -147,16 +139,8 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL201", Severity::Error, "an example failed to compute"),
     ("WL202", Severity::Error, "an example output differs from the expected value"),
     ("WL203", Severity::Error, "an example names a kind with no native kernel"),
-    (
-        "WL204",
-        Severity::Warning,
-        "a chart display example output fails the strict chart reader",
-    ),
-    (
-        "WL205",
-        Severity::Warning,
-        "an example error text is over 300 characters or repeats a long input",
-    ),
+    ("WL204", Severity::Warning, "a chart display example output fails the strict chart reader"),
+    ("WL205", Severity::Warning, "an example error text is over 300 characters or repeats a long input"),
     ("WL501", Severity::Warning, "a class in the state manifest has no declaration"),
     ("WL502", Severity::Error, "saved state changed shape without a state_api bump"),
     ("WL503", Severity::Error, "state_api differs from the state manifest"),
@@ -2446,10 +2430,7 @@ mod tests {
     #[test]
     fn wl139_flags_duplicate_type_names_across_owners() {
         let dup = check_duplicate_type_names(
-            &[
-                ("weave-core".into(), "DataFrame".into()),
-                ("my-plugin".into(), "dataframe".into()),
-            ],
+            &[("weave-core".into(), "DataFrame".into()), ("my-plugin".into(), "dataframe".into())],
             &Options::default(),
         );
         assert_eq!(dup.len(), 1, "{dup:#?}");

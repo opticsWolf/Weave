@@ -198,19 +198,21 @@ impl<'ast> Visit<'ast> for TableTypeVisitor<'_> {
                 _ => "?".into(),
             };
             if ends_with(&trait_name, "TableSource") {
-                let at = trait_path.segments.last().map(|s| s.ident.span().start()).unwrap_or_else(|| {
-                    imp.impl_token.span.start()
-                });
+                let at = trait_path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.span().start())
+                    .unwrap_or_else(|| imp.impl_token.span.start());
                 self.out.push(Finding {
                     rule: "WL558".into(),
                     severity: "warning".into(),
                     plugin: self.plugin.into(),
                     kind: None,
                     location: format!("{}:{}:{}", self.file, at.line, at.column + 1),
-                    message: format!(
-                        "second `TableSource` implementation `{self_ty}` outside weave-core"
+                    message: format!("second `TableSource` implementation `{self_ty}` outside weave-core"),
+                    fix: Some(
+                        "reuse `weave_core::table::Table` instead of defining another table type".into(),
                     ),
-                    fix: Some("reuse `weave_core::table::Table` instead of defining another table type".into()),
                 });
             } else if ends_with(&trait_name, "Opaque") {
                 for item in &imp.items {
@@ -229,7 +231,10 @@ impl<'ast> Visit<'ast> for TableTypeVisitor<'_> {
                             message: format!(
                                 "second `DataFrame` opaque table type `{self_ty}` outside weave-core"
                             ),
-                            fix: Some("reuse `weave_core::table::Table` instead of defining another table type".into()),
+                            fix: Some(
+                                "reuse `weave_core::table::Table` instead of defining another table type"
+                                    .into(),
+                            ),
                         });
                     }
                 }

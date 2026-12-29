@@ -87,9 +87,8 @@ fn check_msg_expr_for_byte_cast(
 // --- WL555: number placeholder before a fixed plural -----------------------
 
 const FIXED_PLURALS: &[&str] = &[
-    "points", "rows", "cols", "columns", "items", "files", "matches", "bins", "groups", "bars",
-    "elements", "values", "bytes", "chars", "lines", "errors", "warnings", "nodes", "cells", "steps",
-    "lists",
+    "points", "rows", "cols", "columns", "items", "files", "matches", "bins", "groups", "bars", "elements",
+    "values", "bytes", "chars", "lines", "errors", "warnings", "nodes", "cells", "steps", "lists",
 ];
 
 fn is_non_count_prefix(before: &str) -> bool {
@@ -99,8 +98,23 @@ fn is_non_count_prefix(before: &str) -> bool {
     }
     let lower = trimmed.to_ascii_lowercase();
     for tail in [
-        "of", "than", "at most", "at least", "maximum", "max", "minimum", "min", "limit", "limit of",
-        "up to", "more than", "fewer than", "above", "below", "between", "and",
+        "of",
+        "than",
+        "at most",
+        "at least",
+        "maximum",
+        "max",
+        "minimum",
+        "min",
+        "limit",
+        "limit of",
+        "up to",
+        "more than",
+        "fewer than",
+        "above",
+        "below",
+        "between",
+        "and",
     ] {
         if lower == tail || lower.ends_with(&format!(" {tail}")) {
             return true;
@@ -213,7 +227,9 @@ impl StyleVisitor<'_> {
                 "WL555",
                 lit.span(),
                 format!("message template uses fixed plural {snippet:?}, which reads badly for 1"),
-                &format!("use singular for 1 (e.g. `if n == 1 {{ \"{singular}\" }} else {{ \"{plural}\" }}`)"),
+                &format!(
+                    "use singular for 1 (e.g. `if n == 1 {{ \"{singular}\" }} else {{ \"{plural}\" }}`)"
+                ),
             );
         }
         // Check WL553 inside format! arguments too.
@@ -463,10 +479,7 @@ fn as_indexed_label(label: &str) -> Option<IndexedLabel> {
     if !prefix.chars().any(char::is_alphabetic) || !last.chars().any(char::is_alphabetic) {
         return None;
     }
-    Some(IndexedLabel {
-        full: label.to_string(),
-        flipped: format!("{last} {mid}"),
-    })
+    Some(IndexedLabel { full: label.to_string(), flipped: format!("{last} {mid}") })
 }
 
 fn collect_decl_labels(dir: &std::path::Path) -> (HashSet<String>, Vec<IndexedLabel>) {

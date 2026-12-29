@@ -73,7 +73,9 @@ fn check_error_text(
                     kind: decl.kind.clone(),
                     location: at.to_string(),
                     message: format!("error text repeats long {section} value {key:?} ({len} characters)"),
-                    fix: Some("truncate or describe the input instead of echoing it verbatim in errors".into()),
+                    fix: Some(
+                        "truncate or describe the input instead of echoing it verbatim in errors".into(),
+                    ),
                 });
             }
         }
@@ -302,7 +304,8 @@ fn run_one(
         ));
         return out;
     };
-    let has_chart_display = decl.controls.iter().any(|c| c.kind == "display" && c.format.as_deref() == Some("chart"));
+    let has_chart_display =
+        decl.controls.iter().any(|c| c.kind == "display" && c.format.as_deref() == Some("chart"));
     for (name, want) in expected {
         let got = outputs.get(name).cloned().unwrap_or(Value::None);
         if let Some(why) = differ(want, &got, tolerance) {
@@ -340,7 +343,9 @@ fn run_one(
                     kind: decl.kind.clone(),
                     location: format!("{at}.outputs.{name}"),
                     message: format!("actual chart output from node is invalid: {why}"),
-                    fix: Some("fix the node to emit a valid chart dictionary accepted by ChartData::parse".into()),
+                    fix: Some(
+                        "fix the node to emit a valid chart dictionary accepted by ChartData::parse".into(),
+                    ),
                 });
             }
         }
@@ -350,7 +355,10 @@ fn run_one(
 
 /// Return the active declaration for *example*: for a dynamic bundled kind,
 /// its structure is computed from the example's `facts` and spliced into *decl*.
-pub(crate) fn active_declaration(decl: &Declaration, example: &Map<String, J>) -> Result<Declaration, String> {
+pub(crate) fn active_declaration(
+    decl: &Declaration,
+    example: &Map<String, J>,
+) -> Result<Declaration, String> {
     if !decl.structure.dynamic {
         return Ok(decl.clone());
     }
@@ -760,7 +768,9 @@ mod tests {
                 Ok(KernelOutput::Map(
                     [(
                         "chart".to_string(),
-                        Value::from_json(&json!({"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]})),
+                        Value::from_json(
+                            &json!({"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]}),
+                        ),
                     )]
                     .into_iter()
                     .collect(),
@@ -834,7 +844,14 @@ mod tests {
             "provider": "native"
         }))
         .unwrap();
-        check_error_text(&"e".repeat(301), &Map::new(), &dummy, "examples[0]", &Options::default(), &mut too_long);
+        check_error_text(
+            &"e".repeat(301),
+            &Map::new(),
+            &dummy,
+            "examples[0]",
+            &Options::default(),
+            &mut too_long,
+        );
         assert_eq!(too_long.len(), 1);
         assert!(too_long[0].message.contains("301 characters"), "{too_long:?}");
     }
