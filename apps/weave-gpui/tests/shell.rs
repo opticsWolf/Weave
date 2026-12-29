@@ -6524,6 +6524,61 @@ fn real_csv_pivot_table_view_and_missing_values_visibility(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn real_csv_calculate_column_live_error_and_table_view(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b15-calc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let csv_file = dir.join("orders.csv");
+    std::fs::write(&csv_file, "price,amount\n10.0,2\n20.0,3\n").expect("write csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": csv_file.to_string_lossy()}));
+    let calc = add(&mut s, "CalculateColumn", [380.0, 40.0], json!({}));
+    let tv = add(&mut s, "TableView", [720.0, 40.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv, "output": "table", "dst": calc, "input": "table"}));
+    call(&mut s, "wire.connect", json!({"src": calc, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Unknown column is marked BEFORE a run.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&calc, "name", json!("total")).expect("name");
+        w.canvas.set_param(&calc, "formula", json!("pric * amount")).expect("formula");
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{calc}:formula:error"))).is_some(),
+        "CalculateColumn should mark unknown column before a run"
+    );
+
+    // Correcting the formula clears the mark immediately (before a run).
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&calc, "formula", json!("price * amount")).expect("formula");
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{calc}:formula:error"))).is_none(),
+        "CalculateColumn error mark should clear after correction"
+    );
+
+    // Running adds the calculated column and updates Table View.
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let (status, shape) = s.view.read_with(&s.vcx, |w, _| {
+        (
+            w.canvas.graph.nodes[&calc].displays.get("status").and_then(|v| v.as_str()).map(str::to_string),
+            w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string),
+        )
+    });
+    assert_eq!(status.as_deref(), Some("Added total (Float)"));
+    assert_eq!(shape.as_deref(), Some("2 rows × 3 cols"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
 fn real_csv_group_window_chooses_columns_adds_second_result_and_shows_table_view(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("weave-b1e-group-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

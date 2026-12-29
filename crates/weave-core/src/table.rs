@@ -123,6 +123,20 @@ impl ColumnType {
         }
     }
 
+    /// Parse a display label produced by [`ColumnType::label`].
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "Integer" => Some(ColumnType::Int),
+            "Float" => Some(ColumnType::Float),
+            "True/False" => Some(ColumnType::Bool),
+            "Text" => Some(ColumnType::Str),
+            "Date and time" => Some(ColumnType::Datetime),
+            "Date" => Some(ColumnType::Date),
+            "Duration" => Some(ColumnType::Duration),
+            _ => None,
+        }
+    }
+
     /// An empty column of this type with room for *cap* cells.
     pub fn empty_with_capacity(self, cap: usize) -> Column {
         match self {

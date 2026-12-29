@@ -1255,6 +1255,18 @@ pub(crate) struct TallBox {
 /// The inspector's queries, what its views report, and its drawing: a
 /// field's row as the kit widget its control asks for, the node panels that
 /// show a form, and the item views (trees, tables, lists) behind them.
+/// Validate a formula field against the connected table's columns, using the
+/// single parser in `weave-nodes-table`. Returns `None` when no table columns
+/// are known yet or the formula is empty.
+fn formula_error(f: &Field, text: &str) -> Option<String> {
+    if !f.is_formula_field() || text.trim().is_empty() {
+        return None;
+    }
+    let choices = f.column_choices.as_ref()?;
+    let schema: Vec<(&str, &str)> = choices.iter().map(|c| (c.name.as_str(), c.dtype.as_str())).collect();
+    weave_nodes_table::formula::check_formula_labels(text, &schema).err().map(|e| e.message)
+}
+
 impl InspectorPanel {
     /// Forget the views drawn for the session that has gone.
     pub(crate) fn forget(&mut self) {
@@ -2005,6 +2017,8 @@ impl InspectorPanel {
                 row.child(control_box(format!("{id}:input"), spin).min_w_0())
             }
             Widget::Text { multiline: true, .. } => {
+                let live = paint.ctx.edits.live_text_area_value(uid, f, place, paint.cx);
+                let err = formula_error(f, &live);
                 let area = paint.ctx.edits.text_area_box(
                     format!("{id}:input"),
                     uid,
@@ -2014,7 +2028,34 @@ impl InspectorPanel {
                     paint.window,
                     paint.cx,
                 );
-                row.items_start().child(div().flex_1().min_w_0().child(area))
+                let danger = paint.cx.theme().danger;
+                let col = if let Some(msg) = err {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!("{id}:err-box"))))
+                                .border_1()
+                                .border_color(danger)
+                                .rounded(px(4.0))
+                                .hint(msg.clone())
+                                .child(area),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(danger)
+                                .debug_selector(sel(format!("{id}:error")))
+                                .child(SharedString::from(msg)),
+                        )
+                } else {
+                    div().flex_1().min_w_0().child(area)
+                };
+                row.items_start().child(col)
             }
             Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field(), 1.0)),
             Widget::Text { .. } if f.is_column_chooser() => {
@@ -2514,6 +2555,8 @@ impl InspectorPanel {
         let FieldRow { id, row, column, tall, z, fs } = fr;
         let control = match &f.widget {
             Widget::Text { multiline: true, .. } => {
+                let live = paint.ctx.edits.live_text_area_value(uid, f, "node", paint.cx);
+                let err = formula_error(f, &live);
                 let area = paint.ctx.edits.text_area_box(
                     format!("{id}:input"),
                     uid,
@@ -2523,9 +2566,34 @@ impl InspectorPanel {
                     paint.window,
                     paint.cx,
                 );
-                return with_caption(row.items_start(), f, column, &id)
-                    .child(div().flex_1().min_w_0().child(area))
-                    .into_any_element();
+                let danger = paint.cx.theme().danger;
+                let body = if let Some(msg) = err {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .id(ElementId::Name(SharedString::from(format!("{id}:err-box"))))
+                                .border_1()
+                                .border_color(danger)
+                                .rounded(px(4.0))
+                                .hint(msg.clone())
+                                .child(area),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(danger)
+                                .debug_selector(sel(format!("{id}:error")))
+                                .child(SharedString::from(msg)),
+                        )
+                } else {
+                    div().flex_1().min_w_0().child(area)
+                };
+                return with_caption(row.items_start(), f, column, &id).child(body).into_any_element();
             }
             Widget::Path { .. } => {
                 let path = Self::path_field(paint, &id, target, z * fs);

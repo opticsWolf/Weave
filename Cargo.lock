@@ -10050,6 +10050,7 @@ dependencies = [
  "weave-control",
  "weave-core",
  "weave-gpui-ext",
+ "weave-nodes-table",
  "weave-stdlib",
  "weave-view",
 ]

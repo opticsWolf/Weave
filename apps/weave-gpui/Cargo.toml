@@ -45,6 +45,8 @@ weave-gpui-ext = { path = "../../crates/weave-gpui-ext" }
 weave-control = { path = "../../crates/weave-control", features = ["full-catalog"] }
 # Already linked via weave-control/full-catalog; reused for `allow_frontmatter`.
 weave-stdlib = { path = "../../crates/weave-stdlib" }
+# Already linked via weave-control/full-catalog; reused for live formula checking.
+weave-nodes-table = { path = "../../crates/weave-nodes-table" }
 weave-view = { path = "../../crates/weave-view" }
 
 # Puts the app icon in the Windows program (GPUI's own build uses it too).

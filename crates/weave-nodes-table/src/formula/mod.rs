@@ -66,6 +66,16 @@ pub fn check_formula(src: &str, schema: &[(String, ColumnType)]) -> Result<Colum
     }
 }
 
+/// Parse and type-check *src* against `(name, type_label)` pairs reported by
+/// a table display. Unknown type labels are treated as `Text`.
+pub fn check_formula_labels(src: &str, schema: &[(&str, &str)]) -> Result<(), FormulaError> {
+    let typed: Vec<(String, ColumnType)> = schema
+        .iter()
+        .map(|(n, ty)| (n.to_string(), ColumnType::from_label(ty).unwrap_or(ColumnType::Str)))
+        .collect();
+    check_formula(src, &typed).map(|_| ())
+}
+
 /// Evaluate *src* against *table*, returning the resulting [`Column`] and its
 /// static [`ColumnType`].
 pub fn eval_formula(

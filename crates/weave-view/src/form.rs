@@ -325,7 +325,13 @@ pub struct Field {
 impl Field {
     /// Whether this field chooses one or more columns from a table input.
     pub fn is_column_chooser(&self) -> bool {
-        self.columns_of.is_some() && matches!(self.widget, Widget::Text { .. } | Widget::List { .. })
+        self.columns_of.is_some()
+            && matches!(self.widget, Widget::Text { multiline: false, .. } | Widget::List { .. })
+    }
+
+    /// Whether this field is a multiline formula input checked against a table's columns.
+    pub fn is_formula_field(&self) -> bool {
+        self.columns_of.is_some() && matches!(self.widget, Widget::Text { multiline: true, .. })
     }
 
     /// Error/warning message when saved column *name* is not in the connected
@@ -916,8 +922,8 @@ impl Form {
                 *scope = Scope::parse(value);
                 continue;
             }
-            // A column chooser's display is its table's column list, not its value.
-            if f.is_column_chooser() {
+            // A column chooser's or formula field's display is its table's column list, not its value.
+            if f.is_column_chooser() || f.is_formula_field() {
                 match ColumnChoice::parse_list(value) {
                     Some(cols) => {
                         let set: HashSet<String> = cols.iter().map(|c| c.name.clone()).collect();

@@ -30,6 +30,7 @@ use weave_stdlib::py;
 
 pub mod append_tables;
 pub mod array_table;
+pub mod calculate_column;
 pub mod change_column_type;
 pub mod clean;
 pub mod csv_io;
@@ -55,6 +56,7 @@ pub mod unpivot;
 
 const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/append_tables.json"),
+    include_str!("../declarations/calculate_column.json"),
     include_str!("../declarations/change_column_type.json"),
     include_str!("../declarations/csv.json"),
     include_str!("../declarations/describe_table.json"),
@@ -122,6 +124,7 @@ pub fn entries() -> Vec<Entry> {
     let mut out = csv_io::entries();
     out.extend(excel::entries());
     out.extend(select_columns::entries());
+    out.extend(calculate_column::entries());
     out.extend(filter_rows::entries());
     out.extend(group_node::entries());
     out.extend(join_node::entries());

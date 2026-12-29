@@ -1,0 +1,170 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "",
+    "description": "Name of the new column. If a column with this name already exists, it is replaced in place; otherwise the new column is added at the end.",
+    "kind": "text",
+    "label": "New column",
+    "name": "name",
+    "persisted": true,
+    "placeholder": "total",
+    "role": "INTERNAL"
+   },
+   {
+    "columns_of": "table",
+    "datatype": "string",
+    "default": "",
+    "description": "Formula evaluated for each row. Simple names can be written directly (price * amount); names with spaces or symbols go in brackets ([Unit Price] * [Tax %]).",
+    "kind": "text",
+    "label": "Formula",
+    "multiline": true,
+    "name": "formula",
+    "persisted": true,
+    "placeholder": "price * amount",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Reports whether the column was added or replaced and its resulting type, or what setting is still missing.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "price": [10.0, 20.0],
+      "amount": [2, 3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "price": [10.0, 20.0],
+      "amount": [2, 3],
+      "total": [20.0, 60.0]
+     }
+    },
+    "params": {
+     "name": "total",
+     "formula": "price * amount"
+    },
+    "title": "Multiply two columns into a new column"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [6.0, 10.0],
+      "b": [2.0, 0.0]
+     }
+    },
+    "outputs": {
+     "table": {
+      "a": [6.0, 10.0],
+      "b": [2.0, 0.0],
+      "ratio": [3.0, null]
+     }
+    },
+    "params": {
+     "name": "ratio",
+     "formula": "if(b == 0, missing, a / b)"
+    },
+    "title": "Guard division by zero with if"
+   },
+   {
+    "error": "Unknown column \"pric\". Did you mean \"price\"? Columns: price, amount.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "price": [10.0],
+      "amount": [2]
+     }
+    },
+    "params": {
+     "name": "total",
+     "formula": "pric * amount"
+    },
+    "title": "Unknown column name returns an error with suggestion"
+   },
+   {
+    "error": "this value is Text; + needs numbers, dates or durations. Use concat(...) to join text.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "a": [1]
+     }
+    },
+    "params": {
+     "name": "bad",
+     "formula": "\"1\" + a"
+    },
+    "title": "Adding text and a number returns an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CalculateColumn",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "calculate",
+    "formula",
+    "computed column",
+    "expression",
+    "derive",
+    "mutate"
+   ],
+   "class": "Table",
+   "description": "Adds a new column or replaces an existing one in place using a formula over each row. Types are checked once against the connected table before evaluation, and live checks mark mistakes while typing.\n\nOperators: + - * / % (arithmetic), == != < <= > >= (comparison), not and or (logic). Use concat(...) to join text.\n\nFunctions:\n- Conditions: if(test, then, else), is_missing(x), is_nan(x), coalesce(a, b, ...)\n- Numbers: abs(x), round(x, digits), floor(x), ceil(x), min(a, b), max(a, b)\n- Text: concat(a, b, ...), lower(s), upper(s), trim(s), len(s), contains(s, part), replace(s, old, new)\n- Dates and durations: date(y, m, d), year(d), month(d), day(d), days(n), hours(n), minutes(n), seconds(n)\n\nUseful formulas:\n- price * amount * 1.19\n- [Unit Price] * [Tax %] / 100\n- if(b == 0, missing, a / b)\n- coalesce(discount, 0)\n- concat(trim(first_name), \" \", trim(last_name))\n- round(score, 2)\n- if(contains(city, \"Berlin\"), \"DE\", \"other\")\n- due_date + days(14)",
+   "icon": "math-function",
+   "name": "Calculate Column",
+   "subclass": "Transform",
+   "summary": "Add or replace a column using a row-wise formula.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "formula",
+    "calculate",
+    "column",
+    "expression"
+   ],
+   "title": "Calculate Column",
+   "version": 1
+  },
+  "module": "weave_nodes_table::calculate_column",
+  "native_kernel": "CalculateColumn",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to evaluate the formula on.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with the calculated column added or replaced.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a83c266a9445f750214004ce091e2e5d0997ec1fdfd7a8882fe46213ae1db98f"
+  }
+ }
+]

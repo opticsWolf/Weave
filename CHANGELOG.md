@@ -5,6 +5,16 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Calculate Column and Duration column type
+
+- Added **Calculate Column** (**Table / Transform**) with a typed row-wise formula language
+  (arithmetic, comparisons, Kleene short-circuit logic, lazy `if`/`coalesce`, number/text/date/duration
+  functions, static type checking before row 0, and live formula error marking while typing).
+- Added the **Duration** column type (milliseconds, formatted as `1 d 02:03:04.5`, negative allowed)
+  across tables, sorting, filtering, grouping (sum/average/median/min/max/first/last/count), joining,
+  cleaning, reshaping, **Describe Table**, **Change Column Type** (Text <-> Duration), CSV Writer, and
+  Excel Writer (real time span). **Table to Array** refuses Duration columns.
+
 ### Cleaning, describing, and reshaping table nodes
 
 - Added nine **Table / Transform** nodes:
