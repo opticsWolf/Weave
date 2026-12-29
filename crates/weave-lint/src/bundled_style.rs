@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use weave_core::declaration::Declaration;
+use weave_core::declaration::{Declaration, OptionDecl};
 
 use crate::{Finding, Options, Severity};
 
@@ -116,10 +116,153 @@ pub(crate) fn check_state_signature(decl: &Declaration, opts: &Options, out: &mu
     }
 }
 
+/// Strip backtick-delimited inline code spans so identifier references in code
+/// formatting (like `` `DataFrame` `` or `` `int` ``) are left alone.
+fn strip_code_spans(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_code = false;
+    for ch in text.chars() {
+        if ch == '`' {
+            in_code = !in_code;
+            out.push(' ');
+        } else if !in_code {
+            out.push(ch);
+        } else {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+const TYPE_ID_NAMES: &[(&str, &str)] = &[
+    ("dataframe", "Table"),
+    ("generic", "Any"),
+    ("ndarray", "Array"),
+    ("int", "Integer"),
+];
+
+fn find_type_id_in_prose(text: &str) -> Option<(&'static str, &'static str, String)> {
+    let cleaned = strip_code_spans(text);
+    let lower = cleaned.to_ascii_lowercase();
+    for &(needle, display_name) in TYPE_ID_NAMES {
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(needle) {
+            let abs = from + pos;
+            let end = abs + needle.len();
+            let before_ok = abs == 0 || !lower[..abs].chars().next_back().is_some_and(is_ident_char);
+            let after_ok = end == lower.len() || !lower[end..].chars().next().is_some_and(is_ident_char);
+            if before_ok && after_ok {
+                // "Generic Display" is the agreed display name of GenericDisplay.
+                if needle == "generic" && lower[end..].starts_with(" display") {
+                    from = end;
+                    continue;
+                }
+                let matched = cleaned[abs..end].to_string();
+                return Some((needle, display_name, matched));
+            }
+            from = end;
+        }
+    }
+    None
+}
+
+fn check_prose_type_id(
+    decl: &Declaration,
+    opts: &Options,
+    loc: &str,
+    text: &str,
+    out: &mut Vec<Finding>,
+) {
+    if let Some((_, display_name, matched)) = find_type_id_in_prose(text) {
+        push(
+            out,
+            decl,
+            opts,
+            "WL156",
+            loc,
+            format!("{loc} uses type identifier {matched:?} instead of display name {display_name:?}"),
+            format!("write {display_name:?}, or wrap {matched:?} in backticks if naming the identifier"),
+        );
+    }
+}
+
+fn check_option_type_ids(
+    decl: &Declaration,
+    opts: &Options,
+    ctrl_idx: usize,
+    prefix: &str,
+    options: &[OptionDecl],
+    out: &mut Vec<Finding>,
+) {
+    for (j, opt) in options.iter().enumerate() {
+        let base = format!("controls[{ctrl_idx}].options{prefix}[{j}]");
+        check_prose_type_id(decl, opts, &format!("{base}.label"), &opt.label, out);
+        if let Some(doc) = opt.doc.as_deref() {
+            check_prose_type_id(decl, opts, &format!("{base}.doc"), doc, out);
+        }
+        if !opt.children.is_empty() {
+            check_option_type_ids(
+                decl,
+                opts,
+                ctrl_idx,
+                &format!("{prefix}[{j}].children"),
+                &opt.children,
+                out,
+            );
+        }
+    }
+}
+
+/// WL156: user-facing texts use a type's display name (Table, Any, Array,
+/// Integer) instead of its identifier (DataFrame, Generic, ndarray, int)
+/// outside backtick code spans.
+pub(crate) fn check_type_names(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
+    for (field, val) in [
+        ("meta.name", decl.meta.name.as_deref()),
+        ("meta.summary", decl.meta.summary.as_deref()),
+        ("meta.description", decl.meta.description.as_deref()),
+    ] {
+        if let Some(text) = val {
+            check_prose_type_id(decl, opts, field, text, out);
+        }
+    }
+    for (side, ports) in [("inputs", &decl.inputs), ("outputs", &decl.outputs)] {
+        for (i, p) in ports.iter().enumerate() {
+            check_prose_type_id(decl, opts, &format!("{side}[{i}].description"), &p.description, out);
+        }
+    }
+    for (i, c) in decl.controls.iter().enumerate() {
+        for (field, val) in [
+            ("label", c.label.as_deref()),
+            ("text", c.text.as_deref()),
+            ("description", c.description.as_deref()),
+            ("placeholder", c.placeholder.as_deref()),
+            ("suffix", c.suffix.as_deref()),
+        ] {
+            if let Some(text) = val {
+                check_prose_type_id(decl, opts, &format!("controls[{i}].{field}"), text, out);
+            }
+        }
+        if let Some(options) = &c.options {
+            check_option_type_ids(decl, opts, i, "", options, out);
+        }
+    }
+    for (i, ex) in decl.examples.iter().enumerate() {
+        if let Some(title) = ex.get("title").and_then(serde_json::Value::as_str) {
+            check_prose_type_id(decl, opts, &format!("examples[{i}].title"), title, out);
+        }
+    }
+}
+
 /// Run all bundled style checks enabled behind `--classes`.
 pub(crate) fn check(decl: &Declaration, opts: &Options, out: &mut Vec<Finding>) {
     check_icon(decl, opts, out);
     check_state_signature(decl, opts, out);
+    check_type_names(decl, opts, out);
 }
 
 #[cfg(test)]
@@ -199,5 +342,33 @@ mod tests {
         // Present signature -> clean.
         d.state.signature = d.signature();
         assert!(lint(&d, &bundled).iter().all(|f| f.rule != "WL171"));
+    }
+
+    #[test]
+    fn wl156_flags_type_identifiers_outside_code_spans_only() {
+        let bundled =
+            Options { classes: Some(parse_classes(&json!({"classes": {"Test": ["Group"]}})).unwrap()), ..Default::default() };
+
+        let mut bad = base_decl(None);
+        bad.meta.description = Some("Reads a DataFrame and returns an ndarray or int.".into());
+        bad.examples = vec![json!({"title": "Accepts Generic values"})];
+        bad.state.signature = bad.signature();
+        let found: Vec<_> = lint(&bad, &bundled).into_iter().filter(|f| f.rule == "WL156").collect();
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].message.contains("Table"), "{found:?}");
+        assert!(found[1].message.contains("Any"), "{found:?}");
+
+        // Backtick code formatting, friendly names, prose "float", and "Generic Display" are fine.
+        let mut good = base_decl(None);
+        good.meta.name = Some("Generic Display".into());
+        good.meta.description = Some(
+            "Reads a Table (port type `DataFrame`) and returns an Array (`ndarray`), Integer (`int`), or float."
+                .into(),
+        );
+        good.state.signature = good.signature();
+        assert!(lint(&good, &bundled).iter().all(|f| f.rule != "WL156"));
+
+        // Off for plugins.
+        assert!(lint(&bad, &Options::default()).iter().all(|f| f.rule != "WL156"));
     }
 }
