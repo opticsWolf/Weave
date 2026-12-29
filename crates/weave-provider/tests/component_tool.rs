@@ -50,7 +50,7 @@ fn its_declarations_are_what_the_build_declares_for_tier_one() {
     assert_eq!(gain["provider"], "native");
     let text = serde_json::to_string(&doc).unwrap();
     let parsed = weave_lint::parse_declarations(&text).unwrap();
-    let opts = weave_lint::Options { plugin: "demo".into(), known_types: None, classes: None };
+    let opts = weave_lint::Options { plugin: "demo".into(), ..Default::default() };
     let findings = weave_lint::lint_all(&parsed, &opts);
     assert!(findings.iter().all(|f| f.severity != weave_lint::Severity::Error), "{findings:?}");
 }
