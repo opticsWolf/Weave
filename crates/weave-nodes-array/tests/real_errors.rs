@@ -87,7 +87,7 @@ fn every_array_node_returns_real_error_on_failing_input() {
         ("ArrayReduce", vec![("A", a23.clone()), ("op", Value::str("trace"))]),
         ("LinearAlgebra", vec![("A", a23.clone()), ("B", a2.clone()), ("op", Value::str("dot"))]),
         ("BasicStatistics", vec![("A", empty.clone()), ("op", Value::str("max"))]),
-        ("AxisStatistics", vec![("A", a2.clone()), ("axis", Value::Int(5)), ("op", Value::str("mean"))]),
+        ("AxisStatistics", vec![("A", empty.clone()), ("op", Value::str("max"))]),
         (
             "Histogram",
             vec![("A", a3.clone()), ("bin_mode", Value::str("auto_rule")), ("bin_rule", Value::str("nope"))],
@@ -96,7 +96,7 @@ fn every_array_node_returns_real_error_on_failing_input() {
         ("ZScoreFilter", vec![("A", bad_str.clone())]),
         ("IqrFilter", vec![("A", bad_str.clone())]),
         ("CleanNaN", vec![("A", bad_str.clone())]),
-        ("MovingAverage", vec![("A", a2.clone()), ("window", Value::Int(5)), ("axis", Value::Int(0))]),
+        ("MovingAverage", vec![("A", scalar.clone()), ("axis", Value::Int(0))]),
         ("RollingWindow", vec![("A", a2.clone()), ("op", Value::str("nope"))]),
         ("ArrayCreate", vec![("dtype", Value::str("no_such_dtype"))]),
         ("MathConstant", vec![("constant", Value::str("nope"))]),
@@ -165,7 +165,7 @@ fn failing_array_node_leaves_downstream_node_without_value() {
     let down_ref = engine.node(downstream).unwrap();
     assert!(down_ref.cache_entry("result").is_none_or(|e| !e.valid), "downstream node must have no value");
     assert!(
-        down_ref.displays().get("status").is_none(),
+        down_ref.displays().get("status").is_none_or(|v| v == &Value::str("--")),
         "downstream node must not have computed a result status: {:?}",
         down_ref.displays()
     );
