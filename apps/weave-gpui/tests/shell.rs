@@ -443,6 +443,84 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn markdown_display_renders_mordant_features_and_edge_cases(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let rich = "\
+---
+title: Notes
+---
+
+# Rich Markdown
+
+| A | B |
+|---|---|
+| 1 | 2 |
+
+- [x] done
+- [ ] todo
+
+Note[^1] and $x^2$.
+
+$$\\frac{a}{b}$$
+
+```rust
+let n = 42;
+```
+
+<script>alert(1)</script>
+
+![remote](https://example.invalid/never-fetched.png)
+
+[bad](javascript:alert(1)) [ok](https://example.com)
+
+[^1]: Footnote detail.
+";
+    let src = add(&mut s, "StringInputNode", [40.0, 40.0], json!({ "internal_text": rich }));
+    let disp = add(&mut s, "MarkdownDisplayNode", [340.0, 40.0], json!({}));
+    call(
+        &mut s,
+        "wire.connect",
+        json!({"src": src, "output": "text", "dst": disp, "input": "markdown", "check_types": false}),
+    );
+    poll_until_clean(&mut s, &[&src, &disp]);
+    click(&mut s, format!("header:{disp}"));
+    refresh(&mut s);
+
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{disp}:rendered_html:markdown:view"))).is_some(),
+        "rich markdown rendered on the node"
+    );
+    assert!(
+        s.vcx.debug_bounds("field:rendered_html:markdown:view").is_some(),
+        "rich markdown rendered in the inspector"
+    );
+
+    // Zoom changes still render without panicking and keep the view on screen.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.viewport.zoom = 1.5;
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{disp}:rendered_html:markdown:view"))).is_some(),
+        "rich markdown rendered when zoomed"
+    );
+
+    // Empty and very long documents both render without panicking.
+    let long = "# Section\n\nParagraph with **bold** and `code`.\n\n".repeat(400);
+    for text in ["", long.as_str()] {
+        call(&mut s, "param.set", json!({ "uid": src, "name": "internal_text", "value": text }));
+        poll_until_clean(&mut s, &[&src, &disp]);
+        refresh(&mut s);
+        assert!(
+            s.vcx.debug_bounds(leak(format!("node-field:{disp}:rendered_html:markdown:view"))).is_some(),
+            "markdown view still present for len={}",
+            text.len()
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(text_op_client()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));

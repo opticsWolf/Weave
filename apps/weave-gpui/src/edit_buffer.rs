@@ -204,6 +204,32 @@ fn markdown_placeholder(f: &Field) -> String {
         .map_or_else(|| "Click to edit Markdown...".to_string(), str::to_string)
 }
 
+/// Lace's theme-derived Markdown style, with inline code and fenced code block
+/// sizes scaled by `scale` so they zoom alongside body text (which uses `rem`).
+fn markdown_style(theme: &gpui_kit::component::theme::Theme, scale: f32) -> gpui_kit::base::TextViewStyle {
+    let style = lace_gpui::markdown::code_style_for_theme(theme);
+    if (scale - 1.0).abs() <= f32::EPSILON || !scale.is_finite() || scale <= 0.0 {
+        return style;
+    }
+    let palette = lace_gpui::markdown::palette_for_theme(theme);
+    let inline = gpui_kit::StyleRefinement::default()
+        .font_family(palette.mono_font.clone())
+        .text_size(palette.inline_mono_size * scale)
+        .px(px(4.0 * scale))
+        .py(px(1.0 * scale))
+        .rounded(palette.radius_small * scale)
+        .border_1()
+        .border_color(palette.border);
+    let block = gpui_kit::StyleRefinement::default()
+        .font_family(palette.mono_font)
+        .text_size(palette.mono_size * scale)
+        .line_height(gpui_kit::relative(1.6))
+        .px(palette.padding_x * scale)
+        .pb(palette.padding_y * scale)
+        .rounded(palette.radius * scale);
+    style.with_inline_code_style(inline).with_code_block(block)
+}
+
 /// What an editor shows, and whether the keyboard is in it: the one question a
 /// test asks of a Markdown source ([`EditBuffer::markdown_source`]), a
 /// multi-line box ([`EditBuffer::text_area_text`]) and a code editor
@@ -545,11 +571,15 @@ impl EditBuffer {
         state
     }
 
-    /// Markdown, as Qt's `MarkdownWidget` shows it: rendered, and for an
-    /// editable field its source in a text area once clicked, committed
-    /// and rendered again when the area loses the keyboard. A Markdown
-    /// display renders only, with its text selectable. `height` fixes the
-    /// box (on a node); without, it grows with the text (in a panel).
+    /// Markdown, rendered with Lace's Mordant-backed `MarkdownView`: GFM
+    /// tables and task lists, footnotes, math and frontmatter enabled, raw
+    /// HTML literal and remote images blocked. For an editable field, clicking
+    /// opens its source in a text area; leaving or Escape commits and renders
+    /// it again. A Markdown display renders only, with its text selectable.
+    /// `height` fixes the box (on a node); without, it grows with the text
+    /// (in a panel). `scale` sizes inline code and code blocks with the
+    /// canvas zoom (body text scales through `rem`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn markdown_box(
         &mut self,
         id: String,
@@ -557,6 +587,7 @@ impl EditBuffer {
         f: &Field,
         place: &str,
         height: Option<Pixels>,
+        scale: f32,
         cx: &mut Context<WeaveWindow>,
     ) -> AnyElement {
         let editable = matches!(f.widget, Widget::Markdown) && f.name.is_some() && f.enabled;
@@ -584,8 +615,7 @@ impl EditBuffer {
                 .child(SharedString::from(markdown_placeholder(f)))
                 .into_any_element()
         } else {
-            TextView::markdown(SharedString::from(format!("{id}:text")), text)
-                .selectable(!editable)
+            build_markdown_view(SharedString::from(format!("{id}:text")), text, scale, !editable, cx.theme())
                 .into_any_element()
         };
         let view = div()
@@ -768,5 +798,94 @@ impl EditBuffer {
                     .disabled(!f.enabled)
             })
             .into_any_element()
+    }
+}
+
+/// Build the Mordant-backed `MarkdownView` used by [`EditBuffer::markdown_box`],
+/// with safe defaults: GFM, footnotes, math and frontmatter enabled; raw HTML
+/// literal, `trusted_document` off, and remote image fetching disabled.
+fn build_markdown_view(
+    id: impl Into<ElementId>,
+    text: String,
+    scale: f32,
+    selectable: bool,
+    theme: &gpui_kit::component::theme::Theme,
+) -> lace_gpui::markdown::MarkdownView {
+    use lace_gpui::markdown::{MarkdownView, MediaPolicy};
+    use std::sync::Arc;
+
+    let style = markdown_style(theme, scale);
+    MarkdownView::new(id, text)
+        .gfm(true)
+        .footnotes(true)
+        .math(true)
+        .frontmatter(true)
+        .raw_html(false)
+        .linkify(false)
+        .media_policy(MediaPolicy::default())
+        .trusted_document(false)
+        // MediaPolicy::default() allows http/https images; override
+        // so graphs never fetch remote images.
+        .image_source(|_| gpui_kit::ImageSource::Custom(Arc::new(|_, _| None)))
+        .style(style)
+        .selectable(selectable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[test]
+    fn markdown_style_scales_code_sizes_with_zoom() {
+        let theme = gpui_kit::component::theme::Theme::default();
+        let at_1x = markdown_style(&theme, 1.0);
+        let at_2x = markdown_style(&theme, 2.0);
+        let s1 = at_1x.code_block().text.font_size.unwrap().to_pixels(px(16.0));
+        let s2 = at_2x.code_block().text.font_size.unwrap().to_pixels(px(16.0));
+        assert!((f32::from(s2) - f32::from(s1) * 2.0).abs() < 0.01, "s1={s1:?} s2={s2:?}");
+    }
+
+    #[gpui_kit::test]
+    fn markdown_view_parses_table_footnote_math_code_and_keeps_raw_html_inert(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+        });
+        let source = "\
+---
+title: Demo
+---
+
+| Col | Val |
+|-----|-----|
+| A   | 1   |
+
+Text[^1] and $x^2$.
+
+```rust
+let a = 1;
+```
+
+<script>alert(1)</script>
+
+![img](https://example.invalid/never.png)
+
+[^1]: Footnote text.
+";
+        let state = cx.update(|cx| {
+            let theme = cx.theme().clone();
+            let view = build_markdown_view("test-md", source.to_string(), 1.0, true, &theme);
+            view.create_state(cx)
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |st, _| {
+            let rendered = st.rendered_text();
+            assert_eq!(rendered.source(), source);
+            let plain = rendered.as_str();
+            assert!(plain.contains("Col") && plain.contains("Val"), "{plain}");
+            assert!(plain.contains("Footnote text."), "{plain}");
+            assert!(plain.contains("let a = 1;"), "{plain}");
+            assert!(plain.contains("<script>alert(1)</script>"), "{plain}");
+        });
     }
 }

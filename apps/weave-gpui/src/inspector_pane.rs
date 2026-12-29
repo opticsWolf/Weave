@@ -2015,7 +2015,8 @@ impl InspectorPanel {
         let id = panel_field_id(f, target.prefix);
         let body = match &f.widget {
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
-                paint.ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, place, None, paint.cx)
+                let scale = lace_widgets::font_scale(paint.cx);
+                paint.ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, place, None, scale, paint.cx)
             }
             Widget::Code { .. }
             | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => paint
@@ -2496,12 +2497,13 @@ impl InspectorPanel {
         target: FieldRef<'_>,
         fr: FieldRow,
     ) -> AnyElement {
-        let FieldRow { id, row, column, tall: h, .. } = fr;
+        let FieldRow { id, row, column, tall: h, z, fs } = fr;
         let (uid, f) = (target.uid, target.f);
         let body = match &f.widget {
-            Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
-                paint.ctx.edits.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), paint.cx)
-            }
+            Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => paint
+                .ctx
+                .edits
+                .markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), z * fs, paint.cx),
             Widget::Code { .. }
             | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
                 paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
