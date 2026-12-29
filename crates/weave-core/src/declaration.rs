@@ -445,6 +445,10 @@ pub struct ControlDecl {
     /// rather than picked (its value: the one picked).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkable: Option<bool>,
+    /// Name of a table (or `any`) input whose columns populate a `text` or
+    /// `list` control. Values stay a string or a list of strings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns_of: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_click: Option<String>,
     /// What pressing an action does (`recompute`, `run`, ...); display only.

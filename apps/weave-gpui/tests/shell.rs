@@ -6151,3 +6151,131 @@ fn chart_settings_section_folds_syncs_and_updates_chart(cx: &mut TestAppContext)
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_rule"))).is_none());
     assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_count"))).is_some());
 }
+
+/// A native kind with single (`col`) and list (`cols`) column choosers.
+mod colchooser {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, NodeSpec, Role};
+    use weave_core::table::{Column, Table, publish_columns};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "ColChooser";
+
+    fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .input("table", "dataframe")
+            .output("out", "int")
+            .param("send_table", Role::Internal, Value::Bool(false))
+            .param("col", Role::Internal, Value::str("price"))
+            .param("cols", Role::Internal, Value::list(vec![Value::str("id"), Value::str("price")]))
+    }
+
+    struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let kernel = FnKernel(|i: &ValueMap, ctx: &mut Context| {
+                let send = matches!(i.get("send_table"), Some(Value::Bool(true)));
+                if send {
+                    let t = Table::new(
+                        vec!["id".into(), "name".into(), "total".into()],
+                        vec![
+                            Column::Int(vec![Some(1)]),
+                            Column::Str(vec![Some("a".into())]),
+                            Column::Float(vec![Some(9.5)]),
+                        ],
+                    )
+                    .expect("valid table");
+                    publish_columns(ctx, &["col", "cols"], Some(&t));
+                } else {
+                    publish_columns(ctx, &["col", "cols"], None);
+                }
+                Ok(KernelOutput::Scalar(Value::Int(1)))
+            });
+            (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn local() -> weave_view::Local {
+        let mut d = Declaration::from_spec(KIND, &spec());
+        for c in &mut d.controls {
+            match c.name.as_deref() {
+                Some("col") => {
+                    c.kind = "text".into();
+                    c.columns_of = Some("table".into());
+                }
+                Some("cols") => {
+                    c.kind = "list".into();
+                    c.columns_of = Some("table".into());
+                }
+                _ => {}
+            }
+        }
+        weave_view::Local {
+            control: weave_control::Control::new().with_drafts(true),
+            session: Box::new(weave_control::native::NativeSession::new(
+                std::sync::Arc::new(Factory),
+                vec![d],
+            )),
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut TestAppContext) {
+    use weave_view::panels::mirror_key;
+    let mut s = open(cx, Box::new(colchooser::local()));
+    let n = add(&mut s, colchooser::KIND, [40.0, 40.0], json!({}));
+
+    // Before a table runs: saved name stays saved with no error mark.
+    assert_eq!(param(&mut s, &n, "col"), json!("price"));
+    let form_before = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&n).expect("form"));
+    assert_eq!(form_before.get("col").unwrap().column_choices, None);
+    assert_eq!(form_before.get("col").unwrap().missing_column_message("price"), None);
+
+    // Opening the dropdown before any table runs shows the calm empty message.
+    let trigger = format!("node-field:{n}:col:combo");
+    click(&mut s, trigger.clone());
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{n}:col:combo:empty"))).is_some(),
+        "empty message when no table has run yet"
+    );
+    click(&mut s, trigger.clone());
+
+    // Simulate the table arriving.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&n, "send_table", json!(true)).expect("send_table");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Saved name stays saved and is now marked missing.
+    assert_eq!(param(&mut s, &n, "col"), json!("price"));
+    let form_after = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&n).expect("form"));
+    assert_eq!(
+        form_after.get("col").unwrap().missing_column_message("price").as_deref(),
+        Some("The table has no column \"price\".")
+    );
+    assert_eq!(form_after.get("col").unwrap().column_choices.as_ref().map(Vec::len), Some(3));
+
+    // Clicking "Add all" on the list chooser appends remaining unchosen columns in order.
+    click(&mut s, format!("node-field:{n}:cols:list:add-all"));
+    assert_eq!(param(&mut s, &n, "cols"), json!(["id", "price", "name", "total"]));
+
+    // Open a mirror panel for the node and choose "total" (row 2) there.
+    let header = center(&mut s, format!("header:{n}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:mirror".into());
+    let mirror = mirror_key(&n);
+    let mirror_trigger = format!("{mirror}/field:col:combo");
+    click(&mut s, mirror_trigger.clone());
+    assert!(s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).is_some(), "mirror dropdown opens");
+    click(&mut s, format!("{mirror_trigger}:row:2"));
+
+    // The node reflects the choice made in the mirror and the missing mark clears.
+    assert_eq!(param(&mut s, &n, "col"), json!("total"));
+    let form_fixed = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&n).expect("form"));
+    assert_eq!(form_fixed.get("col").unwrap().missing_column_message("total"), None);
+}

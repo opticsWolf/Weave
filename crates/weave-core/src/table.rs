@@ -121,6 +121,18 @@ impl Column {
         }
     }
 
+    /// The friendly column type name shown to people.
+    pub fn type_label(&self) -> &'static str {
+        match self {
+            Column::Int(_) => "Integer",
+            Column::Float(_) => "Float",
+            Column::Bool(_) => "True/False",
+            Column::Str(_) => "Text",
+            Column::Datetime(_) => "Date and time",
+            Column::Date(_) => "Date",
+        }
+    }
+
     pub fn is_null(&self, row: usize) -> bool {
         match self {
             Column::Int(v) | Column::Datetime(v) => v[row].is_none(),
@@ -569,6 +581,37 @@ pub fn shape_text(table: Option<&Table>) -> String {
     match table {
         None => "empty".into(),
         Some(t) => format!("{} rows × {} cols", t.height(), t.width()),
+    }
+}
+
+/// The display payload describing *table*'s columns (`[{"name", "type"}]`),
+/// or `Value::None` when no table is connected.
+pub fn columns_display(table: Option<&Table>) -> Value {
+    let Some(t) = table else {
+        return Value::None;
+    };
+    let mut items = Vec::with_capacity(t.width());
+    for (name, col) in t.names().iter().zip(t.columns()) {
+        let mut entry = IndexMap::with_capacity(2);
+        entry.insert("name".into(), Value::str(name.as_str()));
+        entry.insert("type".into(), Value::str(col.type_label()));
+        items.push(Value::Map(Arc::new(entry)));
+    }
+    Value::list(items)
+}
+
+/// Send column names and types as displays for all column-chooser controls in
+/// *control_names*. Pass `None` to clear them when no table is connected.
+/// Call this before validating node settings so columns still arrive when a
+/// run ends in an error.
+pub fn publish_columns(
+    ctx: &mut crate::node::Context,
+    control_names: &[impl AsRef<str>],
+    table: Option<&Table>,
+) {
+    let payload = columns_display(table);
+    for name in control_names {
+        ctx.display(name.as_ref(), payload.clone());
     }
 }
 
@@ -1326,5 +1369,51 @@ mod tests {
         assert_eq!(t.columns()[2].value(1), Value::str(""));
         assert!(t.columns()[1].is_null(1));
         assert!(t.columns()[4].is_null(1));
+    }
+
+    #[test]
+    fn publish_columns_sends_names_and_labels_and_clears_when_none() {
+        let t = Table::new(
+            vec!["id".into(), "price".into(), "ok".into(), "name".into(), "day".into(), "when".into()],
+            vec![
+                Column::Int(vec![Some(1)]),
+                Column::Float(vec![Some(2.5)]),
+                Column::Bool(vec![Some(true)]),
+                Column::Str(vec![Some("a".into())]),
+                Column::Date(vec![Some(0)]),
+                Column::Datetime(vec![Some(0)]),
+            ],
+        )
+        .unwrap();
+        let mut ctx = crate::node::Context::new(Arc::new(std::sync::atomic::AtomicBool::new(false)), vec![]);
+        publish_columns(&mut ctx, &["col", "cols"], Some(&t));
+        let find = |c: &crate::node::Context, key: &str| {
+            c.displays().iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        };
+        let Value::List(items) = find(&ctx, "col").unwrap() else {
+            panic!("expected list display");
+        };
+        let got: Vec<(&str, &str)> = items
+            .iter()
+            .map(|v| match v {
+                Value::Map(m) => (m["name"].as_str().unwrap(), m["type"].as_str().unwrap()),
+                _ => panic!("expected map"),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("id", "Integer"),
+                ("price", "Float"),
+                ("ok", "True/False"),
+                ("name", "Text"),
+                ("day", "Date"),
+                ("when", "Date and time"),
+            ]
+        );
+        assert_eq!(find(&ctx, "cols"), find(&ctx, "col"));
+
+        publish_columns(&mut ctx, &["col"], None);
+        assert_eq!(find(&ctx, "col"), Some(Value::None));
     }
 }

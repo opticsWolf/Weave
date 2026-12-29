@@ -253,6 +253,40 @@ impl DisplayFormat {
 /// without an engine, and a `wasm32` guest build must not pull one in.
 pub use weave_protocol::is_extension_control_kind;
 
+/// One column offered by a `text` or `list` control with `columns_of`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnChoice {
+    pub name: String,
+    pub dtype: String,
+}
+
+impl ColumnChoice {
+    /// Parse a display payload (`[{"name", "type"}]` or `["a", "b"]`).
+    /// `null` clears the list (`None`); an empty array means a table ran
+    /// with zero columns (`Some(vec![])`).
+    pub fn parse_list(value: &J) -> Option<Vec<ColumnChoice>> {
+        let items = value.as_array()?;
+        Some(
+            items
+                .iter()
+                .filter_map(|item| match item {
+                    J::String(s) => Some(ColumnChoice { name: s.clone(), dtype: String::new() }),
+                    J::Object(o) => {
+                        let name = o.get("name")?.as_str()?.to_string();
+                        let dtype = o.get("type").and_then(J::as_str).unwrap_or_default().to_string();
+                        Some(ColumnChoice { name, dtype })
+                    }
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    pub fn to_json(&self) -> J {
+        json!({"name": self.name, "type": self.dtype})
+    }
+}
+
 /// One row of a form.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
@@ -271,6 +305,11 @@ pub struct Field {
     pub visible: bool,
     pub debounce_ms: u64,
     pub show_when: Option<(String, Vec<J>)>,
+    /// Table input name whose columns populate this `text` or `list` control.
+    pub columns_of: Option<String>,
+    /// Columns reported by the node display for a `columns_of` control:
+    /// `None` when no table has run yet, `Some(cols)` when one has.
+    pub column_choices: Option<Vec<ColumnChoice>>,
     /// Full control-schema row for `x-<vendor>.<kind>` extension controls.
     pub schema: Option<J>,
     /// How an extension control is drawn from the node's other controls,
@@ -281,6 +320,26 @@ pub struct Field {
 }
 
 impl Field {
+    /// Whether this field chooses one or more columns from a table input.
+    pub fn is_column_chooser(&self) -> bool {
+        self.columns_of.is_some() && matches!(self.widget, Widget::Text { .. } | Widget::List { .. })
+    }
+
+    /// Error/warning message when saved column *name* is not in the connected
+    /// table. Returns `None` when no table has run yet, when *name* is empty,
+    /// or when the table has that column.
+    pub fn missing_column_message(&self, name: &str) -> Option<String> {
+        if name.is_empty() {
+            return None;
+        }
+        let cols = self.column_choices.as_ref()?;
+        if cols.iter().any(|c| c.name == name) {
+            None
+        } else {
+            Some(format!("The table has no column \"{name}\"."))
+        }
+    }
+
     /// Whether it is drawn as a row of the form.
     pub fn has_row(&self) -> bool {
         self.visible && !self.owned
@@ -792,6 +851,8 @@ pub fn field(row: &J) -> Field {
         visible: true,
         debounce_ms: row.get("debounce_ms").and_then(J::as_u64).unwrap_or(0),
         show_when,
+        columns_of: row.get("columns_of").and_then(J::as_str).filter(|s| !s.is_empty()).map(str::to_string),
+        column_choices: None,
         schema: ext.then(|| row.clone()),
         component: None,
         owned: false,
@@ -853,6 +914,11 @@ impl Form {
             // A permission tree's display is its scope, not its value.
             if let Widget::PermissionTree { scope } = &mut f.widget {
                 *scope = Scope::parse(value);
+                continue;
+            }
+            // A column chooser's display is its table's column list, not its value.
+            if f.is_column_chooser() {
+                f.column_choices = ColumnChoice::parse_list(value);
                 continue;
             }
             if matches!(f.widget, Widget::Progress) {
@@ -1096,6 +1162,15 @@ impl Form {
                             o.insert("class".into(), json!(class));
                         }
                     }
+                    if let Some(src) = &f.columns_of {
+                        o.insert("columns_of".into(), json!(src));
+                        if let Some(cols) = &f.column_choices {
+                            o.insert(
+                                "column_choices".into(),
+                                J::Array(cols.iter().map(ColumnChoice::to_json).collect()),
+                            );
+                        }
+                    }
                     out
                 })
                 .collect(),
@@ -1145,6 +1220,8 @@ impl Field {
                 let longest = items.iter().map(|(t, _)| chars(t)).fold(0.0, f64::max);
                 longest * ch * 14.0 / 12.0 + 36.0
             }
+            Widget::Text { .. } if self.is_column_chooser() => 140.0,
+            Widget::List { .. } if self.is_column_chooser() => 240.0,
             Widget::Float { .. } | Widget::Int { .. } => 90.0,
             Widget::Path { .. } => 80.0 + 56.0,
             Widget::List { editable: true, browse, .. } => {
