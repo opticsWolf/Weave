@@ -12,10 +12,10 @@ use weave_stdlib::py;
 
 use crate::borrowed_or_converted_table;
 
-/// Read a table input, publish its columns to every control in *col_controls*
-/// before any setting validation runs, or clear them and set a calm
-/// `"Waiting for a table"` status when unconnected.
-pub(crate) fn take_table_input<'a>(
+/// Read a table input on *port* and publish its columns to every control in
+/// *col_controls* (or clear them when absent or invalid), without touching the
+/// `status` display. Useful for multi-input nodes like Join Tables.
+pub(crate) fn take_table_port<'a>(
     inputs: &'a ValueMap,
     port: &str,
     col_controls: &[impl AsRef<str>],
@@ -24,7 +24,6 @@ pub(crate) fn take_table_input<'a>(
     match inputs.get(port) {
         None | Some(Value::None) => {
             publish_columns(ctx, col_controls, None);
-            ctx.display("status", Value::str("Waiting for a table"));
             Ok(None)
         }
         Some(v) => match borrowed_or_converted_table(v) {
@@ -34,10 +33,29 @@ pub(crate) fn take_table_input<'a>(
             }
             None => {
                 publish_columns(ctx, col_controls, None);
-                Err(KernelError::new(format!("Input must be a table, got {}.", py::type_with_article(v))))
+                Err(KernelError::new(format!(
+                    "Input {port:?} must be a table, got {}.",
+                    py::type_with_article(v)
+                )))
             }
         },
     }
+}
+
+/// Read a table input, publish its columns to every control in *col_controls*
+/// before any setting validation runs, or clear them and set a calm
+/// `"Waiting for a table"` status when unconnected.
+pub(crate) fn take_table_input<'a>(
+    inputs: &'a ValueMap,
+    port: &str,
+    col_controls: &[impl AsRef<str>],
+    ctx: &mut Context,
+) -> Result<Option<Cow<'a, Table>>, KernelError> {
+    let table = take_table_port(inputs, port, col_controls, ctx)?;
+    if table.is_none() {
+        ctx.display("status", Value::str("Waiting for a table"));
+    }
+    Ok(table)
 }
 
 /// Read a text parameter as-is (preserving leading/trailing spaces).
