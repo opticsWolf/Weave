@@ -10,7 +10,7 @@ use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
-use crate::math::{empty, input, shape_status};
+use crate::math::{input, shape_status};
 use crate::nd::{Nd, strides};
 use crate::{DynamicHooks, entry, get, out};
 
@@ -219,7 +219,7 @@ fn index(a: &Nd, ix: &[Ix]) -> Result<Nd, String> {
             Ix::At(k) => {
                 let p = if *k < 0 { k + n } else { *k };
                 if !(0..n).contains(&p) {
-                    return Err(format!("index {k} is out of bounds for axis {axis} with size {n}"));
+                    return Err(format!("Index {k} is out of bounds for axis {axis} of length {n}."));
                 }
                 per_axis.push(vec![p as usize]);
             }
@@ -251,7 +251,7 @@ impl Kernel for Slicer {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         use weave_core::value::Value as V;
         if ctx.is_cancelled() {
-            return out([("result", empty(weave_array::DType::F64))]);
+            return Ok(KernelOutput::Map(ValueMap::new()));
         }
         let result = (|| -> Result<Option<Nd>, String> {
             let Some(a) = input(inputs, "A")? else { return Ok(None) };
@@ -277,17 +277,14 @@ impl Kernel for Slicer {
         match result {
             Ok(None) => {
                 ctx.display("status", "Waiting for input...");
-                out([("result", empty(weave_array::DType::F64))])
+                out([("result", V::None)])
             }
             Ok(Some(r)) => {
                 ctx.display("status", shape_status(&r, false));
                 // `A[()]` of a 0-d array is a NumPy scalar.
                 out([("result", crate::math::scalar_value(&r, r.ndim() == 0))])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                out([("result", empty(weave_array::DType::F64))])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<std::sync::Arc<dyn Hooks>> {
@@ -303,7 +300,7 @@ pub struct TableView;
 impl Kernel for TableView {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if !ctx.is_cancelled()
-            && let Ok(Some(a)) = input(inputs, "A")
+            && let Some(a) = input(inputs, "A").map_err(KernelError::new)?
         {
             ctx.display("table_data", a.to_value());
         }

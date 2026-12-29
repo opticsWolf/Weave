@@ -249,6 +249,28 @@ fn every_node_computes_what_v6_computed() {
             Arc::new(AtomicBool::new(false)),
             entry.spec.outputs.iter().map(|p| p.name.clone()).collect(),
         );
+        if let Some(want_err) = row.get("error").and_then(Json::as_str) {
+            match kernel.compute(&inputs, &mut ctx) {
+                Err(e) if e.message == want_err => {
+                    if let Some((_, got)) = ctx.displays().iter().find(|(k, _)| k == "status") {
+                        failures.entry(kind.into()).or_default().push(format!(
+                            "{}: expected no status display on error, got {got:?}",
+                            row["inputs"]
+                        ));
+                    }
+                }
+                Err(e) => failures
+                    .entry(kind.into())
+                    .or_default()
+                    .push(format!("{}: want error {want_err:?}, got {:?}", row["inputs"], e.message)),
+                Ok(other) => failures
+                    .entry(kind.into())
+                    .or_default()
+                    .push(format!("{}: want error {want_err:?}, got ok {other:?}", row["inputs"])),
+            }
+            *checked.entry(kind.into()).or_default() += 1;
+            continue;
+        }
         let outputs = match kernel.compute(&inputs, &mut ctx) {
             Ok(KernelOutput::Map(m)) => m,
             Ok(other) => panic!("{kind}: {other:?}"),

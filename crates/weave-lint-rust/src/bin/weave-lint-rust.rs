@@ -4,12 +4,13 @@
 //! `weave-lint-rust`: tier 3 for a Rust kernel crate.
 //!
 //! ```text
-//! weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]
+//! weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--target-dir DIR]
 //! ```
 //!
 //! Weave's rules over the crate's source, then Clippy's findings (unless
 //! `--no-clippy`). Lines as `location: severity rule [kind]: message`, or
-//! `{"tier": 3, "findings": [...]}` with `--json`. Exit status: 0 clean or
+//! `{"tier": 3, "findings": [...]}` with `--json`. `--deny RULE` promotes
+//! matching findings to errors (repeatable). Exit status: 0 clean or
 //! info only, 1 warnings, 2 errors.
 
 use std::path::PathBuf;
@@ -20,15 +21,21 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let (mut dir, mut plugin, mut as_json, mut no_clippy, mut target) =
         (None, String::new(), false, false, None);
+    let mut denied: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--plugin" => plugin = args.next().unwrap_or_default(),
             "--json" => as_json = true,
             "--no-clippy" => no_clippy = true,
+            "--deny" => {
+                if let Some(rule) = args.next() {
+                    denied.push(rule);
+                }
+            }
             "--target-dir" => target = args.next().map(PathBuf::from),
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]"
+                    "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--target-dir DIR]"
                 );
                 std::process::exit(0)
             }
@@ -36,11 +43,18 @@ fn main() {
         }
     }
     let Some(dir) = dir else {
-        eprintln!("usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]");
+        eprintln!(
+            "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--target-dir DIR]"
+        );
         std::process::exit(2)
     };
     let report = lint_crate_report(&dir, &plugin);
     let mut found = report.findings;
+    for f in &mut found {
+        if denied.iter().any(|r| r == &f.rule) {
+            f.severity = "error".into();
+        }
+    }
     if !no_clippy {
         match clippy(&dir.join("Cargo.toml"), target.as_deref(), &plugin) {
             Some(more) => found.extend(more),

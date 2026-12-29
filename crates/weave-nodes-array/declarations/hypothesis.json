@@ -368,6 +368,7 @@
   },
   "examples": [
    {
+    "error": "Shapiro-Wilk test requires at least 3 values (got 2).",
     "facts": {
      "ndim": 1
     },
@@ -385,26 +386,7 @@
       }
      }
     },
-    "outputs": {
-     "p_value": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     },
-     "statistic": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "axis": -1,
      "op": "shapiro_wilk"
@@ -413,6 +395,7 @@
     "tolerance": 1e-09
    },
    {
+    "error": "D'Agostino test requires at least 8 observations along the tested axis (got 2).",
     "facts": {
      "ndim": 1
     },
@@ -430,26 +413,7 @@
       }
      }
     },
-    "outputs": {
-     "p_value": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     },
-     "statistic": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "axis": -1,
      "op": "dagostino_k2"
@@ -647,6 +611,7 @@
   },
   "examples": [
    {
+    "error": "Shapes (12,) and (9,) cannot be broadcast together. Make trailing dimensions equal or 1.",
     "facts": {
      "ndim": 1
     },
@@ -693,26 +658,7 @@
       }
      }
     },
-    "outputs": {
-     "p_value": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     },
-     "statistic": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "axis": -1,
      "equal_var": "student",

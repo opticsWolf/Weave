@@ -84,16 +84,15 @@ fn universal_newlines(text: String) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// An OS error as Python words it (`[Errno 13] Permission denied: 'x'`).
+/// A plain-English OS error message.
 pub(crate) fn os_error(e: &std::io::Error, path: &str) -> String {
     use std::io::ErrorKind;
-    let (code, text) = match e.kind() {
-        ErrorKind::PermissionDenied => (13, "Permission denied".to_string()),
-        ErrorKind::NotFound => (2, "No such file or directory".to_string()),
-        ErrorKind::AlreadyExists => (17, "File exists".to_string()),
-        _ => (e.raw_os_error().unwrap_or(0), e.to_string()),
-    };
-    format!("[Errno {code}] {text}: {}", py::str_repr(path))
+    match e.kind() {
+        ErrorKind::PermissionDenied => format!("Permission denied: '{path}'."),
+        ErrorKind::NotFound => format!("File not found: '{path}'."),
+        ErrorKind::AlreadyExists => format!("File already exists: '{path}'."),
+        _ => format!("Cannot access '{path}': {e}."),
+    }
 }
 
 /// `path.read_text(encoding)`.
@@ -110,11 +109,6 @@ pub(crate) fn write_text(path: &PyPath, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(&parent).map_err(|e| os_error(&e, &parent))?;
     let body = if cfg!(windows) { text.replace('\n', "\r\n") } else { text.to_string() };
     std::fs::write(&name, body).map_err(|e| os_error(&e, &name))
-}
-
-/// The first *n* characters of *s* (Python's `s[:n]`).
-pub(crate) fn head(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 /// `f"{n:,}"`.
@@ -134,30 +128,33 @@ fn path_value(p: &PyPath) -> Value {
     Value::str(p.to_string())
 }
 
-/// What both loaders do: (status, text, the path out).
-fn load(path_value_in: &Value, encoding: &Value, ctx: &Context) -> Option<(String, Value, Value)> {
+/// What both loaders do: `Ok(None)` when cancelled, `Ok(Some(...))` on
+/// success or when no file is selected yet, `Err(msg)` when reading fails.
+fn load(
+    path_value_in: &Value,
+    encoding: &Value,
+    ctx: &Context,
+) -> Result<Option<(String, Value, Value)>, String> {
     let encoding = if py::truthy(encoding) { py::str(encoding) } else { "utf-8".to_string() };
     if !py::truthy(path_value_in) || py::str(path_value_in).trim().is_empty() {
-        return Some(("No file selected.".into(), Value::str(""), Value::None));
+        return Ok(Some(("No file selected.".into(), Value::str(""), Value::None)));
     }
     let path = PyPath::of(path_value_in);
     if !path.is_file() {
-        return Some(("File not found.".into(), Value::str(""), path_value(&path)));
+        return Err(format!("File not found: '{path}'."));
     }
     match read_text(&path, &encoding) {
         Ok(content) => {
             if ctx.is_cancelled() {
-                return None;
+                return Ok(None);
             }
             let status = format!("Loaded {} chars.", thousands(content.chars().count()));
-            Some((status, Value::str(content), path_value(&path)))
+            Ok(Some((status, Value::str(content), path_value(&path))))
         }
         Err(ReadError::Decode) => {
-            Some((format!("Decode Error ({encoding}). Try another."), Value::str(""), path_value(&path)))
+            Err(format!("Could not decode '{path}' as {encoding}. Try another encoding."))
         }
-        Err(ReadError::Other(e)) => {
-            Some((format!("Read Error: {}", head(&e, 20)), Value::str(""), path_value(&path)))
-        }
+        Err(ReadError::Other(e)) => Err(e),
     }
 }
 
@@ -174,7 +171,7 @@ fn compute_loaded(
     if ctx.is_cancelled() {
         return empty();
     }
-    match load(path_in, encoding, ctx) {
+    match load(path_in, encoding, ctx).map_err(KernelError::new)? {
         Some((status, text, path)) => {
             ctx.display("status", status);
             out([("text", text), (path_out, path)])
@@ -264,10 +261,7 @@ impl Kernel for TextFileSave {
                 ctx.display("status", format!("Saved {} chars.", thousands(text.chars().count())));
                 out([("saved_path", path_value(&path))])
             }
-            Err(e) => {
-                ctx.display("status", format!("Write Error: {}", head(&e, 20)));
-                none()
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -365,10 +359,7 @@ impl Kernel for AdvancedTextSaver {
             }
         }
         let path = PyPath::new(&path_str);
-        if let Err(e) = write_text(&path, &text) {
-            ctx.display("status", format!("Write Error: {}", head(&e, 40)));
-            return unchanged();
-        }
+        write_text(&path, &text).map_err(KernelError::new)?;
         let count = text.chars().count();
         *s.state.lock().expect("saver state") = SaverState { last_text: text, last_path: path_str };
         s.just_saved.store(true, Ordering::SeqCst);

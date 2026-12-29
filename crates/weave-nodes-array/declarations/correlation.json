@@ -60,6 +60,7 @@
   },
   "examples": [
    {
+    "error": "Inputs A and B must have the same length (got 12 and 5).",
     "facts": {},
     "inputs": {
      "A": {
@@ -100,26 +101,7 @@
       }
      }
     },
-    "outputs": {
-     "p_value": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     },
-     "statistic": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "op": "pearson"
     },
@@ -127,6 +109,7 @@
     "tolerance": 1e-09
    },
    {
+    "error": "Inputs A and B must have the same length (got 12 and 5).",
     "facts": {},
     "inputs": {
      "A": {
@@ -167,26 +150,7 @@
       }
      }
     },
-    "outputs": {
-     "p_value": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     },
-     "statistic": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "op": "spearman"
     },
@@ -194,6 +158,7 @@
     "tolerance": 1e-09
    },
    {
+    "error": "Inputs A and B must have the same length (got 12 and 5).",
     "facts": {},
     "inputs": {
      "A": {
@@ -234,26 +199,7 @@
       }
      }
     },
-    "outputs": {
-     "p_value": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     },
-     "statistic": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "op": "kendall_tau"
     },

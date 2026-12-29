@@ -835,12 +835,15 @@ skipping `#[cfg(test)]`).
 - **Fix:** Implement `weave_core::node::Kernel` or `weave_node::Compute`, or check the crate path passed to `weave-lint-rust`
 - **Why:** Emitted once per crate so a run that checked nothing does not look clean
 
-#### WL518 — Error text displayed while returning a normal value
-- **Severity:** Warning
-- **Trigger:** Inside `compute`, a `ctx.display(..., msg)` (or SDK `ctx.status(msg)`) call writes a literal or `format!` string whose lowercase text starts with `error:` / `failed:` or contains ` error:` / ` failed:`, and the same block returns a normal value (not `Err(...)`)
-- **Fix:** Return `Err(KernelError::new(...))` (or `Err(...)` for SDK nodes) instead of showing an error text and returning a fallback value
+#### WL518 — Error text displayed or returned as a normal value
+- **Severity:** Warning (error in CI for built-in crates via `--deny WL518`; `crates/weave-core` stays warning until task A1 fixes its two scalar math hits)
+- **Trigger:**
+  1. Inside `compute`, a `ctx.display(..., msg)` (or SDK `ctx.status(msg)`) call writes a literal or `format!` string whose lowercase text starts with `error:` / `failed:` or contains ` error:` / ` failed:` (or `format!("{}: ...", if ... { "error" } else { "Error" })`), and the same block returns a normal value (not `Err(...)`).
+  2. A helper function in the same crate that takes a `Context`/`Ctx` parameter and returns `KernelOutput` or `Result<KernelOutput, ...>` exhibits (1) and is called directly by `compute`.
+  3. Inside `compute`, `.unwrap_or(...)` or `.unwrap_or_else(|_| ...)` supplies an error text literal (such as `"Conversion Error"`, `"Read Error"`, `"Write Error"`, or `"Error: ..."`) as a normal output fallback.
+- **Fix:** Return `Err(KernelError::new(...))` (or `Err(...)` for SDK nodes) instead of showing or returning an error text with a normal value
 - **Why:** Returning a made-up value hides failures from downstream nodes and from the engine
-- **Note:** Narrow by design: ordinary status texts (like `"Waiting for input"`, `"0 errors found"`, `"Saved ..."`) and error displays followed by `return Err(...)` are left alone
+- **Note:** Narrow by design: ordinary status texts (like `"Waiting for input"`, `"0 errors found"`, `"Saved ..."`) and error displays followed by `return Err(...)` or inside a `.map_err(|why| { ctx.display(...); KernelError::new(why) })` closure are left alone
 
 ---
 
