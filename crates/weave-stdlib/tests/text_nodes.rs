@@ -585,7 +585,7 @@ fn number_to_text_and_text_to_number_stay_exact_and_safe() {
             ("decimal_sep", Value::str("dot")),
         ],
     );
-    assert!(e.contains("Thousands Separator") && e.contains("Decimal Sign"), "{e}");
+    assert!(e.contains("Thousands separator") && e.contains("Decimal sign"), "{e}");
 
     // TextToNumber exact integers and floats.
     let (o, _) = run("TextToNumber", &[("text", Value::str("  +9223372036854775807  "))]);
@@ -644,10 +644,10 @@ fn number_to_text_and_text_to_number_stay_exact_and_safe() {
     let (o, _) = run("TextToNumber", &[("text", Value::str("1.5e-3"))]);
     assert_eq!(o["number"], Value::Float(1.5e-3));
 
-    // Ambiguous inputs in auto mode ALWAYS error naming Decimal Sign.
+    // Ambiguous inputs in auto mode ALWAYS error naming Decimal sign.
     for s in ["1,234", "1.234", "-1,234", "+1.234"] {
         let e = run_err("TextToNumber", &[("text", Value::str(s)), ("decimal_sep", Value::str("auto"))]);
-        assert!(e.contains("Decimal Sign"), "input={s}: {e}");
+        assert!(e.contains("Decimal sign"), "input={s}: {e}");
     }
     // Ambiguous still errors even with on_error=none.
     let e = run_err(
@@ -658,7 +658,7 @@ fn number_to_text_and_text_to_number_stay_exact_and_safe() {
             ("on_error", Value::str("none")),
         ],
     );
-    assert!(e.contains("Decimal Sign"), "{e}");
+    assert!(e.contains("Decimal sign"), "{e}");
 
     // Empty text is not a number (not waiting).
     let e = run_err("TextToNumber", &[("text", Value::str(""))]);

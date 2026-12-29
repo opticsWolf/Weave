@@ -52,6 +52,8 @@ mod allow;
 mod index;
 mod macros;
 mod pattern;
+mod style;
+mod type_check;
 mod walk;
 mod wl518;
 mod wl519;
@@ -81,6 +83,13 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ),
     ("WL551", "warning", "error or status text uses words from another language or runtime"),
     ("WL552", "warning", "invalid or unused weave-lint allow comment"),
+    ("WL553", "warning", "a message casts a byte to char, splitting multi-byte UTF-8 letters"),
+    ("WL554", "warning", "let _ = name; hides a leftover variable in compute"),
+    ("WL555", "warning", "a number placeholder sits in front of a fixed plural in a message"),
+    ("WL556", "warning", "allow(dead_code) or cfg_attr(not(test), allow(dead_code)) hides unused code"),
+    ("WL557", "warning", "an error text names a control differently from its label"),
+    ("WL558", "warning", "a second table type or TableSource implementation outside weave-core"),
+    ("WL559", "warning", "a type name is registered by two different types or crates"),
 ];
 
 /// Options controlling a tier-3 lint run.
@@ -479,6 +488,29 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
                 format!("{name}! in compute writes to standard output"),
                 self.print_fix(),
             );
+        } else if ![
+            "eprint",
+            "eprintln",
+            "format",
+            "write",
+            "writeln",
+            "panic",
+            "assert",
+            "assert_eq",
+            "assert_ne",
+            "debug_assert",
+        ]
+        .iter()
+        .any(|t| ends_with(&name, t))
+        {
+            let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+            if let Ok(exprs) = syn::parse::Parser::parse2(parser, m.tokens.clone()) {
+                for elem in &exprs {
+                    if matches!(pattern::unwrap_expr(elem), syn::Expr::Closure(_)) {
+                        self.visit_expr(elem);
+                    }
+                }
+            }
         }
         syn::visit::visit_macro(self, m);
     }
@@ -626,6 +658,7 @@ impl<'a> SourceScan<'a> {
                 };
                 v.visit_block(&f.block);
                 if name == "compute" {
+                    style::check_compute_block(self.plugin, self.path, &kind, &f.block, &mut v.out);
                     let ctx_names = context_param_names(&f.sig, true);
                     self.sites.push(ComputeSite {
                         file: self.path,
@@ -653,11 +686,28 @@ impl<'a> SourceScan<'a> {
     }
 }
 
+/// Findings and node count of one crate before allow comments are applied,
+/// so a comment also covers what is only found by comparing crates.
+struct RawReport {
+    nodes: usize,
+    findings: Vec<Finding>,
+    sources: Vec<(String, String)>,
+    regs: Vec<type_check::TypeReg>,
+}
+
+impl RawReport {
+    fn finish(self, plugin: &str) -> CrateReport {
+        let (findings, allowed) = allow::apply_allows(&self.sources, self.findings, plugin);
+        CrateReport { nodes: self.nodes, allowed, findings }
+    }
+}
+
 fn scan_parsed_files(
     files: &[(String, Vec<String>, syn::File)],
-    file_sources: &[(String, String)],
+    crate_label: &str,
+    dir: Option<&Path>,
     opts: &Options,
-) -> CrateReport {
+) -> RawReport {
     let plugin = opts.plugin.as_str();
     let index = FnIndex::build(files);
     // Collect kinds across the whole crate so cross-module registrations
@@ -749,10 +799,22 @@ fn scan_parsed_files(
                 out: Vec::new(),
             };
             v.visit_block(&ms.compute_fn.block);
+            for cl in &ms.closures {
+                v.visit_expr(&cl.body);
+            }
             out.extend(v.out);
 
             if !ms.hook {
-                let ctx_names = context_param_names(&ms.compute_fn.sig, true);
+                let mut ctx_names = context_param_names(&ms.compute_fn.sig, true);
+                for cl in &ms.closures {
+                    for input in &cl.inputs {
+                        if let Some(name) = index::simple_pat_ident(input)
+                            && (name == "ctx" || name == "cx" || name.ends_with("_ctx"))
+                        {
+                            ctx_names.insert(name);
+                        }
+                    }
+                }
                 let mut m_walker = Walker::new(&index);
                 let scope = Scope {
                     file: &ms.file,
@@ -781,6 +843,10 @@ fn scan_parsed_files(
                         }
                     }
                 }
+                for cl in &ms.closures {
+                    wl519::check_owned_expr(&mut m_walker, &cl.body, &scope);
+                    wl551::check_owned_expr(&mut m_walker, &cl.body, &scope);
+                }
                 for f in &m_walker.out {
                     if f.rule == "WL551" {
                         wl551_seen.insert(f.location.clone());
@@ -791,14 +857,57 @@ fn scan_parsed_files(
         }
 
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
+        style::check_dead_code_attrs(file, path, plugin, &mut out);
     }
+    let regs = type_check::collect_type_regs(crate_label, files);
+    let mut out = dedup_shared_findings(out);
+    out.extend(type_check::check_duplicate_type_regs(&regs, type_check::Compare::InOneCrate, plugin));
+    type_check::check_second_table_type(crate_label, files, plugin, &mut out);
+    style::check_control_label_mismatches(dir, files, plugin, &mut out);
     let nodes = if !registered.is_empty() || !unregistered_nodes.is_empty() {
         registered.len() + unregistered_nodes.len()
     } else {
         unregistered_hooks.len()
     };
-    let (findings, allowed) = allow::apply_allows(file_sources, out, plugin);
-    CrateReport { nodes, allowed, findings }
+    RawReport { nodes, findings: out, sources: Vec::new(), regs }
+}
+
+fn dedup_shared_findings(findings: Vec<Finding>) -> Vec<Finding> {
+    let mut out: Vec<Finding> = Vec::with_capacity(findings.len());
+    let mut by_key: HashMap<(String, String), usize> = HashMap::new();
+    let mut kinds_by_idx: HashMap<usize, Vec<String>> = HashMap::new();
+    for f in findings {
+        if f.kind.is_none() {
+            out.push(f);
+            continue;
+        }
+        let key = (f.rule.clone(), f.location.clone());
+        if let Some(&idx) = by_key.get(&key) {
+            if let Some(k) = f.kind {
+                let list = kinds_by_idx.entry(idx).or_default();
+                for part in k.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if !list.iter().any(|x| x == part) {
+                        list.push(part.to_string());
+                    }
+                }
+            }
+        } else {
+            let idx = out.len();
+            if let Some(k) = &f.kind {
+                let list: Vec<String> =
+                    k.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+                kinds_by_idx.insert(idx, list);
+            }
+            by_key.insert(key, idx);
+            out.push(f);
+        }
+    }
+    for (idx, list) in kinds_by_idx {
+        if !list.is_empty() {
+            out[idx].kind = Some(list.join(", "));
+        }
+    }
+    out
 }
 
 /// Tier-3 findings and node count for the Rust *source* of one file using *opts*.
@@ -824,7 +933,8 @@ pub fn lint_source_report_with(source: &str, path: &str, opts: &Options) -> Crat
     };
     let files = vec![(path.to_string(), Vec::new(), file)];
     let file_sources = vec![(path.to_string(), source.to_string())];
-    scan_parsed_files(&files, &file_sources, opts)
+    let raw = scan_parsed_files(&files, "crate", None, opts);
+    RawReport { sources: file_sources, ..raw }.finish(&opts.plugin)
 }
 
 /// Tier-3 findings and node count for the Rust *source* of one file.
@@ -876,6 +986,11 @@ pub fn sources(dir: &Path) -> Vec<PathBuf> {
 /// Weave's rules over every file of the crate at *dir* using *opts*, returning
 /// the node count, allowed count, and findings (including `WL509` when no node was found).
 pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
+    let label = type_check::crate_label(dir);
+    lint_crate_raw(dir, &label, opts).finish(&opts.plugin)
+}
+
+fn lint_crate_raw(dir: &Path, crate_label: &str, opts: &Options) -> RawReport {
     let plugin = opts.plugin.as_str();
     let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
     let mut parsed: Vec<(String, Vec<String>, syn::File)> = Vec::new();
@@ -903,7 +1018,8 @@ pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
             }
         }
     }
-    let mut report = scan_parsed_files(&parsed, &file_sources, opts);
+    let mut report = scan_parsed_files(&parsed, crate_label, Some(dir), opts);
+    report.sources = file_sources;
     report.findings.splice(0..0, parse_errors);
     if report.nodes == 0 {
         let loc = dir.display().to_string();
@@ -925,6 +1041,22 @@ pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
         });
     }
     report
+}
+
+/// Weave's rules over every file of every crate directory in *dirs*, combining
+/// their node counts, allowed counts, and findings into one report.
+pub fn lint_crates_report_with(dirs: &[PathBuf], opts: &Options) -> CrateReport {
+    let mut total = RawReport { nodes: 0, findings: Vec::new(), sources: Vec::new(), regs: Vec::new() };
+    for dir in dirs {
+        let raw = lint_crate_raw(dir, &type_check::crate_label(dir), opts);
+        total.nodes += raw.nodes;
+        total.findings.extend(raw.findings);
+        total.sources.extend(raw.sources);
+        total.regs.extend(raw.regs);
+    }
+    let across = type_check::Compare::AcrossCrates;
+    total.findings.extend(type_check::check_duplicate_type_regs(&total.regs, across, &opts.plugin));
+    total.finish(&opts.plugin)
 }
 
 /// Weave's rules over every file of the crate at *dir*, returning both the
@@ -1045,7 +1177,7 @@ pub fn helper() { println!("not compute: fine"); }
         let mut rules: Vec<&str> = found.iter().map(|f| f.rule.as_str()).collect();
         rules.sort();
         rules.dedup();
-        assert_eq!(rules, ["WL511", "WL512", "WL513", "WL514", "WL515", "WL516"], "{found:#?}");
+        assert_eq!(rules, ["WL511", "WL512", "WL513", "WL514", "WL515", "WL516", "WL554"], "{found:#?}");
         assert!(found.iter().all(|f| f.kind.as_deref() == Some("Leaky")));
         assert_eq!(
             found.iter().filter(|f| f.rule == "WL511").count(),
@@ -1602,6 +1734,43 @@ impl Kernel for Clean {
     }
 
     #[test]
+    fn wl519_allows_column_index_existence_check_and_dedups_shared_helper() {
+        let src = r#"
+fn shared_bad() {
+    let _ = std::fs::write("a", "b");
+}
+pub struct NodeA;
+impl Kernel for NodeA {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if let Ok(_idx) = table.column_index("col") {
+            let _present = true;
+        }
+        shared_bad();
+        Ok(KernelOutput::Nothing)
+    }
+}
+pub struct NodeB;
+impl Kernel for NodeB {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        shared_bad();
+        Ok(KernelOutput::Nothing)
+    }
+}
+pub struct NodeC;
+impl Kernel for NodeC {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        shared_bad();
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "shared.rs", "").into_iter().filter(|f| f.rule == "WL519").collect();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].kind.as_deref(), Some("NodeA, NodeB, NodeC"), "{found:#?}");
+    }
+
+    #[test]
     fn wl550_flags_empty_value_while_waiting_and_allows_none() {
         let bad = r#"
 pub struct Waiter;
@@ -2001,6 +2170,56 @@ my_kind!(BetaNode, "my.beta", run_bad);
     }
 
     #[test]
+    fn closures_inside_macro_arguments_are_followed() {
+        let src = r#"
+macro_rules! def_node {
+    ($ty:ident, $kind:literal, $run:expr) => {
+        pub struct $ty;
+        impl Compute for $ty {
+            fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> {
+                $run(ctx)
+            }
+        }
+    };
+}
+def_node!(InlineNode, "my.inline", |ctx: &mut Ctx| {
+    if let Ok(t) = std::fs::read_to_string("a") {
+        ctx.status(t);
+    }
+    println!("from macro closure");
+    Ok(())
+});
+pub struct CallsMacro;
+impl Kernel for CallsMacro {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        run_it!(|x: &str| {
+            let _ = std::fs::write(x, "hi");
+            println!("inner macro closure");
+        });
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let report = lint_source_report(src, "mac_cl.rs", "");
+        let inline_rules: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.kind.as_deref() == Some("def_node!"))
+            .map(|f| f.rule.as_str())
+            .collect();
+        assert!(inline_rules.contains(&"WL511"), "{report:#?}");
+        assert!(inline_rules.contains(&"WL519"), "{report:#?}");
+        let call_rules: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|f| f.kind.as_deref() == Some("CallsMacro"))
+            .map(|f| f.rule.as_str())
+            .collect();
+        assert!(call_rules.contains(&"WL511"), "{report:#?}");
+        assert!(call_rules.contains(&"WL519"), "{report:#?}");
+    }
+
+    #[test]
     fn custom_node_trait_and_cx_context_param_are_checked() {
         let src = r#"
 pub struct SilkAdd;
@@ -2021,6 +2240,260 @@ impl SilkKernel for SilkAdd {
         let rules: Vec<_> = report.findings.iter().map(|f| f.rule.as_str()).collect();
         assert!(rules.contains(&"WL550"), "{report:#?}");
         assert!(rules.contains(&"WL511"), "{report:#?}");
+    }
+
+    #[test]
+    fn lint_crates_report_with_checks_all_given_folders() {
+        let base = std::env::temp_dir().join(format!("weave-lint-rust-multi-dir-{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(dir_a.join("src")).unwrap();
+        std::fs::create_dir_all(dir_b.join("src")).unwrap();
+        std::fs::write(
+            dir_a.join("src/lib.rs"),
+            r#"
+pub struct NodeA;
+impl Kernel for NodeA {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        println!("from a");
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir_b.join("src/lib.rs"),
+            r#"
+pub struct NodeB;
+impl Kernel for NodeB {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        println!("from b");
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        let report = lint_crates_report_with(&[dir_a, dir_b], &Options::default());
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(report.nodes, 2, "{report:#?}");
+        let kinds: Vec<_> = report.findings.iter().filter_map(|f| f.kind.as_deref()).collect();
+        assert_eq!(kinds, ["NodeA", "NodeB"], "{report:#?}");
+    }
+
+    #[test]
+    fn wl553_wl554_wl555_check_byte_char_leftover_let_and_fixed_plurals() {
+        let bad = r#"
+pub struct Messy;
+impl Kernel for Messy {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let leftover = 42;
+        let _ = leftover;
+        let b: u8 = 0xc3;
+        ctx.display("status", format!("Found {} points", 1));
+        ctx.display("status", format!("Unexpected byte '{}'", b as char));
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> = lint_source(bad, "messy.rs", "")
+            .into_iter()
+            .filter(|f| matches!(f.rule.as_str(), "WL553" | "WL554" | "WL555"))
+            .collect();
+        let rules: Vec<_> = found.iter().map(|f| f.rule.as_str()).collect();
+        assert!(rules.contains(&"WL553"), "{found:#?}");
+        assert!(rules.contains(&"WL554"), "{found:#?}");
+        assert!(rules.contains(&"WL555"), "{found:#?}");
+        assert!(found.iter().all(|f| f.severity == "warning"));
+
+        let good = r#"
+pub struct Tidy;
+impl Kernel for Tidy {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let n = 1;
+        let noun = if n == 1 { "point" } else { "points" };
+        ctx.display("status", format!("Found {n} {noun}"));
+        ctx.display("status", format!("Requested {n} of {n} series"));
+        ctx.display("status", format!("At most {n} points"));
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let clean: Vec<_> = lint_source(good, "tidy.rs", "")
+            .into_iter()
+            .filter(|f| matches!(f.rule.as_str(), "WL553" | "WL554" | "WL555"))
+            .collect();
+        assert!(clean.is_empty(), "{clean:#?}");
+    }
+
+    #[test]
+    fn wl556_flags_allow_dead_code_and_skips_cfg_test_items() {
+        let src = r#"
+#[cfg_attr(not(test), allow(dead_code))]
+fn only_tests_call_this() {}
+
+#[allow(dead_code)]
+fn unused_helper() {}
+
+#[cfg(test)]
+#[allow(dead_code)]
+fn test_helper() {}
+
+pub struct Alive;
+impl Kernel for Alive {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "dead.rs", "").into_iter().filter(|f| f.rule == "WL556").collect();
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].message.contains("cfg_attr(not(test), allow(dead_code))"));
+        assert!(found[1].message.contains("allow(dead_code)"));
+    }
+
+    #[test]
+    fn wl557_flags_control_named_differently_from_its_label() {
+        let src = r#"
+fn build_label(d: usize) -> String {
+    format!("Dim {d} Stop")
+}
+pub struct Slicer;
+impl Kernel for Slicer {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        let d = 0;
+        if false {
+            return Err(KernelError::new(format!("Stop {d} must be >= 0")));
+        }
+        if false {
+            return Err(KernelError::new(format!("Dim {d} Stop must be >= 0")));
+        }
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "slice.rs", "").into_iter().filter(|f| f.rule == "WL557").collect();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(
+            found[0].message.contains("Stop {d}") && found[0].message.contains("Dim {d} Stop"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn wl558_flags_second_table_type_outside_weave_core_only() {
+        let base = std::env::temp_dir().join(format!("weave-lint-rust-wl558-{}", std::process::id()));
+        let bad_dir = base.join("my-nodes");
+        let core_dir = base.join("weave-core");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(bad_dir.join("src")).unwrap();
+        std::fs::create_dir_all(core_dir.join("src")).unwrap();
+        let src = r#"
+pub struct OwnTable;
+impl TableSource for OwnTable {
+    fn rows(&self) -> usize { 0 }
+}
+impl Opaque for OwnTable {
+    fn type_name(&self) -> String { "DataFrame".into() }
+}
+pub struct N;
+impl Kernel for N {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        std::fs::write(bad_dir.join("src/lib.rs"), src).unwrap();
+        std::fs::write(core_dir.join("src/lib.rs"), src).unwrap();
+
+        let bad_report = lint_crate_report(&bad_dir, "");
+        let core_report = lint_crate_report(&core_dir, "");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let bad_hits: Vec<_> = bad_report.findings.iter().filter(|f| f.rule == "WL558").collect();
+        assert_eq!(bad_hits.len(), 2, "{bad_report:#?}");
+        assert!(core_report.findings.iter().all(|f| f.rule != "WL558"), "{core_report:#?}");
+    }
+
+    #[test]
+    fn wl559_flags_duplicate_opaque_type_name_across_crates() {
+        let base = std::env::temp_dir().join(format!("weave-lint-rust-wl559-{}", std::process::id()));
+        let dir_a = base.join("crate_a");
+        let dir_b = base.join("crate_b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(dir_a.join("src")).unwrap();
+        std::fs::create_dir_all(dir_b.join("src")).unwrap();
+        std::fs::write(
+            dir_a.join("src/lib.rs"),
+            r#"
+pub struct TableA;
+impl Opaque for TableA {
+    fn type_name(&self) -> String { "DataFrame".into() }
+}
+impl Kernel for TableA {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir_b.join("src/lib.rs"),
+            r#"
+pub struct TableB;
+impl Opaque for TableB {
+    fn type_name(&self) -> String { "dataframe".into() }
+}
+impl Kernel for TableB {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        let report = lint_crates_report_with(&[dir_a.clone(), dir_b.clone()], &Options::default());
+        let hits: Vec<_> = report.findings.iter().filter(|f| f.rule == "WL559").collect();
+        assert_eq!(hits.len(), 1, "{report:#?}");
+        assert!(hits[0].message.contains("crate_a::TableA"), "{hits:?}");
+
+        // An allow comment covers it, although one crate alone has no duplicate.
+        let file = dir_b.join("src/lib.rs");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let fn_line = "    fn type_name";
+        let allowed = text.replace(
+            fn_line,
+            &format!(
+                "    // weave-lint: allow(WL558) test{nl}    // weave-lint: allow(WL559) test{nl}{fn_line}",
+                nl = '\n'
+            ),
+        );
+        std::fs::write(&file, allowed).unwrap();
+        let report = lint_crates_report_with(&[dir_a, dir_b], &Options::default());
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(report.findings.iter().all(|f| f.rule != "WL559"), "{report:#?}");
+        assert!(!report.findings.iter().any(|f| f.message.contains("unused allow(WL559)")), "{report:#?}");
+    }
+
+    #[test]
+    fn wl559_lets_a_crate_register_its_own_type() {
+        let src = r#"
+pub struct Graph;
+impl Opaque for Graph {
+    fn type_name(&self) -> String { "okf_graph".into() }
+}
+pub fn setup(r: &mut TypeRegistry) {
+    r.register_declared("okf_graph", None, TypeMeta::default());
+}
+"#;
+        assert!(lint_source(src, "own.rs", "").iter().all(|f| f.rule != "WL559"));
+        let twice = src.replace("pub fn setup", "pub struct Other;\nimpl Opaque for Other {\n    fn type_name(&self) -> String { \"okf_graph\".into() }\n}\npub fn setup");
+        assert_eq!(lint_source(&twice, "own.rs", "").iter().filter(|f| f.rule == "WL559").count(), 1);
     }
 
     #[test]

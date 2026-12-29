@@ -43,7 +43,7 @@
     "default": "Waiting for input",
     "description": "Current conversion status.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

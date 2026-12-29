@@ -120,7 +120,7 @@ impl TTest {
         let axis = test_axis(&a, get_i64(inputs, "axis", "Axis (-1 = flat)", -1)?)?;
         let op = get_str(inputs, "op", "independent_two_sample");
         if op == "one_sample" {
-            let popmean = get_f64(inputs, "popmean", "Pop. Mean", 0.0)?;
+            let popmean = get_f64(inputs, "popmean", "Pop. mean", 0.0)?;
             let (arrays, ax) = along(&[&a], axis);
             return per_lane(&arrays, ax, |l| ttest_1samp(&l[0], popmean)).map(Ok);
         }
@@ -391,7 +391,7 @@ impl Kernel for Anova {
         }
         match Self::build(inputs) {
             Ok(Err(text)) => waiting(ctx, &text, OUTS),
-            Ok(Ok((t, k))) => report(ctx, format!("Analyzed {k} groups"), t),
+            Ok(Ok((t, k))) => report(ctx, format!("Analyzed {k} group{}", if k == 1 { "" } else { "s" }), t),
             Err(e) => Err(KernelError::new(e)),
         }
     }

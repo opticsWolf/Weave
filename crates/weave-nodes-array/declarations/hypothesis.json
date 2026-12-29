@@ -13,7 +13,7 @@
     "default": "Idle",
     "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -356,7 +356,7 @@
     "default": "Idle",
     "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -509,7 +509,7 @@
     "default": "independent_two_sample",
     "description": "Which t-test variant to run.",
     "kind": "choice",
-    "label": "Test Type",
+    "label": "Test type",
     "name": "op",
     "options": [
      {
@@ -541,7 +541,7 @@
     "default": 0.0,
     "description": "Population mean tested against in the one-sample t-test.",
     "kind": "float",
-    "label": "Pop. Mean",
+    "label": "Pop. mean",
     "maximum": 1000000000.0,
     "minimum": -1000000000.0,
     "name": "popmean",
@@ -562,7 +562,7 @@
     "default": "student",
     "description": "Assume equal variances (Student) or use Welch's test.",
     "kind": "choice",
-    "label": "Equal Var",
+    "label": "Equal var",
     "name": "equal_var",
     "options": [
      {
@@ -599,7 +599,7 @@
     "default": "Idle",
     "description": "Last-run shape or error text shown on the node.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,

@@ -34,11 +34,11 @@
     "default": false,
     "description": "Skip empty text entries when joining.",
     "kind": "bool",
-    "label": "Skip Empty",
+    "label": null,
     "name": "skip_empty",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Skip Empty"
+    "text": "Skip empty"
    },
    {
     "kind": "separator"
@@ -124,7 +124,7 @@
      "separator": "-",
      "skip_empty": false
     },
-    "title": "Empty text is kept when Skip Empty is off",
+    "title": "Empty text is kept when Skip empty is off",
     "tolerance": 1e-09
    }
   ],
@@ -144,7 +144,7 @@
     "glue"
    ],
    "class": "Text",
-   "description": "Joins an optional list of items first, then the single inputs text_0 to text_n in order, placing Separator between entries. List entries and single inputs that are not text are converted using the engine's standard text form. Empty text is a valid entry unless Skip Empty is turned on. If neither items nor any text input is provided, waits for items.",
+   "description": "Joins an optional list of items first, then the single inputs text_0 to text_n in order, placing Separator between entries. List entries and single inputs that are not text are converted using the engine's standard text form. Empty text is a valid entry unless Skip empty is turned on. If neither items nor any text input is provided, waits for items.",
    "icon": "arrows-join",
    "name": "Join Text",
    "subclass": "Join",
@@ -277,7 +277,7 @@
     "default": 0,
     "description": "Maximum number of splits to perform (0 means no limit).",
     "kind": "int",
-    "label": "Max Splits",
+    "label": "Max splits",
     "maximum": 1000000000,
     "minimum": 0,
     "name": "max_splits",
@@ -291,22 +291,22 @@
     "default": false,
     "description": "Trim leading and trailing blank space from each part after splitting.",
     "kind": "bool",
-    "label": "Trim Parts",
+    "label": null,
     "name": "trim",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Trim Parts"
+    "text": "Trim parts"
    },
    {
     "datatype": "bool",
     "default": false,
     "description": "Remove empty parts after splitting (and trimming if enabled).",
     "kind": "bool",
-    "label": "Drop Empty",
+    "label": null,
     "name": "drop_empty",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Drop Empty"
+    "text": "Drop empty"
    },
    {
     "datatype": "string",
@@ -415,7 +415,7 @@
     "characters"
    ],
    "class": "Text",
-   "description": "Splits text into a list using a separator, line breaks (\\r\\n, \\n, \\r), blank space runs, a regular expression, or Unicode grapheme clusters (what a person sees as one character). In Line breaks mode, empty text gives an empty list, a trailing line break does not start an extra line (matching Text Length), and when Max Splits is reached the remainder stays as it is. Applies Max Splits first, then Trim Parts, then Drop Empty. An empty separator is an error that points to Characters mode.",
+   "description": "Splits text into a list using a separator, line breaks (\\r\\n, \\n, \\r), blank space runs, a regular expression, or Unicode grapheme clusters (what a person sees as one character). In Line breaks mode, empty text gives an empty list, a trailing line break does not start an extra line (matching Text Length), and when Max splits is reached the remainder stays as it is. Applies Max splits first, then Trim parts, then Drop empty. An empty separator is an error that points to Characters mode.",
    "icon": "arrows-split",
    "name": "Split Text",
    "subclass": "Split",
@@ -482,7 +482,7 @@
     "default": "",
     "description": "Replacement text. In regex mode, $1 and ${name} insert captured groups; in plain text mode they are literal characters.",
     "kind": "text",
-    "label": "Replace With",
+    "label": "Replace with",
     "name": "replace_with",
     "persisted": true,
     "placeholder": "Replace with...",
@@ -491,35 +491,35 @@
    {
     "datatype": "bool",
     "default": false,
-    "description": "Interpret Find as a regular expression and expand $1 / ${name} in Replace With.",
+    "description": "Interpret Find as a regular expression and expand $1 / ${name} in Replace with.",
     "kind": "bool",
-    "label": "Use Regex",
+    "label": null,
     "name": "use_regex",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Use Regex"
+    "text": "Use regex"
    },
    {
     "datatype": "bool",
     "default": true,
     "description": "Match letter case strictly. Turn off for Unicode case-insensitive matching.",
     "kind": "bool",
-    "label": "Match Case",
+    "label": null,
     "name": "match_case",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Match Case"
+    "text": "Match case"
    },
    {
     "datatype": "bool",
     "default": true,
     "description": "Replace every match. Turn off to replace only the first match.",
     "kind": "bool",
-    "label": "Replace All",
+    "label": null,
     "name": "replace_all",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Replace All"
+    "text": "Replace all"
    },
    {
     "datatype": "string",
@@ -626,7 +626,7 @@
     "substring"
    ],
    "class": "Text",
-   "description": "Replaces occurrences of Find in text with Replace With, returning the updated text and how many replacements were made. Supports plain text or regex mode, case-sensitive or case-insensitive matching (simple Unicode case folding: é matches É, while ß does not match ss), and replacing all matches or only the first. In regex mode, $1 and ${name} expand capture groups, $$ is a literal $, a single $ before a non-name character stays literal, and unknown group references are errors. In plain text mode $1 and ${name} are literal characters. An empty Find is an error.",
+   "description": "Replaces occurrences of Find in text with Replace with, returning the updated text and how many replacements were made. Supports plain text or regex mode, case-sensitive or case-insensitive matching (simple Unicode case folding: é matches É, while ß does not match ss), and replacing all matches or only the first. In regex mode, $1 and ${name} expand capture groups, $$ is a literal $, a single $ before a non-name character stays literal, and unknown group references are errors. In plain text mode $1 and ${name} are literal characters. An empty Find is an error.",
    "icon": "a-b",
    "name": "Replace",
    "subclass": "Edit",
@@ -711,33 +711,33 @@
     "default": true,
     "description": "Match letter case strictly.",
     "kind": "bool",
-    "label": "Match Case",
+    "label": null,
     "name": "match_case",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Match Case"
+    "text": "Match case"
    },
    {
     "datatype": "bool",
     "default": false,
     "description": "Let ^ and $ match the start and end of each line.",
     "kind": "bool",
-    "label": "Multi-Line",
+    "label": null,
     "name": "multi_line",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Multi-Line"
+    "text": "Multi-line"
    },
    {
     "datatype": "bool",
     "default": false,
     "description": "Let . match line break characters as well.",
     "kind": "bool",
-    "label": "Dot Matches Line Breaks",
+    "label": null,
     "name": "dot_matches_newline",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Dot Matches Line Breaks"
+    "text": "Dot matches line breaks"
    },
    {
     "datatype": "int",
@@ -745,7 +745,7 @@
     "default": 1000,
     "description": "Maximum number of whole matches to collect. Status reports when the limit is reached.",
     "kind": "int",
-    "label": "Match Limit",
+    "label": "Match limit",
     "maximum": 10000000,
     "minimum": 1,
     "name": "limit",
@@ -861,7 +861,7 @@
     "grep"
    ],
    "class": "Text",
-   "description": "Matches a regular expression against text using Rust's linear-time regex engine (with default size limits). Returns whether any match was found, the list of whole matches (up to Match Limit), and the capture groups of the first match (unmatched optional groups are empty values). An empty pattern waits for a pattern. Invalid patterns fail with a plain-English message and position.",
+   "description": "Matches a regular expression against text using Rust's linear-time regex engine (with default size limits). Returns whether any match was found, the list of whole matches (up to Match limit), and the capture groups of the first match (unmatched optional groups are empty values). An empty pattern waits for a pattern. Invalid patterns fail with a plain-English message and position.",
    "icon": "search",
    "name": "Regex Match",
    "subclass": "Match",
@@ -903,7 +903,7 @@
      "type": "bool"
     },
     {
-     "description": "List of whole matches, capped at Match Limit.",
+     "description": "List of whole matches, capped at Match limit.",
      "name": "matches",
      "streams": false,
      "type": "list"
@@ -1386,11 +1386,11 @@
     "default": false,
     "description": "Replace inner runs of Unicode blank space with a single ASCII space.",
     "kind": "bool",
-    "label": "Collapse Inner Blank Space",
+    "label": null,
     "name": "collapse_whitespace",
     "persisted": true,
     "role": "INTERNAL",
-    "text": "Collapse Inner Blank Space"
+    "text": "Collapse inner blank space"
    },
    {
     "datatype": "string",
@@ -1712,7 +1712,7 @@
     "default": "none",
     "description": "Character inserted between groups of three integer digits.",
     "kind": "choice",
-    "label": "Thousands Separator",
+    "label": "Thousands separator",
     "name": "thousands_sep",
     "options": [
      {
@@ -1748,9 +1748,9 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "dot",
-    "description": "Character placed between integer and fractional digits. Cannot match Thousands Separator.",
+    "description": "Character placed between integer and fractional digits. Cannot match Thousands separator.",
     "kind": "choice",
-    "label": "Decimal Sign",
+    "label": "Decimal sign",
     "name": "decimal_sep",
     "options": [
      {
@@ -1773,7 +1773,7 @@
     "default": 0,
     "description": "Minimum total width, padded with leading zeros after any minus sign.",
     "kind": "int",
-    "label": "Minimum Width",
+    "label": "Minimum width",
     "maximum": 1000,
     "minimum": 0,
     "name": "min_width",
@@ -1852,7 +1852,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Thousands Separator and Decimal Sign cannot both be ','.",
+    "error": "Thousands separator and Decimal sign cannot both be ','.",
     "facts": {},
     "inputs": {
      "number": 12.34
@@ -1880,7 +1880,7 @@
     "stringify"
    ],
    "class": "Text",
-   "description": "Formats an integer or floating-point number as text with configurable decimals (-1 = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot or comma), and minimum zero-padded width. With Decimals set to -1, whole floats omit trailing .0 and values from 1e-7 up to (not including) 1e21 are written with all digits so thousands separators apply; exponent notation is used beyond that range. Integers up to 64 bits remain exact. Choosing the same character for Thousands Separator and Decimal Sign is an error.",
+   "description": "Formats an integer or floating-point number as text with configurable decimals (-1 = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot or comma), and minimum zero-padded width. With Decimals set to -1, whole floats omit trailing .0 and values from 1e-7 up to (not including) 1e21 are written with all digits so thousands separators apply; exponent notation is used beyond that range. Integers up to 64 bits remain exact. Choosing the same character for Thousands separator and Decimal sign is an error.",
    "icon": "decimal",
    "name": "Number to Text",
    "subclass": "Convert",
@@ -1934,7 +1934,7 @@
     "default": "auto",
     "description": "Decimal sign to expect. Automatic refuses ambiguous inputs such as \"1,234\" and asks you to pick Dot or Comma.",
     "kind": "choice",
-    "label": "Decimal Sign",
+    "label": "Decimal sign",
     "name": "decimal_sep",
     "options": [
      {
@@ -1962,7 +1962,7 @@
     "default": "error",
     "description": "What to do when the text is not a valid number.",
     "kind": "choice",
-    "label": "If Not a Number",
+    "label": "If not a number",
     "name": "on_error",
     "options": [
      {
@@ -2044,7 +2044,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "'1,234' is ambiguous because ',' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,).",
+    "error": "'1,234' is ambiguous because ',' could be a decimal sign or a thousands separator. Set Decimal sign to Dot (.) or Comma (,).",
     "facts": {},
     "inputs": {
      "text": "1,234"
@@ -2053,7 +2053,7 @@
      "decimal_sep": "auto",
      "on_error": "error"
     },
-    "title": "Ambiguous input in automatic mode fails naming Decimal Sign"
+    "title": "Ambiguous input in automatic mode fails naming Decimal sign"
    }
   ],
   "execution": "threaded",
@@ -2071,7 +2071,7 @@
     "convert number"
    ],
    "class": "Text",
-   "description": "Parses text into an integer (exact up to 64 bits) or a floating-point number. Accepts leading and trailing blank space, +, -, and the minus sign (−, U+2212), exponents, and correctly placed thousands separators (comma, dot, space, no-break space, narrow no-break space, thin space, apostrophe, and typographic apostrophe; one separator kind per number). Finite-looking numbers that overflow floating-point range fail as too large; only written inf or infinity gives infinity. Automatic mode refuses ambiguous single-separator inputs like \"1,234\" and reports which Decimal Sign setting to choose. Invalid text either fails (default) or returns no value.",
+   "description": "Parses text into an integer (exact up to 64 bits) or a floating-point number. Accepts leading and trailing blank space, +, -, and the minus sign (−, U+2212), exponents, and correctly placed thousands separators (comma, dot, space, no-break space, narrow no-break space, thin space, apostrophe, and typographic apostrophe; one separator kind per number). Finite-looking numbers that overflow floating-point range fail as too large; only written inf or infinity gives infinity. Automatic mode refuses ambiguous single-separator inputs like \"1,234\" and reports which Decimal sign setting to choose. Invalid text either fails (default) or returns no value.",
    "icon": "number-123",
    "name": "Text to Number",
    "subclass": "Convert",

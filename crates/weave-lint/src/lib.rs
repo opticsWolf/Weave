@@ -30,6 +30,7 @@ use weave_core::declaration::{
     is_extension_control_kind, is_valid_control_kind,
 };
 
+pub mod bundled_style;
 pub mod examples;
 pub use examples::{bundled_catalog, run_examples, run_examples_with};
 
@@ -98,6 +99,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
+    ("WL139", Severity::Warning, "a port type name is registered by two different owners or crates"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL131", Severity::Warning, "a control view with an unknown format, part, shape or property"),
     ("WL132", Severity::Error, "a control view that names a missing control, or one of the wrong kind"),
@@ -113,8 +115,24 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL152", Severity::Warning, "two nodes in a set show the same name"),
     ("WL153", Severity::Warning, "a bundled kind ends in Node, or its texts name NumPy, Polars or Python"),
     ("WL154", Severity::Warning, "a declaration's meta holds an unknown field that would be dropped"),
+    ("WL155", Severity::Warning, "meta.icon names an icon not found in weave/resources/node_icons"),
+    ("WL156", Severity::Warning, "a user-facing text uses a type identifier instead of its display name"),
+    ("WL157", Severity::Warning, "an input for y appears before the matching input for x"),
+    (
+        "WL158",
+        Severity::Warning,
+        "a numbered input counts from 0 beside a label or description counting from 1",
+    ),
+    ("WL159", Severity::Warning, "a checkbox repeats the same words in both label and text"),
     ("WL160", Severity::Error, "unknown execution mode"),
+    ("WL161", Severity::Warning, "a status display does not have the label \"Status\""),
+    (
+        "WL162",
+        Severity::Warning,
+        "a control label or checkbox text is in Title Case instead of sentence case",
+    ),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
+    ("WL171", Severity::Warning, "a bundled declaration has no state.signature"),
     ("WL180", Severity::Warning, "an unknown capability"),
     ("WL181", Severity::Error, "effects contradict capabilities"),
     ("WL190", Severity::Error, "an example names a port or control the node does not have"),
@@ -125,6 +143,8 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL201", Severity::Error, "an example failed to compute"),
     ("WL202", Severity::Error, "an example output differs from the expected value"),
     ("WL203", Severity::Error, "an example names a kind with no native kernel"),
+    ("WL204", Severity::Warning, "a chart display example output fails the strict chart reader"),
+    ("WL205", Severity::Warning, "an example error text is over 300 characters or repeats a long input"),
     ("WL501", Severity::Warning, "a class in the state manifest has no declaration"),
     ("WL502", Severity::Error, "saved state changed shape without a state_api bump"),
     ("WL503", Severity::Error, "state_api differs from the state manifest"),
@@ -142,8 +162,10 @@ pub struct Options {
     /// Port type names the registry knows; `None` skips the check.
     pub known_types: Option<HashSet<String>>,
     /// Agreed bundled classes and groups (`weave_lint/node_classes.json`).
-    /// When `Some`, WL151 and WL153 run.
+    /// When `Some`, WL151, WL153, and bundled style rules run.
     pub classes: Option<BTreeMap<String, Vec<String>>>,
+    /// Override directory for `WL155` icon checks (`weave/resources/node_icons`).
+    pub icons_dir: Option<std::path::PathBuf>,
 }
 
 /// Parse an agreed class/group list (`{"version": 1, "classes": {...}}` or
@@ -707,26 +729,33 @@ fn structure(cx: &mut Ctx<'_>) {
                 format!("structure.keys[{i}]"),
                 format!("structure key {key:?} is not a declared input or control"),
             );
+            cx.fix("rename it to a declared input or control name, or remove it from structure.keys");
         }
     }
     let markers = d.controls.iter().filter(|c| c.kind == "dynamic").count();
     if markers > 1 {
         cx.add("WL140", Severity::Error, "controls", "more than one dynamic marker");
+        cx.fix("keep a single {\"kind\": \"dynamic\"} control where the generated rows appear");
     }
     if d.structure.dynamic && d.structure.keys.is_empty() {
         cx.add("WL140", Severity::Error, "structure", "a dynamic node with no structure keys");
+        cx.fix("list the inputs or controls that change the node's shape in structure.keys");
     }
     if !d.structure.keys.is_empty() && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "structure", "structure keys on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or clear structure.keys");
     }
     if markers > 0 && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "controls", "a dynamic marker on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or remove the {\"kind\": \"dynamic\"} control");
     }
     if !d.structure.facts.is_empty() && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "structure.facts", "structure facts on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or remove structure.facts");
     }
-    if d.structure.shape_doc.is_some() && !d.structure.dynamic {
+    if d.structure.shape_doc.as_deref().is_some_and(|s| !s.trim().is_empty()) && !d.structure.dynamic {
         cx.add("WL140", Severity::Error, "structure.shape_doc", "a shape_doc on a node that is not dynamic");
+        cx.fix("set structure.dynamic to true, or clear structure.shape_doc");
     }
     let mut seen = HashSet::new();
     for (i, fact) in d.structure.facts.iter().enumerate() {
@@ -844,7 +873,8 @@ fn port_value_fits(ty: &str, value: &J) -> bool {
         "bool" => value.is_boolean(),
         "string" | "str" | "text" | "filepath" | "dirpath" | "pathbase" => value.is_string(),
         "list" | "dirpath_list" => value.is_array(),
-        "dict" | "json" | "dataframe" | "file_permissions" => value.is_object() || value.is_array(),
+        "dict" => value.is_object(),
+        "json" | "dataframe" | "file_permissions" => value.is_object() || value.is_array(),
         "ndarray" => value.is_array() || value.is_number() || value.get("__array__").is_some(),
         _ => true,
     }
@@ -948,6 +978,7 @@ fn meta(cx: &mut Ctx<'_>) {
             }
         }
         bundled_naming(cx);
+        bundled_style::check(cx.decl, cx.opts, &mut cx.out);
     }
 }
 
@@ -1040,6 +1071,7 @@ fn state(cx: &mut Ctx<'_>) {
     let d = cx.decl;
     if d.state.api < 1 {
         cx.add("WL170", Severity::Error, "state.api", format!("state api {} is below 1", d.state.api));
+        cx.fix("set state.api to 1 or higher");
     }
     if !d.state.signature.is_empty() {
         let actual = d.signature();
@@ -1050,7 +1082,7 @@ fn state(cx: &mut Ctx<'_>) {
                 "state.signature",
                 format!("the signature {} is not this declaration's ({actual})", d.state.signature),
             );
-            cx.fix("emit the declaration again");
+            cx.fix(format!("update state.signature to \"{actual}\" (or emit the declaration again)"));
         }
     }
 }
@@ -1167,6 +1199,22 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         }
         let is_error_example = obj.get("error").is_some_and(J::is_string);
+        let active_decl = if dynamic { crate::examples::active_declaration(d, obj).ok() } else { None };
+        let (eff_inputs, eff_outputs, eff_params, allow_unknown) = if let Some(ref active) = active_decl {
+            (
+                active.inputs.iter().map(|p| (p.name.as_str(), p)).collect::<HashMap<_, _>>(),
+                active.outputs.iter().map(|p| (p.name.as_str(), p)).collect::<HashMap<_, _>>(),
+                active
+                    .controls
+                    .iter()
+                    .filter(|c| c.is_value())
+                    .filter_map(|c| Some((c.name.as_deref()?, c)))
+                    .collect::<HashMap<_, _>>(),
+                false,
+            )
+        } else {
+            (inputs.clone(), outputs.clone(), params.clone(), dynamic)
+        };
         let check_port_map = |cx: &mut Ctx<'_>,
                               part: &str,
                               ports: &HashMap<&str, &weave_core::declaration::PortDecl>,
@@ -1192,7 +1240,7 @@ fn examples(cx: &mut Ctx<'_>) {
                             format!("{label} {key:?} is {}, got {value}", port.datatype),
                         );
                     }
-                } else if !dynamic {
+                } else if !allow_unknown {
                     cx.add(
                         "WL190",
                         Severity::Error,
@@ -1203,7 +1251,7 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         };
         if let Some(values) = obj.get("inputs") {
-            check_port_map(cx, "inputs", &inputs, values);
+            check_port_map(cx, "inputs", &eff_inputs, values);
         }
         if let Some(values) = obj.get("params") {
             let Some(params_obj) = values.as_object() else {
@@ -1212,11 +1260,11 @@ fn examples(cx: &mut Ctx<'_>) {
             };
             for (key, value) in params_obj {
                 let loc = format!("examples[{i}].params.{key}");
-                if let Some(control) = params.get(key.as_str()) {
+                if let Some(control) = eff_params.get(key.as_str()) {
                     if !is_error_example && let Err(why) = control_value_fits(control, value) {
                         cx.add("WL191", Severity::Error, &loc, format!("param {key:?} {why}"));
                     }
-                } else if !dynamic {
+                } else if !allow_unknown {
                     cx.add(
                         "WL190",
                         Severity::Error,
@@ -1227,7 +1275,7 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         }
         if let Some(values) = obj.get("outputs") {
-            check_port_map(cx, "outputs", &outputs, values);
+            check_port_map(cx, "outputs", &eff_outputs, values);
         }
     }
 }
@@ -1406,6 +1454,40 @@ pub fn check_docs(decls: &[Declaration], baseline: &J, opts: &Options) -> Result
     Ok(findings)
 }
 
+/// Check `(owner, type_name)` registrations for duplicate port type names
+/// across crates or declarations (case-insensitive, `WL139`).
+pub fn check_duplicate_type_names(registrations: &[(String, String)], opts: &Options) -> Vec<Finding> {
+    let mut seen: HashMap<String, (&str, &str)> = HashMap::new();
+    let mut out = Vec::new();
+    for (owner, name) in registrations {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(&(first_owner, first_name)) = seen.get(&key) {
+            if first_owner != owner {
+                out.push(Finding {
+                    rule: "WL139".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: owner.clone(),
+                    location: format!("types.{name}"),
+                    message: format!(
+                        "type name {name:?} is already registered by {first_owner} (as {first_name:?})"
+                    ),
+                    fix: Some(
+                        "use a distinct type name or reuse the existing shared type so nodes do not connect and reject each other's values"
+                            .into(),
+                    ),
+                });
+            }
+        } else {
+            seen.insert(key, (owner.as_str(), name.as_str()));
+        }
+    }
+    out
+}
+
 /// Check a set of declarations: each one, each kind once, and each shown name once.
 pub fn lint_all(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -1473,13 +1555,19 @@ pub fn check_manifest(manifest: &J, decls: &[Declaration], opts: &Options) -> Re
     for (kind, entry) in classes {
         let loc = format!("manifest.classes.{kind}");
         let Some(decl) = by_kind.get(kind.as_str()) else {
+            let suite_note = entry
+                .get("suite")
+                .and_then(J::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" (suite {s})"))
+                .unwrap_or_default();
             out.push(finding(
                 "WL501",
                 Severity::Warning,
                 kind,
                 loc,
-                format!("{kind} is in the state manifest but emitted no declaration"),
-                Some("remove it from the manifest if the class is gone, or check its plugin loads"),
+                format!("{kind}{suite_note} is in the state manifest but was not in the checked declarations"),
+                Some("remove it from the manifest if retired, load its plugin, or pass all declarations when checking a subset"),
             ));
             continue;
         };
@@ -1893,6 +1981,37 @@ mod tests {
     }
 
     #[test]
+    fn wl140_ignores_empty_shape_doc_and_wl170_wl501_give_clear_fixes() {
+        let mut d = clean();
+        d.structure.shape_doc = Some(String::new());
+        d.state.signature = d.signature();
+        assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r == "WL140"));
+
+        d.structure.shape_doc = Some("   ".into());
+        assert!(!rules(&lint(&d, &Options::default())).iter().any(|r| r == "WL140"));
+
+        d.structure.shape_doc = Some("One port per axis.".into());
+        let wl140 = lint(&d, &Options::default());
+        let f140 = wl140.iter().find(|f| f.rule == "WL140").unwrap();
+        assert!(f140.fix.as_deref().is_some_and(|s| s.contains("shape_doc")), "{f140:?}");
+
+        d.structure.shape_doc = None;
+        d.state.api = 0;
+        d.state.signature = "sha256:bad".into();
+        let wl170: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL170").collect();
+        assert_eq!(wl170.len(), 2, "{wl170:#?}");
+        assert!(wl170.iter().all(|f| f.fix.is_some()), "{wl170:#?}");
+        assert!(wl170[1].fix.as_deref().unwrap().contains(&d.signature()), "{wl170:#?}");
+
+        let manifest = json!({"version": 2, "classes": {"OldNode": {"state_api": 1, "suite": "my.plugin"}}});
+        let m_findings = check_manifest(&manifest, &[], &Options::default()).unwrap();
+        assert_eq!(m_findings.len(), 1);
+        assert_eq!(m_findings[0].rule, "WL501");
+        assert!(m_findings[0].message.contains("my.plugin"), "{m_findings:?}");
+        assert!(m_findings[0].fix.as_deref().is_some_and(|s| s.contains("subset")), "{m_findings:?}");
+    }
+
+    #[test]
     fn structure_types_and_a_stale_signature_are_checked() {
         let mut d = clean();
         d.structure = StructureDecl { keys: vec!["nope".into()], dynamic: true, ..Default::default() };
@@ -2143,6 +2262,37 @@ mod tests {
     }
 
     #[test]
+    fn wl191_rejects_list_as_dict_and_checks_dynamic_input_ports() {
+        assert!(!port_value_fits("dict", &json!([1, 2, 3])));
+        assert!(port_value_fits("dict", &json!({"a": 1})));
+
+        // Dynamic bundled node `JoinText` has dynamic input ports `part_0`, `part_1`, ...
+        let catalog = bundled_catalog();
+        let mut decl = catalog.get("JoinText").expect("JoinText is bundled").declaration.clone();
+        decl.examples = vec![json!({
+            "title": "bad dynamic port",
+            "facts": {"count": 2},
+            "inputs": {"part_0": "ok", "part_1": "ok", "part_99": "nope"},
+            "outputs": {"text": "ok"}
+        })];
+        decl.state.signature = decl.signature();
+        let got = rules(&lint(&decl, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL190"), "{got:?}");
+
+        // Dynamic bundled node `MultiFloat` has dynamic output ports `float_0`, ... of type float.
+        let mut multi = catalog.get("MultiFloat").expect("MultiFloat is bundled").declaration.clone();
+        multi.examples = vec![json!({
+            "title": "wrong type on dynamic port",
+            "facts": {"count": 2},
+            "inputs": {},
+            "outputs": {"float_0": "not a number"}
+        })];
+        multi.state.signature = multi.signature();
+        let got = rules(&lint(&multi, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL191"), "{got:?}");
+    }
+
+    #[test]
     fn the_documentation_ratchet_only_shrinks() {
         let d = clean();
         let gaps = doc_gaps(&d);
@@ -2274,6 +2424,30 @@ mod tests {
 
         d.meta.subclass = Some("Text".into());
         assert!(lint(&d, &opts).is_empty());
+    }
+
+    #[test]
+    fn wl139_flags_duplicate_type_names_across_owners() {
+        let dup = check_duplicate_type_names(
+            &[("weave-core".into(), "DataFrame".into()), ("my-plugin".into(), "dataframe".into())],
+            &Options::default(),
+        );
+        assert_eq!(dup.len(), 1, "{dup:#?}");
+        assert_eq!(dup[0].rule, "WL139");
+        assert_eq!(dup[0].severity, Severity::Warning);
+
+        // Same owner re-registering idempotently or distinct names -> clean.
+        assert!(
+            check_duplicate_type_names(
+                &[
+                    ("weave-core".into(), "DataFrame".into()),
+                    ("weave-core".into(), "DataFrame".into()),
+                    ("my-plugin".into(), "CustomTable".into()),
+                ],
+                &Options::default(),
+            )
+            .is_empty()
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value as J};
 use weave_core::array::{Array, Complex32, Complex64, DType};
+use weave_core::chart::ChartData;
 use weave_core::declaration::Declaration;
 use weave_core::engine::convert_input_value;
 use weave_core::kernels::{Catalog, Entry};
@@ -36,7 +37,59 @@ pub fn bundled_catalog() -> Catalog {
     catalog
 }
 
-fn facility_finding(opts: &Options, kind: &str, location: String, rule: &str, message: String) -> Finding {
+const MAX_ERROR_CHARS: usize = 300;
+const LONG_INPUT_CHARS: usize = 50;
+
+fn check_error_text(
+    err: &str,
+    example: &Map<String, J>,
+    decl: &Declaration,
+    at: &str,
+    opts: &Options,
+    out: &mut Vec<Finding>,
+) {
+    let err_len = err.chars().count();
+    if err_len > MAX_ERROR_CHARS {
+        out.push(Finding {
+            rule: "WL205".into(),
+            severity: Severity::Warning,
+            plugin: opts.plugin.clone(),
+            kind: decl.kind.clone(),
+            location: at.to_string(),
+            message: format!("error text is {err_len} characters long (limit: {MAX_ERROR_CHARS})"),
+            fix: Some("shorten the error message and summarize or truncate long values".into()),
+        });
+    }
+    for section in ["inputs", "params"] {
+        let Some(map) = example.get(section).and_then(J::as_object) else { continue };
+        for (key, val) in map {
+            let Some(text) = val.as_str() else { continue };
+            let len = text.chars().count();
+            if len >= LONG_INPUT_CHARS && err.contains(text) {
+                out.push(Finding {
+                    rule: "WL205".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: decl.kind.clone(),
+                    location: at.to_string(),
+                    message: format!("error text repeats long {section} value {key:?} ({len} characters)"),
+                    fix: Some(
+                        "truncate or describe the input instead of echoing it verbatim in errors".into(),
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn facility_finding(
+    opts: &Options,
+    kind: &str,
+    location: String,
+    rule: &str,
+    message: String,
+    fix: Option<&str>,
+) -> Finding {
     Finding {
         rule: rule.into(),
         severity: Severity::Error,
@@ -44,7 +97,7 @@ fn facility_finding(opts: &Options, kind: &str, location: String, rule: &str, me
         kind: kind.into(),
         location,
         message,
-        fix: None,
+        fix: fix.map(str::to_string),
     }
 }
 
@@ -83,6 +136,7 @@ pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Option
                         "{} has examples, but no native kernel of that kind is in the catalog",
                         decl.kind
                     ),
+                    Some("register the kernel in the bundled catalog, or omit --run-examples for external plugins"),
                 ));
             }
             continue;
@@ -141,7 +195,14 @@ fn run_one(
     let mut out = Vec::new();
     let at = format!("examples[{index}]");
     let Some(example_obj) = example.as_object() else {
-        out.push(facility_finding(opts, &decl.kind, at, "WL201", "an example is an object".into()));
+        out.push(facility_finding(
+            opts,
+            &decl.kind,
+            at,
+            "WL201",
+            "an example is an object".into(),
+            Some("write the example as a JSON object with inputs, params, and outputs or error"),
+        ));
         return out;
     };
     let tolerance = match example_obj.get("tolerance") {
@@ -155,6 +216,7 @@ fn run_one(
                     format!("{at}.tolerance"),
                     "WL201",
                     format!("tolerance {v} is not a non-negative number"),
+                    Some("set tolerance to a finite number >= 0, or remove it"),
                 ));
                 return out;
             }
@@ -170,6 +232,7 @@ fn run_one(
                 format!("{at}.error"),
                 "WL201",
                 format!("error {other} is not a string"),
+                Some("set error to the expected error message string"),
             ));
             return out;
         }
@@ -183,10 +246,12 @@ fn run_one(
                     at,
                     "WL202",
                     format!("expected error {want_err:?}, got outputs {outputs:?}"),
+                    Some("fix the node to return that error, or update the example to expect outputs"),
                 ));
             }
             Err(why) => {
                 let got = why.strip_prefix("kernel error: ").unwrap_or(&why);
+                check_error_text(got, example_obj, decl, &at, opts, &mut out);
                 if got != want_err {
                     out.push(facility_finding(
                         opts,
@@ -194,6 +259,7 @@ fn run_one(
                         at,
                         "WL202",
                         format!("expected error {want_err:?}, got {got:?}"),
+                        Some("update the example's expected error text, or fix the node's error message"),
                     ));
                 }
             }
@@ -203,7 +269,16 @@ fn run_one(
     let outputs = match compute_example(decl, entry, types, example_obj) {
         Ok(outputs) => outputs,
         Err(why) => {
-            out.push(facility_finding(opts, &decl.kind, at, "WL201", why));
+            let got = why.strip_prefix("kernel error: ").unwrap_or(&why);
+            check_error_text(got, example_obj, decl, &at, opts, &mut out);
+            out.push(facility_finding(
+                opts,
+                &decl.kind,
+                at,
+                "WL201",
+                why,
+                Some("fix the node error or add \"error\" to the example if failing is expected"),
+            ));
             return out;
         }
     };
@@ -214,6 +289,7 @@ fn run_one(
             format!("{at}.outputs"),
             "WL201",
             "an example needs an outputs object".into(),
+            Some("add an \"outputs\" object, or an \"error\" string for an error example"),
         ));
         return out;
     };
@@ -224,9 +300,12 @@ fn run_one(
             format!("{at}.outputs"),
             "WL201",
             "an example's outputs is an object".into(),
+            Some("set \"outputs\" to a JSON object keyed by output port name"),
         ));
         return out;
     };
+    let has_chart_display =
+        decl.controls.iter().any(|c| c.kind == "display" && c.format.as_deref() == Some("chart"));
     for (name, want) in expected {
         let got = outputs.get(name).cloned().unwrap_or(Value::None);
         if let Some(why) = differ(want, &got, tolerance) {
@@ -236,10 +315,56 @@ fn run_one(
                 format!("{at}.outputs.{name}"),
                 "WL202",
                 format!("output {name:?} differs: {why}"),
+                Some("fix the node's calculation or update the example's expected output"),
             ));
+        }
+        if has_chart_display && name == "chart" {
+            if !want.is_null()
+                && let Err(why) = ChartData::parse(want)
+            {
+                out.push(Finding {
+                    rule: "WL204".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: decl.kind.clone(),
+                    location: format!("{at}.outputs.{name}"),
+                    message: format!("expected chart output is invalid: {why}"),
+                    fix: Some("fix the example's chart object to match ChartData::parse".into()),
+                });
+            }
+            if !got.is_none()
+                && let Some(got_json) = got.to_json()
+                && let Err(why) = ChartData::parse(&got_json)
+            {
+                out.push(Finding {
+                    rule: "WL204".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: decl.kind.clone(),
+                    location: format!("{at}.outputs.{name}"),
+                    message: format!("actual chart output from node is invalid: {why}"),
+                    fix: Some(
+                        "fix the node to emit a valid chart dictionary accepted by ChartData::parse".into(),
+                    ),
+                });
+            }
         }
     }
     out
+}
+
+/// Return the active declaration for *example*: for a dynamic bundled kind,
+/// its structure is computed from the example's `facts` and spliced into *decl*.
+pub(crate) fn active_declaration(
+    decl: &Declaration,
+    example: &Map<String, J>,
+) -> Result<Declaration, String> {
+    if !decl.structure.dynamic {
+        return Ok(decl.clone());
+    }
+    let facts = facts_json(decl, example);
+    let structure = structure_json(&decl.kind, &facts)?;
+    weave_stdlib::splice(decl, &structure).map_err(|e| format!("structure splice: {e}"))
 }
 
 fn compute_example(
@@ -248,13 +373,7 @@ fn compute_example(
     types: &TypeRegistry,
     example: &Map<String, J>,
 ) -> Result<ValueMap, String> {
-    let facts = facts_json(decl, example);
-    let active: Declaration = if decl.structure.dynamic {
-        let structure = structure_json(&decl.kind, &facts)?;
-        weave_stdlib::splice(decl, &structure).map_err(|e| format!("structure splice: {e}"))?
-    } else {
-        decl.clone()
-    };
+    let active = active_declaration(decl, example)?;
     let spec = active.to_spec();
     let mut inputs = ValueMap::new();
     for param in &spec.params {
@@ -638,5 +757,102 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "kernel error: Values needs an array, got text.");
+    }
+
+    #[test]
+    fn wl204_validates_chart_display_outputs_with_strict_chart_reader() {
+        use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
+        struct BadChart;
+        impl Kernel for BadChart {
+            fn compute(&mut self, _: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+                Ok(KernelOutput::Map(
+                    [(
+                        "chart".to_string(),
+                        Value::from_json(
+                            &json!({"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]}),
+                        ),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ))
+            }
+        }
+        let decl: Declaration = serde_json::from_value(json!({
+            "format": weave_core::declaration::FORMAT,
+            "kind": "BadChart",
+            "language": "rust",
+            "provider": "native",
+            "controls": [{"kind": "display", "name": "chart_view", "role": "DISPLAY", "format": "chart"}],
+            "ports": {"inputs": [], "outputs": [{"name": "chart", "type": "dict", "description": ""}]},
+            "examples": [{
+                "title": "invalid chart",
+                "outputs": {"chart": {"type": "line", "series": [{"name": "a", "x": [1], "y": [1, 2]}]}}
+            }]
+        }))
+        .unwrap();
+        let mut catalog = Catalog::builtin();
+        catalog.add(Entry::new("BadChart", decl.clone(), || Box::new(BadChart)));
+        let found = run_examples_with(&[decl], &catalog, &Options::default());
+        let wl204: Vec<_> = found.iter().filter(|f| f.rule == "WL204").collect();
+        assert_eq!(wl204.len(), 2, "{found:#?}");
+        assert!(wl204.iter().all(|f| f.severity == Severity::Warning));
+        assert!(wl204.iter().any(|f| f.message.contains("expected chart output")));
+        assert!(wl204.iter().any(|f| f.message.contains("actual chart output")));
+
+        // Valid bundled charts pass with zero WL204 findings.
+        let bundled = bundled_catalog();
+        let line = bundled.get("LineChart").expect("LineChart is bundled").declaration.clone();
+        let ok = run_examples_with(&[line], &bundled, &Options::default());
+        assert!(ok.iter().all(|f| f.rule != "WL204"), "{ok:#?}");
+    }
+
+    #[test]
+    fn wl205_flags_long_or_echoed_error_texts_and_allows_short_ones() {
+        use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
+        struct EchoErr;
+        impl Kernel for EchoErr {
+            fn compute(&mut self, inputs: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+                let s = inputs.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                Err(KernelError::new(format!("Bad value: {s}")))
+            }
+        }
+        let long_input = "x".repeat(60);
+        let decl: Declaration = serde_json::from_value(json!({
+            "format": weave_core::declaration::FORMAT,
+            "kind": "EchoErr",
+            "language": "rust",
+            "provider": "native",
+            "ports": {"inputs": [{"name": "text", "type": "string", "description": ""}], "outputs": []},
+            "examples": [
+                {"title": "echoed", "inputs": {"text": long_input}, "error": format!("Bad value: {long_input}")},
+                {"title": "short", "inputs": {"text": "abc"}, "error": "Bad value: abc"}
+            ]
+        }))
+        .unwrap();
+        let mut catalog = Catalog::builtin();
+        catalog.add(Entry::new("EchoErr", decl.clone(), || Box::new(EchoErr)));
+        let found = run_examples_with(&[decl], &catalog, &Options::default());
+        let wl205: Vec<_> = found.iter().filter(|f| f.rule == "WL205").collect();
+        assert_eq!(wl205.len(), 1, "{found:#?}");
+        assert!(wl205[0].message.contains("repeats long inputs value \"text\""), "{wl205:?}");
+
+        let mut too_long = Vec::new();
+        let dummy: Declaration = serde_json::from_value(json!({
+            "format": weave_core::declaration::FORMAT,
+            "kind": "LongErr",
+            "language": "rust",
+            "provider": "native"
+        }))
+        .unwrap();
+        check_error_text(
+            &"e".repeat(301),
+            &Map::new(),
+            &dummy,
+            "examples[0]",
+            &Options::default(),
+            &mut too_long,
+        );
+        assert_eq!(too_long.len(), 1);
+        assert!(too_long[0].message.contains("301 characters"), "{too_long:?}");
     }
 }

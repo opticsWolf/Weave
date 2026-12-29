@@ -46,7 +46,7 @@ pub fn clamp_dims(v: &Value) -> usize {
 
 /// Extra series count for `LineChart`, held to `0..=7`.
 pub fn clamp_extra_series(v: &Value) -> usize {
-    weave_stdlib::py::int_for("Extra Series", v).map(|n| n.clamp(0, MAX_EXTRA_SERIES)).unwrap_or(0) as usize
+    weave_stdlib::py::int_for("Extra series", v).map(|n| n.clamp(0, MAX_EXTRA_SERIES)).unwrap_or(0) as usize
 }
 
 /// `np.ndim(A)` held to at least 1, 1 when it cannot be read.
@@ -184,7 +184,8 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                     }),
                     int_control(&format!("idx_{d}"), &format!("Dim {d} Index"), 0, -size, (size - 1).max(0), when),
                     int_control(&format!("start_{d}"), &format!("Dim {d} Start"), 0, -size, size, slice),
-                    int_control(&format!("stop_{d}"), &format!("Dim {d} Stop"), size, -size, size, slice),
+                    // Exclusive stop needs -(size + 1) to reverse a full axis with a negative step.
+                    int_control(&format!("stop_{d}"), &format!("Dim {d} Stop"), size, -(size + 1), size, slice),
                     int_control(&format!("step_{d}"), &format!("Dim {d} Step"), 1, -size, size, slice),
                 ]);
             }

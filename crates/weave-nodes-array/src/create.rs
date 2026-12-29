@@ -581,7 +581,7 @@ fn to_float64(v: &Value, imag: bool) -> Result<Nd, String> {
     match v {
         Value::None => Ok(Nd::floats(vec![1], vec![0.0])),
         Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
-            let label = if imag { "Imag Fallback" } else { "Real Fallback" };
+            let label = if imag { "Imag fallback" } else { "Real fallback" };
             Ok(Nd::floats(vec![1], vec![weave_stdlib::py::float_for(label, v)?]))
         }
         Value::List(_) => {
@@ -719,9 +719,9 @@ impl Wave {
         Ok(Wave {
             kind: get_str(inputs, "signal_type", "sine"),
             freq: get_f64(inputs, "frequency", "Freq (Hz)", 1.0)?,
-            duty: get_f64(inputs, "duty_cycle", "Duty Cycle", 0.5)?,
+            duty: get_f64(inputs, "duty_cycle", "Duty cycle", 0.5)?,
             width: get_f64(inputs, "width", "Width (0-1)", 0.1)?,
-            f_end: get_f64(inputs, "f_end", "End Freq", 100.0)?,
+            f_end: get_f64(inputs, "f_end", "End freq", 100.0)?,
             amplitude: get_f64(inputs, "amplitude", "Amplitude", 1.0)?,
             offset: get_f64(inputs, "offset", "Offset", 0.0)?,
         })
@@ -846,15 +846,15 @@ pub struct SignalGenerator<const TWO_D: bool>;
 impl<const TWO_D: bool> SignalGenerator<TWO_D> {
     fn build(inputs: &ValueMap) -> Result<(Nd, Nd, String), String> {
         let wave = Wave::read(inputs)?;
-        let rows = if TWO_D { get_i64(inputs, "n_signals", "N Signals (Rows)", 8)? } else { 1 };
-        let n_label = if TWO_D { "N Samples (Cols)" } else { "N Samples" };
+        let rows = if TWO_D { get_i64(inputs, "n_signals", "N signals (rows)", 8)? } else { 1 };
+        let n_label = if TWO_D { "N samples (cols)" } else { "N samples" };
         let n = get_i64(inputs, "n_samples", n_label, 1000)?;
-        let sr = get_f64(inputs, "sample_rate", "Sample Rate", 1000.0)?;
+        let sr = get_f64(inputs, "sample_rate", "Sample rate", 1000.0)?;
         let t = linspace_f64(0.0, (n - 1) as f64 / sr, n)?;
-        let phase_label = if TWO_D { "Base Phase (rad)" } else { "Phase (rad)" };
+        let phase_label = if TWO_D { "Base phase (rad)" } else { "Phase (rad)" };
         let phase = get_f64(inputs, "phase", phase_label, 0.0)?;
         let phases: Vec<f64> = if TWO_D {
-            let shift = get_f64(inputs, "phase_shift_row", "Phase Shift/Row (rad)", 0.0)?;
+            let shift = get_f64(inputs, "phase_shift_row", "Phase shift/row (rad)", 0.0)?;
             (0..rows.max(0)).map(|r| phase + r as f64 * shift).collect()
         } else {
             vec![phase]

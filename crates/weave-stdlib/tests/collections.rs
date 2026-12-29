@@ -619,7 +619,7 @@ fn write_json_formats_arrays_tables_errors_and_saves_only_on_save_now() {
         &[("data", Value::str("café👋")), ("indent", Value::Int(0)), ("escape_non_ascii", Value::Bool(true))],
     );
     assert_eq!(o["text"], Value::str("\"caf\\u00e9\\ud83d\\udc4b\""));
-    // Writes ONLY on Save Now, atomically beside target.
+    // Writes ONLY on Save now, atomically beside target.
     let dir = temp_dir("write-json");
     let target = dir.join("nested").join("äöü.json");
     let target_s = target.to_string_lossy().into_owned();
@@ -638,7 +638,7 @@ fn write_json_formats_arrays_tables_errors_and_saves_only_on_save_now() {
     assert_eq!(o["text"], Value::str(r#"{"hello":"world"}"#));
     assert_eq!(o["saved_path"], Value::None);
     assert!(!target.exists());
-    // Press Save Now.
+    // Press Save now.
     let mut ui = Ui::new(ValueMap::new(), ValueMap::new());
     hooks.on_action("btn_save", &mut ui).unwrap();
     assert!(ui.effects().iter().any(|e| matches!(e, UiEffect::Execute)));

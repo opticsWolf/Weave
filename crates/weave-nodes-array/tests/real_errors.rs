@@ -418,7 +418,7 @@ fn array_errors_use_plain_type_names() {
     );
     assert_eq!(
         run_expect_err("SignalGenerator1D", &[("sample_rate", Value::list(vec![Value::Int(1)]))]),
-        "Sample Rate must be a number, got a list."
+        "Sample rate must be a number, got a list."
     );
 
     // Every error message label matches the control's visible declared label.

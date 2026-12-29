@@ -144,21 +144,55 @@ pub(crate) fn emit_matches<'a>(walker: &mut Walker<'a>, scope: &Scope<'a>, conte
     }
 }
 
-/// Check an expression parsed from a macro token stream (such as `vec![]`).
+/// Check an expression parsed from a macro token stream (such as `vec![]`
+/// or a closure written directly in macro arguments).
 pub(crate) fn check_owned_expr<'a>(walker: &mut Walker<'a>, expr: &syn::Expr, scope: &Scope<'a>) {
-    if let syn::Expr::Call(c) = expr
-        && let syn::Expr::Path(p) = &*c.func
-    {
-        let text = path_text(&p.path);
-        if ends_with(&text, "Err")
-            || ends_with(&text, "KernelError::new")
-            || ends_with(&text, "KernelError::cancelled")
-        {
-            for arg in &c.args {
-                emit_matches(walker, scope, "error", arg);
+    struct OwnedWl551<'w, 'a> {
+        walker: &'w mut Walker<'a>,
+        scope: &'w Scope<'a>,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for OwnedWl551<'_, '_> {
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(p) = &*c.func {
+                let text = path_text(&p.path);
+                if ends_with(&text, "Err")
+                    || ends_with(&text, "KernelError::new")
+                    || ends_with(&text, "KernelError::cancelled")
+                {
+                    for arg in &c.args {
+                        emit_matches(self.walker, self.scope, "error", arg);
+                    }
+                }
             }
+            syn::visit::visit_expr_call(self, c);
+        }
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            let method = m.method.to_string();
+            if matches!(method.as_str(), "map_err" | "ok_or" | "ok_or_else") {
+                for arg in &m.args {
+                    emit_matches(self.walker, self.scope, "error", arg);
+                }
+            } else if method == "display" && m.args.len() == 2 {
+                if let syn::Expr::Path(p) = &*m.receiver
+                    && let Some(id) = p.path.get_ident()
+                    && self.scope.ctx_names.contains(&id.to_string())
+                {
+                    emit_matches(self.walker, self.scope, "status", &m.args[1]);
+                }
+            } else if self.scope.flavor == TraitFlavor::Sdk
+                && method == "status"
+                && m.args.len() == 1
+                && let syn::Expr::Path(p) = &*m.receiver
+                && let Some(id) = p.path.get_ident()
+                && self.scope.ctx_names.contains(&id.to_string())
+            {
+                emit_matches(self.walker, self.scope, "status", &m.args[0]);
+            }
+            syn::visit::visit_expr_method_call(self, m);
         }
     }
+    let mut visitor = OwnedWl551 { walker, scope };
+    syn::visit::visit_expr(&mut visitor, expr);
 }
 
 /// Scan all non-test functions in *file* for WL551 error/status wording
