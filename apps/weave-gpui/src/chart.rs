@@ -6,7 +6,7 @@
 //! `lace_viz_gpui::px::PxStyle::from_theme`.
 //!
 //! We paint directly from pure `lace_viz::px` models and scales instead of
-//! wrapping `lace_viz_gpui::px::ChartView` because Lace v0.5.9 has five gaps:
+//! wrapping `lace_viz_gpui::px::ChartView` because Lace v0.5.10 has five gaps:
 //! 1. `ChartView::new` forces `LinePlot::set_interactive(true)`, so the mouse
 //!    wheel over a line chart stops propagation instead of zooming the canvas.
 //! 2. `LineModel::layout` and `LinePlot` drop non-finite points instead of

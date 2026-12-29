@@ -308,6 +308,8 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - Markdown Display's HTML output now uses Mordant instead of the `markdown`
   crate, keeping raw HTML escaped, bare web addresses as links, unclosed or
   invalid frontmatter as ordinary text, and dangerous link schemes dropped.
+- Weave uses Lace 0.5.10, where Markdown that starts with a malformed `---` block no
+  longer freezes the window, in the editor and in streamed text.
 
 ### Standard node names
 

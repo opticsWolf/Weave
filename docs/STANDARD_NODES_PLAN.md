@@ -395,3 +395,7 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | A checkbox shows its name twice, as label and as text ("Trim Parts" in Split Text) | L3 |
 | coordinator | missed problem | – | A status line without the label "Status" that the other nodes have (Logic nodes), and labels in Title Case beside labels in sentence case | L3 |
 | F1 | missed problem | – | Two crates give their own type the same type name ("DataFrame"), so nodes connect but refuse each other's value | L3 |
+| P1 | missed problem | WL191 | Example outputs of a `chart` display are not read with the strict chart reader (a node put out a chart its own reader refused) | L3 |
+| P1 | missed problem | – | "1 points": a number in front of a fixed plural | L3 |
+| coordinator | missed problem | – | Code only a test uses, kept by `cfg_attr(not(test), allow(dead_code))`: the test passes while the real path is broken | L3 |
+| coordinator | missed problem | – | A result without a limit: a node that hands the window a million bars, bins or points | L3 |
