@@ -1,0 +1,23 @@
+[package]
+name = "table-compare"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+description = "Compare Weave's table operations against Polars on random tables."
+
+# Standalone workspace so Polars never enters Weave's Cargo.lock or app build.
+[workspace]
+
+[dependencies]
+weave-core = { path = "../../crates/weave-core" }
+weave-nodes-table = { path = "../../crates/weave-nodes-table" }
+polars = { version = "0.55.2", default-features = false, features = [
+  "lazy",
+  "dtype-date",
+  "dtype-datetime",
+  "semi_anti_join",
+  "strings",
+  "concat_str",
+  "propagate_nans",
+] }

@@ -33,7 +33,7 @@ members = [
 # is a plugin set. The D0 agent-operability harness driver links Silk's crates
 # directly, so it is its own workspace (`tools/agent_eval/driver`, built with
 # `--manifest-path`), and its Silk tree never enters this lock.
-exclude = ["tools/agent_eval/driver"]
+exclude = ["tools/agent_eval/driver", "tools/table-compare"]
 # Headless default build: excludes `apps/weave-gpui` and `crates/weave-gpui-ext`
 # unless requested via `-p` / `--workspace`, so CI hosts without GUI system
 # libraries can still run `cargo check` / `cargo test` at the workspace root.
