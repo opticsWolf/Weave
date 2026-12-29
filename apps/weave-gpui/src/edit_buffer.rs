@@ -801,9 +801,67 @@ impl EditBuffer {
     }
 }
 
+/// Guard against an infinite loop in `yaml-peg 1.0.9`'s `string_quoted`,
+/// which lacks an EOF check when a YAML scalar opens `"` or `'` without a
+/// closing quote.
+fn has_unclosed_frontmatter_quote(yaml: &str) -> bool {
+    let bytes = yaml.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let at_scalar_start =
+            i == 0 || matches!(bytes[i - 1], b'\n' | b'\r' | b' ' | b'\t' | b':' | b'[' | b'{' | b',');
+        if b == b'#' && at_scalar_start {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if (b == b'"' || b == b'\'') && at_scalar_start {
+            let quote = b;
+            i += 1;
+            let mut closed = false;
+            while i < bytes.len() {
+                if quote == b'"' && bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if quote == b'\'' && bytes[i] == b'\'' && bytes.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return true;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether `text` may safely enable Mordant's `frontmatter` parser (skips it
+/// when a closed candidate contains an unclosed quote that would hang
+/// `yaml-peg 1.0.9`).
+fn allow_frontmatter(text: &str) -> bool {
+    let scan = lace_markdown::scan_frontmatter(text);
+    match scan.block {
+        Some(block) => !has_unclosed_frontmatter_quote(&text[block.yaml]),
+        None => true,
+    }
+}
+
 /// Build the Mordant-backed `MarkdownView` used by [`EditBuffer::markdown_box`],
-/// with safe defaults: GFM, footnotes, math and frontmatter enabled; raw HTML
-/// literal, `trusted_document` off, and remote image fetching disabled.
+/// with safe defaults: GFM, bare-URL linkify, footnotes, math and frontmatter
+/// enabled; raw HTML literal, `trusted_document` off, and remote image fetching
+/// disabled.
 fn build_markdown_view(
     id: impl Into<ElementId>,
     text: String,
@@ -814,19 +872,25 @@ fn build_markdown_view(
     use lace_gpui::markdown::{MarkdownView, MediaPolicy};
     use std::sync::Arc;
 
+    let frontmatter = allow_frontmatter(&text);
     let style = markdown_style(theme, scale);
     MarkdownView::new(id, text)
         .gfm(true)
         .footnotes(true)
         .math(true)
-        .frontmatter(true)
+        .frontmatter(frontmatter)
         .raw_html(false)
-        .linkify(false)
+        .linkify(true)
         .media_policy(MediaPolicy::default())
         .trusted_document(false)
         // MediaPolicy::default() allows http/https images; override
-        // so graphs never fetch remote images.
-        .image_source(|_| gpui_kit::ImageSource::Custom(Arc::new(|_, _| None)))
+        // so graphs never fetch remote images. Returning an error (not None)
+        // triggers gpui-base's BrokenImage fallback, which shows the alt text.
+        .image_source(|_| {
+            gpui_kit::ImageSource::Custom(Arc::new(|_, _| {
+                Some(Err(gpui_kit::ImageCacheError::Asset("remote images are disabled".into())))
+            }))
+        })
         .style(style)
         .selectable(selectable)
 }
@@ -887,5 +951,144 @@ let a = 1;
             assert!(plain.contains("let a = 1;"), "{plain}");
             assert!(plain.contains("<script>alert(1)</script>"), "{plain}");
         });
+    }
+
+    #[gpui_kit::test]
+    fn markdown_view_preserves_frontmatter_edge_cases_and_linkifies_bare_urls(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+        });
+        let cases = [
+            ("---\ntitle: x\n\nno end", &["title: x", "no end"][..]),
+            ("---\nplain text\n---\n\nBody", &["plain text", "Body"][..]),
+            ("---\ntitle: x\n\nnot yaml\n---\n\nBody", &["title: x", "not yaml", "Body"][..]),
+            ("---\ntitle: \"unclosed\n---\n\nBody", &["unclosed", "Body"][..]),
+            ("---\n- item\n---\n\nBody", &["item", "Body"][..]),
+            ("---\n\nAfter rule", &["After rule"][..]),
+            ("---", &[][..]),
+            ("---\r\ntitle: x\r\n\r\nno end\r\n", &["title: x", "no end"][..]),
+            ("---\r\ntitle: x\r\n\r\nnot yaml\r\n---\r\n\r\nBody\r\n", &["title: x", "not yaml", "Body"][..]),
+        ];
+        for (i, (source, expected)) in cases.iter().enumerate() {
+            let state = cx.update(|cx| {
+                let theme = cx.theme().clone();
+                let view =
+                    build_markdown_view(format!("fm-case-{i}"), (*source).to_string(), 1.0, true, &theme);
+                view.create_state(cx)
+            });
+            cx.run_until_parked();
+            state.read_with(cx, |st, _| {
+                let plain = st.rendered_text().as_str().to_string();
+                assert!(!plain.contains("Error parsing YAML metadata"), "source={source:?} plain={plain:?}");
+                assert!(
+                    !plain.contains("YAML metadata must be a mapping"),
+                    "source={source:?} plain={plain:?}"
+                );
+                for needle in *expected {
+                    assert!(
+                        plain.contains(needle),
+                        "missing {needle:?} for source={source:?} plain={plain:?}"
+                    );
+                }
+            });
+        }
+
+        // Valid CRLF frontmatter keeps its body.
+        let valid_crlf = "---\r\ntitle: Hello\r\n---\r\n\r\nBody\r\n";
+        let state = cx.update(|cx| {
+            let theme = cx.theme().clone();
+            let view = build_markdown_view("fm-valid-crlf", valid_crlf.to_string(), 1.0, true, &theme);
+            view.create_state(cx)
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |st, _| {
+            let plain = st.rendered_text().as_str().to_string();
+            assert!(plain.contains("Body"), "{plain:?}");
+            assert!(!plain.contains("Error parsing YAML metadata"), "{plain:?}");
+        });
+
+        // Bare URLs linkify with safe protocols only; MediaPolicy rejects ftp/javascript.
+        let bare = "see https://example.com/a and www.example.com and ftp://example.com/b and [bad](javascript:alert(1))";
+        let state = cx.update(|cx| {
+            let theme = cx.theme().clone();
+            let view = build_markdown_view("bare-links", bare.to_string(), 1.0, true, &theme);
+            view.create_state(cx)
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |st, _| {
+            let plain = st.rendered_text().as_str().to_string();
+            assert!(plain.contains("https://example.com/a"), "{plain:?}");
+            assert!(plain.contains("www.example.com"), "{plain:?}");
+            assert!(plain.contains("ftp://example.com/b"), "{plain:?}");
+            assert!(plain.contains("bad"), "{plain:?}");
+        });
+        let policy = lace_gpui::markdown::MediaPolicy::default();
+        assert!(policy.allows_link("https://example.com/a"));
+        assert!(policy.allows_link("http://www.example.com"));
+        assert!(!policy.allows_link("ftp://example.com/b"));
+        assert!(!policy.allows_link("javascript:alert(1)"));
+    }
+
+    #[gpui_kit::test]
+    fn markdown_view_shows_alt_text_when_image_is_blocked(cx: &mut TestAppContext) {
+        struct Holder {
+            with_alt: lace_gpui::markdown::MarkdownView,
+            with_alt_state: Entity<gpui_kit::base::TextViewState>,
+            without_alt: lace_gpui::markdown::MarkdownView,
+            without_alt_state: Entity<gpui_kit::base::TextViewState>,
+        }
+        impl Render for Holder {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(640.0))
+                    .h(px(400.0))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .debug_selector(|| "img-with-alt".to_string())
+                            .child(self.with_alt.render_state(&self.with_alt_state, cx)),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "img-without-alt".to_string())
+                            .child(self.without_alt.render_state(&self.without_alt_state, cx)),
+                    )
+            }
+        }
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+        });
+        let theme = cx.update(|cx| cx.theme().clone());
+        let with_alt = build_markdown_view(
+            "blocked-img-alt",
+            "![diagram alt text](https://example.invalid/pic.png)".to_string(),
+            1.0,
+            true,
+            &theme,
+        );
+        let without_alt = build_markdown_view(
+            "blocked-img-empty",
+            "![](https://example.invalid/pic.png)".to_string(),
+            1.0,
+            true,
+            &theme,
+        );
+        let with_alt_state = cx.update(|cx| with_alt.create_state(cx));
+        let without_alt_state = cx.update(|cx| without_alt.create_state(cx));
+        cx.run_until_parked();
+        let window =
+            cx.add_window(|_, _| Holder { with_alt, with_alt_state, without_alt, without_alt_state });
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        let with_bounds = vcx.debug_bounds("img-with-alt").expect("with-alt bounds");
+        let without_bounds = vcx.debug_bounds("img-without-alt").expect("without-alt bounds");
+        assert!(
+            with_bounds.size.width > without_bounds.size.width,
+            "blocked image should paint alt text: with={with_bounds:?} without={without_bounds:?}"
+        );
     }
 }
