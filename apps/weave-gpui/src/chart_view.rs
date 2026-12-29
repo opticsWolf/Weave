@@ -48,6 +48,13 @@ impl ChartKind {
             ChartData::Box { .. } => ChartKind::Box,
         }
     }
+
+    /// True for bar, histogram and box charts, where wheel, pinch and menu
+    /// Zoom in / Zoom out over the plot zoom only the X axis so bars stay
+    /// anchored at 0.
+    pub fn x_only_zoom(self) -> bool {
+        matches!(self, ChartKind::Bar | ChartKind::Histogram | ChartKind::Box)
+    }
 }
 
 /// How an axis maps values and snaps zoomed domains.
@@ -170,6 +177,13 @@ impl DataBounds {
         name.filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("Series {}", index + 1))
     }
 
+    fn multi_legend_labels<'a>(names: impl ExactSizeIterator<Item = Option<&'a str>>) -> Vec<String> {
+        if names.len() <= 1 {
+            return Vec::new();
+        }
+        names.enumerate().map(|(i, n)| Self::series_label(n, i)).collect()
+    }
+
     /// Computes bounds across visible (non-hidden) series, falling back to
     /// all series' X/Y extents if everything is hidden so axes stay valid.
     pub fn compute(data: &ChartData, hidden: &BTreeSet<String>) -> Self {
@@ -177,11 +191,7 @@ impl DataBounds {
             ChartData::Line { meta, series, .. } => {
                 let x_kind = AxisKind::from_scale(meta.x_scale);
                 let y_kind = AxisKind::from_scale(meta.y_scale);
-                let legend_labels: Vec<String> = if series.len() > 1 {
-                    series.iter().enumerate().map(|(i, s)| Self::series_label(s.name.as_deref(), i)).collect()
-                } else {
-                    Vec::new()
-                };
+                let legend_labels = Self::multi_legend_labels(series.iter().map(|s| s.name.as_deref()));
                 let (mut vx, mut vy, mut ax, mut ay) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
                 for (si, s) in series.iter().enumerate() {
                     let is_hidden = legend_labels.get(si).is_some_and(|l| hidden.contains(l));
@@ -244,11 +254,7 @@ impl DataBounds {
                 let count = labels.len().max(1);
                 let x_kind = AxisKind::Category { count };
                 let y_kind = AxisKind::from_scale(meta.y_scale);
-                let legend_labels: Vec<String> = if series.len() > 1 {
-                    series.iter().enumerate().map(|(i, s)| Self::series_label(s.name.as_deref(), i)).collect()
-                } else {
-                    Vec::new()
-                };
+                let legend_labels = Self::multi_legend_labels(series.iter().map(|s| s.name.as_deref()));
                 let mut all_vals = Vec::new();
                 let mut vis_vals = Vec::new();
                 for (si, s) in series.iter().enumerate() {
@@ -661,13 +667,14 @@ impl ChartViewState {
 
     /// Applies a typed context menu command. Returns `true` if view state changed.
     pub fn apply_menu_command(&mut self, cmd: ChartMenuCommand, bounds: &DataBounds, plot: PlotRect) -> bool {
+        let zoom_y = !bounds.kind.x_only_zoom();
         match cmd {
             ChartMenuCommand::ResetView => self.reset_view(),
             ChartMenuCommand::ZoomIn => {
-                zoom_around(self, bounds, plot, plot.center(), 1.0 / MENU_ZOOM_STEP, true, true)
+                zoom_around(self, bounds, plot, plot.center(), 1.0 / MENU_ZOOM_STEP, true, zoom_y)
             }
             ChartMenuCommand::ZoomOut => {
-                zoom_around(self, bounds, plot, plot.center(), MENU_ZOOM_STEP, true, true)
+                zoom_around(self, bounds, plot, plot.center(), MENU_ZOOM_STEP, true, zoom_y)
             }
             ChartMenuCommand::ResetXAxis => self.reset_x(),
             ChartMenuCommand::ResetYAxis => self.reset_y(),
@@ -932,7 +939,7 @@ pub fn handle_wheel(
     }
     let factor = WHEEL_ZOOM_STEP.powf(-f64::from(notches));
     match zone {
-        ChartZone::Plot => zoom_around(view, bounds, plot, pt, factor, true, true),
+        ChartZone::Plot => zoom_around(view, bounds, plot, pt, factor, true, !bounds.kind.x_only_zoom()),
         ChartZone::XAxis => zoom_around(view, bounds, plot, [pt[0], plot.center()[1]], factor, true, false),
         ChartZone::YAxis => zoom_around(view, bounds, plot, [plot.center()[0], pt[1]], factor, false, true),
         ChartZone::Legend(_) | ChartZone::Outside => false,
@@ -950,7 +957,7 @@ pub fn handle_pinch(
 ) -> bool {
     let Some(factor) = pinch_zoom_factor(delta) else { return false };
     match zone {
-        ChartZone::Plot => zoom_around(view, bounds, plot, pt, factor, true, true),
+        ChartZone::Plot => zoom_around(view, bounds, plot, pt, factor, true, !bounds.kind.x_only_zoom()),
         ChartZone::XAxis => zoom_around(view, bounds, plot, [pt[0], plot.center()[1]], factor, true, false),
         ChartZone::YAxis => zoom_around(view, bounds, plot, [plot.center()[0], pt[1]], factor, false, true),
         ChartZone::Legend(_) | ChartZone::Outside => false,
@@ -1025,10 +1032,14 @@ pub fn update_drag(
             *current_x = nx;
             *current_y = ny;
             let mut changed = false;
-            let eff_x =
-                if bounds.x_kind.is_category() { clamp_domain(nx, bounds.x, bounds.x_kind) } else { nx };
-            let eff_y =
-                if bounds.y_kind.is_category() { clamp_domain(ny, bounds.y, bounds.y_kind) } else { ny };
+            let eff_x = match bounds.x_kind {
+                AxisKind::Category { count } => snap_category_pan(nx, count),
+                _ => nx,
+            };
+            let eff_y = match bounds.y_kind {
+                AxisKind::Category { count } => snap_category_pan(ny, count),
+                _ => ny,
+            };
             if view.x_range != Some(eff_x) {
                 view.set_x(Some(eff_x));
                 changed = true;
@@ -1099,6 +1110,16 @@ fn pan_domains(
     (nx, ny)
 }
 
+/// Snaps a panned category domain by rounding the first visible category
+/// while keeping the visible category count constant.
+fn snap_category_pan(dom: [f64; 2], count: usize) -> [f64; 2] {
+    let total = count.max(1);
+    let win = ((dom[1] - dom[0]).round() as usize).clamp(1, total);
+    let max_first = total.saturating_sub(win) as f64;
+    let first = (dom[0] + 0.5).round().clamp(0.0, max_first);
+    [first - 0.5, first + win as f64 - 0.5]
+}
+
 fn clamp_cat_pan(dom: [f64; 2], base: [f64; 2]) -> [f64; 2] {
     let span = (dom[1] - dom[0]).min(base[1] - base[0]);
     let mut lo = dom[0];
@@ -1137,22 +1158,18 @@ pub fn finish_drag(view: &mut ChartViewState, drag: ActiveDrag, bounds: &DataBou
             view.set_ranges(Some(nx), Some(ny));
             true
         }
-        ActiveDrag::Pan { .. } => {
+        ActiveDrag::Pan { current_x, current_y, .. } => {
             let mut changed = false;
-            if bounds.x_kind.is_category()
-                && let Some(xr) = view.x_range
-            {
-                let snapped = clamp_domain(xr, bounds.x, bounds.x_kind);
-                if snapped != xr {
+            if let AxisKind::Category { count } = bounds.x_kind {
+                let snapped = snap_category_pan(current_x, count);
+                if view.x_range != Some(snapped) {
                     view.set_x(Some(snapped));
                     changed = true;
                 }
             }
-            if bounds.y_kind.is_category()
-                && let Some(yr) = view.y_range
-            {
-                let snapped = clamp_domain(yr, bounds.y, bounds.y_kind);
-                if snapped != yr {
+            if let AxisKind::Category { count } = bounds.y_kind {
+                let snapped = snap_category_pan(current_y, count);
+                if view.y_range != Some(snapped) {
                     view.set_y(Some(snapped));
                     changed = true;
                 }
@@ -1255,34 +1272,32 @@ fn fmt_num(v: f64) -> String {
     if v.is_finite() { format!("{v}") } else { String::new() }
 }
 
+fn sanitize_tsv(text: &str) -> String {
+    text.chars().map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c }).collect()
+}
+
+fn visible_named<'a, T>(
+    items: &'a [T],
+    hidden: &BTreeSet<String>,
+    name_of: impl Fn(&'a T) -> Option<&'a str>,
+) -> Vec<(String, &'a T)> {
+    let legend = DataBounds::multi_legend_labels(items.iter().map(&name_of));
+    items
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !legend.get(*i).is_some_and(|l| hidden.contains(l)))
+        .map(|(i, item)| (sanitize_tsv(&DataBounds::series_label(name_of(item), i)), item))
+        .collect()
+}
+
 /// Exports the visible series of `data` as tab-separated text with a header
-/// row. Numbers keep full precision and missing values are empty cells.
+/// row. Numbers keep full precision and missing values are empty cells. Tabs
+/// and line breaks in names, labels and axis titles become spaces.
 pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
     let mut lines: Vec<String> = Vec::new();
     match data {
         ChartData::Line { meta, series, .. } => {
-            let legend: Vec<String> = if series.len() > 1 {
-                series
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| DataBounds::series_label(s.name.as_deref(), i))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let visible: Vec<(String, &weave_view::chart::LineSeries)> = series
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !legend.get(*i).is_some_and(|l| hidden.contains(l)))
-                .map(|(i, s)| {
-                    let name = s
-                        .name
-                        .clone()
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or_else(|| format!("Series {}", i + 1));
-                    (name, s)
-                })
-                .collect();
+            let visible = visible_named(series, hidden, |s| s.name.as_deref());
             if visible.is_empty() {
                 return String::new();
             }
@@ -1296,8 +1311,8 @@ pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
                 _ => false,
             }) && visible.iter().all(|(_, s)| s.y.len() == first_len);
             if shared_x {
-                let x_hdr = meta.x_label.as_deref().filter(|s| !s.is_empty()).unwrap_or("x");
-                let mut hdr = vec![x_hdr.to_string()];
+                let x_hdr = sanitize_tsv(meta.x_label.as_deref().filter(|s| !s.is_empty()).unwrap_or("x"));
+                let mut hdr = vec![x_hdr];
                 for (name, _) in &visible {
                     hdr.push(name.clone());
                 }
@@ -1335,11 +1350,11 @@ pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
             }
         }
         ChartData::Scatter { meta, x, y, color, .. } => {
-            let x_hdr = meta.x_label.as_deref().filter(|s| !s.is_empty()).unwrap_or("x");
-            let y_hdr = meta.y_label.as_deref().filter(|s| !s.is_empty()).unwrap_or("y");
+            let x_hdr = sanitize_tsv(meta.x_label.as_deref().filter(|s| !s.is_empty()).unwrap_or("x"));
+            let y_hdr = sanitize_tsv(meta.y_label.as_deref().filter(|s| !s.is_empty()).unwrap_or("y"));
             let mut hdr = vec![x_hdr, y_hdr];
             if color.is_some() {
-                hdr.push("color");
+                hdr.push("color".to_string());
             }
             lines.push(hdr.join("\t"));
             for i in 0..x.len().min(y.len()) {
@@ -1351,28 +1366,7 @@ pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
             }
         }
         ChartData::Bar { labels, series, .. } => {
-            let legend: Vec<String> = if series.len() > 1 {
-                series
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| DataBounds::series_label(s.name.as_deref(), i))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let visible: Vec<(String, &weave_view::chart::BarSeriesData)> = series
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !legend.get(*i).is_some_and(|l| hidden.contains(l)))
-                .map(|(i, s)| {
-                    let name = s
-                        .name
-                        .clone()
-                        .filter(|n| !n.is_empty())
-                        .unwrap_or_else(|| format!("Series {}", i + 1));
-                    (name, s)
-                })
-                .collect();
+            let visible = visible_named(series, hidden, |s| s.name.as_deref());
             if visible.is_empty() {
                 return String::new();
             }
@@ -1382,7 +1376,7 @@ pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
             }
             lines.push(hdr.join("\t"));
             for (ci, label) in labels.iter().enumerate() {
-                let mut row = vec![label.clone()];
+                let mut row = vec![sanitize_tsv(label)];
                 for (_, s) in &visible {
                     row.push(s.values.get(ci).copied().map(fmt_num).unwrap_or_default());
                 }
@@ -1420,7 +1414,7 @@ pub fn format_tsv(data: &ChartData, hidden: &BTreeSet<String>) -> String {
                 let outliers = g.outliers.iter().copied().map(fmt_num).collect::<Vec<_>>().join(",");
                 lines.push(format!(
                     "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                    g.name,
+                    sanitize_tsv(&g.name),
                     fmt_num(g.min),
                     fmt_num(g.q1),
                     fmt_num(g.median),
@@ -1729,5 +1723,180 @@ mod tests {
         };
         assert_eq!(cursor_for(true, ChartZone::Plot, Some(pan), false), ChartCursor::Grabbing);
         assert_eq!(cursor_for(false, ChartZone::Plot, None, false), ChartCursor::Default);
+    }
+
+    #[test]
+    fn bar_histogram_and_box_zoom_x_only_on_wheel_pinch_and_menu() {
+        let p = PlotRect::new(0.0, 0.0, 200.0, 100.0);
+        let bar = ChartData::Bar {
+            meta: ChartMeta::default(),
+            labels: vec!["A".into(), "B".into(), "C".into(), "D".into()],
+            series: vec![BarSeriesData { name: Some("S".into()), values: vec![2.0, 5.0, 3.0, 8.0] }],
+            mode: BarStackMode::Grouped,
+        };
+        let hist = ChartData::Histogram {
+            meta: ChartMeta::default(),
+            name: None,
+            edges: vec![0.0, 1.0, 2.0, 3.0, 4.0],
+            counts: vec![3.0, 7.0, 5.0, 2.0],
+        };
+        let bx = ChartData::Box {
+            meta: ChartMeta::default(),
+            groups: (0..4)
+                .map(|i| BoxGroup {
+                    name: format!("G{i}"),
+                    min: 0.0,
+                    q1: 1.0,
+                    median: 2.0,
+                    q3: 3.0,
+                    max: 4.0,
+                    outliers: vec![],
+                })
+                .collect(),
+        };
+
+        for (label, data) in [("bar", bar), ("hist", hist), ("box", bx)] {
+            let b = DataBounds::compute(&data, &BTreeSet::new());
+            assert!(b.kind.x_only_zoom(), "{label} should zoom x only");
+
+            // Wheel on plot zooms X only.
+            let mut v = ChartViewState::default();
+            assert!(handle_wheel(&mut v, &b, p, p.center(), ChartZone::Plot, 2.0));
+            assert!(v.x_range.is_some(), "{label} wheel zoomed X");
+            assert_eq!(v.y_range, None, "{label} wheel must keep Y at auto");
+
+            // Pinch on plot zooms X only.
+            let mut v = ChartViewState::default();
+            assert!(handle_pinch(&mut v, &b, p, p.center(), ChartZone::Plot, 0.4));
+            assert!(v.x_range.is_some(), "{label} pinch zoomed X");
+            assert_eq!(v.y_range, None, "{label} pinch must keep Y at auto");
+
+            // Menu ZoomIn / ZoomOut zoom X only.
+            let mut v = ChartViewState::default();
+            assert!(v.apply_menu_command(ChartMenuCommand::ZoomIn, &b, p));
+            assert!(v.x_range.is_some(), "{label} menu ZoomIn zoomed X");
+            assert_eq!(v.y_range, None, "{label} menu ZoomIn must keep Y at auto");
+            assert!(v.apply_menu_command(ChartMenuCommand::ZoomOut, &b, p));
+            assert_eq!(v.y_range, None, "{label} menu ZoomOut must keep Y at auto");
+
+            // Wheel over Y axis labels still zooms Y.
+            let mut v = ChartViewState::default();
+            assert!(handle_wheel(&mut v, &b, p, [-10.0, 50.0], ChartZone::YAxis, 2.0));
+            assert_eq!(v.x_range, None, "{label} Y-axis wheel leaves X alone");
+            assert!(v.y_range.is_some(), "{label} Y-axis wheel zooms Y");
+
+            // Box zoom still zooms both X and Y.
+            let mut v = ChartViewState::default();
+            let mut drag = begin_drag(&v, &b, p, [20.0, 20.0], false, false, false).unwrap();
+            update_drag(&mut v, &mut drag, &b, p, [120.0, 80.0]);
+            assert!(finish_drag(&mut v, drag, &b, p));
+            assert!(v.x_range.is_some() && v.y_range.is_some(), "{label} box zoom zooms both axes");
+
+            // Vertical Ctrl+drag still zooms Y.
+            let mut v = ChartViewState::default();
+            let mut drag = begin_drag(&v, &b, p, [100.0, 50.0], false, false, true).unwrap();
+            update_drag(&mut v, &mut drag, &b, p, [100.0, 10.0]);
+            assert!(v.y_range.is_some(), "{label} Ctrl+drag zooms Y");
+        }
+    }
+
+    #[test]
+    fn category_pan_keeps_visible_count_constant() {
+        let kind = AxisKind::Category { count: 6 };
+        let b = DataBounds { kind: ChartKind::Bar, x: [-0.5, 5.5], x_kind: kind, ..linear_bounds() };
+        let p = PlotRect::new(0.0, 0.0, 300.0, 100.0);
+        let mut view = ChartViewState::default();
+        view.set_x(Some([0.5, 3.5])); // 3 visible categories: 1, 2, 3
+
+        let mut drag = begin_drag(&view, &b, p, [150.0, 50.0], true, false, false).unwrap();
+        // Several small steps right (panning window left toward category 0).
+        let mut x = 150.0_f32;
+        for _ in 0..25 {
+            x += 12.0;
+            update_drag(&mut view, &mut drag, &b, p, [x, 50.0]);
+            let dom = view.x_range.expect("x range set");
+            let count = (dom[1] - dom[0]).round() as usize;
+            assert_eq!(count, 3, "count changed while panning left at x={x}: {dom:?}");
+            assert!(dom[0] >= -0.5 - 1e-9 && dom[1] <= 5.5 + 1e-9, "out of bounds: {dom:?}");
+        }
+        assert_eq!(view.x_range, Some([-0.5, 2.5]), "clamped cleanly at left end");
+
+        // Now many small steps left (panning window right toward category 5).
+        for _ in 0..50 {
+            x -= 12.0;
+            update_drag(&mut view, &mut drag, &b, p, [x, 50.0]);
+            let dom = view.x_range.expect("x range set");
+            let count = (dom[1] - dom[0]).round() as usize;
+            assert_eq!(count, 3, "count changed while panning right at x={x}: {dom:?}");
+            assert!(dom[0] >= -0.5 - 1e-9 && dom[1] <= 5.5 + 1e-9, "out of bounds: {dom:?}");
+        }
+        assert_eq!(view.x_range, Some([2.5, 5.5]), "clamped cleanly at right end");
+
+        // Small partial shift and release must keep count == 3.
+        let mut view2 = ChartViewState::default();
+        view2.set_x(Some([0.5, 3.5]));
+        let mut drag2 = begin_drag(&view2, &b, p, [150.0, 50.0], true, false, false).unwrap();
+        update_drag(&mut view2, &mut drag2, &b, p, [175.0, 50.0]);
+        let _ = finish_drag(&mut view2, drag2, &b, p);
+        let dom = view2.x_range.unwrap();
+        assert_eq!((dom[1] - dom[0]).round() as usize, 3, "count after release: {dom:?}");
+    }
+
+    #[test]
+    fn format_tsv_sanitizes_tabs_and_newlines() {
+        let line = ChartData::Line {
+            meta: ChartMeta { x_label: Some("time\t(s)\n".into()), ..Default::default() },
+            series: vec![LineSeries { name: Some("Ser\tA\r\n1".into()), x: Some(vec![0.0]), y: vec![1.0] }],
+            show_points: false,
+        };
+        let tsv = format_tsv(&line, &BTreeSet::new());
+        let rows: Vec<&str> = tsv.lines().collect();
+        assert_eq!(rows.len(), 2, "must stay 2 rows: {tsv:?}");
+        assert_eq!(rows[0].split('\t').count(), 2, "header must stay 2 cols: {:?}", rows[0]);
+
+        let bar = ChartData::Bar {
+            meta: ChartMeta::default(),
+            labels: vec!["Q1\tA\nB".into()],
+            series: vec![BarSeriesData { name: Some("Val\r\nX".into()), values: vec![2.0] }],
+            mode: BarStackMode::Grouped,
+        };
+        let tsv = format_tsv(&bar, &BTreeSet::new());
+        let rows: Vec<&str> = tsv.lines().collect();
+        assert_eq!(rows.len(), 2, "bar must stay 2 rows: {tsv:?}");
+        assert_eq!(rows[0].split('\t').count(), 2);
+        assert_eq!(rows[1].split('\t').count(), 2);
+
+        let bx = ChartData::Box {
+            meta: ChartMeta::default(),
+            groups: vec![BoxGroup {
+                name: "G\t1\n2".into(),
+                min: 0.0,
+                q1: 1.0,
+                median: 2.0,
+                q3: 3.0,
+                max: 4.0,
+                outliers: vec![],
+            }],
+        };
+        let tsv = format_tsv(&bx, &BTreeSet::new());
+        let rows: Vec<&str> = tsv.lines().collect();
+        assert_eq!(rows.len(), 2, "box must stay 2 rows: {tsv:?}");
+        assert_eq!(rows[1].split('\t').count(), 7);
+
+        let hm = ChartData::Heatmap {
+            meta: ChartMeta {
+                x_label: Some("col\tidx".into()),
+                y_label: Some("row\nidx".into()),
+                ..Default::default()
+            },
+            values: vec![vec![1.0]],
+            x: Some(vec![0.0]),
+            y: Some(vec![0.0]),
+            color_scale: "viridis".into(),
+        };
+        let tsv = format_tsv(&hm, &BTreeSet::new());
+        let rows: Vec<&str> = tsv.lines().collect();
+        assert_eq!(rows.len(), 2, "heatmap must stay 2 rows: {tsv:?}");
+        assert_eq!(rows[0].split('\t').count(), 2);
     }
 }
