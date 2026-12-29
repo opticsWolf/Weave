@@ -1,0 +1,270 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "string",
+    "default": "",
+    "description": "Column whose type to change.",
+    "kind": "text",
+    "label": "Column",
+    "name": "column",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "int",
+    "description": "Target type for the chosen column.",
+    "kind": "choice",
+    "label": "Target type",
+    "name": "target_type",
+    "options": [
+     {
+      "doc": "Whole 64-bit integer numbers.",
+      "label": "Integer",
+      "value": "int"
+     },
+     {
+      "doc": "Floating-point numbers.",
+      "label": "Float",
+      "value": "float"
+     },
+     {
+      "doc": "True or false values.",
+      "label": "True/False",
+      "value": "bool"
+     },
+     {
+      "doc": "Text formatted as shown in the table.",
+      "label": "Text",
+      "value": "str"
+     },
+     {
+      "doc": "Calendar dates without time.",
+      "label": "Date",
+      "value": "date"
+     },
+     {
+      "doc": "Dates with clock time.",
+      "label": "Date and time",
+      "value": "datetime"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "error",
+    "description": "What to do when a cell does not fit the target type.",
+    "kind": "choice",
+    "label": "If a value does not fit",
+    "name": "on_error",
+    "options": [
+     {
+      "doc": "Stop with an error naming the column, row, and text.",
+      "label": "Stop with an error",
+      "value": "error"
+     },
+     {
+      "doc": "Replace values that do not fit with missing cells.",
+      "label": "Make them missing",
+      "value": "missing"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "point",
+    "description": "Decimal sign used when reading text as Float.",
+    "kind": "choice",
+    "label": "Decimal sign",
+    "name": "decimal",
+    "options": [
+     {
+      "doc": "Use point (.) as the decimal sign.",
+      "label": "Point (.)",
+      "value": "point"
+     },
+     {
+      "doc": "Use comma (,) as the decimal sign.",
+      "label": "Comma (,)",
+      "value": "comma"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "target_type",
+     "values": [
+      "float"
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "",
+    "description": "Extra comma-separated words read as true (in addition to \"true\").",
+    "kind": "text",
+    "label": "Extra true words",
+    "name": "true_words",
+    "persisted": true,
+    "placeholder": "e.g. yes, y, 1",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "target_type",
+     "values": [
+      "bool"
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "",
+    "description": "Extra comma-separated words read as false (in addition to \"false\").",
+    "kind": "text",
+    "label": "Extra false words",
+    "name": "false_words",
+    "persisted": true,
+    "placeholder": "e.g. no, n, 0",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "target_type",
+     "values": [
+      "bool"
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Target type and how many cells became missing.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "price": ["1,5", "2,0"]
+     }
+    },
+    "outputs": {
+     "table": {
+      "price": [1.5, 2.0]
+     }
+    },
+    "params": {
+     "column": "price",
+     "target_type": "float",
+     "decimal": "comma"
+    },
+    "title": "Parse decimal-comma text as Float"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "flag": ["yes", "no", "maybe"]
+     }
+    },
+    "outputs": {
+     "table": {
+      "flag": [true, false, null]
+     }
+    },
+    "params": {
+     "column": "flag",
+     "target_type": "bool",
+     "on_error": "missing",
+     "true_words": "yes",
+     "false_words": "no"
+    },
+    "title": "Parse custom true/false words and make invalid cells missing"
+   },
+   {
+    "error": "Column \"x\" row 2: value \"bad\" does not fit as Integer.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "x": ["1", "bad"]
+     }
+    },
+    "params": {
+     "column": "x",
+     "target_type": "int",
+     "on_error": "error"
+    },
+    "title": "Invalid cell stops with an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ChangeColumnType",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "cast",
+    "convert column",
+    "change type",
+    "parse number",
+    "parse date"
+   ],
+   "class": "Table",
+   "description": "Changes the type of one column to Integer, Float, True/False, Text, Date, or Date and time. Values that do not fit either stop with an error naming the column, row, and text, or become missing.",
+   "icon": "columns",
+   "name": "Change Column Type",
+   "subclass": "Transform",
+   "summary": "Convert one column to another table type.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "type",
+    "cast",
+    "convert",
+    "clean"
+   ],
+   "title": "Change Column Type",
+   "version": 1
+  },
+  "module": "weave_nodes_table::change_column_type",
+  "native_kernel": "ChangeColumnType",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose column type to change.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with the converted column.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:bb8a66d7090b8b8121ce369e1ec87f8addc17efb30dfa9c6c8167e25352313e7"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

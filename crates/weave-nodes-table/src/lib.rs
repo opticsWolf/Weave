@@ -28,22 +28,32 @@ use weave_core::table::{
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
+pub mod change_column_type;
 pub mod clean;
 pub mod csv_io;
 pub mod describe;
+pub mod describe_table;
 pub mod excel;
 pub mod filter_rows;
 pub mod group;
 pub mod join;
+pub mod missing_values;
+pub mod remove_duplicates;
+pub mod rename_columns;
 pub mod reshape;
 pub mod select_columns;
 pub mod sort_rows;
 pub(crate) mod table_node;
 
 const DECLARATIONS: &[&str] = &[
+    include_str!("../declarations/change_column_type.json"),
     include_str!("../declarations/csv.json"),
+    include_str!("../declarations/describe_table.json"),
     include_str!("../declarations/excel.json"),
     include_str!("../declarations/filter_rows.json"),
+    include_str!("../declarations/missing_values.json"),
+    include_str!("../declarations/remove_duplicates.json"),
+    include_str!("../declarations/rename_columns.json"),
     include_str!("../declarations/select_columns.json"),
     include_str!("../declarations/sort_rows.json"),
     include_str!("../declarations/tableview.json"),
@@ -99,6 +109,11 @@ pub fn entries() -> Vec<Entry> {
     out.extend(select_columns::entries());
     out.extend(filter_rows::entries());
     out.extend(sort_rows::entries());
+    out.extend(rename_columns::entries());
+    out.extend(change_column_type::entries());
+    out.extend(missing_values::entries());
+    out.extend(remove_duplicates::entries());
+    out.extend(describe_table::entries());
     out.push(entry::<TableView>("TableView"));
     out
 }
@@ -108,6 +123,7 @@ pub fn structure(kind: &str, facts: &serde_json::Value) -> serde_json::Value {
     match kind {
         "FilterRows" => filter_rows::filter_structure(facts),
         "SortRows" => sort_rows::sort_structure(facts),
+        "RenameColumns" => rename_columns::rename_structure(facts),
         _ => serde_json::json!({"inputs": [], "outputs": [], "controls": []}),
     }
 }

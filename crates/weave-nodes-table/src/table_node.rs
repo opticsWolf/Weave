@@ -53,7 +53,7 @@ pub(crate) fn str_param(inputs: &ValueMap, name: &str) -> String {
 pub(crate) fn clamped_count(inputs: &ValueMap, name: &str, min: i64, max: i64, initial: i64) -> i64 {
     let raw = match inputs.get(name) {
         Some(Value::Int(i)) => *i,
-        Some(Value::Float(f)) => *f as i64,
+        Some(Value::Float(f)) if f.is_finite() => (*f).clamp(min as f64, max as f64) as i64,
         _ => initial,
     };
     raw.clamp(min, max)
@@ -62,4 +62,56 @@ pub(crate) fn clamped_count(inputs: &ValueMap, name: &str, min: i64, max: i64, i
 /// Read a boolean flag parameter, defaulting to `false`.
 pub(crate) fn bool_param(inputs: &ValueMap, name: &str) -> bool {
     matches!(inputs.get(name), Some(Value::Bool(true)))
+}
+
+/// Extract column names from a `list` parameter, preserving exact spelling and order.
+pub(crate) fn column_list(value: Option<&Value>, label: &str) -> Result<Vec<String>, KernelError> {
+    match value {
+        None | Some(Value::None) => Ok(Vec::new()),
+        Some(Value::List(items)) => {
+            let mut names = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                match item {
+                    Value::Str(s) => names.push(s.to_string()),
+                    other => {
+                        return Err(KernelError::new(format!(
+                            "{label} must be a list of column names, got {}.",
+                            py::type_with_article(other)
+                        )));
+                    }
+                }
+            }
+            Ok(names)
+        }
+        Some(other) => Err(KernelError::new(format!(
+            "{label} must be a list of column names, got {}.",
+            py::type_with_article(other)
+        ))),
+    }
+}
+
+/// Map a cancelled calculation error to [`KernelError::cancelled`].
+pub(crate) fn map_calc_err(err: String) -> KernelError {
+    if err == "Cancelled" { KernelError::cancelled(err) } else { KernelError::new(err) }
+}
+
+/// Format a count with singular/plural noun (`"1 row"`, `"2 rows"`).
+pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+/// Format a list of skipped column names, showing at most five before summarizing.
+pub(crate) fn format_skipped_names(skipped: &[String]) -> String {
+    const LIMIT: usize = 5;
+    if skipped.len() <= LIMIT {
+        skipped.join(", ")
+    } else {
+        let shown = skipped[..LIMIT].join(", ");
+        format!("{shown}, and {} more", skipped.len() - LIMIT)
+    }
+}
+
+/// Check a cancellation flag as a plain closure suitable for the calculation helpers.
+pub(crate) fn cancel_flag(ctx: &Context) -> impl Fn() -> bool + '_ {
+    || ctx.is_cancelled()
 }

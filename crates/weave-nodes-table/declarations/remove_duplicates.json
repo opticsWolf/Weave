@@ -1,0 +1,155 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "list",
+    "default": [],
+    "description": "Columns to compare for duplicates. When empty, all columns are compared.",
+    "kind": "list",
+    "label": "Columns",
+    "name": "columns",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "first",
+    "description": "Which row to keep when several rows have the same key.",
+    "kind": "choice",
+    "label": "Keep",
+    "name": "keep",
+    "options": [
+     {
+      "doc": "Keep the first matching row.",
+      "label": "First",
+      "value": "first"
+     },
+     {
+      "doc": "Keep the last matching row.",
+      "label": "Last",
+      "value": "last"
+     },
+     {
+      "doc": "Drop every row that appears more than once.",
+      "label": "None",
+      "value": "none"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Number of duplicate rows removed.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "k": ["a", "b", "a"],
+      "v": [1, 2, 3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "k": ["a", "b"],
+      "v": [1, 2]
+     }
+    },
+    "params": {
+     "columns": ["k"],
+     "keep": "first"
+    },
+    "title": "Keep the first row per key"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "k": ["a", "b", "a"],
+      "v": [1, 2, 3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "k": ["b"],
+      "v": [2]
+     }
+    },
+    "params": {
+     "columns": ["k"],
+     "keep": "none"
+    },
+    "title": "Drop all repeated rows"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "RemoveDuplicates",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "deduplicate",
+    "unique rows",
+    "distinct rows",
+    "dedupe"
+   ],
+   "class": "Table",
+   "description": "Removes duplicate rows comparing the chosen columns (or all columns when empty). Keeps the first, last, or no copy of repeated rows while preserving row order. Missing equals missing, NaN values share one key, and -0.0 equals +0.0.",
+   "icon": "filter",
+   "name": "Remove Duplicates",
+   "subclass": "Transform",
+   "summary": "Keep first, last, or unique rows by key.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "duplicates",
+    "unique",
+    "distinct",
+    "clean"
+   ],
+   "title": "Remove Duplicates",
+   "version": 1
+  },
+  "module": "weave_nodes_table::remove_duplicates",
+  "native_kernel": "RemoveDuplicates",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to remove duplicate rows from.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with duplicate rows removed.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:341ffaf2c23275fc014fb8ac6d459e90604ad4538ea69d6e5674b7c063e32192"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]
