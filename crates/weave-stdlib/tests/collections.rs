@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde_json::json;
 use weave_array::Array;
 use weave_core::node::{Context, KernelError, KernelOutput, Ui, UiEffect};
-use weave_core::value::{Opaque, Table, Value, ValueMap};
+use weave_core::value::{Opaque, TableSource, Value, ValueMap};
 
 fn run_with(
     kind: &str,
@@ -74,7 +74,7 @@ struct FakeTable {
     nulls: Vec<Vec<bool>>,
 }
 
-impl Table for FakeTable {
+impl TableSource for FakeTable {
     fn rows(&self) -> usize {
         self.rows.len()
     }
@@ -99,7 +99,7 @@ impl Opaque for FakeTable {
     fn as_any(&self) -> &dyn Any {
         self
     }
-    fn as_table(&self) -> Option<&dyn Table> {
+    fn as_table(&self) -> Option<&dyn TableSource> {
         Some(self)
     }
 }

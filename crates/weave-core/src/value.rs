@@ -31,30 +31,28 @@ pub trait Opaque: Send + Sync + fmt::Debug {
     fn to_native(&self) -> Option<Value> {
         None
     }
-    /// The value as a table read cell by cell (a native DataFrame), so a
+    /// The value as a table read cell by cell (a native table), so a
     /// table display can show it a window at a time without knowing its
     /// type. Must not call into a host: it is read while the graph is held.
-    fn as_table(&self) -> Option<&dyn Table> {
+    fn as_table(&self) -> Option<&dyn TableSource> {
         None
     }
 }
 
-/// A table a value holds: named, typed columns of equal length, read
-/// one cell at a time ([`Opaque::as_table`]).
-pub trait Table {
+/// A read-only view of a table a value holds: named, typed columns of equal
+/// length, read one cell at a time ([`Opaque::as_table`]).
+pub trait TableSource {
     /// The number of rows.
     fn rows(&self) -> usize;
     /// The column names, in order.
     fn columns(&self) -> Vec<String>;
     /// Each column's type, as its library names it (`"Int64"`).
     fn dtypes(&self) -> Vec<String>;
-    /// The cell at *row*, *col* as the table view shows it.
+    /// The cell at *row*, *col* as text. Callers check [`Self::is_null`] first
+    /// to tell a missing cell from empty text or the word `"null"`.
     fn cell_text(&self, row: usize, col: usize) -> String;
-    /// Whether the cell at *row*, *col* is missing (empty / `null`).
-    /// Defaults to checking whether `cell_text` equals `"null"`.
-    fn is_null(&self, row: usize, col: usize) -> bool {
-        self.cell_text(row, col) == "null"
-    }
+    /// Whether the cell at *row*, *col* is missing.
+    fn is_null(&self, row: usize, col: usize) -> bool;
 }
 
 /// A value on a wire, in a cache or in a parameter.

@@ -63,6 +63,7 @@ pub mod history;
 pub mod kernels;
 pub mod node;
 pub mod serial;
+pub mod table;
 pub mod topo;
 pub mod types;
 pub mod value;

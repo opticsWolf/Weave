@@ -373,13 +373,8 @@ fn engine_run_source(plan: &CompilePlan) -> Result<String, String> {
     source = source.replace("{{CATALOG}}", &catalog);
     source = source.replace("{{TYPES}}", &types);
     source = source.replace("{{RUN}}", &run);
-    if plan.suites.contains(&Suite::Table) {
-        source = source.replace("{{FRAME}}", FRAME_TYPED);
-        source = source.replace("{{FRAME_FN}}", FRAME_FN_TYPED);
-    } else {
-        source = source.replace("{{FRAME}}", FRAME_PLAIN);
-        source = source.replace("{{FRAME_FN}}", FRAME_FN_PLAIN);
-    }
+    source = source.replace("{{FRAME}}", FRAME_TYPED);
+    source = source.replace("{{FRAME_FN}}", FRAME_FN_TYPED);
     if plan.static_plugins.is_empty() {
         source = source.replace("{{PLUGIN_LOOKUP}}", "");
         source = source.replace("{{ADAPTER}}", "");
@@ -423,7 +418,8 @@ use serde_json::{json, Value as Json};
 use weave_core::engine::{Engine, NodeId};
 use weave_core::kernels::Catalog;
 use weave_core::node::NodeState;
-use weave_core::value::{Table, Value};
+use weave_core::table::Table;
+use weave_core::value::{TableSource, Value};
 
 /// The embedded graph (`src/graph_spec.json`).
 pub const GRAPH_SPEC: &str = include_str!("graph_spec.json");
@@ -723,8 +719,8 @@ pub fn value_to_json(v: &Value) -> Json {
 }
 
 /// Any other table value as `{__weave_type, columns, dtypes, rows}`, its
-/// cells as the table view shows them.
-fn table_to_json(t: &dyn Table) -> Json {
+/// cells as the table view shows them (`null` for missing).
+fn table_to_json(t: &dyn TableSource) -> Json {
     let rows = t.rows();
     let columns = t.columns();
     let dtypes = t.dtypes();
@@ -732,7 +728,7 @@ fn table_to_json(t: &dyn Table) -> Json {
     for row in 0..rows {
         let mut cells: Vec<Json> = Vec::with_capacity(columns.len());
         for col in 0..columns.len() {
-            cells.push(Json::String(t.cell_text(row, col)));
+            cells.push(if t.is_null(row, col) { Json::Null } else { Json::String(t.cell_text(row, col)) });
         }
         data.push(Json::Array(cells));
     }
@@ -745,22 +741,19 @@ fn table_to_json(t: &dyn Table) -> Json {
 }
 {{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{APP}}"#;
 
-/// The `weave-nodes-table` hook in `value_to_json`: a frame keeps its cells'
-/// types, so an output reads back bit for bit.
-const FRAME_TYPED: &str = "            if let Some(frame) = weave_nodes_table::frame::Frame::of(v) {
+/// The shared [`Table`] hook in `value_to_json`: keeps each cell's type so
+/// an output reads back bit for bit.
+const FRAME_TYPED: &str = "            if let Some(frame) = Table::of(v) {
                 return frame_json(frame);
             }
 ";
 
-/// A plain table has no types to keep: `Table::cell_text` is what it shows.
-const FRAME_PLAIN: &str = "";
-
-/// `frame_json`: a `weave-nodes-table` frame as `{__weave_type, columns, dtypes,
-/// rows}` with its cells as their own values.
+/// `frame_json`: a shared [`Table`] as `{__weave_type, columns, dtypes, rows}`
+/// with each cell as its own value.
 const FRAME_FN_TYPED: &str = r#"
-/// A `weave-nodes-table` frame as `{__weave_type, columns, dtypes, rows}`, each
-/// cell as its own value -- a null cell as `null`.
-fn frame_json(frame: &weave_nodes_table::frame::Frame) -> Json {
+/// A shared [`Table`] as `{__weave_type, columns, dtypes, rows}`, each cell as
+/// its own value -- a null cell as `null`.
+fn frame_json(frame: &Table) -> Json {
     let rows = frame.height();
     let columns = frame.names().to_vec();
     let dtypes: Vec<String> = frame.columns().iter().map(|c| c.dtype().to_string()).collect();
@@ -780,9 +773,6 @@ fn frame_json(frame: &weave_nodes_table::frame::Frame) -> Json {
     })
 }
 "#;
-
-/// Without `weave-nodes-table` there is no frame to recognise.
-const FRAME_FN_PLAIN: &str = "";
 
 /// The conversions between the core's values and the plugin SDK's.
 const NODE_VALUES: &str = r#"
@@ -2128,7 +2118,7 @@ pub fn catalog_for(plan: &CompilePlan) -> Catalog {
 pub fn value_to_json(value: &Value) -> Json {
     match value {
         Value::Opaque(opaque) => {
-            if let Some(frame) = weave_nodes_table::frame::Frame::of(value) {
+            if let Some(frame) = weave_core::table::Table::of(value) {
                 return frame_json(frame);
             }
             match opaque.as_table() {
@@ -2140,9 +2130,9 @@ pub fn value_to_json(value: &Value) -> Json {
     }
 }
 
-/// A `weave-nodes-table` frame as `{__weave_type, columns, dtypes, rows}`, each
-/// cell as its own value -- a null cell as `null`.
-pub fn frame_json(frame: &weave_nodes_table::frame::Frame) -> Json {
+/// A shared [`weave_core::table::Table`] as `{__weave_type, columns, dtypes,
+/// rows}`, each cell as its own value -- a null cell as `null`.
+pub fn frame_json(frame: &weave_core::table::Table) -> Json {
     let rows = frame.height();
     let columns = frame.names().to_vec();
     let dtypes: Vec<String> = frame.columns().iter().map(|c| c.dtype().to_string()).collect();
@@ -2163,8 +2153,8 @@ pub fn frame_json(frame: &weave_nodes_table::frame::Frame) -> Json {
 }
 
 /// Any other table as `{__weave_type, columns, dtypes, rows}`, its cells as
-/// the table view shows them.
-pub fn table_json(table: &dyn weave_core::value::Table) -> Json {
+/// the table view shows them (`null` for missing).
+pub fn table_json(table: &dyn weave_core::value::TableSource) -> Json {
     let rows = table.rows();
     let columns = table.columns();
     let dtypes = table.dtypes();
@@ -2172,7 +2162,11 @@ pub fn table_json(table: &dyn weave_core::value::Table) -> Json {
     for row in 0..rows {
         let mut cells: Vec<Json> = Vec::with_capacity(columns.len());
         for col in 0..columns.len() {
-            cells.push(Json::String(table.cell_text(row, col)));
+            cells.push(if table.is_null(row, col) {
+                Json::Null
+            } else {
+                Json::String(table.cell_text(row, col))
+            });
         }
         data.push(Json::Array(cells));
     }

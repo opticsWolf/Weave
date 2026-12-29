@@ -50,7 +50,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use weave_array::{Array, DType};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
-use weave_core::value::{Table, Value, ValueMap};
+use weave_core::value::{TableSource, Value, ValueMap};
 
 use crate::compare::{
     Num, TWO_POW_63, cmp_num, is_empty_value, is_missing, unwrap_native,
@@ -2408,7 +2408,7 @@ impl<'a> JsonWriter<'a> {
         Ok(())
     }
 
-    fn write_table(&mut self, table: &dyn Table, path: &str, depth: usize) -> Result<(), KernelError> {
+    fn write_table(&mut self, table: &dyn TableSource, path: &str, depth: usize) -> Result<(), KernelError> {
         let rows = table.rows();
         let columns = table.columns();
         let dtypes = table.dtypes();
