@@ -15,7 +15,7 @@ wasm = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:arrow-array", "dep:arrow-schem
 weave-array = { path = "../weave-array" }
 weave-contracts = { path = "../weave-contracts" }
 weave-core = { path = "../weave-core" }
-weave-lint = { path = "../weave-lint" }
+weave-lint = { path = "../weave-lint", default-features = false }
 weave-plugin = { path = "../weave-plugin" }
 # The host side of every boundary: values, the host callbacks, the C structs
 # of `weave_node.h`, the child-process frames. `weave-protocol` and not

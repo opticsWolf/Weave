@@ -32,6 +32,8 @@ pub(crate) mod compare;
 pub mod demo;
 pub mod difflib;
 pub mod display;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod file_scan;
 pub mod files;
 pub mod find_in_files;
 pub mod logic;

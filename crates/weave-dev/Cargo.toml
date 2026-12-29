@@ -21,6 +21,7 @@ weave-lint-rust = { path = "../weave-lint-rust" }
 weave-nodes-array = { path = "../weave-nodes-array" }
 weave-plugin = { path = "../weave-plugin" }
 weave-nodes-table = { path = "../weave-nodes-table" }
+weave-nodes-search = { path = "../weave-nodes-search" }
 weave-provider = { path = "../weave-provider" }
 weave-stdlib = { path = "../weave-stdlib" }
 veil-kernels = { path = "../../plugins/veil-kernels" }
