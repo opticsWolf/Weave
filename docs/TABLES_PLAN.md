@@ -114,7 +114,7 @@ These rules hold for all nodes, so a result never surprises.
 | **Filter Rows** | column, test, value; up to eight tests joined by "all" or "any" | Tests: equal, not equal, larger, smaller, between, contains, starts with, ends with, one of a list, is missing, is NaN. Text tests can ignore case. Second output: the rows that did not match. |
 | **Sort Rows** | up to four columns, each up or down | |
 | **Group** | columns to group by; for each result: column, calculation, name | Calculations: count, count of different values, sum, average, median, smallest, largest, first, last, standard deviation, joined text. |
-| **Join Tables** | pairs of matching columns, also with different names (`id` with `user_id`); kind; ending for equal names; largest result | Kinds: only matches, all left rows, all right rows, all rows, left rows without a match. Checks that both columns have the same type. Status shows how many rows matched. Counts the rows of the result **before** it reserves memory for them, and stops with an error above the limit (10 million, can be changed). |
+| **Join Tables** | pairs of matching columns, also with different names (`id` with `user_id`); kind; ending for equal names; largest result | Kinds: only matches, all left rows, all right rows, all rows, left rows without a match. Both columns of a pair have the same type; Integer with Float is allowed and compares exactly. The matching column appears once, under the left name; its type depends only on the types and the kind, never on the data. Left rows without a match have only the left columns. Status shows how many rows matched. Counts the rows of the result **before** it reserves memory for them, and stops with an error above the limit (10 million, can be changed). |
 | **Table to Array** | which columns; what a missing cell becomes | One column gives a 1-D array. Text columns are an error. |
 | **Array to Table** | column names | One name per column. |
 | **Length, Is Empty, Get Item** (exist) | | Learn to take a table: number of rows, no rows, one column by name. |
@@ -275,10 +275,14 @@ each has a test of its own, and the list in the test says why:
 |---|---|
 | Integer overflow in a sum | an error |
 | Sum of a group with only missing cells | missing, not 0 |
-| NaN in a filter and in a join | never matches |
+| NaN in a filter and in a join | never matches (Polars: NaN equals NaN, and "not equal" matches it) |
+| Largest of numbers with NaN | NaN, as in the sort order (Polars leaves NaN out) |
+| Joined text of a group with only missing cells | missing, not an empty text |
+| Join, all right rows: place of the matching column | among the left columns, as in the other kinds |
 | Sum, average, standard deviation of Float | compared with a tolerance of 1e-9 (relative) |
 
-What Polars does with NaN and -0.0 is measured in the test, not taken from memory.
+What Polars does with NaN and -0.0 is measured with `tools/table-compare` (Polars 0.55.2), not
+taken from memory. In sorting, in groups and with -0.0 both do the same.
 
 ---
 
