@@ -1,7 +1,7 @@
 # Standard nodes: clean names, better nodes, sharper linters
 
 **Date:** 2026-12-29
-**Status:** wave 1 running; L1 is merged.
+**Status:** waves 1 to 3 are merged; wave 4 is starting. B1 waits for the owner's answer about Polars.
 **Branch:** `standard-nodes`. Nothing here is on `main` until the owner says so.
 **Read with:** [`WEAVE_LINTER_RULEBOOK.md`](WEAVE_LINTER_RULEBOOK.md),
 [`DECLARATIVE_NODES.md`](DECLARATIVE_NODES.md)
