@@ -28,8 +28,23 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   descriptions (allowing `Code` nodes to mention Python as a highlighted
   language in those texts).
 - Added warning rule `WL154` to report unknown fields in a declaration's `meta`
-  (such as `class_icon`) instead of dropping them, suggesting the nearest known
-  field name.
+  instead of dropping them, suggesting the nearest known field name. Added
+  optional `class_icon` and `subclass_icon` fields to `Meta` (omitted when
+  empty so existing signatures stay unchanged).
+- `weave-lint-rust` now runs `WL518`, `WL519`, `WL550`, and `WL551` through a
+  single AST walk, catches `if let Ok` inside let chains, empty `Err(_)` / `_`
+  match arms, waiting messages that return an earlier-initialized empty value,
+  and empty dictionaries (`Value::map(...)`), ignores `"Standard error: ..."`
+  and plain-English `"object is not ..."` phrases, ignores `.into_inner().unwrap()`
+  on locks in `WL516`, reads node impls inside `macro_rules!` bodies, adds
+  `--node-trait NAME` (determining the context parameter from the signature),
+  supports justified `// weave-lint: allow(RULE) reason` comments (`WL552`),
+  and promotes `WL519`, `WL550`, and `WL551` to errors in CI for built-in
+  crates.
+- Reworded `py_float` errors in `weave-core` to plain English, logged WASM
+  cache initialization failures once in `weave-provider` while keeping nodes
+  running without the cache, and reported saved-state JSON parse errors in
+  `demo-kernels`.
 
 ### Merged duplicate nodes and Demo menu cleanup
 
