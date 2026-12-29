@@ -330,6 +330,39 @@ fn list_to_array_cast_preserves_int_bool_and_rejects_bad_lists() {
             .contains("ragged")
     );
     assert!(run_arr(Value::list(vec![Value::Int(1), Value::str("x")])).unwrap_err().contains("text"));
+
+    // Missing values next to numbers become NaN in a Float array.
+    let Value::Array(with_gap) =
+        run_arr(Value::list(vec![Value::Int(1), Value::None, Value::Int(3)])).unwrap()
+    else {
+        panic!("expected float array for list with missing value");
+    };
+    assert_eq!(with_gap.dtype(), weave_core::array::DType::F64);
+    let vals = with_gap.as_slice::<f64>().unwrap();
+    assert_eq!(vals.len(), 3);
+    assert_eq!(vals[0], 1.0);
+    assert!(vals[1].is_nan());
+    assert_eq!(vals[2], 3.0);
+
+    // 2-D list with a leading missing value promotes to Float with NaN.
+    let Value::Array(grid_gap) = run_arr(Value::list(vec![
+        Value::list(vec![Value::None, Value::Int(2)]),
+        Value::list(vec![Value::Int(3), Value::Float(4.5)]),
+    ]))
+    .unwrap() else {
+        panic!("expected float array for 2-D list with missing value");
+    };
+    assert_eq!(grid_gap.dtype(), weave_core::array::DType::F64);
+    let gvals = grid_gap.as_slice::<f64>().unwrap();
+    assert!(gvals[0].is_nan());
+    assert_eq!(&gvals[1..], &[2.0, 3.0, 4.5]);
+
+    // Only missing values, or missing beside booleans only, stays an error.
+    let only_none = run_arr(Value::list(vec![Value::None, Value::None])).unwrap_err();
+    assert!(only_none.contains("only missing values"), "unexpected error: {only_none}");
+    let bool_none =
+        run_arr(Value::list(vec![Value::Bool(true), Value::None, Value::Bool(false)])).unwrap_err();
+    assert!(bool_none.contains("missing values beside true/false only"), "unexpected error: {bool_none}");
 }
 
 #[test]
