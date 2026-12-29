@@ -44,7 +44,7 @@ fn saved_state_matches_the_v6_manifest() {
 fn every_kind_is_in_the_catalog() {
     let catalog = weave_nodes_array::catalog();
     let kinds = weave_nodes_array::kinds();
-    assert_eq!(kinds.len(), 33, "{kinds:?}");
+    assert_eq!(kinds.len(), 32, "{kinds:?}");
     for kind in kinds {
         let e = catalog.get(kind).unwrap_or_else(|| panic!("{kind} is not in the catalog"));
         assert_eq!(e.spec.class_name, kind);
@@ -325,7 +325,7 @@ fn every_node_computes_what_v6_computed() {
     }
     eprintln!("checked: {checked:?}");
     assert!(total == 0, "{total} sample(s) differ from V6:{report}");
-    assert_eq!(checked.len(), 33, "kinds checked: {:?}", checked.keys());
+    assert_eq!(checked.len(), 32, "kinds checked: {:?}", checked.keys());
 }
 
 #[test]

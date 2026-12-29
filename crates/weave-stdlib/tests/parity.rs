@@ -136,8 +136,8 @@ fn text_files_save_and_load_as_v6() {
     let file = dir.join("sub").join("note.txt");
     let file_s = file.to_string_lossy().into_owned();
 
-    // Save writes only after the button.
-    let entry = weave_stdlib::catalog().get("SimpleTextWriter").unwrap().clone();
+    // Save writes only after the button (auto_save defaults to false).
+    let entry = weave_stdlib::catalog().get("TextFileWriter").unwrap().clone();
     let mut saver = (entry.make)();
     let hooks = saver.hooks().unwrap();
     let inputs: ValueMap =
@@ -155,17 +155,37 @@ fn text_files_save_and_load_as_v6() {
     assert_eq!(o["saved_path"], Value::str(&file_s));
     assert_eq!(ctx.displays().last().unwrap().1, Value::str("Saved 3 chars."));
 
+    // Pressing Save Now again overwrites even when text and path did not change.
+    std::fs::write(&file, "modified externally").unwrap();
+    hooks.on_action("btn_save", &mut ui).unwrap();
+    let mut ctx2 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+    saver.compute(&inputs, &mut ctx2).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap().replace("\r\n", "\n"), "a\nb");
+
+    // Falsy non-None values (0, 0.0, false) are written as text, never dropped as empty.
+    for (val, expected) in [(Value::Int(0), "0"), (Value::Float(0.0), "0.0"), (Value::Bool(false), "False")] {
+        hooks.on_action("btn_save", &mut ui).unwrap();
+        let falsy_inputs: ValueMap =
+            [("text".to_string(), val), ("filepath".to_string(), Value::str(&file_s))].into_iter().collect();
+        let mut ctx3 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+        saver.compute(&falsy_inputs, &mut ctx3).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+    }
+    hooks.on_action("btn_save", &mut ui).unwrap();
+    let mut ctx4 = Context::new(Arc::new(AtomicBool::new(false)), vec!["saved_path".into()]);
+    saver.compute(&inputs, &mut ctx4).unwrap();
+
     // The loader reads it back with universal newlines.
-    let (o, d) = run("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
+    let (o, d) = run("TextFileReader", &[("filepath", Value::str(&file_s))]);
     assert_eq!(o["text"], Value::str("a\nb"));
     assert_eq!(d["status"], Value::str("Loaded 3 chars."));
     let err = run_err("TextFileReader", &[("filepath", Value::str(dir.join("none.txt").to_string_lossy()))]);
     assert!(err.contains("File not found"), "{err}");
     std::fs::write(&file, b"caf\xe9").unwrap();
-    let err = run_err("SimpleTextReader", &[("internal_path", Value::str(&file_s))]);
+    let err = run_err("TextFileReader", &[("filepath", Value::str(&file_s))]);
     assert!(err.contains("Could not decode") && err.contains("utf-8"), "{err}");
 
-    // Writers fail with a real error when the destination is an existing directory.
+    // Writer fails with a real error when the destination is an existing directory.
     let dir_s = dir.to_string_lossy().into_owned();
     let mut saver = (entry.make)();
     let hooks = saver.hooks().unwrap();

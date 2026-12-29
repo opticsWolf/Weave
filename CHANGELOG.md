@@ -31,6 +31,27 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   (such as `class_icon`) instead of dropping them, suggesting the nearest known
   field name.
 
+### Merged duplicate nodes and Demo menu cleanup
+
+- Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`
+  (no aliases or migration for saved graphs; unknown kinds still open as placeholder nodes).
+- **Table View** (`TableView`) now accepts any wire and shows tables, arrays (scalar/0-D, 1-D,
+  2-D, 3-D+, and complex arrays with compact number formatting), flat lists (one column, keeping
+  integers above `2^53` exact), dictionaries of single values (`key` and `value` columns), and
+  ragged lists/dicts (padded with empty cells), fails with a real error on unreadable values, and
+  carries `ArrayTable`'s search aliases.
+- **Text File Reader** (`TextFileReader`) and **Text File Writer** (`TextFileWriter`) replace
+  `SimpleTextReader` and `SimpleTextWriter` and carry their search aliases. `TextFileWriter` now
+  defaults **Enable Auto-Save** to off (press **Save Now** to write, clicking **Save Now** always
+  writes even if the text and path are unchanged, and `0`, `0.0`, and `false` are written instead
+  of becoming empty text).
+- **Demo** nodes are no longer listed in **Browse Nodes** or the canvas menu; node search still
+  finds them with their `Demo` category shown beside the name, and `graph.kinds` marks them with
+  `"demo": true`.
+- Reworded `py::int` and `py::float` errors in `weave-stdlib` to plain English naming the input
+  or setting using the control's visible label (for example, `Start must be a number, got a list.`),
+  sharing `value_type_name` and `type_with_article` between crates.
+
 ### Find in Files
 
 - Rebuilt **Find in Files** on ripgrep's libraries (`ignore`, `globset`,

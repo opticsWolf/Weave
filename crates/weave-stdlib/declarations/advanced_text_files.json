@@ -112,14 +112,17 @@
     "read file",
     "load text",
     "file reader",
-    "reload file"
+    "reload file",
+    "text reader",
+    "open file",
+    "file loader"
    ],
    "class": "File",
    "description": "Reads text from a file path, with a configurable encoding and a Reload action that re-runs the node. The loaded path is available on filepath_out.",
    "icon": "file-text",
    "name": "Text File Reader",
    "subclass": "Text",
-   "summary": "Read a text file with encoding choice and manual reload.",
+   "summary": "Read a text file into a string, with encoding choice and manual reload.",
    "supersedes": [],
    "tags": [
     "file",
@@ -127,7 +130,8 @@
     "text",
     "read",
     "io",
-    "advanced",
+    "csv",
+    "md",
     "trigger"
    ],
    "title": "Text File Reader",
@@ -198,8 +202,8 @@
    {
     "datatype": "bool",
     "debounce_ms": 0,
-    "default": true,
-    "description": "Save automatically after delay_sec when enabled.",
+    "default": false,
+    "description": "Save automatically after delay_sec when enabled. Off by default: press Save Now to write.",
     "kind": "bool",
     "label": "",
     "name": "auto_save",
@@ -292,14 +296,17 @@
     "save text",
     "write file",
     "auto save",
-    "file writer"
+    "file writer",
+    "text writer",
+    "file saver",
+    "export text"
    ],
    "class": "File",
-   "description": "Writes the text input to a destination path. With auto_save on, saves after the debounce delay when text or path changes; with it off, press Save Now to write.",
+   "description": "Writes the text input to a destination path, creating missing folders and overwriting existing files. By default auto_save is off so evaluating alone does not write: press Save Now to write. Turn auto_save on to save after delay_sec when text or path changes.",
    "icon": "file-export",
    "name": "Text File Writer",
    "subclass": "Text",
-   "summary": "Save text manually or automatically after a delay.",
+   "summary": "Write text to a file on Save Now, or automatically after a delay.",
    "supersedes": [],
    "tags": [
     "file",
@@ -307,6 +314,8 @@
     "text",
     "write",
     "io",
+    "manual",
+    "button",
     "auto-save",
     "timer"
    ],

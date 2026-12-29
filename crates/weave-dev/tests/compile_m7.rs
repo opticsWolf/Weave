@@ -574,7 +574,7 @@ fn every_refusal_exits_2_before_cargo_runs() {
         ),
         (
             "saver",
-            Graph::new().node(Node::new("n_save", "SimpleTextWriter").titled("Save")).mirror("n_save"),
+            Graph::new().node(Node::new("n_save", "TextFileWriter").titled("Save")).mirror("n_save"),
             CompileTarget::Exe,
             vec!["n_save"],
         ),
@@ -654,7 +654,7 @@ fn headless_actions_writes_the_savers_file() {
                 .param("internal_text", json!("written by a compiled graph")),
         )
         .node(
-            Node::new("n_save", "SimpleTextWriter")
+            Node::new("n_save", "TextFileWriter")
                 .titled("Save")
                 .ports(&[("text", "string"), ("filepath", "filepath")], &[("saved_path", "filepath")])
                 .param("filepath", json!(target_file.to_string_lossy())),

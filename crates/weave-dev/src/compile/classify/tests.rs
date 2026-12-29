@@ -117,9 +117,9 @@ fn a_dynamic_nodes_ports_follow_its_facts() {
 
 #[test]
 fn the_class_table_carries_what_a_class_declares() {
-    let saver = classes().get("SimpleTextWriter").expect("a stdlib class");
+    let saver = classes().get("TextFileWriter").expect("a stdlib class");
     assert_eq!(saver.action_control().as_deref(), Some("btn_save"));
-    assert_eq!(saver.kind, "SimpleTextWriter");
+    assert_eq!(saver.kind, "TextFileWriter");
     assert!(saver.inputs.iter().any(|(name, _)| name == "text"));
     assert!(saver.params.iter().any(|p| p.name == "filepath" && p.persisted));
 

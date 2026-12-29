@@ -1117,17 +1117,17 @@ mod native {
         }
     }
 
-    fn int_param(inputs: &ValueMap, name: &str, default: i64) -> Result<i64, KernelError> {
+    fn int_param(inputs: &ValueMap, name: &str, label: &str, default: i64) -> Result<i64, KernelError> {
         match get(inputs, name) {
             Value::None => Ok(default),
-            v => py::int(v).map_err(|e| KernelError::new(format!("{name}: {e}"))),
+            v => py::int_for(label, v).map_err(KernelError::new),
         }
     }
 
-    fn float_param(inputs: &ValueMap, name: &str, default: f64) -> Result<f64, KernelError> {
+    fn float_param(inputs: &ValueMap, name: &str, label: &str, default: f64) -> Result<f64, KernelError> {
         match get(inputs, name) {
             Value::None => Ok(default),
-            v => py::float(v).map_err(|e| KernelError::new(format!("{name}: {e}"))),
+            v => py::float_for(label, v).map_err(KernelError::new),
         }
     }
 
@@ -1181,26 +1181,27 @@ mod native {
         let include = parse_glob_list(&include_raw, "include")?;
         let exclude = parse_glob_list(&exclude_raw, "exclude")?;
 
-        let context_before_i = int_param(inputs, "context_before", DEFAULT_CONTEXT as i64)?;
+        let context_before_i = int_param(inputs, "context_before", "Context before", DEFAULT_CONTEXT as i64)?;
         if context_before_i < 0 {
             return Err(KernelError::new(format!(
-                "context_before must be 0 or greater, got {context_before_i}."
+                "Context before must be 0 or greater, got {context_before_i}."
             )));
         }
-        let context_after_i = int_param(inputs, "context_after", DEFAULT_CONTEXT as i64)?;
+        let context_after_i = int_param(inputs, "context_after", "Context after", DEFAULT_CONTEXT as i64)?;
         if context_after_i < 0 {
             return Err(KernelError::new(format!(
-                "context_after must be 0 or greater, got {context_after_i}."
+                "Context after must be 0 or greater, got {context_after_i}."
             )));
         }
-        let max_matches_i = int_param(inputs, "max_matches", DEFAULT_MAX_MATCHES as i64)?;
+        let max_matches_i = int_param(inputs, "max_matches", "Max matches", DEFAULT_MAX_MATCHES as i64)?;
         if max_matches_i < 1 {
-            return Err(KernelError::new(format!("max_matches must be at least 1, got {max_matches_i}.")));
+            return Err(KernelError::new(format!("Max matches must be at least 1, got {max_matches_i}.")));
         }
-        let max_file_size_mb = float_param(inputs, "max_file_size_mb", DEFAULT_MAX_FILE_SIZE_MB)?;
+        let max_file_size_mb =
+            float_param(inputs, "max_file_size_mb", "Max file size", DEFAULT_MAX_FILE_SIZE_MB)?;
         if !max_file_size_mb.is_finite() || max_file_size_mb < 0.0 {
             return Err(KernelError::new(format!(
-                "max_file_size_mb must be a finite number of 0 or greater, got {max_file_size_mb}."
+                "Max file size must be a finite number of 0 or greater, got {max_file_size_mb}."
             )));
         }
         let max_file_size_bytes = if max_file_size_mb == 0.0 {

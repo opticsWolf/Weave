@@ -35,7 +35,6 @@ PORTED: dict[str, tuple[str, ...]] = {
     "paths": ("FilePath", "FolderPath", "JoinPath", "SplitPath",
               "FileNameParts", "ResolvePath"),
     "advanced_paths": ("PathOperations",),
-    "text_files": ("SimpleTextReader", "SimpleTextWriter"),
     "advanced_text_files": ("TextFileReader", "TextFileWriter"),
     "generic_display": ("GenericDisplay",),
     "type_adapter": ("DetectType",),
