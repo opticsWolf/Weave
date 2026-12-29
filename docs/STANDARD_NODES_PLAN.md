@@ -273,6 +273,7 @@ passages.
 | **G1** | Compare, And / Or / Not, If (choose one of two values), Switch, Is Empty, Default Value | Logic |
 | **T1** | Join Text, Split Text, Replace, Regex Match, Text Template, Change Case, Trim, Text Length, Number to Text, Text to Number | Text |
 | **D1** | Get Item, Set Item, Length, Sort, Filter, Reverse, Join Lists, Unique, Make Dictionary, Keys, Read JSON, Write JSON | List, Dictionary |
+| **G2** | Conversions on wires that can only fail today, such as text into a file input | – |
 | **L2** | Linter improvements from the feedback of waves 1 and 2 | – |
 
 If and Switch choose between values. Both inputs are still computed: the engine has no
@@ -377,3 +378,9 @@ in the window in a dark and a light theme.
 | L2 | missed problem | tier 3 | Closures written directly in the arguments of a macro are not followed | L3 |
 | L2 | unclear | WL519 | A fault in a helper that three nodes share is reported three times | L3 |
 | coordinator | missed problem | – | An allowed finding needs a reason in the code (`// weave-lint: allow(WL519) …`), and unused ones are reported | L2 (WL552) |
+| T1, D1 | false alarm | WL191 | Error examples with a wrong-typed value or an unknown choice | G1 |
+| D1 | missed problem | WL191 | A list passes as a dictionary, and inputs of dynamic ports are not checked | L3 |
+| coordinator | missed problem | – | A loop that checks the whole rest of a text again for every character (Read JSON took 34 s) | L3 |
+| coordinator | missed problem | – | An error text that repeats the whole input, one million characters long | L3 |
+| coordinator | missed problem | – | `byte as char` in an error text cuts non-English letters apart | L3 |
+| coordinator | missed problem | – | `let _ = name;` that hides a leftover variable | L3 |
