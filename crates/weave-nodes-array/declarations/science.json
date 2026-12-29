@@ -75,9 +75,9 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 500,
-    "description": "Maximum number of damped least-squares iterations for nonlinear models.",
+    "description": "Maximum steps tried when fitting curved models.",
     "kind": "int",
-    "label": "Max Iterations",
+    "label": "Max iterations",
     "maximum": 10000,
     "minimum": 10,
     "name": "max_iterations",
@@ -101,9 +101,9 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "Fitted formula and R-squared shown after each run.",
+    "description": "Fitted formula and fit quality shown after each run.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -288,7 +288,7 @@
     "model"
    ],
    "class": "Math",
-   "description": "Fits a curve to 1-D real data (y, optional x defaulting to 0, 1, 2, ...). Straight line, polynomial (degree 1 to 10), and logarithmic models use Householder QR on scaled x; exponential, power, Gaussian, and logistic models use damped least squares with data-driven starting values. Fails with an error if there are fewer points than parameters, if x or y contains NaN/infinity, or if a nonlinear fit does not settle. N-dimensional arrays are rejected; pass 1-D arrays. Power and logarithmic models require positive x. Shows the fitted formula and R-squared in the status. Computation runs in float64; float32 output is kept when all float inputs are float32. Large integers beyond 2^53 may lose precision when converted to floats.",
+   "description": "Finds the curve that best matches your 1-D data points (y, with optional x positions starting at 0, 1, 2, ...). Choose a straight line, polynomial, exponential, power, logarithmic, Gaussian bell curve, or logistic S-curve. Shows the formula and fit quality (R-squared) in the status, and flags a Gaussian whose centre falls outside the data. Refuses constant y for Gaussian and logistic models, non-positive x for power and logarithmic models, too few points, or fits that do not settle. Expects 1-D real arrays without NaN or infinity. Linear, polynomial, and logarithmic fits use scaled QR; the other models use scaled damped least squares. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "chart-covariate",
    "name": "Curve Fit",
    "subclass": "Fit",
@@ -393,9 +393,9 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "error",
-    "description": "How to handle query points in new_x that lie outside the range of x.",
+    "description": "What to do when a query point lies outside the range of x.",
     "kind": "choice",
-    "label": "Outside Range",
+    "label": "Outside range",
     "name": "outside",
     "options": [
      {
@@ -423,9 +423,9 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "Number of evaluated points and chosen method.",
+    "description": "Number of evaluated points and method used.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -634,7 +634,7 @@
     "interp1d"
    ],
    "class": "Math",
-   "description": "Evaluates a 1-D curve through known points (x, y) at new positions new_x using nearest, linear, natural cubic spline, or shape-preserving PCHIP interpolation. Known x values do not need to be sorted; duplicate x values return an error naming the repeated value. Query points outside the range of x either error (default), hold the edge value, or extrapolate. N-dimensional and complex arrays are rejected; pass 1-D real arrays. NaN and infinity are rejected with their position. Computation runs in float64; float32 output is kept when all float inputs are float32. Large integers beyond 2^53 may lose precision when converted to floats.",
+   "description": "Estimates y values at new x positions between your known data points. Pick nearest, linear, a smooth cubic spline, or a shape-preserving curve that avoids overshooting. Known x values do not need to be sorted, and duplicate x values return an error naming the repeated value. Out-of-range queries return an error by default, or can hold the edge value or continue the curve. With one known point, nearest, holding the edge, and exact matches still work. Expects 1-D real arrays without NaN or infinity. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "chart-line",
    "name": "Interpolate",
    "subclass": "Interpolate",
@@ -699,28 +699,28 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "none",
-    "description": "Periodic window applied before the FFT to reduce spectral leakage.",
+    "description": "Smooths the start and end of the signal before measuring its frequencies.",
     "kind": "choice",
     "label": "Window",
     "name": "window",
     "options": [
      {
-      "doc": "No window (rectangular).",
+      "doc": "No smoothing window.",
       "label": "None",
       "value": "none"
      },
      {
-      "doc": "Periodic Hann window (0.5 - 0.5*cos(2*pi*k/n)).",
+      "doc": "Hann window.",
       "label": "Hann",
       "value": "hann"
      },
      {
-      "doc": "Periodic Hamming window (0.54 - 0.46*cos(2*pi*k/n)).",
+      "doc": "Hamming window.",
       "label": "Hamming",
       "value": "hamming"
      },
      {
-      "doc": "Periodic Blackman window.",
+      "doc": "Blackman window.",
       "label": "Blackman",
       "value": "blackman"
      }
@@ -734,9 +734,9 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "Spectrum size, type (half or full), and window.",
+    "description": "Number of frequency bins, spectrum type, and window used.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -924,7 +924,7 @@
     "tolerance": 1e-12
    },
    {
-    "error": "Sample Rate must be positive.",
+    "error": "Sample rate must be positive.",
     "facts": {},
     "inputs": {
      "sample_rate": 0.0,
@@ -966,7 +966,7 @@
     "amplitude"
    ],
    "class": "Signal",
-   "description": "Computes the Fast Fourier Transform (FFT) of a 1-D signal. Real inputs return the half (one-sided) spectrum of length n/2 + 1, scaled by the window's coherent gain so that a pure sine of height 1 shows amplitude 1 (DC and the Nyquist bin of even-length signals are not doubled). Complex inputs return the full two-sided spectrum of length n in standard FFT bin order, scaled without doubling. Uses periodic windows (matching FFT convention, not symmetric). N-dimensional arrays are rejected; pass a 1-D array. NaN and infinity are rejected with their position. Float32 and complex64 inputs keep reduced output precision; computation runs in float64.",
+   "description": "Shows which frequencies are present in a 1-D signal, along with their strength and phase. A pure sine wave of height 1 shows an amplitude of 1; for real signals only non-negative frequencies are returned, with the DC and even-length Nyquist bins un-doubled. Complex signals return the full positive and negative frequency spectrum in standard FFT order. Expects a 1-D array without NaN or infinity. Uses periodic windows suited for FFT analysis.",
    "icon": "wave-sine",
    "name": "Fourier Transform",
    "subclass": "Spectrum",
@@ -1000,7 +1000,7 @@
    ],
    "outputs": [
     {
-     "description": "1-D array of bin frequencies in the unit of Sample Rate.",
+     "description": "Frequencies for each bin in the same unit as Sample rate.",
      "name": "frequencies",
      "streams": false,
      "type": "ndarray"
@@ -1018,7 +1018,7 @@
      "type": "ndarray"
     },
     {
-     "description": "1-D complex array holding the raw windowed DFT coefficients.",
+     "description": "Complex frequency values for each bin (unscaled).",
      "name": "spectrum",
      "streams": false,
      "type": "ndarray"
@@ -1043,28 +1043,28 @@
     "datatype": "string",
     "debounce_ms": 0,
     "default": "lowpass",
-    "description": "Passband shape of the Butterworth filter.",
+    "description": "Which frequencies to keep or remove.",
     "kind": "choice",
-    "label": "Filter Type",
+    "label": "Filter type",
     "name": "filter_type",
     "options": [
      {
-      "doc": "Keep frequencies below Cut-off Frequency.",
+      "doc": "Keep frequencies below the cut-off.",
       "label": "Low-pass",
       "value": "lowpass"
      },
      {
-      "doc": "Keep frequencies above Cut-off Frequency.",
+      "doc": "Keep frequencies above the cut-off.",
       "label": "High-pass",
       "value": "highpass"
      },
      {
-      "doc": "Keep frequencies between Low Cut-off and High Cut-off.",
+      "doc": "Keep frequencies between the two cut-offs.",
       "label": "Band-pass",
       "value": "bandpass"
      },
      {
-      "doc": "Reject frequencies between Low Cut-off and High Cut-off.",
+      "doc": "Remove frequencies between the two cut-offs.",
       "label": "Band-stop",
       "value": "bandstop"
      }
@@ -1092,9 +1092,9 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.1,
-    "description": "Cut-off frequency in the unit of Sample Rate. Must be strictly between 0 and half the sample rate.",
+    "description": "Cut-off frequency in the same unit as Sample rate. Must be strictly between 0 and half the sample rate.",
     "kind": "float",
-    "label": "Cut-off Frequency",
+    "label": "Cut-off frequency",
     "maximum": 1000000000.0,
     "minimum": 0.0,
     "name": "cutoff",
@@ -1115,9 +1115,9 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.1,
-    "description": "Lower cut-off frequency in the unit of Sample Rate for band-pass and band-stop filters.",
+    "description": "Lower cut-off frequency in the same unit as Sample rate.",
     "kind": "float",
-    "label": "Low Cut-off",
+    "label": "Low cut-off",
     "maximum": 1000000000.0,
     "minimum": 0.0,
     "name": "low_cutoff",
@@ -1138,9 +1138,9 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.3,
-    "description": "Upper cut-off frequency in the unit of Sample Rate for band-pass and band-stop filters.",
+    "description": "Upper cut-off frequency in the same unit as Sample rate.",
     "kind": "float",
-    "label": "High Cut-off",
+    "label": "High cut-off",
     "maximum": 1000000000.0,
     "minimum": 0.0,
     "name": "high_cutoff",
@@ -1159,12 +1159,13 @@
    {
     "datatype": "bool",
     "default": true,
-    "description": "Filter forward and backward so the signal has zero phase shift (doubles effective order). Requires a signal longer than the edge padding.",
+    "description": "Filters forward and backward so features stay in the same place without timing shift. Needs a signal longer than the edge padding.",
     "kind": "bool",
-    "label": "No delay",
+    "label": "",
     "name": "zero_phase",
     "persisted": true,
-    "role": "INTERNAL"
+    "role": "INTERNAL",
+    "text": "No delay"
    },
    {
     "kind": "separator"
@@ -1172,9 +1173,9 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "Summary of the filter applied and sample count.",
+    "description": "Filter settings applied and sample count.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -1338,7 +1339,7 @@
     "tolerance": 1e-11
    },
    {
-    "error": "Cut-off Frequency (5) must be strictly between 0 and 5 (half the sample rate).",
+    "error": "Cut-off frequency (5) must be strictly between 0 and 5 (half the sample rate).",
     "facts": {},
     "inputs": {
      "sample_rate": 10.0,
@@ -1385,7 +1386,7 @@
     "notch"
    ],
    "class": "Signal",
-   "description": "Applies a digital Butterworth filter (order 1 to 8) implemented as second-order sections to a 1-D real signal. Supports low-pass, high-pass, band-pass, and band-stop shapes. Cut-off frequencies are in the same unit as Sample Rate and must lie strictly between 0 and half the sample rate (Nyquist). When No delay is enabled (default), the filter runs forward and backward using odd-extended edge padding and rejects signals that are too short for that padding. N-dimensional and complex arrays are rejected; pass a 1-D real array. NaN and infinity are rejected with their position. Computation runs in float64; float32 output is kept for float32 input.",
+   "description": "Removes unwanted frequencies from a 1-D signal using a low-pass, high-pass, band-pass, or band-stop filter. With No delay turned on (default), the filter passes both ways so peaks do not shift in time; very short signals return an error explaining the minimum length. Cut-off frequencies use the same unit as Sample rate and must lie strictly between 0 and half the sample rate. Expects a 1-D real array without NaN or infinity. Uses a Butterworth filter of order 1 to 8 as second-order sections.",
    "icon": "radar",
    "name": "Filter Signal",
    "subclass": "Filter",
@@ -1444,21 +1445,22 @@
    {
     "datatype": "bool",
     "default": false,
-    "description": "When enabled, ignore peaks below Smallest Height.",
+    "description": "Only keep peaks at or above this limit, or valleys at or below it.",
     "kind": "bool",
-    "label": "Limit Height",
+    "label": "",
     "name": "use_min_height",
     "persisted": true,
-    "role": "INTERNAL"
+    "role": "INTERNAL",
+    "text": "Limit height"
    },
    {
     "datatype": "float",
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.0,
-    "description": "Minimum peak height to keep (applied to the negated signal when Find valleys instead is enabled).",
+    "description": "Keep peaks at or above this value, or valleys at or below this value, in the signal's own units.",
     "kind": "float",
-    "label": "Smallest Height",
+    "label": "Height limit",
     "maximum": 1000000000000.0,
     "minimum": -1000000000000.0,
     "name": "min_height",
@@ -1477,9 +1479,9 @@
     "datatype": "int",
     "debounce_ms": 0,
     "default": 1,
-    "description": "Minimum spacing in samples between kept peaks. When closer, the taller peak wins.",
+    "description": "Minimum spacing in samples between kept peaks; closer pairs keep the taller one.",
     "kind": "int",
-    "label": "Smallest Distance",
+    "label": "Smallest distance",
     "maximum": 10000000,
     "minimum": 1,
     "name": "min_distance",
@@ -1493,9 +1495,9 @@
     "debounce_ms": 0,
     "decimals": 4,
     "default": 0.0,
-    "description": "Minimum vertical prominence relative to surrounding valleys. Set to 0 to keep all peaks.",
+    "description": "Minimum height above (or depth below) surrounding valleys. Use 0 to keep all peaks.",
     "kind": "float",
-    "label": "Smallest Prominence",
+    "label": "Smallest prominence",
     "maximum": 1000000000000.0,
     "minimum": 0.0,
     "name": "min_prominence",
@@ -1509,10 +1511,11 @@
     "default": false,
     "description": "Find local minima (valleys) instead of maxima (peaks). Output heights still show the original signal values.",
     "kind": "bool",
-    "label": "Find valleys instead",
+    "label": "",
     "name": "find_valleys",
     "persisted": true,
-    "role": "INTERNAL"
+    "role": "INTERNAL",
+    "text": "Find valleys instead"
    },
    {
     "kind": "separator"
@@ -1522,7 +1525,7 @@
     "default": "Idle",
     "description": "Count of detected peaks or valleys.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -1646,7 +1649,7 @@
     "tolerance": 1e-12
    },
    {
-    "error": "Smallest Distance must be at least 1.",
+    "error": "Smallest distance must be at least 1.",
     "facts": {},
     "inputs": {
      "signal": {
@@ -1686,7 +1689,7 @@
     "extrema"
    ],
    "class": "Signal",
-   "description": "Detects local maxima (or local minima when Find valleys instead is enabled) in a 1-D real signal. Flat tops count once at their middle index (integer floor of left and right edges). Filters are applied in order: Smallest Height (when enabled), Smallest Distance (in samples, keeping taller peaks and breaking ties in favor of later indices), and Smallest Prominence (computed in linear time with monotonic stacks). Returns integer sample indices in positions when x is omitted, or x[index] when x is provided. N-dimensional and complex arrays are rejected; pass 1-D real arrays. NaN and infinity are rejected with their position.",
+   "description": "Finds local peaks (or valleys when Find valleys instead is turned on) in a 1-D signal. A flat top counts once at its middle sample. Filter results by height limit (in the signal's own units), smallest distance between samples, and prominence relative to surrounding valleys. Returns sample indices when x is omitted, or x values when x is connected. Expects 1-D real arrays without NaN or infinity.",
    "icon": "math-max-min",
    "name": "Find Peaks",
    "subclass": "Analyse",
@@ -1721,7 +1724,7 @@
    ],
    "outputs": [
     {
-     "description": "1-D array of peak positions (x values if x is connected, otherwise int64 sample indices).",
+     "description": "Peak positions (x values if x is connected, otherwise whole-number sample indices).",
      "name": "positions",
      "streams": false,
      "type": "ndarray"
@@ -1783,9 +1786,9 @@
    {
     "datatype": "string",
     "default": "Idle",
-    "description": "Total integral, method, and point count.",
+    "description": "Total area, method used, and point count.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -1962,7 +1965,7 @@
     "calculus"
    ],
    "class": "Math",
-   "description": "Computes the definite and cumulative integral of 1-D real data (y, optional x defaulting to 0, 1, 2, ...) using the trapezoid or cumulative Simpson rule. The running output has the same length as y and starts at 0. For Simpson, interior subintervals average the forward and backward quadratic estimates for symmetry and higher accuracy (this differs slightly from SciPy's cumulative_simpson on uneven spacing). Descending x produces the signed integral. Adjacent duplicate x values error for Simpson. N-dimensional and complex arrays are rejected; pass 1-D real arrays. NaN and infinity are rejected with their position. Computation runs in float64; float32 output is kept when all float inputs are float32. Large integers beyond 2^53 may lose precision when converted to floats.",
+   "description": "Calculates the area under a 1-D curve (y, with optional x positions starting at 0, 1, 2, ...). Returns both the total area and a running total of the same length starting at 0. Use Trapezoid for straight segments or Simpson for smoother curves. Values in x must strictly rise or strictly fall all the way; falling x gives a negative signed area. Expects 1-D real arrays without NaN or infinity. On uneven spacing, Simpson averages forward and backward quadratic estimates on interior intervals, which differs slightly from SciPy's cumulative_simpson. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "sum",
    "name": "Integrate",
    "subclass": "Calculus",
@@ -2029,7 +2032,7 @@
     "default": "Idle",
     "description": "Number of differentiated points.",
     "kind": "display",
-    "label": null,
+    "label": "Status",
     "muted": true,
     "name": "status",
     "persisted": false,
@@ -2180,7 +2183,7 @@
     "calculus"
    ],
    "class": "Math",
-   "description": "Computes the numerical derivative (slope) of 1-D real data (y, optional x defaulting to 0, 1, 2, ...) using central differences in the interior and second-order one-sided differences at both endpoints. Handles uneven and descending x spacing accurately (exact for quadratic functions). Adjacent repeated x values return an error naming the value and positions. N-dimensional and complex arrays are rejected; pass 1-D real arrays. NaN and infinity are rejected with their position. Computation runs in float64; float32 output is kept when all float inputs are float32. Large integers beyond 2^53 may lose precision when converted to floats.",
+   "description": "Calculates how steeply a 1-D curve (y, with optional x positions starting at 0, 1, 2, ...) is rising or falling at each point. Works with uneven or falling x spacing. Values in x must strictly rise or strictly fall all the way, and at least 2 points are needed. Expects 1-D real arrays without NaN or infinity. Uses central differences inside and second-order one-sided differences at both ends. Large integers beyond 2^53 may lose precision as floats.",
    "icon": "trending-up-down",
    "name": "Differentiate",
    "subclass": "Calculus",

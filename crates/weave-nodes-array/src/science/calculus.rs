@@ -12,8 +12,8 @@ use weave_core::value::{Value, ValueMap};
 use crate::out;
 
 use super::{
-    CANCEL_STRIDE, bad_choice, check_cancelled, check_distinct_x, check_same_len, finish, float_array_out,
-    float_out_dtype, fmt_num, get_choice, index_grid, read_real_1d, waiting,
+    CANCEL_STRIDE, bad_choice, check_cancelled, check_monotonic_x, check_same_len, checked_float_array_out,
+    ensure_finite_scalar, finish, float_out_dtype, fmt_num, get_choice, index_grid, read_real_1d, waiting,
 };
 
 // --- Integrate --------------------------------------------------------------
@@ -45,19 +45,20 @@ fn run_integrate(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, S
         }
         None => (index_grid(y.len()), y_dtype),
     };
+    check_monotonic_x(&x, "x", ctx)?;
     let out_dtype = float_out_dtype(&[y_dtype, x_dtype]);
     let method = get_choice(inputs, "method", "trapezoid");
 
-    let running = match method.as_str() {
-        "trapezoid" => integrate_trapezoid(&x, &y, ctx)?,
-        "simpson" => integrate_simpson(&x, &y, ctx)?,
-        other => return Err(bad_choice("Method", other, "trapezoid or simpson")),
+    let (running, method_label) = match method.as_str() {
+        "trapezoid" => (integrate_trapezoid(&x, &y, ctx)?, "Trapezoid"),
+        "simpson" => (integrate_simpson(&x, &y, ctx)?, "Simpson"),
+        other => return Err(bad_choice("Method", other, "Trapezoid or Simpson")),
     };
-    let total = running.last().copied().unwrap_or(0.0);
+    let total = ensure_finite_scalar(running.last().copied().unwrap_or(0.0), "total")?;
+    let running_val = checked_float_array_out(running, out_dtype, "running", ctx)?;
 
-    ctx.display("status", format!("Total = {} ({method}, {} points)", fmt_num(total), y.len()));
-    out([("total", Value::Float(total)), ("running", float_array_out(running, out_dtype))])
-        .map_err(|e| e.message)
+    ctx.display("status", format!("Total = {} ({method_label}, {} points)", fmt_num(total), y.len()));
+    out([("total", Value::Float(total)), ("running", running_val)]).map_err(|e| e.message)
 }
 
 fn integrate_trapezoid(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, String> {
@@ -66,10 +67,16 @@ fn integrate_trapezoid(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, 
     running.push(0.0);
     let mut acc = 0.0;
     for i in 1..n {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
-        acc += 0.5 * (y[i - 1] + y[i]) * (x[i] - x[i - 1]);
+        let step = 0.5 * (y[i - 1] + y[i]) * (x[i] - x[i - 1]);
+        acc += step;
+        if !acc.is_finite() {
+            return Err(format!(
+                "Integral overflowed to infinity at position {i}. Try scaling the input values."
+            ));
+        }
         running.push(acc);
     }
     Ok(running)
@@ -84,8 +91,9 @@ fn simpson_subinterval(h0: f64, h1: f64, y0: f64, y1: f64, y2: f64) -> f64 {
     (h0 / 6.0) * ((3.0 - h0_hs) * y0 + (3.0 + r + h0_hs) * y1 - r * y2)
 }
 
-/// Unequal-interval cumulative Simpson rule matching `scipy.integrate.cumulative_simpson`.
-/// `running[0] == 0.0`, length `n`, exact for quadratics and cubics on every panel.
+/// Unequal-interval cumulative Simpson rule.
+/// `running[0] == 0.0`, length `n`, averaging forward and backward quadratic
+/// estimates on interior subintervals for symmetry and higher accuracy.
 fn integrate_simpson(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, String> {
     let n = y.len();
     if n == 1 {
@@ -94,13 +102,12 @@ fn integrate_simpson(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, St
     if n == 2 {
         return integrate_trapezoid(x, y, ctx);
     }
-    check_distinct_x(x, "x", ctx)?;
 
     let mut running = Vec::with_capacity(n);
     running.push(0.0);
     let mut acc = 0.0;
     for i in 0..(n - 1) {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let inc = if i == 0 {
@@ -113,6 +120,12 @@ fn integrate_simpson(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, St
             0.5 * (fwd + bwd)
         };
         acc += inc;
+        if !acc.is_finite() {
+            return Err(format!(
+                "Integral overflowed to infinity at position {}. Try scaling the input values.",
+                i + 1
+            ));
+        }
         running.push(acc);
     }
     Ok(running)
@@ -151,12 +164,13 @@ fn run_differentiate(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutpu
     if n < 2 {
         return Err("Differentiate needs at least 2 points (got 1).".into());
     }
-    check_distinct_x(&x, "x", ctx)?;
+    check_monotonic_x(&x, "x", ctx)?;
 
     let out_dtype = float_out_dtype(&[y_dtype, x_dtype]);
     let slope = differentiate(&x, &y, ctx)?;
+    let slope_val = checked_float_array_out(slope, out_dtype, "slope", ctx)?;
     ctx.display("status", format!("{n} points"));
-    out([("slope", float_array_out(slope, out_dtype))]).map_err(|e| e.message)
+    out([("slope", slope_val)]).map_err(|e| e.message)
 }
 
 /// Central differences for interior points and second-order one-sided differences
@@ -171,7 +185,6 @@ fn differentiate(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, String
         return Ok(out);
     }
 
-    // Left endpoint (second-order one-sided).
     let hs0 = x[1] - x[0];
     let hd0 = x[2] - x[1];
     let a0 = -(2.0 * hs0 + hd0) / (hs0 * (hs0 + hd0));
@@ -179,9 +192,8 @@ fn differentiate(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, String
     let c0 = -hs0 / (hd0 * (hs0 + hd0));
     out.push(a0 * y[0] + b0 * y[1] + c0 * y[2]);
 
-    // Interior points (three-point Lagrange derivative / central difference).
     for i in 1..(n - 1) {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let hs = x[i] - x[i - 1];
@@ -192,7 +204,6 @@ fn differentiate(x: &[f64], y: &[f64], ctx: &Context) -> Result<Vec<f64>, String
         out.push(a * y[i - 1] + b * y[i] + c * y[i + 1]);
     }
 
-    // Right endpoint (second-order one-sided).
     let hs1 = x[n - 2] - x[n - 3];
     let hd1 = x[n - 1] - x[n - 2];
     let a1 = hd1 / (hs1 * (hs1 + hd1));

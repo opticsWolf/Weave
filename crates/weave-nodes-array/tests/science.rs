@@ -889,3 +889,320 @@ fn bench_one_million_points() {
         run_node("Differentiate", vec![("x", xv.clone()), ("y", yv.clone())]).0.unwrap();
     });
 }
+
+// --- Review regression tests (points 1-10) ----------------------------------
+
+#[test]
+fn review_curve_fit_scale_invariance_and_offsets() {
+    let base_x: Vec<f64> = (0..60).map(|i| i as f64 * 0.1).collect();
+    // Deterministic small perturbation resembling ~2% noise.
+    let noise: Vec<f64> = (0..60).map(|i| 0.02 * ((i as f64 * 1.7).sin())).collect();
+
+    // Reference unscaled fits
+    let g_base_y: Vec<f64> = base_x
+        .iter()
+        .zip(&noise)
+        .map(|(&x, &e)| (3.0 * (-0.5 * ((x - 2.5) / 0.4).powi(2)).exp() + 1.0) * (1.0 + e))
+        .collect();
+    let e_base_y: Vec<f64> =
+        base_x.iter().zip(&noise).map(|(&x, &e)| 2.5 * (-0.7 * x).exp() * (1.0 + e)).collect();
+    let p_base_x: Vec<f64> = (1..31).map(|i| i as f64 * 0.2).collect();
+    let p_base_y: Vec<f64> =
+        p_base_x.iter().zip(&noise).map(|(&x, &e)| 1.8 * x.powf(1.35) * (1.0 + e)).collect();
+    let l_base_y: Vec<f64> = base_x
+        .iter()
+        .zip(&noise)
+        .map(|(&x, &e)| (2.0 + 5.0 / (1.0 + (-2.0 * (x - 3.0)).exp())) * (1.0 + 0.25 * e))
+        .collect();
+
+    let get_params = |kind: &str, inputs: Vec<(&str, Value)>| -> (ValueMap, f64, String) {
+        let (res, displays) = run_node(kind, inputs);
+        let out = res.unwrap_or_else(|e| panic!("{kind} failed: {e}"));
+        let Value::Map(pm) = &out["parameters"] else { panic!() };
+        let Value::Float(r2) = out["r_squared"] else { panic!() };
+        ((**pm).clone(), r2, status_of(&displays))
+    };
+    let pf = |m: &ValueMap, k: &str| -> f64 {
+        let Value::Float(v) = m[k] else { panic!("missing param {k}") };
+        v
+    };
+
+    let (gp0, gr2_0, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&base_x)), ("y", f64_arr(&g_base_y)), ("model", Value::str("gaussian"))],
+    );
+    let (ep0, er2_0, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&base_x)), ("y", f64_arr(&e_base_y)), ("model", Value::str("exponential"))],
+    );
+    let (pp0, pr2_0, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&p_base_x)), ("y", f64_arr(&p_base_y)), ("model", Value::str("power"))],
+    );
+    let (lp0, lr2_0, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&base_x)), ("y", f64_arr(&l_base_y)), ("model", Value::str("logistic"))],
+    );
+
+    for scale in [1e-12, 1e-6, 1.0, 1e6, 1e12] {
+        // Gaussian with both x and y scaled
+        let gx: Vec<f64> = base_x.iter().map(|&v| v * scale).collect();
+        let gy: Vec<f64> = g_base_y.iter().map(|&v| v * scale).collect();
+        let (gp, gr2, _) = get_params(
+            "CurveFit",
+            vec![("x", f64_arr(&gx)), ("y", f64_arr(&gy)), ("model", Value::str("gaussian"))],
+        );
+        assert_close(&format!("gauss({scale}).center"), pf(&gp, "center") / scale, pf(&gp0, "center"), 1e-6);
+        assert_close(&format!("gauss({scale}).width"), pf(&gp, "width") / scale, pf(&gp0, "width"), 1e-6);
+        assert_close(
+            &format!("gauss({scale}).amp"),
+            pf(&gp, "amplitude") / scale,
+            pf(&gp0, "amplitude"),
+            1e-6,
+        );
+        assert_close(&format!("gauss({scale}).offset"), pf(&gp, "offset") / scale, pf(&gp0, "offset"), 1e-6);
+        assert_close(&format!("gauss({scale}).r2"), gr2, gr2_0, 1e-6);
+
+        // Exponential with both x and y scaled
+        let ey: Vec<f64> = e_base_y.iter().map(|&v| v * scale).collect();
+        let (ep, er2, _) = get_params(
+            "CurveFit",
+            vec![("x", f64_arr(&gx)), ("y", f64_arr(&ey)), ("model", Value::str("exponential"))],
+        );
+        assert_close(&format!("exp({scale}).rate"), pf(&ep, "rate") * scale, pf(&ep0, "rate"), 1e-6);
+        assert_close(&format!("exp({scale}).amp"), pf(&ep, "amplitude") / scale, pf(&ep0, "amplitude"), 1e-6);
+        assert_close(&format!("exp({scale}).r2"), er2, er2_0, 1e-6);
+
+        // Power with both x and y scaled (scale_new = scale_old * y_scale / x_scale^b)
+        let px: Vec<f64> = p_base_x.iter().map(|&v| v * scale).collect();
+        let py: Vec<f64> = p_base_y.iter().map(|&v| v * scale).collect();
+        let (pp, pr2, _) = get_params(
+            "CurveFit",
+            vec![("x", f64_arr(&px)), ("y", f64_arr(&py)), ("model", Value::str("power"))],
+        );
+        assert_close(&format!("power({scale}).exp"), pf(&pp, "exponent"), pf(&pp0, "exponent"), 1e-6);
+        let want_scale = pf(&pp0, "scale") * scale * scale.powf(-pf(&pp0, "exponent"));
+        assert_close(&format!("power({scale}).scale"), pf(&pp, "scale"), want_scale, 1e-5);
+        assert_close(&format!("power({scale}).r2"), pr2, pr2_0, 1e-6);
+
+        // Logistic with both x and y scaled
+        let ly: Vec<f64> = l_base_y.iter().map(|&v| v * scale).collect();
+        let (lp, lr2, _) = get_params(
+            "CurveFit",
+            vec![("x", f64_arr(&gx)), ("y", f64_arr(&ly)), ("model", Value::str("logistic"))],
+        );
+        assert_close(&format!("log({scale}).lower"), pf(&lp, "lower") / scale, pf(&lp0, "lower"), 1e-6);
+        assert_close(&format!("log({scale}).upper"), pf(&lp, "upper") / scale, pf(&lp0, "upper"), 1e-6);
+        assert_close(&format!("log({scale}).mid"), pf(&lp, "midpoint") / scale, pf(&lp0, "midpoint"), 1e-6);
+        assert_close(&format!("log({scale}).k"), pf(&lp, "steepness") * scale, pf(&lp0, "steepness"), 1e-6);
+        assert_close(&format!("log({scale}).r2"), lr2, lr2_0, 1e-6);
+    }
+
+    // Large offset (Unix seconds around 1.7e9, span 100)
+    let off = 1.7e9;
+    let ux: Vec<f64> = (0..50).map(|i| off + i as f64 * 2.0).collect();
+    let ug: Vec<f64> =
+        ux.iter().map(|&x| 4.0 * (-0.5 * ((x - (off + 50.0)) / 10.0).powi(2)).exp() + 2.0).collect();
+    let (gp, _, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&ux)), ("y", f64_arr(&ug)), ("model", Value::str("gaussian"))],
+    );
+    assert_close("unix gauss center", pf(&gp, "center") - off, 50.0, 1e-6);
+    assert_close("unix gauss width", pf(&gp, "width"), 10.0, 1e-6);
+
+    let ul: Vec<f64> = ux.iter().map(|&x| 1.0 + 5.0 / (1.0 + (-0.2 * (x - (off + 50.0))).exp())).collect();
+    let (lp, _, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&ux)), ("y", f64_arr(&ul)), ("model", Value::str("logistic"))],
+    );
+    assert_close("unix logistic mid", pf(&lp, "midpoint") - off, 50.0, 1e-6);
+    assert_close("unix logistic k", pf(&lp, "steepness"), 0.2, 1e-6);
+
+    let uline: Vec<f64> = ux.iter().map(|&x| 3.0 * (x - off) + 5.0).collect();
+    let (_, r2, _) = get_params(
+        "CurveFit",
+        vec![("x", f64_arr(&ux)), ("y", f64_arr(&uline)), ("model", Value::str("linear"))],
+    );
+    assert_close("unix linear r2", r2, 1.0, 1e-9);
+
+    let upoly: Vec<f64> = ux
+        .iter()
+        .map(|&x| {
+            let t = x - off;
+            1.0 + 2.0 * t - 0.1 * t * t
+        })
+        .collect();
+    let (_, r2, _) = get_params(
+        "CurveFit",
+        vec![
+            ("x", f64_arr(&ux)),
+            ("y", f64_arr(&upoly)),
+            ("model", Value::str("polynomial")),
+            ("degree", Value::Int(2)),
+        ],
+    );
+    assert_close("unix poly r2", r2, 1.0, 1e-9);
+
+    // Exponential at huge offset returns clear error explaining amplitude overflow/underflow
+    let uexp: Vec<f64> = ux.iter().map(|&x| 2.0 * (-0.05 * (x - off)).exp()).collect();
+    let (err, _) = run_node(
+        "CurveFit",
+        vec![("x", f64_arr(&ux)), ("y", f64_arr(&uexp)), ("model", Value::str("exponential"))],
+    );
+    let msg = err.unwrap_err();
+    assert!(msg.contains("offset"), "unexpected unix exp error: {msg}");
+}
+
+#[test]
+fn review_points_3_to_10() {
+    // 3. Constant y rejected by Gaussian & logistic; linear gives R² = 1.0; Gaussian warns if centre outside data.
+    let cx = f64_arr(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+    let cy = f64_arr(&[7.0, 7.0, 7.0, 7.0, 7.0, 7.0]);
+    for model in ["gaussian", "logistic"] {
+        let (err, _) =
+            run_node("CurveFit", vec![("x", cx.clone()), ("y", cy.clone()), ("model", Value::str(model))]);
+        assert!(err.unwrap_err().contains("equal"), "{model} should reject constant y");
+    }
+    let (res, _) = run_node("CurveFit", vec![("x", cx.clone()), ("y", cy), ("model", Value::str("linear"))]);
+    assert_eq!(res.unwrap()["r_squared"], Value::Float(1.0));
+
+    let line_y = f64_arr(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    let (res, displays) =
+        run_node("CurveFit", vec![("x", cx), ("y", line_y), ("model", Value::str("gaussian"))]);
+    if res.is_ok() {
+        let st = status_of(&displays);
+        assert!(st.contains("centre outside data"), "expected outside-data note, got: {st}");
+    }
+
+    // 4. Non-monotonic x errors in Differentiate and Integrate (trapezoid & simpson)
+    let bad_x = f64_arr(&[0.0, 1.0, 0.0, 2.0]);
+    let y4 = f64_arr(&[1.0, 2.0, 3.0, 4.0]);
+    for (kind, extra) in [
+        ("Differentiate", vec![]),
+        ("Integrate", vec![("method", Value::str("trapezoid"))]),
+        ("Integrate", vec![("method", Value::str("simpson"))]),
+    ] {
+        let mut inp = vec![("x", bad_x.clone()), ("y", y4.clone())];
+        inp.extend(extra);
+        let (err, _) = run_node(kind, inp);
+        let msg = err.unwrap_err();
+        assert!(msg.contains("position 2"), "{kind} should name turn at position 2, got: {msg}");
+    }
+
+    // 5. Infinite / overflowing results return Err (f64 and f32)
+    let huge = f64_arr(&[1e308, 1e308, 1e308]);
+    for method in ["trapezoid", "simpson"] {
+        let (err, _) = run_node("Integrate", vec![("y", huge.clone()), ("method", Value::str(method))]);
+        assert!(err.unwrap_err().contains("infinity"), "Integrate {method} should reject inf");
+    }
+    let huge_f32 = f32_arr(&[2e38_f32, 2e38_f32, 2e38_f32]);
+    let (err, _) = run_node("Integrate", vec![("y", huge_f32)]);
+    assert!(err.unwrap_err().contains("float32"), "Integrate f32 overflow should error");
+
+    // 6. FindPeaks height limit in original signal units for valleys
+    let vsig = f64_arr(&[2.0, 0.2, 2.0, -2.0, 2.0]);
+    let (res, _) = run_node(
+        "FindPeaks",
+        vec![
+            ("signal", vsig.clone()),
+            ("find_valleys", Value::Bool(true)),
+            ("use_min_height", Value::Bool(true)),
+            ("min_height", Value::Float(0.5)),
+        ],
+    );
+    assert_eq!(get_i64_vec(&res.unwrap(), "positions"), vec![1, 3]);
+    let (res, _) = run_node(
+        "FindPeaks",
+        vec![
+            ("signal", vsig),
+            ("find_valleys", Value::Bool(true)),
+            ("use_min_height", Value::Bool(true)),
+            ("min_height", Value::Float(0.0)),
+        ],
+    );
+    assert_eq!(get_i64_vec(&res.unwrap(), "positions"), vec![3]);
+
+    // 7. Interpolate single known point
+    let sx = f64_arr(&[2.0]);
+    let sy = f64_arr(&[7.0]);
+    let (res, _) = run_node(
+        "Interpolate",
+        vec![
+            ("x", sx.clone()),
+            ("y", sy.clone()),
+            ("new_x", f64_arr(&[1.0, 2.0, 3.0])),
+            ("method", Value::str("nearest")),
+            ("outside", Value::str("hold")),
+        ],
+    );
+    assert_eq!(get_f64_vec(&res.unwrap(), "new_y").0, vec![7.0, 7.0, 7.0]);
+    let (res, _) = run_node(
+        "Interpolate",
+        vec![
+            ("x", sx.clone()),
+            ("y", sy.clone()),
+            ("new_x", f64_arr(&[2.0])),
+            ("method", Value::str("linear")),
+            ("outside", Value::str("error")),
+        ],
+    );
+    assert_eq!(get_f64_vec(&res.unwrap(), "new_y").0, vec![7.0]);
+    let (res, _) = run_node(
+        "Interpolate",
+        vec![
+            ("x", sx.clone()),
+            ("y", sy.clone()),
+            ("new_x", f64_arr(&[1.0, 2.0, 3.0])),
+            ("method", Value::str("linear")),
+            ("outside", Value::str("hold")),
+        ],
+    );
+    assert_eq!(get_f64_vec(&res.unwrap(), "new_y").0, vec![7.0, 7.0, 7.0]);
+    let (err, _) = run_node(
+        "Interpolate",
+        vec![
+            ("x", sx),
+            ("y", sy),
+            ("new_x", f64_arr(&[3.0])),
+            ("method", Value::str("linear")),
+            ("outside", Value::str("extrapolate")),
+        ],
+    );
+    assert!(err.is_err());
+
+    // 9. Unknown choice errors list visible labels
+    let (err, _) = run_node(
+        "FilterSignal",
+        vec![
+            ("signal", y4.clone()),
+            ("filter_type", Value::str("bogus")),
+            ("zero_phase", Value::Bool(false)),
+        ],
+    );
+    assert!(err.unwrap_err().contains("Low-pass"));
+    let (err, _) = run_node("CurveFit", vec![("y", y4.clone()), ("model", Value::str("bogus"))]);
+    assert!(err.unwrap_err().contains("Straight line"));
+    let (err, _) = run_node(
+        "Interpolate",
+        vec![
+            ("x", f64_arr(&[0.0, 1.0])),
+            ("y", f64_arr(&[0.0, 1.0])),
+            ("new_x", f64_arr(&[0.5])),
+            ("method", Value::str("bogus")),
+        ],
+    );
+    assert!(err.unwrap_err().contains("Smooth (cubic spline)"));
+
+    // 10. CurveFit status has no "+ -" and fits on one line
+    let px = f64_arr(&[0.0, 1.0, 2.0, 3.0, 4.0]);
+    let py = f64_arr(&[2.0, 1.0, -4.0, -13.0, -26.0]);
+    let (res, displays) = run_node(
+        "CurveFit",
+        vec![("x", px), ("y", py), ("model", Value::str("polynomial")), ("degree", Value::Int(2))],
+    );
+    assert!(res.is_ok());
+    let st = status_of(&displays);
+    assert!(!st.contains("+ -"), "status should not write '+ -': {st}");
+    assert!(!st.contains('\n'), "status should be a single line: {st}");
+    assert!(st.contains("- 2*x^2") || st.contains("- 2.0"), "unexpected status: {st}");
+}

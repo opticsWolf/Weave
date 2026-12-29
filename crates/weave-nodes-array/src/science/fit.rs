@@ -1,10 +1,10 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `CurveFit`: linear and polynomial least squares via Householder QR on
-//! scaled `x`, and nonlinear models (exponential, power, logarithmic,
-//! Gaussian, logistic) via damped least squares (Levenberg-Marquardt) with
-//! QR-solved augmented steps and data-driven starting values.
+//! `CurveFit`: linear, polynomial, and logarithmic least squares via
+//! Householder QR on scaled `x`, and nonlinear models (exponential, power,
+//! Gaussian, logistic) via damped least squares (Levenberg-Marquardt) in
+//! normalized coordinates with unit-independent stopping rules.
 
 use std::sync::Arc;
 
@@ -15,8 +15,8 @@ use weave_stdlib::py;
 use crate::out;
 
 use super::{
-    CANCEL_STRIDE, bad_choice, check_cancelled, check_same_len, finish, float_array_out, float_out_dtype,
-    fmt_num, get_choice, read_real_1d, waiting,
+    CANCEL_STRIDE, bad_choice, check_cancelled, check_same_len, checked_float_array_out,
+    ensure_finite_scalar, finish, float_out_dtype, fmt_num, get_choice, read_real_1d, waiting,
 };
 
 #[derive(Default)]
@@ -51,10 +51,10 @@ fn run_curve_fit(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, S
     let model = get_choice(inputs, "model", "linear");
     let max_iter = match inputs.get("max_iterations") {
         None | Some(Value::None) => 500i64,
-        Some(v) => py::int_for("Max Iterations", v)?,
+        Some(v) => py::int_for("Max iterations", v)?,
     };
     if !(10..=10_000).contains(&max_iter) {
-        return Err("Max Iterations must be between 10 and 10000.".into());
+        return Err("Max iterations must be between 10 and 10000.".into());
     }
 
     let fit = match model.as_str() {
@@ -78,25 +78,25 @@ fn run_curve_fit(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, S
             return Err(bad_choice(
                 "Model",
                 other,
-                "linear, polynomial, exponential, power, logarithmic, gaussian or logistic",
+                "Straight line, Polynomial, Exponential, Power, Logarithmic, Gaussian or Logistic",
             ));
         }
     };
 
-    let r2 = r_squared(&y, &fit.fitted, ctx)?;
+    let r2 = ensure_finite_scalar(r_squared(&y, &fit.fitted, ctx)?, "R-squared")?;
     let mut params_map = ValueMap::new();
     for (k, v) in fit.params {
-        if !v.is_finite() {
-            return Err(
-                "The fit produced a non-finite parameter and did not settle. Try a different model or check the data."
-                    .into(),
-            );
-        }
+        ensure_finite_scalar(v, &format!("Parameter {k}"))?;
         params_map.insert(k, Value::Float(v));
     }
-    ctx.display("status", format!("{}\nR² = {}", fit.formula, fmt_num(r2)));
+    let fitted_val = checked_float_array_out(fit.fitted, out_dtype, "fitted", ctx)?;
+    let status = match fit.note {
+        Some(note) => format!("{} (R² = {}, {note})", fit.formula, fmt_num(r2)),
+        None => format!("{} (R² = {})", fit.formula, fmt_num(r2)),
+    };
+    ctx.display("status", status);
     out([
-        ("fitted", float_array_out(fit.fitted, out_dtype)),
+        ("fitted", fitted_val),
         ("parameters", Value::Map(Arc::new(params_map))),
         ("r_squared", Value::Float(r2)),
     ])
@@ -107,6 +107,7 @@ struct FitResult {
     fitted: Vec<f64>,
     params: Vec<(String, f64)>,
     formula: String,
+    note: Option<String>,
 }
 
 fn require_points(n: usize, need: usize, model_label: &str) -> Result<(), String> {
@@ -120,7 +121,7 @@ fn require_points(n: usize, need: usize, model_label: &str) -> Result<(), String
 
 fn check_positive_x(x: &[f64], model_label: &str, ctx: &Context) -> Result<(), String> {
     for (i, &xv) in x.iter().enumerate() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         if xv <= 0.0 {
@@ -136,17 +137,19 @@ fn check_positive_x(x: &[f64], model_label: &str, ctx: &Context) -> Result<(), S
 fn r_squared(y: &[f64], fitted: &[f64], ctx: &Context) -> Result<f64, String> {
     let n = y.len() as f64;
     let mut sum = 0.0;
+    let mut max_abs = 0.0f64;
     for (i, &v) in y.iter().enumerate() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         sum += v;
+        max_abs = max_abs.max(v.abs());
     }
     let mean = sum / n;
     let mut ss_res = 0.0;
     let mut ss_tot = 0.0;
     for i in 0..y.len() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let r = y[i] - fitted[i];
@@ -154,12 +157,17 @@ fn r_squared(y: &[f64], fitted: &[f64], ctx: &Context) -> Result<f64, String> {
         ss_res += r * r;
         ss_tot += d * d;
     }
-    if ss_tot == 0.0 { Ok(if ss_res == 0.0 { 1.0 } else { 0.0 }) } else { Ok(1.0 - ss_res / ss_tot) }
+    // Scale-invariant rounding check: a constant y fitted to machine precision has R² = 1.
+    let round_floor = n * (max_abs.max(mean.abs()) * 1e-12).powi(2);
+    if ss_tot <= round_floor {
+        Ok(if ss_res <= round_floor { 1.0 } else { 0.0 })
+    } else {
+        Ok(1.0 - ss_res / ss_tot)
+    }
 }
 
 /// Householder QR least squares solver for an `m x p` column-major matrix `a`
 /// (`m >= p`) and right-hand side `b` of length `m`. Returns `p` coefficients.
-/// Returns `Err` if the system is rank-deficient.
 fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f64>, String> {
     let p = a.len();
     let m = b.len();
@@ -176,7 +184,7 @@ fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f
         let norm = norm_sq.sqrt();
         if norm == 0.0 {
             return Err(
-                "Too few distinct x values to determine all parameters. Add more varied x values or lower the model complexity."
+                "Too few distinct x values to determine all parameters. Add more varied x values or choose a simpler model."
                     .into(),
             );
         }
@@ -184,7 +192,7 @@ fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f
         let r = (0.5 * (alpha * alpha - a[k][k] * alpha)).sqrt();
         if r == 0.0 {
             return Err(
-                "The design matrix is nearly singular. Add more distinct x values or choose a simpler model."
+                "The equations are nearly singular. Add more distinct x values or choose a simpler model."
                     .into(),
             );
         }
@@ -195,12 +203,10 @@ fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f
             v[i] = a[k][k + i] * inv_2r;
         }
 
-        // Update column k directly.
         a[k][k] = alpha;
         a[k][(k + 1)..m].fill(0.0);
         max_diag = max_diag.max(alpha.abs());
 
-        // Apply reflector I - 2*v*v^T to remaining columns.
         for col_j in a.iter_mut().skip(k + 1) {
             let mut dot = 0.0;
             for (i, &vi) in v.iter().enumerate() {
@@ -212,7 +218,6 @@ fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f
             }
         }
 
-        // Apply reflector to right-hand side b.
         let mut dot = 0.0;
         for (i, &vi) in v.iter().enumerate() {
             dot += vi * b[k + i];
@@ -233,7 +238,6 @@ fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f
         }
     }
 
-    // Back-substitution.
     let mut x = vec![0.0; p];
     for k in (0..p).rev() {
         let mut sum = b[k];
@@ -245,37 +249,73 @@ fn solve_qr_ls(a: &mut [Vec<f64>], b: &mut [f64], ctx: &Context) -> Result<Vec<f
     Ok(x)
 }
 
-/// Center and scale `x` to `[-1, 1]` for well-conditioned QR fitting.
-fn scale_x(x: &[f64], ctx: &Context) -> Result<(f64, f64), String> {
-    let mut min_x = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    for (i, &v) in x.iter().enumerate() {
-        if i % CANCEL_STRIDE == 0 {
+/// Center and scale values to `[-1, 1]`. Returns `(min, max, center, half_span)`.
+fn bounds_and_scale(vals: &[f64], label: &str, ctx: &Context) -> Result<(f64, f64, f64, f64), String> {
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    for (i, &v) in vals.iter().enumerate() {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
-        if v < min_x {
-            min_x = v;
+        if v < min_v {
+            min_v = v;
         }
-        if v > max_x {
-            max_x = v;
+        if v > max_v {
+            max_v = v;
         }
     }
-    let center = 0.5 * (min_x + max_x);
-    let half_span = 0.5 * (max_x - min_x);
-    if half_span == 0.0 {
-        return Err("All x values are identical. Provide at least two distinct x values to fit.".into());
+    let center = 0.5 * (min_v + max_v);
+    let half_span = 0.5 * (max_v - min_v);
+    if half_span == 0.0 || !half_span.is_finite() {
+        return Err(format!(
+            "All {label} values are identical. Provide at least two distinct values to fit."
+        ));
     }
-    Ok((center, half_span))
+    Ok((min_v, max_v, center, half_span))
 }
 
-/// Convert polynomial coefficients in `t = (x - center) / scale` back to
-/// original variable `x`: `c[0] + c[1]*x + ... + c[d]*x^d`.
+fn scale_y_unit(y: &[f64], model_label: &str, ctx: &Context) -> Result<(f64, f64, Vec<f64>), String> {
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (i, &v) in y.iter().enumerate() {
+        if i.is_multiple_of(CANCEL_STRIDE) {
+            check_cancelled(ctx)?;
+        }
+        if v < min_y {
+            min_y = v;
+        }
+        if v > max_y {
+            max_y = v;
+        }
+    }
+    let span = max_y - min_y;
+    if span == 0.0 || !span.is_finite() {
+        return Err(format!("{model_label} fit has nothing to fit because all y values are equal."));
+    }
+    let u = y.iter().map(|&v| (v - min_y) / span).collect();
+    Ok((min_y, span, u))
+}
+
+fn scale_y_abs(y: &[f64], model_label: &str, ctx: &Context) -> Result<(f64, Vec<f64>), String> {
+    let mut max_abs = 0.0f64;
+    for (i, &v) in y.iter().enumerate() {
+        if i.is_multiple_of(CANCEL_STRIDE) {
+            check_cancelled(ctx)?;
+        }
+        max_abs = max_abs.max(v.abs());
+    }
+    if max_abs == 0.0 || !max_abs.is_finite() {
+        return Err(format!("{model_label} fit has nothing to fit because all y values are zero."));
+    }
+    let u = y.iter().map(|&v| v / max_abs).collect();
+    Ok((max_abs, u))
+}
+
+/// Convert polynomial coefficients in `t = (x - center) / scale` back to `x`.
 fn unscale_poly(scaled_c: &[f64], center: f64, scale: f64) -> Vec<f64> {
     let d = scaled_c.len();
     let inv_s = 1.0 / scale;
     let shift = -center * inv_s;
-    // Build via Horner accumulation in polynomial basis:
-    // acc(x) = acc(x) * (inv_s * x + shift) + scaled_c[k]
     let mut acc = vec![0.0; d];
     for &ck in scaled_c.iter().rev() {
         let mut next = vec![0.0; d];
@@ -303,7 +343,7 @@ fn eval_poly_scaled(
 ) -> Result<Vec<f64>, String> {
     let mut out = Vec::with_capacity(x.len());
     for (i, &xv) in x.iter().enumerate() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let t = (xv - center) / scale;
@@ -316,16 +356,24 @@ fn eval_poly_scaled(
     Ok(out)
 }
 
+fn fmt_signed_term(val: f64, suffix: &str) -> String {
+    if val < 0.0 {
+        format!(" - {}{suffix}", fmt_num(val.abs()))
+    } else {
+        format!(" + {}{suffix}", fmt_num(val))
+    }
+}
+
 fn fit_polynomial(x: &[f64], y: &[f64], degree: usize, ctx: &Context) -> Result<FitResult, String> {
     let p = degree + 1;
     let label = if degree == 1 { "Straight line" } else { "Polynomial" };
     require_points(x.len(), p, label)?;
-    let (center, scale) = scale_x(x, ctx)?;
+    let (_, _, center, scale) = bounds_and_scale(x, "x", ctx)?;
 
     let m = x.len();
     let mut cols = vec![vec![0.0; m]; p];
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let t = (x[i] - center) / scale;
@@ -337,34 +385,30 @@ fn fit_polynomial(x: &[f64], y: &[f64], degree: usize, ctx: &Context) -> Result<
     }
     let mut rhs = y.to_vec();
     let scaled_coeffs = solve_qr_ls(&mut cols, &mut rhs, ctx)?;
-    // Evaluate in scaled coordinates so large offsets never lose precision.
     let fitted = eval_poly_scaled(x, center, scale, &scaled_coeffs, ctx)?;
     let coeffs = unscale_poly(&scaled_coeffs, center, scale);
 
     if degree == 1 {
         let intercept = coeffs[0];
         let slope = coeffs[1];
-        let sign = if intercept < 0.0 { "-" } else { "+" };
-        let formula = format!("y = {}*x {sign} {}", fmt_num(slope), fmt_num(intercept.abs()));
+        let formula = format!("y = {}*x{}", fmt_num(slope), fmt_signed_term(intercept, ""));
         Ok(FitResult {
             fitted,
             params: vec![("slope".into(), slope), ("intercept".into(), intercept)],
             formula,
+            note: None,
         })
     } else {
-        let mut terms = Vec::with_capacity(p);
-        for (k, &ck) in coeffs.iter().enumerate() {
-            if k == 0 {
-                terms.push(fmt_num(ck));
-            } else if k == 1 {
-                terms.push(format!("{}*x", fmt_num(ck)));
+        let mut formula = format!("y = {}", fmt_num(coeffs[0]));
+        for (k, &ck) in coeffs.iter().enumerate().skip(1) {
+            if k == 1 {
+                formula.push_str(&fmt_signed_term(ck, "*x"));
             } else {
-                terms.push(format!("{}*x^{k}", fmt_num(ck)));
+                formula.push_str(&fmt_signed_term(ck, &format!("*x^{k}")));
             }
         }
-        let formula = format!("y = {}", terms.join(" + "));
         let params = coeffs.into_iter().enumerate().map(|(k, c)| (format!("c{k}"), c)).collect();
-        Ok(FitResult { fitted, params, formula })
+        Ok(FitResult { fitted, params, formula, note: None })
     }
 }
 
@@ -372,11 +416,11 @@ fn fit_logarithmic(x: &[f64], y: &[f64], ctx: &Context) -> Result<FitResult, Str
     require_points(x.len(), 2, "Logarithmic")?;
     check_positive_x(x, "Logarithmic", ctx)?;
     let lx: Vec<f64> = x.iter().map(|v| v.ln()).collect();
-    let (center, scale) = scale_x(&lx, ctx)?;
+    let (_, _, center, scale) = bounds_and_scale(&lx, "x", ctx)?;
     let m = x.len();
     let mut cols = vec![vec![1.0; m], vec![0.0; m]];
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         cols[1][i] = (lx[i] - center) / scale;
@@ -387,82 +431,86 @@ fn fit_logarithmic(x: &[f64], y: &[f64], ctx: &Context) -> Result<FitResult, Str
     let un = unscale_poly(&sc, center, scale);
     let intercept = un[0];
     let slope = un[1];
-    let sign = if intercept < 0.0 { "-" } else { "+" };
-    let formula = format!("y = {}*ln(x) {sign} {}", fmt_num(slope), fmt_num(intercept.abs()));
-    Ok(FitResult { fitted, params: vec![("slope".into(), slope), ("intercept".into(), intercept)], formula })
+    let formula = format!("y = {}*ln(x){}", fmt_num(slope), fmt_signed_term(intercept, ""));
+    Ok(FitResult {
+        fitted,
+        params: vec![("slope".into(), slope), ("intercept".into(), intercept)],
+        formula,
+        note: None,
+    })
 }
 
-/// Damped least squares (Levenberg-Marquardt) solving augmented QR systems.
-/// `eval(params, &mut residuals, &mut jacobian_cols)` computes `r = f(x;p) - y`
-/// and column-major Jacobian `J = dr/dp`.
+/// Damped least squares (Levenberg-Marquardt) in normalized coordinates
+/// (where `t` and `u` are scaled to order 1), solving augmented QR systems.
+/// Returns the converged parameters and final residuals `r = f(t; p) - u`.
 fn levenberg_marquardt<F>(
-    x_len: usize,
+    n: usize,
     init: Vec<f64>,
     max_iter: usize,
     ctx: &Context,
     mut eval: F,
-) -> Result<Vec<f64>, String>
+) -> Result<(Vec<f64>, Vec<f64>), String>
 where
     F: FnMut(&[f64], &mut [f64], &mut [Vec<f64>], &Context) -> Result<(), String>,
 {
     let p = init.len();
     let mut params = init;
-    let mut r = vec![0.0; x_len];
-    let mut j = vec![vec![0.0; x_len]; p];
+    let mut r = vec![0.0; n];
+    let mut j = vec![vec![0.0; n]; p];
     eval(&params, &mut r, &mut j, ctx)?;
 
     let cost_of = |res: &[f64]| -> f64 { 0.5 * res.iter().map(|v| v * v).sum::<f64>() };
     let mut cost = cost_of(&r);
     if !cost.is_finite() {
         return Err(
-            "Starting values for the fit produced non-finite residuals. Try a different model or check the data scale."
+            "Starting values for the fit produced non-finite residuals. Try a different model or check the data."
                 .into(),
         );
     }
+    let init_r_norm = (2.0 * cost).sqrt().max(f64::MIN_POSITIVE);
 
     let mut lambda = 1e-3f64;
     let mut trial_params = vec![0.0; p];
-    let mut trial_r = vec![0.0; x_len];
-    let mut trial_j = vec![vec![0.0; x_len]; p];
+    let mut trial_r = vec![0.0; n];
+    let mut trial_j = vec![vec![0.0; n]; p];
 
     for _iter in 0..max_iter {
         check_cancelled(ctx)?;
 
-        // Check gradient norm for early convergence.
         let mut grad_max = 0.0f64;
         let mut scale_d = vec![0.0; p];
         for k in 0..p {
             let mut g = 0.0;
             let mut col_sq = 0.0;
-            for i in 0..x_len {
+            for i in 0..n {
                 let jik = j[k][i];
                 g += jik * r[i];
                 col_sq += jik * jik;
             }
             grad_max = grad_max.max(g.abs());
-            scale_d[k] = col_sq.sqrt().max(1e-6);
+            scale_d[k] = col_sq.sqrt().max(1e-12);
         }
         let r_norm = (2.0 * cost).sqrt();
-        if grad_max <= 1e-12 * r_norm.max(1.0) {
-            return Ok(params);
+        if grad_max <= 1e-12 * r_norm.max(init_r_norm) {
+            return Ok((params, r));
         }
 
-        // Build augmented matrix [J; sqrt(lambda) * diag(scale_d)] and [-r; 0].
         let mut accepted = false;
         for _ in 0..40 {
             check_cancelled(ctx)?;
             let damp = lambda.sqrt();
-            let mut aug_cols = vec![vec![0.0; x_len + p]; p];
+            let mut aug_cols = vec![vec![0.0; n + p]; p];
             for k in 0..p {
-                aug_cols[k][..x_len].copy_from_slice(&j[k]);
-                aug_cols[k][x_len + k] = damp * scale_d[k];
+                aug_cols[k][..n].copy_from_slice(&j[k]);
+                aug_cols[k][n + k] = damp * scale_d[k];
             }
-            let mut aug_rhs = vec![0.0; x_len + p];
-            for i in 0..x_len {
+            let mut aug_rhs = vec![0.0; n + p];
+            for i in 0..n {
                 aug_rhs[i] = -r[i];
             }
             let step = match solve_qr_ls(&mut aug_cols, &mut aug_rhs, ctx) {
                 Ok(s) => s,
+                Err(e) if e == super::CANCEL_SENTINEL => return Err(e),
                 Err(_) => {
                     lambda *= 10.0;
                     if lambda > 1e16 {
@@ -495,7 +543,7 @@ where
             eval(&trial_params, &mut trial_r, &mut trial_j, ctx)?;
             let trial_cost = cost_of(&trial_r);
             if trial_cost.is_finite() && trial_cost <= cost {
-                let cost_change = (cost - trial_cost) / cost.max(1e-16);
+                let cost_change = (cost - trial_cost) / cost.max(1e-30);
                 params.copy_from_slice(&trial_params);
                 r.copy_from_slice(&trial_r);
                 for k in 0..p {
@@ -504,11 +552,8 @@ where
                 cost = trial_cost;
                 lambda = (lambda * 0.3).max(1e-14);
                 accepted = true;
-                if cost_change < 1e-12 && step_norm_rel < 1e-9 {
-                    return Ok(params);
-                }
-                if step_norm_rel < 1e-12 {
-                    return Ok(params);
+                if (cost_change < 1e-12 && step_norm_rel < 1e-9) || step_norm_rel < 1e-12 {
+                    return Ok((params, r));
                 }
                 break;
             } else {
@@ -519,9 +564,8 @@ where
             }
         }
         if !accepted {
-            // If step became vanishingly small near a minimum, treat as settled.
-            if r_norm == 0.0 || grad_max <= 1e-8 * r_norm.max(1.0) {
-                return Ok(params);
+            if r_norm == 0.0 || grad_max <= 1e-8 * r_norm.max(init_r_norm) {
+                return Ok((params, r));
             }
             return Err(
                 "The curve fit did not settle to a solution. Try a different model, cleaner data, or more data points."
@@ -531,66 +575,77 @@ where
     }
 
     Err(format!(
-        "The curve fit did not converge within {max_iter} iterations. Try increasing Max Iterations, choosing a different model, or checking the data."
+        "The curve fit did not settle within {max_iter} iterations. Try increasing Max iterations, choosing a different model, or checking the data."
     ))
 }
 
 fn fit_exponential(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<FitResult, String> {
     require_points(x.len(), 2, "Exponential")?;
-    let (init_a, init_b) = guess_exponential(x, y, ctx)?;
-    let params = levenberg_marquardt(x.len(), vec![init_a, init_b], max_iter, ctx, |p, r, j, ctx| {
+    let (_, _, x_center, x_half) = bounds_and_scale(x, "x", ctx)?;
+    let (y_scale, u) = scale_y_abs(y, "Exponential", ctx)?;
+    let t: Vec<f64> = x.iter().map(|&xv| (xv - x_center) / x_half).collect();
+
+    let (init_a, init_b) = guess_exponential(&t, &u, ctx)?;
+    let (params, res) = levenberg_marquardt(t.len(), vec![init_a, init_b], max_iter, ctx, |p, r, j, ctx| {
         let (a, b) = (p[0], p[1]);
-        for i in 0..x.len() {
-            if i % CANCEL_STRIDE == 0 {
+        for i in 0..t.len() {
+            if i.is_multiple_of(CANCEL_STRIDE) {
                 check_cancelled(ctx)?;
             }
-            let e = (b * x[i]).clamp(-700.0, 700.0).exp();
-            r[i] = a * e - y[i];
+            let e = (b * t[i]).clamp(-700.0, 700.0).exp();
+            r[i] = a * e - u[i];
             j[0][i] = e;
-            j[1][i] = a * x[i] * e;
+            j[1][i] = a * t[i] * e;
         }
         Ok(())
     })?;
-    let (a, b) = (params[0], params[1]);
-    let fitted: Vec<f64> = x.iter().map(|&xv| a * (b * xv).exp()).collect();
-    if fitted.iter().any(|v| !v.is_finite()) {
+
+    let (a_s, b_s) = (params[0], params[1]);
+    let b = b_s / x_half;
+    let fitted: Vec<f64> = u.iter().zip(&res).map(|(&ui, &ri)| (ui + ri) * y_scale).collect();
+    if a_s == 0.0 {
+        return Err("The exponential fit collapsed to zero amplitude. Try a different model.".into());
+    }
+    let log_amp = a_s.abs().ln() + y_scale.ln() - b * x_center;
+    if !log_amp.is_finite() || log_amp > 709.0 || log_amp < -709.0 {
         return Err(
-            "The exponential fit overflowed during evaluation. Try scaling x or choosing a different model."
+            "Exponential amplitude at x = 0 is outside the normal number range because x is offset too far from zero. Subtract a starting value from x (for example x - x[0]) and try again."
                 .into(),
         );
     }
+    let a = a_s.signum() * log_amp.exp();
     let formula = format!("y = {} * exp({} * x)", fmt_num(a), fmt_num(b));
-    Ok(FitResult { fitted, params: vec![("amplitude".into(), a), ("rate".into(), b)], formula })
+    Ok(FitResult { fitted, params: vec![("amplitude".into(), a), ("rate".into(), b)], formula, note: None })
 }
 
-fn guess_exponential(x: &[f64], y: &[f64], ctx: &Context) -> Result<(f64, f64), String> {
-    let mut pos_x = Vec::new();
-    let mut pos_ly = Vec::new();
-    let mut neg_x = Vec::new();
-    let mut neg_ly = Vec::new();
-    for (&xv, &yv) in x.iter().zip(y.iter()) {
-        if yv > 0.0 {
-            pos_x.push(xv);
-            pos_ly.push(yv.ln());
-        } else if yv < 0.0 {
-            neg_x.push(xv);
-            neg_ly.push((-yv).ln());
+fn guess_exponential(t: &[f64], u: &[f64], ctx: &Context) -> Result<(f64, f64), String> {
+    let mut pos_t = Vec::new();
+    let mut pos_lu = Vec::new();
+    let mut neg_t = Vec::new();
+    let mut neg_lu = Vec::new();
+    for (&tv, &uv) in t.iter().zip(u.iter()) {
+        if uv > 0.0 {
+            pos_t.push(tv);
+            pos_lu.push(uv.ln());
+        } else if uv < 0.0 {
+            neg_t.push(tv);
+            neg_lu.push((-uv).ln());
         }
     }
-    let (sign, sx, sly) =
-        if pos_x.len() >= neg_x.len() { (1.0, pos_x, pos_ly) } else { (-1.0, neg_x, neg_ly) };
-    let mean_y = y.iter().sum::<f64>() / y.len() as f64;
-    let fallback = (if mean_y == 0.0 { 1.0 } else { mean_y }, 0.0);
-    if sx.len() < 2 {
+    let (sign, st, slu) =
+        if pos_t.len() >= neg_t.len() { (1.0, pos_t, pos_lu) } else { (-1.0, neg_t, neg_lu) };
+    let mean_u = u.iter().sum::<f64>() / u.len() as f64;
+    let fallback = (if mean_u == 0.0 { 1.0 } else { mean_u }, 0.0);
+    if st.len() < 2 {
         return Ok(fallback);
     }
-    let (center, scale) = match scale_x(&sx, ctx) {
-        Ok(pair) => pair,
+    let (_, _, center, scale) = match bounds_and_scale(&st, "x", ctx) {
+        Ok(quad) => quad,
         Err(e) if e == super::CANCEL_SENTINEL => return Err(e),
         Err(_) => return Ok(fallback),
     };
-    let mut cols = vec![vec![1.0; sx.len()], sx.iter().map(|v| (v - center) / scale).collect()];
-    let mut rhs = sly;
+    let mut cols = vec![vec![1.0; st.len()], st.iter().map(|v| (v - center) / scale).collect()];
+    let mut rhs = slu;
     let sc = match solve_qr_ls(&mut cols, &mut rhs, ctx) {
         Ok(s) => s,
         Err(e) if e == super::CANCEL_SENTINEL => return Err(e),
@@ -605,83 +660,98 @@ fn guess_exponential(x: &[f64], y: &[f64], ctx: &Context) -> Result<(f64, f64), 
 fn fit_power(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<FitResult, String> {
     require_points(x.len(), 2, "Power")?;
     check_positive_x(x, "Power", ctx)?;
-    let lx: Vec<f64> = x.iter().map(|v| v.ln()).collect();
-    let (init_a, init_b) = guess_exponential(&lx, y, ctx)?;
-    let params = levenberg_marquardt(x.len(), vec![init_a, init_b], max_iter, ctx, |p, r, j, ctx| {
-        let (a, b) = (p[0], p[1]);
-        for i in 0..x.len() {
-            if i % CANCEL_STRIDE == 0 {
-                check_cancelled(ctx)?;
-            }
-            let e = (b * lx[i]).clamp(-700.0, 700.0).exp();
-            r[i] = a * e - y[i];
-            j[0][i] = e;
-            j[1][i] = a * lx[i] * e;
-        }
-        Ok(())
-    })?;
-    let (a, b) = (params[0], params[1]);
-    let fitted: Vec<f64> = x.iter().map(|&xv| a * xv.powf(b)).collect();
-    if fitted.iter().any(|v| !v.is_finite()) {
-        return Err("The power fit overflowed during evaluation. Try a different model.".into());
+    let (y_scale, u) = scale_y_abs(y, "Power", ctx)?;
+
+    // Scale x multiplicatively by its geometric mean so the power law keeps its form.
+    let lx_raw: Vec<f64> = x.iter().map(|v| v.ln()).collect();
+    let lx_mean = lx_raw.iter().sum::<f64>() / lx_raw.len() as f64;
+    let lt: Vec<f64> = lx_raw.iter().map(|&v| v - lx_mean).collect();
+    if lt.iter().all(|&v| v == 0.0) {
+        return Err("All x values are identical. Provide at least two distinct x values to fit.".into());
     }
+
+    let (init_a, init_b) = guess_exponential(&lt, &u, ctx)?;
+    let (params, res) =
+        levenberg_marquardt(lt.len(), vec![init_a, init_b], max_iter, ctx, |p, r, j, ctx| {
+            let (a, b) = (p[0], p[1]);
+            for i in 0..lt.len() {
+                if i.is_multiple_of(CANCEL_STRIDE) {
+                    check_cancelled(ctx)?;
+                }
+                let e = (b * lt[i]).clamp(-700.0, 700.0).exp();
+                r[i] = a * e - u[i];
+                j[0][i] = e;
+                j[1][i] = a * lt[i] * e;
+            }
+            Ok(())
+        })?;
+
+    let (a_s, b) = (params[0], params[1]);
+    let fitted: Vec<f64> = u.iter().zip(&res).map(|(&ui, &ri)| (ui + ri) * y_scale).collect();
+    if a_s == 0.0 {
+        return Err("The power fit collapsed to zero scale. Try a different model.".into());
+    }
+    let log_scale = a_s.abs().ln() + y_scale.ln() - b * lx_mean;
+    if !log_scale.is_finite() || log_scale > 709.0 || log_scale < -709.0 {
+        return Err(
+            "Power scale parameter is outside the normal number range for these x and y values. Try rescaling x or y."
+                .into(),
+        );
+    }
+    let a = a_s.signum() * log_scale.exp();
     let formula = format!("y = {} * x^{}", fmt_num(a), fmt_num(b));
-    Ok(FitResult { fitted, params: vec![("scale".into(), a), ("exponent".into(), b)], formula })
+    Ok(FitResult { fitted, params: vec![("scale".into(), a), ("exponent".into(), b)], formula, note: None })
 }
 
 fn fit_gaussian(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<FitResult, String> {
     require_points(x.len(), 4, "Gaussian")?;
-    let (_, span_x) = scale_x(x, ctx)?;
-    let full_span = 2.0 * span_x;
+    let (min_x, max_x, x_center, x_half) = bounds_and_scale(x, "x", ctx)?;
+    let (y_min, y_span, u) = scale_y_unit(y, "Gaussian", ctx)?;
+    let t: Vec<f64> = x.iter().map(|&xv| (xv - x_center) / x_half).collect();
 
-    // Estimate baseline offset, amplitude direction, peak center, and width.
-    let mut sorted_y = y.to_vec();
-    sorted_y.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let min_y = sorted_y[0];
-    let max_y = sorted_y[sorted_y.len() - 1];
-    let med_y = sorted_y[sorted_y.len() / 2];
+    // Estimate starting values in normalized (t in [-1, 1], u in [0, 1]).
+    let mut sorted_u = u.clone();
+    sorted_u.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let med_u = sorted_u[sorted_u.len() / 2];
 
-    let upward = (max_y - med_y) >= (med_y - min_y);
-    let offset0 = if upward { min_y } else { max_y };
+    let upward = (1.0 - med_u) >= med_u;
+    let offset0 = if upward { 0.0 } else { 1.0 };
     let (mut peak_idx, mut best_abs) = (0usize, -1.0f64);
-    for (i, &yv) in y.iter().enumerate() {
-        let d = if upward { yv - offset0 } else { offset0 - yv };
+    for (i, &uv) in u.iter().enumerate() {
+        let d = if upward { uv - offset0 } else { offset0 - uv };
         if d > best_abs {
             best_abs = d;
             peak_idx = i;
         }
     }
-    let amp0 = y[peak_idx] - offset0;
-    let ctr0 = x[peak_idx];
+    let amp0 = u[peak_idx] - offset0;
+    let ctr0 = t[peak_idx];
     let mut w_sum = 0.0;
     let mut w_var = 0.0;
-    for (&xv, &yv) in x.iter().zip(y.iter()) {
-        let w = if upward { (yv - offset0).max(0.0) } else { (offset0 - yv).max(0.0) };
+    for (&tv, &uv) in t.iter().zip(u.iter()) {
+        let w = if upward { (uv - offset0).max(0.0) } else { (offset0 - uv).max(0.0) };
         w_sum += w;
-        let dx = xv - ctr0;
-        w_var += w * dx * dx;
+        let dt = tv - ctr0;
+        w_var += w * dt * dt;
     }
-    let width0 = if w_sum > 0.0 && w_var > 0.0 {
-        (w_var / w_sum).sqrt().max(full_span / (x.len() as f64 * 2.0))
-    } else {
-        (full_span / 6.0).max(1e-3)
-    };
+    let width0 =
+        if w_sum > 0.0 && w_var > 0.0 { (w_var / w_sum).sqrt().max(1.0 / t.len() as f64) } else { 1.0 / 3.0 };
 
     let init = vec![amp0, ctr0, width0, offset0];
-    let params = levenberg_marquardt(x.len(), init, max_iter, ctx, |p, r, j, ctx| {
+    let (params, res) = levenberg_marquardt(t.len(), init, max_iter, ctx, |p, r, j, ctx| {
         let (a, c, w, o) = (p[0], p[1], p[2], p[3]);
         if w.abs() < 1e-12 {
             return Err("Gaussian width collapsed to zero during fitting.".into());
         }
         let inv_w = 1.0 / w;
-        for i in 0..x.len() {
-            if i % CANCEL_STRIDE == 0 {
+        for i in 0..t.len() {
+            if i.is_multiple_of(CANCEL_STRIDE) {
                 check_cancelled(ctx)?;
             }
-            let z = (x[i] - c) * inv_w;
+            let z = (t[i] - c) * inv_w;
             let z2 = z * z;
             let e = (-0.5 * z2).clamp(-700.0, 0.0).exp();
-            r[i] = a * e + o - y[i];
+            r[i] = a * e + o - u[i];
             j[0][i] = e;
             j[1][i] = a * e * z * inv_w;
             j[2][i] = a * e * z2 * inv_w;
@@ -690,25 +760,19 @@ fn fit_gaussian(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<
         Ok(())
     })?;
 
-    let a = params[0];
-    let c = params[1];
-    let w = params[2].abs();
-    let o = params[3];
-    let fitted: Vec<f64> = x
-        .iter()
-        .map(|&xv| {
-            let z = (xv - c) / w;
-            a * (-0.5 * z * z).exp() + o
-        })
-        .collect();
-    let sign_o = if o < 0.0 { "-" } else { "+" };
+    let a = params[0] * y_span;
+    let c = x_center + params[1] * x_half;
+    let w = params[2].abs() * x_half;
+    let o = y_min + params[3] * y_span;
+    let fitted: Vec<f64> = u.iter().zip(&res).map(|(&ui, &ri)| y_min + (ui + ri) * y_span).collect();
     let formula = format!(
-        "y = {} * exp(-0.5 * ((x - {}) / {})^2) {sign_o} {}",
+        "y = {} * exp(-0.5 * ((x - {}) / {})^2){}",
         fmt_num(a),
         fmt_num(c),
         fmt_num(w),
-        fmt_num(o.abs())
+        fmt_signed_term(o, "")
     );
+    let note = if c < min_x || c > max_x { Some("centre outside data".into()) } else { None };
     Ok(FitResult {
         fitted,
         params: vec![
@@ -718,59 +782,58 @@ fn fit_gaussian(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<
             ("offset".into(), o),
         ],
         formula,
+        note,
     })
 }
 
 fn fit_logistic(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<FitResult, String> {
     require_points(x.len(), 4, "Logistic")?;
-    let (_, span_x) = scale_x(x, ctx)?;
-    let full_span = 2.0 * span_x;
+    let (_, _, x_center, x_half) = bounds_and_scale(x, "x", ctx)?;
+    let (y_min, y_span, u) = scale_y_unit(y, "Logistic", ctx)?;
+    let t: Vec<f64> = x.iter().map(|&xv| (xv - x_center) / x_half).collect();
 
-    let min_y = y.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_y = y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let mid_y = 0.5 * (min_y + max_y);
-
-    // Determine increasing vs decreasing trend by comparing first and last quarters.
-    let mut order: Vec<usize> = (0..x.len()).collect();
-    order.sort_by(|&a, &b| x[a].partial_cmp(&x[b]).unwrap_or(std::cmp::Ordering::Equal));
-    let kq = (x.len() / 4).max(1);
-    let y_start = order[..kq].iter().map(|&i| y[i]).sum::<f64>() / kq as f64;
-    let y_end = order[order.len() - kq..].iter().map(|&i| y[i]).sum::<f64>() / kq as f64;
-    let sign = if y_end >= y_start { 1.0 } else { -1.0 };
+    let mut order: Vec<usize> = (0..t.len()).collect();
+    order.sort_by(|&a, &b| t[a].partial_cmp(&t[b]).unwrap_or(std::cmp::Ordering::Equal));
+    let kq = (t.len() / 4).max(1);
+    let u_start = order[..kq].iter().map(|&i| u[i]).sum::<f64>() / kq as f64;
+    let u_end = order[order.len() - kq..].iter().map(|&i| u[i]).sum::<f64>() / kq as f64;
+    let sign = if u_end >= u_start { 1.0 } else { -1.0 };
 
     let mut mid_idx = order[order.len() / 2];
     let mut best_dist = f64::INFINITY;
     for &i in &order {
-        let d = (y[i] - mid_y).abs();
+        let d = (u[i] - 0.5).abs();
         if d < best_dist {
             best_dist = d;
             mid_idx = i;
         }
     }
-    let init = vec![min_y, max_y, x[mid_idx], sign * 4.0 / full_span];
-    let params = levenberg_marquardt(x.len(), init, max_iter, ctx, |p, r, j, ctx| {
+    let init = vec![0.0, 1.0, t[mid_idx], sign * 2.0];
+    let (params, res) = levenberg_marquardt(t.len(), init, max_iter, ctx, |p, r, j, ctx| {
         let (lo, hi, mid, k) = (p[0], p[1], p[2], p[3]);
         let amp = hi - lo;
-        for i in 0..x.len() {
-            if i % CANCEL_STRIDE == 0 {
+        for i in 0..t.len() {
+            if i.is_multiple_of(CANCEL_STRIDE) {
                 check_cancelled(ctx)?;
             }
-            let u = (-k * (x[i] - mid)).clamp(-700.0, 700.0);
-            let e = u.exp();
+            let arg = (-k * (t[i] - mid)).clamp(-700.0, 700.0);
+            let e = arg.exp();
             let s = 1.0 / (1.0 + e);
             let ds = s * (1.0 - s);
-            r[i] = lo + amp * s - y[i];
+            r[i] = lo + amp * s - u[i];
             j[0][i] = 1.0 - s;
             j[1][i] = s;
             j[2][i] = -amp * k * ds;
-            j[3][i] = amp * (x[i] - mid) * ds;
+            j[3][i] = amp * (t[i] - mid) * ds;
         }
         Ok(())
     })?;
 
-    let (lo, hi, mid, k) = (params[0], params[1], params[2], params[3]);
-    let fitted: Vec<f64> =
-        x.iter().map(|&xv| lo + (hi - lo) / (1.0 + (-k * (xv - mid)).clamp(-700.0, 700.0).exp())).collect();
+    let lo = y_min + params[0] * y_span;
+    let hi = y_min + params[1] * y_span;
+    let mid = x_center + params[2] * x_half;
+    let k = params[3] / x_half;
+    let fitted: Vec<f64> = u.iter().zip(&res).map(|(&ui, &ri)| y_min + (ui + ri) * y_span).collect();
     let formula = format!(
         "y = {} + ({} - {}) / (1 + exp(-{} * (x - {})))",
         fmt_num(lo),
@@ -788,5 +851,6 @@ fn fit_logistic(x: &[f64], y: &[f64], max_iter: usize, ctx: &Context) -> Result<
             ("steepness".into(), k),
         ],
         formula,
+        note: None,
     })
 }

@@ -11,8 +11,8 @@ use weave_core::value::ValueMap;
 use crate::out;
 
 use super::{
-    CANCEL_STRIDE, bad_choice, check_cancelled, check_same_len, finish, float_array_out, float_out_dtype,
-    fmt_num, get_choice, read_real_1d, waiting,
+    CANCEL_STRIDE, bad_choice, check_cancelled, check_same_len, checked_float_array_out, finish,
+    float_out_dtype, fmt_num, get_choice, read_real_1d, waiting,
 };
 
 #[derive(Default)]
@@ -69,7 +69,9 @@ fn run_interpolate(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput,
         "error" => Outside::Error,
         "hold" => Outside::Hold,
         "extrapolate" => Outside::Extrapolate,
-        other => return Err(bad_choice("Outside Range", other, "error, hold or extrapolate")),
+        other => {
+            return Err(bad_choice("Outside range", other, "Error, Hold edge value or Continue curve"));
+        }
     };
 
     // Sort by x ascending so unsorted or descending inputs work.
@@ -78,14 +80,14 @@ fn run_interpolate(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput,
     let mut xs = Vec::with_capacity(x_raw.len());
     let mut ys = Vec::with_capacity(y_raw.len());
     for (k, &idx) in order.iter().enumerate() {
-        if k % CANCEL_STRIDE == 0 {
+        if k.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         xs.push(x_raw[idx]);
         ys.push(y_raw[idx]);
     }
     for i in 1..xs.len() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         if xs[i] == xs[i - 1] {
@@ -100,39 +102,87 @@ fn run_interpolate(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput,
     let min_x = xs[0];
     let max_x = xs[n - 1];
 
-    let new_y = match method.as_str() {
-        "nearest" => eval_nearest(&xs, &ys, &new_x, outside, min_x, max_x, ctx)?,
-        "linear" => {
-            if n < 2 {
-                return Err("Linear interpolation needs at least 2 points (got 1).".into());
-            }
-            eval_linear(&xs, &ys, &new_x, outside, min_x, max_x, ctx)?
+    // Validate method choice early so unknown names fail consistently even for n == 1.
+    let method_label = match method.as_str() {
+        "nearest" => "Nearest",
+        "linear" => "Linear",
+        "cubic" => "Smooth (cubic spline)",
+        "pchip" => "Shape-preserving (PCHIP)",
+        other => {
+            return Err(bad_choice(
+                "Method",
+                other,
+                "Nearest, Linear, Smooth (cubic spline) or Shape-preserving (PCHIP)",
+            ));
         }
-        "cubic" => {
-            if n < 2 {
-                return Err("Cubic spline interpolation needs at least 2 points (got 1).".into());
-            }
-            let coeffs = natural_cubic_coeffs(&xs, &ys, ctx)?;
-            eval_cubic_pieces(&xs, &coeffs, &new_x, outside, min_x, max_x, ctx)?
-        }
-        "pchip" => {
-            if n < 2 {
-                return Err("PCHIP interpolation needs at least 2 points (got 1).".into());
-            }
-            let coeffs = pchip_coeffs(&xs, &ys, ctx)?;
-            eval_cubic_pieces(&xs, &coeffs, &new_x, outside, min_x, max_x, ctx)?
-        }
-        other => return Err(bad_choice("Method", other, "nearest, linear, cubic or pchip")),
     };
 
-    ctx.display("status", format!("{} points ({method})", new_y.len()));
-    out([("new_y", float_array_out(new_y, out_dtype))]).map_err(|e| e.message)
+    let new_y = if n == 1 {
+        eval_single_point(xs[0], ys[0], &new_x, method.as_str(), method_label, outside, ctx)?
+    } else {
+        match method.as_str() {
+            "nearest" => eval_nearest(&xs, &ys, &new_x, outside, min_x, max_x, ctx)?,
+            "linear" => eval_linear(&xs, &ys, &new_x, outside, min_x, max_x, ctx)?,
+            "cubic" => {
+                let coeffs = natural_cubic_coeffs(&xs, &ys, ctx)?;
+                eval_cubic_pieces(&xs, &coeffs, &new_x, outside, min_x, max_x, ctx)?
+            }
+            "pchip" => {
+                let coeffs = pchip_coeffs(&xs, &ys, ctx)?;
+                eval_cubic_pieces(&xs, &coeffs, &new_x, outside, min_x, max_x, ctx)?
+            }
+            _ => unreachable!("method already validated"),
+        }
+    };
+
+    let out_val = checked_float_array_out(new_y, out_dtype, "new_y", ctx)?;
+    ctx.display("status", format!("{} points ({method_label})", new_x.len()));
+    out([("new_y", out_val)]).map_err(|e| e.message)
+}
+
+/// Handle a single known point `(x0, y0)` without refusing cases that have an exact answer:
+/// - `nearest` and `Hold edge value` always return `y0`.
+/// - Queries exactly at `x0` always return `y0` for every method.
+/// - `Error` rejects queries away from `x0`.
+/// - `Continue curve` rejects queries away from `x0` for linear, cubic, and PCHIP.
+fn eval_single_point(
+    x0: f64,
+    y0: f64,
+    new_x: &[f64],
+    method: &str,
+    method_label: &str,
+    outside: Outside,
+    ctx: &Context,
+) -> Result<Vec<f64>, String> {
+    let mut out = Vec::with_capacity(new_x.len());
+    for (k, &t) in new_x.iter().enumerate() {
+        if k.is_multiple_of(CANCEL_STRIDE) {
+            check_cancelled(ctx)?;
+        }
+        if t == x0 || outside == Outside::Hold || method == "nearest" {
+            out.push(y0);
+        } else if outside == Outside::Error {
+            return Err(format!(
+                "Query point {} is outside the known x range [{}, {}]. Change Outside range to Hold edge value if needed.",
+                fmt_num(t),
+                fmt_num(x0),
+                fmt_num(x0)
+            ));
+        } else {
+            return Err(format!(
+                "{method_label} needs at least 2 known points to continue past x = {} (got query {}).",
+                fmt_num(x0),
+                fmt_num(t)
+            ));
+        }
+    }
+    Ok(out)
 }
 
 fn check_bounds(t: f64, min_x: f64, max_x: f64, outside: Outside) -> Result<(), String> {
     if outside == Outside::Error && (t < min_x || t > max_x) {
         return Err(format!(
-            "Query point {} is outside the known x range [{}, {}]. Change Outside Range to hold or extrapolate if needed.",
+            "Query point {} is outside the known x range [{}, {}]. Change Outside range to Hold edge value or Continue curve if needed.",
             fmt_num(t),
             fmt_num(min_x),
             fmt_num(max_x)
@@ -166,11 +216,11 @@ fn eval_nearest(
     let n = xs.len();
     let mut out = Vec::with_capacity(new_x.len());
     for (k, &t) in new_x.iter().enumerate() {
-        if k % CANCEL_STRIDE == 0 {
+        if k.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         check_bounds(t, min_x, max_x, outside)?;
-        if n == 1 || t <= min_x {
+        if t <= min_x {
             out.push(ys[0]);
         } else if t >= max_x {
             out.push(ys[n - 1]);
@@ -199,7 +249,7 @@ fn eval_linear(
     let n = xs.len();
     let mut out = Vec::with_capacity(new_x.len());
     for (k, &t) in new_x.iter().enumerate() {
-        if k % CANCEL_STRIDE == 0 {
+        if k.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         check_bounds(t, min_x, max_x, outside)?;
@@ -220,7 +270,6 @@ fn eval_linear(
     Ok(out)
 }
 
-/// Cubic polynomial on `[xs[i], xs[i+1]]`: `a + b*dx + c*dx^2 + d*dx^3`.
 struct CubicPiece {
     a: f64,
     b: f64,
@@ -228,8 +277,6 @@ struct CubicPiece {
     d: f64,
 }
 
-/// Natural cubic spline (`S''(x_0) = S''(x_{n-1}) = 0`) solved via the
-/// tridiagonal Thomas algorithm in O(n) time.
 fn natural_cubic_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<CubicPiece>, String> {
     let n = xs.len();
     if n == 2 {
@@ -239,27 +286,24 @@ fn natural_cubic_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<Cub
     let m = n - 1;
     let mut h = Vec::with_capacity(m);
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         h.push(xs[i + 1] - xs[i]);
     }
     let mut delta = Vec::with_capacity(m);
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         delta.push((ys[i + 1] - ys[i]) / h[i]);
     }
 
-    // Solve for second derivatives M[0..n] with M[0] = M[n-1] = 0.
-    // Interior equations (i = 1..n-1):
-    //   h[i-1]*M[i-1] + 2*(h[i-1] + h[i])*M[i] + h[i]*M[i+1] = 6*(delta[i] - delta[i-1])
     let k_len = n - 2;
     let mut c_prime = vec![0.0; k_len];
     let mut d_prime = vec![0.0; k_len];
     for idx in 0..k_len {
-        if idx % CANCEL_STRIDE == 0 {
+        if idx.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let i = idx + 1;
@@ -285,7 +329,7 @@ fn natural_cubic_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<Cub
 
     let mut pieces = Vec::with_capacity(m);
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let a = ys[i];
@@ -297,7 +341,6 @@ fn natural_cubic_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<Cub
     Ok(pieces)
 }
 
-/// SciPy-compatible PCHIP edge slope (non-centered three-point shape-preserving formula).
 fn pchip_edge_slope(h0: f64, h1: f64, m0: f64, m1: f64) -> f64 {
     let mut d = ((2.0 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
     if d.signum() != m0.signum() {
@@ -308,7 +351,6 @@ fn pchip_edge_slope(h0: f64, h1: f64, m0: f64, m1: f64) -> f64 {
     d
 }
 
-/// Fritsch-Carlson / SciPy `PchipInterpolator` piecewise cubic coefficients.
 fn pchip_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<CubicPiece>, String> {
     let n = xs.len();
     let m = n - 1;
@@ -320,7 +362,7 @@ fn pchip_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<CubicPiece>
     let mut h = Vec::with_capacity(m);
     let mut mk = Vec::with_capacity(m);
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let hi = xs[i + 1] - xs[i];
@@ -333,7 +375,7 @@ fn pchip_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<CubicPiece>
     slopes[n - 1] = pchip_edge_slope(h[m - 1], h[m - 2], mk[m - 1], mk[m - 2]);
 
     for k in 1..m {
-        if k % CANCEL_STRIDE == 0 {
+        if k.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let m0 = mk[k - 1];
@@ -349,7 +391,7 @@ fn pchip_coeffs(xs: &[f64], ys: &[f64], ctx: &Context) -> Result<Vec<CubicPiece>
 
     let mut pieces = Vec::with_capacity(m);
     for i in 0..m {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         let hi = h[i];
@@ -380,7 +422,7 @@ fn eval_cubic_pieces(
 
     let mut out = Vec::with_capacity(new_x.len());
     for (k, &t) in new_x.iter().enumerate() {
-        if k % CANCEL_STRIDE == 0 {
+        if k.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         check_bounds(t, min_x, max_x, outside)?;

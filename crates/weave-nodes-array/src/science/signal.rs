@@ -25,9 +25,9 @@ use crate::nd::Nd;
 use crate::out;
 
 use super::{
-    CANCEL_STRIDE, RealOrComplex1d, bad_choice, check_cancelled, check_same_len, complex_array_out, finish,
-    float_array_out, float_out_dtype, fmt_num, get_bool, get_choice, get_finite_f64, read_real_1d,
-    read_signal_1d, waiting,
+    CANCEL_STRIDE, RealOrComplex1d, bad_choice, check_cancelled, check_same_len, checked_complex_array_out,
+    checked_float_array_out, finish, float_out_dtype, fmt_num, get_bool, get_choice, get_finite_f64,
+    read_real_1d, read_signal_1d, waiting,
 };
 
 // --- FourierTransform -------------------------------------------------------
@@ -87,7 +87,7 @@ fn build_window(name: &str, n: usize, ctx: &Context) -> Result<(Vec<f64>, f64), 
                 sum += val;
             }
         }
-        other => return Err(bad_choice("Window", other, "none, hann, hamming or blackman")),
+        other => return Err(bad_choice("Window", other, "None, Hann, Hamming or Blackman")),
     }
     Ok((w, sum))
 }
@@ -97,9 +97,9 @@ fn run_fourier(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, Str
         return waiting(ctx, "Waiting for signal", &["frequencies", "amplitude", "phase", "spectrum"])
             .map_err(|e| e.message);
     };
-    let sample_rate = get_finite_f64(inputs, "sample_rate", "Sample Rate", 1.0)?;
+    let sample_rate = get_finite_f64(inputs, "sample_rate", "Sample rate", 1.0)?;
     if sample_rate <= 0.0 {
-        return Err("Sample Rate must be positive.".into());
+        return Err("Sample rate must be positive.".into());
     }
     let window_name = get_choice(inputs, "window", "none");
 
@@ -153,12 +153,23 @@ fn run_fourier(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, Str
 
             let fd = float_out_dtype(&[dtype]);
             let cd = if fd == DType::F32 { DType::C64 } else { DType::C128 };
-            ctx.display("status", format!("{out_len} bins (real half spectrum, window: {window_name})"));
+            let win_label = match window_name.as_str() {
+                "none" => "None",
+                "hann" => "Hann",
+                "hamming" => "Hamming",
+                "blackman" => "Blackman",
+                _ => &window_name,
+            };
+            let freqs_val = checked_float_array_out(freqs, fd, "frequencies", ctx)?;
+            let amps_val = checked_float_array_out(amps, fd, "amplitude", ctx)?;
+            let phases_val = checked_float_array_out(phases, fd, "phase", ctx)?;
+            let spec_val = checked_complex_array_out(spec, cd, "spectrum", ctx)?;
+            ctx.display("status", format!("{out_len} bins (half spectrum, window: {win_label})"));
             out([
-                ("frequencies", float_array_out(freqs, fd)),
-                ("amplitude", float_array_out(amps, fd)),
-                ("phase", float_array_out(phases, fd)),
-                ("spectrum", complex_array_out(spec, cd)),
+                ("frequencies", freqs_val),
+                ("amplitude", amps_val),
+                ("phase", phases_val),
+                ("spectrum", spec_val),
             ])
             .map_err(|e| e.message)
         }
@@ -230,12 +241,23 @@ fn run_fourier(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, Str
 
             let fd = float_out_dtype(&[dtype]);
             let cd = if fd == DType::F32 { DType::C64 } else { DType::C128 };
-            ctx.display("status", format!("{n} bins (complex full spectrum, window: {window_name})"));
+            let win_label = match window_name.as_str() {
+                "none" => "None",
+                "hann" => "Hann",
+                "hamming" => "Hamming",
+                "blackman" => "Blackman",
+                _ => &window_name,
+            };
+            let freqs_val = checked_float_array_out(freqs, fd, "frequencies", ctx)?;
+            let amps_val = checked_float_array_out(amps, fd, "amplitude", ctx)?;
+            let phases_val = checked_float_array_out(phases, fd, "phase", ctx)?;
+            let spec_val = checked_complex_array_out(spec, cd, "spectrum", ctx)?;
+            ctx.display("status", format!("{n} bins (full spectrum, window: {win_label})"));
             out([
-                ("frequencies", float_array_out(freqs, fd)),
-                ("amplitude", float_array_out(amps, fd)),
-                ("phase", float_array_out(phases, fd)),
-                ("spectrum", complex_array_out(spec, cd)),
+                ("frequencies", freqs_val),
+                ("amplitude", amps_val),
+                ("phase", phases_val),
+                ("spectrum", spec_val),
             ])
             .map_err(|e| e.message)
         }
@@ -267,9 +289,9 @@ fn run_filter(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, Stri
     if x.is_empty() {
         return Err("Input signal is empty. Provide samples to filter.".into());
     }
-    let sample_rate = get_finite_f64(inputs, "sample_rate", "Sample Rate", 1.0)?;
+    let sample_rate = get_finite_f64(inputs, "sample_rate", "Sample rate", 1.0)?;
     if sample_rate <= 0.0 {
-        return Err("Sample Rate must be positive.".into());
+        return Err("Sample rate must be positive.".into());
     }
     let nyq = 0.5 * sample_rate;
 
@@ -285,47 +307,48 @@ fn run_filter(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, Stri
 
     let (sos, desc) = match filter_type.as_str() {
         "lowpass" | "highpass" => {
-            let cutoff = get_finite_f64(inputs, "cutoff", "Cut-off Frequency", 0.1 * sample_rate)?;
+            let cutoff = get_finite_f64(inputs, "cutoff", "Cut-off frequency", 0.1 * sample_rate)?;
             if cutoff <= 0.0 || cutoff >= nyq {
                 return Err(format!(
-                    "Cut-off Frequency ({}) must be strictly between 0 and {} (half the sample rate).",
+                    "Cut-off frequency ({}) must be strictly between 0 and {} (half the sample rate).",
                     fmt_num(cutoff),
                     fmt_num(nyq)
                 ));
             }
-            let wn = cutoff / nyq;
-            let sos = butter_sos(order as usize, &filter_type, wn, 0.0)?;
-            (sos, format!("{filter_type}, order {order}, cut-off {}", fmt_num(cutoff)))
+            let type_label = if filter_type == "lowpass" { "Low-pass" } else { "High-pass" };
+            let sos = butter_sos(order as usize, &filter_type, cutoff / nyq, 0.0)?;
+            (sos, format!("{type_label}, order {order}, cut-off {}", fmt_num(cutoff)))
         }
         "bandpass" | "bandstop" => {
-            let lo = get_finite_f64(inputs, "low_cutoff", "Low Cut-off", 0.1 * sample_rate)?;
-            let hi = get_finite_f64(inputs, "high_cutoff", "High Cut-off", 0.3 * sample_rate)?;
+            let lo = get_finite_f64(inputs, "low_cutoff", "Low cut-off", 0.1 * sample_rate)?;
+            let hi = get_finite_f64(inputs, "high_cutoff", "High cut-off", 0.3 * sample_rate)?;
             if lo <= 0.0 || lo >= nyq {
                 return Err(format!(
-                    "Low Cut-off ({}) must be strictly between 0 and {} (half the sample rate).",
+                    "Low cut-off ({}) must be strictly between 0 and {} (half the sample rate).",
                     fmt_num(lo),
                     fmt_num(nyq)
                 ));
             }
             if hi <= 0.0 || hi >= nyq {
                 return Err(format!(
-                    "High Cut-off ({}) must be strictly between 0 and {} (half the sample rate).",
+                    "High cut-off ({}) must be strictly between 0 and {} (half the sample rate).",
                     fmt_num(hi),
                     fmt_num(nyq)
                 ));
             }
             if lo >= hi {
                 return Err(format!(
-                    "Low Cut-off ({}) must be smaller than High Cut-off ({}).",
+                    "Low cut-off ({}) must be smaller than High cut-off ({}).",
                     fmt_num(lo),
                     fmt_num(hi)
                 ));
             }
+            let type_label = if filter_type == "bandpass" { "Band-pass" } else { "Band-stop" };
             let sos = butter_sos(order as usize, &filter_type, lo / nyq, hi / nyq)?;
-            (sos, format!("{filter_type}, order {order}, band {}-{}", fmt_num(lo), fmt_num(hi)))
+            (sos, format!("{type_label}, order {order}, band {}-{}", fmt_num(lo), fmt_num(hi)))
         }
         other => {
-            return Err(bad_choice("Filter Type", other, "lowpass, highpass, bandpass or bandstop"));
+            return Err(bad_choice("Filter type", other, "Low-pass, High-pass, Band-pass or Band-stop"));
         }
     };
 
@@ -340,9 +363,11 @@ fn run_filter(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, Stri
         y
     };
 
+    let filtered_len = filtered.len();
+    let filtered_val = checked_float_array_out(filtered, float_out_dtype(&[dtype]), "filtered", ctx)?;
     let mode = if zero_phase { "no delay" } else { "single pass" };
-    ctx.display("status", format!("{} samples ({desc}, {mode})", filtered.len()));
-    out([("filtered", float_array_out(filtered, float_out_dtype(&[dtype])))]).map_err(|e| e.message)
+    ctx.display("status", format!("{filtered_len} samples ({desc}, {mode})"));
+    out([("filtered", filtered_val)]).map_err(|e| e.message)
 }
 
 /// Design a digital Butterworth filter as real second-order sections (`sos`).
@@ -685,22 +710,19 @@ fn run_find_peaks(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, 
         check_same_len(xv.len(), sig.len(), "x", "signal")?;
     }
 
-    let use_min_height = get_bool(inputs, "use_min_height", "Limit Height", false)?;
-    let min_height = if use_min_height {
-        Some(get_finite_f64(inputs, "min_height", "Smallest Height", 0.0)?)
-    } else {
-        None
-    };
+    let use_min_height = get_bool(inputs, "use_min_height", "Limit height", false)?;
+    let min_height =
+        if use_min_height { Some(get_finite_f64(inputs, "min_height", "Height limit", 0.0)?) } else { None };
     let min_distance = match inputs.get("min_distance") {
         None | Some(Value::None) => 1i64,
-        Some(v) => py::int_for("Smallest Distance", v)?,
+        Some(v) => py::int_for("Smallest distance", v)?,
     };
     if min_distance < 1 {
-        return Err("Smallest Distance must be at least 1.".into());
+        return Err("Smallest distance must be at least 1.".into());
     }
-    let min_prominence = get_finite_f64(inputs, "min_prominence", "Smallest Prominence", 0.0)?;
+    let min_prominence = get_finite_f64(inputs, "min_prominence", "Smallest prominence", 0.0)?;
     if min_prominence < 0.0 {
-        return Err("Smallest Prominence cannot be negative.".into());
+        return Err("Smallest prominence cannot be negative.".into());
     }
     let find_valleys = get_bool(inputs, "find_valleys", "Find valleys instead", false)?;
 
@@ -735,9 +757,14 @@ fn run_find_peaks(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, 
         }
     }
 
-    // 2. Height filter.
+    // 2. Height limit filter in original signal units:
+    //    peaks must be >= limit, valleys must be <= limit.
     if let Some(h) = min_height {
-        peaks.retain(|&p| y[p] >= h);
+        if find_valleys {
+            peaks.retain(|&p| sig[p] <= h);
+        } else {
+            peaks.retain(|&p| sig[p] >= h);
+        }
     }
 
     // 3. Distance filter: O(P log P) using BTreeSet (matches SciPy: height -> distance -> prominence).
@@ -786,20 +813,17 @@ fn run_find_peaks(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, 
     let positions_val = match x_opt {
         Some((xv, xd)) => {
             let pos: Vec<f64> = peaks.iter().map(|&p| xv[p]).collect();
-            float_array_out(pos, float_out_dtype(&[xd]))
+            checked_float_array_out(pos, float_out_dtype(&[xd]), "positions", ctx)?
         }
         None => Nd::ints(vec![count], peaks.iter().map(|&p| p as i64).collect()).to_value(),
     };
+    let heights_val = checked_float_array_out(heights, float_out_dtype(&[sig_dtype]), "heights", ctx)?;
 
     let kind_word = if find_valleys { "valley" } else { "peak" };
     let plural = if count == 1 { "" } else { "s" };
     ctx.display("status", format!("Found {count} {kind_word}{plural}"));
-    out([
-        ("positions", positions_val),
-        ("heights", float_array_out(heights, float_out_dtype(&[sig_dtype]))),
-        ("count", Value::Int(count as i64)),
-    ])
-    .map_err(|e| e.message)
+    out([("positions", positions_val), ("heights", heights_val), ("count", Value::Int(count as i64))])
+        .map_err(|e| e.message)
 }
 
 /// Exact O(n) prominence computation for `peaks` using two monotonic decreasing

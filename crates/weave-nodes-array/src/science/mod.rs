@@ -5,9 +5,10 @@
 //! Butterworth filtering, peak finding, numerical integration and
 //! differentiation.
 //!
-//! All seven nodes operate on 1-D arrays. Computation always runs in `f64`;
+//! All seven nodes operate on 1-D arrays. Computation runs in `f64`;
 //! float output arrays preserve `float32` when all float inputs are
-//! `float32`.
+//! `float32`. Every numeric output is checked to be finite before leaving
+//! the node.
 
 mod calculus;
 mod fit;
@@ -68,22 +69,83 @@ pub(crate) fn finish(res: Result<KernelOutput, String>, ctx: &Context) -> Result
     }
 }
 
-/// Convert a float slice into an `Nd` of `dtype` (`F32` or `F64`).
-pub(crate) fn float_array_out(data: Vec<f64>, dtype: DType) -> Value {
+/// Ensure a scalar output value is finite before leaving a node.
+pub(crate) fn ensure_finite_scalar(val: f64, label: &str) -> Result<f64, String> {
+    if val.is_nan() {
+        return Err(format!("{label} produced NaN (not a number). Check the input values."));
+    }
+    if val.is_infinite() {
+        return Err(format!("{label} overflowed to infinity. Try scaling the input values."));
+    }
+    Ok(val)
+}
+
+/// Convert a float slice into an `Nd` of `dtype` (`F32` or `F64`), refusing
+/// NaN or infinity in both `f64` and narrowed `f32` results.
+pub(crate) fn checked_float_array_out(
+    data: Vec<f64>,
+    dtype: DType,
+    label: &str,
+    ctx: &Context,
+) -> Result<Value, String> {
+    let narrow = dtype == DType::F32;
+    for (i, &v) in data.iter().enumerate() {
+        if i.is_multiple_of(CANCEL_STRIDE) {
+            check_cancelled(ctx)?;
+        }
+        if v.is_nan() {
+            return Err(format!("{label} produced NaN at position {i}. Check the input values."));
+        }
+        if v.is_infinite() {
+            return Err(format!(
+                "{label} overflowed to infinity at position {i}. Try scaling the input values."
+            ));
+        }
+        if narrow && !(v as f32).is_finite() {
+            return Err(format!(
+                "{label} overflowed float32 range at position {i}. Convert the input to float64 or scale the values."
+            ));
+        }
+    }
     let nd = match dtype {
         DType::F32 => Nd::new(DType::F32, vec![data.len()], Data::Float(data)),
         _ => Nd::floats(vec![data.len()], data),
     };
-    nd.to_value()
+    Ok(nd.to_value())
 }
 
-/// Convert a complex slice into an `Nd` of `dtype` (`C64` or `C128`).
-pub(crate) fn complex_array_out(data: Vec<C>, dtype: DType) -> Value {
+/// Convert a complex slice into an `Nd` of `dtype` (`C64` or `C128`), refusing
+/// NaN or infinity in both `f64` and narrowed `f32` components.
+pub(crate) fn checked_complex_array_out(
+    data: Vec<C>,
+    dtype: DType,
+    label: &str,
+    ctx: &Context,
+) -> Result<Value, String> {
+    let narrow = dtype == DType::C64;
+    for (i, &z) in data.iter().enumerate() {
+        if i.is_multiple_of(CANCEL_STRIDE) {
+            check_cancelled(ctx)?;
+        }
+        if z.re.is_nan() || z.im.is_nan() {
+            return Err(format!("{label} produced NaN at position {i}. Check the input values."));
+        }
+        if z.re.is_infinite() || z.im.is_infinite() {
+            return Err(format!(
+                "{label} overflowed to infinity at position {i}. Try scaling the input values."
+            ));
+        }
+        if narrow && (!(z.re as f32).is_finite() || !(z.im as f32).is_finite()) {
+            return Err(format!(
+                "{label} overflowed complex64 range at position {i}. Convert the input to complex128 or scale the values."
+            ));
+        }
+    }
     let nd = match dtype {
         DType::C64 => Nd::new(DType::C64, vec![data.len()], Data::Complex(data)),
         _ => Nd::complex(vec![data.len()], data),
     };
-    nd.to_value()
+    Ok(nd.to_value())
 }
 
 /// Keep `float32` only when every input dtype is `float32` or `complex64`.
@@ -102,7 +164,7 @@ pub(crate) fn float_out_dtype(dtypes: &[DType]) -> DType {
 /// 0-based position of the first NaN or infinity.
 pub(crate) fn ensure_finite_real(vals: &[f64], label: &str, ctx: &Context) -> Result<(), String> {
     for (i, &v) in vals.iter().enumerate() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         if v.is_nan() {
@@ -120,7 +182,7 @@ pub(crate) fn ensure_finite_real(vals: &[f64], label: &str, ctx: &Context) -> Re
 /// Check that a 1-D complex array contains only finite numbers.
 pub(crate) fn ensure_finite_complex(vals: &[C], label: &str, ctx: &Context) -> Result<(), String> {
     for (i, &z) in vals.iter().enumerate() {
-        if i % CANCEL_STRIDE == 0 {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
         if z.re.is_nan() || z.im.is_nan() {
@@ -234,7 +296,7 @@ pub(crate) fn get_choice(inputs: &ValueMap, name: &str, default: &str) -> String
     }
 }
 
-/// Format a number concisely for status lines.
+/// Format a number concisely for status lines (never prints `-0`).
 pub(crate) fn fmt_num(x: f64) -> String {
     if x == 0.0 {
         return "0".into();
@@ -248,7 +310,7 @@ pub(crate) fn fmt_num(x: f64) -> String {
     }
 }
 
-/// Shorten an unknown choice token for error messages.
+/// Shorten an unknown choice token for error messages, naming visible labels.
 pub(crate) fn bad_choice(label: &str, got: &str, options: &str) -> String {
     format!("Unknown {label} '{}'. Choose {options}.", py::shorten_text(got, py::MAX_QUOTED_CHARS))
 }
@@ -266,18 +328,39 @@ pub(crate) fn check_same_len(x_len: usize, y_len: usize, x_label: &str, y_label:
     Ok(())
 }
 
-/// Check that two adjacent `x` values are distinct (returns error on exact match).
-pub(crate) fn check_distinct_x(x: &[f64], label: &str, ctx: &Context) -> Result<(), String> {
-    for i in 1..x.len() {
-        if i % CANCEL_STRIDE == 0 {
+/// Check that `x` strictly rises or strictly falls all the way, naming the
+/// first repeated value or direction change.
+pub(crate) fn check_monotonic_x(x: &[f64], label: &str, ctx: &Context) -> Result<(), String> {
+    if x.len() < 2 {
+        return Ok(());
+    }
+    let d0 = x[1] - x[0];
+    if d0 == 0.0 {
+        return Err(format!(
+            "{label} has repeated value {} at positions 0 and 1. {label} values must strictly increase or decrease.",
+            fmt_num(x[1])
+        ));
+    }
+    let rising = d0 > 0.0;
+    for i in 2..x.len() {
+        if i.is_multiple_of(CANCEL_STRIDE) {
             check_cancelled(ctx)?;
         }
-        if x[i] == x[i - 1] {
+        let d = x[i] - x[i - 1];
+        if d == 0.0 {
             return Err(format!(
-                "{label} has repeated value {} at positions {} and {}. Adjacent {label} values must differ.",
+                "{label} has repeated value {} at positions {} and {}. {label} values must strictly increase or decrease.",
                 fmt_num(x[i]),
                 i - 1,
                 i
+            ));
+        }
+        if (d > 0.0) != rising {
+            let dir = if rising { "rising" } else { "falling" };
+            return Err(format!(
+                "{label} must keep {dir} all the way, but it turns at position {i} (from {} to {}).",
+                fmt_num(x[i - 1]),
+                fmt_num(x[i])
             ));
         }
     }
