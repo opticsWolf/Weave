@@ -64,6 +64,7 @@ fn saved_state_matches_the_v6_manifest() {
     assert_eq!(
         kinds,
         [
+            "ArrayToTable",
             "CsvReader",
             "CsvWriter",
             "ExcelReader",
@@ -73,6 +74,7 @@ fn saved_state_matches_the_v6_manifest() {
             "JoinTables",
             "SelectColumns",
             "SortRows",
+            "TableToArray",
             "TableView",
         ]
     );
@@ -83,7 +85,9 @@ fn saved_state_matches_the_v6_manifest() {
         assert_eq!(recorded, Some(d.signature().as_str()), "{}: declaration signature", d.kind);
         assert_eq!(d.state.signature, d.signature(), "{}: the exported signature is V6's", d.kind);
     }
-    for k in ["FilterRows", "Group", "JoinTables", "SelectColumns", "SortRows"] {
+    for k in
+        ["ArrayToTable", "FilterRows", "Group", "JoinTables", "SelectColumns", "SortRows", "TableToArray"]
+    {
         let d = weave_nodes_table::declaration(k);
         assert_eq!(d.state.signature, d.signature(), "{k}: declaration signature");
     }

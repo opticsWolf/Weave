@@ -28,6 +28,7 @@ use weave_core::table::{
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
+pub mod array_table;
 pub mod clean;
 pub mod csv_io;
 pub mod describe;
@@ -50,6 +51,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/join_tables.json"),
     include_str!("../declarations/select_columns.json"),
     include_str!("../declarations/sort_rows.json"),
+    include_str!("../declarations/table_array.json"),
     include_str!("../declarations/tableview.json"),
 ];
 
@@ -105,6 +107,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(group_node::entries());
     out.extend(join_node::entries());
     out.extend(sort_rows::entries());
+    out.extend(array_table::entries());
     out.push(entry::<TableView>("TableView"));
     out
 }
