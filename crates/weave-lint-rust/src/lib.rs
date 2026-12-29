@@ -424,6 +424,17 @@ impl ComputeVisitor<'_> {
     }
 }
 
+fn is_lock_unwrap(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Paren(p) => is_lock_unwrap(&p.expr),
+        syn::Expr::Group(g) => is_lock_unwrap(&g.expr),
+        syn::Expr::MethodCall(m) => {
+            m.args.is_empty() && matches!(m.method.to_string().as_str(), "lock" | "read" | "write")
+        }
+        _ => false,
+    }
+}
+
 impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         let name = path_text(&m.path);
@@ -464,7 +475,7 @@ impl<'ast> Visit<'ast> for ComputeVisitor<'_> {
 
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let method = e.method.to_string();
-        if method == "unwrap" || method == "expect" {
+        if (method == "unwrap" || method == "expect") && !is_lock_unwrap(&e.receiver) {
             self.push(
                 "WL516",
                 "info",
@@ -804,23 +815,10 @@ pub fn lint_crate(dir: &Path, plugin: &str) -> Vec<Finding> {
     lint_crate_report(dir, plugin).findings
 }
 
-/// Clippy's findings for the crate whose manifest is *manifest*, or `None`
-/// when `cargo clippy` is not installed. *target_dir* keeps its build apart.
-pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Option<Vec<Finding>> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut cmd = Command::new(cargo);
-    cmd.args(["clippy", "--quiet", "--message-format=json", "--all-targets", "--manifest-path"])
-        .arg(manifest);
-    if let Some(t) = target_dir {
-        cmd.env("CARGO_TARGET_DIR", t);
-    }
-    let out = cmd.output().ok()?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains("no such command") || stderr.contains("is not installed") {
-        return None;
-    }
+fn parse_clippy_json(stdout: &str, plugin: &str) -> Vec<Finding> {
     let mut found = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    let mut seen: HashSet<(String, String, String, String)> = HashSet::new();
+    for line in stdout.lines() {
         let Ok(msg) = serde_json::from_str::<J>(line) else { continue };
         if msg["reason"] != "compiler-message" {
             continue;
@@ -848,13 +846,17 @@ pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Optio
             .unwrap_or_default();
         let lint = code.trim_start_matches("clippy::");
         let rule = if code.is_empty() { "clippy:rustc".to_string() } else { format!("clippy:{lint}") };
+        let message = m["message"].as_str().unwrap_or("").to_string();
+        if !seen.insert((rule.clone(), level.to_string(), location.clone(), message.clone())) {
+            continue;
+        }
         found.push(Finding {
             rule,
             severity: level.into(),
             plugin: plugin.into(),
             kind: None,
             location,
-            message: m["message"].as_str().unwrap_or("").to_string(),
+            message,
             fix: m["children"]
                 .as_array()
                 .and_then(|c| c.iter().find(|c| c["level"] == "help"))
@@ -862,7 +864,25 @@ pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Optio
                 .map(str::to_string),
         });
     }
-    Some(found)
+    found
+}
+
+/// Clippy's findings for the crate whose manifest is *manifest*, or `None`
+/// when `cargo clippy` is not installed. *target_dir* keeps its build apart.
+pub fn clippy(manifest: &Path, target_dir: Option<&Path>, plugin: &str) -> Option<Vec<Finding>> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut cmd = Command::new(cargo);
+    cmd.args(["clippy", "--quiet", "--message-format=json", "--all-targets", "--manifest-path"])
+        .arg(manifest);
+    if let Some(t) = target_dir {
+        cmd.env("CARGO_TARGET_DIR", t);
+    }
+    let out = cmd.output().ok()?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("no such command") || stderr.contains("is not installed") {
+        return None;
+    }
+    Some(parse_clippy_json(&String::from_utf8_lossy(&out.stdout), plugin))
 }
 
 #[cfg(test)]
@@ -883,6 +903,7 @@ impl Compute for Leaky {
         println!("x = {}", self.x);
         unsafe { COUNT += 1; }
         SEEN.lock().unwrap().push(self.x);
+        let _n = "1".parse::<i32>().unwrap();
         let h = std::thread::spawn(|| 1);
         let _ = h.join();
         let t = std::time::SystemTime::now();
@@ -1540,6 +1561,47 @@ impl Kernel for Plain {
         let clean: Vec<_> =
             lint_source(good, "plain.rs", "").into_iter().filter(|f| f.rule == "WL551").collect();
         assert!(clean.is_empty(), "{clean:#?}");
+    }
+
+    #[test]
+    fn wl516_allows_lock_read_and_write_unwraps_but_flags_other_unwraps() {
+        let src = r#"
+pub struct Locked;
+impl Kernel for Locked {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let _a = self.state.lock().unwrap();
+        let _b = self.state.lock().expect("poisoned");
+        let _c = self.rw.read().unwrap();
+        let _d = self.rw.write().expect("poisoned");
+        let _e = file.read(&mut buf).unwrap();
+        let _f = opt.unwrap();
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "locked.rs", "").into_iter().filter(|f| f.rule == "WL516").collect();
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].location.ends_with(":9:38"), "{found:#?}");
+        assert!(found[1].location.ends_with(":10:22"), "{found:#?}");
+    }
+
+    #[test]
+    fn clippy_findings_are_deduplicated_across_targets() {
+        let msg = serde_json::json!({
+            "reason": "compiler-message",
+            "message": {
+                "level": "warning",
+                "code": {"code": "clippy::needless_return"},
+                "message": "unneeded `return` statement",
+                "spans": [{"file_name": "src/lib.rs", "line_start": 4, "column_start": 9, "is_primary": true}],
+                "children": []
+            }
+        });
+        let line = msg.to_string();
+        let found = parse_clippy_json(&format!("{line}\n{line}\n"), "p");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].rule, "clippy:needless_return");
     }
 
     #[test]
