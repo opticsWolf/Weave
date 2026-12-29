@@ -242,19 +242,24 @@ fn run_one(
     out
 }
 
+/// Return the active declaration for *example*: for a dynamic bundled kind,
+/// its structure is computed from the example's `facts` and spliced into *decl*.
+pub(crate) fn active_declaration(decl: &Declaration, example: &Map<String, J>) -> Result<Declaration, String> {
+    if !decl.structure.dynamic {
+        return Ok(decl.clone());
+    }
+    let facts = facts_json(decl, example);
+    let structure = structure_json(&decl.kind, &facts)?;
+    weave_stdlib::splice(decl, &structure).map_err(|e| format!("structure splice: {e}"))
+}
+
 fn compute_example(
     decl: &Declaration,
     entry: &Entry,
     types: &TypeRegistry,
     example: &Map<String, J>,
 ) -> Result<ValueMap, String> {
-    let facts = facts_json(decl, example);
-    let active: Declaration = if decl.structure.dynamic {
-        let structure = structure_json(&decl.kind, &facts)?;
-        weave_stdlib::splice(decl, &structure).map_err(|e| format!("structure splice: {e}"))?
-    } else {
-        decl.clone()
-    };
+    let active = active_declaration(decl, example)?;
     let spec = active.to_spec();
     let mut inputs = ValueMap::new();
     for param in &spec.params {

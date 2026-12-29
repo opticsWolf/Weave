@@ -844,7 +844,8 @@ fn port_value_fits(ty: &str, value: &J) -> bool {
         "bool" => value.is_boolean(),
         "string" | "str" | "text" | "filepath" | "dirpath" | "pathbase" => value.is_string(),
         "list" | "dirpath_list" => value.is_array(),
-        "dict" | "json" | "dataframe" | "file_permissions" => value.is_object() || value.is_array(),
+        "dict" => value.is_object(),
+        "json" | "dataframe" | "file_permissions" => value.is_object() || value.is_array(),
         "ndarray" => value.is_array() || value.is_number() || value.get("__array__").is_some(),
         _ => true,
     }
@@ -1167,6 +1168,27 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         }
         let is_error_example = obj.get("error").is_some_and(J::is_string);
+        let active_decl = if dynamic { crate::examples::active_declaration(d, obj).ok() } else { None };
+        let (eff_inputs, eff_outputs, eff_params, allow_unknown): (
+            HashMap<&str, &weave_core::declaration::PortDecl>,
+            HashMap<&str, &weave_core::declaration::PortDecl>,
+            HashMap<&str, &ControlDecl>,
+            bool,
+        ) = if let Some(ref active) = active_decl {
+            (
+                active.inputs.iter().map(|p| (p.name.as_str(), p)).collect(),
+                active.outputs.iter().map(|p| (p.name.as_str(), p)).collect(),
+                active
+                    .controls
+                    .iter()
+                    .filter(|c| c.is_value())
+                    .filter_map(|c| Some((c.name.as_deref()?, c)))
+                    .collect(),
+                false,
+            )
+        } else {
+            (inputs.clone(), outputs.clone(), params.clone(), dynamic)
+        };
         let check_port_map = |cx: &mut Ctx<'_>,
                               part: &str,
                               ports: &HashMap<&str, &weave_core::declaration::PortDecl>,
@@ -1192,7 +1214,7 @@ fn examples(cx: &mut Ctx<'_>) {
                             format!("{label} {key:?} is {}, got {value}", port.datatype),
                         );
                     }
-                } else if !dynamic {
+                } else if !allow_unknown {
                     cx.add(
                         "WL190",
                         Severity::Error,
@@ -1203,7 +1225,7 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         };
         if let Some(values) = obj.get("inputs") {
-            check_port_map(cx, "inputs", &inputs, values);
+            check_port_map(cx, "inputs", &eff_inputs, values);
         }
         if let Some(values) = obj.get("params") {
             let Some(params_obj) = values.as_object() else {
@@ -1212,11 +1234,11 @@ fn examples(cx: &mut Ctx<'_>) {
             };
             for (key, value) in params_obj {
                 let loc = format!("examples[{i}].params.{key}");
-                if let Some(control) = params.get(key.as_str()) {
+                if let Some(control) = eff_params.get(key.as_str()) {
                     if !is_error_example && let Err(why) = control_value_fits(control, value) {
                         cx.add("WL191", Severity::Error, &loc, format!("param {key:?} {why}"));
                     }
-                } else if !dynamic {
+                } else if !allow_unknown {
                     cx.add(
                         "WL190",
                         Severity::Error,
@@ -1227,7 +1249,7 @@ fn examples(cx: &mut Ctx<'_>) {
             }
         }
         if let Some(values) = obj.get("outputs") {
-            check_port_map(cx, "outputs", &outputs, values);
+            check_port_map(cx, "outputs", &eff_outputs, values);
         }
     }
 }
@@ -2140,6 +2162,37 @@ mod tests {
         err_decl.state.signature = err_decl.signature();
         let got = rules(&lint(&err_decl, &Options::default()));
         assert!(got.iter().any(|r| r == "WL190"), "{got:?}");
+    }
+
+    #[test]
+    fn wl191_rejects_list_as_dict_and_checks_dynamic_input_ports() {
+        assert!(!port_value_fits("dict", &json!([1, 2, 3])));
+        assert!(port_value_fits("dict", &json!({"a": 1})));
+
+        // Dynamic bundled node `JoinText` has dynamic input ports `part_0`, `part_1`, ...
+        let catalog = bundled_catalog();
+        let mut decl = catalog.get("JoinText").expect("JoinText is bundled").declaration.clone();
+        decl.examples = vec![json!({
+            "title": "bad dynamic port",
+            "facts": {"count": 2},
+            "inputs": {"part_0": "ok", "part_1": "ok", "part_99": "nope"},
+            "outputs": {"text": "ok"}
+        })];
+        decl.state.signature = decl.signature();
+        let got = rules(&lint(&decl, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL190"), "{got:?}");
+
+        // Dynamic bundled node `MultiFloat` has dynamic output ports `float_0`, ... of type float.
+        let mut multi = catalog.get("MultiFloat").expect("MultiFloat is bundled").declaration.clone();
+        multi.examples = vec![json!({
+            "title": "wrong type on dynamic port",
+            "facts": {"count": 2},
+            "inputs": {},
+            "outputs": {"float_0": "not a number"}
+        })];
+        multi.state.signature = multi.signature();
+        let got = rules(&lint(&multi, &Options::default()));
+        assert!(got.iter().any(|r| r == "WL191"), "{got:?}");
     }
 
     #[test]

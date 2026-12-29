@@ -184,7 +184,8 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
                     }),
                     int_control(&format!("idx_{d}"), &format!("Dim {d} Index"), 0, -size, (size - 1).max(0), when),
                     int_control(&format!("start_{d}"), &format!("Dim {d} Start"), 0, -size, size, slice),
-                    int_control(&format!("stop_{d}"), &format!("Dim {d} Stop"), size, -size, size, slice),
+                    // Exclusive stop needs -(size + 1) to reverse a full axis with a negative step.
+                    int_control(&format!("stop_{d}"), &format!("Dim {d} Stop"), size, -(size + 1), size, slice),
                     int_control(&format!("step_{d}"), &format!("Dim {d} Step"), 1, -size, size, slice),
                 ]);
             }
