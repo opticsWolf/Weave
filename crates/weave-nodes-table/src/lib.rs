@@ -37,6 +37,7 @@ pub mod describe;
 pub mod describe_table;
 pub mod excel;
 pub mod filter_rows;
+pub mod formula;
 pub mod group;
 pub mod group_node;
 pub mod join;
