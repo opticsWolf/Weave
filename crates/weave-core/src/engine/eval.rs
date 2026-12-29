@@ -276,7 +276,8 @@ impl Evaluator {
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let mut compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
         let mut visited = HashSet::from([id]);
-        let gathered = self.gather_inputs(ctx, fx, id, Some(&mut visited), Some(&overrides));
+        let passthrough = ctx.topo.n(id).state == NodeState::Passthrough;
+        let gathered = self.gather_inputs(ctx, fx, id, Some(&mut visited), Some(&overrides), passthrough);
         let gathered = gathered.map(|(inputs, wired)| {
             compute.wired_inputs = wired;
             inputs
@@ -325,10 +326,21 @@ impl Evaluator {
             ctx.topo.n(id).inputs.iter().filter(|p| p.source.is_some()).map(|p| p.name.clone()).collect();
         let compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names).with_wired_inputs(wired);
         let owner = label.map(str::to_string).unwrap_or_else(|| ctx.topo.owner_label(id));
-        let kernel = ctx.topo.n_mut(id).kernel.take();
-        let (mode, result) = match kernel {
-            Some(_) => (JobMode::Compute, None),
-            None => (JobMode::Done, Some(Err(KernelError::new("node has no kernel")))),
+        let passthrough = ctx.topo.n(id).state == NodeState::Passthrough;
+        let failed_upstream = if passthrough {
+            None
+        } else {
+            ctx.topo.n(id).inputs.iter().find_map(|p| upstream_error(ctx.topo, p.source.as_ref(), &p.name))
+        };
+        let (kernel, mode, result) = if let Some(err) = failed_upstream {
+            (None, JobMode::Done, Some(Err(err)))
+        } else {
+            let kernel = ctx.topo.n_mut(id).kernel.take();
+            let (mode, result) = match kernel {
+                Some(_) => (JobMode::Compute, None),
+                None => (JobMode::Done, Some(Err(KernelError::new("node has no kernel")))),
+            };
+            (kernel, mode, result)
         };
         Some(Job {
             node: id,
@@ -372,7 +384,8 @@ impl Evaluator {
         let run_gen = start_run(ctx.topo.n_mut(id), true)?;
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let mut compute = Context::new(ctx.topo.n(id).cancel.clone(), output_names);
-        let gathered = self.gather_inputs(ctx, fx, id, visited, None);
+        let passthrough = ctx.topo.n(id).state == NodeState::Passthrough;
+        let gathered = self.gather_inputs(ctx, fx, id, visited, None, passthrough);
         let gathered = gathered.map(|(inputs, wired)| {
             compute.wired_inputs = wired;
             inputs
@@ -425,7 +438,15 @@ impl Evaluator {
         if let Some(d) = job.elapsed {
             ctx.topo.n_mut(id).timing.add(d);
         }
-        let result = job.result.take().unwrap_or_else(|| Err(KernelError::new("job was not run")));
+        let was_cancelled = job.ctx.is_cancelled();
+        let result = job.result.take().unwrap_or_else(|| Err(KernelError::new("job was not run"))).map_err(
+            |mut err| {
+                if was_cancelled {
+                    err.cancelled = true;
+                }
+                err
+            },
+        );
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
 
         // Effects the compute made happen whatever its outcome.
@@ -463,11 +484,9 @@ impl Evaluator {
         if succeeded && !failed_hook {
             fx.emit(Event::Evaluated(id));
             fx.mark_downstream_dirty(ctx.topo, id);
-        } else if failed_hook {
-            fx.emit(Event::Failed(id));
-            fx.mark_downstream_dirty(ctx.topo, id);
         } else {
             fx.emit(Event::Failed(id));
+            fx.mark_downstream_dirty(ctx.topo, id);
         }
     }
 
@@ -543,10 +562,15 @@ impl Evaluator {
             }
             DetachedOutcome::Failed { message, traceback } => {
                 let node = ctx.topo.n_mut(id);
-                fail_node(node, KernelError { message, traceback, payload: None });
+                let cancelled = node.cancel.load(Ordering::Relaxed);
+                fail_node(
+                    node,
+                    KernelError { message, traceback, payload: None, upstream: false, cancelled },
+                );
                 node.computing = false;
                 node.dirty = true;
                 fx.emit(Event::Failed(id));
+                fx.mark_downstream_dirty(ctx.topo, id);
                 return Ok(true);
             }
         };
@@ -629,6 +653,7 @@ impl Evaluator {
         id: NodeId,
         mut visited: Option<&mut HashSet<NodeId>>,
         overrides: Option<&ValueMap>,
+        ignore_upstream_errors: bool,
     ) -> Result<(ValueMap, Vec<String>), KernelError> {
         let ports: Vec<(String, TypeId, Option<Wire>)> =
             ctx.topo.n(id).inputs.iter().map(|p| (p.name.clone(), p.ty, p.source.clone())).collect();
@@ -638,7 +663,15 @@ impl Evaluator {
             let mut value = match overrides.and_then(|o| o.get(&name)) {
                 // The host pulled this one itself (a source it evaluates).
                 Some(v) => v.clone(),
-                None => self.resolve_port_input(ctx, fx, source, ty, visited.as_deref_mut())?,
+                None => self.resolve_port_input(
+                    ctx,
+                    fx,
+                    &name,
+                    source,
+                    ty,
+                    visited.as_deref_mut(),
+                    ignore_upstream_errors,
+                )?,
             };
             if !value.is_none() {
                 wired.push(name.clone());
@@ -652,15 +685,19 @@ impl Evaluator {
     }
 
     /// What an input of type *ty* wired from *source* receives: its source
-    /// pulled and converted across the wire; `None` when it is unwired, its
-    /// source is gone, or the source hands on no value (disabled).
+    /// pulled and converted across the wire; an upstream error if the source
+    /// failed (unless cancelled or ignored for passthrough); `None` when it is
+    /// unwired, its source is gone, or the source hands on no value.
+    #[allow(clippy::too_many_arguments)]
     fn resolve_port_input(
         &mut self,
         ctx: &mut EvalCtx<'_>,
         fx: &mut Effects,
+        port_name: &str,
         source: Option<Wire>,
         ty: TypeId,
         visited: Option<&mut HashSet<NodeId>>,
+        ignore_upstream_errors: bool,
     ) -> Result<Value, KernelError> {
         let Some((src, out)) = source else { return Ok(Value::None) };
         if !ctx.topo.contains(src) {
@@ -670,12 +707,31 @@ impl Evaluator {
             Some(v) => self.request_in(ctx, fx, src, &out, v),
             None => self.request_in(ctx, fx, src, &out, &mut HashSet::new()),
         };
+        if !ignore_upstream_errors
+            && let Some(err) = upstream_error(ctx.topo, Some(&(src, out.clone())), port_name)
+        {
+            return Err(err);
+        }
         let Pulled::Value(v) = pulled else { return Ok(Value::None) };
         match ctx.topo.n(src).outputs.iter().find(|p| p.name == out).map(|p| p.ty) {
             Some(src_ty) => self.casts.convert(ctx, v, src_ty, ty),
             None => Ok(v),
         }
     }
+}
+
+/// If *source* points to a node that failed (and was not merely cancelled),
+/// build the follow-up error naming input *port_name* and that node's title.
+fn upstream_error(topo: &Topology, source: Option<&Wire>, port_name: &str) -> Option<KernelError> {
+    let (src, _) = source?;
+    if !topo.contains(*src) {
+        return None;
+    }
+    let node = topo.n(*src);
+    if node.state == NodeState::Error && node.last_error.as_ref().is_some_and(|e| !e.cancelled) {
+        return Some(KernelError::upstream(format!("No value for {port_name}: \"{}\" failed", node.title)));
+    }
+    None
 }
 
 /// Start a run of *node*: refused (`None`) when it is disabled or already

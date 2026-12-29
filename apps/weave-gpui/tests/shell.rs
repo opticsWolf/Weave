@@ -191,9 +191,11 @@ fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
     assert!(matches!(outcome, Some(Outcome::Connected { .. })), "{outcome:?}");
     assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "result", b, "A"]]));
     act(&mut s, actions::EVALUATE);
+    // Neither node has a value for A, so both wait for input with null.
     let first = call(&mut s, "node.cached", json!({"uid": a, "port": "result"}));
     let second = call(&mut s, "node.cached", json!({"uid": b, "port": "result"}));
-    assert_eq!(second["value"].as_f64().unwrap(), first["value"].as_f64().unwrap() + 5.0);
+    assert!(first["value"].is_null(), "{first}");
+    assert!(second["value"].is_null(), "{second}");
 }
 
 /// Poll as the live window does until nothing is dirty; the polls it took.

@@ -285,11 +285,29 @@ pub struct KernelError {
     pub traceback: Option<String>,
     /// The host's error object (a Python exception), handed back as is.
     pub payload: Option<Value>,
+    /// `true` when this node failed only because an upstream node failed.
+    pub upstream: bool,
+    /// `true` when the node stopped because cancellation was requested.
+    pub cancelled: bool,
 }
 
 impl KernelError {
     pub fn new(message: impl Into<String>) -> Self {
-        KernelError { message: message.into(), traceback: None, payload: None }
+        KernelError {
+            message: message.into(),
+            traceback: None,
+            payload: None,
+            upstream: false,
+            cancelled: false,
+        }
+    }
+
+    pub fn upstream(message: impl Into<String>) -> Self {
+        KernelError { upstream: true, ..Self::new(message) }
+    }
+
+    pub fn cancelled(message: impl Into<String>) -> Self {
+        KernelError { cancelled: true, ..Self::new(message) }
     }
 }
 

@@ -533,17 +533,26 @@ pub(crate) fn graph_evaluate(_c: &mut Control, s: &mut dyn Session, p: Fields<'_
     s.evaluate(roots.as_deref(), parallel)?;
     let mut out = J::Null;
     s.graph(&mut |eng, _doc| {
-        let mut errors = Vec::new();
+        let mut errors: Vec<(bool, J)> = Vec::new();
         let mut dirty = Vec::new();
         for id in eng.graph().node_ids() {
             let uid = eng.node(id)?.uid().to_string();
             if eng.node(id)?.state() == NodeState::Error {
-                let message = eng.node(id)?.last_error().map(|e| e.message.clone()).unwrap_or_default();
-                errors.push(json!({"uid": uid, "message": message}));
+                let err = eng.node(id)?.last_error();
+                let message = err.map(|e| e.message.clone()).unwrap_or_default();
+                let upstream = err.is_some_and(|e| e.upstream);
+                let mut item = json!({"uid": uid, "message": message});
+                if upstream {
+                    item["upstream"] = json!(true);
+                }
+                errors.push((upstream, item));
             } else if eng.node(id)?.is_dirty() {
                 dirty.push(J::String(uid));
             }
         }
+        // Put root causes before follow-up upstream errors.
+        errors.sort_by_key(|(upstream, _)| *upstream);
+        let errors: Vec<J> = errors.into_iter().map(|(_, item)| item).collect();
         out = json!({"errors": errors, "dirty": dirty});
         Ok(())
     })?;

@@ -66,6 +66,9 @@ fn main() -> ExitCode {
             json!({"title": engine.node(id).map(|n| n.title()).unwrap_or_default(), "outputs": ports});
         if let Ok(Some(err)) = engine.node(id).map(|n| n.last_error()) {
             entry["error"] = json!(err.message);
+            if err.upstream {
+                entry["upstream"] = json!(true);
+            }
             failed = true;
         }
         out.insert(uid, entry);

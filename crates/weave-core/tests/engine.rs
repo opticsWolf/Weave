@@ -1422,6 +1422,7 @@ fn a_failing_math_node_leaves_downstream_without_a_value() {
     let a = typed_source(&mut eng, "int", Value::Int(10));
     let b = typed_source(&mut eng, "int", Value::Int(0));
     let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(div, "Divide").unwrap();
     let next = eng.add_node(&f_entry.spec, (f_entry.make)());
     eng.set_param(div, "op", Value::str("true_divide")).unwrap();
     eng.set_param(next, "op", Value::str("abs")).unwrap();
@@ -1432,8 +1433,172 @@ fn a_failing_math_node_leaves_downstream_without_a_value() {
     let res = eng.request(next, "result").unwrap();
     assert_eq!(res, Value::None, "downstream receives None instead of 0.0");
     assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
-    assert_eq!(eng.node(div).unwrap().last_error().unwrap().message, "Cannot divide by zero");
+    let root_err = eng.node(div).unwrap().last_error().unwrap();
+    assert_eq!(root_err.message, "Cannot divide by zero");
+    assert!(!root_err.upstream);
     assert_eq!(eng.node(div).unwrap().displays()["status"], Value::str(""));
+    assert_eq!(eng.node(next).unwrap().state(), NodeState::Error);
+    let next_err = eng.node(next).unwrap().last_error().unwrap();
+    assert_eq!(next_err.message, "No value for val: \"Divide\" failed");
+    assert!(next_err.upstream);
+}
+
+#[test]
+fn upstream_failure_blocks_field_fallback_and_recovers() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+    let f_entry = catalog.get("weave.math.unary").unwrap();
+
+    let a = typed_source(&mut eng, "int", Value::Int(10));
+    let b = typed_source(&mut eng, "int", Value::Int(2));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(div, "Divide").unwrap();
+    let add = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(add, "Add").unwrap();
+    let tail = eng.add_node(&f_entry.spec, (f_entry.make)());
+    eng.set_title(tail, "Abs").unwrap();
+
+    let one = typed_source(&mut eng, "int", Value::Int(1));
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.set_param(add, "B", Value::Float(1.0)).unwrap();
+    eng.set_param(tail, "op", Value::str("abs")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+    eng.connect(one, "out", add, "A", true).unwrap();
+    eng.connect(div, "result", add, "B", true).unwrap();
+    eng.connect(add, "result", tail, "val", true).unwrap();
+
+    // Works first: 1 + (10 / 2) = 6.0.
+    eng.run(None);
+    assert_eq!(eng.node(tail).unwrap().cached("result"), Value::Float(6.0));
+
+    // Divide fails: Add must NOT fall back to its B field (1.0).
+    eng.set_param(b, "v", Value::Int(0)).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert!(!eng.node(div).unwrap().last_error().unwrap().upstream);
+    assert_eq!(eng.node(add).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(add).unwrap().last_error().unwrap().message, "No value for B: \"Divide\" failed");
+    assert!(eng.node(add).unwrap().last_error().unwrap().upstream);
+    assert!(!eng.node(add).unwrap().cache_entry("result").unwrap().valid);
+    assert_eq!(eng.node(tail).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(tail).unwrap().last_error().unwrap().message, "No value for val: \"Add\" failed");
+    assert!(eng.node(tail).unwrap().last_error().unwrap().upstream);
+
+    // Fix root cause: entire chain recovers by itself with no edit to Add or Abs.
+    eng.set_param(b, "v", Value::Int(5)).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(add).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(tail).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(tail).unwrap().cached("result"), Value::Float(3.0));
+
+    // Same behaviour in run_parallel.
+    eng.set_param(b, "v", Value::Int(0)).unwrap();
+    eng.run_parallel(None, Some(2));
+    assert_eq!(eng.node(div).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(add).unwrap().state(), NodeState::Error);
+    assert_eq!(eng.node(tail).unwrap().state(), NodeState::Error);
+}
+
+#[test]
+fn upstream_failure_edge_cases_defaults_disabled_none_passthrough_cancel_and_host() {
+    let catalog = Catalog::builtin();
+    let m_entry = catalog.get("weave.math.arithmetic").unwrap();
+
+    // 1. Node reading a missing input with a default (like get_or("x", 10)) still fails.
+    let mut eng = Engine::new();
+    let a = typed_source(&mut eng, "int", Value::Int(1));
+    let b = typed_source(&mut eng, "int", Value::Int(0));
+    let div = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_title(div, "Div").unwrap();
+    eng.set_param(div, "op", Value::str("true_divide")).unwrap();
+    eng.connect(a, "out", div, "A", true).unwrap();
+    eng.connect(b, "out", div, "B", true).unwrap();
+
+    let default_runs = counter();
+    let dr = default_runs.clone();
+    let def_node = eng.add_node(
+        &NodeSpec::new("WithDefault").input("x", "number").output("out", "int"),
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            dr.fetch_add(1, Ordering::SeqCst);
+            let v = i.get("x").and_then(Value::as_f64).unwrap_or(10.0) as i64;
+            out("out", Value::Int(v))
+        })),
+    );
+    eng.connect(div, "result", def_node, "x", true).unwrap();
+    eng.run(None);
+    assert_eq!(default_runs.load(Ordering::SeqCst), 0, "downstream kernel must not run");
+    assert_eq!(eng.node(def_node).unwrap().last_error().unwrap().message, "No value for x: \"Div\" failed");
+
+    // 2. Host-gathered inputs (prepare_labelled) also fail when upstream failed.
+    let job = eng.prepare_labelled(def_node, ValueMap::new(), None).unwrap().unwrap();
+    eng.finish(job);
+    assert!(eng.node(def_node).unwrap().last_error().unwrap().upstream);
+
+    // 3. prepare_host with an override on the wire bypasses the failed source.
+    let mut overrides = ValueMap::new();
+    overrides.insert("x".into(), Value::Int(42));
+    let mut job = eng.prepare_host(def_node, overrides, "main", None).unwrap().unwrap();
+    job.run();
+    eng.finish(job);
+    assert_eq!(eng.node(def_node).unwrap().state(), NodeState::Normal);
+    assert_eq!(eng.node(def_node).unwrap().cached("out"), Value::Int(42));
+
+    // 4. Two wires from the same failed node fail cleanly on the first input port.
+    let both = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.connect(div, "result", both, "A", true).unwrap();
+    eng.connect(div, "result", both, "B", true).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(both).unwrap().last_error().unwrap().message, "No value for A: \"Div\" failed");
+
+    // 5. Passthrough downstream does NOT turn into Error.
+    let pass = eng.add_node(&m_entry.spec, (m_entry.make)());
+    eng.set_state(pass, NodeState::Passthrough).unwrap();
+    eng.connect(div, "result", pass, "A", true).unwrap();
+    eng.run(None);
+    assert_eq!(eng.node(pass).unwrap().state(), NodeState::Passthrough);
+    assert!(eng.node(pass).unwrap().last_error().is_none());
+
+    // 6. Disabled source, Normal-None source, and cancelled source still allow fallback.
+    let mut eng2 = Engine::new();
+    let src_disabled = typed_source(&mut eng2, "int", Value::Int(99));
+    eng2.set_state(src_disabled, NodeState::Disabled).unwrap();
+    let src_none = typed_source(&mut eng2, "number", Value::None);
+    let src_cancel = eng2.add_node(
+        &NodeSpec::new("CancelSrc").output("out", "number"),
+        Box::new(FnKernel(|_: &ValueMap, ctx: &mut Context| {
+            ctx.cancel_flag().store(true, Ordering::Relaxed);
+            Err(KernelError::cancelled("Cancelled"))
+        })),
+    );
+    let one = typed_source(&mut eng2, "int", Value::Int(1));
+    for src in [src_disabled, src_none, src_cancel] {
+        let m = eng2.add_node(&m_entry.spec, (m_entry.make)());
+        eng2.set_param(m, "B", Value::Float(7.0)).unwrap();
+        eng2.connect(one, "out", m, "A", true).unwrap();
+        eng2.connect(src, "out", m, "B", true).unwrap();
+        assert_eq!(eng2.request(m, "result").unwrap(), Value::Int(8));
+        assert_eq!(eng2.node(m).unwrap().state(), NodeState::Normal);
+    }
+
+    // 7. Cycle with a failed node terminates cleanly and names the direct neighbour.
+    let mut eng3 = Engine::new();
+    let cyc_a = eng3.add_node(
+        &NodeSpec::new("CycA").input("x", "number").output("y", "number"),
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| Err(KernelError::new("root")))),
+    );
+    eng3.set_title(cyc_a, "CycA").unwrap();
+    let cyc_b = eng3.add_node(
+        &NodeSpec::new("CycB").input("x", "number").output("y", "number"),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("y", i["x"].clone()))),
+    );
+    eng3.connect(cyc_a, "y", cyc_b, "x", true).unwrap();
+    eng3.connect(cyc_b, "y", cyc_a, "x", true).unwrap();
+    eng3.run(None);
+    assert_eq!(eng3.node(cyc_a).unwrap().last_error().unwrap().message, "root");
+    assert_eq!(eng3.node(cyc_b).unwrap().last_error().unwrap().message, "No value for x: \"CycA\" failed");
 }
 
 #[test]
