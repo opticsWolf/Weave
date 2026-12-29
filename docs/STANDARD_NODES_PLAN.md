@@ -1,7 +1,7 @@
 # Standard nodes: clean names, better nodes, sharper linters
 
 **Date:** 2026-12-29
-**Status:** waves 1 to 3 are merged; wave 4 is starting. B1 waits for the owner's answer about Polars.
+**Status:** waves 1 to 3 are merged; wave 4 is running.
 **Branch:** `standard-nodes`. Nothing here is on `main` until the owner says so.
 **Read with:** [`WEAVE_LINTER_RULEBOOK.md`](WEAVE_LINTER_RULEBOOK.md),
 [`DECLARATIVE_NODES.md`](DECLARATIVE_NODES.md)
@@ -26,6 +26,8 @@ Saved graphs may break. There are no aliases for old names and no migration.
 | Search in files | ripgrep's libraries. tantivy comes as a second node, Document Search. |
 | Excel | Stays on calamine and rust_xlsxwriter. |
 | Errors | A node that fails returns an error. It never returns a made-up value. |
+| Tables | Weave's own code, not Polars (measured, see B1). |
+| Names of port types | Integer and Float, not Int and Number. Any, not Generic. |
 
 ---
 
@@ -291,13 +293,15 @@ an error.
 |---|---|---|
 | **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
 | **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table | Table |
+| **T2** | The names of port types in the window, in messages and in the documentation | – |
 | **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
 | **F1** | Document Search with a saved tantivy index | Search |
 | **L3** | Linter improvements from waves 3 and 4 | – |
 
-**Open question before B1:** Weave's own table code, or the real Polars library. Polars
-is fast and complete but large to build and ship. The coordinator measures both first and
-asks the owner.
+**Decided for B1:** Weave's own table code. Measured with one million rows, best of five:
+plain one-thread Rust filters in 11 ms, sorts in 72, groups in 11 and joins in 70; Polars
+0.55 needs 3, 21, 13 and 14 ms. Polars adds about 60 MB to an app of 78 MB, about 75
+libraries and over seven minutes to a clean release build.
 
 ### Later, not in this plan
 
@@ -388,3 +392,5 @@ in the window in a dark and a light theme.
 | G2 | missed problem | `weave-lint-rust` | With several folders given, it checks only the last one and does not say so | L3 |
 | coordinator | missed problem | WL551 | Python's words in a wire conversion: "float() argument must be a number" | L3 |
 | coordinator | missed problem | – | Text into a list input, a dictionary into a list or text input: connects and arrives unchanged, so strict nodes refuse it | L3 |
+| coordinator | missed problem | – | A checkbox shows its name twice, as label and as text ("Trim Parts" in Split Text) | L3 |
+| coordinator | missed problem | – | A status line without the label "Status" that the other nodes have (Logic nodes), and labels in Title Case beside labels in sentence case | L3 |

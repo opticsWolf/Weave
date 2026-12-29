@@ -1008,6 +1008,41 @@
    "suite": "weave.library.text",
    "state_api": 2,
    "declaration_signature": "sha256:b662dcb6bd014748e2d0db110a5e26e87277c860adcb876e2911b13174854c19"
+  },
+  "CurveFit": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:cefeb609c070ae9e27009c60072d05d0de502c4dafe4ed78db4ea8e6d8cb5f5b"
+  },
+  "Differentiate": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:0f9c02d487e0bc3a92c295c527b58a3010caff5445b65dbeffd5a3bb102e79fe"
+  },
+  "FilterSignal": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:635995edd5c8b77eee1b4573656d8c130fe6457f310225e0e519ce7703261706"
+  },
+  "FindPeaks": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:645475bd8b7b0bc8a4b9023e6fdfcc0af2e4e15295140cf5ccb9764436bb831b"
+  },
+  "FourierTransform": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:0c193440e3cc3f420c67211d8a9fc11c1748fb1a768f8cb841d0ad6e44019d91"
+  },
+  "Integrate": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:392a1bcd53d2831348a2c0833f54f55bbbcc6a7c1f561c1b59cfc07ba02703fb"
+  },
+  "Interpolate": {
+   "suite": "weave_nodes_array::science",
+   "state_api": 2,
+   "declaration_signature": "sha256:61aba0b2410dcda015f8b577923d63b9b3364b839b600a93a2be1cc6bd14f5d7"
   }
  },
  "version": 2,

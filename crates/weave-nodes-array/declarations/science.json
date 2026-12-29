@@ -1,0 +1,2239 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Mathematical model fitted to the data points.",
+    "kind": "choice",
+    "label": "Model",
+    "name": "model",
+    "options": [
+     {
+      "doc": "Straight line: y = slope * x + intercept.",
+      "label": "Straight line",
+      "value": "linear"
+     },
+     {
+      "doc": "Polynomial of degree 1 to 10: y = c0 + c1*x + ... + cd*x^d.",
+      "label": "Polynomial",
+      "value": "polynomial"
+     },
+     {
+      "doc": "Exponential curve: y = amplitude * exp(rate * x).",
+      "label": "Exponential",
+      "value": "exponential"
+     },
+     {
+      "doc": "Power law: y = scale * x^exponent (requires all x > 0).",
+      "label": "Power",
+      "value": "power"
+     },
+     {
+      "doc": "Logarithmic curve: y = slope * ln(x) + intercept (requires all x > 0).",
+      "label": "Logarithmic",
+      "value": "logarithmic"
+     },
+     {
+      "doc": "Gaussian bell curve with baseline offset: y = amplitude * exp(-0.5 * ((x - center) / width)^2) + offset.",
+      "label": "Gaussian",
+      "value": "gaussian"
+     },
+     {
+      "doc": "Logistic S-curve: y = lower + (upper - lower) / (1 + exp(-steepness * (x - midpoint))).",
+      "label": "Logistic",
+      "value": "logistic"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "Polynomial degree from 1 to 10. Used only for the Polynomial model.",
+    "kind": "int",
+    "label": "Degree",
+    "maximum": 10,
+    "minimum": 1,
+    "name": "degree",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "model",
+     "values": [
+      "polynomial"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 500,
+    "description": "Maximum steps tried when fitting curved models.",
+    "kind": "int",
+    "label": "Max iterations",
+    "maximum": 10000,
+    "minimum": 10,
+    "name": "max_iterations",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "model",
+     "values": [
+      "exponential",
+      "power",
+      "gaussian",
+      "logistic"
+     ]
+    },
+    "step": 50,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Fitted formula and fit quality shown after each run.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        1.0,
+        3.0,
+        5.0,
+        7.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "fitted": {
+      "__array__": {
+       "data": [
+        1.0,
+        3.0,
+        5.0,
+        7.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "parameters": {
+      "intercept": 1.0,
+      "slope": 2.0
+     },
+     "r_squared": 1.0
+    },
+    "params": {
+     "model": "linear"
+    },
+    "title": "Exact straight line fit",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0,
+        5.0,
+        10.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "fitted": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0,
+        5.0,
+        10.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "parameters": {
+      "c0": 1.0,
+      "c1": 0.0,
+      "c2": 1.0
+     },
+     "r_squared": 1.0
+    },
+    "params": {
+     "degree": 2,
+     "model": "polynomial"
+    },
+    "title": "Quadratic polynomial fit",
+    "tolerance": 1e-11
+   },
+   {
+    "error": "Gaussian fit needs at least 4 data points (got 2). Add more points or choose a simpler model.",
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "model": "gaussian"
+    },
+    "title": "Too few points for Gaussian fit errors",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "CurveFit",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "curve fit",
+    "regression",
+    "trend",
+    "trendline",
+    "least squares",
+    "polyfit",
+    "gaussian fit",
+    "exponential fit",
+    "logistic fit",
+    "model"
+   ],
+   "class": "Math",
+   "description": "Finds the curve that best matches your 1-D data points (y, with optional x positions starting at 0, 1, 2, ...). Choose a straight line, polynomial, exponential, power, logarithmic, Gaussian bell curve, or logistic S-curve. Shows the formula and fit quality (R-squared) in the status, and flags a Gaussian whose centre falls outside the data. Refuses constant y for Gaussian and logistic models, non-positive x for power and logarithmic models, too few points, or fits that do not settle. Expects 1-D real arrays without NaN or infinity. Linear, polynomial, and logarithmic fits use scaled QR; the other models use scaled damped least squares. Large integers beyond 2^53 may lose precision as floats.",
+   "icon": "chart-covariate",
+   "name": "Curve Fit",
+   "subclass": "Fit",
+   "summary": "Fit a line, polynomial, exponential, power, log, Gaussian, or logistic curve.",
+   "supersedes": [],
+   "tags": [
+    "fit",
+    "regression",
+    "curve",
+    "trend",
+    "polynomial"
+   ],
+   "title": "Curve Fit",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "CurveFit",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D array of dependent values to fit.",
+     "name": "y",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Optional 1-D array of independent coordinates matching y length. Defaults to 0, 1, 2, ...",
+     "name": "x",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "1-D array of model values evaluated at x.",
+     "name": "fitted",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Dictionary mapping parameter names to fitted values.",
+     "name": "parameters",
+     "streams": false,
+     "type": "dict"
+    },
+    {
+     "description": "Coefficient of determination (R-squared). Equals 1.0 for a perfect fit or constant y matched exactly.",
+     "name": "r_squared",
+     "streams": false,
+     "type": "float"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:cefeb609c070ae9e27009c60072d05d0de502c4dafe4ed78db4ea8e6d8cb5f5b"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Interpolation method between known points.",
+    "kind": "choice",
+    "label": "Method",
+    "name": "method",
+    "options": [
+     {
+      "doc": "Nearest known sample value (midpoint ties choose the left point).",
+      "label": "Nearest",
+      "value": "nearest"
+     },
+     {
+      "doc": "Straight segments connecting neighbouring points.",
+      "label": "Linear",
+      "value": "linear"
+     },
+     {
+      "doc": "Natural cubic spline with zero second derivative at both ends.",
+      "label": "Smooth (cubic spline)",
+      "value": "cubic"
+     },
+     {
+      "doc": "Shape-preserving cubic Hermite interpolation (PCHIP) that avoids overshooting.",
+      "label": "Shape-preserving (PCHIP)",
+      "value": "pchip"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "error",
+    "description": "What to do when a query point lies outside the range of x.",
+    "kind": "choice",
+    "label": "Outside range",
+    "name": "outside",
+    "options": [
+     {
+      "doc": "Return an error naming the out-of-range value and the known range.",
+      "label": "Error",
+      "value": "error"
+     },
+     {
+      "doc": "Clamp to the first or last known y value.",
+      "label": "Hold edge value",
+      "value": "hold"
+     },
+     {
+      "doc": "Extend the edge segment or curve beyond the known range.",
+      "label": "Continue curve",
+      "value": "extrapolate"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Number of evaluated points and method used.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "new_x": {
+      "__array__": {
+       "data": [
+        0.5,
+        1.5,
+        2.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "x": {
+      "__array__": {
+       "data": [
+        2.0,
+        0.0,
+        3.0,
+        1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        4.0,
+        0.0,
+        6.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "new_y": {
+      "__array__": {
+       "data": [
+        1.0,
+        3.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "linear",
+     "outside": "error"
+    },
+    "title": "Linear interpolation with unsorted x",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "new_x": {
+      "__array__": {
+       "data": [
+        -1.0,
+        1.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        10.0,
+        20.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "new_y": {
+      "__array__": {
+       "data": [
+        10.0,
+        15.0,
+        20.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "linear",
+     "outside": "hold"
+    },
+    "title": "Hold edge values outside known range",
+    "tolerance": 1e-12
+   },
+   {
+    "error": "Input x contains the duplicate value 1. Every x value must be unique.",
+    "facts": {},
+    "inputs": {
+     "new_x": {
+      "__array__": {
+       "data": [
+        0.5
+       ],
+       "dtype": "float64",
+       "shape": [
+        1
+       ]
+      }
+     },
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "linear",
+     "outside": "error"
+    },
+    "title": "Duplicate x value errors",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "Interpolate",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "interpolate",
+    "spline",
+    "cubic spline",
+    "pchip",
+    "resample",
+    "lookup table",
+    "lerp",
+    "interp1d"
+   ],
+   "class": "Math",
+   "description": "Estimates y values at new x positions between your known data points. Pick nearest, linear, a smooth cubic spline, or a shape-preserving curve that avoids overshooting. Known x values do not need to be sorted, and duplicate x values return an error naming the repeated value. Out-of-range queries return an error by default, or can hold the edge value or continue the curve. With one known point, nearest, holding the edge, and exact matches still work. Expects 1-D real arrays without NaN or infinity. Large integers beyond 2^53 may lose precision as floats.",
+   "icon": "chart-line",
+   "name": "Interpolate",
+   "subclass": "Interpolate",
+   "summary": "Interpolate 1-D data at new x positions with nearest, linear, cubic, or PCHIP.",
+   "supersedes": [],
+   "tags": [
+    "interpolate",
+    "spline",
+    "pchip",
+    "resample"
+   ],
+   "title": "Interpolate",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "Interpolate",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D array of known x coordinates (need not be sorted; values must be unique).",
+     "name": "x",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of known y values matching the length of x.",
+     "name": "y",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of query x coordinates where interpolated values are evaluated.",
+     "name": "new_x",
+     "required": true,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "1-D array of interpolated y values matching new_x length.",
+     "name": "new_y",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:61aba0b2410dcda015f8b577923d63b9b3364b839b600a93a2be1cc6bd14f5d7"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "none",
+    "description": "Smooths the start and end of the signal before measuring its frequencies.",
+    "kind": "choice",
+    "label": "Window",
+    "name": "window",
+    "options": [
+     {
+      "doc": "No smoothing window.",
+      "label": "None",
+      "value": "none"
+     },
+     {
+      "doc": "Hann window.",
+      "label": "Hann",
+      "value": "hann"
+     },
+     {
+      "doc": "Hamming window.",
+      "label": "Hamming",
+      "value": "hamming"
+     },
+     {
+      "doc": "Blackman window.",
+      "label": "Blackman",
+      "value": "blackman"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Number of frequency bins, spectrum type, and window used.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "sample_rate": 4.0,
+     "signal": {
+      "__array__": {
+       "data": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "amplitude": {
+      "__array__": {
+       "data": [
+        1.0,
+        0.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "frequencies": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "phase": {
+      "__array__": {
+       "data": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "spectrum": {
+      "__array__": {
+       "data": [
+        [
+         4.0,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ]
+       ],
+       "dtype": "complex128",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "window": "none"
+    },
+    "title": "Constant signal shows amplitude 1 at 0 Hz",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "sample_rate": 4.0,
+     "signal": {
+      "__array__": {
+       "data": [
+        1.0,
+        -1.0,
+        1.0,
+        -1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "amplitude": {
+      "__array__": {
+       "data": [
+        0.0,
+        0.0,
+        1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "frequencies": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "phase": {
+      "__array__": {
+       "data": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     },
+     "spectrum": {
+      "__array__": {
+       "data": [
+        [
+         0.0,
+         0.0
+        ],
+        [
+         0.0,
+         0.0
+        ],
+        [
+         4.0,
+         0.0
+        ]
+       ],
+       "dtype": "complex128",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "window": "none"
+    },
+    "title": "Nyquist cosine shows amplitude 1 at half sample rate",
+    "tolerance": 1e-12
+   },
+   {
+    "error": "Sample rate must be positive.",
+    "facts": {},
+    "inputs": {
+     "sample_rate": 0.0,
+     "signal": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "window": "hann"
+    },
+    "title": "Non-positive sample rate errors",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FourierTransform",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "fft",
+    "fourier",
+    "spectrum",
+    "frequency",
+    "rfft",
+    "spectral analysis",
+    "phase",
+    "amplitude"
+   ],
+   "class": "Signal",
+   "description": "Shows which frequencies are present in a 1-D signal, along with their strength and phase. A pure sine wave of height 1 shows an amplitude of 1; for real signals only non-negative frequencies are returned, with the DC and even-length Nyquist bins un-doubled. Complex signals return the full positive and negative frequency spectrum in standard FFT order. Expects a 1-D array without NaN or infinity. Uses periodic windows suited for FFT analysis.",
+   "icon": "wave-sine",
+   "name": "Fourier Transform",
+   "subclass": "Spectrum",
+   "summary": "Compute the frequency spectrum, amplitude, and phase of a 1-D signal.",
+   "supersedes": [],
+   "tags": [
+    "fft",
+    "spectrum",
+    "frequency",
+    "signal"
+   ],
+   "title": "Fourier Transform",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "FourierTransform",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D real or complex signal array.",
+     "name": "signal",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Optional sampling rate in samples per unit time (default 1.0). Must be positive.",
+     "name": "sample_rate",
+     "required": false,
+     "type": "float"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Frequencies for each bin in the same unit as Sample rate.",
+     "name": "frequencies",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of amplitudes scaled so a unit-height sine shows 1.",
+     "name": "amplitude",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of phases in radians (-pi to pi).",
+     "name": "phase",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Complex frequency values for each bin (unscaled).",
+     "name": "spectrum",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:0c193440e3cc3f420c67211d8a9fc11c1748fb1a768f8cb841d0ad6e44019d91"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "lowpass",
+    "description": "Which frequencies to keep or remove.",
+    "kind": "choice",
+    "label": "Filter type",
+    "name": "filter_type",
+    "options": [
+     {
+      "doc": "Keep frequencies below the cut-off.",
+      "label": "Low-pass",
+      "value": "lowpass"
+     },
+     {
+      "doc": "Keep frequencies above the cut-off.",
+      "label": "High-pass",
+      "value": "highpass"
+     },
+     {
+      "doc": "Keep frequencies between the two cut-offs.",
+      "label": "Band-pass",
+      "value": "bandpass"
+     },
+     {
+      "doc": "Remove frequencies between the two cut-offs.",
+      "label": "Band-stop",
+      "value": "bandstop"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 4,
+    "description": "Butterworth filter order (1 to 8). Higher orders give a steeper roll-off.",
+    "kind": "int",
+    "label": "Order",
+    "maximum": 8,
+    "minimum": 1,
+    "name": "order",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.1,
+    "description": "Cut-off frequency in the same unit as Sample rate. Must be strictly between 0 and half the sample rate.",
+    "kind": "float",
+    "label": "Cut-off frequency",
+    "maximum": 1000000000.0,
+    "minimum": 0.0,
+    "name": "cutoff",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "filter_type",
+     "values": [
+      "lowpass",
+      "highpass"
+     ]
+    },
+    "step": 0.05,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.1,
+    "description": "Lower cut-off frequency in the same unit as Sample rate.",
+    "kind": "float",
+    "label": "Low cut-off",
+    "maximum": 1000000000.0,
+    "minimum": 0.0,
+    "name": "low_cutoff",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "filter_type",
+     "values": [
+      "bandpass",
+      "bandstop"
+     ]
+    },
+    "step": 0.05,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.3,
+    "description": "Upper cut-off frequency in the same unit as Sample rate.",
+    "kind": "float",
+    "label": "High cut-off",
+    "maximum": 1000000000.0,
+    "minimum": 0.0,
+    "name": "high_cutoff",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "filter_type",
+     "values": [
+      "bandpass",
+      "bandstop"
+     ]
+    },
+    "step": 0.05,
+    "suffix": ""
+   },
+   {
+    "datatype": "bool",
+    "default": true,
+    "description": "Filters forward and backward so features stay in the same place without timing shift. Needs a signal longer than the edge padding.",
+    "kind": "bool",
+    "label": "",
+    "name": "zero_phase",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "No delay"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Filter settings applied and sample count.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "sample_rate": 10.0,
+     "signal": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        20
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        20
+       ]
+      }
+     }
+    },
+    "params": {
+     "cutoff": 1.0,
+     "filter_type": "lowpass",
+     "order": 2,
+     "zero_phase": true
+    },
+    "title": "Low-pass zero-phase filter preserves constant signal",
+    "tolerance": 1e-11
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "sample_rate": 10.0,
+     "signal": {
+      "__array__": {
+       "data": [
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0,
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        20
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "filtered": {
+      "__array__": {
+       "data": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        20
+       ]
+      }
+     }
+    },
+    "params": {
+     "cutoff": 1.0,
+     "filter_type": "highpass",
+     "order": 2,
+     "zero_phase": true
+    },
+    "title": "High-pass zero-phase filter removes constant offset",
+    "tolerance": 1e-11
+   },
+   {
+    "error": "Cut-off frequency (5) must be strictly between 0 and 5 (half the sample rate).",
+    "facts": {},
+    "inputs": {
+     "sample_rate": 10.0,
+     "signal": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {
+     "cutoff": 5.0,
+     "filter_type": "lowpass",
+     "order": 2,
+     "zero_phase": false
+    },
+    "title": "Cut-off at half the sample rate errors",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FilterSignal",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "filter",
+    "low pass",
+    "high pass",
+    "band pass",
+    "band stop",
+    "butterworth",
+    "smooth",
+    "noise",
+    "denoise",
+    "notch"
+   ],
+   "class": "Signal",
+   "description": "Removes unwanted frequencies from a 1-D signal using a low-pass, high-pass, band-pass, or band-stop filter. With No delay turned on (default), the filter passes both ways so peaks do not shift in time; very short signals return an error explaining the minimum length. Cut-off frequencies use the same unit as Sample rate and must lie strictly between 0 and half the sample rate. Expects a 1-D real array without NaN or infinity. Uses a Butterworth filter of order 1 to 8 as second-order sections.",
+   "icon": "radar",
+   "name": "Filter Signal",
+   "subclass": "Filter",
+   "summary": "Filter a 1-D signal with a Butterworth low-pass, high-pass, band-pass, or band-stop filter.",
+   "supersedes": [],
+   "tags": [
+    "filter",
+    "butterworth",
+    "lowpass",
+    "highpass",
+    "noise"
+   ],
+   "title": "Filter Signal",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "FilterSignal",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D real signal array to filter.",
+     "name": "signal",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Optional sampling rate (default 1.0). Cut-off frequencies use the same unit.",
+     "name": "sample_rate",
+     "required": false,
+     "type": "float"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "1-D filtered signal array with the same length as signal.",
+     "name": "filtered",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:635995edd5c8b77eee1b4573656d8c130fe6457f310225e0e519ce7703261706"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Only keep peaks at or above this limit, or valleys at or below it.",
+    "kind": "bool",
+    "label": "",
+    "name": "use_min_height",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Limit height"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.0,
+    "description": "Keep peaks at or above this value, or valleys at or below this value, in the signal's own units.",
+    "kind": "float",
+    "label": "Height limit",
+    "maximum": 1000000000000.0,
+    "minimum": -1000000000000.0,
+    "name": "min_height",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "use_min_height",
+     "values": [
+      true
+     ]
+    },
+    "step": 0.1,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1,
+    "description": "Minimum spacing in samples between kept peaks; closer pairs keep the taller one.",
+    "kind": "int",
+    "label": "Smallest distance",
+    "maximum": 10000000,
+    "minimum": 1,
+    "name": "min_distance",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.0,
+    "description": "Minimum height above (or depth below) surrounding valleys. Use 0 to keep all peaks.",
+    "kind": "float",
+    "label": "Smallest prominence",
+    "maximum": 1000000000000.0,
+    "minimum": 0.0,
+    "name": "min_prominence",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 0.1,
+    "suffix": ""
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Find local minima (valleys) instead of maxima (peaks). Output heights still show the original signal values.",
+    "kind": "bool",
+    "label": "",
+    "name": "find_valleys",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Find valleys instead"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Count of detected peaks or valleys.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "signal": {
+      "__array__": {
+       "data": [
+        0.0,
+        5.0,
+        5.0,
+        5.0,
+        1.0,
+        4.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        7
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "count": 2,
+     "heights": {
+      "__array__": {
+       "data": [
+        5.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "positions": {
+      "__array__": {
+       "data": [
+        2,
+        5
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "find_valleys": false,
+     "min_distance": 1,
+     "min_prominence": 0.0,
+     "use_min_height": false
+    },
+    "title": "Flat-top peak counts once at its middle",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "signal": {
+      "__array__": {
+       "data": [
+        5.0,
+        1.0,
+        4.0,
+        2.0,
+        6.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "count": 2,
+     "heights": {
+      "__array__": {
+       "data": [
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "positions": {
+      "__array__": {
+       "data": [
+        1,
+        3
+       ],
+       "dtype": "int64",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {
+     "find_valleys": true,
+     "min_distance": 1,
+     "min_prominence": 0.0,
+     "use_min_height": false
+    },
+    "title": "Find valleys returns original signal values",
+    "tolerance": 1e-12
+   },
+   {
+    "error": "Smallest distance must be at least 1.",
+    "facts": {},
+    "inputs": {
+     "signal": {
+      "__array__": {
+       "data": [
+        0.0,
+        2.0,
+        0.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "min_distance": 0
+    },
+    "title": "Smallest Distance below 1 errors",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FindPeaks",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "peaks",
+    "find peaks",
+    "maximum",
+    "local maxima",
+    "local minima",
+    "valleys",
+    "prominence",
+    "extrema"
+   ],
+   "class": "Signal",
+   "description": "Finds local peaks (or valleys when Find valleys instead is turned on) in a 1-D signal. A flat top counts once at its middle sample. Filter results by height limit (in the signal's own units), smallest distance between samples, and prominence relative to surrounding valleys. Returns sample indices when x is omitted, or x values when x is connected. Expects 1-D real arrays without NaN or infinity.",
+   "icon": "math-max-min",
+   "name": "Find Peaks",
+   "subclass": "Analyse",
+   "summary": "Find local peaks or valleys with height, distance, and prominence filters.",
+   "supersedes": [],
+   "tags": [
+    "peaks",
+    "valleys",
+    "maxima",
+    "prominence",
+    "signal"
+   ],
+   "title": "Find Peaks",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "FindPeaks",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D real signal array to analyse.",
+     "name": "signal",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Optional 1-D array of x coordinates matching signal length. When omitted, positions are integer sample indices.",
+     "name": "x",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Peak positions (x values if x is connected, otherwise whole-number sample indices).",
+     "name": "positions",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "1-D array of signal values at the detected peaks or valleys.",
+     "name": "heights",
+     "streams": false,
+     "type": "ndarray"
+    },
+    {
+     "description": "Number of detected peaks or valleys.",
+     "name": "count",
+     "streams": false,
+     "type": "int"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:645475bd8b7b0bc8a4b9023e6fdfcc0af2e4e15295140cf5ccb9764436bb831b"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "trapezoid",
+    "description": "Numerical integration rule.",
+    "kind": "choice",
+    "label": "Method",
+    "name": "method",
+    "options": [
+     {
+      "doc": "Piecewise linear trapezoid rule.",
+      "label": "Trapezoid",
+      "value": "trapezoid"
+     },
+     {
+      "doc": "Cumulative Simpson rule for equal or unequal x spacing.",
+      "label": "Simpson",
+      "value": "simpson"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Total area, method used, and point count.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        0.0,
+        2.0,
+        4.0,
+        6.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "running": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        4.0,
+        9.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "total": 9.0
+    },
+    "params": {
+     "method": "trapezoid"
+    },
+    "title": "Trapezoid integral of y = 2x from 0 to 3",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0,
+        3.0,
+        4.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        4.0,
+        9.0,
+        16.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "running": {
+      "__array__": {
+       "data": [
+        0.0,
+        0.3333333333333333,
+        2.6666666666666665,
+        9.0,
+        21.333333333333332
+       ],
+       "dtype": "float64",
+       "shape": [
+        5
+       ]
+      }
+     },
+     "total": 21.333333333333332
+    },
+    "params": {
+     "method": "simpson"
+    },
+    "title": "Simpson integral of y = x^2 is exact",
+    "tolerance": 1e-12
+   },
+   {
+    "error": "x and y must have the same length (got 2 and 3).",
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        3
+       ]
+      }
+     }
+    },
+    "params": {
+     "method": "trapezoid"
+    },
+    "title": "Mismatched x and y lengths error",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "Integrate",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "integrate",
+    "integral",
+    "area under curve",
+    "trapezoid",
+    "simpson",
+    "cumulative integral",
+    "antiderivative",
+    "calculus"
+   ],
+   "class": "Math",
+   "description": "Calculates the area under a 1-D curve (y, with optional x positions starting at 0, 1, 2, ...). Returns both the total area and a running total of the same length starting at 0. Use Trapezoid for straight segments or Simpson for smoother curves. Values in x must strictly rise or strictly fall all the way; falling x gives a negative signed area. Expects 1-D real arrays without NaN or infinity. On uneven spacing, Simpson averages forward and backward quadratic estimates on interior intervals, which differs slightly from SciPy's cumulative_simpson. Large integers beyond 2^53 may lose precision as floats.",
+   "icon": "sum",
+   "name": "Integrate",
+   "subclass": "Calculus",
+   "summary": "Integrate 1-D data with trapezoid or Simpson rule, returning total and running sum.",
+   "supersedes": [],
+   "tags": [
+    "integrate",
+    "calculus",
+    "area",
+    "trapezoid",
+    "simpson"
+   ],
+   "title": "Integrate",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "Integrate",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D array of values to integrate.",
+     "name": "y",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Optional 1-D array of x coordinates matching y length. Defaults to 0, 1, 2, ...",
+     "name": "x",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Total definite integral over the input range.",
+     "name": "total",
+     "streams": false,
+     "type": "float"
+    },
+    {
+     "description": "1-D cumulative integral array starting at 0 with the same length as y.",
+     "name": "running",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:392a1bcd53d2831348a2c0833f54f55bbbcc6a7c1f561c1b59cfc07ba02703fb"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "Number of differentiated points.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "effects": {
+   "cost": "moderate"
+  },
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        2.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        4.0,
+        9.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "slope": {
+      "__array__": {
+       "data": [
+        0.0,
+        2.0,
+        4.0,
+        6.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {},
+    "title": "Derivative of y = x^2 is exact with second-order ends",
+    "tolerance": 1e-12
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "x": {
+      "__array__": {
+       "data": [
+        0.0,
+        0.5,
+        2.0,
+        3.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     },
+     "y": {
+      "__array__": {
+       "data": [
+        1.0,
+        1.25,
+        5.0,
+        10.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "outputs": {
+     "slope": {
+      "__array__": {
+       "data": [
+        0.0,
+        1.0,
+        4.0,
+        6.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        4
+       ]
+      }
+     }
+    },
+    "params": {},
+    "title": "Uneven x spacing gives exact slope of x^2 + 1",
+    "tolerance": 1e-12
+   },
+   {
+    "error": "Differentiate needs at least 2 points (got 1).",
+    "facts": {},
+    "inputs": {
+     "y": {
+      "__array__": {
+       "data": [
+        5.0
+       ],
+       "dtype": "float64",
+       "shape": [
+        1
+       ]
+      }
+     }
+    },
+    "params": {},
+    "title": "Single point errors",
+    "tolerance": 1e-12
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "Differentiate",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "differentiate",
+    "derivative",
+    "gradient",
+    "slope",
+    "rate of change",
+    "diff",
+    "calculus"
+   ],
+   "class": "Math",
+   "description": "Calculates how steeply a 1-D curve (y, with optional x positions starting at 0, 1, 2, ...) is rising or falling at each point. Works with uneven or falling x spacing. Values in x must strictly rise or strictly fall all the way, and at least 2 points are needed. Expects 1-D real arrays without NaN or infinity. Uses central differences inside and second-order one-sided differences at both ends. Large integers beyond 2^53 may lose precision as floats.",
+   "icon": "trending-up-down",
+   "name": "Differentiate",
+   "subclass": "Calculus",
+   "summary": "Compute the derivative of 1-D data using central differences and second-order ends.",
+   "supersedes": [],
+   "tags": [
+    "differentiate",
+    "derivative",
+    "gradient",
+    "slope",
+    "calculus"
+   ],
+   "title": "Differentiate",
+   "version": null
+  },
+  "module": "weave_nodes_array::science",
+  "native_kernel": "Differentiate",
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D array of values to differentiate.",
+     "name": "y",
+     "required": true,
+     "type": "ndarray"
+    },
+    {
+     "description": "Optional 1-D array of x coordinates matching y length. Defaults to 0, 1, 2, ...",
+     "name": "x",
+     "required": false,
+     "type": "ndarray"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "1-D array of derivatives dy/dx with the same length as y.",
+     "name": "slope",
+     "streams": false,
+     "type": "ndarray"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 2,
+   "signature": "sha256:0f9c02d487e0bc3a92c295c527b58a3010caff5445b65dbeffd5a3bb102e79fe"
+  },
+  "structure": {
+   "dynamic": false,
+   "facts": [],
+   "keys": []
+  }
+ }
+]
