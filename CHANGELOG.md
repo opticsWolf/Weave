@@ -5,6 +5,20 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Standard text nodes
+
+- Added ten built-in **Text** nodes in `crates/weave-stdlib`:
+  - **Join Text** (`JoinText`): joins an optional list followed by `text_0`..`text_n` (0 to 16 dynamic inputs, default 2) with separator and optional skipping of empty entries.
+  - **Split Text** (`SplitText`): splits by separator, line breaks (`\r\n`, `\n`, `\r`), blank space, regex, or visible characters (grapheme clusters), with max splits, trim, and drop-empty options; an empty separator errors and names Characters mode.
+  - **Replace** (`ReplaceText`): plain text (keeping `$1`/`${name}` literal) or regex (expanding `$1`/`${name}`), with match case, replace all/first, replacement count, and empty-find error.
+  - **Regex Match** (`RegexMatch`): linear-time regex search returning `found`, whole `matches` (with match limit and limit-reached status), and first-match capture `groups` (empty value for unmatched optional groups), sharing plain-English position-aware regex error formatting with **Find in Files**.
+  - **Text Template** (`TextTemplate`): fills `{name}` placeholders (`{{`/`}}` literal) from dynamic input ports (debounced, with engine wire parking while typing) or the optional `values` dictionary (ports override dict), supporting `{x:.2f}`, `{x:,}`, and `{x:05d}`, and reporting missing names or unsupported formats.
+  - **Change Case** (`ChangeCase`): Unicode-aware lower, upper (`straße` to `STRASSE`), title, sentence, camelCase, PascalCase, snake_case, kebab-case, and CONSTANT_CASE.
+  - **Trim** (`TrimText`): trims both ends, start, or end by blank space or custom characters, with an option to collapse inner blank space runs.
+  - **Text Length** (`TextLength`): counts visible characters (grapheme clusters), Unicode code points, UTF-8 bytes, Unicode words, or lines (empty text has 0; `"a\n"` has 1).
+  - **Number to Text** (`NumberToText`): formats numbers with decimals (`-1` = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot, comma), and minimum zero-padded width, keeping 64-bit integers exact.
+  - **Text to Number** (`TextToNumber`): parses text into exact 64-bit integers or floats with automatic, dot, or comma decimal sign, refusing ambiguous inputs like `"1,234"` in automatic mode, and choosing between error or no value on invalid text. Shares thousands-grouping helpers with **CSV Reader**.
+
 ### Merged duplicate nodes and Demo menu cleanup
 
 - Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`

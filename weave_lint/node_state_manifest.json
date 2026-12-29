@@ -858,6 +858,56 @@
    "suite": "weave_nodes_table::csv_io",
    "state_api": 2,
    "declaration_signature": "sha256:a5a219b9b4a4ee2405800f973aefb142c883440f2f87916f3cb8db45d57250d2"
+  },
+  "ChangeCase": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:8b9bf251f5c12da4071b2e58f966c3186ef028ca29f322b4701a462e03babfc7"
+  },
+  "JoinText": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:6c86003c1c31b5a9abcf1cc826ccea8c25ea875c82e86623ffe0e9603d4a709a"
+  },
+  "NumberToText": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:03d7c9100b7bbbd79144bf39edb90a832fcf8b64b573a2cb46350467e85eb733"
+  },
+  "RegexMatch": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:c35c58c56be7982ee9e415fcf6e7ecc49cef2c4571d6a284a5efa47951bb0113"
+  },
+  "ReplaceText": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:af09d19e82f7c7b0f582712847842fe6b66de24925e40456c46d7dbdb3e26e6c"
+  },
+  "SplitText": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:9bbb533a57403a5b7da1142e5a9708512c33553232eb23673bf6650285322eb4"
+  },
+  "TextLength": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:a8b28a4f8048d097fe4cf3385b0e480edffa9317c215107e02f350b843ec23de"
+  },
+  "TextTemplate": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:f97d984099b6b57a38b7225612598b39907ca496a37b0b8b330c697c0e8cc8e1"
+  },
+  "TextToNumber": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:f35dcdf970b3c9c3392a869fb87043de1e26a8f4b0aac98584616ea5097ebb64"
+  },
+  "TrimText": {
+   "suite": "weave.library.text",
+   "state_api": 2,
+   "declaration_signature": "sha256:b662dcb6bd014748e2d0db110a5e26e87277c860adcb876e2911b13174854c19"
   }
  },
  "version": 2,
