@@ -82,6 +82,15 @@ pub fn native_controls(kind: &str, facts: &J) -> Option<Vec<J>> {
                 None
             };
         }
+        #[cfg(feature = "table-nodes")]
+        if weave_nodes_table::kinds().contains(&kind) {
+            let decl = weave_nodes_table::declaration(kind);
+            return if dynamic(&decl) {
+                spliced(&decl, weave_nodes_table::structure(kind, facts))
+            } else {
+                None
+            };
+        }
         if weave_stdlib::kinds().contains(&kind) {
             let decl = weave_stdlib::declaration(kind);
             return if dynamic(&decl) { spliced(&decl, weave_stdlib::structure(kind, facts)) } else { None };
@@ -104,6 +113,15 @@ pub fn native_preview(kind: &str, facts: &J) -> Option<J> {
             let decl = weave_nodes_array::declaration(kind);
             return if decl.structure.dynamic {
                 spliced(&decl, weave_nodes_array::structure(kind, facts))
+            } else {
+                None
+            };
+        }
+        #[cfg(feature = "table-nodes")]
+        if weave_nodes_table::kinds().contains(&kind) {
+            let decl = weave_nodes_table::declaration(kind);
+            return if decl.structure.dynamic {
+                spliced(&decl, weave_nodes_table::structure(kind, facts))
             } else {
                 None
             };

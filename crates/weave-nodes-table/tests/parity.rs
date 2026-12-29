@@ -61,12 +61,29 @@ fn as_json(f: &Frame) -> Json {
 fn saved_state_matches_the_v6_manifest() {
     let manifest: Json = serde_json::from_str(MANIFEST).unwrap();
     let kinds = weave_nodes_table::kinds();
-    assert_eq!(kinds, ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView"]);
-    let decls: Vec<_> = kinds.iter().map(|k| (*weave_nodes_table::declaration(k)).clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "CsvReader",
+            "CsvWriter",
+            "ExcelReader",
+            "ExcelWriter",
+            "FilterRows",
+            "SelectColumns",
+            "SortRows",
+            "TableView",
+        ]
+    );
+    let v6_kinds = ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView"];
+    let decls: Vec<_> = v6_kinds.iter().map(|k| (*weave_nodes_table::declaration(k)).clone()).collect();
     for d in &decls {
         let recorded = manifest["classes"][&d.kind]["declaration_signature"].as_str();
         assert_eq!(recorded, Some(d.signature().as_str()), "{}: declaration signature", d.kind);
         assert_eq!(d.state.signature, d.signature(), "{}: the exported signature is V6's", d.kind);
+    }
+    for k in ["FilterRows", "SelectColumns", "SortRows"] {
+        let d = weave_nodes_table::declaration(k);
+        assert_eq!(d.state.signature, d.signature(), "{k}: declaration signature");
     }
     let findings = check_manifest(&manifest, &decls, &Options::default()).unwrap();
     let ours: Vec<_> = findings
