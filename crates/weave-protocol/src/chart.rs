@@ -265,108 +265,42 @@ impl ChartData {
     /// Serializes this chart to plain JSON. Non-finite floats become `null`.
     pub fn to_json(&self) -> J {
         let mut obj = Map::new();
+        obj.insert("type".into(), self.kind().into());
+        self.meta().write_into(&mut obj);
         match self {
-            ChartData::Line { meta, series, show_points } => {
-                obj.insert("type".into(), "line".into());
-                meta.write_into(&mut obj);
+            ChartData::Line { series, show_points, .. } => {
                 if *show_points {
                     obj.insert("show_points".into(), J::Bool(true));
                 }
-                let arr: Vec<J> = series
-                    .iter()
-                    .map(|s| {
-                        let mut so = Map::new();
-                        if let Some(name) = &s.name {
-                            so.insert("name".into(), J::String(name.clone()));
-                        }
-                        if let Some(x) = &s.x {
-                            so.insert("x".into(), nums_to_json(x));
-                        }
-                        so.insert("y".into(), nums_to_json(&s.y));
-                        J::Object(so)
-                    })
-                    .collect();
-                obj.insert("series".into(), J::Array(arr));
+                obj.insert("series".into(), series.iter().map(line_series_json).collect());
             }
-            ChartData::Scatter { meta, name, x, y, color, color_scale } => {
-                obj.insert("type".into(), "scatter".into());
-                meta.write_into(&mut obj);
-                if let Some(n) = name {
-                    obj.insert("name".into(), J::String(n.clone()));
-                }
+            ChartData::Scatter { name, x, y, color, color_scale, .. } => {
+                insert_name(&mut obj, name);
                 obj.insert("x".into(), nums_to_json(x));
                 obj.insert("y".into(), nums_to_json(y));
-                if let Some(c) = color {
-                    obj.insert("color".into(), nums_to_json(c));
-                }
-                if color_scale != "viridis" {
-                    obj.insert("color_scale".into(), J::String(color_scale.clone()));
-                }
+                insert_nums(&mut obj, "color", color);
+                insert_color_scale(&mut obj, color_scale);
             }
-            ChartData::Bar { meta, labels, series, mode } => {
-                obj.insert("type".into(), "bar".into());
-                meta.write_into(&mut obj);
+            ChartData::Bar { labels, series, mode, .. } => {
                 obj.insert("labels".into(), json!(labels));
                 if *mode != BarStackMode::Grouped {
-                    obj.insert("mode".into(), J::String(mode.as_str().into()));
+                    obj.insert("mode".into(), mode.as_str().into());
                 }
-                let arr: Vec<J> = series
-                    .iter()
-                    .map(|s| {
-                        let mut so = Map::new();
-                        if let Some(name) = &s.name {
-                            so.insert("name".into(), J::String(name.clone()));
-                        }
-                        so.insert("values".into(), nums_to_json(&s.values));
-                        J::Object(so)
-                    })
-                    .collect();
-                obj.insert("series".into(), J::Array(arr));
+                obj.insert("series".into(), series.iter().map(bar_series_json).collect());
             }
-            ChartData::Histogram { meta, name, edges, counts } => {
-                obj.insert("type".into(), "histogram".into());
-                meta.write_into(&mut obj);
-                if let Some(n) = name {
-                    obj.insert("name".into(), J::String(n.clone()));
-                }
+            ChartData::Histogram { name, edges, counts, .. } => {
+                insert_name(&mut obj, name);
                 obj.insert("edges".into(), nums_to_json(edges));
                 obj.insert("counts".into(), nums_to_json(counts));
             }
-            ChartData::Heatmap { meta, values, x, y, color_scale } => {
-                obj.insert("type".into(), "heatmap".into());
-                meta.write_into(&mut obj);
-                let rows: Vec<J> = values.iter().map(|r| nums_to_json(r)).collect();
-                obj.insert("values".into(), J::Array(rows));
-                if let Some(xs) = x {
-                    obj.insert("x".into(), nums_to_json(xs));
-                }
-                if let Some(ys) = y {
-                    obj.insert("y".into(), nums_to_json(ys));
-                }
-                if color_scale != "viridis" {
-                    obj.insert("color_scale".into(), J::String(color_scale.clone()));
-                }
+            ChartData::Heatmap { values, x, y, color_scale, .. } => {
+                obj.insert("values".into(), values.iter().map(|r| nums_to_json(r)).collect());
+                insert_nums(&mut obj, "x", x);
+                insert_nums(&mut obj, "y", y);
+                insert_color_scale(&mut obj, color_scale);
             }
-            ChartData::Box { meta, groups } => {
-                obj.insert("type".into(), "box".into());
-                meta.write_into(&mut obj);
-                let arr: Vec<J> = groups
-                    .iter()
-                    .map(|g| {
-                        let mut go = Map::new();
-                        go.insert("name".into(), J::String(g.name.clone()));
-                        go.insert("min".into(), num_to_json(g.min));
-                        go.insert("q1".into(), num_to_json(g.q1));
-                        go.insert("median".into(), num_to_json(g.median));
-                        go.insert("q3".into(), num_to_json(g.q3));
-                        go.insert("max".into(), num_to_json(g.max));
-                        if !g.outliers.is_empty() {
-                            go.insert("outliers".into(), nums_to_json(&g.outliers));
-                        }
-                        J::Object(go)
-                    })
-                    .collect();
-                obj.insert("groups".into(), J::Array(arr));
+            ChartData::Box { groups, .. } => {
+                obj.insert("groups".into(), groups.iter().map(box_group_json).collect());
             }
         }
         J::Object(obj)
@@ -395,6 +329,51 @@ impl ChartData {
             | ChartData::Box { meta, .. } => meta,
         }
     }
+}
+
+fn insert_name(obj: &mut Map<String, J>, name: &Option<String>) {
+    if let Some(n) = name {
+        obj.insert("name".into(), J::String(n.clone()));
+    }
+}
+
+fn insert_nums(obj: &mut Map<String, J>, key: &str, vals: &Option<Vec<f64>>) {
+    if let Some(vs) = vals {
+        obj.insert(key.into(), nums_to_json(vs));
+    }
+}
+
+fn insert_color_scale(obj: &mut Map<String, J>, scale: &str) {
+    if scale != "viridis" {
+        obj.insert("color_scale".into(), J::String(scale.into()));
+    }
+}
+
+fn line_series_json(s: &LineSeries) -> J {
+    let mut obj = Map::new();
+    insert_name(&mut obj, &s.name);
+    insert_nums(&mut obj, "x", &s.x);
+    obj.insert("y".into(), nums_to_json(&s.y));
+    J::Object(obj)
+}
+
+fn bar_series_json(s: &BarSeriesData) -> J {
+    let mut obj = Map::new();
+    insert_name(&mut obj, &s.name);
+    obj.insert("values".into(), nums_to_json(&s.values));
+    J::Object(obj)
+}
+
+fn box_group_json(g: &BoxGroup) -> J {
+    let mut obj = Map::new();
+    obj.insert("name".into(), J::String(g.name.clone()));
+    for (key, v) in [("min", g.min), ("q1", g.q1), ("median", g.median), ("q3", g.q3), ("max", g.max)] {
+        obj.insert(key.into(), num_to_json(v));
+    }
+    if !g.outliers.is_empty() {
+        obj.insert("outliers".into(), nums_to_json(&g.outliers));
+    }
+    J::Object(obj)
 }
 
 fn num_to_json(v: f64) -> J {

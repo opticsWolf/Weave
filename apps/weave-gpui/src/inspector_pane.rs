@@ -1975,28 +1975,12 @@ impl InspectorPanel {
                 .ctx
                 .edits
                 .code_box(format!("{id}:code"), uid, f, place, px(150.0), paint.window, paint.cx),
-            Widget::Display { format: DisplayFormat::Plot, .. } => crate::chart::chart_box(
-                format!("{id}:plot"),
-                uid,
-                f,
-                place,
-                px(180.0),
-                1.0,
-                true,
-                &mut paint.ctx.edits.charts,
-                paint.cx,
-            ),
-            Widget::Display { format: DisplayFormat::Chart, .. } => crate::chart::chart_box(
-                format!("{id}:chart"),
-                uid,
-                f,
-                place,
-                px(200.0),
-                1.0,
-                false,
-                &mut paint.ctx.edits.charts,
-                paint.cx,
-            ),
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, place, px(180.0), 1.0, paint.cx)
+            }
+            Widget::Display { format: DisplayFormat::Chart, .. } => {
+                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, place, px(200.0), 1.0, paint.cx)
+            }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: px(180.0) };
                 self.list_box(paint, tall, target.field())
@@ -2479,28 +2463,12 @@ impl InspectorPanel {
             | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
                 paint.ctx.edits.code_box(format!("{id}:code"), uid, f, "node", h, paint.window, paint.cx)
             }
-            Widget::Display { format: DisplayFormat::Plot, .. } => crate::chart::chart_box(
-                format!("{id}:plot"),
-                uid,
-                f,
-                "node",
-                h,
-                z * fs,
-                true,
-                &mut paint.ctx.edits.charts,
-                paint.cx,
-            ),
-            Widget::Display { format: DisplayFormat::Chart, .. } => crate::chart::chart_box(
-                format!("{id}:chart"),
-                uid,
-                f,
-                "node",
-                h,
-                z * fs,
-                false,
-                &mut paint.ctx.edits.charts,
-                paint.cx,
-            ),
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                paint.ctx.edits.chart_box(format!("{id}:plot"), uid, f, "node", h, z * fs, paint.cx)
+            }
+            Widget::Display { format: DisplayFormat::Chart, .. } => {
+                paint.ctx.edits.chart_box(format!("{id}:chart"), uid, f, "node", h, z * fs, paint.cx)
+            }
             Widget::List { .. } => {
                 let tall = TallBox { id: format!("{id}:list"), height: h };
                 self.list_box(paint, tall, target)

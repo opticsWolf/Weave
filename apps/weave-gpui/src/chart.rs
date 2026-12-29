@@ -40,9 +40,6 @@ use lace_viz_gpui::px::PxStyle;
 use serde_json::Value as J;
 use weave_view::chart::{BarStackMode, ChartData, ChartMeta, ChartScale};
 
-use crate::edit_buffer::FieldKey;
-use crate::{Field, WeaveWindow, sel};
-
 /// Charts smaller than this in logical pixels omit labels and legend.
 const TINY_WIDTH: f32 = 120.0;
 const TINY_HEIGHT: f32 = 80.0;
@@ -130,26 +127,21 @@ fn with_prepared<R>(
     borrow.as_ref().map(|c| f(&c.prepared))
 }
 
-/// Renders a `DisplayFormat::Chart` or legacy `DisplayFormat::Plot` field,
+/// Draws *value*, a `DisplayFormat::Chart` or legacy `DisplayFormat::Plot` value,
 /// scaled by `scale` (`z * fs` inside a node, `1.0` in a panel).
 ///
 /// Does not attach a scroll handler, so the mouse wheel over a chart in a
 /// node zooms the canvas as before.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn chart_box(
+pub(crate) fn chart_box<V: 'static>(
     id: String,
-    uid: &str,
-    f: &Field,
-    place: &str,
+    slot: &mut ChartSlot,
+    value: &J,
+    legacy_plot: bool,
     height: Pixels,
     scale: f32,
-    legacy_plot: bool,
-    charts: &mut std::collections::BTreeMap<FieldKey, ChartSlot>,
-    cx: &mut Context<WeaveWindow>,
+    cx: &mut Context<V>,
 ) -> AnyElement {
-    let slot_key = FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place);
-    let slot = charts.entry(slot_key).or_default();
-    slot.sync(&f.value, legacy_plot);
+    slot.sync(value, legacy_plot);
     let data_gen = slot.data_gen;
     let parsed = Rc::clone(&slot.parsed);
     let cache = Rc::clone(&slot.cache);
@@ -165,9 +157,10 @@ pub(crate) fn chart_box(
     let move_cache = Rc::clone(&cache);
     let leave_hover = Rc::clone(&hover);
     let leave_tip = Rc::clone(&last_tip);
+    let selector = id.clone();
 
     div()
-        .id(SharedString::from(id.clone()))
+        .id(SharedString::from(id))
         .relative()
         .w_full()
         .h(height)
@@ -175,7 +168,7 @@ pub(crate) fn chart_box(
         .border_1()
         .border_color(cx.theme().border)
         .rounded_sm()
-        .debug_selector(sel(id))
+        .debug_selector(move || selector)
         .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
             if !*hovered && leave_hover.take().is_some() && leave_tip.borrow_mut().take().is_some() {
                 cx.notify();
@@ -526,6 +519,15 @@ fn place_x_ticks(
     };
     let min_label_w = 24.0_f32;
     let step = ((min_label_w + 4.0) / slot_w).ceil().max(1.0) as usize;
+    // Names are thinned anyway: thin on until the longest is readable ("Station 7",
+    // not "Stat…" at every bar), as long as about three of them are left.
+    let step = if category_ticks && step > 1 {
+        let longest = ticks.iter().map(|t| t.label.as_str()).max_by_key(|l| l.chars().count());
+        let full = ((longest.map_or(0.0, &mut measure) + 4.0) / slot_w).ceil() as usize;
+        full.min(ticks.len() / 3).max(step)
+    } else {
+        step
+    };
     let step = step.min(ticks.len());
     let span_w = (slot_w * step as f32 - 4.0).max(min_label_w.min(max_x - min_x));
 
@@ -2013,6 +2015,10 @@ mod tests {
             assert!(!placed.is_empty(), "must never drop all labels for {count} categories");
             if count == 3 {
                 assert_eq!(placed.len(), 3, "3 wide categories should all show");
+            }
+            if count == 40 {
+                assert!(placed.len() >= 3, "{}", placed.len());
+                assert!(placed.iter().all(|t| !t.text.contains('…')), "thinned names are whole");
             }
             let mut prev_right = f32::NEG_INFINITY;
             for item in &placed {

@@ -580,6 +580,24 @@ impl EditBuffer {
         state
     }
 
+    /// A chart or plot field as a drawn chart, its hover state and layout kept per
+    /// field and place. `scale` is the canvas zoom, `1.0` in a panel.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn chart_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        scale: f32,
+        cx: &mut Context<WeaveWindow>,
+    ) -> AnyElement {
+        let plot = matches!(f.widget, Widget::Display { format: DisplayFormat::Plot, .. });
+        let slot = self.charts.entry(FieldKey::at(uid, f.name.as_deref().unwrap_or_default(), place));
+        crate::chart::chart_box(id, slot.or_default(), &f.value, plot, height, scale, cx)
+    }
+
     /// Markdown, rendered with Lace's Mordant-backed `MarkdownView`: GFM
     /// tables and task lists, footnotes, math and frontmatter enabled, raw
     /// HTML literal and remote images blocked. For an editable field, clicking
@@ -824,13 +842,12 @@ fn build_markdown_view(
     use lace_gpui::markdown::{MarkdownView, MediaPolicy};
     use std::sync::Arc;
 
-    let frontmatter = weave_stdlib::code::allow_frontmatter(&text);
     let style = markdown_style(theme, scale);
     MarkdownView::new(id, text)
         .gfm(true)
         .footnotes(true)
         .math(true)
-        .frontmatter(frontmatter)
+        .frontmatter(true)
         .raw_html(false)
         .linkify(true)
         .media_policy(MediaPolicy::default())

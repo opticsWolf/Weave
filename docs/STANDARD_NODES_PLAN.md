@@ -309,7 +309,7 @@ libraries and over seven minutes to a clean release build.
   Math's B field takes the type of A (decided in A1).
 - A line in the window's status bar that says how many nodes failed, and goes to the first.
 - Lace 0.5.10 has the check against malformed frontmatter itself (`yaml-peg` 1.0.9 loops
-  forever on an unclosed quote). Weave's own copy can go once Weave uses that version.
+  forever on an unclosed quote), so the own copy in Weave is gone.
 
 Date and time nodes, image nodes, branches that are not computed, tables as plugin
 inputs and outputs.
