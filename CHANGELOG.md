@@ -5,6 +5,28 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Shared table type and table repairs
+
+- Moved the native table type to `weave-core` as `weave_core::table::Table` (renaming the
+  read-only trait in `weave_core::value` to `TableSource`). **Document Search** now returns the
+  shared `Table`, so its results wire directly into **CSV Writer**, **Excel Writer**,
+  **Table View**, and list/dictionary/array conversions without refusal. Tables from plugins or
+  hosts that implement `TableSource` are converted instead of refused.
+- Added shared column-name normalization (blanks become `column_1`, `column_2`, … with their
+  1-based position; duplicates become `name_1`, `name_2`, … with the next free number), shared
+  missing-column errors (listing up to 20 columns, then `and N more`), cheap `Arc`-shared
+  row/column operations, and plan-compliant group, join, and sort key rules. **Excel Reader**
+  no longer exposes `__UNNAMED__N` column names (empty headerless columns are still dropped).
+- Preserved exact 64-bit integers when converting integer arrays (above 9,007,199,254,740,992)
+  to and from tables, and round-tripped date and naive date-time columns through list,
+  dictionary, and JSON conversions when every non-missing value in a column is an ISO date or
+  naive date-time.
+- Removed the redundant **Writer** setting from **Excel Writer** (all options already used
+  `rust_xlsxwriter`).
+- **Table View** and `node.table` now transmit missing cells as JSON `null` (distinct from `""`
+  and `"null"`), display booleans as `true` and `false`, and draw missing cells as a greyed `—`
+  mark while empty text cells stay blank. CSV and Excel output are unchanged.
+
 ### Port type names
 
 - Built-in port types now read **Integer**, **Float**, **Any**, and **Table** in canvas port

@@ -574,21 +574,62 @@ fn table_model(value: &J, columns: &[String], editable: bool) -> ItemModel {
     m
 }
 
+/// The mark drawn for a missing table cell so it cannot be confused with an
+/// empty text cell (which stays blank). Copying reads `ItemValue::Empty` as
+/// empty text (`""`).
+const MISSING_CELL_MARK: &str = "—";
+
+/// Delegate for read-only table displays: `true`/`false` for booleans, empty
+/// string stays empty, and missing cells show [`MISSING_CELL_MARK`] muted.
+fn table_cell_delegate() -> lace_widgets::views::Delegate {
+    lace_widgets::views::Delegate::custom(|ctx, _, cx| match ctx.value {
+        ItemValue::Empty => div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_color(cx.theme().muted_foreground)
+            .opacity(0.6)
+            .child(MISSING_CELL_MARK)
+            .into_any_element(),
+        other => div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(other.display(None))
+            .into_any_element(),
+    })
+}
+
 /// The model and its view. A table's last column takes what its box has
 /// left, so a narrow table fills its node or panel; a wide one still
 /// scrolls. A tree's one column is its box's width, long names eliding.
+/// Read-only table displays render missing cells with [`table_cell_delegate`].
 fn new_item_view(
     model: ItemModel,
     mode: Mode,
     current: Option<usize>,
+    read_only_table: bool,
     cx: &mut App,
 ) -> (Entity<ItemModel>, Entity<ItemView>) {
     let header = mode == Mode::Table;
-    let last = if header || mode == Mode::Tree { model.column_count().checked_sub(1) } else { None };
+    let cols = model.column_count();
+    let last = if header || mode == Mode::Tree { cols.checked_sub(1) } else { None };
     let model = cx.new(|_| model);
     let view = cx.new(|cx| {
         let mut v = ItemView::new(&model, mode, cx).header(header);
-        if let Some(ix) = last {
+        if read_only_table && header {
+            let del = table_cell_delegate();
+            for ix in 0..cols {
+                let col = if Some(ix) == last {
+                    lace_widgets::views::Column::stretch()
+                } else {
+                    lace_widgets::views::Column::default()
+                };
+                v = v.column(ix, col.delegate(del.clone()));
+            }
+        } else if let Some(ix) = last {
             v = v.column(ix, lace_widgets::views::Column::stretch());
         }
         match current {
@@ -1502,8 +1543,10 @@ impl InspectorPanel {
         };
         let clear_entry = old.as_ref().is_some_and(|o| o.clear_entry);
         let spec = ViewSpec { src, live, follow };
+        let read_only_table =
+            matches!(target.f.widget, Widget::Display { format: DisplayFormat::Table { .. }, .. });
         let (model, mode, current) = self.build_item_model(spec, &mut values);
-        let (model, view) = new_item_view(model, mode, current, paint.cx);
+        let (model, view) = new_item_view(model, mode, current, read_only_table, paint.cx);
         let watch = ViewWatch { emit: &paint.ctx.emit, slot: &slot, spec, model: &model, view: &view };
         self.watch_item_view(watch, paint.cx);
         let slot_state = ItemSlot {
@@ -1540,6 +1583,9 @@ impl InspectorPanel {
             .filter(|s| f.value.get("$table").is_some() && s.widget == f.widget && s.model.read(cx).is_lazy())
             .map(|s| s.model.clone())?;
         let (headers, rows) = table_head(src);
+        if headers.len() != model.read(cx).column_count() {
+            return None;
+        }
         model.update(cx, |m, cx| {
             m.set_headers(headers);
             m.reset_rows(rows);
