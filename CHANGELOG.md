@@ -5,6 +5,21 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Document Search
+
+- Added **Document Search** (`DocumentSearch`, Search / Documents) in a new crate
+  `crates/weave-nodes-search` behind the `search-nodes` feature (included in `full-catalog`):
+  splits text documents (`txt`, `md`, code, `csv`, `json`, `html` as text) into overlapping
+  passages with Markdown headings as titles and 1-based starting line numbers, tokenizes
+  non-space scripts (Chinese, Japanese, Korean) with unigrams and bigrams, supports words,
+  `"exact phrases"`, `-exclusions`, `All words` / `Any word`, and 18 word-ending languages
+  (default English, or Off). Saves incremental tantivy indexes under `~/.weave/search-index/`
+  (512 MiB LRU cap; wire-supplied `documents` stay in memory only), handles concurrent writer
+  locks gracefully, and supports **Rebuild index**.
+- Extracted shared file-walking, glob-filtering, encoding detection, binary check, and
+  cancellation helpers into `weave_stdlib::file_scan`, reused by both **Find in Files** and
+  **Document Search**.
+
 ### List, Dictionary, and JSON nodes
 
 - Added 12 built-in nodes under **List** and **Dictionary**: **Get Item** (`GetItem`),

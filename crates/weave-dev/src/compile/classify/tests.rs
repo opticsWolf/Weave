@@ -63,6 +63,7 @@ fn the_class_table_covers_the_plans_suites() {
     assert_eq!(suite("FloatInput"), Some(Suite::Stdlib));
     assert_eq!(suite("ArrayMath"), Some(Suite::Array));
     assert_eq!(suite("ExcelReader"), Some(Suite::Table));
+    assert_eq!(suite("DocumentSearch"), Some(Suite::Search));
     // No plugin set's kind is in the table: those resolve from `--plugin-root`.
     assert!(!classes.keys().any(|class| class.starts_with("silk.")));
     assert!(classes.get("SilkAgentNode").is_none());

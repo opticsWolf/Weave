@@ -65,6 +65,7 @@ const FILESYSTEM_KINDS: &[&str] = &[
     "TextFileReader",
     "ReadJson",
     "FindInFiles",
+    "DocumentSearch",
     "FileTree",
     "FolderList",
     "LimitPermissions",
@@ -174,6 +175,9 @@ fn classes() -> &'static HashMap<String, ClassInfo> {
         }
         for entry in weave_nodes_table::entries() {
             insert_class(&mut out, entry, Suite::Table);
+        }
+        for entry in weave_nodes_search::entries() {
+            insert_class(&mut out, entry, Suite::Search);
         }
         for entry in veil_kernels::entries() {
             insert_class(&mut out, entry, Suite::Veil);

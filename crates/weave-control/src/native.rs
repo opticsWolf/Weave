@@ -33,8 +33,9 @@ pub struct NativeSession {
 }
 
 /// The kernels compiled into this host: the core's, the standard
-/// library's with the `stdlib` feature, the array and table suites with
-/// `array-nodes` and `table-nodes`, and the WASM Function node with `wasm-fn`.
+/// library's with the `stdlib` feature, the array, table, and search suites
+/// with `array-nodes`, `table-nodes`, and `search-nodes`, and the WASM
+/// Function node with `wasm-fn`.
 ///
 /// None of those is a default: a build that names no catalog feature serves
 /// the core's kernels only, which is what a client of the contract alone
@@ -51,6 +52,8 @@ pub fn host_catalog() -> Catalog {
     weave_nodes_array::register(&mut catalog);
     #[cfg(feature = "table-nodes")]
     weave_nodes_table::register(&mut catalog);
+    #[cfg(feature = "search-nodes")]
+    weave_nodes_search::register(&mut catalog);
     #[cfg(feature = "wasm-fn")]
     for e in weave_provider::function::entries() {
         catalog.add(e);
