@@ -415,6 +415,7 @@ fn shown_name(id: TypeId) -> Option<&'static str> {
         GENERIC => Some("Any"),
         11 => Some("Float"),
         12 => Some("Integer"),
+        80 => Some("Array"),
         81 => Some("Table"),
         _ => None,
     }
@@ -698,6 +699,7 @@ mod tests {
                 0 => "Any",
                 11 => "Float",
                 12 => "Integer",
+                80 => "Array",
                 81 => "Table",
                 _ => raw_name,
             };

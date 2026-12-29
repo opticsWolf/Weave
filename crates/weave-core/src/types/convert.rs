@@ -120,6 +120,20 @@ pub fn target_type_phrase(name: &str) -> String {
     }
 }
 
+/// Prefix a wire-conversion error with the receiving input port's visible name
+/// (e.g. `"Y: cannot make an array from a list containing text."`).
+pub fn format_cast_error(port_name: &str, err: &str) -> String {
+    let port = capitalize_port(port_name);
+    let mut chars = err.chars();
+    let body = match chars.next() {
+        Some(c) if c.is_ascii_uppercase() && chars.as_str().starts_with(|n: char| n.is_ascii_lowercase()) => {
+            format!("{}{}", c.to_ascii_lowercase(), chars.as_str())
+        }
+        _ => err.to_string(),
+    };
+    format!("{port}: {body}")
+}
+
 fn capitalize_port(name: &str) -> String {
     let mut chars = name.chars();
     match chars.next() {

@@ -75,28 +75,27 @@ impl Casts {
         if value.is_none() || !self.enabled {
             return Ok(value);
         }
-        let types = ctx.types;
-        let cast = match types.conversion(source, target) {
+        let cast = match ctx.types.conversion(source, target) {
             Some(Conversion::Cast(cast)) => cast,
             Some(Conversion::ByValue) => {
-                return self.convert_by_value(ctx, value, target, port_name);
+                return self.convert_by_value(ctx.types, ctx.site, value, target, port_name);
             }
             _ => return Ok(value),
         };
-        self.apply_cast(ctx, value, source, target, cast)
+        self.apply_cast(ctx.types, ctx.site, value, (source, target), port_name, cast)
     }
 
     /// Check and convert a value arriving from a `Generic` (`any`) output
     /// using the value's own runtime type and the registry's existing rules.
     fn convert_by_value(
         &self,
-        ctx: &EvalCtx<'_>,
+        types: &TypeRegistry,
+        site: &str,
         value: Value,
         target: TypeId,
         port_name: &str,
     ) -> Result<Value, KernelError> {
         use crate::types::convert;
-        let types = ctx.types;
         let Some(src_ty) = convert::value_type_id(&value, |name| types.lookup(name)) else {
             if let Value::Opaque(o) = &value {
                 if convert::is_custom_type(target) {
@@ -104,7 +103,7 @@ impl Casts {
                 }
                 if let Some(native) = o.to_native()
                     && !matches!(native, Value::Opaque(_))
-                    && let Ok(converted) = self.convert_by_value(ctx, native, target, port_name)
+                    && let Ok(converted) = self.convert_by_value(types, site, native, target, port_name)
                 {
                     return Ok(converted);
                 }
@@ -118,7 +117,9 @@ impl Casts {
         };
         match types.conversion(src_ty, target) {
             Some(Conversion::Keep) => Ok(value),
-            Some(Conversion::Cast(cast)) => self.apply_cast(ctx, value, src_ty, target, cast),
+            Some(Conversion::Cast(cast)) => {
+                self.apply_cast(types, site, value, (src_ty, target), port_name, cast)
+            }
             None | Some(Conversion::ByValue) => {
                 // Stdlib and plugin custom types carry plain lists, dicts, or
                 // text whose schema the core cannot inspect; pass them through
@@ -138,23 +139,26 @@ impl Casts {
 
     fn apply_cast(
         &self,
-        ctx: &EvalCtx<'_>,
+        types: &TypeRegistry,
+        site: &str,
         value: Value,
-        source: TypeId,
-        target: TypeId,
+        (source, target): (TypeId, TypeId),
+        port_name: &str,
         cast: Cast,
     ) -> Result<Value, KernelError> {
-        let types = ctx.types;
-        let pair = || format!("{} -> {}", types.display_name(source), types.display_name(target));
+        use crate::types::convert;
         let via_host = |value: &Value| -> Result<Value, KernelError> {
             match &self.hook {
                 Some(hook) => hook
-                    .cast(value, types.name(source), types.name(target), ctx.site)
-                    .map_err(KernelError::new),
-                None => Err(KernelError::new(format!(
-                    "Cannot convert {} to {} because no converter is available here.",
-                    types.display_name(source),
-                    types.display_name(target)
+                    .cast(value, types.name(source), types.name(target), site)
+                    .map_err(|e| KernelError::new(convert::format_cast_error(port_name, &e))),
+                None => Err(KernelError::new(convert::format_cast_error(
+                    port_name,
+                    &format!(
+                        "Cannot convert {} to {} because no converter is available here.",
+                        types.display_name(source),
+                        types.display_name(target)
+                    ),
                 ))),
             }
         };
@@ -163,10 +167,25 @@ impl Casts {
             Cast::Host => via_host(&value),
             Cast::Native(f) => match (&value, &self.hook) {
                 (Value::Opaque(_), Some(_)) => via_host(&value),
-                _ => f(&value).map_err(|e| KernelError::new(format!("{}: {}", pair(), e))),
+                _ => f(&value).map_err(|e| KernelError::new(convert::format_cast_error(port_name, &e))),
             },
         }
     }
+}
+
+/// Convert a runtime value arriving at input *port_name* of type *target*
+/// through *types*'s native conversions and `ByValue` runtime checking, using
+/// the same code path and error wording as the engine.
+pub fn convert_input_value(
+    types: &TypeRegistry,
+    value: Value,
+    target: TypeId,
+    port_name: &str,
+) -> Result<Value, String> {
+    if value.is_none() || target == crate::types::EXEC || target == crate::types::DUMMY {
+        return Ok(value);
+    }
+    Casts::default().convert_by_value(types, "main", value, target, port_name).map_err(|e| e.message)
 }
 
 /// The mechanics of pulling, gathering and applying an evaluation, and of the
