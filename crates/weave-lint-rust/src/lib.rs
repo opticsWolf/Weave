@@ -50,6 +50,7 @@ use syn::visit::Visit;
 
 mod index;
 mod wl518;
+mod wl519;
 
 use index::{FnIndex, UseMap, collect_uses, file_mod_path, is_cfg_test};
 
@@ -65,6 +66,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("WL516", "info", "unwrap/expect in compute"),
     ("WL517", "warning", "a blocking wait in a lifecycle hook, which runs on the host's thread"),
     ("WL518", "warning", "compute shows an error in a display and still returns a normal value"),
+    ("WL519", "warning", "compute or a helper drops an error without handling or reporting it"),
 ];
 
 /// Summary of checking a crate's source.
@@ -627,6 +629,18 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
                     plugin,
                     kind: &site.kind,
                     flavor: site.flavor,
+                },
+                site.block,
+            ));
+            out.extend(wl519::check_compute(
+                wl519::CheckCtx {
+                    index: &index,
+                    file: site.file,
+                    mod_path: &site.mod_path,
+                    uses: &site.uses,
+                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
+                    plugin,
+                    kind: &site.kind,
                 },
                 site.block,
             ));
@@ -1328,6 +1342,64 @@ fn step2(ctx: &mut Context) -> Result<KernelOutput, KernelError> {
             "depth limit should stop before d7: {:#?}",
             report.findings
         );
+    }
+
+    #[test]
+    fn wl519_flags_dropped_errors_and_skips_channels_locks_and_string_writes() {
+        let bad = r#"
+mod helpers {
+    pub fn load_text(path: &str) -> Result<String, String> {
+        Ok(std::fs::read_to_string(path).unwrap_or_default())
+    }
+    pub fn save_it(path: &str) -> Result<(), String> {
+        let _ = std::fs::write(path, "x");
+        Ok(())
+    }
+}
+pub struct Dropper;
+impl Kernel for Dropper {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if let Ok(v) = "12".parse::<i32>() {
+            let _x = v;
+        }
+        "bad".parse::<i32>().ok();
+        let _ = helpers::load_text("a.txt");
+        let _ = helpers::save_it("b.txt");
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(bad, "drop.rs", "").into_iter().filter(|f| f.rule == "WL519").collect();
+        assert_eq!(found.len(), 6, "{found:#?}");
+
+        let good = r#"
+pub struct Clean;
+impl Kernel for Clean {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if let Ok(v) = "12".parse::<i32>() {
+            let _x = v;
+        } else {
+            return Err(KernelError::new("bad"));
+        }
+        if let Ok(real) = std::fs::canonicalize("a") {
+            return out([("path", Value::str(real.to_string_lossy()))]);
+        }
+        let n = "12".parse::<i32>().ok();
+        let _ = tx.send(1);
+        let mut s = String::new();
+        let _ = writeln!(s, "hi");
+        if let Ok(_g) = mutex.lock() {}
+        let _ = std::fs::remove_file("tmp");
+        let _opt = map.get("k").cloned().unwrap_or_default();
+        let _ = n;
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let clean: Vec<_> =
+            lint_source(good, "clean.rs", "").into_iter().filter(|f| f.rule == "WL519").collect();
+        assert!(clean.is_empty(), "{clean:#?}");
     }
 
     #[test]

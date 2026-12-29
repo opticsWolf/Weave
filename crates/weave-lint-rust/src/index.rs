@@ -23,6 +23,7 @@ pub(crate) struct FnDef<'a> {
     pub(crate) block: &'a syn::Block,
     pub(crate) uses: UseMap,
     pub(crate) returns_error_type: bool,
+    pub(crate) returns_result: bool,
     pub(crate) returns_unit: bool,
 }
 
@@ -162,6 +163,12 @@ pub(crate) fn returns_error_type(sig: &syn::Signature) -> bool {
     p.path.segments.last().is_some_and(|s| s.ident == "KernelError" || s.ident == "Error")
 }
 
+pub(crate) fn returns_result(sig: &syn::Signature) -> bool {
+    let syn::ReturnType::Type(_, ty) = &sig.output else { return false };
+    let syn::Type::Path(p) = &**ty else { return false };
+    p.path.segments.last().is_some_and(|s| s.ident == "Result")
+}
+
 pub(crate) fn returns_unit(sig: &syn::Signature) -> bool {
     match &sig.output {
         syn::ReturnType::Default => true,
@@ -229,6 +236,7 @@ impl<'a> FnIndex<'a> {
             block,
             uses: uses.clone(),
             returns_error_type: returns_error_type(sig),
+            returns_result: returns_result(sig),
             returns_unit: returns_unit(sig),
         });
     }
