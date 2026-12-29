@@ -467,42 +467,91 @@ fn build_colorbar(bar: Rect, scale: &ColorScale, range: [f64; 2]) -> ColorbarLay
     cb
 }
 
-/// Shortens `text` with an ellipsis if it exceeds `max_chars` (pure fallback helper).
-#[cfg_attr(not(test), allow(dead_code))]
-fn shorten_text(text: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let count = text.chars().count();
-    if count <= max_chars {
-        return text.to_string();
-    }
-    if max_chars == 1 {
-        return "…".to_string();
-    }
-    let mut out: String = text.chars().take(max_chars - 1).collect();
-    out.push('…');
-    out
+/// One X tick label chosen and placed by [`place_x_ticks`].
+struct PlacedXTick {
+    x: f32,
+    text: String,
 }
 
-/// Computes which category labels fit in `plot_width` at approximate character
-/// width `char_w`, shortening with `"…"` or thinning when slots are narrow.
-#[cfg_attr(not(test), allow(dead_code))]
-fn fit_category_labels(labels: &[String], plot_width: f32, char_w: f32) -> Vec<(usize, String)> {
-    if labels.is_empty() || plot_width <= 8.0 || char_w <= 0.0 {
+/// Shortens `text` with `"…"` using `measure` so its width fits `max_w`.
+fn fit_text_with(text: &str, max_w: f32, mut measure: impl FnMut(&str) -> f32) -> (String, f32) {
+    let full_w = measure(text);
+    if full_w <= max_w || text.chars().count() <= 1 {
+        return (text.to_string(), full_w);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (1usize, chars.len().saturating_sub(1));
+    let mut best: Option<(String, f32)> = None;
+    while lo <= hi {
+        let mid = (lo + hi) / 2;
+        let mut s: String = chars[..mid].iter().collect();
+        s.push('…');
+        let w = measure(&s);
+        if w <= max_w {
+            best = Some((s, w));
+            lo = mid + 1;
+        } else {
+            if mid == 0 {
+                break;
+            }
+            hi = mid - 1;
+        }
+    }
+    best.unwrap_or_else(|| {
+        let w = measure("…");
+        ("…".to_string(), w)
+    })
+}
+
+/// Picks and places X tick labels so narrow category axes thin to every n-th
+/// label (giving each label n slots of room), never emit zero labels when ticks
+/// exist, never overlap, and never leave `[2.0, canvas_w - 2.0]`.
+fn place_x_ticks(
+    ticks: &[AxisTick],
+    plot_width: f32,
+    canvas_w: f32,
+    category_ticks: bool,
+    category_slot_w: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<PlacedXTick> {
+    if ticks.is_empty() {
         return Vec::new();
     }
-    let slot_w = plot_width / labels.len() as f32;
-    let min_label_w = (char_w * 3.0).max(16.0);
-    let step = ((min_label_w / slot_w).ceil() as usize).max(1);
-    let eff_w = (slot_w * step as f32 - 4.0).max(char_w);
-    let max_chars = ((eff_w / char_w).floor() as usize).max(1);
-    labels
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| i % step == 0)
-        .map(|(i, s)| (i, shorten_text(s, max_chars)))
-        .collect()
+    let min_x = 2.0_f32;
+    let max_x = (canvas_w - 2.0).max(min_x);
+    let slot_w = if category_ticks {
+        category_slot_w.max(0.01)
+    } else {
+        (plot_width / ticks.len().max(1) as f32).max(0.01)
+    };
+    let min_label_w = 24.0_f32;
+    let step = ((min_label_w + 4.0) / slot_w).ceil().max(1.0) as usize;
+    let step = step.min(ticks.len());
+    let span_w = (slot_w * step as f32 - 4.0).max(min_label_w.min(max_x - min_x));
+
+    let mut placed = Vec::new();
+    let mut prev_right = f32::NEG_INFINITY;
+    for (i, tick) in ticks.iter().enumerate() {
+        if i % step != 0 {
+            continue;
+        }
+        let avail = span_w.min(max_x - min_x).max(0.0);
+        let (text, lw) = fit_text_with(&tick.label, avail, &mut measure);
+        let tx = (tick.position - lw * 0.5).clamp(min_x, (max_x - lw).max(min_x));
+        if tx < prev_right + 3.0 {
+            continue;
+        }
+        placed.push(PlacedXTick { x: tx, text });
+        prev_right = tx + lw;
+    }
+    if placed.is_empty() {
+        let first = &ticks[0];
+        let avail = (max_x - min_x).min(plot_width.max(min_label_w)).max(1.0);
+        let (text, lw) = fit_text_with(&first.label, avail, &mut measure);
+        let tx = (first.position - lw * 0.5).clamp(min_x, (max_x - lw).max(min_x));
+        placed.push(PlacedXTick { x: tx, text });
+    }
+    placed
 }
 
 /// Formats two histogram bin edges so they are always distinguishable (Item 13).
@@ -1034,8 +1083,6 @@ fn prepare_bar(
             })
             .collect();
     }
-    let dx = plot.x - layout.frame.plot.x;
-    let dy = plot.y - layout.frame.plot.y;
     let sx = if layout.frame.plot.width > 0.0 { plot.width / layout.frame.plot.width } else { 1.0 };
     let sy = if layout.frame.plot.height > 0.0 { plot.height / layout.frame.plot.height } else { 1.0 };
     let mut seen = vec![vec![false; labels.len()]; series.len()];
@@ -1053,7 +1100,6 @@ fn prepare_bar(
             let rw = b.rect.width * sx;
             let rh = b.rect.height * sy;
             let rect = Rect::new(rx, ry, rw, rh);
-            let _ = (dx, dy);
             let raw_v =
                 series.get(b.series).and_then(|s| s.values.get(b.category)).copied().unwrap_or(f64::NAN);
             let missing = !valid_for(raw_v, meta.y_scale);
@@ -1524,34 +1570,47 @@ impl ScaledPainter<'_> {
         let fs = f32::from(self.style.plot.font_size).clamp(8.5, 11.0);
         let label_color = self.style.plot.label;
 
-        // X ticks: shorten with "…" to their slot width and skip any that would overlap (Item 18).
-        let mut prev_right = f32::NEG_INFINITY;
-        let max_slot_w = if chrome.category_ticks {
-            (chrome.category_slot_w - 4.0).max(8.0)
-        } else {
-            ((plot.width / frame.x_ticks.len().max(1) as f32) - 4.0).max(16.0)
+        // X ticks: thin narrow category axes to every n-th label, shorten with "…", and keep inside chart bounds.
+        let placed_x = {
+            let text_sys = self.window.text_system().clone();
+            let font_px = px((fs * self.scale).max(1.0));
+            let mut ts = self.window.text_style();
+            if let Some(family) = &self.style.plot.font_family {
+                ts.font_family = family.clone();
+            }
+            let font = ts.font();
+            let scale = self.scale;
+            place_x_ticks(
+                &frame.x_ticks,
+                plot.width,
+                canvas[0],
+                chrome.category_ticks,
+                chrome.category_slot_w,
+                |s| {
+                    let shared = SharedString::from(s.to_owned());
+                    let run = TextRun {
+                        len: shared.len(),
+                        font: font.clone(),
+                        color: label_color,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line = text_sys.shape_line(shared, font_px, std::slice::from_ref(&run), None);
+                    f32::from(line.width()) / scale
+                },
+            )
         };
-        for tick in &frame.x_ticks {
-            let left_bound = (tick.position - max_slot_w * 0.5).max(2.0);
-            let right_bound = (tick.position + max_slot_w * 0.5).min(canvas[0] - 2.0);
-            let avail = (right_bound - left_bound).max(0.0);
-            if avail < 10.0 || left_bound < prev_right + 3.0 {
-                continue;
-            }
-            let (line, font_px, lw) = self.shape_fitted(&tick.label, fs, label_color, avail);
-            let tx = (tick.position - lw * 0.5).clamp(2.0, (canvas[0] - 2.0 - lw).max(2.0));
-            if tx < prev_right + 3.0 {
-                continue;
-            }
+        for item in placed_x {
+            let (line, font_px) = self.shape(&item.text, fs, label_color);
             let _ = line.paint(
-                self.pt(tx, plot.bottom() + 3.0),
+                self.pt(item.x, plot.bottom() + 3.0),
                 font_px,
                 TextAlign::Left,
                 None,
                 self.window,
                 self.cx,
             );
-            prev_right = tx + lw;
         }
 
         // Y ticks: skip any overlapping vertically and shorten if wider than left margin.
@@ -1928,15 +1987,48 @@ mod tests {
     }
 
     #[test]
-    fn long_category_names_shorten_without_overflow_at_small_size() {
-        let labels = vec!["January".to_string(), "February".to_string(), "March".to_string()];
-        let fitted = fit_category_labels(&labels, 120.0, 6.2);
-        assert!(!fitted.is_empty());
-        let slot_w = 120.0 / labels.len() as f32;
-        for (_, text) in &fitted {
-            assert!(text.chars().count() as f32 * 6.2 <= slot_w * 2.0, "label too wide: {text}");
+    fn narrow_category_labels_never_disappear_overlap_or_overflow() {
+        let canvas_w = 300.0_f32;
+        let plot_x = 40.0_f32;
+        let plot_w = 240.0_f32;
+        let char_w = 6.2_f32;
+        let measure = |s: &str| s.chars().count() as f32 * char_w;
+
+        for (count, names) in [
+            (3usize, vec!["January".to_string(), "February".to_string(), "March".to_string()]),
+            (40usize, (0..40).map(|i| format!("Category {i}")).collect()),
+            (500usize, (0..500).map(|i| format!("VeryLongItemName{i}")).collect()),
+        ] {
+            let slot_w = plot_w / count as f32;
+            let ticks: Vec<AxisTick> = names
+                .iter()
+                .enumerate()
+                .map(|(i, label)| AxisTick {
+                    value: i as f64,
+                    position: plot_x + (i as f32 + 0.5) * slot_w,
+                    label: label.clone(),
+                })
+                .collect();
+            let placed = place_x_ticks(&ticks, plot_w, canvas_w, true, slot_w, measure);
+            assert!(!placed.is_empty(), "must never drop all labels for {count} categories");
+            if count == 3 {
+                assert_eq!(placed.len(), 3, "3 wide categories should all show");
+            }
+            let mut prev_right = f32::NEG_INFINITY;
+            for item in &placed {
+                let width = measure(&item.text);
+                assert!(item.x >= 2.0 - 1e-3, "left overflow for {count}: {:?}", item.x);
+                assert!(
+                    item.x + width <= canvas_w - 2.0 + 1e-3,
+                    "right overflow for {count}: {} + {} > {}",
+                    item.x,
+                    width,
+                    canvas_w - 2.0
+                );
+                assert!(item.x >= prev_right + 2.9, "overlap for {count}: {} < {}", item.x, prev_right);
+                prev_right = item.x + width;
+            }
         }
-        assert!(shorten_text("VeryLongMonthName", 6).ends_with('…'));
 
         let meta = ChartMeta::default();
         let groups = vec![
@@ -1965,6 +2057,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual timing measurement"]
     fn bench_prepare_and_tooltip_cached() {
         use std::time::Instant;
         let meta = ChartMeta::default();

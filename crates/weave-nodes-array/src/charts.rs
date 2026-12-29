@@ -283,18 +283,21 @@ fn filter_log_in_place(vals: &mut [f64], scale: ChartScale) -> usize {
     dropped
 }
 
+struct DecimatedLine {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    /// True when fragmented runs fell back to block min/max reduction (short gaps hidden).
+    block_reduced: bool,
+}
+
 /// Block-reduces a fragmented line series keeping each block's lowest and
-/// highest finite point in original index order. Guarantees `out.len() <= budget`.
-fn decimate_line_by_blocks(
-    x: &[f64],
-    y: &[f64],
-    budget: usize,
-    ctx: &Context,
-) -> Option<(Vec<f64>, Vec<f64>)> {
+/// highest finite point in original index order, inserting one gap marker for
+/// any run of one or more empty blocks so long gaps are never bridged.
+/// Guarantees `out.len() <= budget`.
+fn decimate_line_by_blocks(x: &[f64], y: &[f64], budget: usize, ctx: &Context) -> Option<DecimatedLine> {
     let n_blocks = (budget / 2).max(1);
     let len = y.len();
-    let mut out_x = Vec::with_capacity(budget.min(len));
-    let mut out_y = Vec::with_capacity(budget.min(len));
+    let mut blocks: Vec<Option<[(usize, f64); 2]>> = Vec::with_capacity(n_blocks);
     for b in 0..n_blocks {
         if b % 64 == 0 && ctx.is_cancelled() {
             return None;
@@ -317,44 +320,82 @@ fn decimate_line_by_blocks(
                 }
             }
         }
-        match (lo, hi) {
-            (Some((li, _)), Some((hi_i, _))) if li < hi_i => {
-                out_x.push(x[li]);
-                out_y.push(y[li]);
-                out_x.push(x[hi_i]);
-                out_y.push(y[hi_i]);
+        let entry = match (lo, hi) {
+            (Some(a), Some(b)) if a.0 <= b.0 => Some([a, b]),
+            (Some(a), Some(b)) => Some([b, a]),
+            _ => None,
+        };
+        blocks.push(entry);
+    }
+    // Count how many gap markers separate runs of non-empty blocks.
+    let mut has_data = false;
+    let mut in_gap = false;
+    let mut gap_count = 0usize;
+    let mut data_blocks = 0usize;
+    for blk in &blocks {
+        match blk {
+            Some(_) => {
+                if has_data && in_gap {
+                    gap_count += 1;
+                }
+                has_data = true;
+                in_gap = false;
+                data_blocks += 1;
             }
-            (Some((li, _)), Some((hi_i, _))) if hi_i < li => {
-                out_x.push(x[hi_i]);
-                out_y.push(y[hi_i]);
-                out_x.push(x[li]);
-                out_y.push(y[li]);
+            None => {
+                if has_data {
+                    in_gap = true;
+                }
             }
-            (Some((li, _)), _) => {
-                out_x.push(x[li]);
-                out_y.push(y[li]);
-            }
-            _ => {}
         }
     }
-    if out_x.is_empty() {
-        return Some((vec![x[0]], vec![f64::NAN]));
+    if data_blocks == 0 {
+        return Some(DecimatedLine { x: vec![x[0]], y: vec![f64::NAN], block_reduced: true });
     }
-    Some((out_x, out_y))
+    // Emit both extrema per block while budget allows; fall back to one point per block if tight.
+    let two_per_block = data_blocks * 2 + gap_count <= budget;
+    let mut out_x = Vec::with_capacity(budget.min(len));
+    let mut out_y = Vec::with_capacity(budget.min(len));
+    has_data = false;
+    in_gap = false;
+    for blk in blocks {
+        match blk {
+            Some([p0, p1]) => {
+                if has_data && in_gap {
+                    if out_x.len() >= budget {
+                        break;
+                    }
+                    out_x.push(f64::NAN);
+                    out_y.push(f64::NAN);
+                }
+                if out_x.len() < budget {
+                    out_x.push(x[p0.0]);
+                    out_y.push(y[p0.0]);
+                }
+                if two_per_block && p1.0 != p0.0 && out_x.len() < budget {
+                    out_x.push(x[p1.0]);
+                    out_y.push(y[p1.0]);
+                }
+                has_data = true;
+                in_gap = false;
+            }
+            None => {
+                if has_data {
+                    in_gap = true;
+                }
+            }
+        }
+    }
+    Some(DecimatedLine { x: out_x, y: out_y, block_reduced: true })
 }
 
 /// Reduces a line series to at most `budget` emitted entries (including gap
 /// markers) while keeping `NaN` gaps intact when the number of runs fits.
 /// When there are more runs than the budget allows, reduces by blocks keeping
 /// each block's lowest and highest finite point.
-fn decimate_line_with_gaps(
-    x: &[f64],
-    y: &[f64],
-    budget: usize,
-    ctx: &Context,
-) -> Option<(Vec<f64>, Vec<f64>)> {
+fn decimate_line_with_gaps(x: &[f64], y: &[f64], budget: usize, ctx: &Context) -> Option<DecimatedLine> {
     if y.len() <= budget {
-        return Some((x.to_vec(), y.to_vec()));
+        return Some(DecimatedLine { x: x.to_vec(), y: y.to_vec(), block_reduced: false });
     }
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut start: Option<usize> = None;
@@ -377,7 +418,7 @@ fn decimate_line_with_gaps(
     }
     let finite_total: usize = runs.iter().map(|(a, b)| b - a).sum();
     if finite_total == 0 {
-        return Some((vec![x[0]], vec![f64::NAN]));
+        return Some(DecimatedLine { x: vec![x[0]], y: vec![f64::NAN], block_reduced: false });
     }
     // If every other point is missing (many tiny runs), collapse via min/max blocks.
     let gap_slots = runs.len().saturating_sub(1);
@@ -397,7 +438,7 @@ fn decimate_line_with_gaps(
             out_x.extend_from_slice(&x[a..b]);
             out_y.extend_from_slice(&y[a..b]);
         }
-        return Some((out_x, out_y));
+        return Some(DecimatedLine { x: out_x, y: out_y, block_reduced: false });
     }
     // Strictly distribute `data_budget` across runs so total emitted <= budget.
     let mut alloc: Vec<usize> = runs
@@ -465,7 +506,7 @@ fn decimate_line_with_gaps(
             }
         }
     }
-    Some((out_x, out_y))
+    Some(DecimatedLine { x: out_x, y: out_y, block_reduced: false })
 }
 
 fn emit_chart(ctx: &mut Context, chart: &ChartData, status: &str) -> Result<KernelOutput, KernelError> {
@@ -554,6 +595,7 @@ impl Kernel for LineChart {
         let mut missing_values = x_missing;
         let mut log_dropped = x_log_dropped;
         let mut skipped_series = 0usize;
+        let mut any_block_reduced = false;
         let per_series_budget = (MAX_POINTS / raw_series.len().max(1)).max(16);
 
         for (name, mut ys) in raw_series {
@@ -581,9 +623,12 @@ impl Kernel for LineChart {
                 continue;
             }
             total_finite_in += valid_here;
-            let Some((dx, dy)) = decimate_line_with_gaps(&xs, &ys, per_series_budget, ctx) else {
+            let Some(DecimatedLine { x: dx, y: dy, block_reduced }) =
+                decimate_line_with_gaps(&xs, &ys, per_series_budget, ctx)
+            else {
                 return cancelled();
             };
+            any_block_reduced |= block_reduced;
             let kept_here = dx.iter().zip(&dy).filter(|(a, b)| a.is_finite() && b.is_finite()).count();
             total_shown += kept_here;
             let x_out = (x_opt.is_some() || dy.len() != ys.len()).then_some(dx);
@@ -624,6 +669,9 @@ impl Kernel for LineChart {
         }
         if skipped_series > 0 {
             parts.push(format!("{} skipped (no valid values)", plural(skipped_series, "series", "series")));
+        }
+        if any_block_reduced {
+            parts.push("short gaps hidden".to_string());
         }
         if missing_values > 0 {
             parts.push(format!("{} missing", plural(missing_values, "value", "values")));
@@ -955,7 +1003,11 @@ impl Kernel for HistogramChart {
             histogram_capped(&sample, bins, None, MAX_HIST_BINS, true).map_err(KernelError::new)?;
         let bins_text = match capped_from {
             Some(req) => {
-                format!("{}, the rule asked for {}", plural(counts.len(), "bin", "bins"), format_count(req))
+                format!(
+                    "{}, the most a chart can show ({} asked for)",
+                    plural(counts.len(), "bin", "bins"),
+                    format_count(req)
+                )
             }
             None => plural(counts.len(), "bin", "bins"),
         };
@@ -1119,6 +1171,7 @@ impl Kernel for BoxChart {
         let mut groups = Vec::with_capacity(raw_groups.len());
         let mut dropped = 0usize;
         let mut outliers_omitted = 0usize;
+        let mut skipped_groups = 0usize;
         for (name, vals) in raw_groups {
             if ctx.is_cancelled() {
                 return cancelled();
@@ -1129,9 +1182,11 @@ impl Kernel for BoxChart {
             let mut finite: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
             dropped += vals.len() - finite.len();
             if finite.is_empty() {
+                skipped_groups += 1;
                 continue;
             }
             let Some(stats) = BoxStats::from_unsorted(groups.len() as f64, &mut finite) else {
+                skipped_groups += 1;
                 continue;
             };
             let mut outliers: Vec<f64> = stats.outliers_low;
@@ -1169,6 +1224,9 @@ impl Kernel for BoxChart {
         } else {
             vec![plural(groups.len(), "group", "groups")]
         };
+        if skipped_groups > 0 {
+            parts.push(format!("{} without values", plural(skipped_groups, "group", "groups")));
+        }
         if outliers_omitted > 0 {
             parts.push(format!("{} omitted", plural(outliers_omitted, "outlier", "outliers")));
         }

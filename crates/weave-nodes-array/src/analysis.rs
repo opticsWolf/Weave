@@ -489,7 +489,6 @@ pub(crate) fn histogram_capped(
 
 /// `np.histogram(a, bins, range)`: the counts and the edges (`bins`: a
 /// rule name, or a bin count). Errors above 1,000,000 bins.
-#[allow(dead_code)]
 pub(crate) fn histogram(
     s: &Sample,
     bins: Result<&str, usize>,

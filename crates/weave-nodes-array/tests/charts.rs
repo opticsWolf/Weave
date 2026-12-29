@@ -250,6 +250,37 @@ fn line_alternating_nan_and_many_columns_stay_within_limits() {
     let finite_out = out_y.iter().filter(|v| !v.is_null()).count();
     let st = status_of(&disp);
     assert!(st.contains(&format!("Showing {}", format_commas(finite_out))), "{st}");
+    assert!(st.contains("short gaps hidden"), "{st}");
+
+    // Round 2 Item 3: 1,000,000 points, every second missing, plus 300,000 in a row missing in the middle.
+    let mut y_gap: Vec<f64> =
+        (0..n).map(|i| if i % 2 == 0 { (i as f64 * 0.001).sin() } else { f64::NAN }).collect();
+    for v in &mut y_gap[350_000..650_000] {
+        *v = f64::NAN;
+    }
+    let (out, disp) = run("LineChart", &[("y", f64_1d(&y_gap))], false).unwrap();
+    let j = assert_valid_chart(&out, &disp);
+    let xs = j["series"][0]["x"].as_array().unwrap();
+    let ys = j["series"][0]["y"].as_array().unwrap();
+    assert!(ys.len() <= 4_000, "got {}", ys.len());
+    let mut crossed_middle = false;
+    let mut saw_gap_marker = false;
+    for i in 1..ys.len() {
+        if ys[i].is_null() {
+            saw_gap_marker = true;
+            continue;
+        }
+        if ys[i - 1].is_null() {
+            continue;
+        }
+        let x0 = xs[i - 1].as_f64().unwrap();
+        let x1 = xs[i].as_f64().unwrap();
+        if x0 < 350_000.0 && x1 >= 650_000.0 {
+            crossed_middle = true;
+        }
+    }
+    assert!(saw_gap_marker && !crossed_middle, "long middle gap must not be bridged");
+    assert!(status_of(&disp).contains("short gaps hidden"), "{}", status_of(&disp));
 
     // Item 4: 100 rows x 2,000 columns capped at 32 series.
     let grid: Vec<f64> = (0..100 * 2_000).map(|i| (i % 97) as f64).collect();
@@ -284,8 +315,24 @@ fn histogram_caps_auto_rule_and_handles_close_values() {
     let j = assert_valid_chart(&out, &disp);
     assert_eq!(j["counts"].as_array().unwrap().len(), 1_000);
     let st = status_of(&disp);
-    assert!(st.contains("1,000 bins, the rule asked for"), "{st}");
+    assert!(st.contains("1,000 bins, the most a chart can show ("), "{st}");
     eprintln!("HistogramChart 1M with 1e6 outlier: {ms} ms ({st})");
+
+    // Round 2 Item 4: Fixed count above 1,000 must not blame "the rule".
+    let (out, disp) = run(
+        "HistogramChart",
+        &[
+            ("values", f64_1d(&(0..2_000).map(|i| i as f64).collect::<Vec<_>>())),
+            ("bin_mode", Value::Str("fixed_count".into())),
+            ("bin_count", Value::Int(5_000)),
+        ],
+        false,
+    )
+    .unwrap();
+    assert_valid_chart(&out, &disp);
+    let st = status_of(&disp);
+    assert!(st.contains("1,000 bins, the most a chart can show (5,000 asked for)"), "{st}");
+    assert!(!st.contains("the rule"), "{st}");
 
     // Existing Histogram node errors above 1,000,000 bins saying what to do.
     let err = run("Histogram", &[("A", f64_1d(&data))], false).unwrap_err();
@@ -371,6 +418,34 @@ fn scatter_bar_heatmap_box_caps_and_edge_cases() {
     let j = assert_valid_chart(&out, &disp);
     assert_eq!(j["groups"].as_array().unwrap().len(), 200);
     assert!(status_of(&disp).contains("Showing 200 of 250 groups"), "{}", status_of(&disp));
+
+    // Round 2 Item 6: Box Plot reports groups that had no valid values.
+    let (out, disp) = run(
+        "BoxChart",
+        &[(
+            "values",
+            f64_2d(
+                3,
+                3,
+                &[
+                    1.0,
+                    f64::NAN,
+                    f64::NAN, //
+                    2.0,
+                    f64::NAN,
+                    f64::INFINITY, //
+                    3.0,
+                    f64::NAN,
+                    f64::NAN,
+                ],
+            ),
+        )],
+        false,
+    )
+    .unwrap();
+    let j = assert_valid_chart(&out, &disp);
+    assert_eq!(j["groups"].as_array().unwrap().len(), 1);
+    assert!(status_of(&disp).contains("2 groups without values"), "{}", status_of(&disp));
 
     // Item 6: Box Plot caps outliers at 500 outermost per group.
     let mut heavy: Vec<f64> = vec![0.0; 10_000];
