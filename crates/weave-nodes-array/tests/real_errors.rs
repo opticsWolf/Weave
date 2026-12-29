@@ -3,8 +3,9 @@
 
 //! Tests that failing inputs return real node errors (never made-up values or
 //! error status texts), that a failing array node leaves downstream nodes
-//! without a value, and that Variance and Product compute accurately when
-//! `ignore_nan` is off (checked against NumPy 2.5.3 reference values).
+//! without a value, that waiting and cancelled runs produce no made-up values,
+//! that error messages use plain-English type names, and that Variance,
+//! Product, and Trace match NumPy 2.5.3 reference values.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -84,7 +85,7 @@ fn every_array_node_returns_real_error_on_failing_input() {
         ("ArrayFunction", vec![("A", c2.clone()), ("op", Value::str("cube_root"))]),
         ("ArrayLogic", vec![("A", a2.clone()), ("B", a2.clone()), ("op", Value::str("bitwise_and"))]),
         ("ArrayOperations", vec![("A", scalar.clone()), ("op", Value::str("sort"))]),
-        ("ArrayReduce", vec![("A", a23.clone()), ("op", Value::str("trace"))]),
+        ("ArrayReduce", vec![("A", a2.clone()), ("op", Value::str("trace"))]),
         ("LinearAlgebra", vec![("A", a23.clone()), ("B", a2.clone()), ("op", Value::str("dot"))]),
         ("BasicStatistics", vec![("A", empty.clone()), ("op", Value::str("max"))]),
         ("AxisStatistics", vec![("A", empty.clone()), ("op", Value::str("max"))]),
@@ -235,4 +236,181 @@ fn variance_and_product_match_numpy_with_and_without_nan() {
         let label = format!("{kind} op={op} axis={axis} ignore_nan={ign} shape={shape:?}");
         assert_close_vec(&out["result"], &shape, &want, &label);
     }
+}
+
+#[test]
+fn trace_matches_numpy() {
+    // Reference values verified against NumPy 2.5.3.
+    let a2 = f64_2d(2, 3, &[1.0, -2.5, 3.0, 4.0, -6.5, 6.0]);
+    let out2 = run_ok("ArrayReduce", &[("A", a2), ("op", Value::str("trace"))]);
+    assert_close_vec(&out2["result"], &[1, 1], &[-5.5], "trace 2-D");
+
+    let vals3: Vec<f64> = (0..24).map(|i| i as f64).collect();
+    let a3 = Value::from(Array::from_vec(vals3, vec![2, 3, 4]).unwrap());
+    let out3 = run_ok("ArrayReduce", &[("A", a3), ("op", Value::str("trace"))]);
+    assert_close_vec(&out3["result"], &[1, 1, 4], &[16.0, 18.0, 20.0, 22.0], "trace 3-D");
+
+    let ab = Value::from(Array::from_vec(vec![true, false, true, false, true, false], vec![2, 3]).unwrap());
+    let outb = run_ok("ArrayReduce", &[("A", ab), ("op", Value::str("trace"))]);
+    let Value::Array(arrb) = &outb["result"] else { panic!("trace bool: expected array") };
+    assert_eq!(arrb.dtype(), DType::I64, "trace bool should widen to int64 like numpy.trace");
+    assert_eq!(arrb.shape(), &[1, 1]);
+    assert_eq!(Nd::from_array(arrb).to_f64(), vec![2.0]);
+
+    let empty2d = Value::from(Array::from_vec(Vec::<f64>::new(), vec![0, 3]).unwrap());
+    let oute = run_ok("ArrayReduce", &[("A", empty2d), ("op", Value::str("trace"))]);
+    let Value::Array(arre) = &oute["result"] else { panic!("trace empty 2-D: expected array") };
+    assert_eq!(arre.dtype(), DType::F64);
+    assert_close_vec(&oute["result"], &[1, 1], &[0.0], "trace empty 2-D");
+
+    let msg1 = run_expect_err("ArrayReduce", &[("A", f64_1d(&[1.0, 2.0])), ("op", Value::str("trace"))]);
+    assert!(msg1.contains("1-D") && msg1.contains("2-D"), "unexpected 1-D trace error: {msg1}");
+
+    let msg0 =
+        run_expect_err("ArrayReduce", &[("A", Nd::scalar(5.0).to_value()), ("op", Value::str("trace"))]);
+    assert!(msg0.contains("0-D") && msg0.contains("2-D"), "unexpected 0-D trace error: {msg0}");
+}
+
+#[test]
+fn waiting_chain_gives_no_value_until_connected() {
+    use weave_core::node::{Kernel, KernelError, NodeSpec};
+
+    struct ConstArray(Value);
+    impl Kernel for ConstArray {
+        fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+            Ok(KernelOutput::Map([("value".to_string(), self.0.clone())].into_iter().collect()))
+        }
+    }
+
+    let catalog = weave_nodes_array::catalog();
+    let fn_entry = catalog.get("ArrayFunction").unwrap();
+    let op_entry = catalog.get("ArrayOperations").unwrap();
+    let stat_entry = catalog.get("BasicStatistics").unwrap();
+
+    let mut engine = Engine::new();
+    let n1 = engine.add_node(&fn_entry.spec, (fn_entry.make)());
+    let n2 = engine.add_node(&op_entry.spec, (op_entry.make)());
+    let n3 = engine.add_node(&stat_entry.spec, (stat_entry.make)());
+    engine.set_param(n1, "op", Value::str("abs")).unwrap();
+    engine.set_param(n2, "op", Value::str("sort")).unwrap();
+    engine.set_param(n3, "op", Value::str("max")).unwrap();
+    engine.connect(n1, "result", n2, "A", false).unwrap();
+    engine.connect(n2, "result", n3, "A", false).unwrap();
+
+    engine.evaluate(n3).unwrap();
+    for (label, id) in [("n1", n1), ("n2", n2), ("n3", n3)] {
+        let nr = engine.node(id).unwrap();
+        assert_ne!(nr.state(), NodeState::Error, "{label} must not error while waiting");
+        assert!(nr.last_error().is_none(), "{label} must have no error while waiting");
+        let cached = nr.cache_entry("result");
+        assert!(
+            cached.is_none_or(|e| !e.valid || matches!(e.value, Value::None)),
+            "{label} must have no value while waiting, got {cached:?}"
+        );
+    }
+
+    let src_spec = NodeSpec::new("ConstFloatArray").output("value", "array");
+    let src = engine.add_node(&src_spec, Box::new(ConstArray(f64_1d(&[1.0, -4.0, 2.0]))));
+    engine.connect(src, "value", n1, "A", false).unwrap();
+    engine.evaluate(n3).unwrap();
+
+    for (label, id) in [("n1", n1), ("n2", n2), ("n3", n3)] {
+        let nr = engine.node(id).unwrap();
+        assert_eq!(nr.state(), NodeState::Normal, "{label} should be normal after connecting");
+        assert!(nr.last_error().is_none(), "{label} should have no error after connecting");
+        let cached = nr.cache_entry("result").expect("result cache entry");
+        assert!(cached.valid, "{label} should have a valid result");
+        assert!(!matches!(cached.value, Value::None), "{label} should have a computed value");
+    }
+    assert_close_vec(
+        &engine.node(n3).unwrap().cache_entry("result").unwrap().value,
+        &[],
+        &[4.0],
+        "chain max",
+    );
+}
+
+#[test]
+fn waiting_empty_list_and_cancelled_runs() {
+    // ListToArray: unconnected returns None; connected empty list stays an empty array.
+    let list_waiting = run_ok("ListToArray", &[("dtype", Value::str("auto"))]);
+    assert_eq!(list_waiting["array"], Value::None);
+
+    let list_empty =
+        run_ok("ListToArray", &[("list", Value::List(Arc::new(vec![]))), ("dtype", Value::str("auto"))]);
+    let Value::Array(arr) = &list_empty["array"] else { panic!("expected empty array for []") };
+    assert_eq!(arr.shape(), &[0]);
+    assert_eq!(arr.dtype(), DType::F64);
+
+    // Waiting / unusable-input nodes return None on every output.
+    let a3 = f64_1d(&[1.0, 2.0, 3.0]);
+    let hist = run_ok("Histogram", &[("A", f64_1d(&[f64::NAN, f64::NAN]))]);
+    assert_eq!(hist["counts"], Value::None);
+    assert_eq!(hist["bin_edges"], Value::None);
+
+    let anova = run_ok("OneWayAnova", &[("A", a3.clone())]);
+    assert_eq!(anova["statistic"], Value::None);
+    assert_eq!(anova["p_value"], Value::None);
+
+    let corr = run_ok("Correlation", &[("A", a3.clone()), ("op", Value::str("pearson"))]);
+    assert_eq!(corr["statistic"], Value::None);
+    assert_eq!(corr["p_value"], Value::None);
+
+    let ttest = run_ok("TTest", &[("A", a3), ("op", Value::str("independent_two_sample"))]);
+    assert_eq!(ttest["statistic"], Value::None);
+    assert_eq!(ttest["p_value"], Value::None);
+
+    let slice = run_ok("ArraySlice", &[]);
+    assert_eq!(slice["result"], Value::None);
+
+    // Cancelled runs return an empty output map (no fabricated arrays).
+    let catalog = weave_nodes_array::catalog();
+    for kind in [
+        "ArrayMath",
+        "BasicStatistics",
+        "ListToArray",
+        "ArraySlice",
+        "Correlation",
+        "TTest",
+        "SignalGenerator1D",
+    ] {
+        let entry = catalog.get(kind).unwrap_or_else(|| panic!("{kind} missing"));
+        let mut kernel = (entry.make)();
+        let outs = entry.spec.outputs.iter().map(|p| p.name.clone()).collect();
+        let mut ctx = Context::new(Arc::new(AtomicBool::new(true)), outs);
+        let got = kernel.compute(&ValueMap::new(), &mut ctx).unwrap();
+        match got {
+            KernelOutput::Map(m) => assert!(m.is_empty(), "{kind} cancelled run returned {m:?}"),
+            other => panic!("{kind} cancelled run returned {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn array_errors_use_plain_type_names() {
+    let cases = [
+        (Value::str("hello"), "text", &["str", "string"][..]),
+        (Value::Int(7), "number", &["int", "i64"][..]),
+        (Value::Bool(true), "true/false value", &["bool"][..]),
+        (Value::Map(Arc::new(ValueMap::new())), "dictionary", &["dict", "map"][..]),
+    ];
+    for (val, expected, forbidden) in cases {
+        let msg = run_expect_err("ListToArray", &[("list", val.clone()), ("dtype", Value::str("auto"))]);
+        assert!(msg.contains(expected), "ListToArray for {val:?} expected '{expected}', got: {msg}");
+        for bad in forbidden {
+            assert!(
+                !msg.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == *bad),
+                "ListToArray leaked '{bad}': {msg}"
+            );
+        }
+    }
+    assert_eq!(Nd::from_value(&Value::str("x")).unwrap_err(), "The input is text, not an array.");
+    assert_eq!(
+        Nd::from_value(&Value::Map(Arc::new(ValueMap::new()))).unwrap_err(),
+        "Cannot read dictionary as an array."
+    );
+    assert_eq!(
+        Nd::from_value(&Value::Bytes(vec![1, 2].into())).unwrap_err(),
+        "Cannot read bytes as an array."
+    );
 }

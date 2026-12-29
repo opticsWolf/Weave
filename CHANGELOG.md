@@ -10,7 +10,15 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 - Built-in array, statistics, signal, text file and Markdown Display nodes now
   fail with a real error instead of showing `Error: ...` in their status text
   and passing empty or fallback values downstream. Error messages are written
-  in plain English without NumPy or Python wording.
+  in plain English without NumPy or Python wording and use everyday type names
+  (`text`, `number`, `true/false value`, `dictionary`, `list`).
+- Array, statistics and signal nodes now return no value while waiting for an
+  unconnected input (or on a cancelled run) instead of emitting empty arrays
+  that turned downstream nodes red; a connected empty list `[]` still produces
+  an empty array.
+- `ArrayReduce` now computes **Trace** over the first two axes (keeping both
+  axes as size `1`, matching the node's other reductions) and reports a clear
+  error for 0-D and 1-D input.
 - `BasicStatistics` and `AxisStatistics` now compute **Variance** and
   **Product** when **Ignore NaN** is turned off instead of failing with a
   missing-attribute error.
