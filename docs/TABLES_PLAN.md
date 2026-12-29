@@ -106,7 +106,7 @@ These rules hold for all nodes, so a result never surprises.
 | **Conversions on a wire** | Table to and from List, Dictionary, JSON and Array. |
 | **Write JSON** | Also writes a table, as a list of rows. |
 
-### 3.2 Planned (task B1)
+### 3.2 Task B1: choosing, grouping, joining, arrays (done)
 
 | Node | Settings | Notes |
 |---|---|---|
@@ -138,7 +138,7 @@ Shared work in B1, before the nodes:
 5. **Cells as people read them.** `true`, `false`, and a greyed mark for missing, so a missing
    cell looks different from an empty text. Files do not change.
 
-### 3.3 Planned as well: more nodes (B1), and the calculated column (B1.5)
+### 3.3 Task B1: cleaning and reshaping (done), and the calculated column (B1.5, next)
 
 | Group | Nodes | Why |
 |---|---|---|
@@ -220,6 +220,14 @@ Date minus date, and date and time minus date and time, give a Duration. Date pl
 a Date; with hours, minutes or seconds it gives a date and time. Date and time plus Duration
 gives a date and time.
 
+**Duration.** Kept to the millisecond, like Date and time, and may be negative. Shown and
+written to files, lists and dictionaries as `1 d 02:03:04.5`: days only when there are any,
+the fraction only when there is one, a `-` in front when negative. Sorts, filters, groups
+and joins like the other types; Group can add and average it; Excel gets a real time span.
+Duration plus or minus Duration, Duration times or divided by a number, and `-x` give a
+Duration; Duration divided by Duration gives a Float. Table to Array refuses it, as it does
+dates.
+
 **Rules**
 
 | Subject | Rule |
@@ -254,6 +262,8 @@ the inside can change without changing a single graph.
 ---
 
 ## 5. Order of work
+
+Steps 1 to 6 are done and merged. Step 7 is next.
 
 | Step | Content | Depends on |
 |---|---|---|

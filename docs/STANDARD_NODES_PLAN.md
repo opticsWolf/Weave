@@ -413,3 +413,7 @@ in the window in a dark and a light theme.
 | B1b | missed problem | WL138 (new) | A control that offers the columns of an input that is missing or not a table | Fixed in B1b |
 | B1b | wrong check | `--run-examples` | Could not compare tables, and did not build the ports of dynamic table nodes | Fixed in B1b |
 | coordinator | missed problem | – | A dynamic node whose ports the graph compiler cannot build; only a test in weave-dev notices it | L3 |
+| B1f | missed problem | – | `meta.icon` names an icon that is not in `weave/resources/node_icons` | L3 |
+| B1b | false alarm | WL519 | `if let Ok(..) = table.column_index(..)` used only to ask whether a column exists | L3 |
+| coordinator | missed problem | – | Input names that count from 0 (`table_0`) beside texts that count from 1 | L3 |
+| coordinator | review only | – | An error text that names a type the node does not take; row numbers in messages that start at 0 | Review |
