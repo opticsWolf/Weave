@@ -66,8 +66,8 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
     user-set ranges that still overlap it and resets otherwise or when the chart kind changes.
     Category axes zoom in whole categories, log axes stay positive, zoom-out stops at 10x the
     data, and all drawing is strictly clipped to the plot area.
-  - While any menu is open, the first press outside only closes the menu, and chart hover,
-    wheel, and drag stay paused until it closes.
+  - While any menu is open, a left press outside only closes the menu, a right press
+    opens the menu of what is there, and chart hover, wheel, and drag stay paused until then.
   - Right-click opens Weave's menu with Tabler icons: **Reset view**, **Zoom in**, **Zoom
     out**, **Reset X axis**, **Reset Y axis**, **Show crosshair**, **Show tooltips**, **Show
     grid**, **Show legend** (when present), **Copy values at pointer**, **Copy data** (visible

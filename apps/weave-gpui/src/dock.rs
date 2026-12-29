@@ -2011,13 +2011,7 @@ impl CanvasController<'_> {
         effects.push(CanvasEffect::Focus);
         effects.push(CanvasEffect::CommitHeldEdits);
         let p = self.cards.local(ev.position);
-        let had_menu = self.menus.menu().is_some();
         self.menus.dismiss();
-        if had_menu {
-            self.menus.right_down = None;
-            cx.notify();
-            return effects;
-        }
         // Ctrl + right double-click frames the node there, or everything
         // (Qt's `_focus_on_item`).
         if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {

@@ -5273,10 +5273,8 @@ fn a_panel_has_the_menus_of_its_node_and_of_its_fields(cx: &mut TestAppContext) 
     right_click(&mut s, title);
     let from_panel = listed(&mut s);
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.iter().eq([&a])));
-    // The first press beside it only closes it; the next right-click opens the header's menu.
+    // A right press beside it closes it and opens the menu of what is there.
     let header = center(&mut s, format!("header:{a}"));
-    right_click(&mut s, header);
-    assert!(s.vcx.debug_bounds("menu").is_none(), "first press outside only closes the menu");
     right_click(&mut s, header);
     assert_eq!(listed(&mut s), from_panel, "one menu wherever the node is");
     s.vcx.simulate_keystrokes("escape");

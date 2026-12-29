@@ -2278,9 +2278,9 @@ impl MenuController {
         Some(self.drawn(menu, snap, s, window, cx))
     }
 
-    /// The open menu of a panel, over the whole window: the first press
-    /// outside only closes it, and hover, wheel and drag do not reach what
-    /// sits underneath until it is closed.
+    /// The open menu of a panel, over the whole window: a left or middle press
+    /// beside it only closes it, a right press closes it and goes on to what is
+    /// there, which opens its own menu. The wheel does nothing until then.
     pub(crate) fn window_overlay(
         &self,
         snap: &MenuSnapshot,
@@ -2295,18 +2295,21 @@ impl MenuController {
             cx.stop_propagation();
             cx.notify();
         };
+        let go_on = |this: &mut WeaveWindow, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<_>| {
+            this.menus.dismiss();
+            cx.notify();
+        };
         Some(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
-                .occlude()
                 .debug_selector(sel("menu:backdrop".into()))
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Middle, cx.listener(close))
-                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(go_on))
                 .child(el)
                 .into_any_element(),
         )
