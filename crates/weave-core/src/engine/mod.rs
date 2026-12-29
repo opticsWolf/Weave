@@ -73,6 +73,7 @@ use crate::value::{Value, ValueMap};
 
 mod effects;
 mod eval;
+pub use eval::convert_input_value;
 mod events;
 mod graph;
 mod node_mut;

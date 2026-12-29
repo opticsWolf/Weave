@@ -175,11 +175,11 @@
     "numpy"
    ],
    "class": "Array",
-   "description": "Converts a list input to an ndarray. Ragged rows are padded with NaN or trimmed to the shortest row when forming an array.",
+   "description": "Converts a list input to an array. Ragged rows are padded with NaN or trimmed to the shortest row when forming an array.",
    "icon": "grid-dots",
    "name": "List to Array",
    "subclass": "Create",
-   "summary": "Convert a list or nested list to an ndarray.",
+   "summary": "Convert a list or nested list to an array.",
    "supersedes": [],
    "tags": [
     "list",

@@ -58,6 +58,8 @@ pub fn by_value_mismatch(port_name: &str, target_id: i32, target_name: &str, val
     let got = value_type_phrase(value);
     if target_id == BOOL && matches!(value, Value::List(_) | Value::Map(_)) {
         format!("{port} needs {want}, got {got}. Use Is Empty to check if it is empty.")
+    } else if target_id == BOOL && matches!(value, Value::Array(_)) {
+        format!("{port} needs {want}, got {got}. Use Array Logic to test each element.")
     } else {
         format!("{port} needs {want}, got {got}.")
     }
@@ -120,6 +122,20 @@ pub fn target_type_phrase(name: &str) -> String {
     }
 }
 
+/// Prefix a wire-conversion error with the receiving input port's visible name
+/// (e.g. `"Y: cannot make an array from a list containing text."`).
+pub fn format_cast_error(port_name: &str, err: &str) -> String {
+    let port = capitalize_port(port_name);
+    let mut chars = err.chars();
+    let body = match chars.next() {
+        Some(c) if c.is_ascii_uppercase() && chars.as_str().starts_with(|n: char| n.is_ascii_lowercase()) => {
+            format!("{}{}", c.to_ascii_lowercase(), chars.as_str())
+        }
+        _ => err.to_string(),
+    };
+    format!("{port}: {body}")
+}
+
 fn capitalize_port(name: &str) -> String {
     let mut chars = name.chars();
     match chars.next() {
@@ -146,9 +162,11 @@ pub(super) fn scalar_to_array(v: &Value) -> Result<Value, String> {
     a.map(|a| Value::Array(Arc::new(a))).map_err(|e| e.to_string())
 }
 
-/// A rectangular native list of numbers or booleans as an N-dimensional array,
-/// keeping `i64` exact when every leaf is an integer and `bool` when every leaf
-/// is a boolean; otherwise promoting to `f64`.
+/// A rectangular native list of numbers, booleans, or missing values (`None`)
+/// as an N-dimensional array, keeping `i64` exact when every leaf is an integer
+/// and `bool` when every leaf is a boolean; otherwise promoting to `f64` (with
+/// missing values beside numbers becoming `NaN`). A list containing only
+/// missing values, or missing values beside booleans only, is rejected.
 pub(super) fn list_to_array(v: &Value) -> Result<Value, String> {
     #[derive(Clone, Copy)]
     enum Kind {
@@ -162,6 +180,7 @@ pub(super) fn list_to_array(v: &Value) -> Result<Value, String> {
         shape: &mut Vec<usize>,
         leaf_depth: &mut Option<usize>,
         kind: &mut Option<Kind>,
+        has_missing: &mut bool,
         out: &mut Vec<Value>,
     ) -> Result<(), String> {
         match val {
@@ -175,7 +194,7 @@ pub(super) fn list_to_array(v: &Value) -> Result<Value, String> {
                     return Err("Cannot make an array from a ragged list.".into());
                 }
                 for item in items.iter() {
-                    walk(item, depth + 1, shape, leaf_depth, kind, out)?;
+                    walk(item, depth + 1, shape, leaf_depth, kind, has_missing, out)?;
                 }
                 Ok(())
             }
@@ -185,23 +204,28 @@ pub(super) fn list_to_array(v: &Value) -> Result<Value, String> {
                     Some(d) if d == depth => {}
                     _ => return Err("Cannot make an array from a ragged list.".into()),
                 }
-                let next = match leaf {
-                    Value::Bool(_) => Kind::Bool,
-                    Value::Int(_) => Kind::Int,
-                    Value::Float(_) => Kind::Float,
+                match leaf {
+                    Value::None => *has_missing = true,
+                    Value::Bool(_) => {
+                        *kind = Some(match *kind {
+                            None | Some(Kind::Bool) => Kind::Bool,
+                            _ => Kind::Float,
+                        });
+                    }
+                    Value::Int(_) => {
+                        *kind = Some(match *kind {
+                            None | Some(Kind::Int) => Kind::Int,
+                            _ => Kind::Float,
+                        });
+                    }
+                    Value::Float(_) => *kind = Some(Kind::Float),
                     other => {
                         return Err(format!(
                             "Cannot make an array from a list containing {}.",
                             value_type_phrase(other)
                         ));
                     }
-                };
-                *kind = Some(match (*kind, next) {
-                    (None, k) => k,
-                    (Some(Kind::Bool), Kind::Bool) => Kind::Bool,
-                    (Some(Kind::Int), Kind::Int) => Kind::Int,
-                    _ => Kind::Float,
-                });
+                }
                 out.push(leaf.clone());
                 Ok(())
             }
@@ -210,10 +234,25 @@ pub(super) fn list_to_array(v: &Value) -> Result<Value, String> {
     let Value::List(_) = v else {
         return Err(format!("Cannot make an array from {}.", value_type_phrase(v)));
     };
-    let (mut shape, mut leaf_depth, mut kind, mut flat) = (Vec::new(), None, None, Vec::new());
-    walk(v, 0, &mut shape, &mut leaf_depth, &mut kind, &mut flat)?;
+    let (mut shape, mut leaf_depth, mut kind, mut has_missing, mut flat) =
+        (Vec::new(), None, None, false, Vec::new());
+    walk(v, 0, &mut shape, &mut leaf_depth, &mut kind, &mut has_missing, &mut flat)?;
     if flat.len() != shape.iter().product::<usize>() {
         return Err("Cannot make an array from a ragged list.".into());
+    }
+    if has_missing {
+        match kind {
+            None => {
+                return Err("Cannot make an array from a list containing only missing values.".into());
+            }
+            Some(Kind::Bool) => {
+                return Err(
+                    "Cannot make an array from a list containing missing values beside true/false only."
+                        .into(),
+                );
+            }
+            Some(Kind::Int | Kind::Float) => kind = Some(Kind::Float),
+        }
     }
     let arr = match kind {
         None => Array::from_vec(Vec::<f64>::new(), shape),
@@ -224,9 +263,15 @@ pub(super) fn list_to_array(v: &Value) -> Result<Value, String> {
             flat.into_iter().map(|x| if let Value::Int(i) = x { i } else { 0 }).collect(),
             shape,
         ),
-        Some(Kind::Float) => {
-            Array::from_vec(flat.into_iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect(), shape)
-        }
+        Some(Kind::Float) => Array::from_vec(
+            flat.into_iter()
+                .map(|x| match x {
+                    Value::None => f64::NAN,
+                    other => other.as_f64().unwrap_or(f64::NAN),
+                })
+                .collect(),
+            shape,
+        ),
     };
     arr.map(|a| Value::Array(Arc::new(a))).map_err(|e| e.to_string())
 }

@@ -99,18 +99,54 @@ fn missing_inputs_wait_with_none() {
     assert_eq!(status_of(&disp), "Waiting for Y");
 }
 
+fn run_via_engine(
+    kind: &str,
+    given: &[(&str, Value)],
+    params: &[(&str, Value)],
+) -> Result<(ValueMap, Vec<(String, Value)>), String> {
+    use weave_core::engine::Engine;
+    use weave_core::node::{FnKernel, KernelOutput, NodeSpec};
+
+    let catalog = weave_nodes_array::catalog();
+    let mut eng = Engine::new();
+    let entry = catalog.get(kind).unwrap_or_else(|| panic!("{kind} missing"));
+    let dst = eng.add_node(&entry.spec, (entry.make)());
+    for &(name, ref value) in given {
+        let src_spec = NodeSpec::new("Src").output("out", "Generic");
+        let v = value.clone();
+        let src = eng.add_node(
+            &src_spec,
+            Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+                Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), v.clone())])))
+            })),
+        );
+        eng.connect(src, "out", dst, name, true).expect("wire connects");
+    }
+    for &(name, ref value) in params {
+        let _ = eng.set_param(dst, name, value.clone());
+    }
+    let chart = eng.request(dst, "chart").map_err(|e| e.to_string())?;
+    if let Some(e) = eng.node(dst).unwrap().last_error() {
+        return Err(e.message.clone());
+    }
+    let disp =
+        eng.node(dst).unwrap().displays().iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>();
+    Ok((ValueMap::from([("chart".to_string(), chart)]), disp))
+}
+
 #[test]
 fn accepts_bools_ints_floats_and_rejects_complex_and_text_in_plain_english() {
     let (out, disp) = run("LineChart", &[("y", bool_1d(&[false, true, false]))], false).unwrap();
     assert_valid_chart(&out, &disp);
 
-    let (out, disp) = run(
+    // Mixed bool/int/float lists convert to Float arrays across wires.
+    let (out, disp) = run_via_engine(
         "ScatterChart",
         &[
             ("x", Value::list(vec![Value::Bool(true), Value::Int(2), Value::Float(3.5)])),
             ("y", Value::list(vec![Value::Int(1), Value::Bool(false), Value::Float(2.0)])),
         ],
-        false,
+        &[],
     )
     .unwrap();
     assert_valid_chart(&out, &disp);
@@ -134,32 +170,43 @@ fn accepts_bools_ints_floats_and_rejects_complex_and_text_in_plain_english() {
         }
     }
 
-    // Plain-English type error without "(int, float or bool)" (Item 26).
-    let err = run("LineChart", &[("y", Value::list(vec![Value::Str("a".into())]))], false).unwrap_err();
-    assert_eq!(err, "Y must contain numbers, got 'a'.");
-    let err = run("BarChart", &[("values", Value::list(vec![Value::Str("bad".into())]))], false).unwrap_err();
-    assert_eq!(err, "Values must contain numbers, got 'bad'.");
+    // Plain-English wire conversion error names the input port without "List -> Array:".
+    let err =
+        run_via_engine("LineChart", &[("y", Value::list(vec![Value::Str("a".into())]))], &[]).unwrap_err();
+    assert_eq!(err, "Y: cannot make an array from a list containing text.");
+    let err = run_via_engine("BarChart", &[("values", Value::list(vec![Value::Str("bad".into())]))], &[])
+        .unwrap_err();
+    assert_eq!(err, "Values: cannot make an array from a list containing text.");
+    // Direct non-array passed to BoxChart (Any) still reports a plain-English error.
+    let err = run("BoxChart", &[("values", Value::list(vec![Value::Str("a".into())]))], false).unwrap_err();
+    assert_eq!(err, "Values must contain numbers, got 'a'.");
 }
 
 #[test]
 fn line_and_bar_accept_list_of_lists_and_series_names() {
-    // Item 26: list of lists is accepted as 2-D array in LineChart and BarChart.
+    // Lists of lists convert to 2-D arrays across wires in LineChart and BarChart.
     let rows = Value::list(vec![
         Value::list(vec![Value::Int(1), Value::Int(10)]),
         Value::list(vec![Value::Int(2), Value::Int(20)]),
         Value::list(vec![Value::Int(3), Value::Int(30)]),
     ]);
-    let (out, disp) =
-        run("LineChart", &[("y", rows.clone()), ("series_names", Value::Str("Raw, Filtered".into()))], false)
-            .unwrap();
+    let (out, disp) = run_via_engine(
+        "LineChart",
+        &[("y", rows.clone())],
+        &[("series_names", Value::Str("Raw, Filtered".into()))],
+    )
+    .unwrap();
     let j = assert_valid_chart(&out, &disp);
     assert_eq!(j["series"].as_array().unwrap().len(), 2);
     assert_eq!(j["series"][0]["name"], "Raw");
     assert_eq!(j["series"][1]["name"], "Filtered");
 
-    let (out, disp) =
-        run("BarChart", &[("values", rows), ("series_names", Value::Str("Plan, Actual".into()))], false)
-            .unwrap();
+    let (out, disp) = run_via_engine(
+        "BarChart",
+        &[("values", rows)],
+        &[("series_names", Value::Str("Plan, Actual".into()))],
+    )
+    .unwrap();
     let j = assert_valid_chart(&out, &disp);
     assert_eq!(j["series"].as_array().unwrap().len(), 2);
     assert_eq!(j["series"][0]["name"], "Plan");
@@ -531,4 +578,107 @@ fn cancelled_runs_return_empty_map() {
         let (out, _) = run(kind, &given, true).unwrap();
         assert!(out.is_empty(), "{kind} should stop when cancelled");
     }
+}
+
+#[test]
+fn chart_output_is_a_dict_and_port_types_and_xy_order_match() {
+    let data = f64_1d(&[1.0, 2.0, 3.0]);
+    for (kind, given) in [
+        ("LineChart", vec![("y", data.clone())]),
+        ("ScatterChart", vec![("x", data.clone()), ("y", data.clone())]),
+        ("BarChart", vec![("values", data.clone())]),
+        ("HistogramChart", vec![("values", data.clone())]),
+        ("HeatmapChart", vec![("values", f64_2d(2, 2, &[1.0, 2.0, 3.0, 4.0]))]),
+        ("BoxChart", vec![("values", data)]),
+    ] {
+        let (out, _) = run(kind, &given, false).unwrap();
+        assert!(matches!(out.get("chart"), Some(Value::Map(_))), "{kind} output chart must be a dict");
+        let (empty, _) = run(kind, &[], false).unwrap();
+        assert!(matches!(empty.get("chart"), Some(Value::None)), "{kind} empty output must be None");
+
+        let decl = weave_nodes_array::declaration(kind);
+        let chart_out = decl.outputs.iter().find(|p| p.name == "chart").unwrap();
+        assert_eq!(chart_out.datatype, "dict", "{kind}.chart");
+        assert!(
+            !chart_out.description.contains("Plain-JSON") && !chart_out.description.contains("Generic"),
+            "{kind}.chart description: {}",
+            chart_out.description
+        );
+        let section = decl.controls.iter().find(|c| c.kind == "x-weave.section").expect("settings section");
+        assert_eq!(section.name.as_deref(), Some("settings"));
+        assert_eq!(section.view.as_ref().unwrap()["ui"]["settings"], serde_json::json!(false));
+        assert_eq!(section.view.as_ref().unwrap()["root"]["section"]["title"], "Chart settings");
+    }
+
+    let in_info = |kind: &str| {
+        weave_nodes_array::declaration(kind)
+            .inputs
+            .iter()
+            .map(|p| (p.name.clone(), p.datatype.clone(), p.required.unwrap_or(false)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        in_info("LineChart"),
+        vec![("x".into(), "ndarray".into(), false), ("y".into(), "ndarray".into(), true)]
+    );
+    let extra = weave_nodes_array::structure("LineChart", &serde_json::json!({"extra_series": 2}));
+    for p in extra["inputs"].as_array().unwrap() {
+        assert_eq!(p["type"], "ndarray");
+    }
+    assert_eq!(
+        in_info("ScatterChart"),
+        vec![
+            ("x".into(), "ndarray".into(), true),
+            ("y".into(), "ndarray".into(), true),
+            ("colour".into(), "ndarray".into(), false),
+        ]
+    );
+    assert_eq!(
+        in_info("BarChart"),
+        vec![("values".into(), "ndarray".into(), true), ("labels".into(), "list".into(), false)]
+    );
+    assert_eq!(in_info("HistogramChart"), vec![("values".into(), "ndarray".into(), true)]);
+    assert_eq!(in_info("HeatmapChart"), vec![("values".into(), "ndarray".into(), true)]);
+    assert_eq!(in_info("BoxChart"), vec![("values".into(), "any".into(), true)]);
+    let box_desc = &weave_nodes_array::declaration("BoxChart").inputs[0].description;
+    assert!(box_desc.contains("different lengths"), "BoxChart values description: {box_desc}");
+
+    for kind in ["CurveFit", "Integrate", "Differentiate"] {
+        assert_eq!(
+            in_info(kind),
+            vec![("x".into(), "ndarray".into(), false), ("y".into(), "ndarray".into(), true)],
+            "{kind} must put x before y with unchanged required flags"
+        );
+    }
+}
+
+#[test]
+fn line_chart_receives_list_with_null_as_gap_through_engine_wire() {
+    use weave_core::engine::Engine;
+    use weave_core::node::{FnKernel, KernelOutput, NodeSpec};
+
+    let catalog = weave_nodes_array::catalog();
+    let mut eng = Engine::new();
+    let src_spec = NodeSpec::new("ListSrc").output("out", "Generic");
+    let list = Value::list(vec![Value::Int(1), Value::None, Value::Int(3)]);
+    let src = eng.add_node(
+        &src_spec,
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), list.clone())])))
+        })),
+    );
+    let line_entry = catalog.get("LineChart").unwrap();
+    let line = eng.add_node(&line_entry.spec, (line_entry.make)());
+    eng.connect(src, "out", line, "y", true).expect("wire connects");
+
+    let out = eng.request(line, "chart").expect("line chart computes");
+    assert!(eng.node(line).unwrap().last_error().is_none(), "{:?}", eng.node(line).unwrap().last_error());
+    assert!(matches!(out, Value::Map(_)), "chart output must be a dictionary");
+    let j = out.to_json().expect("json");
+    ChartData::parse(&j).expect("strict chart reader accepts output");
+    let ys = j["series"][0]["y"].as_array().unwrap();
+    assert_eq!(ys.len(), 3);
+    assert_eq!(ys[0].as_f64(), Some(1.0));
+    assert!(ys[1].is_null(), "missing list entry must produce a gap in the line: {ys:?}");
+    assert_eq!(ys[2].as_f64(), Some(3.0));
 }

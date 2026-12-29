@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value as J;
 pub use weave_component::*;
 
-use crate::form::{Field, Form, Widget, py_str};
+use crate::form::{Field, Form, FormWidth, Widget, py_str};
 
 /// The gap between the parts of a column, and of a row, in logical pixels.
 pub const COLUMN_GAP: f64 = 4.0;
@@ -132,9 +132,26 @@ impl Measure<'_> {
 
     /// Parts under each other.
     fn stack(&self, parts: &[Part]) -> (f64, f64) {
-        let sizes: Vec<_> = self.sizes(parts).collect();
-        let gaps = sizes.len().saturating_sub(1) as f64 * COLUMN_GAP * self.k();
-        (sizes.iter().map(|s| s.0).sum::<f64>() + gaps, sizes.iter().map(|s| s.1).fold(0.0, f64::max))
+        let mut height = 0.0_f64;
+        let mut width = 0.0_f64;
+        let mut count = 0usize;
+        let mut fields = FormWidth::default();
+        for p in parts.iter().filter(|p| is_shown(p, self.form, self.env)) {
+            if let PartKind::Field(name) = &p.kind
+                && let Some(f) = self.form.get(name)
+            {
+                let (h, w) = (self.field)(f);
+                height += h;
+                fields.add(f, self.ch, w);
+            } else {
+                let (h, w) = self.part(p);
+                height += h;
+                width = width.max(w);
+            }
+            count += 1;
+        }
+        let gaps = count.saturating_sub(1) as f64 * COLUMN_GAP * self.k();
+        (height + gaps, width.max(fields.width()))
     }
 
     fn sizes<'b>(&'b self, parts: &'b [Part]) -> impl Iterator<Item = (f64, f64)> + 'b {

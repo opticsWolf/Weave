@@ -7,15 +7,39 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Port type names
 
-- Built-in port types now read **Integer**, **Float**, **Any**, and **Table** in canvas port
-  labels, tooltips, connection errors, conversion errors, and bundled node descriptions and
-  control labels (including **Multi Integer** outputs), instead of `Int`, `Generic`, or
-  `DataFrame`. Identifiers written in declarations, plugin manifests, SDKs, saved graphs, and
-  the control API (`int`, `float`, `any`, `generic`, `dataframe`) stay unchanged, and a
-  display-only `type_label` field carries the shown name on port summaries.
+- Built-in port types now read **Integer**, **Float**, **Any**, **Array**, and **Table** in
+  canvas port labels, tooltips, connection errors, conversion errors, and bundled node
+  descriptions and control labels (including **Multi Integer** outputs), instead of `Int`,
+  `NdArray`, `Generic`, or `DataFrame`. Identifiers written in declarations, plugin manifests,
+  SDKs, saved graphs, and the control API (`int`, `float`, `any`, `generic`, `ndarray`,
+  `dataframe`) stay unchanged, and a display-only `type_label` field carries the shown name on
+  port summaries.
+- Wire conversion errors now lead with the receiving input port name (for example
+  `Y: cannot make an array from a list containing text.`) instead of `List -> Array: ...`.
+- **Histogram** and **Histogram Chart** **Rule** choice labels are now properly capitalized
+  (**Auto**, **FD (Freedman-Diaconis)**, **Doane**, **Scott**, **Stone**, **Rice**, **Sturges**,
+  **Square root**).
 
 ### Plot nodes and chart displays
 
+- Updated the six built-in chart nodes (**Line Chart**, **Scatter Chart**, **Bar Chart**,
+  **Histogram Chart**, **Heatmap**, **Box Plot**):
+  - Numeric inputs (`x`, `y`, `colour`, `values`, and **Line Chart**'s extra `y2`–`y8`) now use
+    type **Array** (`ndarray`), **Bar Chart**'s `labels` stays **List**, and **Box Plot**'s
+    `values` stays **Any** because groups can have different lengths. The `chart` output is now
+    a **Dict** (`dict`) with a plain-English description.
+  - Lists containing missing values (`null`) next to numbers now convert to **Float** arrays
+    with `NaN` gaps across wires (for example `[1, null, 3]` draws a gap in **Line Chart**);
+    lists with only missing values or missing values beside true/false only are still rejected
+    with a clear error.
+  - **Line Chart**, **Curve Fit**, **Integrate**, and **Differentiate** now put `x` before `y`
+    (with required flags unchanged).
+  - Chart settings (including **Line Chart**'s **Extra series**) now sit in one collapsible
+    **Chart settings** section, closed at first, so an open chart node shows the section header,
+    the chart, and the status. Opening or closing it syncs between node and mirror, resizes the
+    node and wires cleanly, keeps the chart's size, and preserves a node a person made larger.
+  - Component views now align sibling field labels in one column like ordinary node forms and
+    use the shared wrapping tooltip helper.
 - Added six built-in chart nodes under **Display → Chart**: **Line Chart** (`LineChart`),
   **Scatter Chart** (`ScatterChart`), **Bar Chart** (`BarChart`), **Histogram Chart**
   (`HistogramChart`), **Heatmap** (`HeatmapChart`), and **Box Plot** (`BoxChart`). Each outputs

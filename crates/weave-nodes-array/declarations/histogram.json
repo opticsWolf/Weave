@@ -36,42 +36,42 @@
     "options": [
      {
       "doc": "Default automatic bin rule.",
-      "label": "auto",
+      "label": "Auto",
       "value": "auto"
      },
      {
       "doc": "Freedman–Diaconis rule.",
-      "label": "fd (Freedman-Diaconis)",
+      "label": "FD (Freedman-Diaconis)",
       "value": "fd"
      },
      {
       "doc": "Doane's rule for skewed data.",
-      "label": "doane",
+      "label": "Doane",
       "value": "doane"
      },
      {
       "doc": "Scott's normal-reference rule.",
-      "label": "scott",
+      "label": "Scott",
       "value": "scott"
      },
      {
       "doc": "Stone's cross-validation rule.",
-      "label": "stone",
+      "label": "Stone",
       "value": "stone"
      },
      {
       "doc": "Rice's rule based on cube root of N.",
-      "label": "rice",
+      "label": "Rice",
       "value": "rice"
      },
      {
       "doc": "Sturges' rule based on log2(N).",
-      "label": "sturges",
+      "label": "Sturges",
       "value": "sturges"
      },
      {
       "doc": "Square-root rule.",
-      "label": "sqrt",
+      "label": "Square root",
       "value": "sqrt"
      }
     ],

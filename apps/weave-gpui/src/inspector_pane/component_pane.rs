@@ -84,10 +84,7 @@ fn tipped(id: String, t: String, el: gpui_kit::Div) -> AnyElement {
     if t.chars().count() <= SHORT_VALUE {
         return el.into_any_element();
     }
-    let tip = SharedString::from(t);
-    el.id(SharedString::from(id))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .into_any_element()
+    el.id(SharedString::from(id)).hint(t).into_any_element()
 }
 
 impl Inks {
@@ -178,7 +175,7 @@ pub(super) fn component(
         inks: &inks,
         style: &style,
     };
-    let root = component_part(paint, &c, rows, &view.root, Within { row: false, on: f.enabled });
+    let root = component_part(paint, &c, rows, &view.root, Within { row: false, on: f.enabled }, px(0.0));
     let (release, out, cancel) = (paint.ctx.emit.clone(), paint.ctx.emit.clone(), paint.ctx.emit.clone());
     Some(
         div()
@@ -212,9 +209,31 @@ fn component_stack(
     parts: &[Part],
     on: bool,
 ) -> gpui_kit::Div {
+    let stack_fields: Vec<Field> = parts
+        .iter()
+        .filter(|p| is_shown(p, &c.values.form, c.env))
+        .filter_map(|p| match &p.kind {
+            PartKind::Field(name) => {
+                let mut f = c.values.form.get(name)?.clone();
+                (f.owned, f.component) = (false, None);
+                Some(f)
+            }
+            _ => None,
+        })
+        .collect();
+    let column = if stack_fields.is_empty() {
+        px(0.0)
+    } else {
+        let size = if c.shown.node {
+            px(12.0 * c.k)
+        } else {
+            px(paint.cx.global::<lace_widgets::LaceStyle>().font_size)
+        };
+        caption_column(&stack_fields, size, paint.window)
+    };
     let mut col = div().flex().flex_col().w_full().min_w_0().gap(px(COLUMN_GAP as f32 * c.k));
     for part in parts {
-        col = col.children(component_part(paint, c, rows, part, Within { row: false, on }));
+        col = col.children(component_part(paint, c, rows, part, Within { row: false, on }, column));
     }
     col
 }
@@ -226,6 +245,7 @@ fn component_part(
     rows: &mut Rows<'_>,
     part: &Part,
     within: Within,
+    column: Pixels,
 ) -> Option<AnyElement> {
     if !is_shown(part, &c.values.form, c.env) {
         return None;
@@ -236,7 +256,7 @@ fn component_part(
         PartKind::Row(parts) => {
             let mut row = div().flex().items_center().w_full().min_w_0().gap(px(ROW_GAP as f32 * c.k));
             for p in parts {
-                row = row.children(component_part(paint, c, rows, p, Within { row: true, on }));
+                row = row.children(component_part(paint, c, rows, p, Within { row: true, on }, px(0.0)));
             }
             row.into_any_element()
         }
@@ -286,7 +306,7 @@ fn component_part(
                 .children(stack)
                 .into_any_element()
         }
-        PartKind::Field(name) => component_field(paint, c, rows, name, on)?,
+        PartKind::Field(name) => component_field(paint, c, rows, name, on, column)?,
         leaf => component_leaf(paint, c, part, leaf, on)?,
     };
     Some(placed(paint, c, part, body, within))
@@ -299,14 +319,23 @@ fn component_field(
     rows: &mut Rows<'_>,
     name: &str,
     on: bool,
+    column: Pixels,
 ) -> Option<AnyElement> {
     let mut f = c.values.form.get(name)?.clone();
     // The row it gave up to the component is drawn in it; a component in
     // a component is not.
     (f.owned, f.component) = (false, None);
     f.enabled &= on;
-    let size = px(12.0 * c.k);
-    let column = caption_column(std::slice::from_ref(&f), size, paint.window);
+    let column = if f32::from(column) > 0.0 {
+        column
+    } else {
+        let size = if c.shown.node {
+            px(12.0 * c.k)
+        } else {
+            px(paint.cx.global::<lace_widgets::LaceStyle>().font_size)
+        };
+        caption_column(std::slice::from_ref(&f), size, paint.window)
+    };
     rows(paint, &f, column)
 }
 
@@ -373,11 +402,7 @@ fn placed(
     let own = bound.and_then(|name| c.values.form.get(name)).map(|f| f.tooltip.clone());
     match part.tooltip.clone().or(own).filter(|t| !t.is_empty()) {
         Some(tip) => {
-            let tip = SharedString::from(tip);
-            place
-                .id(SharedString::from(format!("{}/{}:place", c.id, part.id)))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .into_any_element()
+            place.id(SharedString::from(format!("{}/{}:place", c.id, part.id))).hint(tip).into_any_element()
         }
         None => place.into_any_element(),
     }

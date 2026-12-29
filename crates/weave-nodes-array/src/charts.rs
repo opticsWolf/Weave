@@ -8,8 +8,8 @@
 //! rejecting complex numbers and text with a plain-English message that names
 //! the port's visible label), reduces very large datasets deterministically
 //! with a status note that says how many points or cells were kept, validates
-//! the result with [`ChartData::parse`], outputs the plain-JSON chart on port
-//! `chart`, and displays the same JSON in its `chart_view` display control.
+//! the result with [`ChartData::parse`], outputs the chart dictionary on port
+//! `chart`, and displays the same dictionary in its `chart_view` display control.
 
 use std::sync::Arc;
 
@@ -120,20 +120,8 @@ fn short_val(v: &Value) -> String {
     weave_stdlib::py::short_repr(&weave_stdlib::py::str(v))
 }
 
-/// Converts a scalar value to `f64`, accepting bool/int/float and rejecting
-/// complex numbers and text with a plain-English message naming `label`.
-fn scalar_to_f64(v: &Value, label: &str) -> Result<f64, String> {
-    match v {
-        Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
-        Value::Int(i) => Ok(*i as f64),
-        Value::Float(f) => Ok(*f),
-        Value::None => Ok(f64::NAN),
-        _ => Err(format!("{label} must contain numbers, got {}.", short_val(v))),
-    }
-}
-
-/// Reads a 1-D vector of real numbers from an array, list, or scalar.
-fn read_real_1d(v: &Value, label: &str) -> Result<Vec<f64>, String> {
+/// Reads a 1-D vector of real numbers from an array input.
+fn read_array_1d(v: &Value, label: &str) -> Result<Vec<f64>, String> {
     match v {
         Value::Array(arr) => {
             let nd = Nd::from_array(arr);
@@ -145,14 +133,35 @@ fn read_real_1d(v: &Value, label: &str) -> Result<Vec<f64>, String> {
             }
             Ok(nd.to_f64())
         }
+        _ => Err(format!("{label} must be an array of numbers, got {}.", short_val(v))),
+    }
+}
+
+/// Converts a scalar value to `f64` for Box Plot's `Any` input, accepting
+/// bool/int/float/missing and rejecting complex numbers and text.
+fn box_scalar_to_f64(v: &Value, label: &str) -> Result<f64, String> {
+    match v {
+        Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        Value::Int(i) => Ok(*i as f64),
+        Value::Float(f) => Ok(*f),
+        Value::None => Ok(f64::NAN),
+        _ => Err(format!("{label} must contain numbers, got {}.", short_val(v))),
+    }
+}
+
+/// Reads a 1-D group of real numbers for Box Plot's `Any` input (array, list,
+/// or single number), since groups can have different lengths.
+fn read_box_1d(v: &Value, label: &str) -> Result<Vec<f64>, String> {
+    match v {
+        Value::Array(_) => read_array_1d(v, label),
         Value::List(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items.iter() {
-                out.push(scalar_to_f64(item, label)?);
+                out.push(box_scalar_to_f64(item, label)?);
             }
             Ok(out)
         }
-        Value::Bool(_) | Value::Int(_) | Value::Float(_) => Ok(vec![scalar_to_f64(v, label)?]),
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) => Ok(vec![box_scalar_to_f64(v, label)?]),
         _ => Err(format!("{label} must be an array or list of numbers, got {}.", short_val(v))),
     }
 }
@@ -173,10 +182,10 @@ fn columns_to_series(rows: usize, cols: usize, flat: &[f64], max_series: usize) 
 /// Named series list plus the original count before capping.
 type SeriesList = (Vec<(String, Vec<f64>)>, usize);
 
-/// Reads 1 or more named series from `y`: a 1-D array/list gives one series,
-/// a 2-D array or list of lists gives one series per column (`Col 1`, ...).
+/// Reads 1 or more named series from an array input: a 0-D/1-D array gives
+/// one series, a 2-D array gives one series per column (`Col 1`, ...).
 /// Returns `(series, original_series_count)`.
-fn read_y_series(v: &Value, label: &str, max_series: usize) -> Result<SeriesList, String> {
+fn read_array_series(v: &Value, label: &str, max_series: usize) -> Result<SeriesList, String> {
     match v {
         Value::Array(arr) => {
             let nd = Nd::from_array(arr);
@@ -196,40 +205,12 @@ fn read_y_series(v: &Value, label: &str, max_series: usize) -> Result<SeriesList
                 n => Err(format!("{label} must be 1-D or 2-D, got {n}-D.")),
             }
         }
-        Value::List(items)
-            if !items.is_empty() && items.iter().all(|x| matches!(x, Value::List(_) | Value::Array(_))) =>
-        {
-            let mut width = None;
-            let mut flat = Vec::new();
-            for (r, row_v) in items.iter().enumerate() {
-                let row = read_real_1d(row_v, label)?;
-                match width {
-                    None => width = Some(row.len()),
-                    Some(w) if row.len() != w => {
-                        return Err(format!(
-                            "{label} row {r} has length {} but row 0 has length {w}.",
-                            row.len()
-                        ));
-                    }
-                    Some(_) => {}
-                }
-                flat.extend(row);
-            }
-            let cols = width.unwrap_or(0);
-            if cols == 0 {
-                return Err(format!("{label} has no columns to plot."));
-            }
-            Ok((columns_to_series(items.len(), cols, &flat, max_series), cols))
-        }
-        Value::List(_) | Value::Bool(_) | Value::Int(_) | Value::Float(_) => {
-            Ok((vec![(label.to_string(), read_real_1d(v, label)?)], 1))
-        }
-        _ => Err(format!("{label} must be an array or list of numbers, got {}.", short_val(v))),
+        _ => Err(format!("{label} must be an array of numbers, got {}.", short_val(v))),
     }
 }
 
-/// Reads a 2-D matrix of real numbers (rejecting complex, text, and non-2-D).
-fn read_real_2d(v: &Value, label: &str) -> Result<(usize, usize, Vec<f64>), String> {
+/// Reads a 2-D array of real numbers (rejecting complex, non-arrays, and non-2-D).
+fn read_array_2d(v: &Value, label: &str) -> Result<(usize, usize, Vec<f64>), String> {
     match v {
         Value::Array(arr) => {
             let nd = Nd::from_array(arr);
@@ -240,28 +221,6 @@ fn read_real_2d(v: &Value, label: &str) -> Result<(usize, usize, Vec<f64>), Stri
                 return Err(format!("{label} must be a 2-D array, got {}-D.", nd.ndim()));
             }
             Ok((nd.shape[0], nd.shape[1], nd.to_f64()))
-        }
-        Value::List(rows) => {
-            if rows.is_empty() {
-                return Ok((0, 0, Vec::new()));
-            }
-            let mut width = None;
-            let mut flat = Vec::new();
-            for (r, row_v) in rows.iter().enumerate() {
-                let row = read_real_1d(row_v, label)?;
-                match width {
-                    None => width = Some(row.len()),
-                    Some(w) if row.len() != w => {
-                        return Err(format!(
-                            "{label} row {r} has length {} but row 0 has length {w}.",
-                            row.len()
-                        ));
-                    }
-                    Some(_) => {}
-                }
-                flat.extend(row);
-            }
-            Ok((rows.len(), width.unwrap_or(0), flat))
         }
         _ => Err(format!("{label} must be a 2-D array of numbers, got {}.", short_val(v))),
     }
@@ -514,6 +473,9 @@ fn emit_chart(ctx: &mut Context, chart: &ChartData, status: &str) -> Result<Kern
     // Every node verifies its own output against the strict reader.
     ChartData::parse(&json).map_err(|e| KernelError::new(format!("Generated invalid chart: {e}")))?;
     let val = Value::from_json(&json);
+    if !matches!(val, Value::Map(_)) {
+        return Err(KernelError::new("Generated chart must be a dictionary."));
+    }
     ctx.display("status", status);
     ctx.display("chart_view", val.clone());
     out([("chart", val)])
@@ -549,7 +511,7 @@ impl Kernel for LineChart {
         let mut x_log_dropped = 0usize;
         let x_opt = match inputs.get("x") {
             Some(v) if !matches!(v, Value::None) => {
-                let mut xs = read_real_1d(v, "X").map_err(KernelError::new)?;
+                let mut xs = read_array_1d(v, "X").map_err(KernelError::new)?;
                 if xs.is_empty() {
                     return Err(KernelError::new("X is empty."));
                 }
@@ -572,14 +534,14 @@ impl Kernel for LineChart {
         };
 
         let (mut raw_series, mut total_series_in) =
-            read_y_series(y_val, "Y", MAX_SERIES).map_err(KernelError::new)?;
+            read_array_series(y_val, "Y", MAX_SERIES).map_err(KernelError::new)?;
         for i in 0..extra_count {
             let port = format!("y{}", i + 2);
             let label = format!("Y{}", i + 2);
             if let Some(ev) = inputs.get(&port)
                 && !matches!(ev, Value::None)
             {
-                let ys = read_real_1d(ev, &label).map_err(KernelError::new)?;
+                let ys = read_array_1d(ev, &label).map_err(KernelError::new)?;
                 total_series_in += 1;
                 if raw_series.len() < MAX_SERIES {
                     raw_series.push((label, ys));
@@ -749,8 +711,8 @@ impl Kernel for ScatterChart {
         }
         let meta = read_meta(inputs, true, true).map_err(KernelError::new)?;
         let cs = read_color_scale(inputs).map_err(KernelError::new)?;
-        let xs_raw = read_real_1d(xv, "X").map_err(KernelError::new)?;
-        let ys_raw = read_real_1d(yv, "Y").map_err(KernelError::new)?;
+        let xs_raw = read_array_1d(xv, "X").map_err(KernelError::new)?;
+        let ys_raw = read_array_1d(yv, "Y").map_err(KernelError::new)?;
         if xs_raw.is_empty() {
             return Err(KernelError::new("X is empty."));
         }
@@ -766,7 +728,7 @@ impl Kernel for ScatterChart {
         }
         let color_raw = match inputs.get("colour") {
             Some(v) if !matches!(v, Value::None) => {
-                let c = read_real_1d(v, "Colour").map_err(KernelError::new)?;
+                let c = read_array_1d(v, "Colour").map_err(KernelError::new)?;
                 if c.len() != xs_raw.len() {
                     return Err(KernelError::new(format!(
                         "Colour has length {} but X has length {}.",
@@ -888,7 +850,7 @@ impl Kernel for BarChart {
         }
         let custom_names = parse_series_names(inputs);
         let (mut raw_series, total_series_in) =
-            read_y_series(vv, "Values", MAX_SERIES).map_err(KernelError::new)?;
+            read_array_series(vv, "Values", MAX_SERIES).map_err(KernelError::new)?;
         apply_series_names(&mut raw_series, &custom_names);
         let n_cats = raw_series[0].1.len();
         if n_cats == 0 {
@@ -982,7 +944,12 @@ impl Kernel for HistogramChart {
                 }
                 nd.to_f64()
             }
-            _ => read_real_1d(vv, "Values").map_err(KernelError::new)?,
+            _ => {
+                return Err(KernelError::new(format!(
+                    "Values must be an array of numbers, got {}.",
+                    short_val(vv)
+                )));
+            }
         };
         if raw.is_empty() {
             return Err(KernelError::new("Values is empty."));
@@ -1110,7 +1077,7 @@ impl Kernel for HeatmapChart {
         }
         let meta = read_meta(inputs, false, false).map_err(KernelError::new)?;
         let cs = read_color_scale(inputs).map_err(KernelError::new)?;
-        let (rows, cols, flat) = read_real_2d(vv, "Values").map_err(KernelError::new)?;
+        let (rows, cols, flat) = read_array_2d(vv, "Values").map_err(KernelError::new)?;
         if rows == 0 || cols == 0 {
             return Err(KernelError::new("Values is empty."));
         }
@@ -1149,6 +1116,7 @@ impl Kernel for BoxChart {
         }
         let meta = read_meta(inputs, false, false).map_err(KernelError::new)?;
         let (raw_groups, total_groups_in): (Vec<(String, Vec<f64>)>, usize) = match vv {
+            Value::Array(_) => read_array_series(vv, "Values", MAX_BOX_GROUPS).map_err(KernelError::new)?,
             Value::List(items)
                 if !items.is_empty()
                     && items.iter().all(|x| matches!(x, Value::List(_) | Value::Array(_))) =>
@@ -1158,12 +1126,12 @@ impl Kernel for BoxChart {
                 let mut gs = Vec::with_capacity(keep);
                 for (i, item) in items.iter().take(keep).enumerate() {
                     let vals =
-                        read_real_1d(item, &format!("Values group {}", i + 1)).map_err(KernelError::new)?;
+                        read_box_1d(item, &format!("Values group {}", i + 1)).map_err(KernelError::new)?;
                     gs.push((format!("Group {}", i + 1), vals));
                 }
                 (gs, total)
             }
-            _ => read_y_series(vv, "Values", MAX_BOX_GROUPS).map_err(KernelError::new)?,
+            _ => (vec![("Values".to_string(), read_box_1d(vv, "Values").map_err(KernelError::new)?)], 1),
         };
         if raw_groups.is_empty() {
             return Err(KernelError::new("Values is empty."));

@@ -17,8 +17,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value as J};
 use weave_core::array::{Array, Complex32, Complex64, DType};
 use weave_core::declaration::Declaration;
+use weave_core::engine::convert_input_value;
 use weave_core::kernels::{Catalog, Entry};
 use weave_core::node::{Context, KernelOutput, Role};
+use weave_core::types::TypeRegistry;
 use weave_core::value::{Value, ValueMap};
 
 use crate::{Finding, Options, Severity};
@@ -46,6 +48,14 @@ fn facility_finding(opts: &Options, kind: &str, location: String, rule: &str, me
     }
 }
 
+/// A type registry with the built-in types plus the bundled suites' casts.
+fn bundled_types() -> TypeRegistry {
+    let mut types = TypeRegistry::builtin();
+    weave_stdlib::register_types(&mut types);
+    weave_nodes_table::register_types(&mut types);
+    types
+}
+
 /// Run every example of every declaration in *decls* against the bundled
 /// native kernels.
 pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
@@ -55,6 +65,7 @@ pub fn run_examples(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
 
 /// The same, with an explicit catalog (a test can supply its own kernels).
 pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Options) -> Vec<Finding> {
+    let types = bundled_types();
     let mut out = Vec::new();
     let needs_temp = decls
         .iter()
@@ -77,7 +88,7 @@ pub fn run_examples_with(decls: &[Declaration], catalog: &Catalog, opts: &Option
             continue;
         };
         for (i, example) in decl.examples.iter().enumerate() {
-            out.extend(run_one(decl, entry, i, example, opts));
+            out.extend(run_one(decl, entry, &types, i, example, opts));
         }
     }
     out
@@ -119,7 +130,14 @@ impl Drop for TempCwd {
     }
 }
 
-fn run_one(decl: &Declaration, entry: &Entry, index: usize, example: &J, opts: &Options) -> Vec<Finding> {
+fn run_one(
+    decl: &Declaration,
+    entry: &Entry,
+    types: &TypeRegistry,
+    index: usize,
+    example: &J,
+    opts: &Options,
+) -> Vec<Finding> {
     let mut out = Vec::new();
     let at = format!("examples[{index}]");
     let Some(example_obj) = example.as_object() else {
@@ -157,7 +175,7 @@ fn run_one(decl: &Declaration, entry: &Entry, index: usize, example: &J, opts: &
         }
     };
     if let Some(want_err) = expected_error {
-        match compute_example(decl, entry, example_obj) {
+        match compute_example(decl, entry, types, example_obj) {
             Ok(outputs) => {
                 out.push(facility_finding(
                     opts,
@@ -182,7 +200,7 @@ fn run_one(decl: &Declaration, entry: &Entry, index: usize, example: &J, opts: &
         }
         return out;
     }
-    let outputs = match compute_example(decl, entry, example_obj) {
+    let outputs = match compute_example(decl, entry, types, example_obj) {
         Ok(outputs) => outputs,
         Err(why) => {
             out.push(facility_finding(opts, &decl.kind, at, "WL201", why));
@@ -224,7 +242,12 @@ fn run_one(decl: &Declaration, entry: &Entry, index: usize, example: &J, opts: &
     out
 }
 
-fn compute_example(decl: &Declaration, entry: &Entry, example: &Map<String, J>) -> Result<ValueMap, String> {
+fn compute_example(
+    decl: &Declaration,
+    entry: &Entry,
+    types: &TypeRegistry,
+    example: &Map<String, J>,
+) -> Result<ValueMap, String> {
     let facts = facts_json(decl, example);
     let active: Declaration = if decl.structure.dynamic {
         let structure = structure_json(&decl.kind, &facts)?;
@@ -248,9 +271,14 @@ fn compute_example(decl: &Declaration, entry: &Entry, example: &Map<String, J>) 
     let mut wired = Vec::new();
     if let Some(ports) = example.get("inputs").and_then(J::as_object) {
         for (name, value) in ports {
-            let decoded = decode(value);
+            let mut decoded = decode(value);
             if !decoded.is_none() {
                 wired.push(name.clone());
+                if let Some(port) = spec.inputs.iter().find(|p| p.name == *name) {
+                    let target = types.resolve(&port.datatype);
+                    decoded = convert_input_value(types, decoded, target, &port.name)
+                        .map_err(|e| format!("kernel error: {e}"))?;
+                }
             }
             inputs.insert(name.clone(), decoded);
         }
@@ -563,9 +591,11 @@ mod tests {
         assert!(findings.is_empty(), "{findings:#?}");
 
         // Wired B = 2.0 must keep its float type (not coerce to A's integer type).
+        let types = bundled_types();
         let outputs = compute_example(
             &decl,
             math_entry,
+            &types,
             json!({"inputs": {"A": 5, "B": 2.0}, "params": {"op": "add"}}).as_object().unwrap(),
         )
         .unwrap();
@@ -575,9 +605,21 @@ mod tests {
         let outputs = compute_example(
             &decl,
             math_entry,
+            &types,
             json!({"inputs": {"A": 5}, "params": {"B": 2.0, "op": "add"}}).as_object().unwrap(),
         )
         .unwrap();
         assert!(matches!(outputs["result"], Value::Int(7)), "{outputs:?}");
+
+        // Wired wrong-typed input is rejected by the wire conversion before compute.
+        let heatmap = catalog.get("HeatmapChart").expect("HeatmapChart is bundled");
+        let err = compute_example(
+            &heatmap.declaration,
+            heatmap,
+            &types,
+            json!({"inputs": {"values": "hello"}}).as_object().unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(err, "kernel error: Values needs an array, got text.");
     }
 }

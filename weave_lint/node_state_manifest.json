@@ -1012,22 +1012,22 @@
   "BarChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:030e24e8d8d88babfde1285347e6bf77b3d04faef941fce84301de685d0710d1"
+   "declaration_signature": "sha256:0384b2bb785a39eb583aceccaefad10fd0b4fb606cf366655a41328e603a1287"
   },
   "BoxChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:2cd5c1c7227bea5d23d9e877b1fb9fb0f2c563aa60dc01dbdc7c38401afeeb68"
+   "declaration_signature": "sha256:fc39f283ba02ca87a3e722c4ca0165044b6f71c11192a8404f421d15c8282417"
   },
   "CurveFit": {
    "suite": "weave_nodes_array::science",
    "state_api": 2,
-   "declaration_signature": "sha256:cefeb609c070ae9e27009c60072d05d0de502c4dafe4ed78db4ea8e6d8cb5f5b"
+   "declaration_signature": "sha256:6f49e9d1ca8d418d347671f9964f53ea1d1c539577b23bca2097b877755d1bfc"
   },
   "Differentiate": {
    "suite": "weave_nodes_array::science",
    "state_api": 2,
-   "declaration_signature": "sha256:0f9c02d487e0bc3a92c295c527b58a3010caff5445b65dbeffd5a3bb102e79fe"
+   "declaration_signature": "sha256:5bbb53c4d4d4918650a82a9f0e260184c759c7b0e4de26938c9c99a284f9d355"
   },
   "FilterSignal": {
    "suite": "weave_nodes_array::science",
@@ -1047,17 +1047,17 @@
   "HeatmapChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:3efeddf84529c38802775ff21700150d70a79fd7e8722a12e3cc2c2bc6f3ca34"
+   "declaration_signature": "sha256:29c7c104666b8ceb39d580e91b040bd91c3bcc1c058a3697843f464995297c47"
   },
   "HistogramChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:645e81aea8c74f6504469ae5cb915ecc3b74a0d7317fe1c29cbded79e79c82b8"
+   "declaration_signature": "sha256:ee993f50d094962575fac5c0b24dfbdab48b688646f867e141f01c2822f31cba"
   },
   "Integrate": {
    "suite": "weave_nodes_array::science",
    "state_api": 2,
-   "declaration_signature": "sha256:392a1bcd53d2831348a2c0833f54f55bbbcc6a7c1f561c1b59cfc07ba02703fb"
+   "declaration_signature": "sha256:b15a6eaf3f552268b45b4ac8096e8058cb2a53cf52016302ece84cf113f9879a"
   },
   "Interpolate": {
    "suite": "weave_nodes_array::science",
@@ -1067,12 +1067,12 @@
   "LineChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:e5fba739f57628d35a9c4c8e8e630407e8d03956e045b6a8fc9f38b5bba4f9b3"
+   "declaration_signature": "sha256:b6b8553becdecd388c5ebf8519265ad0bb6c87cbe071b3d644f806623328e2b3"
   },
   "ScatterChart": {
    "suite": "weave_nodes_array::charts",
    "state_api": 1,
-   "declaration_signature": "sha256:ebe934d38fb17b5e6410d348a706194d486a772994b6254eb24bd1aa67ad4f83"
+   "declaration_signature": "sha256:9b51d649bd0b5b8d79c5cf64234e035962411609f9eb7b6254043f5c65c58337"
   }
  },
  "version": 2,

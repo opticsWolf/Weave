@@ -125,7 +125,7 @@ pub fn structure(kind: &str, facts: &Json) -> Json {
             let inputs: Vec<Json> = (0..n)
                 .map(|i| {
                     json!({
-                        "type": "any",
+                        "type": "ndarray",
                         "required": false,
                         "description": format!("Extra Y series {}.", i + 2),
                         "name": format!("y{}", i + 2),

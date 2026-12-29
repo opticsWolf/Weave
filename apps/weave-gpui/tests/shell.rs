@@ -5911,3 +5911,166 @@ fn chart_slots_are_pruned_when_node_is_removed(cx: &mut TestAppContext) {
     let after = s.view.read_with(&s.vcx, |w, _| w.edits.chart_count_for(&uid));
     assert_eq!(after, 0, "prune_cards must drop chart slots for removed nodes");
 }
+
+#[gpui_kit::test]
+fn chart_settings_section_folds_syncs_and_updates_chart(cx: &mut TestAppContext) {
+    use weave_view::panels::mirror_key;
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+
+    // Every chart node opens with "Chart settings" closed, hiding its settings controls.
+    for (i, kind) in ["LineChart", "ScatterChart", "BarChart", "HistogramChart", "HeatmapChart", "BoxChart"]
+        .iter()
+        .enumerate()
+    {
+        let uid = add(&mut s, kind, [60.0 + i as f64 * 40.0, 40.0], json!({}));
+        let head = format!("node-field:{uid}:settings/settings:section");
+        assert!(s.vcx.debug_bounds(leak(head)).is_some(), "{kind} settings header missing");
+        assert!(
+            s.vcx.debug_bounds(leak(format!("node-field:{uid}:title"))).is_none(),
+            "{kind} title should be hidden while Chart settings is closed"
+        );
+    }
+
+    // Wire a list source into LineChart so we also confirm wires follow geometry changes.
+    let src = add(&mut s, "FloatRange", [40.0, 260.0], json!({}));
+    let line = add(&mut s, "LineChart", [360.0, 240.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": src, "output": "list", "dst": line, "input": "y"}));
+    refresh(&mut s);
+
+    let node_rect = |s: &mut Shell, uid: &str| {
+        s.view.read_with(&s.vcx, |w, _| {
+            w.canvas.layout.boxes.iter().find(|b| b.uid == uid).expect("node box").rect
+        })
+    };
+    let chart_h = |s: &mut Shell, uid: &str| {
+        let b = s.vcx.debug_bounds(leak(format!("node-field:{uid}:chart_view:chart"))).expect("chart bounds");
+        f32::from(b.size.height)
+    };
+    let wire_target_y = |s: &mut Shell, uid: &str| {
+        s.view.read_with(&s.vcx, |w, _| {
+            let curve = w
+                .canvas
+                .layout
+                .wires
+                .iter()
+                .find(|c| c.wire.dst == uid && c.wire.input == "y")
+                .expect("wire");
+            curve.points[3].y
+        })
+    };
+    let port_y = |s: &mut Shell, uid: &str, port: &str| {
+        s.view.read_with(&s.vcx, |w, _| {
+            w.canvas
+                .layout
+                .boxes
+                .iter()
+                .find(|b| b.uid == uid)
+                .expect("node box")
+                .ports
+                .iter()
+                .find(|p| !p.output && p.name == port)
+                .unwrap()
+                .at
+                .y
+        })
+    };
+
+    let closed_rect = node_rect(&mut s, &line);
+    let closed_chart_h = chart_h(&mut s, &line);
+    assert_eq!(wire_target_y(&mut s, &line), port_y(&mut s, &line, "y"));
+
+    // Open LineChart's mirror panel and open "Chart settings" from the mirror.
+    let header = center(&mut s, format!("header:{line}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:mirror".into());
+    let mirror = mirror_key(&line);
+    let mirror_head = format!("{mirror}/field:settings/settings:section");
+    assert!(s.vcx.debug_bounds(leak(mirror_head.clone())).is_some(), "mirror shows Chart settings");
+
+    click(&mut s, mirror_head.clone());
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{line}:title"))).is_some(),
+        "opening Chart settings in mirror must open it in the node"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{line}:series_count"))).is_some(),
+        "Extra series lives inside Chart settings"
+    );
+    // Sibling labels inside the section share one aligned caption width.
+    let cap_title = s.vcx.debug_bounds(leak(format!("caption:node-field:{line}:title"))).expect("title cap");
+    let cap_x = s.vcx.debug_bounds(leak(format!("caption:node-field:{line}:x_label"))).expect("x_label cap");
+    assert!(
+        (f32::from(cap_title.size.width) - f32::from(cap_x.size.width)).abs() < 0.5,
+        "section field captions must share one column width: {} vs {}",
+        f32::from(cap_title.size.width),
+        f32::from(cap_x.size.width)
+    );
+    let open_rect = node_rect(&mut s, &line);
+    let open_chart_h = chart_h(&mut s, &line);
+    assert!(open_rect.h > closed_rect.h, "node must grow when Chart settings opens");
+    assert!(
+        (open_chart_h - closed_chart_h).abs() < 1.5,
+        "chart must keep its size when section opens: {closed_chart_h} -> {open_chart_h}"
+    );
+    assert_eq!(wire_target_y(&mut s, &line), port_y(&mut s, &line, "y"), "wire follows node port");
+
+    // Changing Title in the section updates the chart display.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&line, "title", json!("My Title")).expect("set title");
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let title = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&line].displays.get("chart_view").and_then(|v| v.get("title")).cloned()
+    });
+    assert_eq!(title, Some(json!("My Title")), "title set in section must update chart");
+
+    // Closing the section in the mirror closes it in the node and shrinks back.
+    click(&mut s, mirror_head.clone());
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{line}:title"))).is_none(),
+        "closing Chart settings in mirror must close it in the node"
+    );
+    let reclosed_rect = node_rect(&mut s, &line);
+    assert!(
+        (reclosed_rect.h - closed_rect.h).abs() < 0.5,
+        "node must shrink back to closed height: {} vs {}",
+        reclosed_rect.h,
+        closed_rect.h
+    );
+
+    // A node a person made larger stays as large when the section opens and closes.
+    let big_h = open_rect.h + 120.0;
+    s.view.update(&mut s.vcx, |w, cx| {
+        let node = w.canvas.graph.nodes.get_mut(&line).expect("node");
+        node.size = Some((open_rect.w.max(300.0), big_h));
+        w.canvas.layout = weave_view::Layout::styled(&w.canvas.graph, &w.canvas.metrics, w.canvas.wire_style);
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    click(&mut s, mirror_head.clone());
+    let big_open = node_rect(&mut s, &line);
+    assert!((big_open.h - big_h).abs() < 0.5, "resized node stays tall when opened");
+    click(&mut s, mirror_head);
+    let big_closed = node_rect(&mut s, &line);
+    assert!((big_closed.h - big_h).abs() < 0.5, "resized node stays tall when closed");
+
+    // HistogramChart's conditional controls still show/hide inside the section.
+    let hist = add(&mut s, "HistogramChart", [720.0, 240.0], json!({}));
+    click(&mut s, format!("node-field:{hist}:settings/settings:section"));
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_rule"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_count"))).is_none());
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&hist, "bin_mode", json!("fixed_count")).expect("set bin_mode");
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_rule"))).is_none());
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{hist}:bin_count"))).is_some());
+}
