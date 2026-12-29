@@ -34,6 +34,7 @@ pub mod describe;
 pub mod excel;
 pub mod filter_rows;
 pub mod group;
+pub mod group_node;
 pub mod join;
 pub mod reshape;
 pub mod select_columns;
@@ -44,6 +45,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/csv.json"),
     include_str!("../declarations/excel.json"),
     include_str!("../declarations/filter_rows.json"),
+    include_str!("../declarations/group.json"),
     include_str!("../declarations/select_columns.json"),
     include_str!("../declarations/sort_rows.json"),
     include_str!("../declarations/tableview.json"),
@@ -98,6 +100,7 @@ pub fn entries() -> Vec<Entry> {
     out.extend(excel::entries());
     out.extend(select_columns::entries());
     out.extend(filter_rows::entries());
+    out.extend(group_node::entries());
     out.extend(sort_rows::entries());
     out.push(entry::<TableView>("TableView"));
     out
@@ -107,6 +110,7 @@ pub fn entries() -> Vec<Entry> {
 pub fn structure(kind: &str, facts: &serde_json::Value) -> serde_json::Value {
     match kind {
         "FilterRows" => filter_rows::filter_structure(facts),
+        "Group" => group_node::group_structure(facts),
         "SortRows" => sort_rows::sort_structure(facts),
         _ => serde_json::json!({"inputs": [], "outputs": [], "controls": []}),
     }

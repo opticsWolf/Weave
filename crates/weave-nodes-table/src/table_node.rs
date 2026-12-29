@@ -63,3 +63,30 @@ pub(crate) fn clamped_count(inputs: &ValueMap, name: &str, min: i64, max: i64, i
 pub(crate) fn bool_param(inputs: &ValueMap, name: &str) -> bool {
     matches!(inputs.get(name), Some(Value::Bool(true)))
 }
+
+/// Extract column names from a `list` parameter, preserving exact spelling and order.
+pub(crate) fn column_list(value: Option<&Value>, label: &str) -> Result<Vec<String>, KernelError> {
+    match value {
+        None | Some(Value::None) => Ok(Vec::new()),
+        Some(Value::List(items)) => {
+            let mut names = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                let s = match item {
+                    Value::Str(s) => s.to_string(),
+                    other => {
+                        return Err(KernelError::new(format!(
+                            "{label} must be a list of column names, got {}.",
+                            py::type_with_article(other)
+                        )));
+                    }
+                };
+                names.push(s);
+            }
+            Ok(names)
+        }
+        Some(other) => Err(KernelError::new(format!(
+            "{label} must be a list of column names, got {}.",
+            py::type_with_article(other)
+        ))),
+    }
+}

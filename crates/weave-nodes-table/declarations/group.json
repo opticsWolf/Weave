@@ -1,0 +1,191 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "list",
+    "default": [],
+    "description": "Columns to group rows by. Leave empty to treat the whole table as one group.",
+    "kind": "list",
+    "label": "Group by",
+    "name": "group_by",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "default": 1,
+    "description": "Number of result calculations (1 to 8).",
+    "kind": "int",
+    "label": "Results",
+    "maximum": 8,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Rows in, groups out, and any unfinished results.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "city": ["Paris", "Paris", "Berlin"],
+      "price": [10, 15, 20]
+     }
+    },
+    "outputs": {
+     "table": {
+      "city": ["Paris", "Berlin"],
+      "sum of price": [25, 20]
+     }
+    },
+    "params": {
+     "group_by": ["city"],
+     "count": 1,
+     "agg_0": "sum",
+     "col_0": "price"
+    },
+    "title": "Sum price per city"
+   },
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "table": {
+      "city": ["Paris", "Paris", "Berlin"],
+      "tag": ["a", "b", "c"]
+     }
+    },
+    "outputs": {
+     "table": {
+      "city": ["Paris", "Berlin"],
+      "count of rows": [2, 1],
+      "tags": ["a, b", "c"]
+     }
+    },
+    "params": {
+     "group_by": ["city"],
+     "count": 2,
+     "agg_0": "count",
+     "col_0": "",
+     "agg_1": "join_text",
+     "col_1": "tag",
+     "sep_1": ", ",
+     "name_1": "tags"
+    },
+    "title": "Count rows and join text per city"
+   },
+   {
+    "error": "Cannot calculate sum of column \"name\" because its type is Text.",
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "city": ["Paris"],
+      "name": ["Alice"]
+     }
+    },
+    "params": {
+     "group_by": ["city"],
+     "count": 1,
+     "agg_0": "sum",
+     "col_0": "name"
+    },
+    "title": "Summing a Text column errors"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "Group",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "group by",
+    "aggregate",
+    "summarize",
+    "summarise",
+    "pivot",
+    "totals"
+   ],
+   "class": "Table",
+   "description": "Groups rows by the chosen columns and calculates up to eight results per group (count, count of different values, sum, average, median, smallest, largest, first, last, standard deviation, and joined text). Missing keys form their own group, all NaN keys form one group, and -0.0 equals +0.0. Empty group-by makes one group of the whole table. Count without a column counts rows; other unfinished results without a column are ignored and named in the status.",
+   "icon": "layers",
+   "name": "Group",
+   "subclass": "Transform",
+   "summary": "Group rows and calculate summaries per group.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "group",
+    "aggregate",
+    "summary"
+   ],
+   "title": "Group",
+   "version": 1
+  },
+  "module": "weave_nodes_table::group_node",
+  "native_kernel": "Group",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose rows to group.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "One row per group with the grouping columns and computed results.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:457148ff280b65e15024b0745cecfc1aecfe9a1bf3a05a709ad1808487941b19"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Number of result calculations (1 to 8).",
+     "from": "control:count",
+     "maximum": 8,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates agg_i, col_i, sep_i, and name_i controls for i in 0..count."
+  }
+ }
+]
