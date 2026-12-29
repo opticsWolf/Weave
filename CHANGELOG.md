@@ -5,6 +5,21 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Plot nodes and chart displays
+
+- Added six built-in chart nodes under **Display → Chart**: **Line Chart** (`LineChart`),
+  **Scatter Chart** (`ScatterChart`), **Bar Chart** (`BarChart`), **Histogram Chart**
+  (`HistogramChart`), **Heatmap** (`HeatmapChart`), and **Box Plot** (`BoxChart`). Each outputs
+  the same plain-JSON chart value it displays, so a later Save as Image node or plugin can
+  consume it.
+- Added the `chart` display format (with axes, gridlines, legend, colour bar, hover tooltips,
+  `null` gaps for `NaN`/infinite numbers, and live dark/light Lace theme colours). Existing
+  `plot` displays now draw through the same chart renderer. Charts inside nodes scale with
+  canvas zoom, clip to the node, and let the mouse wheel zoom the canvas as before.
+- Very large datasets are reduced deterministically with a status note reporting what is shown:
+  lines use LTTB so peaks stay visible (4,000 points), scatter clouds use a fixed 2-D grid rule
+  (up to 4,000 points), and heatmaps average blocks down to at most 100×100 cells.
+
 ### List, Dictionary, and JSON nodes
 
 - Added 12 built-in nodes under **List** and **Dictionary**: **Get Item** (`GetItem`),

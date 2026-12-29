@@ -99,6 +99,7 @@ const ARRAY_SHAPE_KINDS: &[&str] = &[
     "ArrayCreate",
     "ArrayRangeND",
     "ArraySlice",
+    "LineChart",
     "OneWayAnova",
     "AxisStatistics",
     "IqrFilter",

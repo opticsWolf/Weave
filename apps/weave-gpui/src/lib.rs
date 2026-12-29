@@ -85,6 +85,7 @@ pub use weave_view;
 
 pub mod app_shell;
 pub mod canvas_pane;
+pub mod chart;
 pub mod dock;
 pub mod edit_buffer;
 pub mod file;
@@ -105,7 +106,7 @@ pub mod theme_file;
 pub mod title;
 use weave_view::{
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect, actions,
-    form::{DisplayFormat, Field, TreeItem, Widget, list_items, plot_series, table_parts, tree_ticks},
+    form::{DisplayFormat, Field, TreeItem, Widget, list_items, table_parts, tree_ticks},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
     permissions,

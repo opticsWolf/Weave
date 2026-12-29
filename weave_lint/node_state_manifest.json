@@ -1003,6 +1003,36 @@
    "suite": "weave.library.text",
    "state_api": 2,
    "declaration_signature": "sha256:b662dcb6bd014748e2d0db110a5e26e87277c860adcb876e2911b13174854c19"
+  },
+  "BarChart": {
+   "suite": "weave_nodes_array::charts",
+   "state_api": 1,
+   "declaration_signature": "sha256:7724cd43be99b51f938ddf129ab5f037693f329db112f3e90a97296b12b03b55"
+  },
+  "BoxChart": {
+   "suite": "weave_nodes_array::charts",
+   "state_api": 1,
+   "declaration_signature": "sha256:2cd5c1c7227bea5d23d9e877b1fb9fb0f2c563aa60dc01dbdc7c38401afeeb68"
+  },
+  "HeatmapChart": {
+   "suite": "weave_nodes_array::charts",
+   "state_api": 1,
+   "declaration_signature": "sha256:3efeddf84529c38802775ff21700150d70a79fd7e8722a12e3cc2c2bc6f3ca34"
+  },
+  "HistogramChart": {
+   "suite": "weave_nodes_array::charts",
+   "state_api": 1,
+   "declaration_signature": "sha256:645e81aea8c74f6504469ae5cb915ecc3b74a0d7317fe1c29cbded79e79c82b8"
+  },
+  "LineChart": {
+   "suite": "weave_nodes_array::charts",
+   "state_api": 1,
+   "declaration_signature": "sha256:4012d3387612ecae25a87b8af3cd74b0132a6cc06157163fd1514460efadb4a4"
+  },
+  "ScatterChart": {
+   "suite": "weave_nodes_array::charts",
+   "state_api": 1,
+   "declaration_signature": "sha256:0e5f85fc190269fd770bb4ba7553b8c051cbbe30312251b51d1ea5d840b2949e"
   }
  },
  "version": 2,

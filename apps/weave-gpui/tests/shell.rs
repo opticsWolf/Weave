@@ -5641,3 +5641,153 @@ fn followup_failure_is_quiet_omits_waiting_note_and_links_to_first_real_cause(cx
         assert!(ratio >= 3.0, "muted error contrast too low in {theme}: {ratio:.2}");
     }
 }
+
+#[gpui_kit::test]
+fn chart_displays_draw_all_six_types_at_multiple_zooms_and_handle_bad_values(cx: &mut TestAppContext) {
+    let samples: Vec<(&str, J)> = vec![
+        (
+            "line",
+            json!({
+                "type": "line",
+                "title": "Wave",
+                "x_label": "t",
+                "y_label": "v",
+                "series": [{"name": "s1", "y": [1.0, null, 3.0, 2.0]}]
+            }),
+        ),
+        (
+            "scatter",
+            json!({
+                "type": "scatter",
+                "title": "Cloud",
+                "x": [1.0, 2.0, 3.0],
+                "y": [2.0, 1.0, 3.0],
+                "color": [0.0, 0.5, 1.0],
+                "color_scale": "plasma"
+            }),
+        ),
+        (
+            "bar",
+            json!({
+                "type": "bar",
+                "title": "Totals",
+                "labels": ["A", "B", "C"],
+                "series": [{"name": "S", "values": [2.0, 5.0, 3.0]}]
+            }),
+        ),
+        (
+            "histogram",
+            json!({
+                "type": "histogram",
+                "title": "Dist",
+                "edges": [0.0, 1.0, 2.0, 3.0],
+                "counts": [2.0, 5.0, 1.0]
+            }),
+        ),
+        (
+            "heatmap",
+            json!({
+                "type": "heatmap",
+                "title": "Grid",
+                "values": [[0.0, 1.0], [null, 3.0]]
+            }),
+        ),
+        (
+            "box",
+            json!({
+                "type": "box",
+                "title": "Summary",
+                "groups": [{"name": "G1", "min": 1.0, "q1": 2.0, "median": 3.0, "q3": 4.0, "max": 5.0, "outliers": [8.0]}]
+            }),
+        ),
+    ];
+
+    let mut s = open(cx, Box::new(Local::native()));
+    // Replace the session's chart field in place on one node so tall rows never stack.
+    let set_chart = |s: &mut Shell, uid: &str, value: J| {
+        s.view.update(&mut s.vcx, |w, cx| {
+            let node = w.canvas.graph.nodes.get_mut(uid).expect("node");
+            node.displays.insert("chart_view".into(), value);
+            w.canvas.generation += 1;
+            cx.notify();
+        });
+        s.vcx.run_until_parked();
+    };
+
+    // Real chart nodes place cleanly in the window with their display control visible.
+    for (i, kind) in ["LineChart", "ScatterChart", "BarChart", "HistogramChart", "HeatmapChart", "BoxChart"]
+        .iter()
+        .enumerate()
+    {
+        let uid = add(&mut s, kind, [60.0 + i as f64 * 40.0, 40.0], json!({}));
+        let node_sel = format!("node-field:{uid}:chart_view:chart");
+        assert!(s.vcx.debug_bounds(leak(node_sel)).is_some(), "{kind} chart display on node");
+    }
+
+    let line = add(&mut s, "LineChart", [80.0, 80.0], json!({}));
+    click(&mut s, format!("header:{line}"));
+    let node_sel = format!("node-field:{line}:chart_view:chart");
+    let insp_sel = "field:chart_view:chart".to_string();
+
+    for (label, value) in &samples {
+        set_chart(&mut s, &line, value.clone());
+        for zoom in [0.5_f64, 1.0, 2.0] {
+            s.view.update(&mut s.vcx, |w, cx| {
+                w.canvas.viewport.zoom = zoom;
+                w.canvas.generation += 1;
+                cx.notify();
+            });
+            s.vcx.run_until_parked();
+            let nb = s.vcx.debug_bounds(leak(node_sel.clone())).expect(label);
+            assert!(f32::from(nb.size.height) > 20.0, "{label} at zoom {zoom}");
+            let ib = s.vcx.debug_bounds(leak(insp_sel.clone())).expect(label);
+            assert!(f32::from(ib.size.height) > 50.0, "{label} inspector at zoom {zoom}");
+        }
+    }
+
+    // No value, wrong value, and a new value update cleanly without panicking.
+    set_chart(&mut s, &line, json!(null));
+    assert!(s.vcx.debug_bounds(leak(node_sel.clone())).is_some());
+    set_chart(&mut s, &line, json!({"type": "bogus"}));
+    assert!(s.vcx.debug_bounds(leak(node_sel.clone())).is_some());
+    set_chart(&mut s, &line, samples[0].1.clone());
+
+    // Wheel over the chart inside the node zooms the canvas instead of being swallowed.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.viewport.pan = weave_view::Point::new(0.0, 0.0);
+        w.canvas.viewport.zoom = 1.0;
+        w.canvas.generation += 1;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    let chart_bounds = s.vcx.debug_bounds(leak(node_sel.clone())).unwrap();
+    let header_bounds = s.vcx.debug_bounds(leak(format!("header:{line}"))).unwrap();
+    let zoom_before = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    s.vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: chart_bounds.center(),
+        delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, 2.0)),
+        ..Default::default()
+    });
+    s.vcx.run_until_parked();
+    let zoom_after = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    assert!(
+        zoom_after > zoom_before,
+        "wheel over chart must zoom canvas ({zoom_before} -> {zoom_after}); chart={chart_bounds:?} header={header_bounds:?}"
+    );
+
+    // Dragging the node by its header still moves it.
+    let before_pos = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&line].pos);
+    let h_from = center(&mut s, format!("header:{line}"));
+    drag(&mut s, h_from, gpui_kit::point(h_from.x + gpui_kit::px(60.0), h_from.y + gpui_kit::px(40.0)));
+    let after_pos = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&line].pos);
+    assert!(after_pos != before_pos, "dragging header must move node");
+
+    // Dark and light theme switches repaint cleanly.
+    for theme in ["dark", "light", "dark"] {
+        s.view.update(&mut s.vcx, |w, cx| {
+            assert!(w.set_theme(theme, cx), "theme {theme}");
+        });
+        s.vcx.run_until_parked();
+        assert!(s.vcx.debug_bounds(leak(node_sel.clone())).is_some());
+    }
+}

@@ -27,6 +27,9 @@ gpui-kit = { workspace = true, features = ["syntect", "gpui-fast"] }
 lace-gpui = { workspace = true, features = ["gpui-fast", "mordant", "mordant-diagram"] }
 # LaceStyle controls and the tree/table/list item views (RUST_APP_PLAN M3).
 lace-widgets.workspace = true
+# Lace's pure chart models/layouts and GPUI theme style (P1).
+lace-viz.workspace = true
+lace-viz-gpui = { workspace = true, features = ["gpui-fast"] }
 # Line caps and joins for the strokes gpui tessellates (its own lyon).
 lyon = "1"
 serde_json.workspace = true
