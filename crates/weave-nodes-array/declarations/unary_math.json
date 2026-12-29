@@ -133,12 +133,12 @@
      },
      {
       "doc": "Round to the nearest integer as a float.",
-      "label": "Rint (round integer)",
+      "label": "Rint (nearest integer)",
       "value": "rint"
      },
      {
       "doc": "Round toward zero to an integer.",
-      "label": "Fix (→ 0 integer)",
+      "label": "Fix (integer toward 0)",
       "value": "fix"
      },
      {

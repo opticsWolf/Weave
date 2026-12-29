@@ -224,7 +224,7 @@
     "datatype": "bool",
     "debounce_ms": 0,
     "default": false,
-    "description": "Size columns to their contents; slower on large DataFrames.",
+    "description": "Size columns to their contents; slower on large tables.",
     "kind": "bool",
     "label": null,
     "name": "autofit",

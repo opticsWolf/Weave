@@ -452,7 +452,7 @@ impl ExcelWriter {
     fn write(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, String> {
         let table = inputs.get("table").unwrap_or(&Value::None);
         if matches!(table, Value::None) {
-            return Err("Nothing to save: wire a table into table.".into());
+            return Err("Nothing to save: connect a table first.".into());
         }
         let Some(df) = as_frame(table) else {
             return Err(format!("Expected a table, got {}.", weave_core::types::value_type_phrase(table)));
