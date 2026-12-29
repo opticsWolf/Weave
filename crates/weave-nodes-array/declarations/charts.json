@@ -1,0 +1,1500 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 0,
+    "description": "Number of extra Y series inputs (y2, y3, ...) added beyond y.",
+    "kind": "int",
+    "label": "Extra Series",
+    "maximum": 7,
+    "minimum": 0,
+    "name": "series_count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional title shown above the chart.",
+    "kind": "text",
+    "label": "Title",
+    "name": "title",
+    "persisted": true,
+    "placeholder": "Chart title",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the horizontal axis.",
+    "kind": "text",
+    "label": "X Label",
+    "name": "x_label",
+    "persisted": true,
+    "placeholder": "X",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the vertical axis.",
+    "kind": "text",
+    "label": "Y Label",
+    "name": "y_label",
+    "persisted": true,
+    "placeholder": "Y",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Scale used for the horizontal axis.",
+    "kind": "choice",
+    "label": "X Scale",
+    "name": "x_scale",
+    "options": [
+     {
+      "doc": "Linear spacing along X.",
+      "label": "Linear",
+      "value": "linear"
+     },
+     {
+      "doc": "Base-10 logarithmic spacing along X (non-positive points are omitted).",
+      "label": "Log",
+      "value": "log"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Scale used for the vertical axis.",
+    "kind": "choice",
+    "label": "Y Scale",
+    "name": "y_scale",
+    "options": [
+     {
+      "doc": "Linear spacing along Y.",
+      "label": "Linear",
+      "value": "linear"
+     },
+     {
+      "doc": "Base-10 logarithmic spacing along Y (non-positive points are omitted).",
+      "label": "Log",
+      "value": "log"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Draw a dot marker at each sample.",
+    "kind": "bool",
+    "name": "show_points",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Show points"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Rendered line chart.",
+    "kind": "display",
+    "label": null,
+    "name": "chart_view",
+    "format": "chart",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for Y",
+    "description": "Current chart status, including any point reduction or log-scale omissions.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "y": [1, 3, 2, 5]
+    },
+    "outputs": {
+     "chart": {
+      "series": [
+       {
+        "name": "Y",
+        "y": [1.0, 3.0, 2.0, 5.0]
+       }
+      ],
+      "type": "line"
+     }
+    },
+    "params": {},
+    "title": "Simple line from a list of numbers",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "x": [1, 10, 100],
+     "y": [2, 4, 8]
+    },
+    "outputs": {
+     "chart": {
+      "series": [
+       {
+        "name": "Y",
+        "x": [1.0, 10.0, 100.0],
+        "y": [2.0, 4.0, 8.0]
+       }
+      ],
+      "show_points": true,
+      "title": "Growth",
+      "type": "line",
+      "x_scale": "log"
+     }
+    },
+    "params": {
+     "show_points": true,
+     "title": "Growth",
+     "x_scale": "log"
+    },
+    "title": "Log X scale with explicit X and point markers",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "X has length 2 but Y has length 3.",
+    "facts": {},
+    "inputs": {
+     "x": [0, 1],
+     "y": [1, 2, 3]
+    },
+    "params": {},
+    "title": "Mismatched X and Y lengths fail clearly"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "LineChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "plot",
+    "graph",
+    "curve",
+    "line",
+    "line plot",
+    "series",
+    "chart"
+   ],
+   "class": "Display",
+   "description": "Draws one or more line series with axes, gridlines, legend and hover tooltips. Pass a 1-D array or list for a single line, a 2-D array to plot one line per column, or increase Extra Series to add y2..y8 inputs. NaN and infinite values leave gaps in the line. Very large series are reduced with LTTB so peaks stay visible, and the status reports the reduction.",
+   "icon": "chart-line",
+   "name": "Line Chart",
+   "subclass": "Chart",
+   "summary": "Plot one or more numeric series as lines.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "line",
+    "curve",
+    "series"
+   ],
+   "title": "Line Chart",
+   "version": null
+  },
+  "module": "weave_nodes_array::charts",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Y values: a 1-D array or list, or a 2-D array with one line per column.",
+     "name": "y",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Optional shared X values matching the length of each Y series.",
+     "name": "x",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Plain-JSON chart value matching the display.",
+     "name": "chart",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:4012d3387612ecae25a87b8af3cd74b0132a6cc06157163fd1514460efadb4a4"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 0,
+     "doc": "Number of extra Y series inputs to add beyond y.",
+     "from": "control:series_count",
+     "maximum": 7,
+     "minimum": 0,
+     "name": "extra_series",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "series_count"
+   ],
+   "shape_doc": "Adds optional inputs y2..y<series_count+1> for additional Y series."
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional title shown above the chart.",
+    "kind": "text",
+    "label": "Title",
+    "name": "title",
+    "persisted": true,
+    "placeholder": "Chart title",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the horizontal axis.",
+    "kind": "text",
+    "label": "X Label",
+    "name": "x_label",
+    "persisted": true,
+    "placeholder": "X",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the vertical axis.",
+    "kind": "text",
+    "label": "Y Label",
+    "name": "y_label",
+    "persisted": true,
+    "placeholder": "Y",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Scale used for the horizontal axis.",
+    "kind": "choice",
+    "label": "X Scale",
+    "name": "x_scale",
+    "options": [
+     {
+      "doc": "Linear spacing along X.",
+      "label": "Linear",
+      "value": "linear"
+     },
+     {
+      "doc": "Base-10 logarithmic spacing along X.",
+      "label": "Log",
+      "value": "log"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Scale used for the vertical axis.",
+    "kind": "choice",
+    "label": "Y Scale",
+    "name": "y_scale",
+    "options": [
+     {
+      "doc": "Linear spacing along Y.",
+      "label": "Linear",
+      "value": "linear"
+     },
+     {
+      "doc": "Base-10 logarithmic spacing along Y.",
+      "label": "Log",
+      "value": "log"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "viridis",
+    "description": "Colour ramp used when the optional Color input is connected.",
+    "kind": "choice",
+    "label": "Colour Scale",
+    "name": "color_scale",
+    "options": [
+     {
+      "doc": "Perceptually uniform purple-to-yellow ramp.",
+      "label": "Viridis",
+      "value": "viridis"
+     },
+     {
+      "doc": "Perceptually uniform purple-to-orange-to-yellow ramp.",
+      "label": "Plasma",
+      "value": "plasma"
+     },
+     {
+      "doc": "Perceptually uniform black-to-yellow ramp.",
+      "label": "Inferno",
+      "value": "inferno"
+     },
+     {
+      "doc": "Perceptually uniform black-to-cream ramp.",
+      "label": "Magma",
+      "value": "magma"
+     },
+     {
+      "doc": "Colour-vision-deficiency friendly ramp.",
+      "label": "Cividis",
+      "value": "cividis"
+     },
+     {
+      "doc": "Diverging blue-to-red ramp.",
+      "label": "Coolwarm",
+      "value": "coolwarm"
+     },
+     {
+      "doc": "White-to-black ramp.",
+      "label": "Greys",
+      "value": "greys"
+     },
+     {
+      "doc": "High-contrast rainbow ramp.",
+      "label": "Turbo",
+      "value": "turbo"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Rendered scatter chart.",
+    "kind": "display",
+    "label": null,
+    "name": "chart_view",
+    "format": "chart",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for X and Y",
+    "description": "Current chart status, including any point reduction or log-scale omissions.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "x": [1, 2, 3],
+     "y": [2, 4, 3]
+    },
+    "outputs": {
+     "chart": {
+      "type": "scatter",
+      "x": [1.0, 2.0, 3.0],
+      "y": [2.0, 4.0, 3.0]
+     }
+    },
+    "params": {},
+    "title": "Basic scatter plot",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "color": [0, 0.5, 1],
+     "x": [1, 2, 3],
+     "y": [2, 4, 3]
+    },
+    "outputs": {
+     "chart": {
+      "color": [0.0, 0.5, 1.0],
+      "color_scale": "plasma",
+      "type": "scatter",
+      "x": [1.0, 2.0, 3.0],
+      "y": [2.0, 4.0, 3.0]
+     }
+    },
+    "params": {
+     "color_scale": "plasma"
+    },
+    "title": "Scatter plot coloured by a third series",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "X has length 2 but Y has length 3.",
+    "facts": {},
+    "inputs": {
+     "x": [1, 2],
+     "y": [2, 4, 6]
+    },
+    "params": {},
+    "title": "Mismatched X and Y lengths fail clearly"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "ScatterChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "scatter",
+    "points",
+    "dots",
+    "xy",
+    "plot",
+    "graph",
+    "chart"
+   ],
+   "class": "Display",
+   "description": "Draws (x, y) pairs as points with optional numeric colouring and a colour bar. Very large clouds are reduced deterministically with a 2-D grid rule so clusters stay visible, and the status reports how many points are shown.",
+   "icon": "chart-covariate",
+   "name": "Scatter Chart",
+   "subclass": "Chart",
+   "summary": "Plot (x, y) points, optionally coloured by value.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "scatter",
+    "points",
+    "dots"
+   ],
+   "title": "Scatter Chart",
+   "version": null
+  },
+  "module": "weave_nodes_array::charts",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Horizontal coordinate values.",
+     "name": "x",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Vertical coordinate values.",
+     "name": "y",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Optional numeric values mapped through the colour scale.",
+     "name": "color",
+     "required": false,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Plain-JSON chart value matching the display.",
+     "name": "chart",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0e5f85fc190269fd770bb4ba7553b8c051cbbe30312251b51d1ea5d840b2949e"
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional title shown above the chart.",
+    "kind": "text",
+    "label": "Title",
+    "name": "title",
+    "persisted": true,
+    "placeholder": "Chart title",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the category axis.",
+    "kind": "text",
+    "label": "X Label",
+    "name": "x_label",
+    "persisted": true,
+    "placeholder": "Category",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the value axis.",
+    "kind": "text",
+    "label": "Y Label",
+    "name": "y_label",
+    "persisted": true,
+    "placeholder": "Value",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "linear",
+    "description": "Scale used for the value axis.",
+    "kind": "choice",
+    "label": "Y Scale",
+    "name": "y_scale",
+    "options": [
+     {
+      "doc": "Linear spacing along Y.",
+      "label": "Linear",
+      "value": "linear"
+     },
+     {
+      "doc": "Base-10 logarithmic spacing along Y.",
+      "label": "Log",
+      "value": "log"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "grouped",
+    "description": "How multiple series (from a 2-D Values array) are arranged.",
+    "kind": "choice",
+    "label": "Bar Mode",
+    "name": "mode",
+    "options": [
+     {
+      "doc": "Place bars side by side for each category.",
+      "label": "Side by Side",
+      "value": "grouped"
+     },
+     {
+      "doc": "Stack bars vertically for each category.",
+      "label": "Stacked",
+      "value": "stacked"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Rendered bar chart.",
+    "kind": "display",
+    "label": null,
+    "name": "chart_view",
+    "format": "chart",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for Values",
+    "description": "Current chart status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "labels": ["A", "B", "C"],
+     "values": [3, 7, 5]
+    },
+    "outputs": {
+     "chart": {
+      "labels": ["A", "B", "C"],
+      "series": [
+       {
+        "name": "Values",
+        "values": [3.0, 7.0, 5.0]
+       }
+      ],
+      "type": "bar"
+     }
+    },
+    "params": {},
+    "title": "Bar chart with custom labels",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "values": [10, 20]
+    },
+    "outputs": {
+     "chart": {
+      "labels": ["1", "2"],
+      "mode": "stacked",
+      "series": [
+       {
+        "name": "Values",
+        "values": [10.0, 20.0]
+       }
+      ],
+      "type": "bar"
+     }
+    },
+    "params": {
+     "mode": "stacked"
+    },
+    "title": "Bar chart with default numbered labels",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Labels has length 2 but Values has length 3.",
+    "facts": {},
+    "inputs": {
+     "labels": ["A", "B"],
+     "values": [1, 2, 3]
+    },
+    "params": {},
+    "title": "Mismatched label count fails clearly"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "BarChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "bar",
+    "bars",
+    "column",
+    "columns",
+    "plot",
+    "graph",
+    "chart"
+   ],
+   "class": "Display",
+   "description": "Draws values as vertical bars, with optional category labels. A 2-D array draws one series per column, either side by side or stacked.",
+   "icon": "chart-bar",
+   "name": "Bar Chart",
+   "subclass": "Chart",
+   "summary": "Plot values as side-by-side or stacked bars.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "bar",
+    "column"
+   ],
+   "title": "Bar Chart",
+   "version": null
+  },
+  "module": "weave_nodes_array::charts",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Bar heights: a 1-D array or list, or a 2-D array with one series per column.",
+     "name": "values",
+     "required": true,
+     "type": "any"
+    },
+    {
+     "description": "Optional list of category labels matching the number of rows.",
+     "name": "labels",
+     "required": false,
+     "type": "list"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Plain-JSON chart value matching the display.",
+     "name": "chart",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:7724cd43be99b51f938ddf129ab5f037693f329db112f3e90a97296b12b03b55"
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional title shown above the chart.",
+    "kind": "text",
+    "label": "Title",
+    "name": "title",
+    "persisted": true,
+    "placeholder": "Chart title",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the value axis.",
+    "kind": "text",
+    "label": "X Label",
+    "name": "x_label",
+    "persisted": true,
+    "placeholder": "Value",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the count axis.",
+    "kind": "text",
+    "label": "Y Label",
+    "name": "y_label",
+    "persisted": true,
+    "placeholder": "Count",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto_rule",
+    "description": "Choose automatic bin selection or a fixed bin count.",
+    "kind": "choice",
+    "label": "Bin Mode",
+    "name": "bin_mode",
+    "options": [
+     {
+      "doc": "Use the rule chosen in Rule.",
+      "label": "Auto Rule",
+      "value": "auto_rule"
+     },
+     {
+      "doc": "Use the fixed count in Bins.",
+      "label": "Fixed Count",
+      "value": "fixed_count"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "Automatic rule used when Bin Mode is Auto Rule.",
+    "kind": "choice",
+    "label": "Rule",
+    "name": "bin_rule",
+    "options": [
+     {
+      "doc": "Choose the smaller bin width of Freedman-Diaconis and Sturges.",
+      "label": "auto",
+      "value": "auto"
+     },
+     {
+      "doc": "Freedman-Diaconis rule.",
+      "label": "fd",
+      "value": "fd"
+     },
+     {
+      "doc": "Doane's rule for skewed data.",
+      "label": "doane",
+      "value": "doane"
+     },
+     {
+      "doc": "Scott's normal-reference rule.",
+      "label": "scott",
+      "value": "scott"
+     },
+     {
+      "doc": "Stone's cross-validation rule.",
+      "label": "stone",
+      "value": "stone"
+     },
+     {
+      "doc": "Rice's rule.",
+      "label": "rice",
+      "value": "rice"
+     },
+     {
+      "doc": "Sturges' rule.",
+      "label": "sturges",
+      "value": "sturges"
+     },
+     {
+      "doc": "Square-root rule.",
+      "label": "sqrt",
+      "value": "sqrt"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "bin_mode",
+     "values": [
+      "auto_rule"
+     ]
+    }
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 10,
+    "description": "Number of bins when Bin Mode is Fixed Count.",
+    "kind": "int",
+    "label": "Bins",
+    "maximum": 1000,
+    "minimum": 1,
+    "name": "bin_count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "bin_mode",
+     "values": [
+      "fixed_count"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Rendered histogram chart.",
+    "kind": "display",
+    "label": null,
+    "name": "chart_view",
+    "format": "chart",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for Values",
+    "description": "Current chart status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "values": [0, 1, 2, 3]
+    },
+    "outputs": {
+     "chart": {
+      "counts": [2.0, 2.0],
+      "edges": [0.0, 1.5, 3.0],
+      "type": "histogram"
+     }
+    },
+    "params": {
+     "bin_count": 2,
+     "bin_mode": "fixed_count"
+    },
+    "title": "Fixed bin count",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "values": [5, 5, 5]
+    },
+    "outputs": {
+     "chart": {
+      "counts": [3.0],
+      "edges": [4.5, 5.5],
+      "type": "histogram"
+     }
+    },
+    "params": {
+     "bin_count": 1,
+     "bin_mode": "fixed_count"
+    },
+    "title": "All equal values form one bin",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Values is empty.",
+    "facts": {},
+    "inputs": {
+     "values": []
+    },
+    "params": {},
+    "title": "Empty input fails clearly"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "HistogramChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "histogram",
+    "distribution",
+    "bins",
+    "frequency",
+    "plot",
+    "graph",
+    "chart"
+   ],
+   "class": "Display",
+   "description": "Bins numeric values using the same rules as the Histogram node and draws the distribution as a bar chart. Non-finite values are ignored and counted in the status.",
+   "icon": "chart-histogram",
+   "name": "Histogram Chart",
+   "subclass": "Chart",
+   "summary": "Plot the distribution of numeric values as bins.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "histogram",
+    "distribution"
+   ],
+   "title": "Histogram Chart",
+   "version": null
+  },
+  "module": "weave_nodes_array::charts",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "Values to bin; multi-dimensional arrays are flattened and non-finite entries are ignored.",
+     "name": "values",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Plain-JSON chart value matching the display.",
+     "name": "chart",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:645e81aea8c74f6504469ae5cb915ecc3b74a0d7317fe1c29cbded79e79c82b8"
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional title shown above the chart.",
+    "kind": "text",
+    "label": "Title",
+    "name": "title",
+    "persisted": true,
+    "placeholder": "Chart title",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the column axis.",
+    "kind": "text",
+    "label": "X Label",
+    "name": "x_label",
+    "persisted": true,
+    "placeholder": "Column",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the row axis.",
+    "kind": "text",
+    "label": "Y Label",
+    "name": "y_label",
+    "persisted": true,
+    "placeholder": "Row",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "viridis",
+    "description": "Colour ramp used to shade the cells.",
+    "kind": "choice",
+    "label": "Colour Scale",
+    "name": "color_scale",
+    "options": [
+     {
+      "doc": "Perceptually uniform purple-to-yellow ramp.",
+      "label": "Viridis",
+      "value": "viridis"
+     },
+     {
+      "doc": "Perceptually uniform purple-to-orange-to-yellow ramp.",
+      "label": "Plasma",
+      "value": "plasma"
+     },
+     {
+      "doc": "Perceptually uniform black-to-yellow ramp.",
+      "label": "Inferno",
+      "value": "inferno"
+     },
+     {
+      "doc": "Perceptually uniform black-to-cream ramp.",
+      "label": "Magma",
+      "value": "magma"
+     },
+     {
+      "doc": "Colour-vision-deficiency friendly ramp.",
+      "label": "Cividis",
+      "value": "cividis"
+     },
+     {
+      "doc": "Diverging blue-to-red ramp.",
+      "label": "Coolwarm",
+      "value": "coolwarm"
+     },
+     {
+      "doc": "White-to-black ramp.",
+      "label": "Greys",
+      "value": "greys"
+     },
+     {
+      "doc": "High-contrast rainbow ramp.",
+      "label": "Turbo",
+      "value": "turbo"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Rendered heatmap.",
+    "kind": "display",
+    "label": null,
+    "name": "chart_view",
+    "format": "chart",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for Values",
+    "description": "Current chart status, including any block-averaging reduction.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "values": [
+      [0, 1],
+      [2, 3]
+     ]
+    },
+    "outputs": {
+     "chart": {
+      "type": "heatmap",
+      "values": [
+       [0.0, 1.0],
+       [2.0, 3.0]
+      ]
+     }
+    },
+    "params": {},
+    "title": "Simple 2x2 heatmap",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "values": [
+      [1, 2],
+      [3, 4]
+     ]
+    },
+    "outputs": {
+     "chart": {
+      "color_scale": "inferno",
+      "type": "heatmap",
+      "values": [
+       [1.0, 2.0],
+       [3.0, 4.0]
+      ]
+     }
+    },
+    "params": {
+     "color_scale": "inferno"
+    },
+    "title": "Heatmap with Inferno colour scale",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Values must be a 2-D array of numbers, got 'hello'.",
+    "facts": {},
+    "inputs": {
+     "values": "hello"
+    },
+    "params": {},
+    "title": "Text input fails clearly"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "HeatmapChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "heatmap",
+    "matrix",
+    "colour map",
+    "color map",
+    "image",
+    "grid",
+    "plot",
+    "chart"
+   ],
+   "class": "Display",
+   "description": "Draws a 2-D array as a coloured grid with a colour bar. Very large grids are averaged down to at most 100 by 100 cells, and the status reports the reduction.",
+   "icon": "grid-pattern",
+   "name": "Heatmap",
+   "subclass": "Chart",
+   "summary": "Plot a 2-D matrix as a coloured grid.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "heatmap",
+    "matrix"
+   ],
+   "title": "Heatmap",
+   "version": null
+  },
+  "module": "weave_nodes_array::charts",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "2-D array or rectangular list of numbers.",
+     "name": "values",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Plain-JSON chart value matching the display.",
+     "name": "chart",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:3efeddf84529c38802775ff21700150d70a79fd7e8722a12e3cc2c2bc6f3ca34"
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional title shown above the chart.",
+    "kind": "text",
+    "label": "Title",
+    "name": "title",
+    "persisted": true,
+    "placeholder": "Chart title",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the group axis.",
+    "kind": "text",
+    "label": "X Label",
+    "name": "x_label",
+    "persisted": true,
+    "placeholder": "Group",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 200,
+    "default": "",
+    "description": "Optional label for the value axis.",
+    "kind": "text",
+    "label": "Y Label",
+    "name": "y_label",
+    "persisted": true,
+    "placeholder": "Value",
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Rendered box plot.",
+    "kind": "display",
+    "label": null,
+    "name": "chart_view",
+    "format": "chart",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for Values",
+    "description": "Current chart status.",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "values": [1, 2, 3, 4, 5]
+    },
+    "outputs": {
+     "chart": {
+      "groups": [
+       {
+        "max": 5.0,
+        "median": 3.0,
+        "min": 1.0,
+        "name": "Values",
+        "q1": 2.0,
+        "q3": 4.0
+       }
+      ],
+      "type": "box"
+     }
+    },
+    "params": {},
+    "title": "Single-group box plot",
+    "tolerance": 1e-09
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "values": [
+      [1, 2],
+      [3, 4],
+      [5, 6]
+     ]
+    },
+    "outputs": {
+     "chart": {
+      "groups": [
+       {
+        "max": 2.0,
+        "median": 1.5,
+        "min": 1.0,
+        "name": "Group 1",
+        "q1": 1.25,
+        "q3": 1.75
+       },
+       {
+        "max": 4.0,
+        "median": 3.5,
+        "min": 3.0,
+        "name": "Group 2",
+        "q1": 3.25,
+        "q3": 3.75
+       },
+       {
+        "max": 6.0,
+        "median": 5.5,
+        "min": 5.0,
+        "name": "Group 3",
+        "q1": 5.25,
+        "q3": 5.75
+       }
+      ],
+      "type": "box"
+     }
+    },
+    "params": {},
+    "title": "Multiple groups from a list of lists",
+    "tolerance": 1e-09
+   },
+   {
+    "error": "Values is empty.",
+    "facts": {},
+    "inputs": {
+     "values": []
+    },
+    "params": {},
+    "title": "Empty input fails clearly"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "BoxChart",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "boxplot",
+    "box",
+    "whisker",
+    "quartiles",
+    "distribution",
+    "plot",
+    "graph",
+    "chart"
+   ],
+   "class": "Display",
+   "description": "Summarizes each group with its median, quartiles, 1.5x IQR whiskers and outliers. Accepts a 1-D array or list, a 2-D array (one group per column), or a list of arrays/lists (one group per entry).",
+   "icon": "chart-arrows-vertical",
+   "name": "Box Plot",
+   "subclass": "Chart",
+   "summary": "Plot medians, quartiles, whiskers and outliers.",
+   "supersedes": [],
+   "tags": [
+    "chart",
+    "plot",
+    "boxplot",
+    "quartiles"
+   ],
+   "title": "Box Plot",
+   "version": null
+  },
+  "module": "weave_nodes_array::charts",
+  "native_kernel": null,
+  "ports": {
+   "inputs": [
+    {
+     "description": "1-D array or list, 2-D array (one group per column), or list of groups.",
+     "name": "values",
+     "required": true,
+     "type": "any"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Plain-JSON chart value matching the display.",
+     "name": "chart",
+     "streams": false,
+     "type": "any"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:2cd5c1c7227bea5d23d9e877b1fb9fb0f2c563aa60dc01dbdc7c38401afeeb68"
+  }
+ }
+]

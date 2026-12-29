@@ -44,7 +44,7 @@ fn saved_state_matches_the_v6_manifest() {
 fn every_kind_is_in_the_catalog() {
     let catalog = weave_nodes_array::catalog();
     let kinds = weave_nodes_array::kinds();
-    assert_eq!(kinds.len(), 32, "{kinds:?}");
+    assert_eq!(kinds.len(), 38, "{kinds:?}");
     for kind in kinds {
         let e = catalog.get(kind).unwrap_or_else(|| panic!("{kind} is not in the catalog"));
         assert_eq!(e.spec.class_name, kind);

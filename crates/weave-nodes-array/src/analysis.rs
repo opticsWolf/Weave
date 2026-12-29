@@ -193,13 +193,13 @@ impl Kernel for AdvancedStatistics {
 // --- histogram --------------------------------------------------------------
 
 /// The data of a histogram, as an array and as floats.
-struct Sample {
+pub(crate) struct Sample {
     nd: Nd,
     x: Vec<f64>,
 }
 
 impl Sample {
-    fn new(nd: Nd) -> Sample {
+    pub(crate) fn new(nd: Nd) -> Sample {
         let x = nd.to_f64();
         Sample { nd, x }
     }
@@ -399,7 +399,7 @@ fn rule_bins(
 
 /// `np.histogram(a, bins, range)`: the counts and the edges (`bins`: a
 /// rule name, or a bin count).
-fn histogram(
+pub(crate) fn histogram(
     s: &Sample,
     bins: Result<&str, usize>,
     range: Option<(f64, f64)>,
