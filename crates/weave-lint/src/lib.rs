@@ -1027,7 +1027,9 @@ fn state(cx: &mut Ctx<'_>) {
 const FOREIGN_PHRASES: &[(&str, &str)] = &[
     ("has no attribute", "has no attribute"),
     ("argument must be a string or a real number", "argument must be a string or a real number"),
-    ("object is not", "object is not"),
+    ("object is not callable", "object is not callable"),
+    ("object is not iterable", "object is not iterable"),
+    ("object is not subscriptable", "object is not subscriptable"),
     ("panicked at", "panicked at"),
     ("module 'numpy'", "module 'numpy'"),
     ("module \"numpy\"", "module \"numpy\""),
@@ -2302,11 +2304,13 @@ mod tests {
         d.examples = vec![
             json!({"error": "module 'numpy' has no attribute 'variance'"}),
             json!({"error": "float() argument must be a string or a real number, not 'list'"}),
+            json!({"error": "NoneType object is not callable"}),
+            json!({"error": "The selected object is not on the canvas."}),
             json!({"error": "Expected a number, got a list."}),
         ];
         d.state.signature = d.signature();
         let got: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL192").collect();
-        assert_eq!(got.len(), 2, "{got:#?}");
+        assert_eq!(got.len(), 3, "{got:#?}");
         assert!(got.iter().all(|f| f.severity == Severity::Warning));
     }
 
