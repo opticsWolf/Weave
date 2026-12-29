@@ -4,24 +4,26 @@
 //! `weave-lint-rust`: tier 3 for a Rust kernel crate.
 //!
 //! ```text
-//! weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--target-dir DIR]
+//! weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]
 //! ```
 //!
 //! Weave's rules over the crate's source, then Clippy's findings (unless
 //! `--no-clippy`). Lines as `location: severity rule [kind]: message`, or
 //! `{"tier": 3, "findings": [...]}` with `--json`. `--deny RULE` promotes
-//! matching findings to errors (repeatable). Exit status: 0 clean or
+//! matching findings to errors (repeatable). `--node-trait NAME` treats a
+//! custom trait like Weave's `Kernel` (repeatable). Exit status: 0 clean or
 //! info only, 1 warnings, 2 errors.
 
 use std::path::PathBuf;
 
-use weave_lint_rust::{clippy, lint_crate_report};
+use weave_lint_rust::{Options, clippy, lint_crate_report_with};
 
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut dir, mut plugin, mut as_json, mut no_clippy, mut target) =
         (None, String::new(), false, false, None);
     let mut denied: Vec<String> = Vec::new();
+    let mut node_traits: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--plugin" => plugin = args.next().unwrap_or_default(),
@@ -32,10 +34,15 @@ fn main() {
                     denied.push(rule);
                 }
             }
+            "--node-trait" => {
+                if let Some(name) = args.next() {
+                    node_traits.push(name);
+                }
+            }
             "--target-dir" => target = args.next().map(PathBuf::from),
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--target-dir DIR]"
+                    "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]"
                 );
                 std::process::exit(0)
             }
@@ -44,11 +51,12 @@ fn main() {
     }
     let Some(dir) = dir else {
         eprintln!(
-            "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--target-dir DIR]"
+            "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]"
         );
         std::process::exit(2)
     };
-    let report = lint_crate_report(&dir, &plugin);
+    let opts = Options { plugin: plugin.clone(), node_traits };
+    let report = lint_crate_report_with(&dir, &opts);
     let mut found = report.findings;
     for f in &mut found {
         if denied.iter().any(|r| r == &f.rule) {
@@ -63,15 +71,25 @@ fn main() {
     }
     if as_json {
         let list: Vec<_> = found.iter().map(|f| f.to_json()).collect();
-        println!("{}", serde_json::json!({"tier": 3, "nodes": report.nodes, "findings": list}));
+        println!(
+            "{}",
+            serde_json::json!({
+                "tier": 3,
+                "nodes": report.nodes,
+                "allowed": report.allowed,
+                "findings": list
+            })
+        );
     } else {
         for f in &found {
             let kind = f.kind.as_deref().map(|k| format!(" [{k}]")).unwrap_or_default();
             println!("{}: {} {}{kind}: {}", f.location, f.severity, f.rule, f.message);
         }
         let count = |s: &str| found.iter().filter(|f| f.severity == s).count();
+        let allowed_part =
+            if report.allowed > 0 { format!(", {} allowed", report.allowed) } else { String::new() };
         eprintln!(
-            "weave-lint-rust: {} node(s), {} error(s), {} warning(s), {} note(s)",
+            "weave-lint-rust: {} node(s), {} error(s), {} warning(s), {} note(s){allowed_part}",
             report.nodes,
             count("error"),
             count("warning"),

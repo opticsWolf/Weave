@@ -1012,8 +1012,9 @@ impl<C: Client> CanvasView<C> {
     }
 
     /// Group *uid*'s failure: each failed member's error, "Member: error",
-    /// a line each; and whether one of them waits for an edit.
-    pub fn group_error(&self, uid: &str) -> Option<(String, bool)> {
+    /// a line each; whether one of its real failures waits for an edit; and
+    /// whether every failed member is only a follow-up failure.
+    pub fn group_error(&self, uid: &str) -> Option<(String, bool, bool)> {
         let g = self.layout.group(uid)?;
         let failed: Vec<_> =
             g.members.iter().filter_map(|u| self.graph.nodes.get(u)).filter(|n| n.error.is_some()).collect();
@@ -1025,7 +1026,9 @@ impl<C: Client> CanvasView<C> {
             .map(|n| format!("{}: {}", n.title, n.error.as_deref().unwrap_or_default()))
             .collect::<Vec<_>>()
             .join("\n");
-        Some((text, failed.iter().any(|n| n.waiting)))
+        let upstream = failed.iter().all(|n| n.error_upstream);
+        let waiting = failed.iter().any(|n| n.waiting && !n.error_upstream);
+        Some((text, waiting, upstream))
     }
 
     /// Group *uid*'s state slider: every member to the state after the

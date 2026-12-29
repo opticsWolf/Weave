@@ -168,6 +168,28 @@ fn value_text(v: &Value) -> String {
     }
 }
 
+fn type_article(name: &str) -> String {
+    let article = match name.chars().next().map(|c| c.to_ascii_lowercase()) {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
+    };
+    format!("{article} {name}")
+}
+
+fn plain_type_with_article(v: &Value) -> String {
+    match v {
+        Value::None => "an empty value".into(),
+        Value::Bool(_) => "a true/false value".into(),
+        Value::Int(_) | Value::Float(_) => "a number".into(),
+        Value::Str(_) => "text".into(),
+        Value::List(_) => "a list".into(),
+        Value::Map(_) => "a dictionary".into(),
+        Value::Bytes(_) => "bytes".into(),
+        Value::Array(_) => "an array".into(),
+        Value::Opaque(o) => type_article(&o.type_name()),
+    }
+}
+
 /// Parse a value as a floating-point number (kept for callers such as `weave-stdlib`).
 pub fn py_float(v: &Value) -> Result<f64, String> {
     match v {
@@ -175,17 +197,15 @@ pub fn py_float(v: &Value) -> Result<f64, String> {
         Value::Int(i) => Ok(*i as f64),
         Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
         Value::Opaque(_) => match v.native() {
-            Value::Opaque(o) => {
-                Err(format!("float() argument must be a string or a real number, not '{}'", o.type_name()))
-            }
+            Value::Opaque(o) => Err(format!("Value must be a number, got {}.", type_article(&o.type_name()))),
             native => py_float(&native),
         },
         Value::Str(s) => s
             .trim()
             .replace('_', "")
             .parse::<f64>()
-            .map_err(|_| format!("could not convert string to float: '{s}'")),
-        other => Err(format!("float() argument must be a string or a real number, not '{}'", other.kind())),
+            .map_err(|_| format!("Value must be a number, got '{s}'.")),
+        other => Err(format!("Value must be a number, got {}.", plain_type_with_article(other))),
     }
 }
 

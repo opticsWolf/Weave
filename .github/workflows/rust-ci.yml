@@ -162,7 +162,7 @@ jobs:
           for crate in crates/weave-core crates/weave-stdlib crates/weave-nodes-array crates/weave-nodes-table crates/weave-provider; do
             echo "::group::weave-lint-rust $crate"
             set +e
-            cargo run -q -p weave-lint-rust --bin weave-lint-rust -- --no-clippy --deny WL518 "$crate"
+            cargo run -q -p weave-lint-rust --bin weave-lint-rust -- --no-clippy --deny WL518 --deny WL519 --deny WL550 --deny WL551 "$crate"
             rc=$?
             set -e
             echo "::endgroup::"

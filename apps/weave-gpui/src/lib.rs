@@ -1215,6 +1215,20 @@ impl WeaveWindow {
                     let r = self.canvas.sync();
                     report(&mut self.status, r);
                 }
+                C::FocusNode(uid) => {
+                    if self.canvas.graph.nodes.contains_key(&uid) {
+                        self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+                        self.canvas.raise_selected(&uid);
+                        let screen = self.cards.screen();
+                        match self.canvas.layout.node(&uid).map(|b| b.rect) {
+                            Some(rect) => self
+                                .canvas
+                                .center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen),
+                            None => self.canvas.focus_selection(screen),
+                        }
+                        self.canvas.generation += 1;
+                    }
+                }
                 C::RememberPath { uid, name, path } if !path.trim().is_empty() => {
                     let r = self.canvas.remember_path(&uid, &name, &path);
                     report(&mut self.status, r);
