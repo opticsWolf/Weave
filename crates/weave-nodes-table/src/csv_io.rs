@@ -2674,9 +2674,7 @@ pub fn write_csv(
         }
 
         w.flush().map_err(|e| format!("Could not finish writing {}: {e}", file_name(path)))?;
-        let inner =
-            w.into_inner().map_err(|e| format!("Could not finish writing {}: {e}", file_name(path)))?;
-        let _ = inner;
+        drop(w);
         if let Some(c) = ctx {
             c.progress(100);
         }

@@ -17,6 +17,7 @@ lace-markdown = { workspace = true, default-features = false }
 # frontmatter; raw HTML stays escaped. Same version as Lace in Cargo.lock.
 mordant = { version = "0.13.0", default-features = false, features = ["std", "html-entities", "footnotes", "meta"] }
 serde_json.workspace = true
+unicode-segmentation = "1.13.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 encoding_rs = "0.8"

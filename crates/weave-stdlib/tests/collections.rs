@@ -71,6 +71,7 @@ struct FakeTable {
     columns: Vec<String>,
     dtypes: Vec<String>,
     rows: Vec<Vec<String>>,
+    nulls: Vec<Vec<bool>>,
 }
 
 impl Table for FakeTable {
@@ -85,6 +86,9 @@ impl Table for FakeTable {
     }
     fn cell_text(&self, row: usize, col: usize) -> String {
         self.rows[row][col].clone()
+    }
+    fn is_null(&self, row: usize, col: usize) -> bool {
+        self.nulls.get(row).and_then(|r| r.get(col)).copied().unwrap_or(false)
     }
 }
 
@@ -310,9 +314,11 @@ fn sort_list_covers_exact_numbers_nan_natural_case_stability_and_dicts() {
     // Mixed kinds error names both.
     let err = run_err("SortList", &[("list", Value::list(vec![Value::Int(1), Value::str("a")]))]);
     assert!(err.contains("number") && err.contains("text"), "{err}");
-    // Bool cannot be sorted.
-    let err = run_err("SortList", &[("list", Value::list(vec![Value::Bool(true), Value::Bool(false)]))]);
-    assert!(err.contains("true/false"), "{err}");
+    // Bool sorts false before true; mixed bool + int errors naming both.
+    let (o, _) = run("SortList", &[("list", Value::list(vec![Value::Bool(true), Value::Bool(false)]))]);
+    assert_eq!(o["list"], Value::list(vec![Value::Bool(false), Value::Bool(true)]));
+    let err = run_err("SortList", &[("list", Value::list(vec![Value::Bool(true), Value::Int(1)]))]);
+    assert!(err.contains("true/false") && err.contains("number"), "{err}");
     // Dicts with Sort by, missing key last in both directions, stable ties.
     let rows = Value::list(vec![
         make_map(&[("id", Value::Int(1)), ("v", Value::Int(2))]),
@@ -459,7 +465,12 @@ fn reverse_join_unique_make_dict_and_keys() {
     // Duplicate slot name errors.
     let err = run_err(
         "MakeDictionary",
-        &[("count", Value::Int(2)), ("key_0", Value::str("x")), ("key_1", Value::str("x"))],
+        &[
+            ("count", Value::Int(2)),
+            ("key_0", Value::str("x")),
+            ("key_1", Value::str("x")),
+            ("value_0", Value::Int(1)),
+        ],
     );
     assert!(err.contains("Duplicate key"), "{err}");
     // keys + values mode errors on mismatch and duplicates.
@@ -569,16 +580,17 @@ fn write_json_formats_arrays_tables_errors_and_saves_only_on_save_now() {
         columns: vec!["id".into(), "score".into(), "ok".into(), "name".into()],
         dtypes: vec!["Int64".into(), "Float64".into(), "Boolean".into(), "String".into()],
         rows: vec![
-            vec!["1".into(), "2.5".into(), "True".into(), "Ada".into()],
+            vec!["1".into(), "2.5".into(), "True".into(), "null".into()],
             vec!["null".into(), "null".into(), "False".into(), "null".into()],
         ],
+        nulls: vec![vec![false, false, false, false], vec![true, true, false, true]],
     }));
     let (o, _) = run("WriteJson", &[("data", tbl), ("indent", Value::Int(0))]);
     let parsed: serde_json::Value = serde_json::from_str(o["text"].as_str().unwrap()).unwrap();
     assert_eq!(
         parsed,
         json!([
-            {"id": 1, "score": 2.5, "ok": true, "name": "Ada"},
+            {"id": 1, "score": 2.5, "ok": true, "name": "null"},
             {"id": null, "score": null, "ok": false, "name": null}
         ])
     );
@@ -667,6 +679,212 @@ fn all_collection_nodes_stop_when_cancelled() {
         let err = run_with(kind, inputs, &wired, true).unwrap_err();
         assert!(err.cancelled, "{kind} did not return cancelled error: {err:?}");
     }
+}
+
+#[test]
+fn review_fixes_cover_all_twelve_points() {
+    // 1. Read JSON non-ASCII performance: 2M-char Japanese string + 100k short Japanese strings.
+    let big_jp = format!("\"{}\"", "日".repeat(2_000_000));
+    let t0 = Instant::now();
+    let (o, _) = run("ReadJson", &[("text", Value::str(big_jp))]);
+    assert_eq!(o["data"].as_str().unwrap().chars().count(), 2_000_000);
+    assert!(t0.elapsed().as_secs() < 10, "2M Japanese string too slow: {:?}", t0.elapsed());
+
+    let many_jp = format!("[{}]", vec!["\"日本語\""; 100_000].join(","));
+    let t1 = Instant::now();
+    let (o, _) = run("ReadJson", &[("text", Value::str(many_jp))]);
+    let Value::List(jp_list) = &o["data"] else { panic!() };
+    assert_eq!(jp_list.len(), 100_000);
+    assert!(t1.elapsed().as_secs() < 10, "100k Japanese strings too slow: {:?}", t1.elapsed());
+
+    // 2. Error texts show whole UTF-8 characters.
+    let err = run_err("ReadJson", &[("text", Value::str("[1 日]"))]);
+    assert!(err.contains("found '日'"), "{err}");
+
+    // 3. Error texts shorten huge inputs.
+    let huge_int = "9".repeat(100_000);
+    let err = run_err("ReadJson", &[("text", Value::str(huge_int))]);
+    assert!(
+        err.chars().count() < 200 && err.contains('…'),
+        "error too long ({}): {}",
+        err.len(),
+        &err[..100.min(err.len())]
+    );
+
+    let huge_key = "k".repeat(1_000);
+    let err =
+        run_err("GetItem", &[("data", make_map(&[("a", Value::Int(1))])), ("key", Value::str(&huge_key))]);
+    assert!(err.chars().count() < 200 && err.contains('…'), "{err}");
+
+    let huge_path = "a.".repeat(500) + "b";
+    let err =
+        run_err("GetItem", &[("data", make_map(&[("a", Value::Int(1))])), ("path", Value::str(&huge_path))]);
+    assert!(err.chars().count() < 200 && err.contains('…'), "{err}");
+
+    let err = run_err(
+        "MakeDictionary",
+        &[
+            ("count", Value::Int(2)),
+            ("key_0", Value::str(&huge_key)),
+            ("key_1", Value::str(&huge_key)),
+            ("value_0", Value::Int(1)),
+        ],
+    );
+    assert!(err.chars().count() < 200 && err.contains('…'), "{err}");
+
+    // 4. SortList puts empty values last in both directions and counts them.
+    let (o, d) = run("SortList", &[("list", Value::list(vec![Value::Int(3), Value::None, Value::Int(1)]))]);
+    assert_eq!(o["list"], Value::list(vec![Value::Int(1), Value::Int(3), Value::None]));
+    assert!(status(&d).contains("1 empty last"), "{:?}", status(&d));
+    let (o, d) = run(
+        "SortList",
+        &[
+            ("list", Value::list(vec![Value::Int(3), Value::None, Value::Int(1)])),
+            ("order", Value::str("descending")),
+        ],
+    );
+    assert_eq!(o["list"], Value::list(vec![Value::Int(3), Value::Int(1), Value::None]));
+    assert!(status(&d).contains("1 empty last"), "{:?}", status(&d));
+
+    // Sort by with null value AND missing key both go last.
+    let rows = Value::list(vec![
+        make_map(&[("id", Value::Int(1)), ("a", Value::Int(2))]),
+        make_map(&[("id", Value::Int(2)), ("a", Value::None)]),
+        make_map(&[("id", Value::Int(3))]),
+        make_map(&[("id", Value::Int(4)), ("a", Value::Int(1))]),
+    ]);
+    let (o, d) = run("SortList", &[("list", rows), ("sort_by", Value::str("a"))]);
+    let ids: Vec<i64> = match &o["list"] {
+        Value::List(l) => l
+            .iter()
+            .map(|r| match r {
+                Value::Map(m) => match m["id"] {
+                    Value::Int(i) => i,
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            })
+            .collect(),
+        _ => panic!(),
+    };
+    assert_eq!(ids, vec![4, 1, 2, 3]);
+    assert!(
+        status(&d).contains("1 empty last") && status(&d).contains("1 missing 'a' last"),
+        "{:?}",
+        status(&d)
+    );
+
+    // 5. SortList bools with empty values.
+    let (o, _) = run(
+        "SortList",
+        &[
+            (
+                "list",
+                Value::list(vec![Value::Bool(true), Value::None, Value::Bool(false), Value::Bool(true)]),
+            ),
+            ("order", Value::str("descending")),
+        ],
+    );
+    assert_eq!(
+        o["list"],
+        Value::list(vec![Value::Bool(true), Value::Bool(true), Value::Bool(false), Value::None])
+    );
+
+    // 6. GetItem with default on empty intermediate path vs error naming empty part.
+    let with_null_user = make_map(&[("user", Value::None)]);
+    assert_eq!(
+        run(
+            "GetItem",
+            &[
+                ("data", with_null_user.clone()),
+                ("path", Value::str("user.name")),
+                ("default", Value::str("anon"))
+            ],
+        )
+        .0["value"],
+        Value::str("anon")
+    );
+    let err = run_err("GetItem", &[("data", with_null_user), ("path", Value::str("user.name"))]);
+    assert!(err.contains("'user' is empty"), "{err}");
+
+    // 7. ItemCount counts grapheme clusters (accented letter + family emoji = 2).
+    let text = "e\u{0301}👨‍👩‍👧‍👦";
+    assert_eq!(run("ItemCount", &[("data", Value::str(text))]).0["length"], Value::Int(2));
+
+    // 8. Wired None on key / value waits instead of erroring.
+    let (o, d) = run_with(
+        "GetItem",
+        &[("data", Value::list(vec![Value::Int(1)])), ("key", Value::None)],
+        &["data", "key"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(o["value"], Value::None);
+    assert_eq!(status(&d), "Waiting for key");
+
+    let (o, d) = run_with(
+        "SetItem",
+        &[("data", Value::list(vec![Value::Int(1)])), ("key", Value::None), ("value", Value::Int(2))],
+        &["data", "key", "value"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(o["data"], Value::None);
+    assert_eq!(status(&d), "Waiting for key");
+
+    let (o, d) = run_with(
+        "FilterList",
+        &[("list", Value::list(vec![Value::Int(1)])), ("value", Value::None)],
+        &["list", "value"],
+        false,
+    )
+    .unwrap();
+    assert_eq!(o["list"], Value::None);
+    assert_eq!(o["rejected"], Value::None);
+    assert_eq!(status(&d), "Waiting for value");
+
+    // 9. MakeDictionary waiting when nothing connected, partial status, empty key error.
+    let (o, d) = run_with("MakeDictionary", &[("count", Value::Int(2))], &[], false).unwrap();
+    assert_eq!(o["dict"], Value::None);
+    assert_eq!(status(&d), "Waiting for values");
+
+    let (o, d) = run(
+        "MakeDictionary",
+        &[
+            ("count", Value::Int(2)),
+            ("key_0", Value::str("a")),
+            ("key_1", Value::str("b")),
+            ("value_0", Value::Int(1)),
+        ],
+    );
+    assert_eq!(o["dict"], make_map(&[("a", Value::Int(1)), ("b", Value::None)]));
+    assert!(status(&d).contains("1 with no value"), "{:?}", status(&d));
+
+    let err = run_err(
+        "MakeDictionary",
+        &[
+            ("count", Value::Int(2)),
+            ("key_0", Value::str("a")),
+            ("key_1", Value::str("")),
+            ("value_0", Value::Int(1)),
+        ],
+    );
+    assert!(err.contains("Key 1") && err.contains("empty"), "{err}");
+
+    // 10. Strict bool_setting rejects arbitrary values.
+    let err = run_err(
+        "SortList",
+        &[("list", Value::list(vec![Value::Int(2), Value::Int(1)])), ("match_case", Value::str("maybe"))],
+    );
+    assert!(err.contains("Match case") && err.contains("true or false"), "{err}");
+    let err = run_err("WriteJson", &[("data", Value::Int(1)), ("sort_keys", Value::Int(1))]);
+    assert!(err.contains("Sort keys") && err.contains("true or false"), "{err}");
+
+    // 1b. ReadJson cancels inside a long string and long whitespace run.
+    let long_str = format!("\"{}\"", "日".repeat(20_000));
+    assert!(run_with("ReadJson", &[("text", Value::str(long_str))], &["text"], true).unwrap_err().cancelled);
+    let long_ws = format!("{}1", " ".repeat(20_000));
+    assert!(run_with("ReadJson", &[("text", Value::str(long_ws))], &["text"], true).unwrap_err().cancelled);
 }
 
 /// One-million-entry benchmark/stress test. Run explicitly with:

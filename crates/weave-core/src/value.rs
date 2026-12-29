@@ -50,6 +50,11 @@ pub trait Table {
     fn dtypes(&self) -> Vec<String>;
     /// The cell at *row*, *col* as the table view shows it.
     fn cell_text(&self, row: usize, col: usize) -> String;
+    /// Whether the cell at *row*, *col* is missing (empty / `null`).
+    /// Defaults to checking whether `cell_text` equals `"null"`.
+    fn is_null(&self, row: usize, col: usize) -> bool {
+        self.cell_text(row, col) == "null"
+    }
 }
 
 /// A value on a wire, in a cache or in a parameter.

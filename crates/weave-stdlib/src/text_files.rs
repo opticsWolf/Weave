@@ -5,6 +5,7 @@
 //! text, with universal newlines and selectable encodings.
 
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -144,13 +145,14 @@ where
     result
 }
 
-/// `path.write_text(text, encoding="utf-8")`, after making its folder.
+/// `path.write_text(text, encoding="utf-8")`, written atomically via a
+/// temporary file beside the target and moved into place.
 pub(crate) fn write_text(path: &PyPath, text: &str) -> Result<(), String> {
     let name = path.to_string();
-    let parent = path.parent().to_string();
-    std::fs::create_dir_all(&parent).map_err(|e| os_error(&e, &parent))?;
     let body = if cfg!(windows) { text.replace('\n', "\r\n") } else { text.to_string() };
-    std::fs::write(&name, body).map_err(|e| os_error(&e, &name))
+    write_atomic(Path::new(&name), "txt", |file| {
+        file.write_all(body.as_bytes()).map_err(|e| os_error(&e, &name))
+    })
 }
 
 /// `f"{n:,}"`.

@@ -244,6 +244,23 @@ pub fn str(v: &Value) -> String {
     }
 }
 
+/// Maximum length of user-supplied text quoted in an error message.
+pub(crate) const ERROR_TEXT_LIMIT: usize = 80;
+
+/// Shorten *s* to at most *max_chars* Unicode scalar values, appending `…`
+/// when truncated so error messages never echo huge inputs verbatim.
+pub(crate) fn shorten(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_none() {
+        return head;
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = head.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

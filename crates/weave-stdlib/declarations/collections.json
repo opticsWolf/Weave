@@ -129,7 +129,7 @@
    "title": "Get Item",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "GetItem",
   "ports": {
    "inputs": [
@@ -277,7 +277,7 @@
    "title": "Set Item",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "SetItem",
   "ports": {
    "inputs": [
@@ -403,7 +403,7 @@
     "number of items"
    ],
    "class": "List",
-   "description": "Returns the number of elements in a list, entries in a dictionary, or Unicode characters in text. Empty containers return 0.",
+   "description": "Returns the number of elements in a list, entries in a dictionary, or visible characters (grapheme clusters) in text, matching Text Length. Use Text Length for other units such as code points or bytes. Empty containers return 0.",
    "icon": "ruler-measure-2",
    "name": "Length",
    "subclass": "Measure",
@@ -420,7 +420,7 @@
    "title": "Length",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "ItemCount",
   "ports": {
    "inputs": [
@@ -433,7 +433,7 @@
    ],
    "outputs": [
     {
-     "description": "Number of items, entries, or Unicode characters.",
+     "description": "Number of items, entries, or visible characters (grapheme clusters).",
      "name": "length",
      "streams": false,
      "type": "int"
@@ -636,7 +636,7 @@
     "sort by"
    ],
    "class": "List",
-   "description": "Stably sorts a list ascending or descending. Numbers compare by exact value (integers and floats together, large integers exact, NaN last in both directions). Text uses Unicode order with optional case folding and natural number ordering (file2 before file10). Set Sort by to sort a list of dictionaries by a key; entries missing the key go last.",
+   "description": "Stably sorts a list ascending or descending. Numbers compare by exact value (integers and floats together, large integers exact, NaN last in both directions). Text uses Unicode order with optional case folding and natural number ordering (file2 before file10). True/false values sort false before true. Empty values go last in both directions and are counted in the status. Set Sort by to sort a list of dictionaries by a key; entries missing the key or with empty values go last.",
    "icon": "chart-arrows-vertical",
    "name": "Sort",
    "subclass": "Transform",
@@ -653,7 +653,7 @@
    "title": "Sort",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "SortList",
   "ports": {
    "inputs": [
@@ -906,6 +906,17 @@
     },
     "title": "1 matches 1.0 while true stays rejected",
     "tolerance": 1e-09
+   },
+   {
+    "error": "List must be a list, got text.",
+    "facts": {},
+    "inputs": {
+     "list": "not a list",
+     "value": "a"
+    },
+    "params": {},
+    "title": "Non-list input errors",
+    "tolerance": 1e-09
    }
   ],
   "execution": "threaded",
@@ -938,7 +949,7 @@
    "title": "Filter",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "FilterList",
   "ports": {
    "inputs": [
@@ -1047,6 +1058,16 @@
     "params": {},
     "title": "Reverse text items",
     "tolerance": 1e-09
+   },
+   {
+    "error": "List must be a list, got a number.",
+    "facts": {},
+    "inputs": {
+     "list": 5
+    },
+    "params": {},
+    "title": "Non-list input errors",
+    "tolerance": 1e-09
    }
   ],
   "execution": "threaded",
@@ -1077,7 +1098,7 @@
    "title": "Reverse",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "ReverseList",
   "ports": {
    "inputs": [
@@ -1247,7 +1268,7 @@
    "title": "Join Lists",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "JoinLists",
   "ports": {
    "inputs": [],
@@ -1363,6 +1384,18 @@
     "params": {},
     "title": "Empty list gives empty outputs",
     "tolerance": 1e-09
+   },
+   {
+    "error": "List must be a list, got a dictionary.",
+    "facts": {},
+    "inputs": {
+     "list": {
+      "a": 1
+     }
+    },
+    "params": {},
+    "title": "Non-list input errors",
+    "tolerance": 1e-09
    }
   ],
   "execution": "threaded",
@@ -1396,7 +1429,7 @@
    "title": "Unique",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "UniqueItems",
   "ports": {
    "inputs": [
@@ -1570,7 +1603,7 @@
    "title": "Make Dictionary",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "MakeDictionary",
   "ports": {
    "inputs": [
@@ -1712,7 +1745,7 @@
    "title": "Keys",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "DictionaryKeys",
   "ports": {
    "inputs": [
@@ -1874,7 +1907,7 @@
    "title": "Read JSON",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "ReadJson",
   "ports": {
    "inputs": [
@@ -2089,7 +2122,7 @@
    "title": "Write JSON",
    "version": 1
   },
-  "module": "weave_stdlib::collections",
+  "module": "weave.library.collections",
   "native_kernel": "WriteJson",
   "ports": {
    "inputs": [

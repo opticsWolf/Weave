@@ -897,62 +897,62 @@
   "DictionaryKeys": {
    "declaration_signature": "sha256:2c295d7f31226500b7bece3a580205f6ea71fcc54a4c344c3f2522cf1c274745",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "FilterList": {
    "declaration_signature": "sha256:19c8f96e79b34dd4485d057f3525a3163d345448cbb577b7b97abf6aace87264",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "GetItem": {
    "declaration_signature": "sha256:0535a714c8ecb3aea5919783fe1c0b359f6e1bf365f209396bdcd6d7f97a4430",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "ItemCount": {
    "declaration_signature": "sha256:9caabf186789e28be3b41f2e83f31f99108f294523758d219d8c469887980e53",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "JoinLists": {
    "declaration_signature": "sha256:f88187ea9ddd53d5251161bb98862ca3315516dff3fd71aae6b30617dc4d6e78",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "MakeDictionary": {
    "declaration_signature": "sha256:3636f477e8ce10e8a25b954238060472c0fe1e4b29de6ac86b3e5ca07d5b10fe",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "ReadJson": {
    "declaration_signature": "sha256:b9e440b9345cf925738c955c00a6d018781bbba0e17c403e0ef4d7bd83b116cc",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "ReverseList": {
    "declaration_signature": "sha256:9d61b7fd056383459e28a970bb668294a82092e6b553a110a32a4315e81f8323",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "SetItem": {
    "declaration_signature": "sha256:8498fe28bcf5c9d36c897a84280910f3ee85bc96643d1880a6f7ebfb29938f9b",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "SortList": {
    "declaration_signature": "sha256:a035adff85505a9553b76bf2ea705bbcfcf25273a44814ca8810d2265cf5b049",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "UniqueItems": {
    "declaration_signature": "sha256:1e0d72951d2e75173cb93480cbf88b685f767152c28c57a8ccf9aeac4fce4ffc",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   },
   "WriteJson": {
    "declaration_signature": "sha256:d5f42ef691fa1e3cc392cfcd3e96c46ab6cd55b738291e81f3bbd3ad05228be6",
    "state_api": 2,
-   "suite": "weave_stdlib::collections"
+   "suite": "weave.library.collections"
   }
  },
  "version": 2,

@@ -46,6 +46,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use serde_json::{Value as Json, json};
+use unicode_segmentation::UnicodeSegmentation;
 use weave_array::{Array, DType};
 use weave_core::kernels::Entry;
 use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
@@ -87,14 +88,21 @@ fn is_missing(inputs: &ValueMap, name: &str) -> bool {
     inputs.get(name).is_none_or(Value::is_none)
 }
 
-/// A boolean setting from a `bool` value or `"true"` / `"false"` token.
-fn bool_setting(inputs: &ValueMap, name: &str, default: bool) -> bool {
+/// Shorten user-supplied text for error messages using the shared helper in `py`.
+fn short(s: &str) -> String {
+    py::shorten(s, py::ERROR_TEXT_LIMIT)
+}
+
+/// Strict boolean setting parser (matches G1's `logic.rs`), naming *label* on error.
+fn bool_setting(inputs: &ValueMap, name: &str, label: &str, default: bool) -> Result<bool, KernelError> {
     match inputs.get(name) {
-        None => default,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Str(s)) if s.eq_ignore_ascii_case("true") => true,
-        Some(Value::Str(s)) if s.eq_ignore_ascii_case("false") => false,
-        Some(other) => py::truthy(other),
+        None | Some(Value::None) => Ok(default),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(Value::Str(s)) if s.trim().eq_ignore_ascii_case("true") => Ok(true),
+        Some(Value::Str(s)) if s.trim().eq_ignore_ascii_case("false") => Ok(false),
+        Some(other) => {
+            Err(err(format!("{label} must be true or false, got {}.", type_with_article_for_error(other))))
+        }
     }
 }
 
@@ -168,19 +176,17 @@ fn index_range_error(idx: i64, len: usize, allow_end: bool) -> String {
 }
 
 fn missing_key_error(key: &str, map: &IndexMap<String, Value>) -> String {
+    let key_s = short(key);
     if map.is_empty() {
-        return format!("Key '{}' not found. The dictionary is empty.", key);
+        return format!("Key '{key_s}' not found. The dictionary is empty.");
     }
     let total = map.len();
-    let shown: Vec<&str> = map.keys().take(MAX_LISTED_KEYS).map(String::as_str).collect();
+    let shown: Vec<String> = map.keys().take(MAX_LISTED_KEYS).map(|k| short(k)).collect();
+    let keys_text = short(&shown.join(", "));
     if total <= MAX_LISTED_KEYS {
-        format!("Key '{}' not found. Available keys: {}.", key, shown.join(", "))
+        format!("Key '{key_s}' not found. Available keys: {keys_text}.")
     } else {
-        format!(
-            "Key '{}' not found. Available keys (first {MAX_LISTED_KEYS} of {total}): {}.",
-            key,
-            shown.join(", ")
-        )
+        format!("Key '{key_s}' not found. Available keys (first {MAX_LISTED_KEYS} of {total}): {keys_text}.")
     }
 }
 
@@ -418,6 +424,7 @@ enum PathStep {
 
 /// Parse a path such as `users[0].name`, `a\.b[1]`, or `["first.name"][-1]`.
 fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
+    let label = short(input);
     let mut steps = Vec::new();
     let mut chars = input.chars().peekable();
     let mut expect_segment = true;
@@ -426,7 +433,7 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
         match c {
             '.' => {
                 if expect_segment {
-                    return Err(format!("Path '{input}' has an empty segment near '.'."));
+                    return Err(format!("Path '{label}' has an empty segment near '.'."));
                 }
                 chars.next();
                 expect_segment = true;
@@ -434,7 +441,7 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
             '[' => {
                 chars.next();
                 match chars.peek().copied() {
-                    None => return Err(format!("Path '{input}' has an unclosed '['.")),
+                    None => return Err(format!("Path '{label}' has an unclosed '['.")),
                     Some(quote @ ('"' | '\'')) => {
                         chars.next();
                         let mut key = String::new();
@@ -442,7 +449,7 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
                         while let Some(ch) = chars.next() {
                             if ch == '\\' {
                                 let Some(esc) = chars.next() else {
-                                    return Err(format!("Path '{input}' ends with an unfinished escape."));
+                                    return Err(format!("Path '{label}' ends with an unfinished escape."));
                                 };
                                 match esc {
                                     'n' => key.push('\n'),
@@ -458,10 +465,10 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
                             }
                         }
                         if !closed {
-                            return Err(format!("Path '{input}' has an unclosed quoted key."));
+                            return Err(format!("Path '{label}' has an unclosed quoted key."));
                         }
                         if chars.next() != Some(']') {
-                            return Err(format!("Path '{input}' is missing ']' after quoted key."));
+                            return Err(format!("Path '{label}' is missing ']' after quoted key."));
                         }
                         steps.push(PathStep::Key(key));
                     }
@@ -476,11 +483,12 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
                             num.push(ch);
                         }
                         if !closed {
-                            return Err(format!("Path '{input}' has an unclosed '['."));
+                            return Err(format!("Path '{label}' has an unclosed '['."));
                         }
                         let idx = num.trim().parse::<i64>().map_err(|_| {
+                            let ns = short(&num);
                             format!(
-                                "Path '{input}' has invalid list position '{num}'. Use a whole number like [0] or quotes like [\"{num}\"]."
+                                "Path '{label}' has invalid list position '{ns}'. Use a whole number like [0] or quotes like [\"{ns}\"]."
                             )
                         })?;
                         steps.push(PathStep::Index(idx));
@@ -489,11 +497,11 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
                 expect_segment = false;
             }
             ']' => {
-                return Err(format!("Path '{input}' has an unexpected ']'."));
+                return Err(format!("Path '{label}' has an unexpected ']'."));
             }
             _ => {
                 if !expect_segment {
-                    return Err(format!("Path '{input}' is missing '.' before '{c}'."));
+                    return Err(format!("Path '{label}' is missing '.' before '{c}'."));
                 }
                 let mut key = String::new();
                 while let Some(&ch) = chars.peek() {
@@ -502,7 +510,7 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
                         '\\' => {
                             chars.next();
                             let Some(esc) = chars.next() else {
-                                return Err(format!("Path '{input}' ends with an unfinished escape."));
+                                return Err(format!("Path '{label}' ends with an unfinished escape."));
                             };
                             key.push(esc);
                         }
@@ -513,7 +521,7 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
                     }
                 }
                 if key.is_empty() {
-                    return Err(format!("Path '{input}' has an empty key segment."));
+                    return Err(format!("Path '{label}' has an empty key segment."));
                 }
                 steps.push(PathStep::Key(key));
                 expect_segment = false;
@@ -522,9 +530,22 @@ fn parse_path(input: &str) -> Result<Vec<PathStep>, String> {
     }
 
     if expect_segment && !steps.is_empty() {
-        return Err(format!("Path '{input}' cannot end with '.'."));
+        return Err(format!("Path '{label}' cannot end with '.'."));
     }
     Ok(steps)
+}
+
+fn format_path_step(prefix: &str, step: &PathStep) -> String {
+    match step {
+        PathStep::Index(i) => format!("{prefix}[{i}]"),
+        PathStep::Key(k) => {
+            if prefix.is_empty() {
+                k.clone()
+            } else {
+                format!("{prefix}.{k}")
+            }
+        }
+    }
 }
 
 // --- GetItem --------------------------------------------------------------
@@ -542,10 +563,10 @@ impl Kernel for GetItem {
             return out([("value", Value::None)]);
         }
         let path_str = text_setting(inputs, "path");
+        let path_label = short(&path_str);
         let has_path = !path_str.is_empty();
-        let key_wired = ctx.is_input_wired("key");
         let key_val = get(inputs, "key");
-        let has_key = key_wired || !key_val.is_none();
+        let has_key = !key_val.is_none();
         let has_default = ctx.is_input_wired("default") || !get(inputs, "default").is_none();
         let default_val = get_or(inputs, "default", Value::None);
 
@@ -561,11 +582,20 @@ impl Kernel for GetItem {
         if has_path {
             let steps = parse_path(&path_str).map_err(err)?;
             let mut current = data.clone();
+            let mut traversed = String::new();
             for (step_i, step) in steps.iter().enumerate() {
                 if step_i.is_multiple_of(CANCEL_STEP) && ctx.is_cancelled() {
                     return Err(cancelled());
                 }
                 let inner = unwrap_native(&current);
+                if inner.is_none() {
+                    if has_default {
+                        ctx.display("status", "Used default");
+                        return out([("value", default_val)]);
+                    }
+                    let at = short(&traversed);
+                    return Err(err(format!("In Path '{path_label}': '{at}' is empty (no value).")));
+                }
                 match (inner, step) {
                     (Value::List(items), PathStep::Index(idx)) => {
                         match resolve_index(*idx, items.len(), false) {
@@ -576,7 +606,7 @@ impl Kernel for GetItem {
                                     return out([("value", default_val)]);
                                 }
                                 return Err(err(format!(
-                                    "In Path '{path_str}': {}",
+                                    "In Path '{path_label}': {}",
                                     index_range_error(*idx, items.len(), false)
                                 )));
                             }
@@ -589,26 +619,31 @@ impl Kernel for GetItem {
                                 ctx.display("status", "Used default");
                                 return out([("value", default_val)]);
                             }
-                            return Err(err(format!("In Path '{path_str}': {}", missing_key_error(k, &map))));
+                            return Err(err(format!(
+                                "In Path '{path_label}': {}",
+                                missing_key_error(k, &map)
+                            )));
                         }
                     },
                     (Value::List(_), PathStep::Key(k)) => {
+                        let ks = short(k);
                         return Err(err(format!(
-                            "In Path '{path_str}': key '{k}' cannot be used on a list. Use a whole number like [0]."
+                            "In Path '{path_label}': key '{ks}' cannot be used on a list. Use a whole number like [0]."
                         )));
                     }
                     (Value::Map(_), PathStep::Index(idx)) => {
                         return Err(err(format!(
-                            "In Path '{path_str}': position [{idx}] cannot be used on a dictionary. Use a text key."
+                            "In Path '{path_label}': position [{idx}] cannot be used on a dictionary. Use a text key."
                         )));
                     }
                     (other, _) => {
                         return Err(err(format!(
-                            "In Path '{path_str}': expected a list or dictionary, got {}.",
+                            "In Path '{path_label}': expected a list or dictionary, got {}.",
                             type_with_article_for_error(&other)
                         )));
                     }
                 }
+                traversed = format_path_step(&traversed, step);
             }
             ctx.display("status", "Found item");
             return out([("value", current)]);
@@ -640,7 +675,7 @@ impl Kernel for GetItem {
                 };
                 match map.get(&*k) {
                     Some(v) => {
-                        ctx.display("status", format!("Found '{k}'"));
+                        ctx.display("status", format!("Found '{}'", short(&k)));
                         out([("value", v.clone())])
                     }
                     None if has_default => {
@@ -672,7 +707,7 @@ impl Kernel for SetItem {
         if is_missing(inputs, "data") {
             missing.push("data");
         }
-        if is_missing(inputs, "key") && !ctx.is_input_wired("key") {
+        if is_missing(inputs, "key") {
             missing.push("key");
         }
         if is_missing(inputs, "value") && !ctx.is_input_wired("value") {
@@ -720,9 +755,10 @@ impl Kernel for SetItem {
                 }
                 let mut copy = (*map).clone();
                 let replaced = copy.insert(k.to_string(), val).is_some();
+                let ks = short(&k);
                 ctx.display(
                     "status",
-                    if replaced { format!("Updated '{k}'") } else { format!("Added '{k}'") },
+                    if replaced { format!("Updated '{ks}'") } else { format!("Added '{ks}'") },
                 );
                 out([("data", Value::map(copy))])
             }
@@ -736,7 +772,7 @@ impl Kernel for SetItem {
 
 // --- ItemCount ------------------------------------------------------------
 
-/// `ItemCount` ("Length"): length of a list, dictionary, or text.
+/// `ItemCount` ("Length"): length of a list, dictionary, or text (grapheme clusters).
 #[derive(Default)]
 pub struct ItemCount;
 impl Kernel for ItemCount {
@@ -752,7 +788,7 @@ impl Kernel for ItemCount {
         let len = match &data {
             Value::List(items) => items.len(),
             Value::Map(map) => map.len(),
-            Value::Str(s) => s.chars().count(),
+            Value::Str(s) => s.graphemes(true).count(),
             other => {
                 return Err(err(format!(
                     "Data must be a list, dictionary, or text, got {}.",
@@ -771,6 +807,17 @@ impl Kernel for ItemCount {
 enum SortKind {
     Number,
     Text,
+    Bool,
+}
+
+impl SortKind {
+    fn label(self) -> &'static str {
+        match self {
+            SortKind::Number => "a number",
+            SortKind::Text => "text",
+            SortKind::Bool => "a true/false value",
+        }
+    }
 }
 
 /// `SortList` ("Sort"): stable sort for numbers or text (or dicts by `Sort by`).
@@ -793,11 +840,12 @@ impl Kernel for SortList {
         let descending = match order.as_str() {
             "" | "ascending" => false,
             "descending" => true,
-            other => return Err(err(format!("Unknown sort order: '{other}'."))),
+            other => return Err(err(format!("Unknown sort order: '{}'.", short(other)))),
         };
-        let match_case = bool_setting(inputs, "match_case", true);
-        let natural = bool_setting(inputs, "natural_numbers", false);
+        let match_case = bool_setting(inputs, "match_case", "Match case", true)?;
+        let natural = bool_setting(inputs, "natural_numbers", "Numbers inside text by value", false)?;
         let sort_by = text_setting(inputs, "sort_by");
+        let sort_by_label = short(&sort_by);
 
         if items.len() <= 1 {
             let n = items.len();
@@ -805,12 +853,13 @@ impl Kernel for SortList {
             return out([("list", Value::List(items))]);
         }
 
-        let mut kind: Option<(SortKind, String)> = None;
+        let mut kind: Option<SortKind> = None;
         let mut nums: Vec<(Num, usize)> = Vec::new();
-        let mut texts: Vec<(usize, usize)> = Vec::new(); // (item index, unused placeholder) -> keep Value lookup fast
+        let mut texts: Vec<(Arc<str>, usize)> = Vec::new();
+        let mut bools: Vec<(bool, usize)> = Vec::new();
         let mut nans: Vec<usize> = Vec::new();
-        let mut missing: Vec<usize> = Vec::new();
-        let mut text_keys: Vec<Arc<str>> = Vec::new();
+        let mut empties: Vec<usize> = Vec::new();
+        let mut missing_keys: Vec<usize> = Vec::new();
 
         for (i, item) in items.iter().enumerate() {
             if i.is_multiple_of(CANCEL_STEP) && ctx.is_cancelled() {
@@ -822,32 +871,39 @@ impl Kernel for SortList {
                 let inner = unwrap_native(item);
                 let Value::Map(m) = inner else {
                     return Err(err(format!(
-                        "Sort by '{sort_by}' requires a list of dictionaries, got {}.",
+                        "Sort by '{sort_by_label}' requires a list of dictionaries, got {}.",
                         type_with_article_for_error(&inner)
                     )));
                 };
                 match m.get(&sort_by) {
                     Some(v) => unwrap_native(v),
                     None => {
-                        missing.push(i);
+                        missing_keys.push(i);
                         continue;
                     }
                 }
             };
 
             match target {
+                Value::None => {
+                    empties.push(i);
+                }
                 Value::Int(n) => {
-                    if let Some((SortKind::Text, ref prev)) = kind {
-                        return Err(err(format!("Cannot sort {prev} and a number together.")));
+                    if let Some(prev) = kind
+                        && prev != SortKind::Number
+                    {
+                        return Err(err(format!("Cannot sort {} and a number together.", prev.label())));
                     }
-                    kind.get_or_insert((SortKind::Number, "a number".into()));
+                    kind = Some(SortKind::Number);
                     nums.push((Num::Int(n), i));
                 }
                 Value::Float(f) => {
-                    if let Some((SortKind::Text, ref prev)) = kind {
-                        return Err(err(format!("Cannot sort {prev} and a number together.")));
+                    if let Some(prev) = kind
+                        && prev != SortKind::Number
+                    {
+                        return Err(err(format!("Cannot sort {} and a number together.", prev.label())));
                     }
-                    kind.get_or_insert((SortKind::Number, "a number".into()));
+                    kind = Some(SortKind::Number);
                     if f.is_nan() {
                         nans.push(i);
                     } else {
@@ -855,13 +911,25 @@ impl Kernel for SortList {
                     }
                 }
                 Value::Str(s) => {
-                    if let Some((SortKind::Number, ref prev)) = kind {
-                        return Err(err(format!("Cannot sort {prev} and text together.")));
+                    if let Some(prev) = kind
+                        && prev != SortKind::Text
+                    {
+                        return Err(err(format!("Cannot sort {} and text together.", prev.label())));
                     }
-                    kind.get_or_insert((SortKind::Text, "text".into()));
-                    let tid = text_keys.len();
-                    text_keys.push(s);
-                    texts.push((tid, i));
+                    kind = Some(SortKind::Text);
+                    texts.push((s, i));
+                }
+                Value::Bool(b) => {
+                    if let Some(prev) = kind
+                        && prev != SortKind::Bool
+                    {
+                        return Err(err(format!(
+                            "Cannot sort {} and a true/false value together.",
+                            prev.label()
+                        )));
+                    }
+                    kind = Some(SortKind::Bool);
+                    bools.push((b, i));
                 }
                 other => {
                     return Err(err(format!("Cannot sort {}.", type_with_article_for_error(&other))));
@@ -880,7 +948,7 @@ impl Kernel for SortList {
         };
 
         let mut sorted: Vec<Value> = Vec::with_capacity(items.len());
-        match kind.map(|(k, _)| k) {
+        match kind {
             Some(SortKind::Number) => {
                 nums.sort_by(|(a, _), (b, _)| {
                     if cancel_hit.get() {
@@ -901,13 +969,11 @@ impl Kernel for SortList {
                 }
             }
             Some(SortKind::Text) => {
-                texts.sort_by(|(ta, _), (tb, _)| {
+                texts.sort_by(|(a, _), (b, _)| {
                     if cancel_hit.get() {
                         return Ordering::Equal;
                     }
                     check_cancel();
-                    let a = &*text_keys[*ta];
-                    let b = &*text_keys[*tb];
                     let ord = if natural {
                         cmp_text_natural(a, b, match_case)
                     } else if match_case {
@@ -927,13 +993,35 @@ impl Kernel for SortList {
                     sorted.push(items[*idx].clone());
                 }
             }
+            Some(SortKind::Bool) => {
+                bools.sort_by(|(a, _), (b, _)| {
+                    if cancel_hit.get() {
+                        return Ordering::Equal;
+                    }
+                    check_cancel();
+                    let ord = a.cmp(b);
+                    if descending { ord.reverse() } else { ord }
+                });
+                if cancel_hit.get() || ctx.is_cancelled() {
+                    return Err(cancelled());
+                }
+                for (i, (_, idx)) in bools.iter().enumerate() {
+                    if i.is_multiple_of(CANCEL_STEP) && ctx.is_cancelled() {
+                        return Err(cancelled());
+                    }
+                    sorted.push(items[*idx].clone());
+                }
+            }
             None => {}
         }
 
         for idx in &nans {
             sorted.push(items[*idx].clone());
         }
-        for idx in &missing {
+        for idx in &empties {
+            sorted.push(items[*idx].clone());
+        }
+        for idx in &missing_keys {
             sorted.push(items[*idx].clone());
         }
 
@@ -941,8 +1029,11 @@ impl Kernel for SortList {
         if !nans.is_empty() {
             notes.push(format!("{} NaN last", thousands(nans.len())));
         }
-        if !missing.is_empty() {
-            notes.push(format!("{} missing '{sort_by}' last", thousands(missing.len())));
+        if !empties.is_empty() {
+            notes.push(format!("{} empty last", thousands(empties.len())));
+        }
+        if !missing_keys.is_empty() {
+            notes.push(format!("{} missing '{sort_by_label}' last", thousands(missing_keys.len())));
         }
         let status = if notes.is_empty() {
             format!("Sorted {} items", thousands(sorted.len()))
@@ -1008,7 +1099,7 @@ impl Kernel for FilterList {
         let op = match inputs.get("op") {
             None | Some(Value::None) => "equal".to_string(),
             Some(Value::Str(s)) => s.to_string(),
-            Some(other) => return Err(err(format!("Unknown comparison: '{}'.", py::str(other)))),
+            Some(other) => return Err(err(format!("Unknown comparison: '{}'.", short(&py::str(other))))),
         };
         let valid_op = matches!(
             op.as_str(),
@@ -1024,18 +1115,18 @@ impl Kernel for FilterList {
                 | "not_empty"
         );
         if !valid_op {
-            return Err(err(format!("Unknown comparison: '{op}'.")));
+            return Err(err(format!("Unknown comparison: '{}'.", short(&op))));
         }
 
         let need_value = op != "not_empty";
-        if need_value && is_missing(inputs, "value") && !ctx.is_input_wired("value") {
+        if need_value && is_missing(inputs, "value") {
             ctx.display("status", "Waiting for value");
             return out([("list", Value::None), ("rejected", Value::None)]);
         }
 
         let compare_val = get(inputs, "value");
         let compare_native = unwrap_native(compare_val);
-        let match_case = bool_setting(inputs, "match_case", true);
+        let match_case = bool_setting(inputs, "match_case", "Match case", true)?;
         let field = text_setting(inputs, "field");
 
         let mut kept = Vec::new();
@@ -1531,7 +1622,7 @@ impl Kernel for MakeDictionary {
                     )));
                 };
                 if map.contains_key(&*name) {
-                    return Err(err(format!("Duplicate key: '{name}'.")));
+                    return Err(err(format!("Duplicate key: '{}'.", short(&name))));
                 }
                 map.insert(name.to_string(), v.clone());
             }
@@ -1543,7 +1634,21 @@ impl Kernel for MakeDictionary {
         }
 
         let count = clamp_count(get(inputs, "count"), DICT_MIN, DICT_MAX, DICT_INITIAL);
+        if count == 0 {
+            ctx.display("status", "0 entries");
+            return out([("dict", Value::map(IndexMap::new()))]);
+        }
+        let any_value = (0..count).any(|i| {
+            let port = format!("value_{i}");
+            ctx.is_input_wired(&port) || !is_missing(inputs, &port)
+        });
+        if !any_value {
+            ctx.display("status", "Waiting for values");
+            return out([("dict", Value::None)]);
+        }
+
         let mut map = IndexMap::with_capacity(count as usize);
+        let mut empty_count = 0usize;
         for i in 0..count {
             let key_param = format!("key_{i}");
             let name = match inputs.get(&key_param) {
@@ -1551,16 +1656,22 @@ impl Kernel for MakeDictionary {
                 Some(other) if !other.is_none() => py::str(other),
                 _ => format!("key_{i}"),
             };
+            if name.is_empty() {
+                return Err(err(format!("Key {i} cannot be empty.")));
+            }
             if map.contains_key(&name) {
-                return Err(err(format!("Duplicate key: '{name}'.")));
+                return Err(err(format!("Duplicate key: '{}'.", short(&name))));
             }
             let val = get_or(inputs, &format!("value_{i}"), Value::None);
+            if val.is_none() {
+                empty_count += 1;
+            }
             map.insert(name, val);
         }
-        ctx.display(
-            "status",
-            if map.len() == 1 { "1 entry".into() } else { format!("{} entries", thousands(map.len())) },
-        );
+        let base =
+            if map.len() == 1 { "1 entry".into() } else { format!("{} entries", thousands(map.len())) };
+        let status = if empty_count > 0 { format!("{base} ({empty_count} with no value)") } else { base };
+        ctx.display("status", status);
         out([("dict", Value::map(map))])
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -1614,6 +1725,7 @@ enum JsonFrame {
 }
 
 struct JsonParser<'a> {
+    text: &'a str,
     bytes: &'a [u8],
     pos: usize,
     line: usize,
@@ -1627,6 +1739,7 @@ struct JsonParser<'a> {
 impl<'a> JsonParser<'a> {
     fn new(text: &'a str, ctx: &'a Context) -> Self {
         JsonParser {
+            text,
             bytes: text.as_bytes(),
             pos: 0,
             line: 1,
@@ -1648,6 +1761,10 @@ impl<'a> JsonParser<'a> {
 
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.pos).copied()
+    }
+
+    fn peek_char(&self) -> Option<char> {
+        self.text[self.pos..].chars().next()
     }
 
     fn advance(&mut self) -> Option<u8> {
@@ -1675,6 +1792,7 @@ impl<'a> JsonParser<'a> {
         while let Some(b) = self.peek() {
             match b {
                 b' ' | b'\t' | b'\r' | b'\n' => {
+                    self.tick()?;
                     self.advance();
                 }
                 b'/' => {
@@ -1773,14 +1891,15 @@ impl<'a> JsonParser<'a> {
                 }
                 Expect::ObjectKey => {
                     if self.peek() != Some(b'"') {
-                        return match self.peek() {
+                        return match self.peek_char() {
                             None => Err(self.error("expected a property name, found end of JSON.")),
-                            Some(b'}') => Err(self.error("trailing comma before '}'.")),
-                            Some(b'\'') => {
+                            Some('}') => Err(self.error("trailing comma before '}'.")),
+                            Some('\'') => {
                                 Err(self.error("JSON strings must use double quotes, not single quotes."))
                             }
-                            Some(c) => Err(self
-                                .error(format!("expected a quoted property name, found '{}'.", c as char))),
+                            Some(ch) => {
+                                Err(self.error(format!("expected a quoted property name, found '{ch}'.")))
+                            }
                         };
                     }
                     let key = self.parse_string()?;
@@ -1789,21 +1908,19 @@ impl<'a> JsonParser<'a> {
                     }
                     expect = Expect::ObjectColon;
                 }
-                Expect::ObjectColon => match self.peek() {
-                    Some(b':') => {
+                Expect::ObjectColon => match self.peek_char() {
+                    Some(':') => {
                         self.advance();
                         expect = Expect::Value;
                     }
                     None => return Err(self.error("expected ':' after property name, found end of JSON.")),
-                    Some(c) => {
-                        return Err(
-                            self.error(format!("expected ':' after property name, found '{}'.", c as char))
-                        );
+                    Some(ch) => {
+                        return Err(self.error(format!("expected ':' after property name, found '{ch}'.")));
                     }
                 },
                 Expect::AfterValue => match stack.last() {
-                    Some(JsonFrame::Array(_)) => match self.peek() {
-                        Some(b',') => {
+                    Some(JsonFrame::Array(_)) => match self.peek_char() {
+                        Some(',') => {
                             self.advance();
                             self.skip_ws()?;
                             if self.peek() == Some(b']') {
@@ -1811,7 +1928,7 @@ impl<'a> JsonParser<'a> {
                             }
                             expect = Expect::Value;
                         }
-                        Some(b']') => {
+                        Some(']') => {
                             self.advance();
                             let Some(JsonFrame::Array(items)) = stack.pop() else {
                                 return Err(self.error("unexpected ']'."));
@@ -1825,18 +1942,16 @@ impl<'a> JsonParser<'a> {
                             expect = Expect::AfterValue;
                         }
                         None => return Err(self.error("unclosed '['.")),
-                        Some(c) => {
-                            return Err(
-                                self.error(format!("expected ',' or ']' in list, found '{}'.", c as char))
-                            );
+                        Some(ch) => {
+                            return Err(self.error(format!("expected ',' or ']' in list, found '{ch}'.")));
                         }
                     },
-                    Some(JsonFrame::Object { .. }) => match self.peek() {
-                        Some(b',') => {
+                    Some(JsonFrame::Object { .. }) => match self.peek_char() {
+                        Some(',') => {
                             self.advance();
                             expect = Expect::ObjectKey;
                         }
-                        Some(b'}') => {
+                        Some('}') => {
                             self.advance();
                             let Some(JsonFrame::Object { map, .. }) = stack.pop() else {
                                 return Err(self.error("unexpected '}'."));
@@ -1850,10 +1965,8 @@ impl<'a> JsonParser<'a> {
                             expect = Expect::AfterValue;
                         }
                         None => return Err(self.error("unclosed '{'.")),
-                        Some(c) => {
-                            return Err(
-                                self.error(format!("expected ',' or '}}' in object, found '{}'.", c as char))
-                            );
+                        Some(ch) => {
+                            return Err(self.error(format!("expected ',' or '}}' in object, found '{ch}'.")));
                         }
                     },
                     None => break,
@@ -1862,8 +1975,8 @@ impl<'a> JsonParser<'a> {
         }
 
         self.skip_ws()?;
-        if let Some(b) = self.peek() {
-            return Err(self.error(format!("unexpected trailing character '{}'.", b as char)));
+        if let Some(ch) = self.peek_char() {
+            return Err(self.error(format!("unexpected trailing character '{ch}'.")));
         }
         let value = root.ok_or_else(|| self.error("unexpected end of JSON."))?;
         Ok((value, self.duplicate_keys, self.first_duplicate))
@@ -1902,7 +2015,10 @@ impl<'a> JsonParser<'a> {
             b'\'' => Err(self.error("JSON strings must use double quotes, not single quotes.")),
             b']' => Err(self.error("unexpected ']' (or trailing comma).")),
             b'}' => Err(self.error("unexpected '}' (or trailing comma).")),
-            _ => Err(self.error(format!("unexpected character '{}'.", b as char))),
+            _ => {
+                let ch = self.peek_char().unwrap_or(b as char);
+                Err(self.error(format!("unexpected character '{ch}'.")))
+            }
         }
     }
 
@@ -1980,25 +2096,43 @@ impl<'a> JsonParser<'a> {
                             }
                         }
                         other => {
-                            return Err(self.error(format!("invalid escape sequence '\\{}'.", other as char)));
+                            let ch = if other < 0x80 {
+                                other as char
+                            } else {
+                                self.pos -= 1;
+                                self.peek_char().unwrap_or(other as char)
+                            };
+                            return Err(self.error(format!("invalid escape sequence '\\{ch}'.")));
                         }
                     }
                 }
                 0x00..=0x1F => {
                     return Err(self.error("unescaped control character in string."));
                 }
-                0x20..=0x7F => {
-                    self.advance();
-                    out.push(b as char);
-                }
                 _ => {
-                    // Valid UTF-8 multi-byte sequence (input is `&str`).
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| self.error("invalid UTF-8 in string."))?;
-                    let ch = rest.chars().next().ok_or_else(|| self.error("unclosed string."))?;
-                    self.pos += ch.len_utf8();
-                    self.col += 1;
-                    out.push(ch);
+                    // Copy a whole run of plain UTF-8 characters (no `"`, `\`, or control char) at once.
+                    let run_start = self.pos;
+                    let mut chars_in_run = 0usize;
+                    while let Some(rb) = self.peek() {
+                        if rb == b'"' || rb == b'\\' || rb < 0x20 {
+                            break;
+                        }
+                        self.pos += 1;
+                        if !(0x80..0xC0).contains(&rb) {
+                            chars_in_run += 1;
+                        }
+                        if self.pos - run_start >= CANCEL_STEP {
+                            if self.ctx.is_cancelled() {
+                                return Err(cancelled());
+                            }
+                            // Only break on a UTF-8 character boundary.
+                            if self.peek().is_none_or(|next| !(0x80..0xC0).contains(&next)) {
+                                break;
+                            }
+                        }
+                    }
+                    self.col += chars_in_run;
+                    out.push_str(&self.text[run_start..self.pos]);
                 }
             }
         }
@@ -2080,21 +2214,26 @@ impl<'a> JsonParser<'a> {
             }
         }
 
-        let raw = std::str::from_utf8(&self.bytes[start..self.pos]).unwrap_or("");
+        let raw = &self.text[start..self.pos];
         if !is_float {
             match raw.parse::<i64>() {
                 Ok(i) => Ok(Value::Int(i)),
                 Err(_) => Err(err(format!(
-                    "Invalid JSON at line {start_line}, column {start_col}: integer '{raw}' is outside the 64-bit integer range."
+                    "Invalid JSON at line {start_line}, column {start_col}: integer '{}' is outside the 64-bit integer range.",
+                    short(raw)
                 ))),
             }
         } else {
             let f = raw.parse::<f64>().map_err(|_| {
-                err(format!("Invalid JSON at line {start_line}, column {start_col}: invalid number '{raw}'."))
+                err(format!(
+                    "Invalid JSON at line {start_line}, column {start_col}: invalid number '{}'.",
+                    short(raw)
+                ))
             })?;
             if !f.is_finite() {
                 return Err(err(format!(
-                    "Invalid JSON at line {start_line}, column {start_col}: number '{raw}' is too large for a 64-bit float."
+                    "Invalid JSON at line {start_line}, column {start_col}: number '{}' is too large for a 64-bit float.",
+                    short(raw)
                 )));
             }
             Ok(Value::Float(f))
@@ -2165,7 +2304,7 @@ impl Kernel for ReadJson {
 
         let (data, dup_count, first_dup) = JsonParser::new(source_text, ctx).parse()?;
         let status = if dup_count > 0 {
-            let example = first_dup.map(|k| format!(", e.g. '{k}'")).unwrap_or_default();
+            let example = first_dup.map(|k| format!(", e.g. '{}'", short(&k))).unwrap_or_default();
             let noun = if dup_count == 1 { "duplicate key" } else { "duplicate keys" };
             format!("Read JSON ({dup_count} {noun}; last value kept{example}).")
         } else {
@@ -2203,8 +2342,8 @@ impl<'a> JsonWriter<'a> {
         Ok(())
     }
 
-    fn place_label(path: &str) -> &str {
-        if path.is_empty() { "Value" } else { path }
+    fn place_label(path: &str) -> String {
+        if path.is_empty() { "Value".into() } else { short(path) }
     }
 
     fn child_key_path(parent: &str, key: &str) -> String {
@@ -2474,7 +2613,7 @@ impl<'a> JsonWriter<'a> {
                 let cell = table.cell_text(r, c);
                 let dtype = dtypes.get(c).map(String::as_str).unwrap_or("");
                 let cell_path = Self::child_key_path(&format!("{path}[{r}]"), col_name);
-                if cell == "null" {
+                if table.is_null(r, c) {
                     self.out.push_str("null");
                 } else if dtype.starts_with("Int") || dtype.starts_with("UInt") {
                     if let Ok(i) = cell.parse::<i64>() {
@@ -2543,8 +2682,9 @@ impl Kernel for WriteJson {
         let indent = py::int_for("Indentation", &get_or(inputs, "indent", Value::Int(2)))
             .map_err(err)?
             .clamp(0, 8) as usize;
-        let sort_keys = bool_setting(inputs, "sort_keys", false);
-        let escape_non_ascii = bool_setting(inputs, "escape_non_ascii", false);
+        let sort_keys = bool_setting(inputs, "sort_keys", "Sort keys", false)?;
+        let escape_non_ascii =
+            bool_setting(inputs, "escape_non_ascii", "Escape non-English characters", false)?;
 
         let mut writer = JsonWriter::new(indent, sort_keys, escape_non_ascii, ctx);
         writer.write_value(get(inputs, "data"), "", 0)?;
