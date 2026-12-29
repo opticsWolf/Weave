@@ -114,7 +114,7 @@ const ARRAY_SHAPE_KINDS: &[&str] = &[
 ];
 
 /// The same for `weave_nodes_table::structure`.
-const TABLE_SHAPE_KINDS: &[&str] = &["FilterRows", "SortRows", "RenameColumns"];
+const TABLE_SHAPE_KINDS: &[&str] = &["FilterRows", "SortRows", "RenameColumns", "AppendTables"];
 
 // --- the class table ---------------------------------------------------------
 

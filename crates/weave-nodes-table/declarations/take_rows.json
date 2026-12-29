@@ -1,0 +1,269 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "first",
+    "description": "Which rows to keep from the table.",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "options": [
+     {
+      "doc": "Keep the first N rows.",
+      "label": "First rows",
+      "value": "first"
+     },
+     {
+      "doc": "Keep the last N rows.",
+      "label": "Last rows",
+      "value": "last"
+     },
+     {
+      "doc": "Keep rows from start to end, counted from 1, both included.",
+      "label": "Row range",
+      "value": "range"
+     },
+     {
+      "doc": "Keep row 1, 1 + step, 1 + 2*step, and so on.",
+      "label": "Every n-th row",
+      "value": "every_nth"
+     },
+     {
+      "doc": "Keep N random rows without repetition, in their original order.",
+      "label": "Random rows",
+      "value": "random"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "int",
+    "default": 10,
+    "description": "Number of rows to take (0 returns an empty table with the same columns).",
+    "kind": "int",
+    "label": "Rows",
+    "maximum": 100000000,
+    "minimum": 0,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "first",
+      "last",
+      "random"
+     ]
+    },
+    "step": 1
+   },
+   {
+    "datatype": "int",
+    "default": 1,
+    "description": "First row to keep (counted from 1, included).",
+    "kind": "int",
+    "label": "Start row",
+    "maximum": 100000000,
+    "minimum": 1,
+    "name": "start",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "range"
+     ]
+    },
+    "step": 1
+   },
+   {
+    "datatype": "int",
+    "default": 10,
+    "description": "Last row to keep (counted from 1, included).",
+    "kind": "int",
+    "label": "End row",
+    "maximum": 100000000,
+    "minimum": 1,
+    "name": "end",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "range"
+     ]
+    },
+    "step": 1
+   },
+   {
+    "datatype": "int",
+    "default": 2,
+    "description": "Step between kept rows.",
+    "kind": "int",
+    "label": "Step",
+    "maximum": 100000000,
+    "minimum": 1,
+    "name": "step",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "every_nth"
+     ]
+    },
+    "step": 1
+   },
+   {
+    "datatype": "int",
+    "default": 0,
+    "description": "Seed for reproducible random sampling (same seed gives the same rows).",
+    "kind": "int",
+    "label": "Seed",
+    "maximum": 9007199254740991,
+    "minimum": 0,
+    "name": "seed",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "random"
+     ]
+    },
+    "step": 1
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Rows in and rows out.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "n": [10, 20, 30, 40]
+     }
+    },
+    "outputs": {
+     "table": {
+      "n": [20, 30]
+     }
+    },
+    "params": {
+     "mode": "range",
+     "start": 2,
+     "end": 3
+    },
+    "title": "Take rows 2 through 3 inclusive"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "n": [1, 2, 3, 4, 5]
+     }
+    },
+    "outputs": {
+     "table": {
+      "n": [1, 3, 5]
+     }
+    },
+    "params": {
+     "mode": "every_nth",
+     "step": 2
+    },
+    "title": "Take every second row"
+   },
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "n": [1, 2, 3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "n": []
+     }
+    },
+    "params": {
+     "mode": "first",
+     "count": 0
+    },
+    "title": "Take zero rows keeps the columns"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "TakeRows",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "head",
+    "tail",
+    "slice",
+    "sample",
+    "limit",
+    "rows"
+   ],
+   "class": "Table",
+   "description": "Keeps the first rows, last rows, a 1-based inclusive range, every n-th row, or a deterministic random sample without repetition, always in original row order.",
+   "icon": "filter",
+   "name": "Take Rows",
+   "subclass": "Transform",
+   "summary": "Keep a slice or random sample of rows.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "rows",
+    "slice",
+    "head",
+    "tail",
+    "sample"
+   ],
+   "title": "Take Rows",
+   "version": 1
+  },
+  "module": "weave_nodes_table::take_rows",
+  "native_kernel": "TakeRows",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to take rows from.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with the kept rows in their original order.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:d0c92c66db886116f13f23f421946c9d32b811f1e8a78a08030e28a6f4be6600"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

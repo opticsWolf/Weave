@@ -1,0 +1,244 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "default": 2,
+    "description": "Number of table inputs to show (2 to 8).",
+    "kind": "int",
+    "label": "Tables",
+    "maximum": 8,
+    "minimum": 2,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "datatype": "string",
+    "default": "fill",
+    "description": "How to handle columns that do not appear in every connected table.",
+    "kind": "choice",
+    "label": "Columns not in every table",
+    "name": "missing_columns",
+    "options": [
+     {
+      "doc": "Include every column and fill missing values where a table lacks it.",
+      "label": "Fill with missing",
+      "value": "fill"
+     },
+     {
+      "doc": "Stop with an error when the tables do not have the same columns.",
+      "label": "Stop with an error",
+      "value": "error"
+     },
+     {
+      "doc": "Keep only columns present in every connected table.",
+      "label": "Keep only common columns",
+      "value": "common"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "off",
+    "description": "Optionally add a column showing which table input each row came from.",
+    "kind": "choice",
+    "label": "Source column",
+    "name": "source_mode",
+    "options": [
+     {
+      "doc": "Do not add a source column.",
+      "label": "Off",
+      "value": "off"
+     },
+     {
+      "doc": "Add an Integer column with each table's visible input number (1, 2, ...).",
+      "label": "Table number",
+      "value": "number"
+     },
+     {
+      "doc": "Add a Text column with the label typed below for each input.",
+      "label": "Table name",
+      "value": "name"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "source",
+    "description": "Name of the optional source column.",
+    "kind": "text",
+    "label": "Source column name",
+    "name": "source_column",
+    "persisted": true,
+    "placeholder": "source",
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "source_mode",
+     "values": [
+      "number",
+      "name"
+     ]
+    }
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Number of tables appended and total rows.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "table_0": {
+      "id": [1, 2],
+      "x": [10, 20]
+     },
+     "table_1": {
+      "id": [3],
+      "y": [30]
+     }
+    },
+    "outputs": {
+     "table": {
+      "id": [1, 2, 3],
+      "x": [10, 20, null],
+      "y": [null, null, 30]
+     }
+    },
+    "params": {
+     "count": 2,
+     "missing_columns": "fill"
+    },
+    "title": "Append two tables filling missing columns"
+   },
+   {
+    "facts": {
+     "count": 3
+    },
+    "inputs": {
+     "table_0": {
+      "id": [1]
+     },
+     "table_2": {
+      "id": [3]
+     }
+    },
+    "outputs": {
+     "table": {
+      "id": [1, 3],
+      "source": [1, 3]
+     }
+    },
+    "params": {
+     "count": 3,
+     "source_mode": "number",
+     "source_column": "source"
+    },
+    "title": "Skip unconnected middle input and keep visible table numbers"
+   },
+   {
+    "error": "No common columns found across the tables to append.",
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "table_0": {
+      "a": [1]
+     },
+     "table_1": {
+      "b": [2]
+     }
+    },
+    "params": {
+     "count": 2,
+     "missing_columns": "common"
+    },
+    "title": "Common-only with no shared columns returns an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "AppendTables",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "append",
+    "concat",
+    "stack",
+    "union",
+    "combine tables"
+   ],
+   "class": "Table",
+   "description": "Stacks two to eight tables one below another, matching columns by name. Unconnected inputs are skipped while preserving the visible 1-based input numbers in messages and the optional source column.",
+   "icon": "table",
+   "name": "Append Tables",
+   "subclass": "Transform",
+   "summary": "Stack two to eight tables one below another.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "append",
+    "concat",
+    "union",
+    "reshape"
+   ],
+   "title": "Append Tables",
+   "version": 1
+  },
+  "module": "weave_nodes_table::append_tables",
+  "native_kernel": "AppendTables",
+  "ports": {
+   "inputs": [],
+   "outputs": [
+    {
+     "description": "Combined table.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:e0760f3704e282f7aa0d466b7e560a7d1eb5e482d639f08b3fe07e14d5158370"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 2,
+     "doc": "Number of table inputs (2 to 8).",
+     "from": "control:count",
+     "maximum": 8,
+     "minimum": 2,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates table_i inputs and name_i controls for i in 0..count."
+  }
+ }
+]

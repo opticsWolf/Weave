@@ -28,6 +28,7 @@ use weave_core::table::{
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
+pub mod append_tables;
 pub mod change_column_type;
 pub mod clean;
 pub mod csv_io;
@@ -44,8 +45,10 @@ pub mod reshape;
 pub mod select_columns;
 pub mod sort_rows;
 pub(crate) mod table_node;
+pub mod take_rows;
 
 const DECLARATIONS: &[&str] = &[
+    include_str!("../declarations/append_tables.json"),
     include_str!("../declarations/change_column_type.json"),
     include_str!("../declarations/csv.json"),
     include_str!("../declarations/describe_table.json"),
@@ -57,6 +60,7 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/select_columns.json"),
     include_str!("../declarations/sort_rows.json"),
     include_str!("../declarations/tableview.json"),
+    include_str!("../declarations/take_rows.json"),
 ];
 
 fn table() -> &'static HashMap<String, Arc<Declaration>> {
@@ -114,6 +118,8 @@ pub fn entries() -> Vec<Entry> {
     out.extend(missing_values::entries());
     out.extend(remove_duplicates::entries());
     out.extend(describe_table::entries());
+    out.extend(append_tables::entries());
+    out.extend(take_rows::entries());
     out.push(entry::<TableView>("TableView"));
     out
 }
@@ -124,6 +130,7 @@ pub fn structure(kind: &str, facts: &serde_json::Value) -> serde_json::Value {
         "FilterRows" => filter_rows::filter_structure(facts),
         "SortRows" => sort_rows::sort_structure(facts),
         "RenameColumns" => rename_columns::rename_structure(facts),
+        "AppendTables" => append_tables::append_structure(facts),
         _ => serde_json::json!({"inputs": [], "outputs": [], "controls": []}),
     }
 }

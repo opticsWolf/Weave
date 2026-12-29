@@ -59,6 +59,38 @@ pub(crate) fn clamped_count(inputs: &ValueMap, name: &str, min: i64, max: i64, i
     raw.clamp(min, max)
 }
 
+/// Read an integer parameter, rejecting wrong types or non-finite values with a
+/// clear message and clamping out-of-range finite integers into `[min, max]`.
+pub(crate) fn int_param_clamped(
+    inputs: &ValueMap,
+    name: &str,
+    min: i64,
+    max: i64,
+    default: i64,
+    label: &str,
+) -> Result<i64, KernelError> {
+    let raw = match inputs.get(name) {
+        None | Some(Value::None) => return Ok(default.clamp(min, max)),
+        Some(Value::Int(i)) => *i,
+        Some(Value::Float(f)) if f.is_finite() && f.fract() == 0.0 => {
+            if *f < min as f64 {
+                min
+            } else if *f > max as f64 {
+                max
+            } else {
+                *f as i64
+            }
+        }
+        Some(other) => {
+            return Err(KernelError::new(format!(
+                "{label} must be a whole number, got {}.",
+                py::type_with_article(other)
+            )));
+        }
+    };
+    Ok(raw.clamp(min, max))
+}
+
 /// Read a boolean flag parameter, defaulting to `false`.
 pub(crate) fn bool_param(inputs: &ValueMap, name: &str) -> bool {
     matches!(inputs.get(name), Some(Value::Bool(true)))
