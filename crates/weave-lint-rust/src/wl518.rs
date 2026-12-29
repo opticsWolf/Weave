@@ -17,45 +17,8 @@ use crate::ends_with;
 use crate::first_str_lit;
 use crate::index::path_segments;
 use crate::path_text;
+use crate::pattern::{cond_has_err_let, humanize_format, is_err_pattern};
 use crate::walk::{BlockSummary, Env, Scope, VoidDisplay, Walker};
-
-/// Turn a Rust format template into the text a person sees by replacing
-/// `{...}` placeholders with `...` and unescaping `{{` / `}}`.
-pub(crate) fn humanize_format(fmt: &str) -> String {
-    let mut out = String::with_capacity(fmt.len());
-    let mut chars = fmt.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '{' => {
-                if chars.peek() == Some(&'{') {
-                    chars.next();
-                    out.push('{');
-                } else {
-                    let mut depth = 1usize;
-                    for inner in chars.by_ref() {
-                        if inner == '{' {
-                            depth += 1;
-                        } else if inner == '}' {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                    }
-                    out.push_str("...");
-                }
-            }
-            '}' => {
-                if chars.peek() == Some(&'}') {
-                    chars.next();
-                }
-                out.push('}');
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 fn is_word_boundary(s: &str) -> bool {
     s.chars().next().is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
@@ -137,16 +100,6 @@ pub(crate) fn is_fallback_error_text(text: &str) -> bool {
         ]
         .iter()
         .any(|needle| lower.contains(needle))
-}
-
-pub(crate) fn is_err_pattern(pat: &syn::Pat) -> bool {
-    match pat {
-        syn::Pat::TupleStruct(ts) => ends_with(&path_text(&ts.path), "Err"),
-        syn::Pat::Path(p) => ends_with(&path_text(&p.path), "Err"),
-        syn::Pat::Paren(p) => is_err_pattern(&p.pat),
-        syn::Pat::Reference(r) => is_err_pattern(&r.pat),
-        _ => false,
-    }
 }
 
 struct FormatArgs {
@@ -498,7 +451,7 @@ pub(crate) fn eval_err_expr<'a>(
         syn::Expr::If(e) => {
             let mut res = ErrVal::default();
             let mut then_scope = scope.clone();
-            if crate::wl519::cond_has_err_let(&e.cond) {
+            if cond_has_err_let(&e.cond) {
                 then_scope.in_err_context = true;
             }
             res.merge(walker.eval_block_err(&e.then_branch, env, &then_scope));

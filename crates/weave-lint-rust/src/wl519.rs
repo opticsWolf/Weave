@@ -17,6 +17,7 @@
 use syn::spanned::Spanned;
 
 use crate::index::path_segments;
+use crate::pattern::unwrap_expr;
 use crate::walk::{Env, Scope, Walker};
 use crate::{ends_with, path_text};
 
@@ -91,17 +92,6 @@ const READ_PARSE_METHODS: &[&str] = &["read_to_string", "read_to_end", "read_exa
 const READ_PARSE_FN_TAILS: &[&str] =
     &["fs::read", "fs::read_to_string", "File::open", "from_str", "from_slice", "from_reader", "from_value"];
 
-fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
-    loop {
-        match expr {
-            syn::Expr::Paren(p) => expr = &p.expr,
-            syn::Expr::Group(g) => expr = &g.expr,
-            syn::Expr::Reference(r) => expr = &r.expr,
-            _ => return expr,
-        }
-    }
-}
-
 fn is_ignored_expr(expr: &syn::Expr) -> bool {
     match unwrap_expr(expr) {
         syn::Expr::MethodCall(m) => {
@@ -157,31 +147,6 @@ fn is_err_or_wild_pattern(pat: &syn::Pat) -> bool {
         syn::Pat::Paren(p) => is_err_or_wild_pattern(&p.pat),
         syn::Pat::Or(o) => o.cases.iter().any(is_err_or_wild_pattern),
         _ => false,
-    }
-}
-
-pub(crate) fn cond_has_err_let(cond: &syn::Expr) -> bool {
-    match unwrap_expr(cond) {
-        syn::Expr::Let(l) => crate::wl518::is_err_pattern(&l.pat),
-        syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => {
-            cond_has_err_let(&b.left) || cond_has_err_let(&b.right)
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn cond_err_let_var(cond: &syn::Expr) -> Option<String> {
-    match unwrap_expr(cond) {
-        syn::Expr::Let(l) if crate::wl518::is_err_pattern(&l.pat) => {
-            if let syn::Expr::Path(p) = unwrap_expr(&l.expr) {
-                return p.path.get_ident().map(ToString::to_string);
-            }
-            None
-        }
-        syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => {
-            cond_err_let_var(&b.left).or_else(|| cond_err_let_var(&b.right))
-        }
-        _ => None,
     }
 }
 

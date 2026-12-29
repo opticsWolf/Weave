@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use syn::spanned::Spanned;
 
+use crate::pattern::humanize_format;
 use crate::walk::{Scope, Walker};
-use crate::wl518::humanize_format;
 use crate::{ends_with, path_text};
 
 fn is_waiting_text(text: &str) -> bool {
