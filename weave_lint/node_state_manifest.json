@@ -869,6 +869,16 @@
    "signature": "sha256:c70c8c73181e75cc7bd9a211ea195a6c7e605b67504164ab1668b012a4157a06",
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.outlier"
+  },
+  "CsvReader": {
+   "suite": "weave_nodes_table::csv_io",
+   "state_api": 2,
+   "declaration_signature": "sha256:4cb808f5a63728161a5934874a8d475c8d76ef06e6e159e9c2fc51747241e3d3"
+  },
+  "CsvWriter": {
+   "suite": "weave_nodes_table::csv_io",
+   "state_api": 2,
+   "declaration_signature": "sha256:a5a219b9b4a4ee2405800f973aefb142c883440f2f87916f3cb8db45d57250d2"
   }
  },
  "version": 2,

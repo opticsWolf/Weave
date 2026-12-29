@@ -61,7 +61,7 @@ fn as_json(f: &Frame) -> Json {
 fn saved_state_matches_the_v6_manifest() {
     let manifest: Json = serde_json::from_str(MANIFEST).unwrap();
     let kinds = weave_nodes_table::kinds();
-    assert_eq!(kinds, ["ExcelReader", "ExcelWriter", "TableView"]);
+    assert_eq!(kinds, ["CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView"]);
     let decls: Vec<_> = kinds.iter().map(|k| (*weave_nodes_table::declaration(k)).clone()).collect();
     for d in &decls {
         let recorded = manifest["classes"][&d.kind]["declaration_signature"].as_str();

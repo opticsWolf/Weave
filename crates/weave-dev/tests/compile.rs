@@ -303,7 +303,7 @@ fn saver_graph(class: &str) -> Graph {
 #[test]
 fn savers_need_headless_actions_on_exe() {
     let tmp = TempDir::new("savers");
-    for class in ["SimpleTextWriter", "TextFileWriter", "ExcelWriter"] {
+    for class in ["SimpleTextWriter", "TextFileWriter", "ExcelWriter", "CsvWriter"] {
         let path = tmp.write(&format!("{class}.weave"), &saver_graph(class).text());
 
         // Refused by default on every headless target.

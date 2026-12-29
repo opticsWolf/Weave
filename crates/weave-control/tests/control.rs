@@ -1711,7 +1711,9 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
         kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
     let numpy = weave_nodes_array::entries().len();
     assert_eq!(numpy, 33);
-    for kind in ["ArrayMath", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"] {
+    for kind in
+        ["ArrayMath", "CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"]
+    {
         assert!(kinds.contains(&kind), "{kind} missing");
     }
     for e in weave_nodes_array::entries() {

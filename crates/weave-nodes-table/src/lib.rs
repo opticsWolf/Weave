@@ -25,13 +25,17 @@ use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
+pub mod csv_io;
 pub mod excel;
 pub mod frame;
 
 use frame::{Column, Frame};
 
-const DECLARATIONS: &[&str] =
-    &[include_str!("../declarations/excel.json"), include_str!("../declarations/tableview.json")];
+const DECLARATIONS: &[&str] = &[
+    include_str!("../declarations/csv.json"),
+    include_str!("../declarations/excel.json"),
+    include_str!("../declarations/tableview.json"),
+];
 
 fn table() -> &'static HashMap<String, Arc<Declaration>> {
     static TABLE: OnceLock<HashMap<String, Arc<Declaration>>> = OnceLock::new();
@@ -76,9 +80,10 @@ pub(crate) fn entry<K: Kernel + Default + 'static>(kind: &'static str) -> Entry 
     e
 }
 
-/// Every native kernel of the Polars suite.
+/// Every native kernel of the Table suite.
 pub fn entries() -> Vec<Entry> {
-    let mut out = excel::entries();
+    let mut out = csv_io::entries();
+    out.extend(excel::entries());
     out.push(entry::<TableView>("TableView"));
     out
 }
