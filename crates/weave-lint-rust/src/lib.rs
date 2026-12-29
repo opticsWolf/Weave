@@ -792,6 +792,7 @@ fn scan_parsed_files(
 
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
     }
+    let out = dedup_shared_findings(out);
     let nodes = if !registered.is_empty() || !unregistered_nodes.is_empty() {
         registered.len() + unregistered_nodes.len()
     } else {
@@ -799,6 +800,44 @@ fn scan_parsed_files(
     };
     let (findings, allowed) = allow::apply_allows(file_sources, out, plugin);
     CrateReport { nodes, allowed, findings }
+}
+
+fn dedup_shared_findings(findings: Vec<Finding>) -> Vec<Finding> {
+    let mut out: Vec<Finding> = Vec::with_capacity(findings.len());
+    let mut by_key: HashMap<(String, String), usize> = HashMap::new();
+    let mut kinds_by_idx: HashMap<usize, Vec<String>> = HashMap::new();
+    for f in findings {
+        if f.kind.is_none() {
+            out.push(f);
+            continue;
+        }
+        let key = (f.rule.clone(), f.location.clone());
+        if let Some(&idx) = by_key.get(&key) {
+            if let Some(k) = f.kind {
+                let list = kinds_by_idx.entry(idx).or_default();
+                for part in k.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    if !list.iter().any(|x| x == part) {
+                        list.push(part.to_string());
+                    }
+                }
+            }
+        } else {
+            let idx = out.len();
+            if let Some(k) = &f.kind {
+                let list: Vec<String> =
+                    k.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+                kinds_by_idx.insert(idx, list);
+            }
+            by_key.insert(key, idx);
+            out.push(f);
+        }
+    }
+    for (idx, list) in kinds_by_idx {
+        if !list.is_empty() {
+            out[idx].kind = Some(list.join(", "));
+        }
+    }
+    out
 }
 
 /// Tier-3 findings and node count for the Rust *source* of one file using *opts*.
@@ -1612,6 +1651,43 @@ impl Kernel for Clean {
         let clean: Vec<_> =
             lint_source(good, "clean.rs", "").into_iter().filter(|f| f.rule == "WL519").collect();
         assert!(clean.is_empty(), "{clean:#?}");
+    }
+
+    #[test]
+    fn wl519_allows_column_index_existence_check_and_dedups_shared_helper() {
+        let src = r#"
+fn shared_bad() {
+    let _ = std::fs::write("a", "b");
+}
+pub struct NodeA;
+impl Kernel for NodeA {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if let Ok(_idx) = table.column_index("col") {
+            let _present = true;
+        }
+        shared_bad();
+        Ok(KernelOutput::Nothing)
+    }
+}
+pub struct NodeB;
+impl Kernel for NodeB {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        shared_bad();
+        Ok(KernelOutput::Nothing)
+    }
+}
+pub struct NodeC;
+impl Kernel for NodeC {
+    fn compute(&mut self, _i: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        shared_bad();
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "shared.rs", "").into_iter().filter(|f| f.rule == "WL519").collect();
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].kind.as_deref(), Some("NodeA, NodeB, NodeC"), "{found:#?}");
     }
 
     #[test]

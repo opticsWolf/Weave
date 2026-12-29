@@ -51,6 +51,17 @@ const IGNORED_FN_TAILS: &[&str] = &[
     "write_char",
 ];
 
+/// Methods whose `Result` is commonly tested with `if let Ok(..)` only to
+/// ask whether an entry exists (e.g. `table.column_index(name)`).
+const EXISTENCE_CHECK_METHODS: &[&str] = &["column_index"];
+
+fn is_existence_check(expr: &syn::Expr) -> bool {
+    matches!(
+        unwrap_expr(expr),
+        syn::Expr::MethodCall(m) if EXISTENCE_CHECK_METHODS.contains(&m.method.to_string().as_str())
+    )
+}
+
 const RESULT_METHODS: &[&str] = &[
     "write_all",
     "write_fmt",
@@ -362,7 +373,7 @@ pub(crate) fn check_if_ok_chain<'a>(
     let mut ok_lets = Vec::new();
     collect_ok_lets(&e.cond, &mut ok_lets);
     for l in ok_lets {
-        if is_ignored_expr(&l.expr) {
+        if is_ignored_expr(&l.expr) || is_existence_check(&l.expr) {
             continue;
         }
         if let syn::Expr::Path(p) = unwrap_expr(&l.expr)
