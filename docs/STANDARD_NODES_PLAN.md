@@ -27,7 +27,7 @@ Saved graphs may break. There are no aliases for old names and no migration.
 | Excel | Stays on calamine and rust_xlsxwriter. |
 | Errors | A node that fails returns an error. It never returns a made-up value. |
 | Tables | Weave's own code, not Polars (measured, see B1). |
-| Names of port types | Integer and Float, not Int and Number. Any, not Generic. |
+| Names of port types | Integer and Float, not Int and Number. Any, not Generic. Table, not DataFrame. |
 
 ---
 
@@ -292,7 +292,7 @@ an error.
 | Task | Nodes | Class |
 |---|---|---|
 | **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
-| **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table | Table |
+| **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
 | **T2** | The names of port types in the window, in messages and in the documentation | – |
 | **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
 | **F1** | Document Search with a saved tantivy index | Search |
@@ -308,8 +308,8 @@ libraries and over seven minutes to a clean release build.
 - A number field that knows integers from floats. Until then a whole number typed into
   Math's B field takes the type of A (decided in A1).
 - A line in the window's status bar that says how many nodes failed, and goes to the first.
-- Lace's own Markdown view needs the same check against malformed frontmatter: `yaml-peg`
-  1.0.9 loops forever on an unclosed quote. Weave has the check since M1.
+- Lace 0.5.10 has the check against malformed frontmatter itself (`yaml-peg` 1.0.9 loops
+  forever on an unclosed quote). Weave's own copy can go once Weave uses that version.
 
 Date and time nodes, image nodes, branches that are not computed, tables as plugin
 inputs and outputs.
