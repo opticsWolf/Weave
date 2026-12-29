@@ -27,6 +27,8 @@ Saved graphs may break. There are no aliases for old names and no migration.
 | Excel | Stays on calamine and rust_xlsxwriter. |
 | Errors | A node that fails returns an error. It never returns a made-up value. |
 | Tables | Weave's own code, not Polars (measured, see B1). |
+| Order of inputs | A node with x and y takes x first, then y. |
+| Type of an input | The narrowest type that fits. Any only where a node really takes every kind of value. |
 | Names of port types | Integer and Float, not Int and Number. Any, not Generic. Table, not DataFrame. |
 
 ---
@@ -292,7 +294,9 @@ an error.
 | Task | Nodes | Class |
 |---|---|---|
 | **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
-| **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
+| **C2** | Chart nodes after the first look: inputs of type Array, output of type Dict, x before y in every node, settings in a section that folds | Display, Math |
+| **B1** | Shared table type, then Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table, and the nodes to clean up, reshape and describe a table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
+| **B1.5** | Calculate Column, after B1 | Table |
 | **T2** | The names of port types in the window, in messages and in the documentation | – |
 | **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
 | **F1** | Document Search with a saved tantivy index | Search |
@@ -400,3 +404,5 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | Code only a test uses, kept by `cfg_attr(not(test), allow(dead_code))`: the test passes while the real path is broken | L3 |
 | coordinator | missed problem | – | A result without a limit: a node that hands the window a million bars, bins or points | L3 |
 | T2 | missed problem | – | Texts of bundled nodes that use a type's identifier ("DataFrame", "Generic", "int") instead of the name people read (Table, Any, Integer) | L3 |
+| owner | missed problem | – | A chart input of type Any that takes numbers only | L3 |
+| owner | missed problem | – | y before x in the order of the inputs | L3 |
