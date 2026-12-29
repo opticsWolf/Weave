@@ -9694,7 +9694,9 @@ name = "weave-nodes-table"
 version = "0.3.0"
 dependencies = [
  "calamine",
+ "encoding_rs",
  "indexmap",
+ "memchr",
  "rust_xlsxwriter",
  "serde_json",
  "weave-core",
