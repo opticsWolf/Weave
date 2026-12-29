@@ -111,6 +111,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL151", Severity::Warning, "a bundled node's class or group is not in the agreed list"),
     ("WL152", Severity::Warning, "two nodes in a set show the same name"),
     ("WL153", Severity::Warning, "a bundled kind ends in Node, or its texts name NumPy, Polars or Python"),
+    ("WL154", Severity::Warning, "a declaration's meta holds an unknown field that would be dropped"),
     ("WL160", Severity::Error, "unknown execution mode"),
     ("WL170", Severity::Error, "the state version or signature is wrong"),
     ("WL180", Severity::Warning, "an unknown capability"),
@@ -1537,6 +1538,99 @@ pub fn update_manifest(manifest: &J, decls: &[Declaration]) -> Result<J, String>
     Ok(manifest)
 }
 
+/// Every field `weave_core::declaration::Meta` knows.
+pub const KNOWN_META_FIELDS: [&str; 11] = [
+    "name",
+    "class",
+    "subclass",
+    "summary",
+    "description",
+    "tags",
+    "aliases",
+    "icon",
+    "title",
+    "version",
+    "supersedes",
+];
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let b_chars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut curr = vec![0usize; b_chars.len() + 1];
+    for (i, ac) in a.chars().enumerate() {
+        curr[0] = i + 1;
+        for (j, &bc) in b_chars.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_chars.len()]
+}
+
+fn nearest_meta_field(key: &str) -> &'static str {
+    let lower = key.to_ascii_lowercase();
+    if let Some(&suffix_hit) = KNOWN_META_FIELDS.iter().find(|&&known| lower.ends_with(&format!("_{known}")))
+    {
+        return suffix_hit;
+    }
+    if lower.len() >= 3
+        && let Some(&prefix_hit) = KNOWN_META_FIELDS.iter().find(|&&known| known.starts_with(&lower))
+    {
+        return prefix_hit;
+    }
+    KNOWN_META_FIELDS
+        .iter()
+        .copied()
+        .min_by_key(|&known| (levenshtein(&lower, known), known))
+        .unwrap_or("name")
+}
+
+fn raw_declaration_list(value: &J) -> Result<Vec<&J>, String> {
+    match value {
+        J::Array(items) => Ok(items.iter().collect()),
+        J::Object(obj) if obj.contains_key("declarations") => {
+            Ok(obj["declarations"].as_array().ok_or("\"declarations\" is a list")?.iter().collect())
+        }
+        other => Ok(vec![other]),
+    }
+}
+
+/// Check raw JSON declaration text for unknown fields inside `meta` (`WL154`),
+/// which deserializing into [`Declaration`] would otherwise drop silently.
+pub fn unknown_meta_fields(text: &str, opts: &Options) -> Result<Vec<Finding>, String> {
+    let value: J = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for raw in raw_declaration_list(&value)? {
+        let Some(obj) = raw.as_object() else { continue };
+        let Some(meta) = obj.get("meta").and_then(J::as_object) else { continue };
+        let kind = obj.get("kind").and_then(J::as_str).unwrap_or("").to_string();
+        let mut keys: Vec<&String> = meta.keys().collect();
+        keys.sort();
+        for key in keys {
+            if KNOWN_META_FIELDS.contains(&key.as_str()) {
+                continue;
+            }
+            let nearest = nearest_meta_field(key);
+            out.push(Finding {
+                rule: "WL154".into(),
+                severity: Severity::Warning,
+                plugin: opts.plugin.clone(),
+                kind: kind.clone(),
+                location: format!("meta.{key}"),
+                message: format!(
+                    "unknown field {key:?} in meta is dropped (nearest known field: {nearest:?})"
+                ),
+                fix: Some(format!(
+                    "rename to {nearest:?} or remove it (known fields: {})",
+                    KNOWN_META_FIELDS.join(", ")
+                )),
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// Declarations from JSON text: one declaration, a list of them, or
 /// `{"declarations": [...]}`.
 pub fn parse_declarations(text: &str) -> Result<Vec<Declaration>, String> {
@@ -2212,6 +2306,45 @@ mod tests {
         let got: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL192").collect();
         assert_eq!(got.len(), 2, "{got:#?}");
         assert!(got.iter().all(|f| f.severity == Severity::Warning));
+    }
+
+    #[test]
+    fn wl154_reports_unknown_meta_fields_with_nearest_known_name() {
+        let bad = json!({
+            "format": FORMAT,
+            "kind": "Iconed",
+            "meta": {
+                "name": "Iconed",
+                "class": "Test",
+                "description": "ok",
+                "class_icon": "star",
+                "subclass_icon": "dot",
+                "titel": "Iconed",
+                "descr": "short"
+            }
+        })
+        .to_string();
+        let found = unknown_meta_fields(&bad, &Options::default()).unwrap();
+        assert_eq!(found.len(), 4, "{found:#?}");
+        assert!(found.iter().all(|f| f.rule == "WL154" && f.severity == Severity::Warning));
+        let msg = |loc: &str| found.iter().find(|f| f.location == loc).unwrap().message.as_str();
+        assert!(msg("meta.class_icon").contains("\"icon\""), "{}", msg("meta.class_icon"));
+        assert!(msg("meta.subclass_icon").contains("\"icon\""), "{}", msg("meta.subclass_icon"));
+        assert!(msg("meta.titel").contains("\"title\""), "{}", msg("meta.titel"));
+        assert!(msg("meta.descr").contains("\"description\""), "{}", msg("meta.descr"));
+
+        let good = json!({
+            "format": FORMAT,
+            "kind": "AllKnown",
+            "meta": {
+                "name": "All", "class": "Test", "subclass": "Sub",
+                "summary": "s", "description": "d", "tags": [],
+                "aliases": [], "icon": "star", "title": "All",
+                "version": 1, "supersedes": []
+            }
+        })
+        .to_string();
+        assert!(unknown_meta_fields(&good, &Options::default()).unwrap().is_empty());
     }
 
     #[test]

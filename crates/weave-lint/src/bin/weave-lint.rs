@@ -30,7 +30,7 @@ use weave_core::declaration::Declaration;
 use weave_core::kernels::Catalog;
 use weave_lint::{
     Options, Severity, check_docs, check_manifest, docs_baseline, lint_all, parse_classes,
-    parse_declarations, run_examples, to_sarif, to_text, update_manifest,
+    parse_declarations, run_examples, to_sarif, to_text, unknown_meta_fields, update_manifest,
 };
 
 fn read(path: &str) -> Result<String, String> {
@@ -91,8 +91,11 @@ fn run() -> Result<bool, String> {
         }
     }
     let mut decls: Vec<Declaration> = Vec::new();
+    let mut meta_findings = Vec::new();
     for file in &files {
-        decls.extend(parse_declarations(&read(file)?).map_err(|e| format!("{file}: {e}"))?);
+        let text = read(file)?;
+        meta_findings.extend(unknown_meta_fields(&text, &opts).map_err(|e| format!("{file}: {e}"))?);
+        decls.extend(parse_declarations(&text).map_err(|e| format!("{file}: {e}"))?);
     }
     if native {
         let catalog = Catalog::builtin();
@@ -100,7 +103,8 @@ fn run() -> Result<bool, String> {
             decls.push(catalog.get(kind).expect("listed").declaration.clone());
         }
     }
-    let mut findings = lint_all(&decls, &opts);
+    let mut findings = meta_findings;
+    findings.extend(lint_all(&decls, &opts));
     if let Some(path) = &manifest {
         let text = read(path)?;
         let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
