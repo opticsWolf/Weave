@@ -514,7 +514,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Not does not handle arrays. Use the Array Logic node instead.",
+    "error": "Value needs true or false, got an array.",
     "facts": {},
     "inputs": {
      "value": {
@@ -531,7 +531,7 @@
      }
     },
     "params": {},
-    "title": "Array input points to Array Logic"
+    "title": "Array input is rejected"
    }
   ],
   "execution": "active",
@@ -655,7 +655,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "If cannot use an array as a condition. Use a single true/false value.",
+    "error": "Condition needs true or false, got an array.",
     "facts": {},
     "inputs": {
      "condition": {

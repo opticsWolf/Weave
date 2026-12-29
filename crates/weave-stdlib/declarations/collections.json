@@ -1060,7 +1060,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "List must be a list, got a number.",
+    "error": "List needs a list, got an integer.",
     "facts": {},
     "inputs": {
      "list": 5
@@ -1702,7 +1702,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Dictionary must be a dictionary, got a list.",
+    "error": "Dict needs a dictionary, got a list.",
     "facts": {},
     "inputs": {
      "dict": [
