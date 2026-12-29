@@ -163,6 +163,20 @@ pub fn append_tables(
     source_col: Option<&SourceColumn>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Table, String> {
+    let numbered: Vec<(usize, &Table)> = tables.iter().enumerate().map(|(i, &t)| (i + 1, t)).collect();
+    append_tables_numbered(&numbered, on_missing, source_col, cancelled)
+}
+
+/// Append *(table_number, table)* pairs one below another, matching columns by
+/// name and preserving the caller's 1-based table numbers in error messages and
+/// the optional numeric source column (for example when an unconnected input
+/// slot is skipped).
+pub fn append_tables_numbered(
+    tables: &[(usize, &Table)],
+    on_missing: AppendColumns,
+    source_col: Option<&SourceColumn>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Table, String> {
     if tables.is_empty() {
         return Ok(Table::default());
     }
@@ -172,13 +186,13 @@ pub fn append_tables(
         return Err(format!("Got {} table names for {} tables.", names.len(), tables.len()));
     }
 
-    let first = tables[0];
+    let (first_num, first) = tables[0];
     let out_names: Vec<String> = match on_missing {
         AppendColumns::CommonOnly => {
             let common: Vec<String> = first
                 .names()
                 .iter()
-                .filter(|n| tables[1..].iter().all(|t| t.column_index(n).is_ok()))
+                .filter(|n| tables[1..].iter().all(|(_, t)| t.column_index(n).is_ok()))
                 .cloned()
                 .collect();
             if common.is_empty() {
@@ -188,10 +202,10 @@ pub fn append_tables(
         }
         AppendColumns::Error => {
             let first_set: HashSet<&str> = first.names().iter().map(String::as_str).collect();
-            for (ti, tbl) in tables.iter().enumerate().skip(1) {
+            for &(tnum, tbl) in &tables[1..] {
                 if tbl.width() != first.width() || tbl.names().iter().any(|n| !first_set.contains(n.as_str()))
                 {
-                    return Err(format!("Table {} does not have the same columns as table 1.", ti + 1));
+                    return Err(format!("Table {tnum} does not have the same columns as table {first_num}."));
                 }
             }
             first.names().to_vec()
@@ -199,7 +213,7 @@ pub fn append_tables(
         AppendColumns::FillMissing => {
             let mut names = first.names().to_vec();
             let mut seen: HashSet<String> = names.iter().cloned().collect();
-            for tbl in &tables[1..] {
+            for &(_, tbl) in &tables[1..] {
                 for n in tbl.names() {
                     if seen.insert(n.clone()) {
                         names.push(n.clone());
@@ -216,8 +230,8 @@ pub fn append_tables(
     for name in &out_names {
         let mut first_type: Option<ColumnType> = None;
         let mut chosen: Option<(ColumnType, usize)> = None;
-        for (ti, tbl) in tables.iter().enumerate() {
-            if let Ok(ci) = tbl.column_index(name) {
+        for &(tnum, tbl) in tables {
+            if let Some(ci) = tbl.names().iter().position(|n| n == name) {
                 let col = tbl.columns()[ci].as_ref();
                 let ty = col.column_type();
                 if first_type.is_none() {
@@ -227,20 +241,17 @@ pub fn append_tables(
                     continue;
                 }
                 chosen = match chosen {
-                    None => Some((ty, ti + 1)),
+                    None => Some((ty, tnum)),
                     Some((prev_ty, prev_t)) if prev_ty == ty => Some((prev_ty, prev_t)),
-                    Some((ColumnType::Int, _)) if ty == ColumnType::Float => {
-                        Some((ColumnType::Float, ti + 1))
-                    }
+                    Some((ColumnType::Int, _)) if ty == ColumnType::Float => Some((ColumnType::Float, tnum)),
                     Some((ColumnType::Float, prev_t)) if ty == ColumnType::Int => {
                         Some((ColumnType::Float, prev_t))
                     }
                     Some((prev_ty, prev_t)) => {
                         return Err(format!(
-                            "Column {name:?} is {} in table {prev_t} and {} in table {}.",
+                            "Column {name:?} is {} in table {prev_t} and {} in table {tnum}.",
                             prev_ty.label(),
                             ty.label(),
-                            ti + 1
                         ));
                     }
                 };
@@ -251,17 +262,17 @@ pub fn append_tables(
 
     let total_rows: usize = tables
         .iter()
-        .try_fold(0_usize, |acc, t| acc.checked_add(t.height()))
+        .try_fold(0_usize, |acc, (_, t)| acc.checked_add(t.height()))
         .ok_or_else(|| "Total row count overflows usize.".to_string())?;
 
     let mut out_cols: Vec<Column> =
         merged_types.iter().map(|&ty| ty.empty_with_capacity(total_rows)).collect();
 
-    for (ti, tbl) in tables.iter().enumerate() {
+    for &(tnum, tbl) in tables {
         for (ci, col_name) in out_names.iter().enumerate() {
             match tbl.column_index(col_name) {
                 Ok(src_ci) => {
-                    push_column_into(&mut out_cols[ci], &tbl.columns()[src_ci], col_name, ti + 1, cancelled)?;
+                    push_column_into(&mut out_cols[ci], &tbl.columns()[src_ci], col_name, tnum, cancelled)?;
                 }
                 Err(_) => {
                     push_nulls(&mut out_cols[ci], tbl.height(), cancelled)?;
@@ -277,8 +288,8 @@ pub fn append_tables(
         match src {
             SourceColumn::Number(name) => {
                 let mut v = Vec::with_capacity(total_rows);
-                for (ti, tbl) in tables.iter().enumerate() {
-                    let num = (ti + 1) as i64;
+                for &(tnum, tbl) in tables {
+                    let num = tnum as i64;
                     for _ in 0..tbl.height() {
                         check_cancel(v.len(), cancelled)?;
                         v.push(Some(num));
@@ -289,7 +300,7 @@ pub fn append_tables(
             }
             SourceColumn::Name { column, names } => {
                 let mut v = Vec::with_capacity(total_rows);
-                for (ti, tbl) in tables.iter().enumerate() {
+                for (ti, &(_, tbl)) in tables.iter().enumerate() {
                     let label: Arc<str> = Arc::from(names[ti].as_str());
                     for _ in 0..tbl.height() {
                         check_cancel(v.len(), cancelled)?;
@@ -377,9 +388,13 @@ fn pivot_col_label(col: &Column, row: Option<usize>) -> String {
     };
     if let Column::Float(v) = col
         && let Some(f) = v[r]
-        && f.is_nan()
     {
-        return "NaN".into();
+        if f.is_nan() {
+            return "NaN".into();
+        }
+        if f == 0.0 {
+            return "0.0".into();
+        }
     }
     col.text(r).unwrap_or_else(|| "missing".into())
 }

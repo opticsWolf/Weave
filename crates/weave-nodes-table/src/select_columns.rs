@@ -8,35 +8,8 @@ use weave_core::table::Table;
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::table_node::take_table_input;
+use crate::table_node::{column_list, plural, take_table_input};
 use crate::{entry, out};
-
-/// Extract column names from a `list` parameter, preserving exact spelling and order.
-fn column_list(value: Option<&Value>) -> Result<Vec<String>, KernelError> {
-    match value {
-        None | Some(Value::None) => Ok(Vec::new()),
-        Some(Value::List(items)) => {
-            let mut names = Vec::with_capacity(items.len());
-            for item in items.iter() {
-                let s = match item {
-                    Value::Str(s) => s.to_string(),
-                    other => {
-                        return Err(KernelError::new(format!(
-                            "Columns must be a list of column names, got {}.",
-                            py::type_with_article(other)
-                        )));
-                    }
-                };
-                names.push(s);
-            }
-            Ok(names)
-        }
-        Some(other) => Err(KernelError::new(format!(
-            "Columns must be a list of column names, got {}.",
-            py::type_with_article(other)
-        ))),
-    }
-}
 
 /// Select or remove columns from a table. Keeping also reorders columns to
 /// match the chosen list order.
@@ -71,15 +44,17 @@ impl Kernel for SelectColumns {
             }
         };
 
-        let chosen = column_list(inputs.get("columns"))?;
+        let chosen = column_list(inputs.get("columns"), "Columns")?;
         let rows = table.height();
         let total_cols = table.width();
 
         if chosen.is_empty() {
+            let rows_t = plural(rows, "row", "rows");
+            let cols_t = plural(total_cols, "col", "cols");
             let status = if mode == "keep" {
-                format!("{rows} rows · all {total_cols} columns kept (no columns selected)")
+                format!("All {cols_t} ({rows_t})")
             } else {
-                format!("{rows} rows · all {total_cols} columns kept (none removed)")
+                format!("All {cols_t} kept ({rows_t})")
             };
             ctx.display("status", Value::str(status));
             return out([("table", table.into_owned().into_value())]);
@@ -93,11 +68,12 @@ impl Kernel for SelectColumns {
         };
 
         let out_cols = result.width();
+        let rows_t = plural(rows, "row", "rows");
         let status = if mode == "keep" {
-            format!("{rows} rows · {out_cols} of {total_cols} columns kept")
+            format!("{out_cols} of {total_cols} cols ({rows_t})")
         } else {
             let removed = total_cols.saturating_sub(out_cols);
-            format!("{rows} rows · {removed} of {total_cols} columns removed ({out_cols} left)")
+            format!("{removed} of {total_cols} cols removed ({rows_t})")
         };
         ctx.display("status", Value::str(status));
         out([("table", result.into_value())])

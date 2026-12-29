@@ -125,6 +125,7 @@ pub(crate) struct InspectorCtx<'a> {
     pub(crate) extensions: &'a weave_gpui_ext::ExtensionRegistry,
     pub(crate) panels: &'a weave_view::panels::Panels,
     pub(crate) font_scale: f32,
+    pub(crate) font: Option<&'a SharedString>,
     pub(crate) panel_accent: bool,
     pub(crate) edits: &'a mut EditBuffer,
     pub(crate) host: Rc<dyn weave_gpui_ext::ExtensionHost>,
@@ -143,6 +144,7 @@ macro_rules! inspector_ctx {
             extensions: &$w.extensions,
             panels: &$w.panels,
             font_scale: $w.style.font_scale,
+            font: $w.style.font.as_ref(),
             panel_accent: $w.style.panel_accent,
             edits: &mut $w.edits,
         }
@@ -243,8 +245,16 @@ pub(crate) struct RowGeometry {
 /// The width of a form's caption column in text of *size*: the widest
 /// caption among the visible *fields* in it (Qt's `QFormLayout` label
 /// column).
-pub(crate) fn caption_column(fields: &[Field], size: Pixels, window: &mut Window) -> Pixels {
-    let font = window.text_style().font();
+pub(crate) fn caption_column(
+    fields: &[Field],
+    size: Pixels,
+    font_family: Option<&SharedString>,
+    window: &mut Window,
+) -> Pixels {
+    let mut font = window.text_style().font();
+    if let Some(family) = font_family {
+        font.family = family.clone();
+    }
     fields
         .iter()
         .filter(|f| f.has_row() && f.in_caption_column())
@@ -1770,11 +1780,19 @@ impl InspectorPanel {
         col = col.child(div().flex_1().min_h_0().debug_selector(sel(format!("{id}:items"))).child(view));
         let entry = self.list_entry_for(&paint.ctx.emit, &slot, paint.window, paint.cx);
         let Some(entry) = entry else { return col.into_any_element() };
+        use lace_widgets::style::ActiveStyle as _;
         let key = slot_of(&slot);
         let emit = paint.ctx.emit.clone();
+        let list_style = paint.cx.lace().clone();
         let button = |name: &str, label: &str, op: ListOp| {
             let (emit, slot) = (emit.clone(), key.clone());
             stepper(format!("{id}:{name}"), label, move |cx| {
+                emit.emit(InspectorCommand::ListEdit { slot: slot.clone(), op }, cx);
+            })
+        };
+        let arrow = |name: &str, dir: lace_widgets::glyph::Dir, op: ListOp| {
+            let (emit, slot) = (emit.clone(), key.clone());
+            super::column_picker::chevron_button(format!("{id}:{name}"), dir, false, &list_style, move |cx| {
                 emit.emit(InspectorCommand::ListEdit { slot: slot.clone(), op }, cx);
             })
         };
@@ -1791,8 +1809,8 @@ impl InspectorPanel {
             )
             .child(button("add", "+", ListOp::Add))
             .child(button("remove", "\u{2212}", ListOp::Remove))
-            .child(button("up", "\u{2191}", ListOp::Move(-1)))
-            .child(button("down", "\u{2193}", ListOp::Move(1)));
+            .child(arrow("up", lace_widgets::glyph::Dir::Up, ListOp::Move(-1)))
+            .child(arrow("down", lace_widgets::glyph::Dir::Down, ListOp::Move(1)));
         let row = match &target.f.widget {
             Widget::List { browse, .. } if !browse.is_empty() => {
                 row.child(button("browse", "\u{2026}", ListOp::Browse))
@@ -2157,7 +2175,7 @@ impl InspectorPanel {
         // In the size of the controls' own text, as in a node, and in one
         // caption column, so the controls beside the captions line up.
         let size = px(paint.cx.global::<lace_widgets::LaceStyle>().font_size);
-        let column = caption_column(&fields, size, paint.window);
+        let column = caption_column(&fields, size, paint.ctx.font, paint.window);
         let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1().text_size(size);
         for mut f in fields {
             if let Some(name) = f.name.as_deref() {

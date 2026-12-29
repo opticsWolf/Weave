@@ -5,6 +5,35 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Cleaning, describing, and reshaping table nodes
+
+- Added nine **Table / Transform** nodes:
+  - **Rename Columns**: rename one to eight columns strictly (swaps allowed, duplicate targets error, blank pairs skipped as unfinished).
+  - **Change Column Type**: convert one column to Integer, Float, True/False, Text, Date, or Date and time with error or missing handling, decimal sign, and custom true/false words.
+  - **Missing Values**: fill missing cells (with a value, cell above, cell below, or average) or drop rows with any or all chosen columns missing, reporting skipped columns in the status.
+  - **Remove Duplicates**: keep first, last, or no copy of repeated rows using Group key rules.
+  - **Describe Table**: summarize every column with type, counts, missing, NaN, distinct values, smallest, largest, average, median, and sample standard deviation.
+  - **Append Tables**: stack two to eight tables vertically by column name, preserving visible input numbers when an input is unconnected, with optional table number or name source column.
+  - **Take Rows**: keep first, last, 1-based inclusive range, every n-th, or deterministic seeded random rows in original order.
+  - **Pivot**: turn unique values of a column into new columns with optional calculation (default **None**, erroring on duplicate cells) and collapsible **Limits** section.
+  - **Unpivot**: melt chosen columns (or all others) into `name` and `value` rows with a row limit and strict type checks.
+
+### Group, Join Tables, Table/Array conversion nodes, and table inspection
+
+- Added **Group** and **Join Tables** (**Table / Transform**):
+  - **Group**: group by zero or more columns (empty = one group of the whole table) with up to
+    eight calculations (all 11 aggregates), automatic readable result names, row-count for blank
+    **Count**, and unfinished-result notes in the status.
+  - **Join Tables**: join two tables on up to four pairs of columns (with per-side column
+    drop-downs), all five join kinds, and a folding **Join settings** section for equal-name
+    suffix and row limit (default 10 million rows).
+- Added **Table to Array** and **Array to Table** (**Table / Convert**), with explicit handling
+  of missing cells, exact 64-bit integers, mixed numeric promotion, True/False arrays, and
+  column naming rules.
+- Updated **Length**, **Is Empty**, and **Get Item** to support tables (row count, empty table,
+  column lookup as a list with `None` for missing cells, and row lookup as a dictionary with
+  negative indices).
+
 ### Column chooser, Select Columns, Filter Rows, and Sort Rows
 
 - Added column-chooser support via the optional `columns_of` property on `text` and `list`

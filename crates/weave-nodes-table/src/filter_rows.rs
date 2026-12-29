@@ -19,7 +19,7 @@ use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
 use crate::group::with_col;
-use crate::table_node::{bool_param, clamped_count, str_param, take_table_input};
+use crate::table_node::{bool_param, clamped_count, map_calc_err, plural, str_param, take_table_input};
 use crate::{declaration, entry, out};
 
 pub const FILTER_MIN: i64 = 1;
@@ -885,7 +885,10 @@ impl Kernel for FilterRows {
         let suffix = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
         if active.is_empty() {
             let empty = empty_same_schema(&table);
-            ctx.display("status", Value::str(format!("{rows_in} rows in · {rows_in} matched{suffix}")));
+            ctx.display(
+                "status",
+                Value::str(format!("{rows_in} of {} match{suffix}", plural(rows_in, "row", "rows"))),
+            );
             return out([("matched", table.into_owned().into_value()), ("not_matched", empty.into_value())]);
         }
 
@@ -906,17 +909,14 @@ impl Kernel for FilterRows {
                 &mut mask,
                 ctx,
             )
-            .map_err(|e| {
-                if e == "Cancelled" { KernelError::cancelled("Cancelled") } else { KernelError::new(e) }
-            })?;
+            .map_err(map_calc_err)?;
         }
 
         let (matched, not_matched) = split_table(&table, &mask, ctx)?;
         let m_count = matched.height();
-        let n_count = not_matched.height();
         ctx.display(
             "status",
-            Value::str(format!("{rows_in} rows in · {m_count} matched · {n_count} not matched{suffix}")),
+            Value::str(format!("{m_count} of {} match{suffix}", plural(rows_in, "row", "rows"))),
         );
         out([("matched", matched.into_value()), ("not_matched", not_matched.into_value())])
     }

@@ -1,0 +1,299 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns_of": "table",
+    "datatype": "list",
+    "default": [],
+    "description": "Columns whose values identify each row of the result. When empty, the whole table becomes one row.",
+    "kind": "list",
+    "label": "Keep columns",
+    "name": "stay_columns",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "columns_of": "table",
+    "datatype": "string",
+    "default": "",
+    "description": "Column whose distinct values become new column names.",
+    "kind": "text",
+    "label": "New columns from",
+    "name": "column_names",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "columns_of": "table",
+    "datatype": "string",
+    "default": "",
+    "description": "Column whose values fill the pivoted cells.",
+    "kind": "text",
+    "label": "Values",
+    "name": "values",
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "none",
+    "description": "Calculation used when several rows fall into the same cell.",
+    "kind": "choice",
+    "label": "Calculation",
+    "name": "calculation",
+    "options": [
+     {
+      "doc": "Stop with an error if two rows fall into the same cell.",
+      "label": "None (one value per cell)",
+      "value": "none"
+     },
+     {
+      "doc": "Count non-missing cells.",
+      "label": "Count",
+      "value": "count"
+     },
+     {
+      "doc": "Count distinct non-missing values.",
+      "label": "Different values",
+      "value": "count_distinct"
+     },
+     {
+      "doc": "Sum numeric or True/False cells.",
+      "label": "Sum",
+      "value": "sum"
+     },
+     {
+      "doc": "Average of numeric or True/False cells.",
+      "label": "Average",
+      "value": "mean"
+     },
+     {
+      "doc": "Median of numeric or True/False cells.",
+      "label": "Median",
+      "value": "median"
+     },
+     {
+      "doc": "Smallest non-missing cell.",
+      "label": "Smallest",
+      "value": "min"
+     },
+     {
+      "doc": "Largest non-missing cell.",
+      "label": "Largest",
+      "value": "max"
+     },
+     {
+      "doc": "First row's cell.",
+      "label": "First",
+      "value": "first"
+     },
+     {
+      "doc": "Last row's cell.",
+      "label": "Last",
+      "value": "last"
+     },
+     {
+      "doc": "Sample standard deviation (N - 1).",
+      "label": "Standard deviation",
+      "value": "std"
+     },
+     {
+      "doc": "Join non-missing cells as text with the separator.",
+      "label": "Joined text",
+      "value": "join_text"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": ", ",
+    "description": "Text placed between values when joining text.",
+    "kind": "text",
+    "label": "Separator",
+    "name": "separator",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "calculation",
+     "values": [
+      "join_text"
+     ]
+    }
+   },
+   {
+    "datatype": "int",
+    "default": 1000,
+    "description": "Maximum number of new columns allowed before stopping with an error.",
+    "kind": "int",
+    "label": "Maximum new columns",
+    "maximum": 100000,
+    "minimum": 1,
+    "name": "max_new_cols",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 100
+   },
+   {
+    "datatype": "int",
+    "default": 10000000,
+    "description": "Maximum number of result cells (rows times new columns) allowed before stopping with an error.",
+    "kind": "int",
+    "label": "Maximum cells",
+    "maximum": 100000000,
+    "minimum": 1,
+    "name": "max_cells",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 100000
+   },
+   {
+    "datatype": "any",
+    "default": null,
+    "description": "Show or hide size limits for the pivoted result.",
+    "kind": "x-weave.section",
+    "label": null,
+    "name": "limits",
+    "owns": [
+     "max_new_cols",
+     "max_cells"
+    ],
+    "persisted": false,
+    "role": "DISPLAY",
+    "view": {
+     "format": "weave-control-view-1",
+     "root": {
+      "section": {
+       "children": [
+        {
+         "field": "max_new_cols"
+        },
+        {
+         "field": "max_cells"
+        }
+       ],
+       "open": "ui:limits",
+       "title": "Limits"
+      }
+     },
+     "ui": {
+      "limits": false
+     }
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Result size or what still needs to be chosen.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {},
+    "inputs": {
+     "table": {
+      "item": ["apple", "apple", "pear"],
+      "kind": ["a", "b", "a"],
+      "qty": [2, 3, 5]
+     }
+    },
+    "outputs": {
+     "table": {
+      "item": ["apple", "pear"],
+      "a": [2, 5],
+      "b": [3, null]
+     }
+    },
+    "params": {
+     "stay_columns": ["item"],
+     "column_names": "kind",
+     "values": "qty",
+     "calculation": "sum"
+    },
+    "title": "Pivot rows into columns summing quantities"
+   },
+   {
+    "error": "Multiple rows fall into pivot cell (item=apple; kind=a); choose a calculation.",
+    "facts": {},
+    "inputs": {
+     "table": {
+      "item": ["apple", "apple"],
+      "kind": ["a", "a"],
+      "qty": [2, 3]
+     }
+    },
+    "params": {
+     "stay_columns": ["item"],
+     "column_names": "kind",
+     "values": "qty",
+     "calculation": "none"
+    },
+    "title": "Duplicate cell without calculation returns an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "Pivot",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "pivot",
+    "crosstab",
+    "wide",
+    "spread"
+   ],
+   "class": "Table",
+   "description": "Turns unique values of one column into new columns filled from a value column, grouping rows by the chosen stay columns. Without a calculation, duplicate cells stop with an error. Limits protect against accidental huge grids.",
+   "icon": "table-column",
+   "name": "Pivot",
+   "subclass": "Transform",
+   "summary": "Turn column values into new columns.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "pivot",
+    "wide",
+    "reshape"
+   ],
+   "title": "Pivot",
+   "version": 1
+  },
+  "module": "weave_nodes_table::pivot",
+  "native_kernel": "Pivot",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table to pivot.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Pivoted table.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:9aed229415702294ddfe74f4cc849fecd5fee8aa618343493f150918fb03fb3e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

@@ -6269,7 +6269,7 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     click(&mut s, format!("node-field:{n}:cols:list:add-all"));
     assert_eq!(param(&mut s, &n, "cols"), json!(["id", "price", "name", "total"]));
 
-    // Open a mirror panel for the node and choose "total" (row 2) there.
+    // Open a mirror panel for the node and click near the right edge of row 2 ("total").
     let header = center(&mut s, format!("header:{n}"));
     right_click(&mut s, header);
     click(&mut s, "menu:mirror".into());
@@ -6277,7 +6277,18 @@ fn column_chooser_shows_columns_marks_missing_and_syncs_from_mirror(cx: &mut Tes
     let mirror_trigger = format!("{mirror}/field:col:combo");
     click(&mut s, mirror_trigger.clone());
     assert!(s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).is_some(), "mirror dropdown opens");
-    click(&mut s, format!("{mirror_trigger}:row:2"));
+    let row_bounds = s.vcx.debug_bounds(leak(format!("{mirror_trigger}:row:2"))).expect("row 2 bounds");
+    let popup_bounds = s.vcx.debug_bounds(leak(format!("{mirror_trigger}:popup"))).expect("popup bounds");
+    assert!(
+        f32::from(row_bounds.size.width) >= f32::from(popup_bounds.size.width) - 16.0,
+        "dropdown row must span the full popup width (row={row_bounds:?}, popup={popup_bounds:?})"
+    );
+    let right_edge = gpui_kit::point(
+        row_bounds.origin.x + row_bounds.size.width - gpui_kit::px(4.0),
+        row_bounds.center().y,
+    );
+    s.vcx.simulate_click(right_edge, Modifiers::none());
+    s.vcx.run_until_parked();
 
     // The node reflects the choice made in the mirror and the missing mark clears.
     assert_eq!(param(&mut s, &n, "col"), json!("total"));
@@ -6435,4 +6446,265 @@ fn real_csv_filter_table_view_window_updates_and_marks_missing_column(cx: &mut T
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn real_csv_pivot_table_view_and_missing_values_visibility(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1f-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let csv_file = dir.join("sales.csv");
+    std::fs::write(&csv_file, "item,kind,qty\napple,a,2\napple,b,3\npear,a,5\n").expect("write csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": csv_file.to_string_lossy()}));
+    let piv = add(&mut s, "Pivot", [380.0, 40.0], json!({}));
+    let tv = add(&mut s, "TableView", [720.0, 40.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv, "output": "table", "dst": piv, "input": "table"}));
+    call(&mut s, "wire.connect", json!({"src": piv, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Limits folding section starts closed.
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{piv}:limits/limits:section"))).is_some(),
+        "Pivot Limits section header missing"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{piv}:max_new_cols"))).is_none(),
+        "Pivot max_new_cols should start hidden inside closed Limits section"
+    );
+
+    // Configure Pivot and verify TableView displays 2 rows x 3 cols (item, a, b).
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&piv, "stay_columns", json!(["item"])).expect("stay_columns");
+        w.canvas.set_param(&piv, "column_names", json!("kind")).expect("column_names");
+        w.canvas.set_param(&piv, "values", json!("qty")).expect("values");
+        w.canvas.set_param(&piv, "calculation", json!("sum")).expect("calculation");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("2 rows × 3 cols"));
+
+    // MissingValues shows value/decimal for fill_value and hides them for fill_above.
+    let mv = add(&mut s, "MissingValues", [380.0, 420.0], json!({}));
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_some(),
+        "MissingValues value field should show for fill_value"
+    );
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&mv, "action", json!("fill_above")).expect("action fill_above");
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_none(),
+        "MissingValues value field should hide for fill_above"
+    );
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:decimal"))).is_none(),
+        "MissingValues decimal field should hide for fill_above"
+    );
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&mv, "action", json!("fill_value")).expect("action fill_value");
+        cx.notify();
+    });
+    refresh(&mut s);
+    assert!(
+        s.vcx.debug_bounds(leak(format!("node-field:{mv}:value"))).is_some(),
+        "MissingValues value field should return for fill_value"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn real_csv_group_window_chooses_columns_adds_second_result_and_shows_table_view(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1e-group-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("sales.csv");
+    std::fs::write(&file, "city,price\nParis,10\nParis,15\nBerlin,20\n").expect("write sales.csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": file.to_string_lossy()}));
+    let grp = add(&mut s, "Group", [380.0, 40.0], json!({"count": 1}));
+    let tv = add(&mut s, "TableView", [720.0, 40.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv, "output": "table", "dst": grp, "input": "table"}));
+    call(&mut s, "wire.connect", json!({"src": grp, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Choose "city" in Group by (list chooser add-combo).
+    let add_combo = format!("node-field:{grp}:group_by:list:add-combo");
+    click(&mut s, add_combo.clone());
+    assert!(s.vcx.debug_bounds(leak(format!("{add_combo}:popup"))).is_some(), "group_by dropdown opens");
+    click(&mut s, format!("{add_combo}:row:0"));
+    assert_eq!(param(&mut s, &grp, "group_by"), json!(["city"]));
+
+    // Set result 1 to sum of "price" via the column chooser dropdown.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&grp, "agg_0", json!("sum")).expect("agg_0");
+        cx.notify();
+    });
+    refresh(&mut s);
+    let col_0 = format!("node-field:{grp}:col_0:combo");
+    click(&mut s, col_0.clone());
+    assert!(s.vcx.debug_bounds(leak(format!("{col_0}:popup"))).is_some(), "col_0 dropdown opens");
+    click(&mut s, format!("{col_0}:row:1"));
+    assert_eq!(param(&mut s, &grp, "col_0"), json!("price"));
+
+    // Add a second result (count of rows, blank column) and verify TableView shape.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&grp, "count", json!(2)).expect("count = 2");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("2 rows × 3 cols"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn real_csv_join_window_lists_both_sides_adds_second_pair_and_shows_table_view(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("weave-b1e-join-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let left_file = dir.join("left.csv");
+    let right_file = dir.join("right.csv");
+    std::fs::write(&left_file, "id,dept,name\n1,a,Alice\n2,b,Bob\n").expect("write left.csv");
+    std::fs::write(&right_file, "user_id,team,score\n1,a,10\n2,x,20\n").expect("write right.csv");
+
+    let mut s = open(cx, Box::new(Local::native()));
+    let csv_l = add(&mut s, "CsvReader", [40.0, 40.0], json!({"path": left_file.to_string_lossy()}));
+    let csv_r = add(&mut s, "CsvReader", [40.0, 380.0], json!({"path": right_file.to_string_lossy()}));
+    let jn = add(&mut s, "JoinTables", [420.0, 120.0], json!({"count": 1}));
+    let tv = add(&mut s, "TableView", [820.0, 120.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": csv_l, "output": "table", "dst": jn, "input": "left"}));
+    call(&mut s, "wire.connect", json!({"src": csv_r, "output": "table", "dst": jn, "input": "right"}));
+    call(&mut s, "wire.connect", json!({"src": jn, "output": "table", "dst": tv, "input": "table"}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+
+    // Verify left_0 lists left table columns and right_0 lists right table columns.
+    let form = s.view.read_with(&s.vcx, |w, _| w.canvas.form(&jn).expect("join form"));
+    let left_names: Vec<String> = form
+        .get("left_0")
+        .unwrap()
+        .column_choices
+        .as_deref()
+        .expect("left choices")
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    let right_names: Vec<String> = form
+        .get("right_0")
+        .unwrap()
+        .column_choices
+        .as_deref()
+        .expect("right choices")
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    assert_eq!(left_names, ["id", "dept", "name"]);
+    assert_eq!(right_names, ["user_id", "team", "score"]);
+
+    // Pick pair 1: id == user_id in the window.
+    let l0 = format!("node-field:{jn}:left_0:combo");
+    click(&mut s, l0.clone());
+    click(&mut s, format!("{l0}:row:0"));
+    let r0 = format!("node-field:{jn}:right_0:combo");
+    click(&mut s, r0.clone());
+    click(&mut s, format!("{r0}:row:0"));
+    assert_eq!(param(&mut s, &jn, "left_0"), json!("id"));
+    assert_eq!(param(&mut s, &jn, "right_0"), json!("user_id"));
+
+    // Add a second pair: dept == team, then evaluate and check TableView shows 1 row x 4 cols.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.set_param(&jn, "count", json!(2)).expect("count = 2");
+        cx.notify();
+    });
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let l1 = format!("node-field:{jn}:left_1:combo");
+    click(&mut s, l1.clone());
+    click(&mut s, format!("{l1}:row:1"));
+    let r1 = format!("node-field:{jn}:right_1:combo");
+    click(&mut s, r1.clone());
+    click(&mut s, format!("{r1}:row:1"));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let shape = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.graph.nodes[&tv].displays.get("shape").and_then(|v| v.as_str()).map(str::to_string)
+    });
+    assert_eq!(shape.as_deref(), Some("1 row × 4 cols"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn column_combo_placeholder_list_placeholder_and_caption_width_use_panel_font(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let jn = add(&mut s, "JoinTables", [40.0, 40.0], json!({"count": 1}));
+    let mv = add(&mut s, "MissingValues", [400.0, 40.0], json!({}));
+    refresh(&mut s);
+
+    // A.4: JoinTables right_0 keeps its own placeholder ("Same as left").
+    let right_field = s
+        .view
+        .read_with(&s.vcx, |w, _| w.canvas.form(&jn).expect("form").get("right_0").expect("right_0").clone());
+    assert!(
+        matches!(&right_field.widget, weave_view::form::Widget::Text { placeholder, .. } if placeholder == "Same as left"),
+        "expected JoinTables right_0 placeholder, got {:?}",
+        right_field.widget
+    );
+
+    // A.15: MissingValues columns list carries "All columns" placeholder.
+    let cols_field = s
+        .view
+        .read_with(&s.vcx, |w, _| w.canvas.form(&mv).expect("form").get("columns").expect("columns").clone());
+    assert!(
+        matches!(&cols_field.widget, weave_view::form::Widget::List { placeholder, .. } if placeholder == "All columns"),
+        "expected MissingValues columns placeholder, got {:?}",
+        cols_field.widget
+    );
+
+    // A.8: the rendered caption box is at least as wide as its text drawn in style.font.
+    let cap_bounds = s
+        .vcx
+        .debug_bounds(leak(format!("caption:node-field:{jn}:right_0")))
+        .expect("JoinTables right_0 caption bounds");
+    let panel_font = s.view.read_with(&s.vcx, |w, _| w.style.font.clone());
+    let z = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom as f32);
+    let text = "Right column 1:";
+    let expected_w = s.vcx.update(|win, _| {
+        let mut f = win.text_style().font();
+        if let Some(fam) = panel_font {
+            f.family = fam;
+        }
+        let run = gpui_kit::TextRun {
+            len: text.len(),
+            font: f,
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f32::from(win.text_system().layout_line(text, gpui_kit::px(12.0 * z), &[run], None).width)
+    });
+    assert!(
+        f32::from(cap_bounds.size.width) + 0.01 >= expected_w,
+        "caption width {} < drawn text width {}",
+        f32::from(cap_bounds.size.width),
+        expected_w
+    );
 }

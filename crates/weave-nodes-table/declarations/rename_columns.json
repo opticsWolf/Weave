@@ -1,0 +1,172 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "default": 1,
+    "description": "Number of columns to rename (1 to 8).",
+    "kind": "int",
+    "label": "Renames",
+    "maximum": 8,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Number of columns renamed and any unfinished pairs ignored.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "table": {
+      "a": [1, 2],
+      "b": [3, 4]
+     }
+    },
+    "outputs": {
+     "table": {
+      "b": [1, 2],
+      "a": [3, 4]
+     }
+    },
+    "params": {
+     "count": 2,
+     "col_0": "a",
+     "new_0": "b",
+     "col_1": "b",
+     "new_1": "a"
+    },
+    "title": "Swap two column names"
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "a": [1],
+      "b": [2]
+     }
+    },
+    "outputs": {
+     "table": {
+      "a": [1],
+      "b": [2]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": "a",
+     "new_0": ""
+    },
+    "title": "Blank new name is skipped as unfinished"
+   },
+   {
+    "error": "Column name \"b\" already exists after renaming.",
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "a": [1],
+      "b": [2]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": "a",
+     "new_0": "b"
+    },
+    "title": "Duplicate target name returns an error"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "RenameColumns",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "rename",
+    "rename column",
+    "change column name",
+    "header"
+   ],
+   "class": "Table",
+   "description": "Renames one to eight columns. Swapping two column names is allowed, while duplicate resulting names return an error. Pairs without a column or without a new name are skipped as unfinished.",
+   "icon": "pencil",
+   "name": "Rename Columns",
+   "subclass": "Transform",
+   "summary": "Rename one to eight columns (swaps allowed, duplicates error).",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "rename",
+    "columns",
+    "clean"
+   ],
+   "title": "Rename Columns",
+   "version": 1
+  },
+  "module": "weave_nodes_table::rename_columns",
+  "native_kernel": "RenameColumns",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose columns to rename.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Table with renamed columns.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:fd6fc32a0b801dc8f82255acc6776d4260710ab05160487bec6c49351f6747f7"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Number of rename pairs (1 to 8).",
+     "from": "control:count",
+     "maximum": 8,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates col_i and new_i controls for i in 0..count."
+  }
+ }
+]

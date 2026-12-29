@@ -554,54 +554,65 @@ impl RenderOnce for ColumnDropdown {
                                 let dtype_color =
                                     if is_active { hsla(row_text).opacity(0.75) } else { muted };
                                 div()
-                                    .id(SharedString::from(format!("{row_prefix}:row:{i}")))
-                                    .h(px(row_h))
-                                    .mx(px(3.0 * sk))
-                                    .px(px(6.0 * sk))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0 * sk))
-                                    .rounded(px(list_style.control_radius))
-                                    .text_color(hsla(row_text))
-                                    .when_some(row_fill, |d, f| d.bg(hsla(f)))
-                                    .cursor_pointer()
-                                    .debug_selector(sel(format!("{row_prefix}:row:{i}")))
+                                    .w_full()
+                                    .px(px(3.0 * sk))
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .child(SharedString::from(item.name.clone())),
-                                    )
-                                    .when(!item.dtype.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .flex_none()
-                                                .text_size(
-                                                    px((list_style.font_size - 1.5 * sk).max(6.0 * sk)),
+                                            .id(SharedString::from(format!("{row_prefix}:row:{i}")))
+                                            .w_full()
+                                            .h(px(row_h))
+                                            .px(px(6.0 * sk))
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(px(8.0 * sk))
+                                            .rounded(px(list_style.control_radius))
+                                            .text_color(hsla(row_text))
+                                            .when_some(row_fill, |d, f| d.bg(hsla(f)))
+                                            .cursor_pointer()
+                                            .debug_selector(sel(format!("{row_prefix}:row:{i}")))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .child(SharedString::from(item.name.clone())),
+                                            )
+                                            .when(!item.dtype.is_empty(), |d| {
+                                                d.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_size(px(
+                                                            (list_style.font_size - 1.5 * sk).max(6.0 * sk)
+                                                        ))
+                                                        .text_color(dtype_color)
+                                                        .child(SharedString::from(item.dtype.clone())),
                                                 )
-                                                .text_color(dtype_color)
-                                                .child(SharedString::from(item.dtype.clone())),
-                                        )
-                                    })
-                                    .on_hover(move |h, _, cx| {
-                                        hover_ui.update(cx, |u, cx| {
-                                            if *h {
-                                                u.hovered_row = Some(i);
-                                                u.highlight = Some(i);
-                                            } else if u.hovered_row == Some(i) {
-                                                u.hovered_row = None;
-                                            }
-                                            cx.notify();
-                                        });
-                                    })
-                                    .on_click(move |_, window, cx| {
-                                        pick(name.clone(), window, cx);
-                                        close_picker(&pick_ui, &pick_search, Some(&pick_focus), window, cx);
-                                    })
+                                            })
+                                            .on_hover(move |h, _, cx| {
+                                                hover_ui.update(cx, |u, cx| {
+                                                    if *h {
+                                                        u.hovered_row = Some(i);
+                                                        u.highlight = Some(i);
+                                                    } else if u.hovered_row == Some(i) {
+                                                        u.hovered_row = None;
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .on_click(move |_, window, cx| {
+                                                pick(name.clone(), window, cx);
+                                                close_picker(
+                                                    &pick_ui,
+                                                    &pick_search,
+                                                    Some(&pick_focus),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }),
+                                    )
                                     .into_any_element()
                             })
                             .collect()
@@ -653,11 +664,15 @@ impl RenderOnce for ColumnDropdown {
 pub(crate) fn column_combo(f: &Field, id: String, set: SetValue) -> AnyElement {
     let current = input_text(f);
     let missing_tip = f.missing_column_message(&current);
+    let placeholder = match &f.widget {
+        Widget::Text { placeholder, .. } if !placeholder.is_empty() => placeholder.clone(),
+        _ => CHOOSE_PLACEHOLDER.into(),
+    };
     let on_pick: PickName = Rc::new(move |name, _, cx| set(json!(name), cx));
     ColumnDropdown {
         id,
         face_label: current.clone(),
-        placeholder: CHOOSE_PLACEHOLDER.into(),
+        placeholder: placeholder.into(),
         choices: f.column_choices.clone(),
         exclude: None,
         selected_name: (!current.is_empty()).then_some(current),
@@ -716,7 +731,14 @@ impl RenderOnce for ColumnList {
 
         let (fill, line) = rules::popup(&style, State::NORMAL);
         let list_area = if chosen.is_empty() {
-            let msg = if f.column_choices.is_none() { NO_TABLE_MSG } else { "No columns selected." };
+            let empty_msg: SharedString = match &f.widget {
+                Widget::List { placeholder, .. } if !placeholder.is_empty() => {
+                    SharedString::from(placeholder.clone())
+                }
+                _ => SharedString::from("No columns selected."),
+            };
+            let msg: SharedString =
+                if f.column_choices.is_none() { SharedString::from(NO_TABLE_MSG) } else { empty_msg };
             div()
                 .flex_1()
                 .min_h_0()
@@ -761,8 +783,8 @@ impl RenderOnce for ColumnList {
                         let fh_click = fh_rows.clone();
                         let mut row = div()
                             .id(SharedString::from(format!("{row_prefix}:item:{i}")))
+                            .w_full()
                             .h(px(row_h))
-                            .mx(px(2.0 * sk))
                             .px(px(6.0 * sk))
                             .flex()
                             .items_center()
@@ -803,7 +825,7 @@ impl RenderOnce for ColumnList {
                         if is_missing {
                             row = row.hint(format!("The table has no column \"{name}\"."));
                         }
-                        row.into_any_element()
+                        div().w_full().px(px(2.0 * sk)).child(row).into_any_element()
                     })
                     .collect()
             })
@@ -955,6 +977,10 @@ impl RenderOnce for ColumnList {
             div().flex_none().h(px(h)).debug_selector(sel(id)).child(button).into_any_element()
         };
 
+        let arrow_btn = |slug: &str, dir: Dir, disabled: bool, on_click: Box<dyn Fn(&mut App) + 'static>| {
+            chevron_button(format!("{}:{slug}", self.id), dir, disabled, &style, on_click)
+        };
+
         let (set_all, chosen_all, choices_all, taken) =
             (self.set.clone(), chosen.clone(), f.column_choices.clone(), chosen_set);
         let add_all_btn = btn(
@@ -991,9 +1017,9 @@ impl RenderOnce for ColumnList {
         );
 
         let (set_up, chosen_up, st_up) = (self.set.clone(), chosen.clone(), state.clone());
-        let up_btn = btn(
+        let up_btn = arrow_btn(
             "up",
-            "\u{2191}",
+            Dir::Up,
             selected.is_none_or(|i| i == 0),
             Box::new(move |cx| {
                 let Some(i) = selected.filter(|&i| i > 0) else { return };
@@ -1009,9 +1035,9 @@ impl RenderOnce for ColumnList {
         );
 
         let (set_dn, chosen_dn, st_dn) = (self.set.clone(), chosen.clone(), state.clone());
-        let dn_btn = btn(
+        let dn_btn = arrow_btn(
             "down",
-            "\u{2193}",
+            Dir::Down,
             selected.is_none_or(|i| i + 1 >= chosen_len),
             Box::new(move |cx| {
                 let Some(i) = selected.filter(|&i| i + 1 < chosen_dn.len()) else { return };
@@ -1037,6 +1063,61 @@ impl RenderOnce for ColumnList {
             .child(dn_btn);
 
         outer.child(controls).into_any_element()
+    }
+}
+
+/// Square monochrome chevron button with normal, hover, active, and disabled
+/// states matching `ToolButton`, shared by column lists and plain lists.
+pub(crate) fn chevron_button(
+    id: String,
+    dir: Dir,
+    disabled: bool,
+    style: &lace_widgets::LaceStyle,
+    on_click: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    let sk = style.font_scale;
+    let h = style.control_height;
+    let s = State { disabled, ..State::NORMAL };
+    let face = rules::button_face(style, s, ButtonKind::Normal);
+    let hover_face = rules::button_face(style, State { hovered: true, ..s }, ButtonKind::Normal);
+    let active_face = rules::button_face(style, State { pressed: true, ..s }, ButtonKind::Normal);
+    let ink = hsla(face.text);
+    let btn_el = div()
+        .id(ElementId::Name(SharedString::from(id.clone())))
+        .flex_none()
+        .w(px(h))
+        .h(px(h))
+        .flex()
+        .items_center()
+        .justify_center()
+        .debug_selector(sel(id))
+        .child(glyph::painter(move |b, window, _| glyph::paint_chevron_at(window, b, dir, ink, 7.0, sk)));
+    let btn_el = apply_face(btn_el, &face, style, style.control_radius);
+    if disabled {
+        btn_el.into_any_element()
+    } else {
+        btn_el
+            .cursor_pointer()
+            .hover(move |mut d| {
+                if let Some(fill) = hover_face.fill {
+                    d = d.bg(hsla(fill));
+                }
+                if let Some(line) = hover_face.line {
+                    d = d.border_color(hsla(line));
+                }
+                d.text_color(hsla(hover_face.text))
+            })
+            .active(move |mut d| {
+                if let Some(fill) = active_face.fill {
+                    d = d.bg(hsla(fill));
+                }
+                if let Some(line) = active_face.line {
+                    d = d.border_color(hsla(line));
+                }
+                d.text_color(hsla(active_face.text))
+            })
+            .on_click(move |_, _, cx| on_click(cx))
+            .into_any_element()
     }
 }
 
