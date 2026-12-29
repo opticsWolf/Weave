@@ -30,6 +30,8 @@ use weave_stdlib::py;
 
 pub mod csv_io;
 pub mod excel;
+pub mod group;
+pub mod join;
 
 const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/csv.json"),
