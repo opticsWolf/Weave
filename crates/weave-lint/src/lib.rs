@@ -1196,21 +1196,16 @@ fn examples(cx: &mut Ctx<'_>) {
         }
         let is_error_example = obj.get("error").is_some_and(J::is_string);
         let active_decl = if dynamic { crate::examples::active_declaration(d, obj).ok() } else { None };
-        let (eff_inputs, eff_outputs, eff_params, allow_unknown): (
-            HashMap<&str, &weave_core::declaration::PortDecl>,
-            HashMap<&str, &weave_core::declaration::PortDecl>,
-            HashMap<&str, &ControlDecl>,
-            bool,
-        ) = if let Some(ref active) = active_decl {
+        let (eff_inputs, eff_outputs, eff_params, allow_unknown) = if let Some(ref active) = active_decl {
             (
-                active.inputs.iter().map(|p| (p.name.as_str(), p)).collect(),
-                active.outputs.iter().map(|p| (p.name.as_str(), p)).collect(),
+                active.inputs.iter().map(|p| (p.name.as_str(), p)).collect::<HashMap<_, _>>(),
+                active.outputs.iter().map(|p| (p.name.as_str(), p)).collect::<HashMap<_, _>>(),
                 active
                     .controls
                     .iter()
                     .filter(|c| c.is_value())
                     .filter_map(|c| Some((c.name.as_deref()?, c)))
-                    .collect(),
+                    .collect::<HashMap<_, _>>(),
                 false,
             )
         } else {

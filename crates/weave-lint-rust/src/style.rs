@@ -18,23 +18,21 @@ use crate::index::is_cfg_test;
 use crate::pattern::unwrap_expr;
 use crate::{Finding, ends_with, path_text};
 
-fn push_finding(
-    out: &mut Vec<Finding>,
-    plugin: &str,
-    file: &str,
-    kind: Option<String>,
+struct Site<'a> {
+    plugin: &'a str,
+    file: &'a str,
+    kind: Option<&'a str>,
     span: proc_macro2::Span,
-    rule: &str,
-    message: String,
-    fix: &str,
-) {
-    let at = span.start();
+}
+
+fn push_finding(out: &mut Vec<Finding>, site: Site<'_>, rule: &str, message: String, fix: &str) {
+    let at = site.span.start();
     out.push(Finding {
         rule: rule.into(),
         severity: "warning".into(),
-        plugin: plugin.into(),
-        kind,
-        location: format!("{file}:{}:{}", at.line, at.column + 1),
+        plugin: site.plugin.into(),
+        kind: site.kind.map(str::to_string),
+        location: format!("{}:{}:{}", site.file, at.line, at.column + 1),
         message,
         fix: Some(fix.into()),
     });
@@ -73,10 +71,7 @@ fn check_msg_expr_for_byte_cast(
     if let Some(span) = has_cast_to_char(expr) {
         push_finding(
             out,
-            plugin,
-            file,
-            kind.clone(),
-            span,
+            Site { plugin, file, kind: kind.as_deref(), span },
             "WL553",
             "message casts a byte to `char`, which splits multi-byte UTF-8 letters apart".into(),
             "decode the full UTF-8 character (`str::chars().next()`) or escape invalid bytes instead of `as char`",
@@ -131,13 +126,9 @@ fn is_likely_count_placeholder(inner: &str) -> bool {
     }
     let lower = name.to_ascii_lowercase();
     // Skip clearly non-numeric names like `{label}` or `{name}` or `{kind}`.
-    if ["label", "name", "kind", "type", "col", "column", "mode", "op", "key", "field", "unit", "text"]
+    !["label", "name", "kind", "type", "col", "column", "mode", "op", "key", "field", "unit", "text"]
         .iter()
         .any(|w| lower == *w || lower.ends_with(&format!("_{w}")))
-    {
-        return false;
-    }
-    true
 }
 
 fn find_fixed_plural(fmt: &str) -> Option<(String, &'static str)> {
@@ -207,7 +198,13 @@ impl StyleVisitor<'_> {
         let at = span.start();
         let loc = format!("{}:{}:{}", self.file, at.line, at.column + 1);
         if self.seen.insert((rule.to_string(), loc)) {
-            push_finding(&mut self.out, self.plugin, self.file, self.kind.clone(), span, rule, message, fix);
+            push_finding(
+                &mut self.out,
+                Site { plugin: self.plugin, file: self.file, kind: self.kind.as_deref(), span },
+                rule,
+                message,
+                fix,
+            );
         }
     }
 
@@ -370,10 +367,7 @@ impl DeadCodeVisitor<'_> {
             if let Some(what) = attr_allows_dead_code(attr) {
                 push_finding(
                     &mut self.out,
-                    self.plugin,
-                    self.file,
-                    None,
-                    attr.span(),
+                    Site { plugin: self.plugin, file: self.file, kind: None, span: attr.span() },
                     "WL556",
                     format!("`{what}` can hide code that only tests call while the real path is broken"),
                     "wire the code into the real path, move test-only helpers into `#[cfg(test)]`, or add `// weave-lint: allow(WL556) reason`",
@@ -618,10 +612,7 @@ impl LabelMismatchVisitor<'_> {
                     if self.seen.insert(loc) {
                         push_finding(
                             &mut self.out,
-                            self.plugin,
-                            self.file,
-                            None,
-                            span,
+                            Site { plugin: self.plugin, file: self.file, kind: None, span },
                             "WL557",
                             format!(
                                 "error text {text:?} names control as {:?} instead of its label {:?}",
