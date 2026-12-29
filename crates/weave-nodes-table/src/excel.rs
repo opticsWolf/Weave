@@ -6,19 +6,16 @@
 //!
 //! **Reading** is calamine, the library under V6's fastexcel engine, with
 //! what fastexcel and polars' `read_excel` make of a sheet ported on top:
-//! the first row as the header (`__UNNAMED__{i}` for an empty name,
-//! `name_1` for a repeated one; `column_{i}` without a header), one type
-//! per column from its cells (numbers, booleans, text, datetimes; a mix
-//! reads as text), unnamed columns with no data and rows with no cells
-//! dropped, whole-number floats read as Int64 and midnight datetimes as
-//! Date.
+//! the first row as the header (unique names via
+//! `weave_core::table::normalize_column_names`, `column_{i}` for blank or
+//! headerless columns), one type per column from its cells (numbers,
+//! booleans, text, datetimes; a mix reads as text), unnamed columns with no
+//! data and rows with no cells dropped, whole-number floats read as Int64 and
+//! midnight datetimes as Date.
 //!
-//! **Writing** is rust_xlsxwriter, the library V6's default writer
-//! (rustpy-xlsxwriter) binds: the header row, then the cells, a datetime
-//! as an Excel date with its format. Every writer choice V6 offers writes
-//! through it, so the status names rust_xlsxwriter. The file is written
-//! next to the target and moved into place, so a failed save leaves an
-//! old file whole.
+//! **Writing** is rust_xlsxwriter: the header row, then the cells, a datetime
+//! as an Excel date with its format. The file is written next to the target
+//! and moved into place, so a failed save leaves an old file whole.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -29,10 +26,9 @@ use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Ui};
 use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
-use crate::frame::{Column, Frame, days_from_civil};
 use crate::{as_frame, entry, out};
+use weave_core::table::{Column, Table, datetime_text, days_from_civil, normalize_column_names};
 
-pub const WRITERS: [&str; 3] = ["auto", "rustpy_xlsxwriter", "xlsxwriter"];
 pub const WRITTEN_WITH: &str = "rust_xlsxwriter";
 const READ_SUFFIXES: [&str; 5] = [".ods", ".xls", ".xlsb", ".xlsm", ".xlsx"];
 const SHEET_MAX: usize = 31;
@@ -86,8 +82,8 @@ pub fn sheet_names(path: &Path) -> Result<Vec<String>, String> {
     Ok(book.sheet_names())
 }
 
-/// One sheet of a workbook as a frame; the first when *sheet* is empty.
-pub fn read_excel(path: &Path, sheet: &str, has_header: bool) -> Result<Frame, String> {
+/// One sheet of a workbook as a table; the first when *sheet* is empty.
+pub fn read_excel(path: &Path, sheet: &str, has_header: bool) -> Result<Table, String> {
     let suffix =
         path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
     if !READ_SUFFIXES.contains(&suffix.as_str()) {
@@ -153,7 +149,7 @@ fn cell_text(d: &Data) -> Option<String> {
         Data::String(s) | Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
         Data::DateTime(t) if t.is_datetime() => {
             let ms = datetime_ms(d).unwrap_or(0);
-            let base = crate::frame::datetime_text(ms - ms.rem_euclid(1000));
+            let base = datetime_text(ms - ms.rem_euclid(1000));
             match ms.rem_euclid(1000) {
                 0 => base,
                 frac => format!("{base}.{frac:03}"),
@@ -190,33 +186,21 @@ fn column(cells: &[&Data]) -> Column {
     }
 }
 
-/// The header names, as fastexcel gives them.
-fn header(range: &Range<Data>, width: usize, has_header: bool) -> Vec<String> {
+/// The header names and whether each column originally had a blank header.
+fn header(range: &Range<Data>, width: usize, has_header: bool) -> (Vec<String>, Vec<bool>) {
     if !has_header {
-        return (1..=width).map(|i| format!("column_{i}")).collect();
+        let (names, _, _) = normalize_column_names((0..width).map(|_| String::new()));
+        return (names, vec![false; width]);
     }
-    let mut used = HashSet::new();
-    (0..width)
-        .map(|c| {
-            let given = range.get((0, c)).and_then(cell_text).filter(|s| !s.is_empty());
-            let base = given.unwrap_or_else(|| format!("__UNNAMED__{c}"));
-            let mut name = base.clone();
-            let mut k = 1;
-            while used.contains(&name) {
-                name = format!("{base}_{k}");
-                k += 1;
-            }
-            used.insert(name.clone());
-            name
-        })
-        .collect()
-}
-
-fn unnamed(name: &str) -> bool {
-    name.is_empty()
-        || ["__UNNAMED__", "_duplicated_"].iter().any(|p| {
-            name.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        })
+    let mut raw = Vec::with_capacity(width);
+    let mut is_blank = Vec::with_capacity(width);
+    for c in 0..width {
+        let given = range.get((0, c)).and_then(cell_text).unwrap_or_default();
+        is_blank.push(given.trim().is_empty());
+        raw.push(given);
+    }
+    let (names, _, _) = normalize_column_names(raw);
+    (names, is_blank)
 }
 
 /// Whether a column holds no data (all missing, or all zero when numeric).
@@ -228,10 +212,10 @@ fn no_data(c: &Column) -> bool {
     }
 }
 
-/// A sheet's cells as polars' `read_excel` reads them.
-pub fn frame_of(range: &Range<Data>, has_header: bool) -> Result<Frame, String> {
+/// A sheet's cells as a [`Table`].
+pub fn frame_of(range: &Range<Data>, has_header: bool) -> Result<Table, String> {
     let (height, width) = range.get_size();
-    let names = header(range, width, has_header && height > 0);
+    let (names, is_blank) = header(range, width, has_header && height > 0);
     let first = usize::from(has_header && height > 0);
     const EMPTY: Data = Data::Empty;
     let mut kept_names = Vec::new();
@@ -239,19 +223,19 @@ pub fn frame_of(range: &Range<Data>, has_header: bool) -> Result<Frame, String> 
     for (c, name) in names.into_iter().enumerate() {
         let cells: Vec<&Data> = (first..height).map(|r| range.get((r, c)).unwrap_or(&EMPTY)).collect();
         let col = column(&cells);
-        if unnamed(&name) && no_data(&col) {
+        if is_blank[c] && no_data(&col) {
             continue;
         }
         kept_names.push(name);
         columns.push(col);
     }
-    let frame = Frame::new(kept_names, columns)?;
+    let frame = Table::new(kept_names, columns)?;
     if frame.height() == 0 && frame.width() == 0 {
         return Err("This Excel sheet is empty.".into());
     }
     let frame = frame.without_empty_rows();
-    let (names, columns) = (frame.names().to_vec(), frame.columns().iter().map(refined).collect());
-    Frame::new(names, columns)
+    let (names, columns) = (frame.names().to_vec(), frame.columns().iter().map(|c| refined(c)).collect());
+    Table::new(names, columns)
 }
 
 /// Polars' refinement: a float column of whole numbers is Int64, a
@@ -268,7 +252,7 @@ fn refined(c: &Column) -> Column {
     }
 }
 
-/// `ExcelReader`: one sheet of a workbook as a DataFrame.
+/// `ExcelReader`: one sheet of a workbook as a Table.
 #[derive(Default)]
 pub struct ExcelReader;
 
@@ -359,13 +343,7 @@ fn serial(ms: i64) -> f64 {
 
 /// *df* written to an xlsx at *path* as sheet *sheet*, through a partial
 /// file next to it. Returns the library that wrote it.
-pub fn write_excel(
-    df: &Frame,
-    sheet: &str,
-    path: &Path,
-    writer: &str,
-    autofit: bool,
-) -> Result<&'static str, String> {
+pub fn write_excel(df: &Table, sheet: &str, path: &Path, autofit: bool) -> Result<&'static str, String> {
     use rust_xlsxwriter::{Format, Workbook};
 
     let suffix = path.extension().map(|e| e.to_string_lossy().to_lowercase());
@@ -374,10 +352,6 @@ pub fn write_excel(
     }
     if let Some(problem) = sheet_name_problem(sheet) {
         return Err(format!("Sheet {}: {problem}.", py::repr(&Value::str(sheet))));
-    }
-    if !writer.is_empty() && !WRITERS.contains(&writer) {
-        let options = WRITERS.iter().map(|w| format!("'{w}'")).collect::<Vec<_>>().join(", ");
-        return Err(format!("Unknown Excel writer {}; one of ({options}).", py::repr(&Value::str(writer))));
     }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -399,7 +373,7 @@ pub fn write_excel(
             let c = c as u16;
             for r in 0..col.len() {
                 let row = u32::try_from(r + 1).map_err(|_| "more rows than Excel holds".to_string())?;
-                match col {
+                match col.as_ref() {
                     Column::Int(v) => {
                         if let Some(i) = v[r] {
                             ws.write_number(row, c, i as f64).map_err(e)?;
@@ -444,7 +418,7 @@ pub fn write_excel(
     result.map(|()| WRITTEN_WITH)
 }
 
-/// `ExcelWriter`: a DataFrame saved as an xlsx, on Save.
+/// `ExcelWriter`: a Table saved as an xlsx, on Save.
 #[derive(Default)]
 pub struct ExcelWriter;
 
@@ -466,9 +440,8 @@ impl ExcelWriter {
             path.set_extension("xlsx");
         }
         let sheet = Some(text(inputs, "sheet")).filter(|s| !s.is_empty()).unwrap_or_else(|| "Sheet1".into());
-        let writer = Some(text(inputs, "writer")).filter(|s| !s.is_empty()).unwrap_or_else(|| "auto".into());
         let autofit = inputs.get("autofit").is_some_and(py::truthy);
-        let used = write_excel(&df, &sheet, &path, &writer, autofit)?;
+        let used = write_excel(&df, &sheet, &path, autofit)?;
         ctx.display(
             "status",
             Value::str(format!(

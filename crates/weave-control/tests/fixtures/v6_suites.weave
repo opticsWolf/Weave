@@ -3723,7 +3723,6 @@
         "widget_data": {
           "target": "",
           "sheet": "Results",
-          "writer": "auto",
           "autofit": false
         },
         "dataflow": {
@@ -3773,7 +3772,6 @@
         "params": {
           "target": "",
           "sheet": "Results",
-          "writer": "auto",
           "autofit": false,
           "btn_save": "Save"
         }

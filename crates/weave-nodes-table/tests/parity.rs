@@ -13,9 +13,9 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value as Json;
 use weave_core::node::{Context, KernelOutput, Ui};
+use weave_core::table::{Column, Table as Frame};
 use weave_core::value::{Value, ValueMap};
 use weave_lint::{Options, Severity, check_manifest};
-use weave_nodes_table::frame::{Column, Frame};
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");
 const FIXTURE: &str = include_str!("fixture.json");
@@ -48,13 +48,13 @@ fn status(displays: &[(String, Value)]) -> String {
 }
 
 fn as_json(f: &Frame) -> Json {
-    use weave_core::value::Table;
+    use weave_core::value::TableSource;
     let cells: Vec<Json> = (0..f.height())
         .map(|r| {
             Json::Array(f.columns().iter().map(|c| c.text(r).map_or(Json::Null, Json::String)).collect())
         })
         .collect();
-    serde_json::json!({"columns": f.names(), "dtypes": Table::dtypes(f), "cells": cells})
+    serde_json::json!({"columns": f.names(), "dtypes": TableSource::dtypes(f), "cells": cells})
 }
 
 #[test]
@@ -156,7 +156,6 @@ fn the_writer_saves_what_the_reader_reads_back() {
             ("table", sample().into_value()),
             ("target", Value::str(target.to_string_lossy())),
             ("sheet", Value::str("Results")),
-            ("writer", Value::str("auto")),
             ("autofit", Value::Bool(true)),
         ]),
     );
@@ -193,10 +192,6 @@ fn the_writer_refuses_as_v6_does() {
             inputs(&[("table", sample().into_value()), ("target", Value::str("out.csv"))]),
             "out.csv: Excel files are written as .xlsx.",
         ),
-        (
-            inputs(&[("table", sample().into_value()), ("target", target), ("writer", Value::str("pandas"))]),
-            "Unknown Excel writer 'pandas'; one of ('auto', 'rustpy_xlsxwriter', 'xlsxwriter').",
-        ),
     ];
     for (given, why) in cases {
         let (result, displays) = run("ExcelWriter", given);
@@ -224,8 +219,15 @@ fn the_table_shows_a_frame_and_its_size() {
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
     assert_eq!(
-        (0..6).map(|c| t.cell_text(2, c)).collect::<Vec<_>>(),
-        ["3", "-2.25", "null", "True", "2024-01-02 03:04:05.250000", "null"]
+        (0..6).map(|c| if t.is_null(2, c) { None } else { Some(t.cell_text(2, c)) }).collect::<Vec<_>>(),
+        [
+            Some("3".into()),
+            Some("-2.25".into()),
+            None,
+            Some("true".into()),
+            Some("2024-01-02 03:04:05.250000".into()),
+            None,
+        ]
     );
 
     let (_, displays) = run("TableView", inputs(&[]));
@@ -313,8 +315,11 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
     assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 1 cols".into()));
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
-    assert_eq!(t.columns(), vec!["column_0"]);
-    assert_eq!((0..3).map(|r| t.cell_text(r, 0)).collect::<Vec<_>>(), ["1", "9007199254740993", "null"]);
+    assert_eq!(t.columns(), vec!["column_1"]);
+    assert_eq!(
+        (0..3).map(|r| if t.is_null(r, 0) { None } else { Some(t.cell_text(r, 0)) }).collect::<Vec<_>>(),
+        [Some("1".into()), Some("9007199254740993".into()), None]
+    );
 
     // Mixed flat list keeps ints > 2^53 exact.
     let (_, displays) = run(
@@ -334,8 +339,8 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
     assert_eq!(
-        (0..5).map(|r| t.cell_text(r, 0)).collect::<Vec<_>>(),
-        ["9007199254740993", "2.5", "True", "hi", "null"]
+        (0..5).map(|r| if t.is_null(r, 0) { None } else { Some(t.cell_text(r, 0)) }).collect::<Vec<_>>(),
+        [Some("9007199254740993".into()), Some("2.5".into()), Some("True".into()), Some("hi".into()), None]
     );
 
     // Dictionary of single values becomes key/value columns.
@@ -368,7 +373,8 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
     assert_eq!(shown["shape"].to_json().unwrap(), Json::String("3 rows × 2 cols".into()));
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
-    assert_eq!([t.cell_text(0, 1), t.cell_text(1, 1), t.cell_text(2, 1)], ["10", "null", "null"]);
+    assert_eq!([t.is_null(0, 1), t.is_null(1, 1), t.is_null(2, 1)], [false, true, true]);
+    assert_eq!(t.cell_text(0, 1), "10");
 
     // Ragged dictionary of lists pads shorter columns with empty cells.
     let mut ragged = indexmap::IndexMap::new();
@@ -379,7 +385,8 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
     assert_eq!(shown["shape"].to_json().unwrap(), Json::String("2 rows × 2 cols".into()));
     let Value::Opaque(o) = &shown["table_data"] else { panic!("a frame") };
     let t = o.as_table().expect("a table");
-    assert_eq!([t.cell_text(0, 1), t.cell_text(1, 1)], ["only", "null"]);
+    assert_eq!([t.is_null(0, 1), t.is_null(1, 1)], [false, true]);
+    assert_eq!(t.cell_text(0, 1), "only");
 
     // Writers keep using `as_frame`, which still refuses ragged dicts and flat lists.
     assert!(weave_nodes_table::as_frame(&Value::map(ragged)).is_none());

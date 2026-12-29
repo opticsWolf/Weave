@@ -230,7 +230,7 @@
    "suite": "weave.plugins.polars.nodes.excel"
   },
   "ExcelWriter": {
-   "declaration_signature": "sha256:4e57eb34f95dfc3106be96cd6672487dc29e27f288acdf616d0e3be00e66a720",
+   "declaration_signature": "sha256:f1f72c47e3d55b03e93b4e9b613cb8769246773b7a880a0f176432982dd5dffa",
    "file": "weave/plugins/polars/nodes/excel.py",
    "signature": "sha256:a883c754a821b9dbff746f85eaf09003c1256277d63d572d8996bae0d81f83ba",
    "state_api": 2,
