@@ -9667,7 +9667,6 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "lace-gpui",
- "lace-markdown",
  "lace-widgets",
  "lyon",
  "serde_json",
@@ -9675,6 +9674,7 @@ dependencies = [
  "weave-control",
  "weave-core",
  "weave-gpui-ext",
+ "weave-stdlib",
  "weave-view",
 ]
 

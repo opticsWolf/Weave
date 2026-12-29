@@ -801,63 +801,6 @@ impl EditBuffer {
     }
 }
 
-/// Guard against an infinite loop in `yaml-peg 1.0.9`'s `string_quoted`,
-/// which lacks an EOF check when a YAML scalar opens `"` or `'` without a
-/// closing quote.
-fn has_unclosed_frontmatter_quote(yaml: &str) -> bool {
-    let bytes = yaml.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let at_scalar_start =
-            i == 0 || matches!(bytes[i - 1], b'\n' | b'\r' | b' ' | b'\t' | b':' | b'[' | b'{' | b',');
-        if b == b'#' && at_scalar_start {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if (b == b'"' || b == b'\'') && at_scalar_start {
-            let quote = b;
-            i += 1;
-            let mut closed = false;
-            while i < bytes.len() {
-                if quote == b'"' && bytes[i] == b'\\' {
-                    i += 2;
-                    continue;
-                }
-                if quote == b'\'' && bytes[i] == b'\'' && bytes.get(i + 1) == Some(&b'\'') {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == quote {
-                    closed = true;
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            if !closed {
-                return true;
-            }
-            continue;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Whether `text` may safely enable Mordant's `frontmatter` parser (skips it
-/// when a closed candidate contains an unclosed quote that would hang
-/// `yaml-peg 1.0.9`).
-fn allow_frontmatter(text: &str) -> bool {
-    let scan = lace_markdown::scan_frontmatter(text);
-    match scan.block {
-        Some(block) => !has_unclosed_frontmatter_quote(&text[block.yaml]),
-        None => true,
-    }
-}
-
 /// Build the Mordant-backed `MarkdownView` used by [`EditBuffer::markdown_box`],
 /// with safe defaults: GFM, bare-URL linkify, footnotes, math and frontmatter
 /// enabled; raw HTML literal, `trusted_document` off, and remote image fetching
@@ -872,7 +815,7 @@ fn build_markdown_view(
     use lace_gpui::markdown::{MarkdownView, MediaPolicy};
     use std::sync::Arc;
 
-    let frontmatter = allow_frontmatter(&text);
+    let frontmatter = weave_stdlib::code::allow_frontmatter(&text);
     let style = markdown_style(theme, scale);
     MarkdownView::new(id, text)
         .gfm(true)
@@ -968,6 +911,9 @@ let a = 1;
             ("---", &[][..]),
             ("---\r\ntitle: x\r\n\r\nno end\r\n", &["title: x", "no end"][..]),
             ("---\r\ntitle: x\r\n\r\nnot yaml\r\n---\r\n\r\nBody\r\n", &["title: x", "not yaml", "Body"][..]),
+            ("---\nt: >\"\n---\n\nBody", &["Body"][..]),
+            ("---\npath: \"C:\\\\\"\n---\n\nBody", &["Body"][..]),
+            ("---\nt: !foo!bar\n---\n\nBody", &["Body"][..]),
         ];
         for (i, (source, expected)) in cases.iter().enumerate() {
             let state = cx.update(|cx| {

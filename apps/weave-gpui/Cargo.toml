@@ -25,8 +25,6 @@ gpui-kit = { workspace = true, features = ["syntect", "gpui-fast"] }
 # Lace's OKLCH theme engine for gpui-kit: the palettes the node themes are
 # built on, and the skin that paints the kit widgets to match.
 lace-gpui = { workspace = true, features = ["gpui-fast", "mordant", "mordant-diagram"] }
-# Shared frontmatter scan guard (also used by weave-stdlib).
-lace-markdown.workspace = true
 # LaceStyle controls and the tree/table/list item views (RUST_APP_PLAN M3).
 lace-widgets.workspace = true
 # Line caps and joins for the strokes gpui tessellates (its own lyon).
@@ -42,6 +40,8 @@ weave-gpui-ext = { path = "../../crates/weave-gpui-ext" }
 # table suites and the WASM Function node -- the set the binary serves, and
 # the kinds `tests/shell.rs` places.
 weave-control = { path = "../../crates/weave-control", features = ["full-catalog"] }
+# Already linked via weave-control/full-catalog; reused for `allow_frontmatter`.
+weave-stdlib = { path = "../../crates/weave-stdlib" }
 weave-view = { path = "../../crates/weave-view" }
 
 # Puts the app icon in the Windows program (GPUI's own build uses it too).
