@@ -350,25 +350,128 @@ impl<'r, W: mordant::renderer::TextWrite + 'r> mordant::renderer::NodeRenderer<'
     }
 }
 
-/// Markdown as HTML via Mordant: CommonMark with GitHub's tables,
-/// strikethrough and task lists, footnotes, and YAML frontmatter; raw HTML
-/// in the text is escaped (V6's `safe_mode=True`). Dangerous URL schemes
-/// are dropped by Mordant's default `allows_unsafe = false`.
-pub fn markdown_to_html(md: &str) -> Result<String, String> {
+/// Guard against an infinite loop in `yaml-peg 1.0.9`'s `string_quoted`,
+/// which lacks an EOF check when a YAML scalar opens `"` or `'` without a
+/// closing quote.
+fn has_unclosed_frontmatter_quote(yaml: &str) -> bool {
+    let bytes = yaml.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let at_scalar_start =
+            i == 0 || matches!(bytes[i - 1], b'\n' | b'\r' | b' ' | b'\t' | b':' | b'[' | b'{' | b',');
+        if b == b'#' && at_scalar_start {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if (b == b'"' || b == b'\'') && at_scalar_start {
+            let quote = b;
+            i += 1;
+            let mut closed = false;
+            while i < bytes.len() {
+                if quote == b'"' && bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if quote == b'\'' && bytes[i] == b'\'' && bytes.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    closed = true;
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return true;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// True when Mordant's `meta` transformer inserted a synthetic YAML error or
+/// non-mapping comment at the top of the document (with no source position).
+fn has_synthetic_meta_error(
+    arena: &mordant::ast::Arena,
+    doc_ref: mordant::ast::NodeRef,
+    source: &str,
+) -> bool {
+    let Some(first) = arena[doc_ref].first_child() else { return false };
+    let node = &arena[first];
+    if node.pos().is_some() {
+        return false;
+    }
+    if let mordant::ast::KindData::HtmlBlock(html) = node.kind_data() {
+        let text: String = html.value().iter(source).collect();
+        return text.starts_with("<!-- Error parsing YAML metadata:")
+            || text.starts_with("<!-- YAML metadata must be a mapping -->");
+    }
+    false
+}
+
+/// Parse *md* with Mordant using GFM tables, strikethrough, task lists,
+/// bare-URL linkify (`http`/`https`/`mailto` only), footnotes, and optional
+/// YAML frontmatter.
+fn parse_markdown(md: &str, include_meta: bool) -> (mordant::ast::Arena, mordant::ast::NodeRef) {
     use mordant::parser::{self, ParserExtension as _};
+
+    let engines = if include_meta {
+        mordant::Engines::only(&[mordant::Engine::Footnotes, mordant::Engine::Meta])
+    } else {
+        mordant::Engines::only(&[mordant::Engine::Footnotes])
+    };
+    let parser_opts = parser::Options { engines, ..Default::default() };
+    let linkify_opts = parser::LinkifyOptions {
+        allowed_protocols: vec!["http".to_string(), "https".to_string(), "mailto".to_string()],
+        ..Default::default()
+    };
+    let parser = parser::Parser::with_extensions(
+        parser_opts,
+        parser::parser_extension(move |p: &mut parser::Parser| {
+            parser::gfm_table()
+                .and(parser::gfm_strikethrough())
+                .and(parser::gfm_task_list_item())
+                .and(parser::gfm_linkify(linkify_opts))
+                .and(mordant::footnote::footnote_parser_extension())
+                .apply(p);
+            if include_meta {
+                mordant::meta::meta_parser_extension(mordant::meta::MetaParserOptions::default()).apply(p);
+            }
+        }),
+    );
+    let mut reader = mordant::text::BasicReader::new(md);
+    parser.parse(&mut reader)
+}
+
+/// Markdown as HTML via Mordant: CommonMark with GitHub's tables,
+/// strikethrough, task lists and bare-URL linkify (`http`/`https`/`mailto`),
+/// footnotes, and closed valid YAML frontmatter; unclosed, non-YAML and
+/// invalid-YAML leading `---` blocks are kept as ordinary Markdown with no
+/// parser error comment. Raw HTML in the text is escaped (V6's
+/// `safe_mode=True`) and dangerous URL schemes are dropped by Mordant's
+/// default `allows_unsafe = false`.
+pub fn markdown_to_html(md: &str) -> Result<String, String> {
     use mordant::renderer::NoRendererOptions;
     use mordant::renderer::html::{self, RendererExtension as _};
 
-    let engines = mordant::Engines::only(&[mordant::Engine::Footnotes, mordant::Engine::Meta]);
-    let parser_opts = parser::Options { engines, ..Default::default() };
+    let scan = lace_markdown::scan_frontmatter(md);
+    let try_meta = scan.block.as_ref().is_some_and(|b| !has_unclosed_frontmatter_quote(&md[b.yaml.clone()]));
+    let (arena, doc_ref) = if try_meta {
+        let parsed = parse_markdown(md, true);
+        if has_synthetic_meta_error(&parsed.0, parsed.1, md) { parse_markdown(md, false) } else { parsed }
+    } else {
+        parse_markdown(md, false)
+    };
+
+    let engines = mordant::Engines::only(&[mordant::Engine::Footnotes]);
     let html_opts = html::Options { allows_unsafe: false, engines, ..Default::default() };
-
-    let parser_ext = parser::gfm_table()
-        .and(parser::gfm_strikethrough())
-        .and(parser::gfm_task_list_item())
-        .and(mordant::footnote::footnote_parser_extension())
-        .and(mordant::meta::meta_parser_extension(mordant::meta::MetaParserOptions::default()));
-
     let renderer_ext = mordant::footnote::footnote_html_renderer_extension(
         mordant::footnote::FootnoteHtmlRendererOptions::default(),
     )
@@ -383,9 +486,9 @@ pub fn markdown_to_html(md: &str) -> Result<String, String> {
         );
     }));
 
-    let convert = mordant::new_markdown_to_html_string(parser_opts, html_opts, parser_ext, renderer_ext);
+    let renderer = html::Renderer::with_extensions(html_opts, renderer_ext);
     let mut html = String::new();
-    convert(&mut html, md).map_err(|e| e.to_string())?;
+    renderer.render(&mut html, md, &arena, doc_ref).map_err(|e| e.to_string())?;
     // Trim trailing newline added by Mordant so single-block outputs match
     // existing examples (e.g. "<h1>Hi</h1>").
     let trimmed_len = html.trim_end_matches('\n').len();
@@ -551,5 +654,56 @@ Inline <b>raw</b> and [bad](javascript:alert(1)).
         let html = markdown_to_html(&long).unwrap();
         assert!(html.contains("<h1>Heading</h1>"), "missing heading");
         assert_eq!(html.matches("<h1>Heading</h1>").count(), 2_000);
+    }
+
+    #[test]
+    fn markdown_html_preserves_non_yaml_and_unclosed_frontmatter() {
+        let cases = [
+            // Unclosed frontmatter
+            ("---\ntitle: x\n\nno end", &["title: x", "no end"][..]),
+            // Closed, but not YAML
+            ("---\nplain text\n---\n\nBody", &["plain text", "Body"][..]),
+            // Closed with invalid YAML (yaml-peg fails on unmapped line after blank line)
+            ("---\ntitle: x\n\nnot yaml\n---\n\nBody", &["title: x", "not yaml", "Body"][..]),
+            // Closed with unclosed quote in YAML
+            ("---\ntitle: \"unclosed\n---\n\nBody", &["unclosed", "Body"][..]),
+            // Closed YAML that is a sequence, not a mapping
+            ("---\n- item\n---\n\nBody", &["item", "Body"][..]),
+            // Thematic break before text
+            ("---\n\nAfter rule", &["<hr", "After rule"][..]),
+            // Only `---`
+            ("---", &["<hr"][..]),
+            // CRLF unclosed frontmatter
+            ("---\r\ntitle: x\r\n\r\nno end\r\n", &["title: x", "no end"][..]),
+            // CRLF closed invalid YAML
+            ("---\r\ntitle: x\r\n\r\nnot yaml\r\n---\r\n\r\nBody\r\n", &["title: x", "not yaml", "Body"][..]),
+        ];
+        for (input, expected) in cases {
+            let html = markdown_to_html(input).unwrap();
+            assert!(!html.contains("Error parsing YAML metadata"), "input={input:?} html={html:?}");
+            assert!(!html.contains("YAML metadata must be a mapping"), "input={input:?} html={html:?}");
+            for needle in expected {
+                assert!(html.contains(needle), "missing {needle:?} for input={input:?} html={html:?}");
+            }
+        }
+        // Valid CRLF frontmatter is still consumed without leaking into body.
+        let valid_crlf = "---\r\ntitle: Hello\r\n---\r\n\r\nBody\r\n";
+        let html = markdown_to_html(valid_crlf).unwrap();
+        assert!(!html.contains("title: Hello") && html.contains("<p>Body</p>"), "{html:?}");
+    }
+
+    #[test]
+    fn markdown_html_linkifies_bare_urls_within_safe_schemes() {
+        let html = markdown_to_html("see https://example.com/a and www.example.com and ftp://example.com/b")
+            .unwrap();
+        assert_eq!(html.matches("<a ").count(), 2, "{html:?}");
+        assert!(html.contains("href=\"https://example.com/a\""), "{html:?}");
+        assert!(
+            html.contains("href=\"http://www.example.com\"")
+                || html.contains("href=\"https://www.example.com\""),
+            "{html:?}"
+        );
+        assert!(!html.contains("href=\"ftp://"), "{html:?}");
+        assert!(html.contains("ftp://example.com/b"), "{html:?}");
     }
 }

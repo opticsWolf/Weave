@@ -9667,6 +9667,7 @@ dependencies = [
  "embed-resource",
  "gpui-kit",
  "lace-gpui",
+ "lace-markdown",
  "lace-widgets",
  "lyon",
  "serde_json",
@@ -9836,6 +9837,7 @@ name = "weave-stdlib"
 version = "0.3.0"
 dependencies = [
  "indexmap",
+ "lace-markdown",
  "mordant",
  "serde_json",
  "weave-array",
