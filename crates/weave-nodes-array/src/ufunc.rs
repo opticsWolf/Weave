@@ -161,9 +161,12 @@ fn binary_loop(op: Bin, a: DType, b: DType) -> Result<DType, String> {
         return Ok(DType::F64);
     }
     if op == Bin::Sub && a == DType::Bool && b == DType::Bool {
-        return Err("numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.".into());
+        return Err(
+            "Cannot subtract boolean values. Use logical_xor or bitwise_xor, or convert the inputs to numbers first."
+                .into(),
+        );
     }
-    pick_loop(op.loops(), &[a, b]).ok_or_else(|| not_supported(op.name()))
+    pick_loop(op.loops(), &[a, b]).ok_or_else(|| not_supported(op.name(), &[a, b]))
 }
 
 /// `np.<op>(a, b)`.
@@ -214,7 +217,9 @@ fn int_loop(op: Bin, l: DType, x: &[i64], y: &[i64], ia: &[usize], ib: &[usize])
     let unsigned = l == DType::U64;
     let bits = (l.size() * 8) as i64;
     if op == Bin::Pow && !is_unsigned(l) && ib.iter().any(|j| y[*j] < 0) {
-        return Err("Integers to negative integer powers are not allowed.".into());
+        return Err(
+            "Cannot raise integers to a negative integer power. Convert the inputs to float first.".into()
+        );
     }
     let cmp = |p: i64, q: i64| if unsigned { (p as u64).cmp(&(q as u64)) } else { p.cmp(&q) };
     let f = |p: i64, q: i64| -> i64 {
@@ -621,11 +626,10 @@ ufunc! {
 pub fn unary(op: Un, a: &Nd) -> Result<Nd, String> {
     if a.dtype == DType::Bool && op == Un::Negative {
         return Err(
-            "Boolean negative, the `-` operator, is not supported; use the `~` operator or logical_not instead."
-                .into(),
+            "Cannot negate boolean values. Use bitwise_not or convert the input to numbers first.".into()
         );
     }
-    let l = pick_loop(op.loops(), &[a.dtype]).ok_or_else(|| not_supported(op.name()))?;
+    let l = pick_loop(op.loops(), &[a.dtype]).ok_or_else(|| not_supported(op.name(), &[a.dtype]))?;
     let a = a.astype(l);
     let shape = a.shape.clone();
     Ok(match &a.data {
@@ -731,7 +735,7 @@ pub fn angle(a: &Nd) -> Result<Nd, String> {
             Data::Float(v.iter().map(|z| z.im.atan2(z.re)).collect()),
         )),
         _ => {
-            let l = pick_loop(FLOAT, &[a.dtype]).ok_or_else(|| not_supported("arctan2"))?;
+            let l = pick_loop(FLOAT, &[a.dtype]).ok_or_else(|| not_supported("arctan2", &[a.dtype]))?;
             Ok(Nd::new(
                 l,
                 a.shape.clone(),
@@ -767,7 +771,7 @@ pub fn classify(a: &Nd, what: &str) -> Nd {
 pub fn signed_inf(a: &Nd, positive: bool) -> Result<Nd, String> {
     if a.fam() == Fam::Complex {
         return Err(format!(
-            "This operation is not supported for {} values because it would be ambiguous.",
+            "Cannot check positive or negative infinity on {} values. Convert the input to a real number type first.",
             a.dtype.name()
         ));
     }

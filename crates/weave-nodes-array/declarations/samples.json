@@ -2240,9 +2240,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: ufunc 'floor_divide' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'floor_divide' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -2271,17 +2270,7 @@
    "op": "floor_divide"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -2735,9 +2724,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: ufunc 'remainder' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'remainder' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -2766,17 +2754,7 @@
    "op": "modulo"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -3374,9 +3352,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: Integers to negative integer powers are not allowed."
-  },
+  "displays": {},
+  "error": "Cannot raise integers to a negative integer power. Convert the inputs to float first.",
   "inputs": {
    "A": {
     "__array__": {
@@ -3408,17 +3385,7 @@
    "op": "power"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -4750,9 +4717,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: ufunc 'arctan2' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'arctan2' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -4781,17 +4747,7 @@
    "op": "arctan2"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -5245,9 +5201,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: ufunc 'hypot' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'hypot' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -5276,17 +5231,7 @@
    "op": "hypot"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -5740,9 +5685,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: ufunc 'copysign' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'copysign' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -5771,17 +5715,7 @@
    "op": "copysign"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -6235,9 +6169,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: ufunc 'fmod' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'fmod' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -6266,17 +6199,7 @@
    "op": "fmod"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -7520,9 +7443,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: operands could not be broadcast together with shapes (2,3) (2,) "
-  },
+  "displays": {},
+  "error": "Shapes (2,3) and (2,) cannot be broadcast together. Make trailing dimensions equal or 1.",
   "inputs": {
    "A": {
     "__array__": {
@@ -7557,17 +7479,7 @@
    "op": "add"
   },
   "kind": "ArrayMath",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -11597,9 +11509,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'deg2rad' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'deg2rad' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -11627,17 +11538,7 @@
    "op": "deg_to_rad"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -11873,9 +11774,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'rad2deg' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'rad2deg' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -11903,17 +11803,7 @@
    "op": "rad_to_deg"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -14172,9 +14062,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'floor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'floor' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -14202,17 +14091,7 @@
    "op": "floor"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -14448,9 +14327,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'ceil' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'ceil' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -14478,17 +14356,7 @@
    "op": "ceil"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -14724,9 +14592,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'trunc' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'trunc' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -14754,17 +14621,7 @@
    "op": "trunc"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -15289,9 +15146,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'trunc' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'trunc' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -15319,17 +15175,7 @@
    "op": "fix"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -17290,9 +17136,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'cbrt' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'cbrt' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -17320,17 +17165,7 @@
    "op": "cube_root"
   },
   "kind": "ArrayFunction",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -25030,9 +24865,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25055,23 +24889,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25090,23 +24913,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25125,23 +24937,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25160,23 +24961,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25195,23 +24985,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25239,23 +25018,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25277,23 +25045,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25308,23 +25065,12 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: trace() got an unexpected keyword argument 'keepdims'"
-  },
+  "displays": {},
+  "error": "Trace is not supported in ArrayReduce because it is a 2-D matrix operation.",
   "inputs": {
    "A": {
     "__array__": {
@@ -25366,17 +25112,7 @@
    "op": "trace"
   },
   "kind": "ArrayReduce",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -30275,9 +30011,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30301,23 +30036,12 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support int64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30337,23 +30061,12 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support int32 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30373,23 +30086,12 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support bool and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30409,23 +30111,12 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30454,23 +30145,12 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30493,23 +30173,12 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_and' does not support uint8 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30529,17 +30198,7 @@
    "op": "bitwise_and"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -30699,9 +30358,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30725,23 +30383,12 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support int64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30761,23 +30408,12 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support int32 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30797,23 +30433,12 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support bool and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30833,23 +30458,12 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30878,23 +30492,12 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30917,23 +30520,12 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_or' does not support uint8 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -30953,17 +30545,7 @@
    "op": "bitwise_or"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -31123,9 +30705,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31149,23 +30730,12 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support int64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31185,23 +30755,12 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support int32 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31221,23 +30780,12 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support bool and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31257,23 +30805,12 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31302,23 +30839,12 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31341,23 +30867,12 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'bitwise_xor' does not support uint8 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31377,17 +30892,7 @@
    "op": "bitwise_xor"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -31547,9 +31052,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31573,23 +31077,12 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support int64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31609,23 +31102,12 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support int32 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31645,23 +31127,12 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support bool and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31681,23 +31152,12 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31726,23 +31186,12 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31765,23 +31214,12 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'left_shift' does not support uint8 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31801,17 +31239,7 @@
    "op": "left_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -31971,9 +31399,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -31997,23 +31424,12 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support int64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32033,23 +31449,12 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support int32 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32069,23 +31474,12 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support bool and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32105,23 +31499,12 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support complex128 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32150,23 +31533,12 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support float64 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32189,23 +31561,12 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'right_shift' does not support uint8 and float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32225,17 +31586,7 @@
    "op": "right_shift"
   },
   "kind": "ArrayLogic",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "bool",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -32748,9 +32099,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: axis -1 is out of bounds for array of dimension 0"
-  },
+  "displays": {},
+  "error": "Cannot sort a 0-D (scalar) array. Provide at least a 1-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -32765,17 +32115,7 @@
    "op": "sort"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -33855,9 +33195,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -33876,23 +33215,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -33911,23 +33239,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -33946,23 +33263,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -33981,23 +33287,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -34025,23 +33320,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -34063,23 +33347,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -34094,23 +33367,12 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 2-d."
-  },
+  "displays": {},
+  "error": "flip_lr requires at least a 2-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -34129,17 +33391,7 @@
    "op": "flip_lr"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -34533,9 +33785,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Input must be >= 1-d."
-  },
+  "displays": {},
+  "error": "flip_ud requires at least a 1-D array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -34550,17 +33801,7 @@
    "op": "flip_ud"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -35606,9 +34847,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'invert' does not support float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -35631,17 +34871,7 @@
    "op": "bitwise_not"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -35723,9 +34953,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'invert' does not support float32. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -35744,17 +34973,7 @@
    "op": "bitwise_not"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -35797,9 +35016,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'invert' does not support complex128. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -35827,23 +35045,12 @@
    "op": "bitwise_not"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'invert' does not support float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -35865,23 +35072,12 @@
    "op": "bitwise_not"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'invert' does not support float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -35896,17 +35092,7 @@
    "op": "bitwise_not"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -35949,9 +35135,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-  },
+  "displays": {},
+  "error": "Operation 'invert' does not support float64. Convert the input to a supported type.",
   "inputs": {
    "A": {
     "__array__": {
@@ -35993,17 +35178,7 @@
    "op": "bitwise_not"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -37539,9 +36714,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: This operation is not supported for complex128 values because it would be ambiguous."
-  },
+  "displays": {},
+  "error": "Cannot check positive or negative infinity on complex128 values. Convert the input to a real number type first.",
   "inputs": {
    "A": {
     "__array__": {
@@ -37569,17 +36743,7 @@
    "op": "is_neg_inf"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -37978,9 +37142,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: This operation is not supported for complex128 values because it would be ambiguous."
-  },
+  "displays": {},
+  "error": "Cannot check positive or negative infinity on complex128 values. Convert the input to a real number type first.",
   "inputs": {
    "A": {
     "__array__": {
@@ -38008,17 +37171,7 @@
    "op": "is_pos_inf"
   },
   "kind": "ArrayOperations",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -38546,9 +37699,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: shapes (2,3) and (2,) not aligned: 3 (dim 1) != 2 (dim 0)"
-  },
+  "displays": {},
+  "error": "Cannot take dot product of shapes (2, 3) and (2,): dimension 1 (size 3) does not match dimension 0 (size 2).",
   "inputs": {
    "A": {
     "__array__": {
@@ -38583,17 +37735,7 @@
    "op": "dot"
   },
   "kind": "LinearAlgebra",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -38921,9 +38063,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)->(n?,m?) (size 2 is different from 3)"
-  },
+  "displays": {},
+  "error": "Cannot multiply shapes (2, 3) and (2,): inner dimensions 3 and 2 do not match.",
   "inputs": {
    "A": {
     "__array__": {
@@ -38958,17 +38099,7 @@
    "op": "matmul"
   },
   "kind": "LinearAlgebra",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -39642,9 +38773,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Both input arrays must be (arrays of) 3-dimensional vectors, but they are 3 and 2 dimensional instead."
-  },
+  "displays": {},
+  "error": "Cross product requires 3-element vectors along the last axis, but inputs have 3 and 2.",
   "inputs": {
    "A": {
     "__array__": {
@@ -39684,17 +38814,7 @@
    "op": "cross"
   },
   "kind": "LinearAlgebra",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -39828,9 +38948,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Both input arrays must be (arrays of) 3-dimensional vectors, but they are 2 and 2 dimensional instead."
-  },
+  "displays": {},
+  "error": "Cross product requires 3-element vectors along the last axis, but inputs have 2 and 2.",
   "inputs": {
    "A": {
     "__array__": {
@@ -39860,23 +38979,12 @@
    "op": "cross"
   },
   "kind": "LinearAlgebra",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: Both input arrays must be (arrays of) 3-dimensional vectors, but they are 3 and 2 dimensional instead."
-  },
+  "displays": {},
+  "error": "Cross product requires 3-element vectors along the last axis, but inputs have 3 and 2.",
   "inputs": {
    "A": {
     "__array__": {
@@ -39911,17 +39019,7 @@
    "op": "cross"
   },
   "kind": "LinearAlgebra",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -40279,9 +39377,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: shape-mismatch for sum"
-  },
+  "displays": {},
+  "error": "Cannot compute tensordot of shapes (2, 3) and (2,): the last dimension of A must equal the first dimension of B.",
   "inputs": {
    "A": {
     "__array__": {
@@ -40316,17 +39413,7 @@
    "op": "tensordot"
   },
   "kind": "LinearAlgebra",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -42029,16 +41116,13 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: \"Unknown constant key: 'nope'\""
-  },
+  "displays": {},
+  "error": "Unknown constant 'nope'.",
   "inputs": {
    "constant": "nope"
   },
   "kind": "MathConstant",
-  "outputs": {
-   "value": 0.0
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -42133,16 +41217,13 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: \"Unknown constant key: 'nope'\""
-  },
+  "displays": {},
+  "error": "Unknown constant 'nope'.",
   "inputs": {
    "constant": "nope"
   },
   "kind": "ScientificConstant",
-  "outputs": {
-   "value": 0.0
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -45147,9 +44228,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Conversion failed"
-  },
+  "displays": {},
+  "error": "Nested list rows do not have the same shape after dimension 1 (shape so far: (2,)). Make every sub-list the same length.",
   "inputs": {
    "dtype": "auto",
    "list": [
@@ -45161,17 +44241,7 @@
    ]
   },
   "kind": "ListToArray",
-  "outputs": {
-   "array": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -45254,7 +44324,7 @@
  },
  {
   "displays": {
-   "status": "Conversion failed"
+   "status": "Empty list"
   },
   "inputs": {
    "dtype": "auto",
@@ -45275,9 +44345,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Conversion failed"
-  },
+  "displays": {},
+  "error": "Cannot use text 'a' as a number. Remove text entries or convert them to numbers first.",
   "inputs": {
    "dtype": "auto",
    "list": [
@@ -45286,61 +44355,29 @@
    ]
   },
   "kind": "ListToArray",
-  "outputs": {
-   "array": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Conversion failed"
-  },
+  "displays": {},
+  "error": "Expected a list or array, got str.",
   "inputs": {
    "dtype": "auto",
    "list": "text"
   },
   "kind": "ListToArray",
-  "outputs": {
-   "array": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "Conversion failed"
-  },
+  "displays": {},
+  "error": "Expected a list or array, got int.",
   "inputs": {
    "dtype": "auto",
    "list": 5
   },
   "kind": "ListToArray",
-  "outputs": {
-   "array": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -46222,9 +45259,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: operands could not be broadcast together with shapes (2,4) (2,3) "
-  },
+  "displays": {},
+  "error": "Shapes (2,4) and (2,3) cannot be broadcast together. Make trailing dimensions equal or 1.",
   "inputs": {
    "imag": {
     "__array__": {
@@ -46282,17 +45318,7 @@
    }
   },
   "kind": "ComplexArray",
-  "outputs": {
-   "array": {
-    "__array__": {
-     "data": [],
-     "dtype": "complex128",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -50579,9 +49605,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: unknown signal 'nope'"
-  },
+  "displays": {},
+  "error": "Unknown signal type 'nope'.",
   "inputs": {
    "amplitude": 1.0,
    "dtype": "float64",
@@ -50596,26 +49621,7 @@
    "width": 0.1
   },
   "kind": "SignalGenerator1D",
-  "outputs": {
-   "signal": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "time": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -54076,7 +53082,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float64\nvalue: 5.425347222222222"
   },
   "inputs": {
    "A": {
@@ -54104,11 +53110,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      5.425347222222222
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -54152,7 +53158,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float64\nvalue: 13.555555555555555"
   },
   "inputs": {
    "A": {
@@ -54176,11 +53182,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      13.555555555555555
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -54224,7 +53230,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float64\nvalue: 0.6666666666666666"
   },
   "inputs": {
    "A": {
@@ -54248,11 +53254,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      0.6666666666666666
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -54296,7 +53302,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float32\nvalue: 2.8888885974884033"
   },
   "inputs": {
    "A": {
@@ -54320,11 +53326,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "data": [
+      2.8888885974884033
+     ],
+     "dtype": "float32",
+     "shape": []
     }
    }
   },
@@ -54368,7 +53374,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float64\nvalue: 0.22222222222222224"
   },
   "inputs": {
    "A": {
@@ -54392,11 +53398,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      0.22222222222222224
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -54443,7 +53449,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float64\nvalue: nan"
   },
   "inputs": {
    "A": {
@@ -54470,11 +53476,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      "__nan__"
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -54514,7 +53520,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "elements: 1\ndtype: float64\nvalue: 0.0"
   },
   "inputs": {
    "A": {
@@ -54534,11 +53540,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      0.0
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -55105,7 +54111,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'variance'"
+   "status": "shape: (scalar)\nelements: 1\ndtype: float64"
   },
   "inputs": {
    "A": {
@@ -55134,11 +54140,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      "__nan__"
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -60261,7 +59267,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: float64\nvalue: 0.0"
   },
   "inputs": {
    "A": {
@@ -60289,11 +59295,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      0.0
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -60337,7 +59343,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: int64\nvalue: -42"
   },
   "inputs": {
    "A": {
@@ -60361,11 +59367,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "data": [
+      -42
+     ],
+     "dtype": "int64",
+     "shape": []
     }
    }
   },
@@ -60409,7 +59415,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: int64\nvalue: 6"
   },
   "inputs": {
    "A": {
@@ -60433,11 +59439,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "data": [
+      6
+     ],
+     "dtype": "int64",
+     "shape": []
     }
    }
   },
@@ -60481,7 +59487,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: float32\nvalue: -1.875"
   },
   "inputs": {
    "A": {
@@ -60505,11 +59511,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "data": [
+      -1.875
+     ],
+     "dtype": "float32",
+     "shape": []
     }
    }
   },
@@ -60553,7 +59559,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: int64\nvalue: 0"
   },
   "inputs": {
    "A": {
@@ -60577,11 +59583,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
+     "data": [
       0
-     ]
+     ],
+     "dtype": "int64",
+     "shape": []
     }
    }
   },
@@ -60628,7 +59634,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: float64\nvalue: nan"
   },
   "inputs": {
    "A": {
@@ -60655,11 +59661,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      "__nan__"
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -60699,7 +59705,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "elements: 1\ndtype: float64\nvalue: 2.5"
   },
   "inputs": {
    "A": {
@@ -60719,11 +59725,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      2.5
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -61290,7 +60296,7 @@
  },
  {
   "displays": {
-   "status": "error: module 'numpy' has no attribute 'product'"
+   "status": "shape: (scalar)\nelements: 1\ndtype: float64"
   },
   "inputs": {
    "A": {
@@ -61319,11 +60325,11 @@
   "outputs": {
    "result": {
     "__array__": {
-     "data": [],
+     "data": [
+      "__nan__"
+     ],
      "dtype": "float64",
-     "shape": [
-      0
-     ]
+     "shape": []
     }
    }
   },
@@ -61753,9 +60759,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead."
-  },
+  "displays": {},
+  "error": "Cannot compute percentiles or range on boolean values. Convert the input to numbers first.",
   "inputs": {
    "A": {
     "__array__": {
@@ -61775,23 +60780,12 @@
    "percentile": 30.0
   },
   "kind": "BasicStatistics",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "error: numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead."
-  },
+  "displays": {},
+  "error": "Cannot compute percentiles or range on boolean values. Convert the input to numbers first.",
   "inputs": {
    "A": {
     "__array__": {
@@ -61811,17 +60805,7 @@
    "percentile": 30.0
   },
   "kind": "BasicStatistics",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -62763,9 +61747,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "error: zero-size array to reduction operation fmax which has no identity"
-  },
+  "displays": {},
+  "error": "Cannot compute maximum of an empty array.",
   "inputs": {
    "A": {
     "__array__": {
@@ -62781,17 +61764,7 @@
    "percentile": 50.0
   },
   "kind": "BasicStatistics",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -74658,9 +73631,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Mismatch: 12 vs 5"
-  },
+  "displays": {},
+  "error": "Inputs A and B must have the same length (got 12 and 5).",
   "inputs": {
    "A": {
     "__array__": {
@@ -74702,26 +73674,7 @@
    "op": "pearson"
   },
   "kind": "Correlation",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -75263,9 +74216,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Mismatch: 12 vs 5"
-  },
+  "displays": {},
+  "error": "Inputs A and B must have the same length (got 12 and 5).",
   "inputs": {
    "A": {
     "__array__": {
@@ -75307,26 +74259,7 @@
    "op": "spearman"
   },
   "kind": "Correlation",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -75868,9 +74801,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Mismatch: 12 vs 5"
-  },
+  "displays": {},
+  "error": "Inputs A and B must have the same length (got 12 and 5).",
   "inputs": {
    "A": {
     "__array__": {
@@ -75912,26 +74844,7 @@
    "op": "kendall_tau"
   },
   "kind": "Correlation",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -82086,9 +80999,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: operands could not be broadcast together with shapes (12,) (9,) "
-  },
+  "displays": {},
+  "error": "Shapes (12,) and (9,) cannot be broadcast together. Make trailing dimensions equal or 1.",
   "inputs": {
    "A": {
     "__array__": {
@@ -82137,26 +81049,7 @@
    "popmean": 3.0
   },
   "kind": "TTest",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -82504,9 +81397,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: operands could not be broadcast together with shapes (12,) (9,) "
-  },
+  "displays": {},
+  "error": "Shapes (12,) and (9,) cannot be broadcast together. Make trailing dimensions equal or 1.",
   "inputs": {
    "A": {
     "__array__": {
@@ -82555,26 +81447,7 @@
    "popmean": 3.0
   },
   "kind": "TTest",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -83147,9 +82020,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Shapiro requires >=3 elements"
-  },
+  "displays": {},
+  "error": "Shapiro-Wilk test requires at least 3 values (got 2).",
   "inputs": {
    "A": {
     "__array__": {
@@ -83167,26 +82039,7 @@
    "op": "shapiro_wilk"
   },
   "kind": "NormalityTest",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -88588,9 +87441,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "D'Agostino requires >=8 obs (Found 5)"
-  },
+  "displays": {},
+  "error": "D'Agostino test requires at least 8 observations along the tested axis (got 5).",
   "inputs": {
    "A": {
     "__array__": {
@@ -88611,32 +87463,12 @@
    "op": "dagostino_k2"
   },
   "kind": "NormalityTest",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
-  "displays": {
-   "status": "D'Agostino requires >=8 obs (Found 2)"
-  },
+  "displays": {},
+  "error": "D'Agostino test requires at least 8 observations along the tested axis (got 2).",
   "inputs": {
    "A": {
     "__array__": {
@@ -88654,26 +87486,7 @@
    "op": "dagostino_k2"
   },
   "kind": "NormalityTest",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -88763,9 +87576,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "D'Agostino requires >=8 obs (Found 3)"
-  },
+  "displays": {},
+  "error": "D'Agostino test requires at least 8 observations along the tested axis (got 3).",
   "inputs": {
    "A": {
     "__array__": {
@@ -88818,26 +87630,7 @@
    "op": "dagostino_k2"
   },
   "kind": "NormalityTest",
-  "outputs": {
-   "p_value": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   },
-   "statistic": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {
@@ -94790,9 +93583,8 @@
   "random": false
  },
  {
-  "displays": {
-   "status": "Error: index 5 is out of bounds for axis 0 with size 2"
-  },
+  "displays": {},
+  "error": "Index 5 is out of bounds for axis 0 of length 2.",
   "inputs": {
    "A": {
     "__array__": {
@@ -94823,17 +93615,7 @@
    "stop_1": 3
   },
   "kind": "ArraySlice",
-  "outputs": {
-   "result": {
-    "__array__": {
-     "data": [],
-     "dtype": "float64",
-     "shape": [
-      0
-     ]
-    }
-   }
-  },
+  "outputs": {},
   "random": false
  },
  {

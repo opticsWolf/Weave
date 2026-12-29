@@ -130,11 +130,14 @@ pub fn result_type(a: DType, b: DType) -> DType {
     pick_loop(&LOOPS, &[a, b]).unwrap_or(DType::C128)
 }
 
-/// NumPy's "not supported" error for ufunc *name*.
-pub fn not_supported(name: &str) -> String {
-    format!(
-        "ufunc '{name}' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''"
-    )
+/// Plain-English error when an operation does not support the input dtype(s).
+pub fn not_supported(name: &str, dtypes: &[DType]) -> String {
+    let list = match dtypes {
+        [] => "these input types".to_string(),
+        [d] => d.name().to_string(),
+        many => many.iter().map(|d| d.name()).collect::<Vec<_>>().join(" and "),
+    };
+    format!("Operation '{name}' does not support {list}. Convert the input to a supported type.")
 }
 
 /// An N-dimensional array.
@@ -513,7 +516,7 @@ fn from_list(v: &Value) -> Result<Nd, String> {
     if let Some(depth) = ragged {
         let detected = &shape[..depth.min(shape.len())];
         return Err(format!(
-            "setting an array element with a sequence. The requested array has an inhomogeneous shape after {} dimensions. The detected shape was {} + inhomogeneous part.",
+            "Nested list rows do not have the same shape after dimension {} (shape so far: {}). Make every sub-list the same length.",
             detected.len(),
             shape_repr(detected)
         ));
@@ -562,7 +565,9 @@ fn flatten(v: &Value, out: &mut Vec<Nd>) -> Result<(), String> {
             out.push(Nd::from_value(v)?);
             Ok(())
         }
-        Value::Str(s) => Err(format!("could not convert string to float: '{s}'")),
+        Value::Str(s) => Err(format!(
+            "Cannot use text '{s}' as a number. Remove text entries or convert them to numbers first."
+        )),
         other => Err(format!("cannot read {} as a number", other.kind())),
     }
 }
@@ -595,8 +600,8 @@ pub fn broadcast_shapes(shapes: &[&[usize]]) -> Result<Vec<usize>, String> {
             } else if *d != 1 && *d != *o {
                 let list: Vec<String> = shapes.iter().map(|s| shape_compact(s)).collect();
                 return Err(format!(
-                    "operands could not be broadcast together with shapes {} ",
-                    list.join(" ")
+                    "Shapes {} cannot be broadcast together. Make trailing dimensions equal or 1.",
+                    list.join(" and ")
                 ));
             }
         }
@@ -637,7 +642,7 @@ pub fn broadcast_to(a: &Nd, shape: &[usize]) -> Result<Nd, String> {
     let s = broadcast_shapes(&[&a.shape, shape])?;
     if s != shape {
         return Err(format!(
-            "operands could not be broadcast together with remapped shapes [original->remapped]: {}  and requested shape {}",
+            "Shape {} cannot be broadcast to {}. Make trailing dimensions equal or 1.",
             shape_compact(&a.shape),
             shape_compact(shape)
         ));

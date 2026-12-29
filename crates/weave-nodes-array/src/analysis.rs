@@ -26,7 +26,8 @@ use crate::nd::{self, Data, Fam, Nd, fam, round_f};
 use crate::reduce::{self, Axis};
 use crate::{DynamicHooks, entry, get_f64, get_i64, get_str, out};
 
-const BOOL_SUBTRACT: &str = "numpy boolean subtract, the `-` operator, is not supported, use the bitwise_xor, the `^` operator, or the logical_xor function instead.";
+const BOOL_SUBTRACT: &str =
+    "Cannot compute percentiles or range on boolean values. Convert the input to numbers first.";
 
 /// A float copy of *a* (`_as_float`): floats keep their dtype.
 fn as_float(a: &Nd) -> Nd {
@@ -38,7 +39,7 @@ fn check_axis(axis: i64, ndim: usize) -> Result<usize, String> {
     let n = ndim as i64;
     let a = if axis < 0 { axis + n } else { axis };
     if a < 0 || a >= n {
-        return Err(format!("axis {axis} is out of bounds for array of dimension {ndim}"));
+        return Err(format!("Axis {axis} is out of range for a {ndim}-D array."));
     }
     Ok(a as usize)
 }
@@ -94,15 +95,14 @@ fn ignore_nan(inputs: &ValueMap) -> bool {
 
 // --- statistics -------------------------------------------------------------
 
-/// The statistic *op* (V6 `_resolve`: `nan*` when *nan*; `np.variance` and
-/// `np.product` do not exist in NumPy 2).
+/// The statistic *op* (`nan*` when *nan*).
 fn statistic(a: &Nd, op: &str, nan: bool, q: f64, axis: Axis, keepdims: bool) -> Result<Nd, String> {
     Ok(match op {
         "mean" if nan => reduce::nanmean(a, axis, keepdims),
         "mean" => reduce::mean(a, axis, keepdims),
         "median" => reduce::median(a, axis, keepdims, nan),
         "variance" if nan => reduce::nanvar(a, axis, keepdims, false),
-        "variance" => return Err("module 'numpy' has no attribute 'variance'".into()),
+        "variance" => reduce::var(a, axis, keepdims, false),
         "std" if nan => reduce::nanvar(a, axis, keepdims, true),
         "std" => reduce::var(a, axis, keepdims, true),
         "min" => reduce::extreme(a, axis, keepdims, false, nan)?,
@@ -110,13 +110,13 @@ fn statistic(a: &Nd, op: &str, nan: bool, q: f64, axis: Axis, keepdims: bool) ->
         "sum" if nan => reduce::nansum(a, axis, keepdims),
         "sum" => reduce::sum(a, axis, keepdims, None),
         "prod" if nan => reduce::nanprod(a, axis, keepdims),
-        "prod" => return Err("module 'numpy' has no attribute 'product'".into()),
+        "prod" => reduce::prod(a, axis, keepdims),
         "percentile" if a.dtype == DType::Bool => return Err(BOOL_SUBTRACT.into()),
         "percentile" => reduce::percentile(a, q, axis, keepdims, nan),
         other => {
-            let name = other.to_lowercase().replace(' ', "");
-            let name = if nan { format!("nan{name}") } else { name };
-            return Err(format!("module 'numpy' has no attribute '{name}'"));
+            return Err(format!(
+                "Unknown statistic '{other}'. Choose mean, median, variance, std, min, max, sum, prod or percentile."
+            ));
         }
     })
 }
@@ -144,10 +144,7 @@ impl Kernel for BasicStatistics {
                 );
                 out([("result", r.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("error: {e}"));
-                empties(&["result"])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }
@@ -181,10 +178,7 @@ impl Kernel for AdvancedStatistics {
                 );
                 out([("result", r.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("error: {e}"));
-                empties(&["result"])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -319,7 +313,9 @@ fn rule_width(rule: &str, s: &Sample, range: (f64, f64)) -> Result<f64, String> 
             ptp / best.0 as f64
         }
         other => {
-            return Err(format!("{} is not a valid estimator for `bins`", weave_stdlib::py::str_repr(other)));
+            return Err(format!(
+                "Unknown bin rule '{other}'. Choose auto, fd, doane, scott, stone, rice, sturges or sqrt."
+            ));
         }
     })
 }
@@ -330,10 +326,14 @@ fn outer_edges(s: &Sample, range: Option<(f64, f64)>) -> Result<(f64, f64), Stri
     let (mut first, mut last) = match range {
         Some((lo, hi)) => {
             if lo > hi {
-                return Err("max must be larger than min in range parameter.".into());
+                return Err("Range maximum must be greater than range minimum.".into());
             }
             if !(lo.is_finite() && hi.is_finite()) {
-                return Err(format!("supplied range of [{}, {}] is not finite", f(lo), f(hi)));
+                return Err(format!(
+                    "Range [{}, {}] contains non-finite values. Use finite bounds.",
+                    f(lo),
+                    f(hi)
+                ));
             }
             (lo, hi)
         }
@@ -342,7 +342,11 @@ fn outer_edges(s: &Sample, range: Option<(f64, f64)>) -> Result<(f64, f64), Stri
             let lo = s.x.iter().copied().fold(f64::INFINITY, f64::min);
             let hi = s.x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             if !(lo.is_finite() && hi.is_finite()) {
-                return Err(format!("autodetected range of [{}, {}] is not finite", f(lo), f(hi)));
+                return Err(format!(
+                    "Data range [{}, {}] contains infinite values. Filter them out or set a custom range.",
+                    f(lo),
+                    f(hi)
+                ));
             }
             (lo, hi)
         }
@@ -381,7 +385,10 @@ fn rule_bins(
     }
     let k = ((last - first) / width).ceil();
     if !k.is_finite() {
-        return Err("cannot convert float NaN to integer".into());
+        return Err(
+            "Could not compute a finite bin count. Set a fixed bin count or filter out invalid values."
+                .into(),
+        );
     }
     Ok(k as usize)
 }
@@ -455,10 +462,7 @@ impl Kernel for Histogram {
                     ("bin_edges", Nd::floats(vec![ne], edges).to_value()),
                 ])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                empties(OUTS)
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
 }
@@ -595,10 +599,7 @@ impl Kernel for Unique {
                     ("inverse_indices", inverse.to_value()),
                 ])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                empties(OUTS)
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -706,10 +707,7 @@ impl<const IQR: bool> Kernel for OutlierFilter<IQR> {
                 ctx.display("status", format!("Shape: ({})\nOutliers: {count}", arr.shape_str()));
                 out([("filtered", arr.to_value()), ("outlier_mask", mask.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                empties(OUTS)
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -772,10 +770,7 @@ impl Kernel for NaNHandler {
                 ctx.display("status", format!("Shape: ({})\nHandled: {handled}", arr.shape_str()));
                 out([("cleaned", arr.to_value()), ("mask", mask.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                empties(OUTS)
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -791,7 +786,10 @@ fn prepare(a: Nd, axis_val: i64, window: i64) -> Result<(Nd, usize, usize), Stri
         (a.ravel(), 0)
     } else {
         if a.ndim() == 0 {
-            return Err("tuple index out of range".into());
+            return Err(
+                "Cannot select an axis on a 0-D (scalar) array. Use axis -1 or provide at least a 1-D array."
+                    .into(),
+            );
         }
         let ax = check_axis(axis_val.min(a.ndim() as i64 - 1), a.ndim())?;
         (a, ax)
@@ -817,7 +815,7 @@ fn offset(i: usize, ost: &[usize], st: &[usize], axis: usize, shift: usize) -> u
 fn windows(a: &Nd, axis: usize, w: usize) -> Result<Nd, String> {
     let n = a.shape[axis];
     if w > n {
-        return Err("window shape cannot be larger than input array shape".into());
+        return Err(format!("Window size ({w}) is larger than axis length ({n}). Reduce the window size."));
     }
     let mut shape = a.shape.clone();
     shape[axis] = n - w + 1;
@@ -917,10 +915,7 @@ impl Kernel for MovingAverage {
                 ctx.display("status", format!("Output: ({})\nDtype: {}", arr.shape_str(), arr.dtype.name()));
                 out([("result", arr.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                empties(&["result"])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
@@ -975,10 +970,7 @@ impl Kernel for RollingAggregation {
                 ctx.display("status", format!("Output: ({})\nMetric: {op}", arr.shape_str()));
                 out([("result", arr.to_value())])
             }
-            Err(e) => {
-                ctx.display("status", format!("Error: {e}"));
-                empties(&["result"])
-            }
+            Err(e) => Err(KernelError::new(e)),
         }
     }
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {

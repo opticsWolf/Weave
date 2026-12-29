@@ -67,6 +67,7 @@
   ],
   "examples": [
    {
+    "error": "Nested list rows do not have the same shape after dimension 1 (shape so far: (2,)). Make every sub-list the same length.",
     "facts": {},
     "inputs": {
      "list": [
@@ -77,17 +78,7 @@
       3
      ]
     },
-    "outputs": {
-     "array": {
-      "__array__": {
-       "data": [],
-       "dtype": "float64",
-       "shape": [
-        0
-       ]
-      }
-     }
-    },
+    "outputs": {},
     "params": {
      "dtype": "auto"
     },

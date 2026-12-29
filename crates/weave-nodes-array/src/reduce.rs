@@ -162,14 +162,9 @@ pub fn extreme(a: &Nd, axis: Axis, keepdims: bool, max: bool, skip_nan: bool) ->
     let shape = reduced_shape(&a.shape, axis, keepdims);
     let (lanes, _) = reduction_lanes(&a.shape, axis);
     if lanes.iter().any(|l| l.is_empty()) || lanes.is_empty() && a.size() == 0 {
-        // `np.nanmin` / `np.nanmax` reduce with `fmin` / `fmax`.
-        let name = match (max, skip_nan) {
-            (true, false) => "maximum",
-            (false, false) => "minimum",
-            (true, true) => "fmax",
-            (false, true) => "fmin",
-        };
-        return Err(format!("zero-size array to reduction operation {name} which has no identity"));
+        let name = if max { "maximum" } else { "minimum" };
+        let _ = skip_nan;
+        return Err(format!("Cannot compute {name} of an empty array."));
     }
     let data = match &a.data {
         Data::Bool(v) => Data::Bool(
