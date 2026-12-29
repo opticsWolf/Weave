@@ -12,14 +12,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use indexmap::IndexMap;
 use serde_json::Value as Json;
 use weave_core::node::{Context, KernelError, KernelOutput, Ui, UiEffect};
-use weave_core::value::{Table, Value, ValueMap};
+use weave_core::table::Table;
+use weave_core::value::{Value, ValueMap};
 use weave_lint::{Options, Severity, check_manifest};
 use weave_nodes_search::index_store::{
     FileStatus, INDEX_FORMAT_VERSION, IndexKeyParts, IndexMeta, add_passages, compute_index_key,
     create_ram_index, dir_size, evict_old_indexes, execute_search, format_score, index_root_under,
     try_lock_dir,
 };
-use weave_nodes_search::search::SearchTable;
 use weave_nodes_search::tokenizer::StemLanguage;
 
 const MANIFEST: &str = include_str!("../../../weave_lint/node_state_manifest.json");
@@ -116,14 +116,10 @@ fn status_of(displays: &ValueMap) -> String {
 }
 
 fn rows_of(out: &ValueMap) -> Vec<IndexMap<String, Value>> {
-    let Value::Opaque(o) = &out["results"] else {
-        panic!("expected table opaque, got {:?}", out["results"]);
-    };
-    let table = o.as_table().expect("results must implement Table");
-    assert_eq!(table.columns(), vec!["rank", "score", "title", "path", "line", "passage"]);
-    let native = o.to_native().expect("results must implement to_native");
-    let Value::List(items) = native else { panic!("expected list from to_native") };
-    assert_eq!(table.rows(), items.len());
+    let t = Table::of(&out["results"]).expect("results must be a shared weave_core::table::Table");
+    assert_eq!(t.names(), ["rank", "score", "title", "path", "line", "passage"]);
+    let Value::List(items) = t.to_rows_list() else { panic!("expected list from to_rows_list") };
+    assert_eq!(t.height(), items.len());
     items
         .iter()
         .map(|v| match v {
@@ -1068,7 +1064,7 @@ fn relative_scores_and_both_sources_note_and_formatting() {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["score"], Value::Float(1.0));
         let Value::Opaque(o) = &out["results"] else { panic!("expected table") };
-        assert_eq!(o.as_table().unwrap().cell_text(0, 1), "1.00");
+        assert_eq!(o.as_table().unwrap().cell_text(0, 1), "1.0");
         assert!(
             status_of(&disp).contains("Folder and documents were ranked separately."),
             "status: {}",
@@ -1078,10 +1074,15 @@ fn relative_scores_and_both_sources_note_and_formatting() {
 }
 
 #[test]
-fn search_table_empty_helper() {
-    let t = SearchTable::empty();
-    assert_eq!(t.rows(), 0);
-    assert_eq!(t.columns().len(), 6);
+fn empty_query_returns_shared_empty_table() {
+    let (res, _) = run(
+        inputs(&[("query", Value::str("")), ("documents", Value::list(vec![Value::str("Hello")]))]),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let out = res.unwrap();
+    let t = Table::of(&out["results"]).expect("results must be a shared Table");
+    assert_eq!(t.height(), 0);
+    assert_eq!(t.width(), 6);
 }
 
 #[test]

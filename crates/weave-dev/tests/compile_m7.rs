@@ -166,17 +166,17 @@ fn spectrum_graph() -> Graph {
 
 /// A tiny workbook for the Polars reader: three rows, two columns.
 fn workbook(dir: &Path) -> PathBuf {
-    use weave_nodes_table::frame::{Column, Frame};
-    let frame = Frame::new(
+    use weave_core::table::{Column, Table};
+    let frame = Table::new(
         vec!["N".into(), "K".into()],
         vec![
             Column::Float(vec![Some(1.5), Some(1.52), Some(1.55)]),
             Column::Float(vec![Some(0.0), Some(0.0), Some(0.01)]),
         ],
     )
-    .expect("a frame");
+    .expect("a table");
     let path = dir.join("materials.xlsx");
-    weave_nodes_table::excel::write_excel(&frame, "Sheet1", &path, "auto", true).expect("a workbook");
+    weave_nodes_table::excel::write_excel(&frame, "Sheet1", &path, true).expect("a workbook");
     path
 }
 

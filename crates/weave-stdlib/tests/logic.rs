@@ -14,14 +14,14 @@ use serde_json::json;
 use weave_array::Array;
 use weave_core::engine::Engine;
 use weave_core::node::{Context, KernelOutput};
-use weave_core::value::{Opaque, Table, Value, ValueMap};
+use weave_core::value::{Opaque, TableSource, Value, ValueMap};
 
 #[derive(Debug)]
 struct FakeTable {
     rows: usize,
 }
 
-impl Table for FakeTable {
+impl TableSource for FakeTable {
     fn rows(&self) -> usize {
         self.rows
     }
@@ -34,6 +34,9 @@ impl Table for FakeTable {
     fn cell_text(&self, row: usize, _col: usize) -> String {
         row.to_string()
     }
+    fn is_null(&self, _row: usize, _col: usize) -> bool {
+        false
+    }
 }
 
 impl Opaque for FakeTable {
@@ -43,7 +46,7 @@ impl Opaque for FakeTable {
     fn as_any(&self) -> &dyn Any {
         self
     }
-    fn as_table(&self) -> Option<&dyn Table> {
+    fn as_table(&self) -> Option<&dyn TableSource> {
         Some(self)
     }
 }

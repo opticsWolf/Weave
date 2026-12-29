@@ -193,34 +193,6 @@
     "role": "BIDIRECTIONAL"
    },
    {
-    "datatype": "string",
-    "debounce_ms": 0,
-    "default": "auto",
-    "description": "Excel writer implementation; auto uses the default writer.",
-    "kind": "choice",
-    "label": "Writer",
-    "name": "writer",
-    "options": [
-     {
-      "doc": "Use the default built-in Rust writer.",
-      "label": "auto",
-      "value": "auto"
-     },
-     {
-      "doc": "Use the built-in Rust writer.",
-      "label": "rustpy-xlsxwriter",
-      "value": "rustpy_xlsxwriter"
-     },
-     {
-      "doc": "Use the xlsxwriter-compatible writer.",
-      "label": "xlsxwriter",
-      "value": "xlsxwriter"
-     }
-    ],
-    "persisted": true,
-    "role": "INTERNAL"
-   },
-   {
     "datatype": "bool",
     "debounce_ms": 0,
     "default": false,
@@ -284,10 +256,9 @@
     "params": {
      "autofit": false,
      "sheet": "Sheet1",
-     "target": "weave_example.xlsx",
-     "writer": "auto"
+     "target": "weave_example.xlsx"
     },
-    "title": "Save a small frame to a relative workbook",
+    "title": "Save a small table to a relative workbook",
     "tolerance": 1e-09
    }
   ],
@@ -305,7 +276,7 @@
     "polars"
    ],
    "class": "Table",
-   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input table to an xlsx workbook using the selected writer and optional column autofit.",
+   "description": "Manual node: evaluating alone does not write a file. Press Save to write the input table to an xlsx workbook with optional column autofit.",
    "icon": "file-export",
    "name": "Excel Writer",
    "subclass": "Write",
@@ -360,7 +331,7 @@
   "provider": "python",
   "state": {
    "api": 2,
-   "signature": "sha256:4e57eb34f95dfc3106be96cd6672487dc29e27f288acdf616d0e3be00e66a720"
+   "signature": "sha256:f1f72c47e3d55b03e93b4e9b613cb8769246773b7a880a0f176432982dd5dffa"
   },
   "structure": {
    "dynamic": false,

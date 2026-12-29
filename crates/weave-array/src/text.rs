@@ -5,7 +5,7 @@
 //! the V6 `table_source.py` (`format_cell`) gave in Python, so a
 //! table reads the same in Qt and in a front end of the control API. A
 //! real float is `f"{x:.6g}"`, every other element is Python's `str`
-//! (`True`, `3`, `(1+2j)`).
+//! (`true`, `3`, `(1+2j)`).
 
 use crate::array::{Array, DType};
 
@@ -116,7 +116,7 @@ impl Array {
         let f32_at = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap()) as f64;
         let f64_at = |b: &[u8]| f64::from_le_bytes(b.try_into().unwrap());
         match self.dtype() {
-            DType::Bool => (if b[0] != 0 { "True" } else { "False" }).into(),
+            DType::Bool => (if b[0] != 0 { "true" } else { "false" }).into(),
             DType::I8 => int!(i8),
             DType::I16 => int!(i16),
             DType::I32 => int!(i32),
@@ -183,7 +183,8 @@ mod tests {
         assert_eq!(Array::vector(vec![0.5f64, 2.0]).cell_text(1, 0), "2");
         let scalar = Array::from_vec(vec![1.0f64 / 3.0], vec![]).unwrap();
         assert_eq!((scalar.grid(), scalar.cell_text(0, 0).as_str()), ((1, 1), "0.333333"));
-        assert_eq!(Array::vector(vec![true, false]).cell_text(1, 0), "False");
+        assert_eq!(Array::vector(vec![true, false]).cell_text(0, 0), "true");
+        assert_eq!(Array::vector(vec![true, false]).cell_text(1, 0), "false");
         assert_eq!(Array::vector(vec![0.1f32]).cell_text(0, 0), "0.1");
         assert_eq!(Array::vector(vec![Complex64 { re: 1.0, im: 2.0 }]).cell_text(0, 0), "(1+2j)");
     }

@@ -12,7 +12,7 @@
 //!    vectors, preserving original text (such as `"007"` or `"1.50"`) for any
 //!    column that turns out to be text even at row 900,000.
 //!
-//! **Writing** formats a [`Frame`] into a temporary file beside the target
+//! **Writing** formats a [`Table`] into a temporary file beside the target
 //! and renames it into place so a failure never destroys an existing file or
 //! leaves a partial one behind.
 
@@ -29,8 +29,11 @@ use weave_core::value::{Value, ValueMap};
 use weave_stdlib::py;
 
 use crate::excel::{expand_user, grouped};
-use crate::frame::{Column, Frame, civil, date_text, datetime_text, days_from_civil};
 use crate::{as_frame, entry, out};
+use weave_core::table::{
+    Column, Table, date_text, datetime_text, days_from_civil, is_valid_date, normalize_column_names,
+    parse_iso_date, parse_iso_datetime,
+};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 const SAMPLE_BYTES: usize = 64 * 1024;
@@ -332,7 +335,7 @@ impl Default for WriteOptions {
     }
 }
 
-/// Metadata returned by [`read_csv`] alongside the [`Frame`].
+/// Metadata returned by [`read_csv`] alongside the [`Table`].
 #[derive(Clone, Debug)]
 pub struct CsvInfo {
     pub encoding: CsvEncoding,
@@ -1450,94 +1453,6 @@ fn parse_bool(raw: &str) -> Option<bool> {
     }
 }
 
-fn is_valid_date(y: i64, m: u32, d: u32) -> bool {
-    if !(1..=9999).contains(&y) || !(1..=12).contains(&m) || d < 1 {
-        return false;
-    }
-    let days = days_from_civil(y, m, d);
-    civil(days) == (y, m, d)
-}
-
-fn parse_iso_date(raw: &str) -> Option<i32> {
-    let s = raw.trim();
-    let b = s.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return None;
-    }
-    if !b[0..4].iter().all(u8::is_ascii_digit)
-        || !b[5..7].iter().all(u8::is_ascii_digit)
-        || !b[8..10].iter().all(u8::is_ascii_digit)
-    {
-        return None;
-    }
-    let y: i64 = s[0..4].parse().ok()?;
-    let m: u32 = s[5..7].parse().ok()?;
-    let d: u32 = s[8..10].parse().ok()?;
-    if !is_valid_date(y, m, d) {
-        return None;
-    }
-    i32::try_from(days_from_civil(y, m, d)).ok()
-}
-
-fn parse_iso_datetime(raw: &str) -> Option<(i64, bool)> {
-    let s = raw.trim();
-    let b = s.as_bytes();
-    if b.len() < 16 {
-        return None;
-    }
-    if b[10] != b' ' && b[10] != b'T' && b[10] != b't' {
-        return None;
-    }
-    let days = parse_iso_date(&s[..10])?;
-    let mut time_str = &s[11..];
-    let has_z = if let Some(stripped) = time_str.strip_suffix(['Z', 'z']) {
-        time_str = stripped;
-        true
-    } else {
-        false
-    };
-    let (hms, frac) = match time_str.split_once('.') {
-        Some((h, f)) => (h, Some(f)),
-        None => (time_str, None),
-    };
-    let hb = hms.as_bytes();
-    let (h, mi, sec): (i64, i64, i64) = if hb.len() == 5 && hb[2] == b':' {
-        if !hb[0..2].iter().all(u8::is_ascii_digit) || !hb[3..5].iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        (hms[0..2].parse().ok()?, hms[3..5].parse().ok()?, 0)
-    } else if hb.len() == 8 && hb[2] == b':' && hb[5] == b':' {
-        if !hb[0..2].iter().all(u8::is_ascii_digit)
-            || !hb[3..5].iter().all(u8::is_ascii_digit)
-            || !hb[6..8].iter().all(u8::is_ascii_digit)
-        {
-            return None;
-        }
-        (hms[0..2].parse().ok()?, hms[3..5].parse().ok()?, hms[6..8].parse().ok()?)
-    } else {
-        return None;
-    };
-    if !(0..=23).contains(&h) || !(0..=59).contains(&mi) || !(0..=59).contains(&sec) {
-        return None;
-    }
-    let mut ms: i64 = 0;
-    if let Some(f) = frac {
-        if f.is_empty() || !f.bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        // Only accept fractional seconds that fit losslessly in milliseconds (trailing zeros OK).
-        if f.len() > 3 && !f[3..].bytes().all(|c| c == b'0') {
-            return None;
-        }
-        let fb = f.as_bytes();
-        let d0 = i64::from(fb[0] - b'0');
-        let d1 = i64::from(fb.get(1).copied().unwrap_or(b'0') - b'0');
-        let d2 = i64::from(fb.get(2).copied().unwrap_or(b'0') - b'0');
-        ms = d0 * 100 + d1 * 10 + d2;
-    }
-    Some((i64::from(days) * 86_400_000 + ((h * 60 + mi) * 60 + sec) * 1000 + ms, has_z))
-}
-
 #[derive(Clone, Copy, Debug)]
 struct SlashDate {
     sep: u8,
@@ -1841,35 +1756,6 @@ fn detect_header(rows: &[Vec<(String, bool)>], decimal: DecimalSign) -> bool {
     row0_clean
 }
 
-fn make_unique_headers(raw_names: Vec<String>) -> (Vec<String>, usize, usize) {
-    let mut used = HashSet::new();
-    let mut out = Vec::with_capacity(raw_names.len());
-    let mut empty_count = 0usize;
-    let mut dup_count = 0usize;
-
-    for (i, given) in raw_names.into_iter().enumerate() {
-        let trimmed = given.trim();
-        let base = if trimmed.is_empty() {
-            empty_count += 1;
-            format!("column_{}", i + 1)
-        } else {
-            given
-        };
-        let mut name = base.clone();
-        let mut k = 1usize;
-        if used.contains(&name) {
-            dup_count += 1;
-            while used.contains(&name) {
-                name = format!("{base}_{k}");
-                k += 1;
-            }
-        }
-        used.insert(name.clone());
-        out.push(name);
-    }
-    (out, empty_count, dup_count)
-}
-
 // --- streaming column builder -----------------------------------------------
 
 enum ColBuilder {
@@ -1968,13 +1854,13 @@ impl ColBuilder {
 
 // --- reading entry point ----------------------------------------------------
 
-/// Read a CSV file into a [`Frame`] and [`CsvInfo`], supporting cancellation
+/// Read a CSV file into a [`Table`] and [`CsvInfo`], supporting cancellation
 /// and progress updates through *ctx* when provided.
 pub fn read_csv(
     path: &Path,
     opts: &ReadOptions,
     ctx: Option<&mut Context>,
-) -> Result<(Frame, CsvInfo), String> {
+) -> Result<(Table, CsvInfo), String> {
     let display_path = path.to_string_lossy().into_owned();
     let mut file = open_readable(path, &display_path)?;
     let file_len = file.metadata().map_err(|e| format!("Could not inspect {display_path}: {e}"))?.len();
@@ -2009,7 +1895,7 @@ pub fn read_csv(
 }
 
 enum ReadAttempt {
-    Done(Frame, Box<CsvInfo>),
+    Done(Table, Box<CsvInfo>),
     RetryWindows1252,
 }
 
@@ -2131,7 +2017,7 @@ fn read_csv_with_encoding(
                 notes,
                 warnings,
             };
-            return Ok(ReadAttempt::Done(Frame::default(), Box::new(info)));
+            return Ok(ReadAttempt::Done(Table::default(), Box::new(info)));
         }
         Some(()) => {
             let width = rec.len();
@@ -2157,7 +2043,7 @@ fn read_csv_with_encoding(
                     }
                 }
                 data_rows = 1;
-                (1..=width).map(|i| format!("column_{i}")).collect()
+                normalize_column_names((0..width).map(|_| String::new())).0
             };
             (width, hdrs, st_p, st_c)
         }
@@ -2219,7 +2105,7 @@ fn read_csv_with_encoding(
     let chosen_states = if track_both && decimal == DecimalSign::Comma { states_comma } else { states_point };
 
     let (names, empty_hdrs, dup_hdrs) =
-        if has_header { make_unique_headers(raw_headers) } else { (raw_headers, 0, 0) };
+        if has_header { normalize_column_names(raw_headers) } else { (raw_headers, 0, 0) };
     if empty_hdrs > 0 {
         warnings.push(format!(
             "{empty_hdrs} empty header{} named automatically",
@@ -2357,7 +2243,7 @@ fn read_csv_with_encoding(
     for (name, col) in names.iter().zip(&columns) {
         column_types.insert(name.clone(), col.dtype());
     }
-    let frame = Frame::new(names, columns)?;
+    let frame = Table::new(names, columns)?;
     let info = CsvInfo {
         encoding,
         bom: has_bom,
@@ -2381,7 +2267,7 @@ fn read_csv_with_encoding(
 
 // --- reader kernel ----------------------------------------------------------
 
-/// `CsvReader`: streams a CSV/TSV file into a DataFrame with detected metadata.
+/// `CsvReader`: streams a CSV/TSV file into a Table with detected metadata.
 #[derive(Default)]
 pub struct CsvReader;
 
@@ -2497,7 +2383,7 @@ fn format_float(f: f64, decimal: DecimalSign) -> String {
 
 /// Write *df* to *path* atomically via a temporary file beside it.
 pub fn write_csv(
-    df: &Frame,
+    df: &Table,
     path: &Path,
     opts: &WriteOptions,
     mut ctx: Option<&mut Context>,
@@ -2546,7 +2432,7 @@ pub fn write_csv(
                 if c > 0 {
                     line_buf.push(sep as char);
                 }
-                match col {
+                match col.as_ref() {
                     Column::Int(v) => {
                         if let Some(i) = v[r] {
                             push_csv_field(&mut line_buf, &i.to_string(), sep, opts.quoting, false);
@@ -2599,7 +2485,7 @@ pub fn write_csv(
 
 // --- writer kernel ----------------------------------------------------------
 
-/// `CsvWriter`: saves a DataFrame as a CSV file on Save.
+/// `CsvWriter`: saves a Table as a CSV file on Save.
 #[derive(Default)]
 pub struct CsvWriter;
 

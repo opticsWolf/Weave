@@ -20,7 +20,7 @@
 use serde_json::{Value as J, json};
 use std::sync::Arc;
 use weave_core::array::Array;
-use weave_core::value::{Opaque, Table, Value};
+use weave_core::value::{Opaque, TableSource, Value};
 
 /// The array a table display holds, and the column names the value gives
 /// with it (`{"columns": [...], "rows": <array>}`).
@@ -94,9 +94,9 @@ pub fn summary(a: &Array, columns: &[String]) -> J {
                       "columns": columns}})
 }
 
-/// The native table (a DataFrame) a table display holds, if it holds one.
+/// The native table a table display holds, if it holds one.
 /// Asks nothing of a host, so it is safe while the graph is held.
-pub fn native_table(v: &Value) -> Option<&dyn Table> {
+pub fn native_table(v: &Value) -> Option<&dyn TableSource> {
     match v {
         Value::Opaque(o) => o.as_table(),
         _ => None,
@@ -106,22 +106,35 @@ pub fn native_table(v: &Value) -> Option<&dyn Table> {
 /// What `node.describe` says of a table display holding a native table:
 /// as [`summary`], with `"dtype": "DataFrame"` and each column's type
 /// under `"dtypes"`.
-pub fn table_summary(t: &dyn Table) -> J {
+pub fn table_summary(t: &dyn TableSource) -> J {
     let (rows, columns) = (t.rows(), t.columns());
     json!({"$table": {"rows": rows, "cols": columns.len(), "shape": [rows, columns.len()],
                       "dtype": "DataFrame", "dtypes": t.dtypes(), "columns": columns}})
 }
 
 /// As [`array_window`], over a native table: its own column names head
-/// the columns.
-pub fn table_window(t: &dyn Table, row: usize, rows: Option<usize>, col: usize, cols: Option<usize>) -> J {
+/// the columns. Missing cells travel as JSON `null`, distinct from `""`.
+pub fn table_window(
+    t: &dyn TableSource,
+    row: usize,
+    rows: Option<usize>,
+    col: usize,
+    cols: Option<usize>,
+) -> J {
     let names = t.columns();
     let (n_rows, n_cols) = (t.rows(), names.len());
     let (r0, c0) = (row.min(n_rows), col.min(n_cols));
     let r1 = rows.map_or(n_rows, |n| r0.saturating_add(n).min(n_rows));
     let c1 = cols.map_or(n_cols, |n| c0.saturating_add(n).min(n_cols));
-    let cells: Vec<J> =
-        (r0..r1).map(|r| J::Array((c0..c1).map(|c| J::String(t.cell_text(r, c))).collect())).collect();
+    let cells: Vec<J> = (r0..r1)
+        .map(|r| {
+            J::Array(
+                (c0..c1)
+                    .map(|c| if t.is_null(r, c) { J::Null } else { J::String(t.cell_text(r, c)) })
+                    .collect(),
+            )
+        })
+        .collect();
     json!({"rows": n_rows, "cols": n_cols, "row": r0, "column": c0, "columns": names[c0..c1], "cells": cells})
 }
 
@@ -146,8 +159,12 @@ pub fn array_window(
     let (r0, c0) = (row.min(n_rows), col.min(n_cols));
     let r1 = rows.map_or(n_rows, |n| r0.saturating_add(n).min(n_rows));
     let c1 = cols.map_or(n_cols, |n| c0.saturating_add(n).min(n_cols));
-    let cells: Vec<J> =
-        (r0..r1).map(|r| J::Array((c0..c1).map(|c| J::String(a.cell_text(r, c))).collect())).collect();
+    let cells: Vec<J> = (r0..r1)
+        .map(|r| {
+            let invalid = a.ndim() > 0 && !a.is_valid(r);
+            J::Array((c0..c1).map(|c| if invalid { J::Null } else { J::String(a.cell_text(r, c)) }).collect())
+        })
+        .collect();
     let headers: Vec<String> = (c0..c1).map(|c| header(c, given, declared)).collect();
     json!({"rows": n_rows, "cols": n_cols, "row": r0, "column": c0, "columns": headers, "cells": cells})
 }
@@ -194,11 +211,16 @@ pub fn rows_window(
         .iter()
         .map(|r| {
             let cell = |c: usize| match r {
-                J::Array(items) => items.get(c).map(json_text).unwrap_or_default(),
-                one if c == 0 => json_text(one),
-                _ => String::new(),
+                J::Array(items) => match items.get(c) {
+                    Some(J::Null) => J::Null,
+                    Some(v) => J::String(json_text(v)),
+                    None => J::String(String::new()),
+                },
+                J::Null if c == 0 => J::Null,
+                one if c == 0 => J::String(json_text(one)),
+                _ => J::String(String::new()),
             };
-            J::Array((c0..c1).map(|c| J::String(cell(c))).collect())
+            J::Array((c0..c1).map(cell).collect())
         })
         .collect();
     let headers: Vec<String> = (c0..c1).map(|c| names.get(c).cloned().unwrap_or_default()).collect();
@@ -281,7 +303,7 @@ mod tests {
     /// A native table: `rows` rows of `"r,c"` under columns `a`, `b`, `c`.
     #[derive(Debug)]
     struct Grid(usize);
-    impl Table for Grid {
+    impl TableSource for Grid {
         fn rows(&self) -> usize {
             self.0
         }
@@ -294,6 +316,9 @@ mod tests {
         fn cell_text(&self, row: usize, col: usize) -> String {
             format!("{row},{col}")
         }
+        fn is_null(&self, _row: usize, _col: usize) -> bool {
+            false
+        }
     }
     impl weave_core::value::Opaque for Grid {
         fn type_name(&self) -> String {
@@ -302,7 +327,7 @@ mod tests {
         fn as_any(&self) -> &dyn std::any::Any {
             self
         }
-        fn as_table(&self) -> Option<&dyn Table> {
+        fn as_table(&self) -> Option<&dyn TableSource> {
             Some(self)
         }
     }
@@ -322,6 +347,22 @@ mod tests {
             (json!(998), json!(1), json!(["b"]))
         );
         assert!(native_table(&Value::Opaque(Arc::new(Host("ndarray", None)))).is_none());
+
+        // Missing cells travel as JSON null, distinct from "" and "null"; booleans are lowercase.
+        use weave_core::table::{Column, Table};
+        let tbl = Table::new(
+            vec!["flag".into(), "text".into(), "num".into()],
+            vec![
+                Column::Bool(vec![Some(true), Some(false), None]),
+                Column::Str(vec![Some("".into()), Some("null".into()), None]),
+                Column::Int(vec![Some(1), None, Some(3)]),
+            ],
+        )
+        .unwrap()
+        .into_value();
+        let src = native_table(&tbl).unwrap();
+        let tw = table_window(src, 0, None, 0, None);
+        assert_eq!(tw["cells"], json!([["true", "", "1"], ["false", "null", null], [null, null, "3"]]));
     }
 
     #[test]
@@ -332,7 +373,7 @@ mod tests {
         assert_eq!(w["columns"], json!(["a", "", ""]));
         assert_eq!(w["cells"], json!([["x", "", ""], ["2.5", "", ""]]));
         let w = rows_window(&json!([[1, null, true]]), &["n".into()], 0, Some(1), 1, Some(5));
-        assert_eq!(w["cells"], json!([["", "true"]]));
+        assert_eq!(w["cells"], json!([[null, "true"]]));
         assert_eq!(w["columns"], json!(["", ""]));
     }
 }

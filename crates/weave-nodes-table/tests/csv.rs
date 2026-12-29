@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use encoding_rs::WINDOWS_1252;
 use weave_core::node::{Context, KernelOutput, Ui};
+use weave_core::table::{Column, Table as Frame, days_from_civil};
 use weave_core::value::{Value, ValueMap};
 use weave_nodes_table::csv_io::{
     CsvEncoding, DecimalSign, HeaderMode, LineEnding, Quoting, ReadOptions, Separator, WriteEncoding,
     WriteOptions, read_csv, write_csv,
 };
-use weave_nodes_table::frame::{Column, Frame, days_from_civil};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -192,7 +192,7 @@ fn reader_detects_separators_decimal_comma_and_sep_directive() {
         read_csv(&p, &ReadOptions { has_header: HeaderMode::No, ..Default::default() }, None).unwrap();
     assert_eq!(info.separator, Some(Separator::Semicolon));
     assert_eq!(info.decimal, DecimalSign::Comma);
-    assert_eq!(frame.columns()[1], Column::Float(vec![Some(1.5), Some(2.75)]));
+    assert_eq!(frame.columns()[1].as_ref(), &Column::Float(vec![Some(1.5), Some(2.75)]));
 
     // Single row "a;1,5" detection.
     let p1 = write_bytes(&dir, "single.csv", b"a;1,5");
@@ -246,7 +246,11 @@ eu_num;ambig;leading;big_int;exact_i64;bools;mixed_bool
     assert_eq!(info.separator, Some(Separator::Semicolon));
 
     // With decimal=point, "1,234" is ambiguous and must NOT be parsed as 1234.
-    assert!(matches!(&frame.columns()[1], Column::Str(_)), "expected Str, got {:?}", frame.columns()[1]);
+    assert!(
+        matches!(frame.columns()[1].as_ref(), Column::Str(_)),
+        "expected Str, got {:?}",
+        frame.columns()[1]
+    );
     assert_eq!(frame.columns()[1].text(0).as_deref(), Some("1,234"));
     // Leading zeros stay text.
     assert_eq!(frame.columns()[2].text(0).as_deref(), Some("00123"));
@@ -254,26 +258,26 @@ eu_num;ambig;leading;big_int;exact_i64;bools;mixed_bool
     // Beyond i64 stays text.
     assert_eq!(frame.columns()[3].text(0).as_deref(), Some("9223372036854775808"));
     // Exact i64 stays exact Int.
-    assert_eq!(frame.columns()[4], Column::Int(vec![Some(9_007_199_254_740_993), Some(i64::MIN)]));
+    assert_eq!(frame.columns()[4].as_ref(), &Column::Int(vec![Some(9_007_199_254_740_993), Some(i64::MIN)]));
     // true/FALSE -> Bool, 0/1 -> Int (NOT Bool).
-    assert_eq!(frame.columns()[5], Column::Bool(vec![Some(true), Some(false)]));
-    assert_eq!(frame.columns()[6], Column::Int(vec![Some(0), Some(1)]));
+    assert_eq!(frame.columns()[5].as_ref(), &Column::Bool(vec![Some(true), Some(false)]));
+    assert_eq!(frame.columns()[6].as_ref(), &Column::Int(vec![Some(0), Some(1)]));
 
     // With auto decimal detection (seeing 1.234,56 -> comma decimal).
     let (frame_auto, info_auto) = read_csv(&p, &ReadOptions::default(), None).unwrap();
     assert_eq!(info_auto.decimal, DecimalSign::Comma);
-    assert_eq!(frame_auto.columns()[0], Column::Float(vec![Some(1234.56), Some(12_345_678.9)]));
+    assert_eq!(frame_auto.columns()[0].as_ref(), &Column::Float(vec![Some(1234.56), Some(12_345_678.9)]));
 
     // "1,234" alone in auto mode stays ambiguous and is NOT taken as 1234.
     let pa = write_bytes(&dir, "ambig_only.csv", b"v\n1,234\n");
     let (fa, _) = read_csv(&pa, &ReadOptions::default(), None).unwrap();
-    assert!(matches!(&fa.columns()[0], Column::Str(_)));
+    assert!(matches!(fa.columns()[0].as_ref(), Column::Str(_)));
     assert_eq!(fa.columns()[0].text(0).as_deref(), Some("1,234"));
 
     // Multiple groups of 3 are unmistakable integers.
     let pg = write_bytes(&dir, "grouped_int.csv", b"id;v\n1;1,234,567\n2;2,000,000\n");
     let (fg, _) = read_csv(&pg, &ReadOptions::default(), None).unwrap();
-    assert_eq!(fg.columns()[1], Column::Int(vec![Some(1_234_567), Some(2_000_000)]));
+    assert_eq!(fg.columns()[1].as_ref(), &Column::Int(vec![Some(1_234_567), Some(2_000_000)]));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -290,33 +294,33 @@ iso,when,dmy,mdy,ambig
     let (frame, info) = read_csv(&p, &ReadOptions::default(), None).unwrap();
     assert!(info.has_header);
     assert_eq!(
-        frame.columns()[0],
-        Column::Date(vec![
+        frame.columns()[0].as_ref(),
+        &Column::Date(vec![
             Some(days_from_civil(2024, 1, 2) as i32),
             Some(days_from_civil(2024, 5, 6) as i32)
         ])
     );
-    assert!(matches!(&frame.columns()[1], Column::Datetime(_)));
+    assert!(matches!(frame.columns()[1].as_ref(), Column::Datetime(_)));
     assert_eq!(
-        frame.columns()[2],
-        Column::Date(vec![
+        frame.columns()[2].as_ref(),
+        &Column::Date(vec![
             Some(days_from_civil(2024, 1, 31) as i32),
             Some(days_from_civil(2024, 6, 5) as i32)
         ])
     );
     assert_eq!(
-        frame.columns()[3],
-        Column::Date(vec![
+        frame.columns()[3].as_ref(),
+        &Column::Date(vec![
             Some(days_from_civil(2024, 1, 31) as i32),
             Some(days_from_civil(2024, 5, 6) as i32)
         ])
     );
-    assert!(matches!(&frame.columns()[4], Column::Str(_)));
+    assert!(matches!(frame.columns()[4].as_ref(), Column::Str(_)));
 
     // Duplicate and empty header names are made unique with warnings.
     let ph = write_bytes(&dir, "dup_hdr.csv", b"a,,a,a_1\n1,2,3,4\n");
     let (fh, ih) = read_csv(&ph, &ReadOptions::default(), None).unwrap();
-    assert_eq!(fh.names(), &["a", "column_2", "a_1", "a_1_1"]);
+    assert_eq!(fh.names(), &["a", "column_2", "a_2", "a_1"]);
     assert!(ih.warnings.iter().any(|w| w.contains("empty header")), "{:?}", ih.warnings);
     assert!(ih.warnings.iter().any(|w| w.contains("duplicate header")), "{:?}", ih.warnings);
 
@@ -412,8 +416,8 @@ fn reader_late_type_change_preserves_original_text() {
     }
     let (frame, _) = read_csv(&path, &ReadOptions::default(), None).unwrap();
     assert_eq!(frame.height(), 200_001);
-    assert!(matches!(&frame.columns()[0], Column::Str(_)));
-    assert!(matches!(&frame.columns()[1], Column::Str(_)));
+    assert!(matches!(frame.columns()[0].as_ref(), Column::Str(_)));
+    assert!(matches!(frame.columns()[1].as_ref(), Column::Str(_)));
     assert_eq!(frame.columns()[0].text(0).as_deref(), Some("007"));
     assert_eq!(frame.columns()[1].text(0).as_deref(), Some("1.50"));
     assert_eq!(frame.columns()[0].text(200_000).as_deref(), Some("oops"));
@@ -739,20 +743,20 @@ phone,signed_float,part,sci_dec,sci_plus,sci_minus,big_mix
     let (frame, _) = read_csv(&p, &ReadOptions::default(), None).unwrap();
 
     // 1. Plain whole number with leading '+' stays text; '+1.5' is float.
-    assert!(matches!(&frame.columns()[0], Column::Str(_)), "{:?}", frame.columns()[0]);
+    assert!(matches!(frame.columns()[0].as_ref(), Column::Str(_)), "{:?}", frame.columns()[0]);
     assert_eq!(frame.columns()[0].text(0).as_deref(), Some("+491701234567"));
-    assert_eq!(frame.columns()[1], Column::Float(vec![Some(1.5), Some(-2.5)]));
+    assert_eq!(frame.columns()[1].as_ref(), &Column::Float(vec![Some(1.5), Some(-2.5)]));
 
     // 2. '12E5' and '1E10' stay text; decimal or signed exponents are floats.
-    assert!(matches!(&frame.columns()[2], Column::Str(_)), "{:?}", frame.columns()[2]);
+    assert!(matches!(frame.columns()[2].as_ref(), Column::Str(_)), "{:?}", frame.columns()[2]);
     assert_eq!(frame.columns()[2].text(0).as_deref(), Some("12E5"));
     assert_eq!(frame.columns()[2].text(1).as_deref(), Some("1E10"));
-    assert_eq!(frame.columns()[3], Column::Float(vec![Some(1500.0), Some(250.0)]));
-    assert_eq!(frame.columns()[4], Column::Float(vec![Some(1e16), Some(2e17)]));
-    assert_eq!(frame.columns()[5], Column::Float(vec![Some(1e-5), Some(2e-6)]));
+    assert_eq!(frame.columns()[3].as_ref(), &Column::Float(vec![Some(1500.0), Some(250.0)]));
+    assert_eq!(frame.columns()[4].as_ref(), &Column::Float(vec![Some(1e16), Some(2e17)]));
+    assert_eq!(frame.columns()[5].as_ref(), &Column::Float(vec![Some(1e-5), Some(2e-6)]));
 
     // 3. Integer above 2^53 mixed with float stays text (no lost digits).
-    assert!(matches!(&frame.columns()[6], Column::Str(_)), "{:?}", frame.columns()[6]);
+    assert!(matches!(frame.columns()[6].as_ref(), Column::Str(_)), "{:?}", frame.columns()[6]);
     assert_eq!(frame.columns()[6].text(0).as_deref(), Some("9007199254740993"));
     assert_eq!(frame.columns()[6].text(1).as_deref(), Some("1.5"));
 
@@ -780,8 +784,8 @@ utc_only,mixed
 ";
     let p = write_bytes(&dir, "utc.csv", content.as_bytes());
     let (frame, info) = read_csv(&p, &ReadOptions::default(), None).unwrap();
-    assert!(matches!(&frame.columns()[0], Column::Datetime(_)));
-    assert!(matches!(&frame.columns()[1], Column::Str(_)));
+    assert!(matches!(frame.columns()[0].as_ref(), Column::Datetime(_)));
+    assert!(matches!(frame.columns()[1].as_ref(), Column::Str(_)));
     assert_eq!(info.utc_columns, vec!["utc_only".to_string()]);
     assert!(info.notes.iter().any(|n| n.contains("times are UTC")), "{:?}", info.notes);
     assert!(info.status_text("utc.csv").contains("times are UTC"));
@@ -883,19 +887,19 @@ fn review_late_decimal_comma_and_leading_zero_decimals() {
     let p = write_bytes(&dir, "late_dec.csv", buf.as_bytes());
     let (frame, info) = read_csv(&p, &ReadOptions::default(), None).unwrap();
     assert_eq!(info.decimal, DecimalSign::Comma);
-    assert!(matches!(&frame.columns()[1], Column::Float(_)), "{:?}", frame.columns()[1]);
+    assert!(matches!(frame.columns()[1].as_ref(), Column::Float(_)), "{:?}", frame.columns()[1]);
     assert_eq!(frame.columns()[1].text(100).as_deref(), Some("1.5"));
 
     // 0,125 is unmistakable comma decimal; 0.125 is unmistakable point decimal.
     let pc = write_bytes(&dir, "zero_comma.csv", b"v\n0,125\n");
     let (fc, ic) = read_csv(&pc, &ReadOptions::default(), None).unwrap();
     assert_eq!(ic.decimal, DecimalSign::Comma);
-    assert_eq!(fc.columns()[0], Column::Float(vec![Some(0.125)]));
+    assert_eq!(fc.columns()[0].as_ref(), &Column::Float(vec![Some(0.125)]));
 
     let pp = write_bytes(&dir, "zero_point.csv", b"v\n0.125\n");
     let (fp, ip) = read_csv(&pp, &ReadOptions::default(), None).unwrap();
     assert_eq!(ip.decimal, DecimalSign::Point);
-    assert_eq!(fp.columns()[0], Column::Float(vec![Some(0.125)]));
+    assert_eq!(fp.columns()[0].as_ref(), &Column::Float(vec![Some(0.125)]));
 
     // Empty headers use 1-based column_N naming.
     let peh = write_bytes(&dir, "empty_hdr3.csv", b"a,b,,d\n1,2,3,4\n");

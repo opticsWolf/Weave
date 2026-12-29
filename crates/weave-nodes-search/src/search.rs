@@ -12,11 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use indexmap::IndexMap;
 use rayon::prelude::*;
 use weave_core::budget;
 use weave_core::node::{Context, KernelError, KernelOutput};
-use weave_core::value::{Opaque, Table, Value, ValueMap};
+use weave_core::table::{Column, Table};
+use weave_core::value::{Value, ValueMap};
 use weave_stdlib::file_scan::{
     Candidate, PatternSet, ReadTextOutcome, ScanOptions, clean_path, coerce_paths, collect_candidates,
     parse_glob_list, read_text_file,
@@ -28,8 +28,8 @@ use crate::index_store::{
     FileEntry, FileStatus, INDEX_FORMAT_VERSION, IndexKeyParts, IndexMeta, MAX_TOTAL_INDEX_BYTES,
     RebuildReason, SearchHit, WriterLockError, acquire_dir_lock, acquire_writer, add_passages,
     compute_index_key, create_fresh_disk_index, create_ram_index, delete_by_path_key, diff_manifest,
-    evict_old_indexes, execute_search, file_stamp, format_score, index_root, normalize_scores,
-    save_meta_and_touch, sort_hits, touch_during_build, touch_on_search, try_open_disk_index,
+    evict_old_indexes, execute_search, file_stamp, index_root, normalize_scores, save_meta_and_touch,
+    sort_hits, touch_during_build, touch_on_search, try_open_disk_index,
 };
 use crate::query::{MatchMode, build_query};
 use crate::tokenizer::StemLanguage;
@@ -181,103 +181,36 @@ pub fn is_supported_text_file(path: &Path) -> bool {
     false
 }
 
-/// Table output for `DocumentSearch`: columns `rank`, `score`, `title`,
-/// `path`, `line`, `passage`.
-#[derive(Clone, Debug)]
-pub struct SearchTable {
-    hits: Vec<SearchHit>,
-}
-
-impl SearchTable {
-    pub fn empty() -> Self {
-        Self { hits: Vec::new() }
+/// Build the shared [`Table`] for `DocumentSearch` results: columns `rank`,
+/// `score`, `title`, `path`, `line`, `passage`.
+fn results_table(hits: &[SearchHit]) -> Table {
+    let n = hits.len();
+    let mut rank = Vec::with_capacity(n);
+    let mut score = Vec::with_capacity(n);
+    let mut title = Vec::with_capacity(n);
+    let mut path = Vec::with_capacity(n);
+    let mut line = Vec::with_capacity(n);
+    let mut passage = Vec::with_capacity(n);
+    for (i, h) in hits.iter().enumerate() {
+        rank.push(Some(i as i64 + 1));
+        score.push(Some(h.score));
+        title.push(Some(Arc::from(h.title.as_str())));
+        path.push(Some(Arc::from(h.path.as_str())));
+        line.push(Some(h.line as i64));
+        passage.push(Some(Arc::from(h.passage.as_str())));
     }
-
-    pub fn from_hits(hits: Vec<SearchHit>) -> Self {
-        Self { hits }
-    }
-
-    pub fn into_value(self) -> Value {
-        Value::Opaque(Arc::new(self))
-    }
-
-    pub fn of(v: &Value) -> Option<&Self> {
-        match v {
-            Value::Opaque(o) => o.as_any().downcast_ref::<Self>(),
-            _ => None,
-        }
-    }
-}
-
-impl Opaque for SearchTable {
-    fn type_name(&self) -> String {
-        "DataFrame".into()
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn to_native(&self) -> Option<Value> {
-        let rows = self
-            .hits
-            .iter()
-            .enumerate()
-            .map(|(i, h)| {
-                let mut m = IndexMap::with_capacity(6);
-                m.insert("rank".into(), Value::Int(i as i64 + 1));
-                m.insert("score".into(), Value::Float(h.score));
-                m.insert("title".into(), Value::str(&h.title));
-                m.insert("path".into(), Value::str(&h.path));
-                m.insert("line".into(), Value::Int(h.line as i64));
-                m.insert("passage".into(), Value::str(&h.passage));
-                Value::map(m)
-            })
-            .collect();
-        Some(Value::list(rows))
-    }
-
-    fn as_table(&self) -> Option<&dyn Table> {
-        Some(self)
-    }
-}
-
-impl Table for SearchTable {
-    fn rows(&self) -> usize {
-        self.hits.len()
-    }
-
-    fn columns(&self) -> Vec<String> {
-        vec!["rank".into(), "score".into(), "title".into(), "path".into(), "line".into(), "passage".into()]
-    }
-
-    fn dtypes(&self) -> Vec<String> {
+    Table::new(
+        vec!["rank".into(), "score".into(), "title".into(), "path".into(), "line".into(), "passage".into()],
         vec![
-            "Int64".into(),
-            "Float64".into(),
-            "String".into(),
-            "String".into(),
-            "Int64".into(),
-            "String".into(),
-        ]
-    }
-
-    fn cell_text(&self, row: usize, col: usize) -> String {
-        let Some(h) = self.hits.get(row) else { return String::new() };
-        match col {
-            0 => (row + 1).to_string(),
-            1 => format_score(h.score),
-            2 => h.title.clone(),
-            3 => h.path.clone(),
-            4 => h.line.to_string(),
-            5 => h.passage.clone(),
-            _ => String::new(),
-        }
-    }
-
-    fn is_null(&self, _row: usize, _col: usize) -> bool {
-        false
-    }
+            Column::Int(rank),
+            Column::Float(score),
+            Column::Str(title),
+            Column::Str(path),
+            Column::Int(line),
+            Column::Str(passage),
+        ],
+    )
+    .expect("result columns share length")
 }
 
 struct InlineDoc {
@@ -633,7 +566,7 @@ fn report(ctx: &mut Context, msg: String, fraction: f64) {
 
 fn empty_output() -> Result<KernelOutput, KernelError> {
     let mut map = ValueMap::new();
-    map.insert("results".into(), SearchTable::empty().into_value());
+    map.insert("results".into(), results_table(&[]).into_value());
     map.insert("passages".into(), Value::list(Vec::new()));
     map.insert("count".into(), Value::Int(0));
     Ok(KernelOutput::Map(map))
@@ -643,7 +576,7 @@ fn build_output(hits: Vec<SearchHit>) -> Result<KernelOutput, KernelError> {
     let count = hits.len() as i64;
     let passages: Vec<Value> = hits.iter().map(|h| Value::str(&h.passage)).collect();
     let mut map = ValueMap::new();
-    map.insert("results".into(), SearchTable::from_hits(hits).into_value());
+    map.insert("results".into(), results_table(&hits).into_value());
     map.insert("passages".into(), Value::list(passages));
     map.insert("count".into(), Value::Int(count));
     Ok(KernelOutput::Map(map))

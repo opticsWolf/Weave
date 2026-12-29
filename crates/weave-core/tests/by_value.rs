@@ -15,11 +15,11 @@ use weave_core::engine::Engine;
 use weave_core::kernels::Catalog;
 use weave_core::node::{Context, FnKernel, KernelOutput, NodeSpec, NodeState, Role};
 use weave_core::types::{self, BOOL, Cast, Conversion, DUMMY, EXEC, GENERIC, TypeMeta, TypeRegistry};
-use weave_core::value::{Opaque, Table, Value, ValueMap};
+use weave_core::value::{Opaque, TableSource, Value, ValueMap};
 
 #[derive(Debug)]
 struct FakeTable;
-impl Table for FakeTable {
+impl TableSource for FakeTable {
     fn rows(&self) -> usize {
         1
     }
@@ -32,6 +32,9 @@ impl Table for FakeTable {
     fn cell_text(&self, _row: usize, _col: usize) -> String {
         "1".into()
     }
+    fn is_null(&self, _row: usize, _col: usize) -> bool {
+        false
+    }
 }
 impl Opaque for FakeTable {
     fn type_name(&self) -> String {
@@ -40,7 +43,7 @@ impl Opaque for FakeTable {
     fn as_any(&self) -> &dyn Any {
         self
     }
-    fn as_table(&self) -> Option<&dyn Table> {
+    fn as_table(&self) -> Option<&dyn TableSource> {
         Some(self)
     }
 }
