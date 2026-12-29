@@ -11,10 +11,28 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   library names (NumPy, Polars, Python), grouped under 13 classes (`Input`,
   `Math`, `List`, `Array`, `Statistics`, `Signal`, `Table`, `Text`, `File`,
   `Search`, `Display`, `Utility`, `Demo`) with matching class icons in Browse
-  Nodes. There are no aliases or migration for the old names.
+  Nodes. Search aliases keep `numpy` and `polars` discoverable on the array,
+  statistics, signal and table nodes. There are no aliases or migration for the
+  old node kinds.
 - `crates/weave-numpy` is now `crates/weave-nodes-array`,
   `plugins/weave-polars` is now `crates/weave-nodes-table`, and `weave-control`'s
   `numpy` and `polars` features are now `array-nodes` and `table-nodes`.
+
+### Linters
+
+- `weave-lint-rust` (tier 3) now checks built-in `Kernel` and `Hooks` nodes
+  (including inside inline modules, skipping `#[cfg(test)]`), resolves their
+  kinds from `entry::<T>` / `Entry::new` registrations, uses hints suited to
+  each trait, and prints how many nodes it checked.
+- New tier 3 warnings: `WL509` when a crate has no node implementation to check,
+  and `WL518` when `compute` displays an error text and still returns a normal
+  value.
+- New tier 1 warnings in `weave-lint`: `WL152` catches duplicate display names
+  in a node set; with `--classes weave_lint/node_classes.json`, `WL151` checks
+  bundled classes and groups and `WL153` checks for `Node` suffixes or NumPy,
+  Polars and Python names.
+- Rust CI now runs tier 3 (`--no-clippy`) on the built-in node crates, failing
+  on errors and printing warnings.
 
 ### Window and dialogs
 

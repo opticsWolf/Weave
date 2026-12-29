@@ -9,6 +9,7 @@
 //!                         "-" reads standard input
 //!   --plugin NAME         the plugin set, for the findings
 //!   --types FILE|LIST     known port types: a JSON list, or comma separated
+//!   --classes FILE        agreed bundled classes/groups (enables WL151 and WL153)
 //!   --manifest FILE       check against a state manifest (node_state_manifest.json)
 //!   --update-manifest     record the declarations' signatures in the manifest
 //!   --require-docs        ratchet documentation coverage against a baseline file
@@ -28,8 +29,8 @@ use std::process::ExitCode;
 use weave_core::declaration::Declaration;
 use weave_core::kernels::Catalog;
 use weave_lint::{
-    Options, Severity, check_docs, check_manifest, docs_baseline, lint_all, parse_declarations, run_examples,
-    to_sarif, to_text, update_manifest,
+    Options, Severity, check_docs, check_manifest, docs_baseline, lint_all, parse_classes,
+    parse_declarations, run_examples, to_sarif, to_text, update_manifest,
 };
 
 fn read(path: &str) -> Result<String, String> {
@@ -69,10 +70,17 @@ fn run() -> Result<bool, String> {
                 };
                 opts.known_types = Some(names.into_iter().collect::<HashSet<_>>());
             }
+            "--classes" => {
+                let path = value("--classes")?;
+                let text = read(&path)?;
+                let val: serde_json::Value =
+                    serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+                opts.classes = Some(parse_classes(&val).map_err(|e| format!("{path}: {e}"))?);
+            }
             "-h" | "--help" => {
                 println!(
-                    "usage: weave-lint [--plugin NAME] [--types FILE|LIST] [--manifest FILE \
-                          [--update-manifest]] [--require-docs [--docs-baseline FILE | \
+                    "usage: weave-lint [--plugin NAME] [--types FILE|LIST] [--classes FILE] \
+                          [--manifest FILE [--update-manifest]] [--require-docs [--docs-baseline FILE | \
                           --update-docs-baseline]] [--run-examples] [--format text|json|sarif] \
                           [--native] FILE..."
                 );

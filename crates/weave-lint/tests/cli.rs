@@ -109,3 +109,21 @@ fn run_examples_executes_the_native_kernel() {
     assert_eq!(code, 1);
     assert!(stdout.contains("WL202"), "{stdout}");
 }
+
+#[test]
+fn classes_option_enables_wl151_and_wl153_as_warnings() {
+    let classes = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../weave_lint/node_classes.json")
+        .to_string_lossy()
+        .into_owned();
+    let decl = temp(
+        "classes-bad.json",
+        &BAD.replace("\"z\"", "\"a\"")
+            .replace("\"Bad\"", "\"NumpyBadNode\"")
+            .replace("\"Test\"", "\"Python\""),
+    );
+    let (code, stdout, _) = weave_lint(&["--classes", &classes, "--format", "json", &decl]);
+    assert_eq!(code, 0, "warnings do not fail weave-lint: {stdout}");
+    assert!(stdout.contains("WL151"), "{stdout}");
+    assert!(stdout.contains("WL153"), "{stdout}");
+}
