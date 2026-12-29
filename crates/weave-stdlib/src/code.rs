@@ -280,11 +280,117 @@ impl Kernel for CodeDiff {
 
 const MD_WAITING: &str = "*Waiting for Markdown data...*";
 
-/// Markdown as HTML: CommonMark with GitHub's tables, strikethrough,
-/// task lists and autolinks; raw HTML in the text is escaped (V6's
-/// `safe_mode=True`).
+/// Raw HTML blocks rendered as escaped literal text instead of omitted.
+struct EscapedHtmlBlockRenderer {
+    writer: mordant::renderer::html::Writer,
+}
+
+impl<W: mordant::renderer::TextWrite> mordant::renderer::RenderNode<W> for EscapedHtmlBlockRenderer {
+    fn render_node<'a>(
+        &self,
+        writer: &mut W,
+        source: &'a str,
+        arena: &'a mordant::ast::Arena,
+        node_ref: mordant::ast::NodeRef,
+        entering: bool,
+        _context: &mut mordant::renderer::Context,
+    ) -> mordant::Result<mordant::ast::WalkStatus> {
+        if entering {
+            let block = mordant::as_kind_data!(arena, node_ref, HtmlBlock);
+            for line in block.value().iter(source) {
+                self.writer.raw_write(writer, &line)?;
+            }
+        }
+        Ok(mordant::ast::WalkStatus::Continue)
+    }
+}
+
+impl<'r, W: mordant::renderer::TextWrite + 'r> mordant::renderer::NodeRenderer<'r, W>
+    for EscapedHtmlBlockRenderer
+{
+    fn register_node_renderer_fn(self, registry: &mut impl mordant::renderer::NodeRendererRegistry<'r, W>) {
+        registry.register_node_renderer_fn(
+            std::any::TypeId::of::<mordant::ast::HtmlBlock>(),
+            mordant::renderer::BoxRenderNode::new(self),
+        );
+    }
+}
+
+/// Inline raw HTML rendered as escaped literal text instead of omitted.
+struct EscapedRawHtmlRenderer {
+    writer: mordant::renderer::html::Writer,
+}
+
+impl<W: mordant::renderer::TextWrite> mordant::renderer::RenderNode<W> for EscapedRawHtmlRenderer {
+    fn render_node<'a>(
+        &self,
+        writer: &mut W,
+        source: &'a str,
+        arena: &'a mordant::ast::Arena,
+        node_ref: mordant::ast::NodeRef,
+        entering: bool,
+        _context: &mut mordant::renderer::Context,
+    ) -> mordant::Result<mordant::ast::WalkStatus> {
+        if entering {
+            let raw = mordant::as_kind_data!(arena, node_ref, RawHtml);
+            self.writer.raw_write(writer, &raw.str(source))?;
+        }
+        Ok(mordant::ast::WalkStatus::Continue)
+    }
+}
+
+impl<'r, W: mordant::renderer::TextWrite + 'r> mordant::renderer::NodeRenderer<'r, W>
+    for EscapedRawHtmlRenderer
+{
+    fn register_node_renderer_fn(self, registry: &mut impl mordant::renderer::NodeRendererRegistry<'r, W>) {
+        registry.register_node_renderer_fn(
+            std::any::TypeId::of::<mordant::ast::RawHtml>(),
+            mordant::renderer::BoxRenderNode::new(self),
+        );
+    }
+}
+
+/// Markdown as HTML via Mordant: CommonMark with GitHub's tables,
+/// strikethrough and task lists, footnotes, and YAML frontmatter; raw HTML
+/// in the text is escaped (V6's `safe_mode=True`). Dangerous URL schemes
+/// are dropped by Mordant's default `allows_unsafe = false`.
 pub fn markdown_to_html(md: &str) -> Result<String, String> {
-    markdown::to_html_with_options(md, &markdown::Options::gfm()).map_err(|e| e.to_string())
+    use mordant::parser::{self, ParserExtension as _};
+    use mordant::renderer::NoRendererOptions;
+    use mordant::renderer::html::{self, RendererExtension as _};
+
+    let engines = mordant::Engines::only(&[mordant::Engine::Footnotes, mordant::Engine::Meta]);
+    let parser_opts = parser::Options { engines, ..Default::default() };
+    let html_opts = html::Options { allows_unsafe: false, engines, ..Default::default() };
+
+    let parser_ext = parser::gfm_table()
+        .and(parser::gfm_strikethrough())
+        .and(parser::gfm_task_list_item())
+        .and(mordant::footnote::footnote_parser_extension())
+        .and(mordant::meta::meta_parser_extension(mordant::meta::MetaParserOptions::default()));
+
+    let renderer_ext = mordant::footnote::footnote_html_renderer_extension(
+        mordant::footnote::FootnoteHtmlRendererOptions::default(),
+    )
+    .and(html::renderer_extension(|r: &mut html::Renderer<'_, String>| {
+        r.add_node_renderer(
+            |opts| EscapedHtmlBlockRenderer { writer: html::Writer::with_options(opts) },
+            NoRendererOptions,
+        );
+        r.add_node_renderer(
+            |opts| EscapedRawHtmlRenderer { writer: html::Writer::with_options(opts) },
+            NoRendererOptions,
+        );
+    }));
+
+    let convert = mordant::new_markdown_to_html_string(parser_opts, html_opts, parser_ext, renderer_ext);
+    let mut html = String::new();
+    convert(&mut html, md).map_err(|e| e.to_string())?;
+    // Trim trailing newline added by Mordant so single-block outputs match
+    // existing examples (e.g. "<h1>Hi</h1>").
+    let trimmed_len = html.trim_end_matches('\n').len();
+    html.truncate(trimmed_len);
+    Ok(html)
 }
 
 /// `MarkdownDisplayNode`: shows the Markdown and puts out its HTML.
@@ -381,5 +487,69 @@ mod tests {
             html.contains("<h1>Hi</h1>") && html.contains("&lt;script&gt;") && html.contains("<del>no</del>"),
             "{html}"
         );
+        assert!(!html.contains("<script>"), "{html}");
+    }
+
+    #[test]
+    fn markdown_html_covers_main_constructs() {
+        assert_eq!(markdown_to_html("# Hi").unwrap(), "<h1>Hi</h1>");
+        assert_eq!(markdown_to_html("").unwrap(), "");
+
+        // Headings, emphasis, inline code, links, lists, blockquote, fenced code
+        let doc = "\
+# Title
+
+**bold** *em* `code` [link](https://example.com)
+
+- one
+- [x] done
+- [ ] todo
+
+> quoted
+
+```rust
+fn f() { let x = 1 < 2; }
+```
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+Note[^1].
+
+[^1]: Footnote body.
+
+Inline <b>raw</b> and [bad](javascript:alert(1)).
+";
+        let html = markdown_to_html(doc).unwrap();
+        assert!(html.contains("<h1>Title</h1>"), "{html}");
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+        assert!(html.contains("<em>em</em>"), "{html}");
+        assert!(html.contains("<code>code</code>"), "{html}");
+        assert!(html.contains("<a href=\"https://example.com\">link</a>"), "{html}");
+        assert!(html.contains("<li>one</li>"), "{html}");
+        assert!(html.contains("checked") && html.contains("type=\"checkbox\""), "{html}");
+        assert!(html.contains("<blockquote>"), "{html}");
+        assert!(html.contains("<pre><code class=\"language-rust\">") && html.contains("1 &lt; 2"), "{html}");
+        assert!(
+            html.contains("<table>") && html.contains("<th>a</th>") && html.contains("<td>1</td>"),
+            "{html}"
+        );
+        assert!(html.contains("footnote") && html.contains("Footnote body."), "{html}");
+        assert!(html.contains("&lt;b&gt;") && !html.contains("<b>raw</b>"), "{html}");
+        assert!(!html.contains("javascript:"), "{html}");
+
+        // Frontmatter is consumed and not emitted as body HTML.
+        let with_fm = "---\ntitle: Hello\n---\n\nBody";
+        let fm_html = markdown_to_html(with_fm).unwrap();
+        assert!(!fm_html.contains("title: Hello") && fm_html.contains("<p>Body</p>"), "{fm_html}");
+    }
+
+    #[test]
+    fn markdown_html_handles_long_text() {
+        let long = "# Heading\n\nSome **bold** text and `code`.\n\n".repeat(2_000);
+        let html = markdown_to_html(&long).unwrap();
+        assert!(html.contains("<h1>Heading</h1>"), "missing heading");
+        assert_eq!(html.matches("<h1>Heading</h1>").count(), 2_000);
     }
 }
