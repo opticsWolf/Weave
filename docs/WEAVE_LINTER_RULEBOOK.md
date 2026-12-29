@@ -73,7 +73,7 @@ python -m weave_lint widget path/to/widget.py
 
 The `WLxxx` rules are those of the Rust linters: `weave-lint` checks node
 declarations (`WL1xx`, `WL2xx`, `WL501`–`WL504`) and `weave-lint-rust` checks
-Rust kernel source (`WL509`–`WL518`). Run `weave-lint --help` or
+Rust kernel source (`WL509`–`WL519`, `WL550`–`WL552`). Run `weave-lint --help` or
 `weave-lint-rust --help` for usage.
 
 ---
@@ -820,30 +820,110 @@ skipping `#[cfg(test)]`).
 - **Fix:** Give each node a distinct display name
 - **Why:** Two nodes that show the same name cannot be told apart in search or menus
 
-#### WL153 — Bundled kind ends in `Node`, or names NumPy, Polars or Python
+#### WL153 — Bundled kind ends in `Node`, or texts name NumPy, Polars or Python
 - **Severity:** Warning
-- **Trigger:** `kind` ends in `Node`, or `kind`, `meta.name` or `meta.class` contains `numpy`, `polars` or `python` (case-insensitive)
+- **Trigger:** `kind` ends in `Node`, or `kind`, `meta.name`, `meta.class`, example titles (`examples[].title`), control texts (`label`, `text`, `description`, `placeholder`, `suffix`), choice texts (`options[].label`, `options[].doc`), or port descriptions (`inputs[].description`, `outputs[].description`) contain `numpy`, `polars` or `python` (case-insensitive). Nodes with `meta.subclass == "Code"` may mention `python` as a syntax-highlighted language in titles, controls, choices, and port descriptions, though not in `kind`, `meta.name` or `meta.class`.
 - **Fix:** Drop the `Node` suffix and name what the node does, not a library it does not use
 - **Why:** Built-in nodes describe their job, not an implementation library they do not link
 - **Requires:** `--classes <file>`. Off for plugins
+- **Example:**
+  - Bad: `"kind": "NumpyAdderNode"`, `"controls": [{"label": "Polars value"}]`, `"examples": [{"title": "NumPy sum"}]`
+  - Good: `"kind": "ArrayMath"`, `"controls": [{"label": "Value"}]`, `"examples": [{"title": "Sum of an array"}]`
 
-### WL509–WL518 — Rust Kernel Source (tier 3)
+#### WL154 — Unknown field in declaration `meta`
+- **Severity:** Warning
+- **Trigger:** A declaration JSON's `meta` object contains a key outside the 13 fields `weave_core::declaration::Meta` knows (`name`, `class`, `subclass`, `summary`, `description`, `tags`, `aliases`, `icon`, `class_icon`, `subclass_icon`, `title`, `version`, `supersedes`)
+- **Fix:** Rename the field to the suggested nearest known name (suffix and prefix matches are preferred before edit distance), or remove it
+- **Why:** Unknown keys in `meta` are dropped silently when the declaration is deserialized
+- **Example:**
+  - Bad: `{"meta": {"name": "Gain", "class_icno": "star", "descr": "Scales input"}}`
+  - Good: `{"meta": {"name": "Gain", "class_icon": "star", "description": "Scales input"}}`
+
+#### WL192 — Example expected error uses words from another language
+- **Severity:** Warning
+- **Trigger:** An example's `error` string contains phrasing from another language or runtime (`has no attribute`, `argument must be a string or a real number`, `NoneType`, `Traceback`, `object is not callable`, `object is not iterable`, `object is not subscriptable`, `panicked at`, or `module 'numpy'`/`'polars'`/`'python'`)
+- **Fix:** Rewrite the error message in plain words for Weave users
+- **Why:** Built-in nodes should not leak Python, NumPy, Polars, or Rust panic wording into user-facing errors
+- **Example:**
+  - Bad: `{"error": "module 'numpy' has no attribute 'variance'"}`
+  - Good: `{"error": "Variance is not available for this input."}`
+
+### WL509–WL519, WL550–WL552 — Rust Kernel Source (tier 3)
 
 #### WL509 — No node implementation found in crate
 - **Severity:** Warning
-- **Trigger:** `weave-lint-rust` scanned a crate and found no `impl Compute`, `impl Kernel`, `impl Hooks`, `impl DynamicNode` or `impl Node` outside `#[cfg(test)]`
-- **Fix:** Implement `weave_core::node::Kernel` or `weave_node::Compute`, or check the crate path passed to `weave-lint-rust`
+- **Trigger:** `weave-lint-rust` scanned a crate and found no `impl Compute`, `impl Kernel`, `impl Hooks`, `impl DynamicNode`, `impl Node`, or custom trait passed via `--node-trait NAME` outside `#[cfg(test)]` (including node impls written inside `macro_rules!` bodies)
+- **Fix:** Implement `weave_core::node::Kernel` or `weave_node::Compute`, pass `--node-trait NAME`, or check the crate path passed to `weave-lint-rust`
 - **Why:** Emitted once per crate so a run that checked nothing does not look clean
+- **Note:** `weave-lint-rust` counts registered nodes (not `impl Kernel` blocks), reads node impls from `macro_rules!` bodies (following function paths passed as arguments), takes each node's context parameter from its signature (not only the name `ctx`), reports every kind when a single type is registered under multiple kinds (e.g. `TextInput, TextBox`), and deduplicates Clippy findings emitted for multiple cargo targets
+
+#### WL516 — `unwrap` / `expect` in compute
+- **Severity:** Info
+- **Trigger:** `.unwrap()` or `.expect(...)` inside `compute` or a lifecycle hook
+- **Fix:** Return `Err(...)` with `?` so the node says why it failed
+- **Why:** A panic is caught at the boundary, but `?` gives the person a clear message
+- **Note:** Zero-argument `.lock().unwrap()`, `.lock().expect(...)`, `.read().unwrap()`, `.write().unwrap()`, `.into_inner().unwrap()` (and their `.expect(...)` forms) on locks are allowed because a lock only fails after an earlier panic
+- **Example:**
+  - Bad: `let n = text.parse::<i64>().unwrap();`
+  - Good: `let state = self.state.lock().unwrap();` or `let n = text.parse::<i64>().map_err(KernelError::new)?;`
 
 #### WL518 — Error text displayed or returned as a normal value
-- **Severity:** Warning (error in CI for built-in crates via `--deny WL518`; `crates/weave-core` stays warning until task A1 fixes its two scalar math hits)
+- **Severity:** Warning (error in CI for built-in crates via `--deny WL518`)
 - **Trigger:**
-  1. Inside `compute`, a `ctx.display(..., msg)` (or SDK `ctx.status(msg)`) call writes a literal or `format!` string whose lowercase text starts with `error:` / `failed:` or contains ` error:` / ` failed:` (or `format!("{}: ...", if ... { "error" } else { "Error" })`), and the same block returns a normal value (not `Err(...)`).
-  2. A helper function in the same crate that takes a `Context`/`Ctx` parameter and returns `KernelOutput` or `Result<KernelOutput, ...>` exhibits (1) and is called directly by `compute`.
+  1. Inside `compute`, a `ctx.display(..., msg)` (or SDK `ctx.status(msg)`) call writes an error text and the same block returns a normal value (not `Err(...)`). The word `error:` / `failed:` counts only at the start of the text, after a full stop (`. `), or when the value comes from an `Err` arm or branch, so statistics text such as `"Standard error: 0.250"` is ignored. The message shows the text as a person sees it (`Write Error: ...` instead of `"Write Error: {}"`) and names the line of the normal return.
+  2. Error texts are followed through `format!` templates, local variables, tuple elements, struct fields (including `if`/`match`), local closures called in `compute`, and helper functions across multiple hops in the same crate (including inside `#[cfg(...)]` helper modules), with a depth limit and cycle protection.
   3. Inside `compute`, `.unwrap_or(...)` or `.unwrap_or_else(|_| ...)` supplies an error text literal (such as `"Conversion Error"`, `"Read Error"`, `"Write Error"`, or `"Error: ..."`) as a normal output fallback.
 - **Fix:** Return `Err(KernelError::new(...))` (or `Err(...)` for SDK nodes) instead of showing or returning an error text with a normal value
 - **Why:** Returning a made-up value hides failures from downstream nodes and from the engine
-- **Note:** Narrow by design: ordinary status texts (like `"Waiting for input"`, `"0 errors found"`, `"Saved ..."`) and error displays followed by `return Err(...)` or inside a `.map_err(|why| { ctx.display(...); KernelError::new(why) })` closure are left alone
+- **Note:** Ordinary status texts (`"Waiting for input"`, `"0 errors found"`, `"Standard error: 0.250"`, `"Checking error: none so far"`, `"Error: 0"`, `"Error: no errors"`) and error displays followed by `return Err(...)` (including via a void status helper) or inside a `.map_err(...)` closure are left alone; real errors like `"Error: no file found"` are still flagged
+- **Example:**
+  - Bad: `ctx.display("status", format!("Write Error: {e}")); return unchanged();`
+  - Good: `write_text(&path, &text).map_err(|e| KernelError::new(format!("Write Error: {e}")))?;`
+
+#### WL519 — Error dropped without handling or reporting it
+- **Severity:** Warning (error in CI for built-in crates via `--deny WL519`)
+- **Trigger:** In `compute` and the helpers it calls (same crate, depth limit and cycle protection, including behind `#[cfg(...)]`):
+  1. `if let Ok(..) = expr { ... }` without an `else` branch (including inside let chains like `if cond && let Ok(t) = expr`), unless the `then` block always exits via `return`/`break`/`continue` or the `Err` branch of the same result was already checked;
+  2. `match` on a `Result` (with an `Ok` arm) that has an empty `Err(_)`, `Err(..)`, or `_` arm (`{}` or `()`);
+  3. `expr.ok();` or `let _ = expr.ok();` where the `None` result is ignored;
+  4. `let _ = expr;` on a `Result` (excluding channel sends, `String` writes, locks, `find_iter`, and temp-file cleanup `remove_file`/`remove_dir`/`remove_dir_all`);
+  5. `expr.unwrap_or_default()` on a `Result` from reading a file or parsing input.
+- **Fix:** Propagate the error with `?`, handle the `Err` branch, or document why ignoring it is safe with `// weave-lint: allow(WL519) reason`
+- **Why:** Dropping an error silently leaves the node looking healthy while missing or corrupt data goes unnoticed
+- **Example:**
+  - Bad: `if let Ok(j) = serde_json::from_str::<Value>(s) { state = j; }`
+  - Good: `let j = serde_json::from_str::<Value>(s).map_err(KernelError::new)?;`
+
+#### WL550 — Empty value returned while waiting for input
+- **Severity:** Warning (error in CI for built-in crates via `--deny WL550`)
+- **Trigger:** Inside `compute` (and helpers it calls), a `ctx.display(..., msg)` or `ctx.status(msg)` shows text starting with `Waiting` or `Connect` and returns an empty array, empty list, empty dictionary/map, empty text, `0`, or `0.0` instead of `Value::None` (including when the waiting text is shown in a branch and the empty value was initialized before it and returned at the end)
+- **Fix:** Return `Value::None` (or `KernelOutput::Nothing`) while waiting so downstream nodes know nothing is connected yet
+- **Why:** Returning an empty value or `0` while waiting makes downstream nodes compute on fake data or fail confusingly
+- **Example:**
+  - Bad: `ctx.display("status", "Waiting for input"); return out([("result", Value::Int(0))]);`
+  - Good: `ctx.display("status", "Waiting for input"); return out([("result", Value::None)]);`
+
+#### WL551 — Error or status text uses words from another language
+- **Severity:** Warning (error in CI for built-in crates via `--deny WL551`)
+- **Trigger:** An error (`Err(...)`, `KernelError::new(...)`, `KernelError::cancelled(...)`, `.map_err(...)`, `.ok_or(...)`, `.ok_or_else(...)`) or status (`ctx.display(...)`, `ctx.status(...)`) string in `compute`, helpers it calls, or shared crate functions contains phrasing from another language or runtime (`has no attribute`, `argument must be a string or a real number`, `NoneType`, `Traceback`, `object is not callable`, `object is not iterable`, `object is not subscriptable`, `panicked at`, or `module 'numpy'`/`'polars'`/`'python'`)
+- **Fix:** Rewrite the message in plain words for Weave users without naming another language's runtime
+- **Why:** Users see Weave's own wording, not leftover Python, NumPy, Polars, or Rust panic text
+- **Example:**
+  - Bad: `Err(format!("float() argument must be a string or a real number, not '{}'", kind))`
+  - Good: `Err(format!("Expected a number or numeric text, got {kind}."))`
+
+#### WL552 — Invalid or unused `weave-lint: allow` comment
+- **Severity:** Warning
+- **Trigger:** A `// weave-lint: allow(RULE) reason` comment on the same line or the line above a finding:
+  1. tries to allow an error rule (`WL510` or `WL511`),
+  2. names an unknown rule id,
+  3. omits the reason explaining why the finding is safe to ignore, or
+  4. matches no finding.
+- **Fix:** Fix the rule id, add a short plain-English reason, remove the allow comment for error rules, or remove stale allow comments
+- **Why:** Allow comments must stay specific, justified, and up to date; the count of allowed findings is shown in the summary and JSON report
+- **Example:**
+  - Bad: `// weave-lint: allow(WL519)`
+  - Good: `// weave-lint: allow(WL519) optional cache file; missing file is expected`
 
 ---
 
