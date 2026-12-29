@@ -5,7 +5,7 @@
 //! (`ignore`, `globset`, `grep-searcher`, `grep-regex`, `grep-matcher`).
 //!
 //! Runs inside the engine's thread budget ([`weave_core::budget::pool`]) with
-//! deterministic output order (by path, then line, then column) and a
+//! deterministic output order (by cleaned path, then line, then column) and a
 //! deterministic cutoff when `max_matches` is reached. On `wasm32`, returns an
 //! error because filesystem walking and parallel search are not available.
 
@@ -44,7 +44,7 @@ mod native {
     use std::collections::BTreeSet;
     use std::fs::File;
     use std::io::{self, Cursor, Read};
-    use std::path::{Path, PathBuf};
+    use std::path::{Component, Path, PathBuf};
     use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -84,6 +84,8 @@ mod native {
     const DEFAULT_MAX_FILE_SIZE_MB: f64 = 16.0;
     /// Ellipsis marker inserted where a long line or match is cut.
     const CUT_MARKER: &str = "...";
+    /// How often `find_iter` polls the cancellation flag on a single line.
+    const CANCEL_CHECK_MASK: usize = 63;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum SearchMode {
@@ -91,13 +93,34 @@ mod native {
         Regex,
     }
 
+    /// Compiled glob rules matching both files (including everything under a
+    /// matching folder) and directories (so excluded folders can be pruned
+    /// before walking them).
+    #[derive(Clone, Debug)]
+    struct PatternSet {
+        files: GlobSet,
+        dirs: GlobSet,
+    }
+
+    impl PatternSet {
+        fn matches_file(&self, rel: &Path) -> bool {
+            let norm = normalize_rel_str(rel);
+            self.files.is_match(norm.as_ref())
+        }
+
+        fn matches_dir(&self, rel: &Path) -> bool {
+            let norm = normalize_rel_str(rel);
+            self.dirs.is_match(norm.as_ref())
+        }
+    }
+
     struct SearchConfig {
         query: String,
         mode: SearchMode,
         match_case: bool,
         whole_word: bool,
-        include: Option<GlobSet>,
-        exclude: Option<GlobSet>,
+        include: Option<PatternSet>,
+        exclude: Option<PatternSet>,
         respect_gitignore: bool,
         context_before: usize,
         context_after: usize,
@@ -105,18 +128,20 @@ mod native {
         max_file_size_bytes: Option<u64>,
         direct_files: Vec<PathBuf>,
         folders: Vec<PathBuf>,
+        input_unreadable: Vec<(String, String)>,
     }
 
     enum ParsedInputs {
+        NoFiles,
         EmptyQuery,
-        Ready(SearchConfig),
+        Ready(Box<SearchConfig>),
     }
 
     #[derive(Clone, Debug)]
     struct Candidate {
         path: PathBuf,
         display: String,
-        rel: PathBuf,
+        dedup_key: String,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,8 +169,8 @@ mod native {
     #[derive(Debug)]
     enum FileOutcome {
         Cancelled,
-        Skipped { reason: SkipReason, path: String },
-        Searched { hits: Vec<Hit>, passage_lines: Vec<PassageLine> },
+        Skipped { reason: SkipReason, path: String, detail: Option<String> },
+        Searched { hits: Vec<Hit>, passage_lines: Vec<PassageLine>, found_extra: bool },
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,7 +225,6 @@ mod native {
                         }
                         let valid = e.valid_up_to();
                         if valid == 0 {
-                            // Still incomplete after appending all available bytes.
                             if total > 3 {
                                 return false;
                             }
@@ -290,6 +314,48 @@ mod native {
         }
     }
 
+    /// Lexically cleans a path to an absolute path with the OS separator,
+    /// collapsing `.` and `..` without following symbolic links.
+    fn clean_path(path: &Path) -> PathBuf {
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
+        };
+        let mut out = PathBuf::new();
+        for comp in abs.components() {
+            match comp {
+                Component::Prefix(p) => out.push(p.as_os_str()),
+                Component::RootDir => out.push(comp.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                        out.pop();
+                    }
+                }
+                Component::Normal(part) => out.push(part),
+            }
+        }
+        out
+    }
+
+    fn path_dedup_key(cleaned: &Path) -> String {
+        let s = cleaned.to_string_lossy();
+        #[cfg(windows)]
+        {
+            s.to_lowercase()
+        }
+        #[cfg(not(windows))]
+        {
+            s.into_owned()
+        }
+    }
+
+    fn normalize_rel_str(rel: &Path) -> std::borrow::Cow<'_, str> {
+        let raw = rel.to_string_lossy();
+        if raw.contains('\\') { std::borrow::Cow::Owned(raw.replace('\\', "/")) } else { raw }
+    }
+
     fn strip_line_ending(bytes: &[u8]) -> &[u8] {
         let mut end = bytes.len();
         if end > 0 && bytes[end - 1] == b'\n' {
@@ -305,8 +371,7 @@ mod native {
         if text.len() <= max_chars {
             return text.to_string();
         }
-        let mut iter = text.char_indices();
-        match iter.nth(max_chars) {
+        match text.char_indices().nth(max_chars) {
             None => text.to_string(),
             Some((byte_idx, _)) => {
                 let mut out = String::with_capacity(byte_idx + CUT_MARKER.len());
@@ -317,31 +382,62 @@ mod native {
         }
     }
 
-    fn byte_to_char_floor(text: &str, byte_offset: usize) -> usize {
-        let clamped = byte_offset.min(text.len());
-        text[..clamped].chars().count()
-    }
-
-    fn slice_chars(text: &str, start_char: usize, end_char: usize) -> &str {
-        if start_char >= end_char {
-            return "";
+    /// Walks back at most `limit` Unicode chars from `start`, returning the
+    /// starting byte offset and how many chars were actually stepped back.
+    fn walk_back_chars(text: &str, start: usize, limit: usize) -> (usize, usize) {
+        if limit == 0 || start == 0 {
+            return (start, 0);
         }
-        let mut start_byte = text.len();
-        let mut end_byte = text.len();
-        for (idx, (b, _)) in text.char_indices().enumerate() {
-            if idx == start_char {
-                start_byte = b;
-            }
-            if idx == end_char {
-                end_byte = b;
+        let mut taken = 0usize;
+        let mut pos = start;
+        for (idx, _) in text[..start].char_indices().rev() {
+            pos = idx;
+            taken += 1;
+            if taken == limit {
                 break;
             }
         }
-        if start_byte > end_byte { "" } else { &text[start_byte..end_byte] }
+        (pos, taken)
+    }
+
+    /// Walks forward at most `limit` Unicode chars from `start`, returning the
+    /// ending byte offset and how many chars were actually stepped forward.
+    fn walk_forward_chars(text: &str, start: usize, limit: usize) -> (usize, usize) {
+        if limit == 0 || start >= text.len() {
+            return (start, 0);
+        }
+        let mut taken = 0usize;
+        let mut pos = start;
+        for (off, ch) in text[start..].char_indices() {
+            pos = start + off + ch.len_utf8();
+            taken += 1;
+            if taken == limit {
+                break;
+            }
+        }
+        (pos, taken)
+    }
+
+    /// Counts Unicode chars inside `text[start..end]`, stopping once `limit`
+    /// chars are seen, returning `(end_byte_or_clamped, count)`.
+    fn count_chars_capped(text: &str, start: usize, end: usize, limit: usize) -> (usize, usize) {
+        if start >= end {
+            return (start, 0);
+        }
+        let mut count = 0usize;
+        for (off, ch) in text[start..end].char_indices() {
+            let pos = start + off + ch.len_utf8();
+            count += 1;
+            if count == limit {
+                return (pos, count);
+            }
+        }
+        (end, count)
     }
 
     /// Cuts a very long line around `[match_start, match_end)` (byte offsets)
-    /// and marks each cut side with `...`.
+    /// in O(`max_chars`) time without scanning the full line, and marks each
+    /// cut side with `...`.
     pub(crate) fn snippet_around_match(
         line: &str,
         match_start: usize,
@@ -351,38 +447,36 @@ mod native {
         if line.len() <= max_chars {
             return line.to_string();
         }
-        let total = line.chars().count();
-        if total <= max_chars {
-            return line.to_string();
-        }
-        let m_start = byte_to_char_floor(line, match_start).min(total);
-        let m_end = byte_to_char_floor(line, match_end).max(m_start).min(total);
-        let m_len = m_end - m_start;
+        let ms = line.floor_char_boundary(match_start.min(line.len()));
+        let me = line.ceil_char_boundary(match_end.min(line.len())).max(ms);
 
+        let (capped_end, m_len) = count_chars_capped(line, ms, me, max_chars);
         let (win_start, win_end) = if m_len >= max_chars {
-            (m_start, (m_start + max_chars).min(total))
+            (ms, capped_end)
         } else {
             let extra = max_chars - m_len;
-            let left = extra / 2;
-            let right = extra - left;
-            let mut s = m_start.saturating_sub(left);
-            let mut e = (m_end + right).min(total);
-            if e - s < max_chars {
-                if s == 0 {
-                    e = max_chars.min(total);
-                } else if e == total {
-                    s = total.saturating_sub(max_chars);
-                }
+            let want_left = extra / 2;
+            let want_right = extra - want_left;
+            let (mut s, got_left) = walk_back_chars(line, ms, want_left);
+            let (mut e, got_right) = walk_forward_chars(line, me, want_right);
+            if got_left < want_left && e < line.len() {
+                let (e2, _) = walk_forward_chars(line, e, want_left - got_left);
+                e = e2;
+            } else if got_right < want_right && s > 0 {
+                let (s2, _) = walk_back_chars(line, s, want_right - got_right);
+                s = s2;
             }
             (s, e)
         };
 
-        let mut out = String::with_capacity((win_end - win_start).saturating_mul(2) + CUT_MARKER.len() * 2);
-        if win_start > 0 {
+        let cut_left = win_start > 0;
+        let cut_right = win_end < line.len();
+        let mut out = String::with_capacity((win_end - win_start) + CUT_MARKER.len() * 2);
+        if cut_left {
             out.push_str(CUT_MARKER);
         }
-        out.push_str(slice_chars(line, win_start, win_end));
-        if win_end < total {
+        out.push_str(&line[win_start..win_end]);
+        if cut_right {
             out.push_str(CUT_MARKER);
         }
         out
@@ -392,20 +486,31 @@ mod native {
         file: &'a str,
         matcher: &'a RegexMatcher,
         per_file_limit: usize,
+        cancel: &'a Arc<AtomicBool>,
         hits: Vec<Hit>,
         passage_lines: Vec<PassageLine>,
-        saw_binary: bool,
+        found_extra: bool,
+        cancelled: bool,
+        hit_checks: usize,
     }
 
     impl<'a> CollectSink<'a> {
-        fn new(file: &'a str, matcher: &'a RegexMatcher, per_file_limit: usize) -> Self {
+        fn new(
+            file: &'a str,
+            matcher: &'a RegexMatcher,
+            per_file_limit: usize,
+            cancel: &'a Arc<AtomicBool>,
+        ) -> Self {
             Self {
                 file,
                 matcher,
                 per_file_limit,
+                cancel,
                 hits: Vec::new(),
                 passage_lines: Vec::new(),
-                saw_binary: false,
+                found_extra: false,
+                cancelled: false,
+                hit_checks: 0,
             }
         }
 
@@ -433,36 +538,65 @@ mod native {
             let line_str = line_cow.as_ref();
 
             let mut first_span: Option<(usize, usize)> = None;
+            let mut prev_byte = 0usize;
+            let mut prev_char = 0usize;
+            let mut added_on_line = false;
+
             let _ = self.matcher.find_iter(raw, |m| {
-                if self.hits.len() >= self.per_file_limit {
+                if (self.hit_checks & CANCEL_CHECK_MASK) == 0 && self.cancel.load(Ordering::Relaxed) {
+                    self.cancelled = true;
                     return false;
                 }
-                let (ms, me) = (m.start(), m.end());
+                self.hit_checks += 1;
+
+                if self.hits.len() >= self.per_file_limit {
+                    self.found_extra = true;
+                    return false;
+                }
+
+                let ms = line_str.floor_char_boundary(m.start().min(line_str.len()));
+                let me = line_str.ceil_char_boundary(m.end().min(line_str.len())).max(ms);
                 if first_span.is_none() {
                     first_span = Some((ms, me));
                 }
-                let col = byte_to_char_floor(line_str, ms) + 1;
-                let matched_slice =
-                    slice_chars(line_str, byte_to_char_floor(line_str, ms), byte_to_char_floor(line_str, me));
+
+                // Carry the character count forward so many matches on one
+                // long line stay O(line_len + matches).
+                let col_zero = if ms >= prev_byte {
+                    prev_char + line_str[prev_byte..ms].chars().count()
+                } else {
+                    line_str[..ms].chars().count()
+                };
+                prev_byte = ms;
+                prev_char = col_zero;
+
                 self.hits.push(Hit {
                     file: self.file.to_string(),
                     line: line_num,
-                    column: col,
+                    column: col_zero + 1,
                     text: snippet_around_match(line_str, ms, me, MAX_LINE_SNIPPET_CHARS),
-                    matched: truncate_chars(matched_slice, MAX_MATCH_CHARS),
+                    matched: truncate_chars(&line_str[ms..me], MAX_MATCH_CHARS),
                 });
+                added_on_line = true;
                 true
             });
 
-            if let Some((ms, me)) = first_span {
-                self.push_passage_line(
-                    line_num,
-                    snippet_around_match(line_str, ms, me, MAX_LINE_SNIPPET_CHARS),
-                );
-            } else {
-                self.push_passage_line(line_num, truncate_chars(line_str, MAX_LINE_SNIPPET_CHARS));
+            if self.cancelled {
+                return Ok(false);
             }
-            Ok(self.hits.len() < self.per_file_limit)
+            if added_on_line {
+                if let Some((ms, me)) = first_span {
+                    self.push_passage_line(
+                        line_num,
+                        snippet_around_match(line_str, ms, me, MAX_LINE_SNIPPET_CHARS),
+                    );
+                } else {
+                    self.push_passage_line(line_num, truncate_chars(line_str, MAX_LINE_SNIPPET_CHARS));
+                }
+            }
+            // Keep scanning after reaching `per_file_limit` so we only set
+            // `limit_reached` if another match actually exists.
+            Ok(!self.found_extra)
         }
 
         fn context(
@@ -482,9 +616,21 @@ mod native {
             _searcher: &grep_searcher::Searcher,
             finish: &SinkFinish,
         ) -> Result<(), Self::Error> {
-            self.saw_binary = finish.binary_byte_offset().is_some();
+            if finish.binary_byte_offset().is_some() {
+                self.hits.clear();
+                self.passage_lines.clear();
+                self.found_extra = false;
+            }
             Ok(())
         }
+    }
+
+    struct SearchRun {
+        hits: Vec<Hit>,
+        passage_lines: Vec<PassageLine>,
+        found_extra: bool,
+        saw_binary: bool,
+        cancelled: bool,
     }
 
     fn run_search_reader<R: Read>(
@@ -494,31 +640,54 @@ mod native {
         context_before: usize,
         context_after: usize,
         per_file_limit: usize,
-        binary_quit: bool,
-    ) -> io::Result<(Vec<Hit>, Vec<PassageLine>, bool)> {
+        cancel: &Arc<AtomicBool>,
+    ) -> io::Result<SearchRun> {
+        struct BinarySink<'a>(CollectSink<'a>, bool);
+        impl Sink for BinarySink<'_> {
+            type Error = io::Error;
+            fn matched(
+                &mut self,
+                s: &grep_searcher::Searcher,
+                m: &SinkMatch<'_>,
+            ) -> Result<bool, Self::Error> {
+                self.0.matched(s, m)
+            }
+            fn context(
+                &mut self,
+                s: &grep_searcher::Searcher,
+                c: &SinkContext<'_>,
+            ) -> Result<bool, Self::Error> {
+                self.0.context(s, c)
+            }
+            fn finish(&mut self, s: &grep_searcher::Searcher, f: &SinkFinish) -> Result<(), Self::Error> {
+                self.1 = f.binary_byte_offset().is_some();
+                self.0.finish(s, f)
+            }
+        }
         let mut searcher = SearcherBuilder::new()
-            .binary_detection(if binary_quit {
-                BinaryDetection::quit(b'\x00')
-            } else {
-                BinaryDetection::none()
-            })
+            .binary_detection(BinaryDetection::quit(b'\x00'))
             .line_terminator(LineTerminator::crlf())
             .line_number(true)
             .before_context(context_before)
             .after_context(context_after)
             .build();
-        let mut sink = CollectSink::new(file, matcher, per_file_limit);
-        let res = searcher.search_reader(matcher, reader, &mut sink);
-        match res {
-            Ok(()) => Ok((sink.hits, sink.passage_lines, sink.saw_binary)),
-            Err(e) => Err(e),
-        }
+        let mut sink = BinarySink(CollectSink::new(file, matcher, per_file_limit, cancel), false);
+        searcher.search_reader(matcher, reader, &mut sink)?;
+        Ok(SearchRun {
+            hits: sink.0.hits,
+            passage_lines: sink.0.passage_lines,
+            found_extra: sink.0.found_extra,
+            saw_binary: sink.1,
+            cancelled: sink.0.cancelled,
+        })
     }
 
     fn search_file(
         candidate: &Candidate,
         matcher: &RegexMatcher,
         cfg: &SearchConfig,
+        per_file_limit: usize,
+        collect_context: bool,
         cancel: &Arc<AtomicBool>,
     ) -> FileOutcome {
         if cancel.load(Ordering::Relaxed) {
@@ -526,50 +695,61 @@ mod native {
         }
         let meta = match std::fs::metadata(&candidate.path) {
             Ok(m) => m,
-            Err(_) => {
+            Err(e) => {
                 return FileOutcome::Skipped {
                     reason: SkipReason::NotReadable,
                     path: candidate.display.clone(),
+                    detail: Some(e.to_string()),
                 };
             }
         };
         if let Some(limit) = cfg.max_file_size_bytes
             && meta.len() > limit
         {
-            return FileOutcome::Skipped { reason: SkipReason::TooLarge, path: candidate.display.clone() };
+            return FileOutcome::Skipped {
+                reason: SkipReason::TooLarge,
+                path: candidate.display.clone(),
+                detail: None,
+            };
         }
         if meta.len() == 0 {
-            return FileOutcome::Searched { hits: Vec::new(), passage_lines: Vec::new() };
+            return FileOutcome::Searched { hits: Vec::new(), passage_lines: Vec::new(), found_extra: false };
         }
 
         let mut file = match File::open(&candidate.path) {
             Ok(f) => f,
-            Err(_) => {
+            Err(e) => {
                 return FileOutcome::Skipped {
                     reason: SkipReason::NotReadable,
                     path: candidate.display.clone(),
+                    detail: Some(e.to_string()),
                 };
             }
         };
         let mut probe_buf = vec![0u8; PROBE_BYTES.min(meta.len() as usize)];
         let probe_len = match file.read(&mut probe_buf) {
             Ok(n) => n,
-            Err(_) => {
+            Err(e) => {
                 return FileOutcome::Skipped {
                     reason: SkipReason::NotReadable,
                     path: candidate.display.clone(),
+                    detail: Some(e.to_string()),
                 };
             }
         };
         probe_buf.truncate(probe_len);
         if probe_len == 0 {
-            return FileOutcome::Searched { hits: Vec::new(), passage_lines: Vec::new() };
+            return FileOutcome::Searched { hits: Vec::new(), passage_lines: Vec::new(), found_extra: false };
         }
 
+        let (ctx_b, ctx_a) = if collect_context { (cfg.context_before, cfg.context_after) } else { (0, 0) };
+
         match detect_encoding(&probe_buf) {
-            DetectedEncoding::Binary => {
-                FileOutcome::Skipped { reason: SkipReason::Binary, path: candidate.display.clone() }
-            }
+            DetectedEncoding::Binary => FileOutcome::Skipped {
+                reason: SkipReason::Binary,
+                path: candidate.display.clone(),
+                detail: None,
+            },
             enc @ (DetectedEncoding::Utf16Le | DetectedEncoding::Utf16Be) => {
                 let encoding = if enc == DetectedEncoding::Utf16Le { UTF_16LE } else { UTF_16BE };
                 let stop = Rc::new(Cell::new(ReaderStop::None));
@@ -583,19 +763,27 @@ mod native {
                     decoded,
                     &candidate.display,
                     matcher,
-                    cfg.context_before,
-                    cfg.context_after,
-                    cfg.max_matches,
-                    true,
+                    ctx_b,
+                    ctx_a,
+                    per_file_limit,
+                    cancel,
                 ) {
-                    Ok((_, _, true)) => {
-                        FileOutcome::Skipped { reason: SkipReason::Binary, path: candidate.display.clone() }
-                    }
-                    Ok((hits, passage_lines, false)) => FileOutcome::Searched { hits, passage_lines },
+                    Ok(r) if r.cancelled => FileOutcome::Cancelled,
+                    Ok(r) if r.saw_binary => FileOutcome::Skipped {
+                        reason: SkipReason::Binary,
+                        path: candidate.display.clone(),
+                        detail: None,
+                    },
+                    Ok(r) => FileOutcome::Searched {
+                        hits: r.hits,
+                        passage_lines: r.passage_lines,
+                        found_extra: r.found_extra,
+                    },
                     Err(_) if stop.get() == ReaderStop::Cancelled => FileOutcome::Cancelled,
-                    Err(_) => FileOutcome::Skipped {
+                    Err(e) => FileOutcome::Skipped {
                         reason: SkipReason::NotReadable,
                         path: candidate.display.clone(),
+                        detail: Some(e.to_string()),
                     },
                 }
             }
@@ -607,25 +795,36 @@ mod native {
                     cancel_reader,
                     &candidate.display,
                     matcher,
-                    cfg.context_before,
-                    cfg.context_after,
-                    cfg.max_matches,
-                    true,
+                    ctx_b,
+                    ctx_a,
+                    per_file_limit,
+                    cancel,
                 ) {
-                    Ok((_, _, true)) => {
-                        FileOutcome::Skipped { reason: SkipReason::Binary, path: candidate.display.clone() }
-                    }
-                    Ok((hits, passage_lines, false)) => FileOutcome::Searched { hits, passage_lines },
-                    Err(_) => match stop.get() {
+                    Ok(r) if r.cancelled => FileOutcome::Cancelled,
+                    Ok(r) if r.saw_binary => FileOutcome::Skipped {
+                        reason: SkipReason::Binary,
+                        path: candidate.display.clone(),
+                        detail: None,
+                    },
+                    Ok(r) => FileOutcome::Searched {
+                        hits: r.hits,
+                        passage_lines: r.passage_lines,
+                        found_extra: r.found_extra,
+                    },
+                    Err(e) => match stop.get() {
                         ReaderStop::Cancelled => FileOutcome::Cancelled,
                         ReaderStop::Binary => FileOutcome::Skipped {
                             reason: SkipReason::Binary,
                             path: candidate.display.clone(),
+                            detail: None,
                         },
-                        ReaderStop::InvalidUtf8 => search_windows_1252(candidate, matcher, cfg, cancel),
+                        ReaderStop::InvalidUtf8 => {
+                            search_windows_1252(candidate, matcher, ctx_b, ctx_a, per_file_limit, cancel)
+                        }
                         ReaderStop::None => FileOutcome::Skipped {
                             reason: SkipReason::NotReadable,
                             path: candidate.display.clone(),
+                            detail: Some(e.to_string()),
                         },
                     },
                 }
@@ -636,15 +835,18 @@ mod native {
     fn search_windows_1252(
         candidate: &Candidate,
         matcher: &RegexMatcher,
-        cfg: &SearchConfig,
+        ctx_b: usize,
+        ctx_a: usize,
+        per_file_limit: usize,
         cancel: &Arc<AtomicBool>,
     ) -> FileOutcome {
         let file = match File::open(&candidate.path) {
             Ok(f) => f,
-            Err(_) => {
+            Err(e) => {
                 return FileOutcome::Skipped {
                     reason: SkipReason::NotReadable,
                     path: candidate.display.clone(),
+                    detail: Some(e.to_string()),
                 };
             }
         };
@@ -654,27 +856,30 @@ mod native {
             .encoding(Some(WINDOWS_1252))
             .bom_sniffing(false)
             .build(cancel_reader);
-        match run_search_reader(
-            decoded,
-            &candidate.display,
-            matcher,
-            cfg.context_before,
-            cfg.context_after,
-            cfg.max_matches,
-            true,
-        ) {
-            Ok((_, _, true)) => {
-                FileOutcome::Skipped { reason: SkipReason::Binary, path: candidate.display.clone() }
-            }
-            Ok((hits, passage_lines, false)) => FileOutcome::Searched { hits, passage_lines },
-            Err(_) => match stop.get() {
+        match run_search_reader(decoded, &candidate.display, matcher, ctx_b, ctx_a, per_file_limit, cancel) {
+            Ok(r) if r.cancelled => FileOutcome::Cancelled,
+            Ok(r) if r.saw_binary => FileOutcome::Skipped {
+                reason: SkipReason::Binary,
+                path: candidate.display.clone(),
+                detail: None,
+            },
+            Ok(r) => FileOutcome::Searched {
+                hits: r.hits,
+                passage_lines: r.passage_lines,
+                found_extra: r.found_extra,
+            },
+            Err(e) => match stop.get() {
                 ReaderStop::Cancelled => FileOutcome::Cancelled,
-                ReaderStop::Binary => {
-                    FileOutcome::Skipped { reason: SkipReason::Binary, path: candidate.display.clone() }
-                }
-                _ => {
-                    FileOutcome::Skipped { reason: SkipReason::NotReadable, path: candidate.display.clone() }
-                }
+                ReaderStop::Binary => FileOutcome::Skipped {
+                    reason: SkipReason::Binary,
+                    path: candidate.display.clone(),
+                    detail: None,
+                },
+                _ => FileOutcome::Skipped {
+                    reason: SkipReason::NotReadable,
+                    path: candidate.display.clone(),
+                    detail: Some(e.to_string()),
+                },
             },
         }
     }
@@ -704,8 +909,8 @@ mod native {
         passages
     }
 
-    /// Filters a file's passage lines to only those within context of `kept_hits`
-    /// (used when `max_matches` truncates hits inside a file).
+    /// Filters sorted passage lines to only those within context of sorted
+    /// `kept_hits` in O(`passage_lines.len() + kept_hits.len()`) time.
     fn filter_passages_for_hits(
         passage_lines: &[PassageLine],
         kept_hits: &[Hit],
@@ -714,54 +919,165 @@ mod native {
     ) -> Vec<PassageLine> {
         let before = before as u64;
         let after = after as u64;
-        passage_lines
-            .iter()
-            .filter(|pl| {
-                kept_hits.iter().any(|h| {
-                    pl.line >= h.line.saturating_sub(before) && pl.line <= h.line.saturating_add(after)
-                })
-            })
-            .cloned()
-            .collect()
-    }
-
-    fn matches_globs(set: &GlobSet, rel: &Path, path: &Path) -> bool {
-        if set.is_match(rel) {
-            return true;
+        let mut out = Vec::new();
+        let mut hit_idx = 0usize;
+        for pl in passage_lines {
+            while hit_idx < kept_hits.len() && kept_hits[hit_idx].line.saturating_add(after) < pl.line {
+                hit_idx += 1;
+            }
+            if let Some(hit) = kept_hits.get(hit_idx)
+                && pl.line >= hit.line.saturating_sub(before)
+            {
+                out.push(pl.clone());
+            }
         }
-        path.file_name().is_some_and(|n| set.is_match(n))
+        out
     }
 
-    fn passes_filters(candidate: &Candidate, cfg: &SearchConfig) -> bool {
+    /// Splits a pattern list on commas outside `{}` brace groups and `[]`
+    /// character classes.
+    fn split_pattern_list(raw: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut brace_depth = 0usize;
+        let mut in_bracket = false;
+        let mut bracket_just_opened = false;
+        let mut bracket_negated = false;
+        let mut escaped = false;
+
+        for ch in raw.chars() {
+            if escaped {
+                cur.push(ch);
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => {
+                    cur.push(ch);
+                    if !cfg!(windows) {
+                        escaped = true;
+                    }
+                }
+                '[' if !in_bracket => {
+                    in_bracket = true;
+                    bracket_just_opened = true;
+                    bracket_negated = false;
+                    cur.push(ch);
+                }
+                '!' | '^' if in_bracket && bracket_just_opened && !bracket_negated => {
+                    bracket_negated = true;
+                    cur.push(ch);
+                }
+                ']' if in_bracket && !bracket_just_opened => {
+                    in_bracket = false;
+                    cur.push(ch);
+                }
+                '{' if !in_bracket => {
+                    brace_depth += 1;
+                    cur.push(ch);
+                }
+                '}' if !in_bracket => {
+                    brace_depth = brace_depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                ',' if !in_bracket && brace_depth == 0 => {
+                    let trimmed = cur.trim();
+                    if !trimmed.is_empty() {
+                        out.push(trimmed.to_string());
+                    }
+                    cur.clear();
+                }
+                _ => {
+                    if in_bracket {
+                        bracket_just_opened = false;
+                    }
+                    cur.push(ch);
+                }
+            }
+            if in_bracket && ch != '[' && ch != '!' && ch != '^' {
+                bracket_just_opened = false;
+            }
+        }
+        let trimmed = cur.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+        out
+    }
+
+    fn add_glob(builder: &mut GlobSetBuilder, pat: &str, label: &str, orig: &str) -> Result<(), KernelError> {
+        let glob = GlobBuilder::new(pat)
+            .case_insensitive(cfg!(windows))
+            .literal_separator(true)
+            .build()
+            .map_err(|e| KernelError::new(format!("Invalid {label} pattern '{orig}': {e}")))?;
+        builder.add(glob);
+        Ok(())
+    }
+
+    fn parse_glob_list(raw: &str, label: &str) -> Result<Option<PatternSet>, KernelError> {
+        let parts = split_pattern_list(raw);
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let mut files = GlobSetBuilder::new();
+        let mut dirs = GlobSetBuilder::new();
+        let mut added = 0usize;
+
+        for orig in &parts {
+            let mut pat = orig.replace('\\', "/");
+            while let Some(rest) = pat.strip_prefix("./") {
+                pat = rest.to_string();
+            }
+            let dir_only = pat.ends_with('/');
+            let pat = pat.trim_end_matches('/');
+            let had_leading_slash = pat.starts_with('/');
+            let pat = pat.trim_start_matches('/');
+            if pat.is_empty() {
+                continue;
+            }
+            let anchored = had_leading_slash || pat.contains('/');
+            added += 1;
+
+            if anchored {
+                add_glob(&mut dirs, pat, label, orig)?;
+                if !dir_only {
+                    add_glob(&mut files, pat, label, orig)?;
+                }
+                add_glob(&mut files, &format!("{pat}/**"), label, orig)?;
+            } else {
+                add_glob(&mut dirs, pat, label, orig)?;
+                add_glob(&mut dirs, &format!("**/{pat}"), label, orig)?;
+                if !dir_only {
+                    add_glob(&mut files, pat, label, orig)?;
+                    add_glob(&mut files, &format!("**/{pat}"), label, orig)?;
+                }
+                add_glob(&mut files, &format!("{pat}/**"), label, orig)?;
+                add_glob(&mut files, &format!("**/{pat}/**"), label, orig)?;
+            }
+        }
+
+        if added == 0 {
+            return Ok(None);
+        }
+        Ok(Some(PatternSet {
+            files: files.build().map_err(|e| KernelError::new(format!("Invalid {label} patterns: {e}")))?,
+            dirs: dirs.build().map_err(|e| KernelError::new(format!("Invalid {label} patterns: {e}")))?,
+        }))
+    }
+
+    fn passes_filters(rel: &Path, cfg: &SearchConfig) -> bool {
         if let Some(inc) = &cfg.include
-            && !matches_globs(inc, &candidate.rel, &candidate.path)
+            && !inc.matches_file(rel)
         {
             return false;
         }
         if let Some(exc) = &cfg.exclude
-            && matches_globs(exc, &candidate.rel, &candidate.path)
+            && exc.matches_file(rel)
         {
             return false;
         }
         true
-    }
-
-    fn parse_glob_list(raw: &str, label: &str) -> Result<Option<GlobSet>, KernelError> {
-        let parts: Vec<&str> = raw.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-        if parts.is_empty() {
-            return Ok(None);
-        }
-        let mut builder = GlobSetBuilder::new();
-        for pat in parts {
-            let glob = GlobBuilder::new(pat)
-                .case_insensitive(cfg!(windows))
-                .literal_separator(false)
-                .build()
-                .map_err(|e| KernelError::new(format!("Invalid {label} pattern '{pat}': {e}")))?;
-            builder.add(glob);
-        }
-        let set = builder.build().map_err(|e| KernelError::new(format!("Invalid {label} patterns: {e}")))?;
-        Ok(Some(set))
     }
 
     fn coerce_paths(v: &Value) -> Vec<String> {
@@ -809,6 +1125,10 @@ mod native {
     }
 
     fn parse_inputs(inputs: &ValueMap) -> Result<ParsedInputs, KernelError> {
+        if matches!(get(inputs, "files"), Value::None) {
+            return Ok(ParsedInputs::NoFiles);
+        }
+
         let raw_query = get(inputs, "query");
         let query = match raw_query {
             Value::None => String::new(),
@@ -832,6 +1152,12 @@ mod native {
                 )));
             }
         };
+
+        if query.contains('\n') || query.contains('\r') {
+            return Err(KernelError::new(
+                "The query contains a line break, and Find in Files searches one line at a time.",
+            ));
+        }
 
         let match_case = bool_param(inputs, "match_case", false);
         let whole_word = bool_param(inputs, "whole_word", false);
@@ -880,20 +1206,23 @@ mod native {
         let raw_paths = coerce_paths(get(inputs, "files"));
         let mut direct_files = Vec::new();
         let mut folders = Vec::new();
+        let mut input_unreadable = Vec::new();
         for raw in raw_paths {
-            let path = PathBuf::from(&raw);
-            match std::fs::metadata(&path) {
-                Ok(meta) if meta.is_dir() => folders.push(path),
-                Ok(meta) if meta.is_file() => direct_files.push(path),
-                Ok(_) => direct_files.push(path),
+            let cleaned = clean_path(Path::new(&raw));
+            let display = cleaned.to_string_lossy().into_owned();
+            match std::fs::metadata(&cleaned) {
+                Ok(meta) if meta.is_dir() => folders.push(cleaned),
+                Ok(_) => direct_files.push(cleaned),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    return Err(KernelError::new(format!("Path does not exist: {raw}")));
+                    return Err(KernelError::new(format!("Path does not exist: {display}")));
                 }
-                Err(_) => direct_files.push(path),
+                Err(e) => {
+                    input_unreadable.push((display, e.to_string()));
+                }
             }
         }
 
-        Ok(ParsedInputs::Ready(SearchConfig {
+        Ok(ParsedInputs::Ready(Box::new(SearchConfig {
             query,
             mode,
             match_case,
@@ -907,7 +1236,8 @@ mod native {
             max_file_size_bytes,
             direct_files,
             folders,
-        }))
+            input_unreadable,
+        })))
     }
 
     fn build_matcher(cfg: &SearchConfig) -> Result<RegexMatcher, KernelError> {
@@ -920,38 +1250,49 @@ mod native {
             .multi_line(false)
             .size_limit(REGEX_SIZE_LIMIT)
             .dfa_size_limit(REGEX_SIZE_LIMIT);
-        builder
-            .build(&cfg.query)
-            .map_err(|err| KernelError::new(format!("Invalid regular expression: {err}")))
+        builder.build(&cfg.query).map_err(|err| {
+            let msg = err.to_string();
+            let line_break_hint = msg.contains("literal \"\\n\"")
+                || msg.contains("literal \"\\r\"")
+                || msg.contains("'\\n'")
+                || msg.contains("'\\r'");
+            if line_break_hint {
+                KernelError::new(
+                    "The query contains a line break (\\n or \\r), and Find in Files searches one line at a time.",
+                )
+            } else {
+                KernelError::new(format!("Invalid regular expression: {msg}"))
+            }
+        })
     }
 
-    fn normalize_dedup_key(path: &Path) -> String {
-        let s = path.to_string_lossy();
-        #[cfg(windows)]
-        {
-            s.replace('/', "\\").to_lowercase()
-        }
-        #[cfg(not(windows))]
-        {
-            s.into_owned()
+    fn extract_walk_error(err: &ignore::Error) -> (String, String) {
+        match err {
+            ignore::Error::WithPath { path, err } => {
+                (clean_path(path).to_string_lossy().into_owned(), err.to_string())
+            }
+            ignore::Error::WithDepth { err, .. } => extract_walk_error(err),
+            other => ("(folder walk)".to_string(), other.to_string()),
         }
     }
 
     fn collect_candidates(
         cfg: &SearchConfig,
         cancel: &Arc<AtomicBool>,
-    ) -> (Vec<Candidate>, Vec<String>, bool) {
+    ) -> (Vec<Candidate>, Vec<(String, String)>, bool) {
         let mut candidates = Vec::new();
-        let mut walk_unreadable = Vec::new();
+        let mut walk_unreadable = cfg.input_unreadable.clone();
 
         for path in &cfg.direct_files {
             if cancel.load(Ordering::Relaxed) {
                 return (candidates, walk_unreadable, true);
             }
-            let rel = path.file_name().map(PathBuf::from).unwrap_or_else(|| path.clone());
-            let c = Candidate { display: path.to_string_lossy().into_owned(), path: path.clone(), rel };
-            if passes_filters(&c, cfg) {
-                candidates.push(c);
+            let cleaned = clean_path(path);
+            let rel = cleaned.file_name().map(PathBuf::from).unwrap_or_else(|| cleaned.clone());
+            if passes_filters(&rel, cfg) {
+                let display = cleaned.to_string_lossy().into_owned();
+                let dedup_key = path_dedup_key(&cleaned);
+                candidates.push(Candidate { path: cleaned, display, dedup_key });
             }
         }
 
@@ -959,7 +1300,10 @@ mod native {
             if cancel.load(Ordering::Relaxed) {
                 return (candidates, walk_unreadable, true);
             }
-            let mut wb = WalkBuilder::new(root);
+            let root_clean = clean_path(root);
+            let exclude_for_walk = cfg.exclude.clone();
+            let root_for_filter = root_clean.clone();
+            let mut wb = WalkBuilder::new(&root_clean);
             wb.follow_links(false)
                 .hidden(cfg.respect_gitignore)
                 .git_ignore(cfg.respect_gitignore)
@@ -968,6 +1312,18 @@ mod native {
                 .ignore(cfg.respect_gitignore)
                 .parents(cfg.respect_gitignore)
                 .require_git(false);
+            if let Some(exc) = exclude_for_walk {
+                wb.filter_entry(move |entry| {
+                    if entry.depth() == 0 {
+                        return true;
+                    }
+                    if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                        let rel = entry.path().strip_prefix(&root_for_filter).unwrap_or(entry.path());
+                        return !exc.matches_dir(rel);
+                    }
+                    true
+                });
+            }
             for result in wb.build() {
                 if cancel.load(Ordering::Relaxed) {
                     return (candidates, walk_unreadable, true);
@@ -978,43 +1334,25 @@ mod native {
                         if ft.is_symlink() || !ft.is_file() {
                             continue;
                         }
-                        let path = dent.path();
-                        let rel = path.strip_prefix(root).unwrap_or(path).to_path_buf();
-                        let c = Candidate {
-                            display: path.to_string_lossy().into_owned(),
-                            path: path.to_path_buf(),
-                            rel,
-                        };
-                        if passes_filters(&c, cfg) {
-                            candidates.push(c);
+                        let cleaned = clean_path(dent.path());
+                        let rel = cleaned.strip_prefix(&root_clean).unwrap_or(&cleaned).to_path_buf();
+                        if passes_filters(&rel, cfg) {
+                            let display = cleaned.to_string_lossy().into_owned();
+                            let dedup_key = path_dedup_key(&cleaned);
+                            candidates.push(Candidate { path: cleaned, display, dedup_key });
                         }
                     }
                     Err(err) => {
-                        let bad = match &err {
-                            ignore::Error::WithPath { path, .. } => path.to_string_lossy().into_owned(),
-                            ignore::Error::WithDepth { err, .. } => {
-                                if let ignore::Error::WithPath { path, .. } = err.as_ref() {
-                                    path.to_string_lossy().into_owned()
-                                } else {
-                                    err.to_string()
-                                }
-                            }
-                            other => other.to_string(),
-                        };
-                        walk_unreadable.push(bad);
+                        walk_unreadable.push(extract_walk_error(&err));
                     }
                 }
             }
         }
 
-        candidates.sort_by(|a, b| {
-            normalize_dedup_key(&a.path)
-                .cmp(&normalize_dedup_key(&b.path))
-                .then_with(|| a.display.cmp(&b.display))
-        });
-        candidates.dedup_by(|a, b| normalize_dedup_key(&a.path) == normalize_dedup_key(&b.path));
-        walk_unreadable.sort();
-        walk_unreadable.dedup();
+        candidates.sort_by(|a, b| a.dedup_key.cmp(&b.dedup_key).then_with(|| a.display.cmp(&b.display)));
+        candidates.dedup_by(|a, b| a.dedup_key == b.dedup_key);
+        walk_unreadable.sort_by(|a, b| a.0.cmp(&b.0));
+        walk_unreadable.dedup_by(|a, b| a.0 == b.0);
         (candidates, walk_unreadable, false)
     }
 
@@ -1037,12 +1375,17 @@ mod native {
         too_large: usize,
         not_readable: usize,
         unreadable_files: Vec<String>,
+        first_unreadable: Option<(String, String)>,
         limit_reached: bool,
     }
 
     impl SummaryCounts {
-        fn record_unreadable(&mut self, path: String) {
+        fn record_unreadable(&mut self, path: String, detail: Option<String>) {
             self.not_readable += 1;
+            if self.first_unreadable.is_none() {
+                self.first_unreadable =
+                    Some((path.clone(), detail.unwrap_or_else(|| "could not be read".to_string())));
+            }
             if self.unreadable_files.len() < MAX_UNREADABLE_LISTED {
                 self.unreadable_files.push(path);
             }
@@ -1072,6 +1415,39 @@ mod native {
         }
     }
 
+    fn plural(n: usize, one: &str, many: &str) -> String {
+        if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+    }
+
+    fn unreadable_error(counts: &SummaryCounts) -> Option<KernelError> {
+        if counts.files_searched == 0
+            && counts.binary == 0
+            && counts.too_large == 0
+            && counts.not_readable > 0
+        {
+            let (path, reason) = counts.first_unreadable.clone()?;
+            Some(KernelError::new(format!("Could not read {path}: {reason}")))
+        } else {
+            None
+        }
+    }
+
+    fn finish_status(counts: &SummaryCounts) -> String {
+        let m = plural(counts.matches, "match", "matches");
+        let f = plural(counts.files_with_matches, "file", "files");
+        let base = if counts.limit_reached {
+            format!("Found {m} (limit reached) in {f}.")
+        } else {
+            format!("Found {m} in {f}.")
+        };
+        if counts.not_readable > 0 {
+            let u = plural(counts.not_readable, "file could not be read", "files could not be read");
+            format!("{base} {u}.")
+        } else {
+            base
+        }
+    }
+
     fn report(ctx: &mut Context, msg: String, fraction: f64) {
         ctx.display("status", Value::str(msg));
         ctx.display("progress", Value::Float(fraction.clamp(0.0, 1.0)));
@@ -1092,6 +1468,10 @@ mod native {
 
     pub(super) fn compute(inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         let cfg = match parse_inputs(inputs)? {
+            ParsedInputs::NoFiles => {
+                report(ctx, "Connect files or folders to search.".into(), 0.0);
+                return out([("matches", Value::None), ("passages", Value::None), ("summary", Value::None)]);
+            }
             ParsedInputs::EmptyQuery => {
                 report(ctx, "Enter a search query.".into(), 0.0);
                 return out([("matches", Value::None), ("passages", Value::None), ("summary", Value::None)]);
@@ -1110,8 +1490,8 @@ mod native {
         report(ctx, "Collecting files...".into(), 0.0);
         let (candidates, walk_unreadable, cancelled) = collect_candidates(&cfg, &cancel);
         let mut counts = SummaryCounts::default();
-        for p in walk_unreadable {
-            counts.record_unreadable(p);
+        for (p, detail) in walk_unreadable {
+            counts.record_unreadable(p, Some(detail));
         }
         if cancelled {
             report(ctx, "Search cancelled.".into(), 0.0);
@@ -1120,25 +1500,24 @@ mod native {
 
         let total = candidates.len();
         if total == 0 {
-            let msg = if counts.not_readable > 0 {
-                format!("No readable files found ({} skipped).", counts.not_readable)
-            } else {
-                "No matching files to search.".into()
-            };
-            report(ctx, msg, 1.0);
+            if let Some(err) = unreadable_error(&counts) {
+                return Err(err);
+            }
+            report(ctx, "No matching files to search.".into(), 1.0);
             return build_output(Vec::new(), ValueMap::new(), &counts);
         }
 
         // Process sorted candidates in deterministic index-ordered batches on
-        // the engine's shared rayon pool. Merging each batch strictly in path
-        // order guarantees identical results and identical `max_matches` cuts
-        // on every run regardless of thread scheduling.
+        // the engine's shared rayon pool. Once `max_matches` is reached, keep
+        // probing only until the first additional match is found so
+        // `limit_reached` is exact without scanning everything unnecessarily.
         let batch_size = (total / 8).clamp(16, 256);
         let mut all_hits: Vec<Hit> = Vec::new();
         let mut passages: ValueMap = ValueMap::new();
         let mut files_seen = BTreeSet::new();
         let mut last_emit = Instant::now();
         let mut was_cancelled = false;
+        let mut probing = false;
 
         report(ctx, format!("Searching 0/{total} files..."), 0.0);
 
@@ -1148,8 +1527,63 @@ mod native {
                 was_cancelled = true;
                 break;
             }
-            let outcomes: Vec<FileOutcome> =
-                pool.install(|| batch.par_iter().map(|c| search_file(c, &matcher, &cfg, &cancel)).collect());
+            if probing {
+                let probe_found = Arc::new(AtomicBool::new(false));
+                let outcomes: Vec<FileOutcome> = pool.install(|| {
+                    batch
+                        .par_iter()
+                        .map(|c| {
+                            if probe_found.load(Ordering::Relaxed) {
+                                return FileOutcome::Searched {
+                                    hits: Vec::new(),
+                                    passage_lines: Vec::new(),
+                                    found_extra: false,
+                                };
+                            }
+                            let res = search_file(c, &matcher, &cfg, 1, false, &cancel);
+                            if let FileOutcome::Searched { hits, .. } = &res
+                                && !hits.is_empty()
+                            {
+                                probe_found.store(true, Ordering::Relaxed);
+                            }
+                            res
+                        })
+                        .collect()
+                });
+                if cancel.load(Ordering::Relaxed) {
+                    was_cancelled = true;
+                    break;
+                }
+                if probe_found.load(Ordering::Relaxed) {
+                    counts.limit_reached = true;
+                    break;
+                }
+                for outcome in outcomes {
+                    match outcome {
+                        FileOutcome::Cancelled => {
+                            was_cancelled = true;
+                            break;
+                        }
+                        FileOutcome::Skipped { reason: SkipReason::Binary, .. } => counts.binary += 1,
+                        FileOutcome::Skipped { reason: SkipReason::TooLarge, .. } => counts.too_large += 1,
+                        FileOutcome::Skipped { reason: SkipReason::NotReadable, path, detail } => {
+                            counts.record_unreadable(path, detail);
+                        }
+                        FileOutcome::Searched { .. } => counts.files_searched += 1,
+                    }
+                }
+                if was_cancelled {
+                    break;
+                }
+                continue;
+            }
+
+            let outcomes: Vec<FileOutcome> = pool.install(|| {
+                batch
+                    .par_iter()
+                    .map(|c| search_file(c, &matcher, &cfg, cfg.max_matches, true, &cancel))
+                    .collect()
+            });
 
             for (offset, outcome) in outcomes.into_iter().enumerate() {
                 let candidate = &batch[offset];
@@ -1158,21 +1592,35 @@ mod native {
                         was_cancelled = true;
                         break;
                     }
-                    FileOutcome::Skipped { reason: SkipReason::Binary, .. } => counts.binary += 1,
-                    FileOutcome::Skipped { reason: SkipReason::TooLarge, .. } => counts.too_large += 1,
-                    FileOutcome::Skipped { reason: SkipReason::NotReadable, path } => {
-                        counts.record_unreadable(path);
+                    FileOutcome::Skipped { reason: SkipReason::Binary, .. } => {
+                        if !probing {
+                            counts.binary += 1;
+                        }
                     }
-                    FileOutcome::Searched { hits, passage_lines } => {
+                    FileOutcome::Skipped { reason: SkipReason::TooLarge, .. } => {
+                        if !probing {
+                            counts.too_large += 1;
+                        }
+                    }
+                    FileOutcome::Skipped { reason: SkipReason::NotReadable, path, detail } => {
+                        if !probing {
+                            counts.record_unreadable(path, detail);
+                        }
+                    }
+                    FileOutcome::Searched { hits, passage_lines, found_extra } => {
+                        if probing {
+                            if !hits.is_empty() || found_extra {
+                                counts.limit_reached = true;
+                                break;
+                            }
+                            counts.files_searched += 1;
+                            continue;
+                        }
                         counts.files_searched += 1;
                         if hits.is_empty() {
                             continue;
                         }
                         let remaining = cfg.max_matches.saturating_sub(all_hits.len());
-                        if remaining == 0 {
-                            counts.limit_reached = true;
-                            break;
-                        }
                         let file_truncated = hits.len() > remaining;
                         let kept_hits = if file_truncated {
                             hits.into_iter().take(remaining).collect::<Vec<_>>()
@@ -1190,15 +1638,18 @@ mod native {
                             passage_lines
                         };
                         let file_passages = merge_passages(&kept_lines);
-                        files_seen.insert(candidate.display.clone());
+                        files_seen.insert(candidate.dedup_key.clone());
                         passages.insert(
                             candidate.display.clone(),
                             Value::list(file_passages.into_iter().map(Value::str).collect()),
                         );
                         all_hits.extend(kept_hits);
-                        if all_hits.len() >= cfg.max_matches {
+                        if file_truncated || found_extra {
                             counts.limit_reached = true;
                             break;
+                        }
+                        if all_hits.len() == cfg.max_matches {
+                            probing = true;
                         }
                     }
                 }
@@ -1219,22 +1670,12 @@ mod native {
 
         if was_cancelled {
             report(ctx, "Search cancelled.".into(), 0.0);
-        } else if counts.limit_reached {
-            report(
-                ctx,
-                format!(
-                    "Found {} matches (limit reached) in {} files.",
-                    counts.matches, counts.files_with_matches
-                ),
-                1.0,
-            );
-        } else {
-            report(
-                ctx,
-                format!("Found {} matches in {} files.", counts.matches, counts.files_with_matches),
-                1.0,
-            );
+            return build_output(all_hits, passages, &counts);
         }
+        if let Some(err) = unreadable_error(&counts) {
+            return Err(err);
+        }
+        report(ctx, finish_status(&counts), 1.0);
         build_output(all_hits, passages, &counts)
     }
 
@@ -1303,6 +1744,11 @@ mod native {
             assert!(s.ends_with("..."));
             assert!(s.contains("NEEDLE"));
             assert!(s.chars().count() <= 46);
+        }
+
+        #[test]
+        fn split_patterns_preserves_braces_and_brackets() {
+            assert_eq!(split_pattern_list("*.{rs,js}, src/[,], *.md"), vec!["*.{rs,js}", "src/[,]", "*.md"]);
         }
     }
 }

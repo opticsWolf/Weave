@@ -31,7 +31,10 @@ impl TempDir {
     }
 
     fn write(&self, rel: &str, bytes: &[u8]) -> PathBuf {
-        let p = self.0.join(rel);
+        let mut p = self.0.clone();
+        for part in rel.split('/') {
+            p.push(part);
+        }
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -517,7 +520,7 @@ fn unreadable_file_inside_folder_is_counted_and_named_in_summary() {
     let locked_path = dir.write("locked.txt", b"cannot read\n");
     let _guard = fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&locked_path).unwrap();
 
-    let (out, _) =
+    let (out, disp) =
         run_fif(&[("files", Value::str(dir.path().display().to_string())), ("query", Value::str("needle"))])
             .unwrap();
     let summary = as_map(&out["summary"]);
@@ -527,4 +530,303 @@ fn unreadable_file_inside_folder_is_counted_and_named_in_summary() {
     assert_eq!(as_list(&out["matches"]).len(), 1);
     let named = as_list(&summary["unreadable_files"]);
     assert_eq!(named, &[Value::str(locked_path.display().to_string())]);
+    assert_eq!(disp["status"], Value::str("Found 1 match in 1 file. 1 file could not be read."));
+}
+
+#[test]
+fn folder_patterns_include_exclude_anchor_braces_and_dot_slash() {
+    let dir = TempDir::new("patterns");
+    dir.write("node_modules/a.js", b"hit nm root\n");
+    dir.write("pkg/node_modules/b.js", b"hit nm nested\n");
+    dir.write("src/a.rs", b"hit src rs\n");
+    dir.write("src/b.js", b"hit src js\n");
+    dir.write("src/c.py", b"hit src py\n");
+    dir.write("src/core/d.rs", b"hit root core\n");
+    dir.write("src/gen/e.rs", b"hit root gen\n");
+    dir.write("other/src/core/f.rs", b"hit other core\n");
+    dir.write("other/src/gen/g.rs", b"hit other gen\n");
+    dir.write("bin_dir/node_modules/skip.dat", b"hit\0\x01");
+    let root = Value::str(dir.path().display().to_string());
+
+    // Exclude folder name at any depth (also prunes so binary inside is never read).
+    let (out, _) = run_fif(&[
+        ("files", root.clone()),
+        ("query", Value::str("hit")),
+        ("exclude_patterns", Value::str("node_modules")),
+    ])
+    .unwrap();
+    let files: Vec<&str> =
+        as_list(&out["matches"]).iter().map(|m| as_map(m)["file"].as_str().unwrap()).collect();
+    assert!(!files.iter().any(|f| f.contains("node_modules")), "{files:?}");
+    assert_eq!(as_map(&as_map(&out["summary"])["skipped"])["binary"], Value::Int(0));
+
+    // Trailing slash excludes folder only, not a regular file with that name.
+    let single_nm = dir.write("plain/node_modules", b"hit nm file\n");
+    let (out, _) = run_fif(&[
+        ("files", root.clone()),
+        ("query", Value::str("hit")),
+        ("exclude_patterns", Value::str("node_modules/")),
+    ])
+    .unwrap();
+    let files: Vec<&str> =
+        as_list(&out["matches"]).iter().map(|m| as_map(m)["file"].as_str().unwrap()).collect();
+    assert!(files.iter().any(|f| *f == single_nm.to_string_lossy()), "{files:?}");
+    assert!(!files.iter().any(|f| f.contains("node_modules\\") || f.contains("node_modules/")), "{files:?}");
+
+    // Include folder name without slash matches at any depth.
+    let (out, _) = run_fif(&[
+        ("files", root.clone()),
+        ("query", Value::str("hit")),
+        ("include_patterns", Value::str("src")),
+    ])
+    .unwrap();
+    assert_eq!(as_list(&out["matches"]).len(), 7);
+
+    // Include with slash is anchored to searched folder root.
+    let (out, _) = run_fif(&[
+        ("files", root.clone()),
+        ("query", Value::str("hit")),
+        ("include_patterns", Value::str("src/core")),
+    ])
+    .unwrap();
+    let matches = as_list(&out["matches"]);
+    assert_eq!(matches.len(), 1);
+    assert_eq!(as_map(&matches[0])["match"], Value::str("hit"));
+    assert!(as_map(&matches[0])["text"].as_str().unwrap().contains("root core"));
+
+    // Exclude with slash is anchored to searched folder root.
+    let (out, _) = run_fif(&[
+        ("files", root.clone()),
+        ("query", Value::str("hit")),
+        ("exclude_patterns", Value::str("src/gen")),
+    ])
+    .unwrap();
+    let texts: Vec<&str> =
+        as_list(&out["matches"]).iter().map(|m| as_map(m)["text"].as_str().unwrap()).collect();
+    assert!(!texts.iter().any(|t| t.contains("root gen")));
+    assert!(texts.iter().any(|t| t.contains("other gen")));
+
+    // Brace group comma stays intact.
+    let (out, _) = run_fif(&[
+        ("files", root.clone()),
+        ("query", Value::str("hit")),
+        ("include_patterns", Value::str("*.{rs,js}")),
+        ("exclude_patterns", Value::str("node_modules")),
+    ])
+    .unwrap();
+    let files: Vec<&str> =
+        as_list(&out["matches"]).iter().map(|m| as_map(m)["file"].as_str().unwrap()).collect();
+    assert!(files.iter().any(|f| f.ends_with("a.rs")));
+    assert!(files.iter().any(|f| f.ends_with("b.js")));
+    assert!(!files.iter().any(|f| f.ends_with("c.py")));
+
+    // Leading ./ is stripped and anchored to searched root.
+    let (out, _) = run_fif(&[
+        ("files", root),
+        ("query", Value::str("hit")),
+        ("include_patterns", Value::str("./src/**")),
+    ])
+    .unwrap();
+    let texts: Vec<&str> =
+        as_list(&out["matches"]).iter().map(|m| as_map(m)["text"].as_str().unwrap()).collect();
+    assert!(texts.iter().any(|t| t.contains("src rs")));
+    assert!(texts.iter().any(|t| t.contains("root core")));
+    assert!(!texts.iter().any(|t| t.contains("other core")));
+}
+
+#[test]
+fn exact_limit_sets_limit_reached_only_when_more_matches_exist() {
+    let dir = TempDir::new("exact-limit");
+    dir.write("a.txt", b"hit\nhit\n");
+    dir.write("b.txt", b"hit\nhit\n");
+    dir.write("c.txt", b"nothing here\n");
+    let root = Value::str(dir.path().display().to_string());
+
+    // Exactly 4 matches with max_matches = 4 -> limit_reached is false.
+    let (out, disp) =
+        run_fif(&[("files", root.clone()), ("query", Value::str("hit")), ("max_matches", Value::Int(4))])
+            .unwrap();
+    assert_eq!(as_list(&out["matches"]).len(), 4);
+    assert_eq!(as_map(&out["summary"])["limit_reached"], Value::Bool(false));
+    assert_eq!(disp["status"], Value::str("Found 4 matches in 2 files."));
+
+    // Add a 5th match in a later file -> limit_reached is true, stops at file b.txt.
+    dir.write("d.txt", b"extra hit\n");
+    let (out, disp) =
+        run_fif(&[("files", root.clone()), ("query", Value::str("hit")), ("max_matches", Value::Int(4))])
+            .unwrap();
+    assert_eq!(as_list(&out["matches"]).len(), 4);
+    assert_eq!(as_map(&out["summary"])["limit_reached"], Value::Bool(true));
+    assert_eq!(disp["status"], Value::str("Found 4 matches (limit reached) in 2 files."));
+
+    // Single file with 5th match on a later line -> line 5 excluded from passages.
+    let single = dir.write("e.txt", b"L1 hit\nL2\nL3 hit\nL4\nL5\nL6\nL7 hit\n");
+    let (out, disp) = run_fif(&[
+        ("files", Value::str(single.display().to_string())),
+        ("query", Value::str("hit")),
+        ("max_matches", Value::Int(2)),
+        ("context_before", Value::Int(0)),
+        ("context_after", Value::Int(1)),
+    ])
+    .unwrap();
+    assert_eq!(as_list(&out["matches"]).len(), 2);
+    assert_eq!(as_map(&out["summary"])["limit_reached"], Value::Bool(true));
+    assert_eq!(disp["status"], Value::str("Found 2 matches (limit reached) in 1 file."));
+    let p_list = as_list(&as_map(&out["passages"])[&single.display().to_string()]);
+    assert!(!p_list.iter().any(|p| p.as_str().unwrap().contains("L7 hit")), "{p_list:?}");
+
+    // Singular grammar check.
+    let (out, disp) = run_fif(&[
+        ("files", Value::str(single.display().to_string())),
+        ("query", Value::str("hit")),
+        ("max_matches", Value::Int(1)),
+    ])
+    .unwrap();
+    assert_eq!(as_list(&out["matches"]).len(), 1);
+    assert_eq!(disp["status"], Value::str("Found 1 match (limit reached) in 1 file."));
+
+    let one_file = dir.write("one.txt", b"only once\n");
+    let (_, disp) =
+        run_fif(&[("files", Value::str(one_file.display().to_string())), ("query", Value::str("once"))])
+            .unwrap();
+    assert_eq!(disp["status"], Value::str("Found 1 match in 1 file."));
+}
+
+#[test]
+fn cleaned_paths_deduplicate_and_use_os_separator() {
+    let dir = TempDir::new("clean-paths");
+    let f = dir.write("src/a.txt", b"needle\n");
+    let root_fwd = dir.path().display().to_string().replace('\\', "/");
+    let dot_src = format!("{root_fwd}/./src");
+    let dotdot_file = format!("{root_fwd}/src/../src/a.txt");
+
+    let (out, disp) = run_fif(&[
+        ("files", Value::list(vec![Value::str(root_fwd), Value::str(dot_src), Value::str(dotdot_file)])),
+        ("query", Value::str("needle")),
+    ])
+    .unwrap();
+    let matches = as_list(&out["matches"]);
+    assert_eq!(matches.len(), 1);
+    let reported = as_map(&matches[0])["file"].as_str().unwrap();
+    assert_eq!(reported, f.to_string_lossy());
+    if cfg!(windows) {
+        assert!(!reported.contains('/'), "mixed separator in {reported}");
+    }
+    assert!(!reported.contains("/./") && !reported.contains("\\.\\"));
+    assert!(!reported.contains("/../") && !reported.contains("\\..\\"));
+    assert_eq!(as_map(&out["passages"]).keys().collect::<Vec<_>>(), [&reported.to_string()]);
+    assert_eq!(disp["status"], Value::str("Found 1 match in 1 file."));
+}
+
+#[test]
+fn line_break_in_query_gives_plain_message() {
+    let dir = TempDir::new("newline-query");
+    let root = Value::str(dir.path().display().to_string());
+
+    for (mode, query) in
+        [("text", "foo\nbar"), ("text", "foo\r\nbar"), ("regex", r"foo\nbar"), ("regex", r"foo\rbar")]
+    {
+        let err =
+            run_fif(&[("files", root.clone()), ("query", Value::str(query)), ("mode", Value::str(mode))])
+                .unwrap_err();
+        let low = err.message.to_lowercase();
+        assert!(low.contains("line break") && low.contains("one line"), "{mode} {query:?}: {}", err.message);
+        assert!(!low.contains("invalid regular expression"), "{mode} {query:?}: {}", err.message);
+    }
+}
+
+#[test]
+fn unconnected_files_returns_none_while_empty_list_returns_empty_result() {
+    // Missing `files` key.
+    let (out, disp) = run_fif(&[("query", Value::str("needle"))]).unwrap();
+    assert_eq!(out["matches"], Value::None);
+    assert_eq!(out["passages"], Value::None);
+    assert_eq!(out["summary"], Value::None);
+    assert_eq!(disp["status"], Value::str("Connect files or folders to search."));
+
+    // Explicit `None` (connected, no value yet).
+    let (out, disp) = run_fif(&[("files", Value::None), ("query", Value::str("needle"))]).unwrap();
+    assert_eq!(out["matches"], Value::None);
+    assert_eq!(out["passages"], Value::None);
+    assert_eq!(out["summary"], Value::None);
+    assert_eq!(disp["status"], Value::str("Connect files or folders to search."));
+
+    // Connected empty list -> real empty result.
+    let (out, _) = run_fif(&[("files", Value::list(vec![])), ("query", Value::str("needle"))]).unwrap();
+    assert_eq!(out["matches"], Value::list(vec![]));
+    assert_eq!(out["passages"], Value::Map(Arc::new(ValueMap::new())));
+    assert_eq!(as_map(&out["summary"])["matches"], Value::Int(0));
+}
+
+#[test]
+fn many_matches_on_one_long_line_is_fast_accurate_and_cancellable() {
+    let dir = TempDir::new("many-long-line");
+    // Repeat an umlaut-containing token to reach ~8 MB on one single line with >100k hits.
+    // "äöü hit " is 8 chars (11 UTF-8 bytes) — Wait: use a shorter prefix so 100k hits fit ~8 MB!
+    // Each unit: 80 bytes with 1 hit -> 100,000 hits = 8,000,000 bytes.
+    let unit = format!("äöü hit {}\n", "x".repeat(68)).replace('\n', " ");
+    let mut line = String::with_capacity(unit.len() * 100_000);
+    for _ in 0..100_000 {
+        line.push_str(&unit);
+    }
+    let f = dir.write("minified.json", line.as_bytes());
+    let f_val = Value::str(f.display().to_string());
+
+    let start = Instant::now();
+    let (out, _) = run_fif(&[
+        ("files", f_val.clone()),
+        ("query", Value::str("hit")),
+        ("max_matches", Value::Int(100_000)),
+    ])
+    .unwrap();
+    let elapsed = start.elapsed();
+    let matches = as_list(&out["matches"]);
+    assert_eq!(matches.len(), 100_000);
+    assert_eq!(as_map(&out["summary"])["limit_reached"], Value::Bool(false));
+    assert!(elapsed < Duration::from_secs(10), "8 MB / 100k matches took too long: {elapsed:?}");
+
+    // Check exact character columns across multi-byte umlauts.
+    let unit_chars = unit.chars().count() as i64;
+    assert_eq!(as_int(&as_map(&matches[0])["column"]), 5);
+    assert_eq!(as_int(&as_map(&matches[1])["column"]), 5 + unit_chars);
+    assert_eq!(as_int(&as_map(&matches[999])["column"]), 5 + 999 * unit_chars);
+
+    // Cancelling inside find_iter returns promptly.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let start = Instant::now();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(5));
+        flag.store(true, Ordering::Relaxed);
+    });
+    let (_, disp) = run_fif_cancel(
+        &[("files", f_val), ("query", Value::str("hit")), ("max_matches", Value::Int(100_000))],
+        cancel,
+    )
+    .unwrap();
+    stopper.join().unwrap();
+    let cancel_elapsed = start.elapsed();
+    assert!(cancel_elapsed < Duration::from_secs(1), "cancel took too long: {cancel_elapsed:?}");
+    assert_eq!(disp["status"], Value::str("Search cancelled."));
+}
+
+#[cfg(windows)]
+#[test]
+fn invalid_windows_path_errors_alone_and_notes_status_alongside_valid_file() {
+    let dir = TempDir::new("bad-win-path");
+    let ok = dir.write("ok.txt", b"needle\n");
+    let bad = "C:/a?b*";
+
+    let err = run_fif(&[("files", Value::str(bad)), ("query", Value::str("needle"))]).unwrap_err();
+    assert!(err.message.contains("a?b*"), "{}", err.message);
+    assert!(err.message.contains("Could not read"), "{}", err.message);
+
+    let (out, disp) = run_fif(&[
+        ("files", Value::list(vec![Value::str(ok.display().to_string()), Value::str(bad)])),
+        ("query", Value::str("needle")),
+    ])
+    .unwrap();
+    assert_eq!(as_list(&out["matches"]).len(), 1);
+    assert_eq!(as_map(&as_map(&out["summary"])["skipped"])["not_readable"], Value::Int(1));
+    assert_eq!(disp["status"], Value::str("Found 1 match in 1 file. 1 file could not be read."));
 }
