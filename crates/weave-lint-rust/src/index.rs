@@ -7,7 +7,7 @@
 //! modules or functions are ignored so a function called by path resolves to
 //! every conditional definition of that path.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub(crate) type UseMap = HashMap<String, Vec<String>>;
@@ -22,6 +22,7 @@ pub(crate) struct FnDef<'a> {
     pub(crate) sig: &'a syn::Signature,
     pub(crate) block: &'a syn::Block,
     pub(crate) uses: UseMap,
+    pub(crate) ctx_names: HashSet<String>,
     pub(crate) returns_error_type: bool,
     pub(crate) returns_result: bool,
     pub(crate) returns_unit: bool,
@@ -157,6 +158,45 @@ pub(crate) fn collect_uses(items: &[syn::Item], mod_path: &[String], parent: &Us
     out
 }
 
+/// Determine context parameter names from a function signature's types
+/// (matching `Context`, `Ctx`, or `*Cx`), with a fallback for compute entries
+/// whose last `&mut` parameter holds the context under a custom type name.
+pub(crate) fn context_param_names(sig: &syn::Signature, is_compute_entry: bool) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut typed_params: Vec<(String, bool)> = Vec::new();
+    for arg in &sig.inputs {
+        let syn::FnArg::Typed(pt) = arg else { continue };
+        let Some(name) = simple_pat_ident(&pt.pat) else { continue };
+        let (is_mut_ref, inner_ty) = match &*pt.ty {
+            syn::Type::Reference(r) => (r.mutability.is_some(), &*r.elem),
+            other => (false, other),
+        };
+        typed_params.push((name.clone(), is_mut_ref));
+        if let syn::Type::Path(tp) = inner_ty
+            && let Some(last) = tp.path.segments.last()
+        {
+            let id = last.ident.to_string();
+            if id == "Context"
+                || id == "Ctx"
+                || id == "Cx"
+                || id.ends_with("Context")
+                || id.ends_with("Ctx")
+                || id.ends_with("Cx")
+            {
+                names.insert(name);
+            }
+        }
+    }
+    if names.is_empty()
+        && is_compute_entry
+        && typed_params.len() >= 2
+        && let Some((last_name, true)) = typed_params.last()
+    {
+        names.insert(last_name.clone());
+    }
+    names
+}
+
 pub(crate) fn returns_error_type(sig: &syn::Signature) -> bool {
     let syn::ReturnType::Type(_, ty) = &sig.output else { return false };
     let syn::Type::Path(p) = &**ty else { return false };
@@ -235,6 +275,7 @@ impl<'a> FnIndex<'a> {
             sig,
             block,
             uses: uses.clone(),
+            ctx_names: context_param_names(sig, false),
             returns_error_type: returns_error_type(sig),
             returns_result: returns_result(sig),
             returns_unit: returns_unit(sig),

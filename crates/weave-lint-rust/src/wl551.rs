@@ -2,20 +2,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! WL551: error or status text in node source uses words from another language
-//! (such as Python, NumPy, or Rust panic output).
+//! (such as Python, NumPy, Polars, or Rust panic output).
+//!
+//! Uses the unified [`crate::walk::Walker`] for `compute` and its helpers, and
+//! also scans shared non-test crate functions (such as `py_float`) so helpers
+//! re-exported to other crates are still checked.
 
 use std::collections::HashSet;
 
-use crate::index::{FnIndex, UseMap, path_segments};
+use crate::index::FnIndex;
+use crate::walk::{Env, Scope, Walker};
 use crate::wl518::humanize_format;
 use crate::{Finding, TraitFlavor, ends_with, path_text};
-
-const MAX_HELPER_DEPTH: usize = 6;
 
 const FOREIGN_PHRASES: &[(&str, &str)] = &[
     ("has no attribute", "has no attribute"),
     ("argument must be a string or a real number", "argument must be a string or a real number"),
-    ("object is not", "object is not"),
+    ("object is not callable", "object is not callable"),
+    ("object is not iterable", "object is not iterable"),
+    ("object is not subscriptable", "object is not subscriptable"),
     ("panicked at", "panicked at"),
     ("module 'numpy'", "module 'numpy'"),
     ("module \"numpy\"", "module \"numpy\""),
@@ -116,177 +121,48 @@ fn find_in_expr(expr: &syn::Expr, out: &mut Vec<(proc_macro2::Span, String, &'st
     }
 }
 
-#[derive(Clone)]
-struct Scope<'a> {
-    file: &'a str,
-    mod_path: &'a [String],
-    uses: &'a UseMap,
-    self_ty: Option<&'a str>,
-    depth: usize,
-    chain: Vec<String>,
-    visited: HashSet<usize>,
+pub(crate) fn emit_matches<'a>(walker: &mut Walker<'a>, scope: &Scope<'a>, context: &str, expr: &syn::Expr) {
+    let mut hits = Vec::new();
+    find_in_expr(expr, &mut hits);
+    for (span, shown, phrase) in hits {
+        let who = if scope.chain.is_empty() {
+            "compute".to_string()
+        } else {
+            format!("helper {} called by compute", scope.chain.join(" -> "))
+        };
+        walker.emit(
+            "WL551",
+            "warning",
+            scope,
+            span,
+            format!(
+                "{who} uses {context} text '{shown}' containing '{phrase}', which comes from another language or runtime."
+            ),
+            "rewrite the message in plain words for Weave users without naming another language's runtime"
+                .into(),
+        );
+    }
 }
 
-struct Checker<'a> {
-    index: &'a FnIndex<'a>,
-    plugin: &'a str,
-    kind: &'a str,
-    flavor: TraitFlavor,
-    seen: HashSet<(String, String)>,
-    out: Vec<Finding>,
-}
-
-impl<'a> Checker<'a> {
-    fn emit_matches(&mut self, scope: &Scope<'a>, context: &str, expr: &syn::Expr) {
-        let mut hits = Vec::new();
-        find_in_expr(expr, &mut hits);
-        for (span, shown, phrase) in hits {
-            let at = span.start();
-            let location = format!("{}:{}:{}", scope.file, at.line, at.column + 1);
-            if !self.seen.insert((self.kind.to_string(), location.clone())) {
-                continue;
+/// Check an expression parsed from a macro token stream (such as `vec![]`).
+pub(crate) fn check_owned_expr<'a>(walker: &mut Walker<'a>, expr: &syn::Expr, scope: &Scope<'a>) {
+    if let syn::Expr::Call(c) = expr
+        && let syn::Expr::Path(p) = &*c.func
+    {
+        let text = path_text(&p.path);
+        if ends_with(&text, "Err")
+            || ends_with(&text, "KernelError::new")
+            || ends_with(&text, "KernelError::cancelled")
+        {
+            for arg in &c.args {
+                emit_matches(walker, scope, "error", arg);
             }
-            let who = if scope.chain.is_empty() {
-                "compute".to_string()
-            } else {
-                format!("helper {} called by compute", scope.chain.join(" -> "))
-            };
-            self.out.push(Finding {
-                rule: "WL551".into(),
-                severity: "warning".into(),
-                plugin: self.plugin.into(),
-                kind: Some(self.kind.to_string()),
-                location,
-                message: format!(
-                    "{who} uses {context} text '{shown}' containing '{phrase}', which comes from another language or runtime."
-                ),
-                fix: Some("rewrite the message in plain words for Weave users without naming another language's runtime".into()),
-            });
-        }
-    }
-
-    fn check_block(&mut self, block: &'a syn::Block, scope: &Scope<'a>) {
-        for stmt in &block.stmts {
-            match stmt {
-                syn::Stmt::Local(l) => {
-                    if let Some(init) = &l.init {
-                        self.check_expr(&init.expr, scope);
-                    }
-                }
-                syn::Stmt::Expr(expr, _) => self.check_expr(expr, scope),
-                _ => {}
-            }
-        }
-    }
-
-    fn check_expr(&mut self, expr: &'a syn::Expr, scope: &Scope<'a>) {
-        match expr {
-            syn::Expr::Call(c) => {
-                if let syn::Expr::Path(p) = &*c.func {
-                    let text = path_text(&p.path);
-                    if ends_with(&text, "Err")
-                        || ends_with(&text, "KernelError::new")
-                        || ends_with(&text, "KernelError::cancelled")
-                    {
-                        for arg in &c.args {
-                            self.emit_matches(scope, "error", arg);
-                        }
-                    }
-                    if scope.depth < MAX_HELPER_DEPTH {
-                        let segs = path_segments(&p.path);
-                        let targets =
-                            self.index.resolve(&segs, scope.file, scope.mod_path, scope.uses, scope.self_ty);
-                        for target in targets {
-                            if scope.visited.contains(&target.id) {
-                                continue;
-                            }
-                            let mut child = scope.clone();
-                            child.file = &target.file;
-                            child.mod_path = &target.mod_path;
-                            child.uses = &target.uses;
-                            child.self_ty = target.self_ty.as_deref();
-                            child.depth += 1;
-                            child.chain.push(target.name.clone());
-                            child.visited.insert(target.id);
-                            self.check_block(target.block, &child);
-                        }
-                    }
-                }
-                for arg in &c.args {
-                    self.check_expr(arg, scope);
-                }
-            }
-            syn::Expr::MethodCall(m) => {
-                let method = m.method.to_string();
-                let is_ctx = matches!(&*m.receiver, syn::Expr::Path(p) if p.path.get_ident().is_some_and(|id| {
-                    let s = id.to_string();
-                    s == "ctx" || s == "context" || s.ends_with("_ctx")
-                }));
-                if is_ctx && method == "display" && m.args.len() == 2 {
-                    self.emit_matches(scope, "status", &m.args[1]);
-                } else if is_ctx && self.flavor == TraitFlavor::Sdk && method == "status" && m.args.len() == 1
-                {
-                    self.emit_matches(scope, "status", &m.args[0]);
-                } else if matches!(method.as_str(), "map_err" | "ok_or" | "ok_or_else") {
-                    for arg in &m.args {
-                        self.emit_matches(scope, "error", arg);
-                    }
-                }
-                self.check_expr(&m.receiver, scope);
-                for arg in &m.args {
-                    self.check_expr(arg, scope);
-                }
-            }
-            syn::Expr::Block(b) => self.check_block(&b.block, scope),
-            syn::Expr::If(e) => {
-                self.check_expr(&e.cond, scope);
-                self.check_block(&e.then_branch, scope);
-                if let Some((_, else_expr)) = &e.else_branch {
-                    self.check_expr(else_expr, scope);
-                }
-            }
-            syn::Expr::Match(m) => {
-                self.check_expr(&m.expr, scope);
-                for arm in &m.arms {
-                    self.check_expr(&arm.body, scope);
-                }
-            }
-            syn::Expr::Loop(l) => self.check_block(&l.body, scope),
-            syn::Expr::While(w) => {
-                self.check_expr(&w.cond, scope);
-                self.check_block(&w.body, scope);
-            }
-            syn::Expr::ForLoop(f) => {
-                self.check_expr(&f.expr, scope);
-                self.check_block(&f.body, scope);
-            }
-            syn::Expr::Closure(cl) => self.check_expr(&cl.body, scope),
-            syn::Expr::Return(r) => {
-                if let Some(inner) = &r.expr {
-                    self.check_expr(inner, scope);
-                }
-            }
-            syn::Expr::Paren(p) => self.check_expr(&p.expr, scope),
-            syn::Expr::Group(g) => self.check_expr(&g.expr, scope),
-            syn::Expr::Reference(r) => self.check_expr(&r.expr, scope),
-            syn::Expr::Try(t) => self.check_expr(&t.expr, scope),
-            syn::Expr::Assign(a) => self.check_expr(&a.right, scope),
-            _ => {}
         }
     }
 }
 
-pub(crate) struct CheckCtx<'a> {
-    pub(crate) index: &'a FnIndex<'a>,
-    pub(crate) file: &'a str,
-    pub(crate) mod_path: &'a [String],
-    pub(crate) uses: &'a UseMap,
-    pub(crate) self_ty: Option<&'a str>,
-    pub(crate) plugin: &'a str,
-    pub(crate) kind: &'a str,
-    pub(crate) flavor: TraitFlavor,
-}
-
+/// Scan all non-test functions in *file* for WL551 error/status wording
+/// (catching shared helpers re-exported to other crates, like `py_float`).
 pub(crate) fn check_file<'a>(
     index: &'a FnIndex<'a>,
     file: &'a str,
@@ -298,26 +174,28 @@ pub(crate) fn check_file<'a>(
         if f.file != file {
             continue;
         }
-        let mut checker = Checker {
-            index,
-            plugin,
-            kind: "",
-            flavor: TraitFlavor::Core,
-            seen: HashSet::new(),
-            out: Vec::new(),
-        };
+        let mut walker = Walker::new(index);
         let scope = Scope {
             file: &f.file,
             mod_path: &f.mod_path,
             uses: &f.uses,
             self_ty: f.self_ty.as_deref(),
-            depth: MAX_HELPER_DEPTH,
+            ctx_names: &f.ctx_names,
+            flavor: TraitFlavor::Core,
+            plugin,
+            kind: "",
+            depth: crate::walk::MAX_HELPER_DEPTH,
+            closure_depth: 0,
+            in_err_closure: false,
+            in_err_context: false,
             chain: vec![f.name.clone()],
             visited: HashSet::new(),
+            enclosing_return_line: None,
         };
-        checker.check_block(f.block, &scope);
-        for mut finding in checker.out {
-            if already_seen.insert(finding.location.clone()) {
+        let mut env = Env::default();
+        walker.walk_block(f.block, &mut env, &scope);
+        for mut finding in walker.out {
+            if finding.rule == "WL551" && already_seen.insert(finding.location.clone()) {
                 finding.kind = None;
                 finding.message = finding.message.replace(
                     &format!("helper {} called by compute ", f.name),
@@ -328,26 +206,4 @@ pub(crate) fn check_file<'a>(
         }
     }
     out
-}
-
-pub(crate) fn check_compute<'a>(ctx: CheckCtx<'a>, block: &'a syn::Block) -> Vec<Finding> {
-    let mut checker = Checker {
-        index: ctx.index,
-        plugin: ctx.plugin,
-        kind: ctx.kind,
-        flavor: ctx.flavor,
-        seen: HashSet::new(),
-        out: Vec::new(),
-    };
-    let scope = Scope {
-        file: ctx.file,
-        mod_path: ctx.mod_path,
-        uses: ctx.uses,
-        self_ty: ctx.self_ty,
-        depth: 0,
-        chain: Vec::new(),
-        visited: HashSet::new(),
-    };
-    checker.check_block(block, &scope);
-    checker.out
 }

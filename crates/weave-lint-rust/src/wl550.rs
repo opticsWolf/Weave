@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! WL550: `compute` shows a "Waiting ..." or "Connect ..." text and returns an
-//! empty array, list, text or 0 instead of `Value::None`.
+//! empty array, list, dictionary, text or 0 instead of `Value::None`.
+//!
+//! Uses the unified [`crate::walk::Walker`].
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use syn::spanned::Spanned;
 
-use crate::index::{FnIndex, UseMap, path_segments};
+use crate::walk::{Scope, Walker};
 use crate::wl518::humanize_format;
-use crate::{Finding, TraitFlavor, ends_with, path_text};
-
-const MAX_HELPER_DEPTH: usize = 6;
+use crate::{ends_with, path_text};
 
 fn is_waiting_text(text: &str) -> bool {
     let lower = text.trim_start().to_ascii_lowercase();
@@ -26,7 +26,7 @@ fn is_waiting_text(text: &str) -> bool {
     false
 }
 
-fn extract_waiting_text(expr: &syn::Expr) -> Option<String> {
+pub(crate) fn extract_waiting_text(expr: &syn::Expr) -> Option<String> {
     match expr {
         syn::Expr::Reference(r) => extract_waiting_text(&r.expr),
         syn::Expr::Paren(p) => extract_waiting_text(&p.expr),
@@ -91,8 +91,7 @@ fn is_empty_vec_expr(expr: &syn::Expr) -> bool {
         syn::Expr::Array(a) => a.elems.is_empty(),
         syn::Expr::Call(c) => {
             if let syn::Expr::Path(p) = &*c.func {
-                let text = path_text(&p.path);
-                ends_with(&text, "Vec::new") && c.args.is_empty()
+                ends_with(&path_text(&p.path), "Vec::new") && c.args.is_empty()
             } else {
                 false
             }
@@ -102,9 +101,31 @@ fn is_empty_vec_expr(expr: &syn::Expr) -> bool {
     }
 }
 
-/// If *expr* constructs an empty value (empty array, empty list, empty text,
+fn is_empty_map_expr(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Call(c) => {
+            if let syn::Expr::Path(p) = &*c.func {
+                let text = path_text(&p.path);
+                c.args.is_empty()
+                    && (ends_with(&text, "BTreeMap::new")
+                        || ends_with(&text, "HashMap::new")
+                        || ends_with(&text, "Map::new")
+                        || ends_with(&text, "Default::default")
+                        || ends_with(&text, "ValueMap::new"))
+            } else {
+                false
+            }
+        }
+        syn::Expr::Macro(m) => {
+            ends_with(&path_text(&m.mac.path), "json") && m.mac.tokens.to_string().trim() == "{}"
+        }
+        _ => false,
+    }
+}
+
+/// If *expr* constructs an empty value (empty array, list, dictionary, text,
 /// or 0), return a short human-readable label for it.
-fn empty_value_kind(expr: &syn::Expr) -> Option<&'static str> {
+pub(crate) fn empty_value_kind(expr: &syn::Expr) -> Option<&'static str> {
     match expr {
         syn::Expr::Paren(p) => empty_value_kind(&p.expr),
         syn::Expr::Group(g) => empty_value_kind(&g.expr),
@@ -155,6 +176,18 @@ fn empty_value_kind(expr: &syn::Expr) -> Option<&'static str> {
                     }
                     return None;
                 }
+                if ends_with(&text, "Value::map")
+                    || ends_with(&text, "V::map")
+                    || ends_with(&text, "Value::Map")
+                    || ends_with(&text, "V::Map")
+                {
+                    if let Some(arg) = c.args.first()
+                        && is_empty_map_expr(arg)
+                    {
+                        return Some("an empty dictionary");
+                    }
+                    return None;
+                }
                 if ends_with(&text, "empty")
                     || ends_with(&text, "Nd::empty")
                     || ends_with(&text, "Array::empty")
@@ -162,14 +195,13 @@ fn empty_value_kind(expr: &syn::Expr) -> Option<&'static str> {
                 {
                     return Some("an empty array");
                 }
-                // Check wrappers like `done(...)`, `out([...])`, `Ok(KernelOutput::Scalar(...))`.
                 if ends_with(&text, "Ok")
                     || ends_with(&text, "KernelOutput::Scalar")
                     || ends_with(&text, "done")
                     || ends_with(&text, "out")
                 {
                     for arg in &c.args {
-                        if let Some(kind) = find_empty_output(arg) {
+                        if let Some(kind) = find_empty_output(arg, None) {
                             return Some(kind);
                         }
                     }
@@ -181,8 +213,18 @@ fn empty_value_kind(expr: &syn::Expr) -> Option<&'static str> {
     }
 }
 
-fn find_empty_output(expr: &syn::Expr) -> Option<&'static str> {
+fn find_empty_output(
+    expr: &syn::Expr,
+    empty_vars: Option<&HashMap<String, &'static str>>,
+) -> Option<&'static str> {
     if let Some(kind) = empty_value_kind(expr) {
+        return Some(kind);
+    }
+    if let Some(vars) = empty_vars
+        && let syn::Expr::Path(p) = expr
+        && let Some(id) = p.path.get_ident()
+        && let Some(&kind) = vars.get(&id.to_string())
+    {
         return Some(kind);
     }
     match expr {
@@ -190,18 +232,18 @@ fn find_empty_output(expr: &syn::Expr) -> Option<&'static str> {
             for elem in &a.elems {
                 if let syn::Expr::Tuple(t) = elem
                     && let Some(val) = t.elems.iter().nth(1)
-                    && let Some(kind) = empty_value_kind(val)
+                    && let Some(kind) = find_empty_output(val, empty_vars)
                 {
                     return Some(kind);
                 }
             }
             None
         }
-        syn::Expr::Tuple(t) => t.elems.iter().nth(1).and_then(empty_value_kind),
-        syn::Expr::Call(c) => c.args.iter().find_map(find_empty_output),
+        syn::Expr::Tuple(t) => t.elems.iter().nth(1).and_then(|v| find_empty_output(v, empty_vars)),
+        syn::Expr::Call(c) => c.args.iter().find_map(|a| find_empty_output(a, empty_vars)),
         syn::Expr::MethodCall(m) => {
             if matches!(m.method.to_string().as_str(), "into" | "to_vec") {
-                find_empty_output(&m.receiver)
+                find_empty_output(&m.receiver, empty_vars)
             } else {
                 None
             }
@@ -210,219 +252,94 @@ fn find_empty_output(expr: &syn::Expr) -> Option<&'static str> {
     }
 }
 
-fn display_waiting_call(expr: &syn::Expr, flavor: TraitFlavor) -> Option<(proc_macro2::Span, String)> {
-    let syn::Expr::MethodCall(m) = expr else { return None };
-    let syn::Expr::Path(recv) = &*m.receiver else { return None };
-    let ident = recv.path.get_ident()?;
-    let recv_name = ident.to_string();
-    if !(recv_name == "ctx" || recv_name == "context" || recv_name.ends_with("_ctx")) {
-        return None;
+fn find_empty_output_var(
+    expr: &syn::Expr,
+    empty_vars: &HashMap<String, &'static str>,
+) -> Option<(String, &'static str)> {
+    if let syn::Expr::Path(p) = expr
+        && let Some(id) = p.path.get_ident()
+    {
+        let name = id.to_string();
+        if let Some(&kind) = empty_vars.get(&name) {
+            return Some((name, kind));
+        }
     }
-    let method = m.method.to_string();
-    let msg_expr = if method == "display" && m.args.len() == 2 {
-        &m.args[1]
-    } else if flavor == TraitFlavor::Sdk && method == "status" && m.args.len() == 1 {
-        &m.args[0]
-    } else {
-        return None;
-    };
-    let text = extract_waiting_text(msg_expr)?;
-    Some((m.method.span(), text))
+    match expr {
+        syn::Expr::Array(a) => {
+            for elem in &a.elems {
+                if let syn::Expr::Tuple(t) = elem
+                    && let Some(val) = t.elems.iter().nth(1)
+                    && let Some(found) = find_empty_output_var(val, empty_vars)
+                {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        syn::Expr::Tuple(t) => t.elems.iter().nth(1).and_then(|v| find_empty_output_var(v, empty_vars)),
+        syn::Expr::Call(c) => c.args.iter().find_map(|a| find_empty_output_var(a, empty_vars)),
+        syn::Expr::MethodCall(m) => {
+            if matches!(m.method.to_string().as_str(), "into" | "to_vec") {
+                find_empty_output_var(&m.receiver, empty_vars)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
-fn returned_empty_value(rest: &[syn::Stmt]) -> Option<(&'static str, usize)> {
+pub(crate) fn returned_empty_value(
+    rest: &[syn::Stmt],
+    empty_vars: &HashMap<String, &'static str>,
+) -> Option<(&'static str, usize)> {
     if let Some(ret_stmt) = rest.iter().find_map(|s| match s {
         syn::Stmt::Expr(syn::Expr::Return(r), _) => Some(r),
         _ => None,
     }) {
         if let Some(expr) = ret_stmt.expr.as_deref()
-            && let Some(kind) = empty_value_kind(expr)
+            && let Some(kind) = find_empty_output(expr, Some(empty_vars))
         {
             return Some((kind, ret_stmt.span().start().line));
         }
         return None;
     }
     if let Some(syn::Stmt::Expr(tail, None)) = rest.last()
-        && let Some(kind) = empty_value_kind(tail)
+        && let Some(kind) = find_empty_output(tail, Some(empty_vars))
     {
         return Some((kind, tail.span().start().line));
     }
     None
 }
 
-#[derive(Clone)]
-struct Scope<'a> {
-    file: &'a str,
-    mod_path: &'a [String],
-    uses: &'a UseMap,
-    self_ty: Option<&'a str>,
-    depth: usize,
-    chain: Vec<String>,
-    visited: HashSet<usize>,
+pub(crate) fn block_return_empty_var(
+    block: &syn::Block,
+    empty_vars: &HashMap<String, &'static str>,
+) -> Option<(String, &'static str, usize)> {
+    let syn::Stmt::Expr(tail, None) = block.stmts.last()? else { return None };
+    let (var, kind) = find_empty_output_var(tail, empty_vars)?;
+    Some((var, kind, tail.span().start().line))
 }
 
-struct Checker<'a> {
-    index: &'a FnIndex<'a>,
-    plugin: &'a str,
-    kind: &'a str,
-    flavor: TraitFlavor,
-    seen: HashSet<(String, String)>,
-    out: Vec<Finding>,
-}
-
-impl<'a> Checker<'a> {
-    fn emit(
-        &mut self,
-        scope: &Scope<'a>,
-        span: proc_macro2::Span,
-        text: &str,
-        empty_what: &str,
-        ret_line: usize,
-    ) {
-        let at = span.start();
-        let location = format!("{}:{}:{}", scope.file, at.line, at.column + 1);
-        if !self.seen.insert((self.kind.to_string(), location.clone())) {
-            return;
-        }
-        let who = if scope.chain.is_empty() {
-            "compute".to_string()
-        } else {
-            format!("helper {} called by compute", scope.chain.join(" -> "))
-        };
-        self.out.push(Finding {
-            rule: "WL550".into(),
-            severity: "warning".into(),
-            plugin: self.plugin.into(),
-            kind: Some(self.kind.to_string()),
-            location,
-            message: format!(
-                "{who} shows '{text}' and returns {empty_what} instead of Value::None (line {ret_line})."
-            ),
-            fix: Some(
-                "return Value::None while waiting so downstream nodes know there is no input yet".into(),
-            ),
-        });
-    }
-
-    fn check_block(&mut self, block: &'a syn::Block, scope: &Scope<'a>) {
-        for (i, stmt) in block.stmts.iter().enumerate() {
-            let rest = &block.stmts[i + 1..];
-            if let syn::Stmt::Expr(expr, _) = stmt
-                && let Some((span, text)) = display_waiting_call(expr, self.flavor)
-                && let Some((empty_what, ret_line)) = returned_empty_value(rest)
-            {
-                self.emit(scope, span, &text, empty_what, ret_line);
-            }
-            match stmt {
-                syn::Stmt::Local(l) => {
-                    if let Some(init) = &l.init {
-                        self.check_expr(&init.expr, scope);
-                    }
-                }
-                syn::Stmt::Expr(expr, _) => self.check_expr(expr, scope),
-                _ => {}
-            }
-        }
-    }
-
-    fn check_expr(&mut self, expr: &'a syn::Expr, scope: &Scope<'a>) {
-        match expr {
-            syn::Expr::Block(b) => self.check_block(&b.block, scope),
-            syn::Expr::If(e) => {
-                self.check_expr(&e.cond, scope);
-                self.check_block(&e.then_branch, scope);
-                if let Some((_, else_expr)) = &e.else_branch {
-                    self.check_expr(else_expr, scope);
-                }
-            }
-            syn::Expr::Match(m) => {
-                self.check_expr(&m.expr, scope);
-                for arm in &m.arms {
-                    self.check_expr(&arm.body, scope);
-                }
-            }
-            syn::Expr::Loop(l) => self.check_block(&l.body, scope),
-            syn::Expr::While(w) => {
-                self.check_expr(&w.cond, scope);
-                self.check_block(&w.body, scope);
-            }
-            syn::Expr::ForLoop(f) => {
-                self.check_expr(&f.expr, scope);
-                self.check_block(&f.body, scope);
-            }
-            syn::Expr::Call(c) => {
-                for arg in &c.args {
-                    self.check_expr(arg, scope);
-                }
-                if scope.depth < MAX_HELPER_DEPTH
-                    && let syn::Expr::Path(p) = &*c.func
-                {
-                    let segs = path_segments(&p.path);
-                    let targets =
-                        self.index.resolve(&segs, scope.file, scope.mod_path, scope.uses, scope.self_ty);
-                    for target in targets {
-                        if scope.visited.contains(&target.id) {
-                            continue;
-                        }
-                        let mut child = scope.clone();
-                        child.file = &target.file;
-                        child.mod_path = &target.mod_path;
-                        child.uses = &target.uses;
-                        child.self_ty = target.self_ty.as_deref();
-                        child.depth += 1;
-                        child.chain.push(target.name.clone());
-                        child.visited.insert(target.id);
-                        self.check_block(target.block, &child);
-                    }
-                }
-            }
-            syn::Expr::MethodCall(m) => {
-                self.check_expr(&m.receiver, scope);
-                for arg in &m.args {
-                    self.check_expr(arg, scope);
-                }
-            }
-            syn::Expr::Return(r) => {
-                if let Some(inner) = &r.expr {
-                    self.check_expr(inner, scope);
-                }
-            }
-            syn::Expr::Paren(p) => self.check_expr(&p.expr, scope),
-            syn::Expr::Group(g) => self.check_expr(&g.expr, scope),
-            _ => {}
-        }
-    }
-}
-
-pub(crate) struct CheckCtx<'a> {
-    pub(crate) index: &'a FnIndex<'a>,
-    pub(crate) file: &'a str,
-    pub(crate) mod_path: &'a [String],
-    pub(crate) uses: &'a UseMap,
-    pub(crate) self_ty: Option<&'a str>,
-    pub(crate) plugin: &'a str,
-    pub(crate) kind: &'a str,
-    pub(crate) flavor: TraitFlavor,
-}
-
-pub(crate) fn check_compute<'a>(ctx: CheckCtx<'a>, block: &'a syn::Block) -> Vec<Finding> {
-    let mut checker = Checker {
-        index: ctx.index,
-        plugin: ctx.plugin,
-        kind: ctx.kind,
-        flavor: ctx.flavor,
-        seen: HashSet::new(),
-        out: Vec::new(),
+pub(crate) fn emit<'a>(
+    walker: &mut Walker<'a>,
+    scope: &Scope<'a>,
+    span: proc_macro2::Span,
+    text: &str,
+    empty_what: &str,
+    ret_line: usize,
+) {
+    let who = if scope.chain.is_empty() {
+        "compute".to_string()
+    } else {
+        format!("helper {} called by compute", scope.chain.join(" -> "))
     };
-    let scope = Scope {
-        file: ctx.file,
-        mod_path: ctx.mod_path,
-        uses: ctx.uses,
-        self_ty: ctx.self_ty,
-        depth: 0,
-        chain: Vec::new(),
-        visited: HashSet::new(),
-    };
-    checker.check_block(block, &scope);
-    checker.out
+    walker.emit(
+        "WL550",
+        "warning",
+        scope,
+        span,
+        format!("{who} shows '{text}' and returns {empty_what} instead of Value::None (line {ret_line})."),
+        "return Value::None while waiting so downstream nodes know there is no input yet".into(),
+    );
 }

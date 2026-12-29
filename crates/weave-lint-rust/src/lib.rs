@@ -48,13 +48,17 @@ use serde_json::{Value as J, json};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
+mod allow;
 mod index;
+mod macros;
+mod walk;
 mod wl518;
 mod wl519;
 mod wl550;
 mod wl551;
 
-use index::{FnIndex, UseMap, collect_uses, file_mod_path, is_cfg_test};
+use index::{FnIndex, UseMap, collect_uses, context_param_names, file_mod_path, is_cfg_test};
+use walk::{Env, Scope, Walker};
 
 /// `(rule, severity, summary)`.
 pub const RULES: &[(&str, &str, &str)] = &[
@@ -75,13 +79,25 @@ pub const RULES: &[(&str, &str, &str)] = &[
         "compute shows a waiting or connect text and returns an empty value instead of Value::None",
     ),
     ("WL551", "warning", "error or status text uses words from another language or runtime"),
+    ("WL552", "warning", "invalid or unused weave-lint allow comment"),
 ];
+
+/// Options controlling a tier-3 lint run.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Plugin identifier recorded on each finding.
+    pub plugin: String,
+    /// Additional trait names treated like `weave_core::node::Kernel`.
+    pub node_traits: Vec<String>,
+}
 
 /// Summary of checking a crate's source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CrateReport {
     /// Number of node types checked across the crate.
     pub nodes: usize,
+    /// Number of findings suppressed by `// weave-lint: allow(RULE) reason`.
+    pub allowed: usize,
     pub findings: Vec<Finding>,
 }
 
@@ -444,7 +460,8 @@ fn is_lock_unwrap(expr: &syn::Expr) -> bool {
         syn::Expr::Paren(p) => is_lock_unwrap(&p.expr),
         syn::Expr::Group(g) => is_lock_unwrap(&g.expr),
         syn::Expr::MethodCall(m) => {
-            m.args.is_empty() && matches!(m.method.to_string().as_str(), "lock" | "read" | "write")
+            m.args.is_empty()
+                && matches!(m.method.to_string().as_str(), "lock" | "read" | "write" | "into_inner")
         }
         _ => false,
     }
@@ -523,6 +540,7 @@ struct ComputeSite<'a> {
     mod_path: Vec<String>,
     uses: UseMap,
     self_ty: String,
+    ctx_names: HashSet<String>,
     kind: String,
     flavor: TraitFlavor,
     block: &'a syn::Block,
@@ -531,6 +549,7 @@ struct ComputeSite<'a> {
 struct SourceScan<'a> {
     path: &'a str,
     plugin: &'a str,
+    extra_traits: &'a [String],
     kinds: &'a HashMap<String, Vec<String>>,
     statics: &'a Statics,
     nodes_seen: HashSet<String>,
@@ -571,6 +590,8 @@ impl<'a> SourceScan<'a> {
             (&["compute"], TraitFlavor::Core, true)
         } else if ends_with(&trait_name, "Hooks") {
             (KERNEL_HOOKS, TraitFlavor::Core, false)
+        } else if self.extra_traits.iter().any(|t| ends_with(&trait_name, t)) {
+            (&["compute"], TraitFlavor::Core, true)
         } else {
             return;
         };
@@ -604,11 +625,13 @@ impl<'a> SourceScan<'a> {
                 };
                 v.visit_block(&f.block);
                 if name == "compute" {
+                    let ctx_names = context_param_names(&f.sig, true);
                     self.sites.push(ComputeSite {
                         file: self.path,
                         mod_path: mod_path.to_vec(),
                         uses: uses.clone(),
                         self_ty: ty.clone(),
+                        ctx_names,
                         kind: kind.clone(),
                         flavor,
                         block: &f.block,
@@ -629,7 +652,12 @@ impl<'a> SourceScan<'a> {
     }
 }
 
-fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -> CrateReport {
+fn scan_parsed_files(
+    files: &[(String, Vec<String>, syn::File)],
+    file_sources: &[(String, String)],
+    opts: &Options,
+) -> CrateReport {
+    let plugin = opts.plugin.as_str();
     let index = FnIndex::build(files);
     // Collect kinds across the whole crate so cross-module registrations
     // (like `entry::<crate::find_in_files::FindInFiles>("FindInFiles")`) resolve
@@ -640,15 +668,19 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
         collect_struct_kinds(&file.items, &mut kinds, &mut registered);
         KindCollector { kinds: &mut kinds, registered: &mut registered }.visit_file(file);
     }
+    let macro_sites = macros::collect_macro_nodes(files, &opts.node_traits);
     let mut unregistered_nodes: HashSet<String> = HashSet::new();
     let mut unregistered_hooks: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     let empty_uses = UseMap::new();
+    let mut wl551_seen: HashSet<String> = HashSet::new();
+
     for (path, mod_path, file) in files {
         let st = statics(file);
         let mut scan = SourceScan {
             path,
             plugin,
+            extra_traits: &opts.node_traits,
             kinds: &kinds,
             statics: &st,
             nodes_seen: HashSet::new(),
@@ -668,61 +700,95 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
             }
         }
         out.extend(scan.out);
-        for site in scan.sites {
-            out.extend(wl518::check_compute(
-                wl518::CheckCtx {
-                    index: &index,
-                    file: site.file,
-                    mod_path: &site.mod_path,
-                    uses: &site.uses,
-                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
-                    plugin,
-                    kind: &site.kind,
-                    flavor: site.flavor,
-                },
-                site.block,
-            ));
-            out.extend(wl519::check_compute(
-                wl519::CheckCtx {
-                    index: &index,
-                    file: site.file,
-                    mod_path: &site.mod_path,
-                    uses: &site.uses,
-                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
-                    plugin,
-                    kind: &site.kind,
-                },
-                site.block,
-            ));
-            out.extend(wl550::check_compute(
-                wl550::CheckCtx {
-                    index: &index,
-                    file: site.file,
-                    mod_path: &site.mod_path,
-                    uses: &site.uses,
-                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
-                    plugin,
-                    kind: &site.kind,
-                    flavor: site.flavor,
-                },
-                site.block,
-            ));
-            out.extend(wl551::check_compute(
-                wl551::CheckCtx {
-                    index: &index,
-                    file: site.file,
-                    mod_path: &site.mod_path,
-                    uses: &site.uses,
-                    self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
-                    plugin,
-                    kind: &site.kind,
-                    flavor: site.flavor,
-                },
-                site.block,
-            ));
+        for site in &scan.sites {
+            let mut walker = Walker::new(&index);
+            let scope = Scope {
+                file: site.file,
+                mod_path: &site.mod_path,
+                uses: &site.uses,
+                self_ty: (!site.self_ty.is_empty()).then_some(site.self_ty.as_str()),
+                ctx_names: &site.ctx_names,
+                flavor: site.flavor,
+                plugin,
+                kind: &site.kind,
+                depth: 0,
+                closure_depth: 0,
+                in_err_closure: false,
+                in_err_context: false,
+                chain: Vec::new(),
+                visited: HashSet::new(),
+                enclosing_return_line: None,
+            };
+            let mut env = Env::default();
+            walker.walk_block(site.block, &mut env, &scope);
+            for f in &walker.out {
+                if f.rule == "WL551" {
+                    wl551_seen.insert(f.location.clone());
+                }
+            }
+            out.extend(walker.out);
         }
-        let mut wl551_seen: HashSet<String> =
-            out.iter().filter(|f| f.rule == "WL551").map(|f| f.location.clone()).collect();
+
+        // Check node impls generated inside `macro_rules!` bodies in this file.
+        for ms in macro_sites.iter().filter(|s| &s.file == path) {
+            if ms.kinds.is_empty() {
+                unregistered_nodes.insert(format!("{}!", ms.macro_name));
+            } else {
+                for k in &ms.kinds {
+                    registered.insert(k.clone());
+                }
+            }
+            let mut v = ComputeVisitor {
+                path: &ms.file,
+                plugin,
+                kind: ms.kind_label.clone(),
+                statics: &st,
+                flavor: ms.flavor,
+                hook: ms.hook,
+                out: Vec::new(),
+            };
+            v.visit_block(&ms.compute_fn.block);
+            out.extend(v.out);
+
+            if !ms.hook {
+                let ctx_names = context_param_names(&ms.compute_fn.sig, true);
+                let mut m_walker = Walker::new(&index);
+                let scope = Scope {
+                    file: &ms.file,
+                    mod_path: &ms.mod_path,
+                    uses: &empty_uses,
+                    self_ty: None,
+                    ctx_names: &ctx_names,
+                    flavor: ms.flavor,
+                    plugin,
+                    kind: &ms.kind_label,
+                    depth: 0,
+                    closure_depth: 0,
+                    in_err_closure: false,
+                    in_err_context: false,
+                    chain: Vec::new(),
+                    visited: HashSet::new(),
+                    enclosing_return_line: None,
+                };
+                let mut env = Env::default();
+                m_walker.walk_block(&ms.compute_fn.block, &mut env, &scope);
+                for fn_segs in &ms.called_fns {
+                    let targets = index.resolve(fn_segs, &ms.file, &ms.mod_path, &empty_uses, None);
+                    for target in targets {
+                        if !scope.visited.contains(&target.id) {
+                            m_walker.walk_helper_fn(target, None, &env, &scope);
+                        }
+                    }
+                }
+                for f in &m_walker.out {
+                    if f.rule == "WL551" {
+                        wl551_seen.insert(f.location.clone());
+                    }
+                }
+                out.extend(m_walker.out);
+            }
+        }
+
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
     }
     let nodes = if !registered.is_empty() || !unregistered_nodes.is_empty() {
@@ -730,21 +796,23 @@ fn scan_parsed_files(files: &[(String, Vec<String>, syn::File)], plugin: &str) -
     } else {
         unregistered_hooks.len()
     };
-    CrateReport { nodes, findings: out }
+    let (findings, allowed) = allow::apply_allows(file_sources, out, plugin);
+    CrateReport { nodes, allowed, findings }
 }
 
-/// Tier-3 findings and node count for the Rust *source* of one file.
-pub fn lint_source_report(source: &str, path: &str, plugin: &str) -> CrateReport {
+/// Tier-3 findings and node count for the Rust *source* of one file using *opts*.
+pub fn lint_source_report_with(source: &str, path: &str, opts: &Options) -> CrateReport {
     let file = match syn::parse_file(source) {
         Ok(f) => f,
         Err(e) => {
             let at = e.span().start();
             return CrateReport {
                 nodes: 0,
+                allowed: 0,
                 findings: vec![Finding {
                     rule: "WL510".into(),
                     severity: "error".into(),
-                    plugin: plugin.into(),
+                    plugin: opts.plugin.clone(),
                     kind: None,
                     location: format!("{path}:{}:{}", at.line, at.column + 1),
                     message: format!("does not parse: {e}"),
@@ -754,7 +822,13 @@ pub fn lint_source_report(source: &str, path: &str, plugin: &str) -> CrateReport
         }
     };
     let files = vec![(path.to_string(), Vec::new(), file)];
-    scan_parsed_files(&files, plugin)
+    let file_sources = vec![(path.to_string(), source.to_string())];
+    scan_parsed_files(&files, &file_sources, opts)
+}
+
+/// Tier-3 findings and node count for the Rust *source* of one file.
+pub fn lint_source_report(source: &str, path: &str, plugin: &str) -> CrateReport {
+    lint_source_report_with(source, path, &Options { plugin: plugin.to_string(), ..Options::default() })
 }
 
 /// Tier-3 findings for the Rust *source* of one file of a kernel crate.
@@ -798,16 +872,19 @@ pub fn sources(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Weave's rules over every file of the crate at *dir*, returning both the
-/// node count and the findings (including `WL509` when no node was found).
-pub fn lint_crate_report(dir: &Path, plugin: &str) -> CrateReport {
+/// Weave's rules over every file of the crate at *dir* using *opts*, returning
+/// the node count, allowed count, and findings (including `WL509` when no node was found).
+pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
+    let plugin = opts.plugin.as_str();
     let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
     let mut parsed: Vec<(String, Vec<String>, syn::File)> = Vec::new();
+    let mut file_sources: Vec<(String, String)> = Vec::new();
     let mut parse_errors: Vec<Finding> = Vec::new();
     for f in sources(dir) {
         if let Ok(text) = std::fs::read_to_string(&f) {
             let path = f.display().to_string();
             let mod_path = file_mod_path(&src_root, &f);
+            file_sources.push((path.clone(), text.clone()));
             match syn::parse_file(&text) {
                 Ok(file) => parsed.push((path, mod_path, file)),
                 Err(e) => {
@@ -825,25 +902,34 @@ pub fn lint_crate_report(dir: &Path, plugin: &str) -> CrateReport {
             }
         }
     }
-    let mut report = scan_parsed_files(&parsed, plugin);
+    let mut report = scan_parsed_files(&parsed, &file_sources, opts);
     report.findings.splice(0..0, parse_errors);
     if report.nodes == 0 {
         let loc = dir.display().to_string();
+        let mut checked = vec!["Compute", "Kernel", "Hooks", "DynamicNode", "Node"];
+        for t in &opts.node_traits {
+            checked.push(t.as_str());
+        }
         report.findings.push(Finding {
             rule: "WL509".into(),
             severity: "warning".into(),
             plugin: plugin.into(),
             kind: None,
             location: if loc.is_empty() { ".".into() } else { loc },
-            message:
-                "no node implementation found in crate (checked Compute, Kernel, Hooks, DynamicNode, Node)"
-                    .into(),
+            message: format!("no node implementation found in crate (checked {})", checked.join(", ")),
             fix: Some(
-                "implement weave_core::node::Kernel or weave_node::Compute, or check the crate path".into(),
+                "implement weave_core::node::Kernel or weave_node::Compute, pass --node-trait NAME, or check the crate path"
+                    .into(),
             ),
         });
     }
     report
+}
+
+/// Weave's rules over every file of the crate at *dir*, returning both the
+/// node count and the findings (including `WL509` when no node was found).
+pub fn lint_crate_report(dir: &Path, plugin: &str) -> CrateReport {
+    lint_crate_report_with(dir, &Options { plugin: plugin.to_string(), ..Options::default() })
 }
 
 /// Weave's rules over every file of the crate at *dir*.
@@ -1196,6 +1282,22 @@ impl Kernel for Good {
         Ok(KernelOutput::Nothing)
     }
 }
+fn show_status(ctx: &mut Context, text: String) {
+    ctx.display("status", text);
+}
+pub struct VoidErrHelper;
+impl Kernel for VoidErrHelper {
+    fn compute(&mut self, _i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let _x = match Err::<i32, _>("bad") {
+            Ok(v) => v,
+            Err(e) => {
+                show_status(ctx, format!("Error: {e}"));
+                return Err(KernelError::new(e));
+            }
+        };
+        Ok(KernelOutput::Nothing)
+    }
+}
 "#;
         let clean = lint_source(good, "good_err.rs", "");
         assert!(clean.is_empty(), "{clean:#?}");
@@ -1414,7 +1516,9 @@ fn d7(ctx: &mut Context) -> Result<KernelOutput, KernelError> {
             r#"
 pub fn step1(ctx: &mut Context) -> Result<KernelOutput, KernelError> { step2(ctx) }
 fn step2(ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-    ctx.display("status", format!("Read Error: {}", "boom"));
+    if let Err(e) = std::fs::read("a") {
+        ctx.display("status", format!("Read Error: {e}"));
+    }
     out([("x", Value::Int(0))])
 }
 "#,
@@ -1430,7 +1534,7 @@ fn step2(ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         assert_eq!(multi.len(), 1, "{:#?}", report.findings);
         assert!(multi[0].message.contains("Read Error: ..."), "{}", multi[0].message);
         assert!(multi[0].message.contains("run -> step1 -> step2"), "{}", multi[0].message);
-        assert!(multi[0].message.contains("line 5"), "{}", multi[0].message);
+        assert!(multi[0].message.contains("line 7"), "{}", multi[0].message);
         assert!(
             !report.findings.iter().any(|f| f.kind.as_deref() == Some("TooDeep")),
             "depth limit should stop before d7: {:#?}",
@@ -1609,6 +1713,7 @@ impl Kernel for Locked {
         let _b = self.state.lock().expect("poisoned");
         let _c = self.rw.read().unwrap();
         let _d = self.rw.write().expect("poisoned");
+        let _g = self.state.into_inner().unwrap();
         let _e = file.read(&mut buf).unwrap();
         let _f = opt.unwrap();
         Ok(KernelOutput::Nothing)
@@ -1618,8 +1723,8 @@ impl Kernel for Locked {
         let found: Vec<_> =
             lint_source(src, "locked.rs", "").into_iter().filter(|f| f.rule == "WL516").collect();
         assert_eq!(found.len(), 2, "{found:#?}");
-        assert!(found[0].location.ends_with(":9:38"), "{found:#?}");
-        assert!(found[1].location.ends_with(":10:22"), "{found:#?}");
+        assert!(found[0].location.ends_with(":10:38"), "{found:#?}");
+        assert!(found[1].location.ends_with(":11:22"), "{found:#?}");
     }
 
     #[test]
@@ -1669,6 +1774,252 @@ fn entries() -> Vec<Entry> {
         assert_eq!(report.nodes, 4, "4 registered nodes, not 2 impl blocks");
         let p = report.findings.iter().find(|f| f.rule == "WL511").unwrap();
         assert_eq!(p.kind.as_deref(), Some("TextInput, TextBox"));
+    }
+
+    #[test]
+    fn lintprobe_eleven_cases_match_expectations() {
+        let src = r#"
+fn out(x: impl IntoIterator<Item = (&'static str, Value)>) -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(x.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+}
+
+// HIT 519: let chain hides the dropped error
+pub struct Chain;
+impl Kernel for Chain {
+    fn compute(&mut self, i: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+        let mut n = 0;
+        if i.len() > 1 && let Ok(t) = std::fs::read_to_string("a") {
+            n = t.len() as i64;
+        }
+        out([("v", Value::Int(n))])
+    }
+}
+
+// HIT 519: match with an empty Err arm
+pub struct EmptyArm;
+impl Kernel for EmptyArm {
+    fn compute(&mut self, _: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+        let mut n = 0;
+        match "4".parse::<i64>() {
+            Ok(v) => n = v,
+            Err(_) => {}
+        }
+        out([("v", Value::Int(n))])
+    }
+}
+
+// MISS 519: the error is recorded before the result is used
+pub struct Counted;
+impl Kernel for Counted {
+    fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let r = std::fs::read_to_string("a");
+        if let Err(e) = &r {
+            ctx.display("status", format!("Skipped one file: {e}"));
+        }
+        if let Ok(t) = r {
+            return out([("v", Value::str(t))]);
+        }
+        out([("v", Value::None)])
+    }
+}
+
+// MISS 519: optional number with a real fallback after it
+pub struct Fallback;
+impl Kernel for Fallback {
+    fn compute(&mut self, _: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+        let s = "x";
+        let v = if let Ok(n) = s.parse::<i64>() { Value::Int(n) } else { Value::str(s) };
+        out([("v", v)])
+    }
+}
+
+// HIT 550: waiting text in a branch, empty value after it
+pub struct WaitLater;
+impl Kernel for WaitLater {
+    fn compute(&mut self, i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let mut v = Value::list(vec![]);
+        if i.is_empty() {
+            ctx.display("status", "Waiting for input");
+        } else {
+            v = Value::Int(4);
+        }
+        out([("v", v)])
+    }
+}
+
+// HIT 550: empty dictionary and empty map
+pub struct WaitDict;
+impl Kernel for WaitDict {
+    fn compute(&mut self, i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        if i.is_empty() {
+            ctx.display("status", "Waiting for input");
+            return out([("v", Value::map(Default::default()))]);
+        }
+        out([("v", Value::Int(4))])
+    }
+}
+
+// MISS 550: a node that waits on purpose for time to pass and counts from 0
+pub struct Timer;
+impl Kernel for Timer {
+    fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        ctx.display("status", "Connected to 3 devices");
+        out([("elapsed", Value::Float(0.0))])
+    }
+}
+
+// HIT 518: helper in a trait impl / closure / match
+pub struct Shown;
+impl Kernel for Shown {
+    fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let r: Result<i64, String> = Err("boom".into());
+        let (text, v) = match r {
+            Ok(n) => ("Done".to_string(), Value::Int(n)),
+            Err(e) => (format!("Error: {e}"), Value::Int(0)),
+        };
+        ctx.display("status", text);
+        out([("v", v)])
+    }
+}
+
+// MISS 518: shows the error and also fails
+pub struct ShownAndFails;
+impl Kernel for ShownAndFails {
+    fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        match "x".parse::<i64>() {
+            Ok(n) => out([("v", Value::Int(n))]),
+            Err(e) => {
+                ctx.display("status", format!("Error: {e}"));
+                Err(KernelError::new(e.to_string()))
+            }
+        }
+    }
+}
+
+// MISS 518: statistics word, not a failure
+pub struct StdError;
+impl Kernel for StdError {
+    fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let se = 0.25;
+        ctx.display("status", format!("Standard error: {se:.3}"));
+        out([("v", Value::Float(se))])
+    }
+}
+
+// MISS 551: plain English that happens to contain "object is not"
+pub struct Plain;
+impl Kernel for Plain {
+    fn compute(&mut self, i: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+        if i.is_empty() {
+            return Err(KernelError::new("The selected object is not on the canvas."));
+        }
+        out([("v", Value::None)])
+    }
+}
+"#;
+        let report = lint_source_report(src, "lintprobe.rs", "");
+        let got: Vec<(&str, &str)> =
+            report.findings.iter().map(|f| (f.kind.as_deref().unwrap_or(""), f.rule.as_str())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Chain", "WL519"),
+                ("EmptyArm", "WL519"),
+                ("WaitLater", "WL550"),
+                ("WaitDict", "WL550"),
+                ("Shown", "WL518"),
+            ],
+            "{:#?}",
+            report.findings
+        );
+    }
+
+    #[test]
+    fn allow_comments_suppress_warnings_and_report_invalid_or_unused() {
+        let src = r#"
+pub struct Allowed;
+impl Kernel for Allowed {
+    fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        // weave-lint: allow(WL519) optional cache file
+        if let Ok(t) = std::fs::read_to_string("cache") {
+            ctx.display("status", t);
+        }
+        let _x = opt.unwrap(); // weave-lint: allow(WL516) guaranteed present
+        // weave-lint: allow(WL519)
+        let _ = std::fs::write("a", "b");
+        // weave-lint: allow(WL511) cannot suppress stdout
+        println!("no");
+        // weave-lint: allow(WL999) unknown rule
+        // weave-lint: allow(WL550) nothing matches here
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let report = lint_source_report(src, "allow.rs", "");
+        assert_eq!(report.allowed, 2, "{report:#?}");
+        // WL511 cannot be allowed, missing reason WL519 stays flagged, and 4 WL552 diagnostics.
+        assert!(report.findings.iter().any(|f| f.rule == "WL511"), "{report:#?}");
+        assert!(report.findings.iter().any(|f| f.rule == "WL519"), "{report:#?}");
+        let wl552: Vec<_> = report.findings.iter().filter(|f| f.rule == "WL552").collect();
+        assert_eq!(wl552.len(), 4, "{wl552:#?}");
+        assert!(wl552.iter().any(|f| f.message.contains("missing a reason")), "{wl552:#?}");
+        assert!(wl552.iter().any(|f| f.message.contains("cannot be allowed")), "{wl552:#?}");
+        assert!(wl552.iter().any(|f| f.message.contains("unknown rule")), "{wl552:#?}");
+        assert!(wl552.iter().any(|f| f.message.contains("unused allow(WL550)")), "{wl552:#?}");
+    }
+
+    #[test]
+    fn macro_rules_node_impls_and_fn_args_are_checked() {
+        let src = r#"
+macro_rules! my_kind {
+    ($ty:ident, $kind:literal, $run:expr) => {
+        pub struct $ty;
+        impl Compute for $ty {
+            fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> {
+                $run(ctx)
+            }
+        }
+    };
+}
+fn run_bad(ctx: &mut Ctx) -> Result<(), String> {
+    if let Ok(t) = std::fs::read_to_string("a") {
+        ctx.status(t);
+    }
+    Ok(())
+}
+my_kind!(AlphaNode, "my.alpha", run_bad);
+my_kind!(BetaNode, "my.beta", run_bad);
+"#;
+        let report = lint_source_report(src, "mac.rs", "");
+        assert_eq!(report.nodes, 2, "{report:#?}");
+        assert!(!report.findings.iter().any(|f| f.rule == "WL509"), "{report:#?}");
+        assert!(
+            report.findings.iter().any(|f| f.rule == "WL519" && f.message.contains("run_bad")),
+            "{report:#?}"
+        );
+    }
+
+    #[test]
+    fn custom_node_trait_and_cx_context_param_are_checked() {
+        let src = r#"
+pub struct SilkAdd;
+impl SilkKernel for SilkAdd {
+    fn compute(&mut self, inputs: &PortValues, cx: &mut SilkCx<'_>) -> Result<Outputs, NodeError> {
+        if inputs.is_empty() {
+            cx.display("status", "Waiting for input");
+            return Ok(Value::Int(0));
+        }
+        println!("bad stdout");
+        Ok(Value::Int(1))
+    }
+}
+"#;
+        let opts = Options { plugin: "silk".into(), node_traits: vec!["SilkKernel".into()] };
+        let report = lint_source_report_with(src, "silk.rs", &opts);
+        assert_eq!(report.nodes, 1, "{report:#?}");
+        let rules: Vec<_> = report.findings.iter().map(|f| f.rule.as_str()).collect();
+        assert!(rules.contains(&"WL550"), "{report:#?}");
+        assert!(rules.contains(&"WL511"), "{report:#?}");
     }
 
     #[test]
