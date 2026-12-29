@@ -1789,3 +1789,245 @@ fn unwired_b_takes_type_of_a_while_wired_b_keeps_its_type_across_save_and_load()
     loaded.set_param(loaded_b, "value", Value::Int(2)).unwrap();
     assert!(matches!(loaded.request(loaded_wired, "result").unwrap(), Value::Int(7)));
 }
+
+fn build_failing_fanout(
+    wide: bool,
+    downstream_count: usize,
+) -> (Engine, NodeId, Vec<NodeId>, Arc<AtomicUsize>) {
+    let mut eng = Engine::new();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_c = runs.clone();
+    let fail_spec = NodeSpec::new("FailOnce").output("out", "int").param("fail", Role::Internal, true);
+    let fail = eng.add_node(
+        &fail_spec,
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            runs_c.fetch_add(1, Ordering::SeqCst);
+            if i.get("fail") == Some(&Value::Bool(true)) {
+                Err(KernelError::new("boom"))
+            } else {
+                out("out", Value::Int(42))
+            }
+        })),
+    );
+    eng.set_title(fail, "FailOnce").unwrap();
+    let mut down = Vec::with_capacity(downstream_count);
+    let mut prev = fail;
+    for k in 0..downstream_count {
+        let d = eng.add_node(
+            &NodeSpec::new("Pass")
+                .input("x", "int")
+                .output("out", "int")
+                .param("x", Role::Input, 1_i64),
+            Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
+        );
+        eng.set_title(d, &format!("D{k}")).unwrap();
+        let src = if wide { fail } else { prev };
+        eng.connect(src, "out", d, "x", true).unwrap();
+        down.push(d);
+        prev = d;
+    }
+    (eng, fail, down, runs)
+}
+
+#[test]
+fn a_failing_node_runs_once_for_chain_and_wide_graphs_across_all_paths() {
+    for wide in [false, true] {
+        let shape = if wide { "wide" } else { "chain" };
+
+        // 1. evaluate(last)
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        let last = *down.last().unwrap();
+        eng.evaluate(last).unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: evaluate(last)");
+        assert!(eng.node(fail).unwrap().is_dirty(), "{shape}: failed node stays dirty");
+        assert!(eng.node(last).unwrap().is_dirty(), "{shape}: blocked node stays dirty");
+        assert_eq!(eng.node(fail).unwrap().last_error().unwrap().message, "boom");
+        assert!(eng.node(last).unwrap().last_error().unwrap().upstream);
+
+        // 2. evaluate each node in order
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.evaluate(fail).unwrap();
+        for &d in &down {
+            eng.evaluate(d).unwrap();
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: evaluate each in order");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+
+        // 3. run(None) and a second run(None)
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.run(None);
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: first run(None)");
+        eng.run(None);
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "{shape}: second run(None) retries once more");
+
+        // Changing a setting of the failed node recovers the whole graph in one run.
+        eng.set_param(fail, "fail", Value::Bool(false)).unwrap();
+        eng.run(None);
+        assert_eq!(runs.load(Ordering::SeqCst), 3, "{shape}: recovery run");
+        for &d in &down {
+            assert_eq!(eng.node(d).unwrap().state(), NodeState::Normal, "{shape}: recovered");
+            assert_eq!(eng.node(d).unwrap().cache_entry("out").unwrap().value, Value::Int(42));
+            assert!(!eng.node(d).unwrap().is_dirty());
+        }
+
+        // 4. run_parallel(None, None) and with explicit threads
+        let (mut eng, _fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.run_parallel(None, None);
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: run_parallel(None, None)");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+
+        let (mut eng, _fail, down, runs) = build_failing_fanout(wide, 20);
+        eng.run_parallel(None, Some(4));
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: run_parallel(None, Some(4))");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+
+        // 5. Background path (prepare_live for each node in order)
+        let (mut eng, fail, down, runs) = build_failing_fanout(wide, 20);
+        let (tx, rx) = std::sync::mpsc::channel();
+        for id in std::iter::once(fail).chain(down.iter().copied()) {
+            let mut job = eng.prepare_live(id, tx.clone()).unwrap().unwrap();
+            std::thread::spawn(move || {
+                job.run();
+                job
+            })
+            .join()
+            .map(|job| {
+                while let Ok(frame) = rx.try_recv() {
+                    let _ = eng.apply_live(&frame);
+                }
+                eng.finish(job);
+            })
+            .unwrap();
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "{shape}: background prepare_live in order");
+        assert!(eng.node(down[19]).unwrap().last_error().unwrap().upstream);
+    }
+}
+
+#[test]
+fn failing_node_with_two_failing_inputs_and_recovery_edges() {
+    // 1. Two failing inputs feeding one node: each failing node runs once per graph run.
+    let mut eng = Engine::new();
+    let r1 = Arc::new(AtomicUsize::new(0));
+    let r2 = Arc::new(AtomicUsize::new(0));
+    let (r1c, r2c) = (r1.clone(), r2.clone());
+    let f1 = eng.add_node(
+        &NodeSpec::new("F1").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            r1c.fetch_add(1, Ordering::SeqCst);
+            Err(KernelError::new("f1 boom"))
+        })),
+    );
+    let f2 = eng.add_node(
+        &NodeSpec::new("F2").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            r2c.fetch_add(1, Ordering::SeqCst);
+            Err(KernelError::new("f2 boom"))
+        })),
+    );
+    let sink = eng.add_node(
+        &NodeSpec::new("Sink")
+            .input("a", "int")
+            .input("b", "int")
+            .output("out", "int")
+            .param("a", Role::Input, 1_i64)
+            .param("b", Role::Input, 2_i64),
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", Value::Int(0)))),
+    );
+    eng.connect(f1, "out", sink, "a", true).unwrap();
+    eng.connect(f2, "out", sink, "b", true).unwrap();
+
+    eng.run_parallel(None, None);
+    assert_eq!(r1.load(Ordering::SeqCst), 1);
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+    assert!(eng.node(sink).unwrap().last_error().unwrap().upstream);
+
+    // Re-evaluating sink directly does not re-run either failed input.
+    eng.evaluate(sink).unwrap();
+    assert_eq!(r1.load(Ordering::SeqCst), 1);
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+
+    // prepare_host pulling from the already-failed node does not re-run it.
+    let job = eng.prepare_host(sink, ValueMap::new(), "main", Some("host")).unwrap().unwrap();
+    eng.finish(job);
+    assert_eq!(r1.load(Ordering::SeqCst), 1);
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+
+    // prepare_labelled fails immediately with upstream error.
+    let mut manual_inputs = ValueMap::new();
+    manual_inputs.insert("a".into(), Value::Int(1));
+    manual_inputs.insert("b".into(), Value::Int(2));
+    let job = eng.prepare_labelled(sink, manual_inputs, Some("host")).unwrap().unwrap();
+    eng.finish(job);
+    assert!(eng.node(sink).unwrap().last_error().unwrap().upstream);
+
+    // Replacing the kernel clears the cached failure so the next pull runs it.
+    eng.node_mut(f1)
+        .unwrap()
+        .set_kernel(Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", Value::Int(10)))))
+        .unwrap();
+    assert!(eng.is_pullable(f1).unwrap());
+    assert_eq!(eng.request(f1, "out").unwrap(), Value::Int(10));
+
+    // 2. Cancelled is not failed: next pull runs it again.
+    let mut eng2 = Engine::new();
+    let cancel_runs = Arc::new(AtomicUsize::new(0));
+    let cc = cancel_runs.clone();
+    let csrc = eng2.add_node(
+        &NodeSpec::new("CancelOnce").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, ctx: &mut Context| {
+            let n = cc.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                ctx.cancel_flag().store(true, Ordering::Relaxed);
+                Err(KernelError::cancelled("cancelled"))
+            } else {
+                out("out", Value::Int(99))
+            }
+        })),
+    );
+    let cdown = eng2.add_node(
+        &NodeSpec::new("Down").input("x", "int").output("out", "int"),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
+    );
+    eng2.connect(csrc, "out", cdown, "x", true).unwrap();
+    eng2.evaluate(csrc).unwrap();
+    assert_eq!(cancel_runs.load(Ordering::SeqCst), 1);
+    assert!(eng2.is_pullable(csrc).unwrap(), "cancelled node stays pullable");
+    assert_eq!(eng2.request(cdown, "out").unwrap(), Value::Int(99));
+    assert_eq!(cancel_runs.load(Ordering::SeqCst), 2);
+
+    // 3. Detached failure caches failure so downstream pull does not re-run it.
+    let mut eng3 = Engine::new();
+    let det_runs = Arc::new(AtomicUsize::new(0));
+    let dc = det_runs.clone();
+    let det = eng3.add_node(
+        &NodeSpec::new("DetFail").output("out", "int"),
+        Box::new(FnKernel(move |_: &ValueMap, _: &mut Context| {
+            dc.fetch_add(1, Ordering::SeqCst);
+            Ok(KernelOutput::Detached { token: "tok-1".into() })
+        })),
+    );
+    let det_down = eng3.add_node(
+        &NodeSpec::new("DetDown")
+            .input("x", "int")
+            .output("out", "int")
+            .param("x", Role::Input, 1_i64),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["x"].clone()))),
+    );
+    eng3.connect(det, "out", det_down, "x", true).unwrap();
+    let mut job = eng3.prepare(det).unwrap().unwrap();
+    let run_gen = job.run_gen();
+    job.run();
+    eng3.finish(job);
+    assert_eq!(det_runs.load(Ordering::SeqCst), 1);
+    eng3.finish_detached(
+        det,
+        run_gen,
+        weave_core::node::DetachedOutcome::Failed { message: "remote boom".into(), traceback: None },
+    )
+    .unwrap();
+    assert!(!eng3.is_pullable(det).unwrap());
+    eng3.evaluate(det_down).unwrap();
+    assert_eq!(det_runs.load(Ordering::SeqCst), 1);
+    assert!(eng3.node(det_down).unwrap().last_error().unwrap().upstream);
+}

@@ -57,16 +57,33 @@ impl Effects {
                 node.rerun = true;
             }
         }
-        if node.dirty {
+        let cleared_failure = std::mem::take(&mut node.failed_unchanged);
+        if node.dirty && !cleared_failure {
             return;
         }
-        node.dirty = true;
-        self.emit(Event::Dirty(id));
+        if !node.dirty {
+            node.dirty = true;
+            self.emit(Event::Dirty(id));
+        }
         self.mark_downstream_dirty(topo, id);
     }
 
-    /// Dirty the whole downstream closure of `id` -- iteratively.
+    /// Dirty the whole downstream closure of `id` -- iteratively, and clear
+    /// cached failures so changed inputs or settings make failed nodes run
+    /// again on the next pull.
     pub(super) fn mark_downstream_dirty(&mut self, topo: &mut Topology, id: NodeId) {
+        self.mark_downstream_dirty_inner(topo, id, true);
+    }
+
+    /// As [`Effects::mark_downstream_dirty`], without clearing
+    /// `failed_unchanged` on already-failed nodes (used after a failure, so a
+    /// cycle or repeated failure cannot bounce a failed node back into being
+    /// pullable).
+    pub(super) fn mark_downstream_dirty_on_failure(&mut self, topo: &mut Topology, id: NodeId) {
+        self.mark_downstream_dirty_inner(topo, id, false);
+    }
+
+    fn mark_downstream_dirty_inner(&mut self, topo: &mut Topology, id: NodeId, clear_failure: bool) {
         let mut stack = vec![id];
         let mut seen = HashSet::from([id]);
         while let Some(node) = stack.pop() {
@@ -83,9 +100,16 @@ impl Effects {
                         d.rerun = true;
                     }
                 }
-                if !d.dirty {
-                    d.dirty = true;
-                    self.emit(Event::Dirty(downstream));
+                let cleared_failure = if clear_failure {
+                    std::mem::take(&mut d.failed_unchanged)
+                } else {
+                    false
+                };
+                if !d.dirty || cleared_failure {
+                    if !d.dirty {
+                        d.dirty = true;
+                        self.emit(Event::Dirty(downstream));
+                    }
                     stack.push(downstream);
                 }
             }
@@ -109,11 +133,14 @@ impl Effects {
                     continue;
                 }
                 let d = topo.n_mut(downstream);
+                let cleared_failure = std::mem::take(&mut d.failed_unchanged);
                 let turned = !d.dirty;
                 d.dirty = true;
                 visits.push((downstream, turned));
-                if turned {
-                    self.emit(Event::Dirty(downstream));
+                if turned || cleared_failure {
+                    if turned {
+                        self.emit(Event::Dirty(downstream));
+                    }
                     stack.push(downstream);
                 }
             }
@@ -168,6 +195,7 @@ impl Effects {
         }
         node.state = state;
         node.dirty = true;
+        node.failed_unchanged = false;
         self.emit(Event::Dirty(id));
         self.mark_downstream_dirty(topo, id);
         Ok(())

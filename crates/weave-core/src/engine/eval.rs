@@ -141,7 +141,7 @@ impl Evaluator {
     /// Whether a pull evaluates this node (`request_data`'s conditions).
     pub(super) fn pullable(&self, topo: &Topology, id: NodeId) -> bool {
         let n = topo.n(id);
-        if n.opaque || self.held.contains(&n.class_name) {
+        if n.opaque || n.failed_unchanged || self.held.contains(&n.class_name) {
             return false;
         }
         match n.state {
@@ -223,7 +223,9 @@ impl Evaluator {
         fx: &mut Effects,
         id: NodeId,
     ) -> Result<(), EngineError> {
-        ctx.topo.node_mut(id)?.dirty = true;
+        let node = ctx.topo.node_mut(id)?;
+        node.dirty = true;
+        node.failed_unchanged = false;
         let mut ctx = ctx.at_main();
         self.evaluate_in(&mut ctx, fx, id, None);
         Ok(())
@@ -487,7 +489,7 @@ impl Evaluator {
         } else {
             fx.reset_unwritten_displays(ctx.topo, id);
             fx.emit(Event::Failed(id));
-            fx.mark_downstream_dirty(ctx.topo, id);
+            fx.mark_downstream_dirty_on_failure(ctx.topo, id);
         }
     }
 
@@ -554,8 +556,11 @@ impl Evaluator {
         let output_names: Vec<String> = ctx.topo.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         // The run is over: it is no longer the node's current one, so a
         // second ending for this generation (or a stop) finds nothing.
-        ctx.topo.n_mut(id).detached = None;
-        ctx.topo.n_mut(id).inputs_changed = false;
+        let changed = {
+            let node = ctx.topo.n_mut(id);
+            node.detached = None;
+            std::mem::take(&mut node.inputs_changed) || node.rerun
+        };
 
         let (outputs, pulses, displays, state) = match outcome {
             DetachedOutcome::Complete { outputs, pulses, displays, state } => {
@@ -569,12 +574,15 @@ impl Evaluator {
                         node,
                         KernelError { message, traceback, payload: None, upstream: false, cancelled },
                     );
+                    if changed {
+                        node.failed_unchanged = false;
+                    }
                     node.computing = false;
                     node.dirty = true;
                 }
                 fx.reset_unwritten_displays(ctx.topo, id);
                 fx.emit(Event::Failed(id));
-                fx.mark_downstream_dirty(ctx.topo, id);
+                fx.mark_downstream_dirty_on_failure(ctx.topo, id);
                 return Ok(true);
             }
         };
@@ -602,6 +610,7 @@ impl Evaluator {
                 node.store.last_valid.insert(k, v);
             }
             node.last_error = None;
+            node.failed_unchanged = false;
             node.dirty = false;
             if let Some(state) = state
                 && let Some(k) = node.kernel.as_mut()
@@ -623,10 +632,11 @@ impl Evaluator {
         if failed_hook {
             fx.reset_unwritten_displays(ctx.topo, id);
             fx.emit(Event::Failed(id));
+            fx.mark_downstream_dirty_on_failure(ctx.topo, id);
         } else {
             fx.emit(Event::Evaluated(id));
+            fx.mark_downstream_dirty(ctx.topo, id);
         }
-        fx.mark_downstream_dirty(ctx.topo, id);
         Ok(true)
     }
 
@@ -645,6 +655,7 @@ impl Evaluator {
         node.inputs_changed = false;
         node.rerun = false;
         node.dirty = true;
+        node.failed_unchanged = false;
         node.cancel.store(true, Ordering::Relaxed);
         Ok(true)
     }
@@ -756,6 +767,7 @@ fn start_run(node: &mut Node, clear_inputs_changed: bool) -> Option<u64> {
     }
     node.run_gen = node.run_gen.wrapping_add(1);
     node.displays_written.clear();
+    node.failed_unchanged = false;
     node.cancel.store(false, Ordering::Relaxed);
     Some(node.run_gen)
 }
@@ -781,6 +793,7 @@ fn commit_result(node: &mut Node, normalized: Result<ValueMap, KernelError>) {
         node.store.last_valid.insert(k, v);
     }
     node.last_error = None;
+    node.failed_unchanged = false;
 }
 
 /// `_apply_passthrough`: name match, then index with a type check,
@@ -813,6 +826,7 @@ fn fail_node(node: &mut Node, error: KernelError) {
     for entry in node.cache.values_mut() {
         entry.valid = false;
     }
+    node.failed_unchanged = !error.cancelled && !node.rerun;
     node.last_error = Some(error);
     node.state = NodeState::Error;
 }

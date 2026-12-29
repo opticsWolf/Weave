@@ -90,6 +90,7 @@ impl<'a> ShapeSession<'a> {
     /// remain stay, and a view hears of it (`Event::Ports`).
     pub(super) fn edit_ports(&mut self, id: NodeId, (inputs, outputs): PortLists) -> Result<(), EngineError> {
         self.topo.set_ports(self.types, id, inputs, outputs)?;
+        self.topo.n_mut(id).failed_unchanged = false;
         self.fx.emit(Event::Ports(id));
         Ok(())
     }
@@ -195,6 +196,7 @@ impl<'a> ShapeSession<'a> {
         node.store.last_valid.retain(|k, _| new_out.contains_key(k));
         node.store.port_defaults.retain(|k, _| new_out.contains_key(k));
         node.gathered.retain(|k, _| new_in.contains_key(k) || node.store.params.contains_key(k));
+        node.failed_unchanged = false;
         if park {
             node.parked_wires.extend(parked);
         }

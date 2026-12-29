@@ -62,9 +62,19 @@ impl GraphRunner {
     ) {
         let mut ctx = ctx.at_main();
         let (order, _) = Self::closure_order(ctx.topo, roots);
+        // Asking to run the graph tries every dirty node in the closure at
+        // most once in this call: a node that fails sets `failed_unchanged`
+        // and is not pulled or run again for the rest of this call.
+        for &id in &order {
+            let n = ctx.topo.n_mut(id);
+            if n.dirty && !n.manual {
+                n.failed_unchanged = false;
+            }
+        }
+        let mut attempted: HashSet<NodeId> = HashSet::new();
         for id in order {
             let n = ctx.topo.n(id);
-            if n.dirty && !n.manual {
+            if n.dirty && !n.manual && !n.failed_unchanged && attempted.insert(id) {
                 eval.evaluate_in(&mut ctx, fx, id, None);
             }
         }
@@ -84,6 +94,12 @@ impl GraphRunner {
         if cyclic {
             return self.run(eval, fx, ctx, roots);
         }
+        for &id in &order {
+            let n = ctx.topo.n_mut(id);
+            if n.dirty && !n.manual {
+                n.failed_unchanged = false;
+            }
+        }
         let pending: Vec<NodeId> =
             order.into_iter().filter(|&id| ctx.topo.n(id).dirty && !ctx.topo.n(id).manual).collect();
         let members: HashSet<NodeId> = pending.iter().copied().collect();
@@ -96,6 +112,7 @@ impl GraphRunner {
                 let n = ctx.topo.n(id);
                 if n.dirty
                     && !n.manual
+                    && !n.failed_unchanged
                     && let Some(job) = eval.prepare_in(ctx, fx, id, None)
                 {
                     jobs.push(job);
