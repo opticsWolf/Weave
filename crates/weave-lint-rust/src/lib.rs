@@ -52,6 +52,7 @@ mod allow;
 mod index;
 mod macros;
 mod pattern;
+mod type_check;
 mod walk;
 mod wl518;
 mod wl519;
@@ -81,6 +82,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ),
     ("WL551", "warning", "error or status text uses words from another language or runtime"),
     ("WL552", "warning", "invalid or unused weave-lint allow comment"),
+    ("WL559", "warning", "a type name is registered by two different types or crates"),
 ];
 
 /// Options controlling a tier-3 lint run.
@@ -820,7 +822,9 @@ fn scan_parsed_files(
 
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
     }
-    let out = dedup_shared_findings(out);
+    let regs = type_check::collect_type_regs(if plugin.is_empty() { "crate" } else { plugin }, files);
+    let mut out = dedup_shared_findings(out);
+    out.extend(type_check::check_duplicate_type_regs(&regs, plugin));
     let nodes = if !registered.is_empty() || !unregistered_nodes.is_empty() {
         registered.len() + unregistered_nodes.len()
     } else {
@@ -943,6 +947,15 @@ pub fn sources(dir: &Path) -> Vec<PathBuf> {
 /// Weave's rules over every file of the crate at *dir* using *opts*, returning
 /// the node count, allowed count, and findings (including `WL509` when no node was found).
 pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
+    let label = type_check::crate_label(dir);
+    lint_crate_report_inner(dir, &label, opts).0
+}
+
+fn lint_crate_report_inner(
+    dir: &Path,
+    crate_label: &str,
+    opts: &Options,
+) -> (CrateReport, Vec<type_check::TypeReg>) {
     let plugin = opts.plugin.as_str();
     let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
     let mut parsed: Vec<(String, Vec<String>, syn::File)> = Vec::new();
@@ -970,6 +983,7 @@ pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
             }
         }
     }
+    let regs = type_check::collect_type_regs(crate_label, &parsed);
     let mut report = scan_parsed_files(&parsed, &file_sources, opts);
     report.findings.splice(0..0, parse_errors);
     if report.nodes == 0 {
@@ -991,18 +1005,24 @@ pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
             ),
         });
     }
-    report
+    (report, regs)
 }
 
 /// Weave's rules over every file of every crate directory in *dirs*, combining
 /// their node counts, allowed counts, and findings into one report.
 pub fn lint_crates_report_with(dirs: &[PathBuf], opts: &Options) -> CrateReport {
     let mut total = CrateReport { nodes: 0, allowed: 0, findings: Vec::new() };
+    let mut all_regs = Vec::new();
     for dir in dirs {
-        let report = lint_crate_report_with(dir, opts);
+        let label = type_check::crate_label(dir);
+        let (report, regs) = lint_crate_report_inner(dir, &label, opts);
         total.nodes += report.nodes;
         total.allowed += report.allowed;
         total.findings.extend(report.findings);
+        all_regs.extend(regs);
+    }
+    if dirs.len() > 1 {
+        total.findings.extend(type_check::check_duplicate_type_regs(&all_regs, &opts.plugin));
     }
     total
 }
@@ -2229,6 +2249,51 @@ impl Kernel for NodeB {
         assert_eq!(report.nodes, 2, "{report:#?}");
         let kinds: Vec<_> = report.findings.iter().filter_map(|f| f.kind.as_deref()).collect();
         assert_eq!(kinds, ["NodeA", "NodeB"], "{report:#?}");
+    }
+
+    #[test]
+    fn wl559_flags_duplicate_opaque_type_name_across_crates() {
+        let base = std::env::temp_dir().join(format!("weave-lint-rust-wl559-{}", std::process::id()));
+        let dir_a = base.join("crate_a");
+        let dir_b = base.join("crate_b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(dir_a.join("src")).unwrap();
+        std::fs::create_dir_all(dir_b.join("src")).unwrap();
+        std::fs::write(
+            dir_a.join("src/lib.rs"),
+            r#"
+pub struct TableA;
+impl Opaque for TableA {
+    fn type_name(&self) -> String { "DataFrame".into() }
+}
+impl Kernel for TableA {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir_b.join("src/lib.rs"),
+            r#"
+pub struct TableB;
+impl Opaque for TableB {
+    fn type_name(&self) -> String { "dataframe".into() }
+}
+impl Kernel for TableB {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        let report = lint_crates_report_with(&[dir_a, dir_b], &Options::default());
+        let _ = std::fs::remove_dir_all(&base);
+        let hits: Vec<_> = report.findings.iter().filter(|f| f.rule == "WL559").collect();
+        assert_eq!(hits.len(), 1, "{report:#?}");
+        assert!(hits[0].message.contains("crate_a::TableA"), "{hits:?}");
     }
 
     #[test]

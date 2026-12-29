@@ -99,6 +99,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
+    (
+        "WL139",
+        Severity::Warning,
+        "a port type name is registered by two different owners or crates",
+    ),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL131", Severity::Warning, "a control view with an unknown format, part, shape or property"),
     ("WL132", Severity::Error, "a control view that names a missing control, or one of the wrong kind"),
@@ -1456,6 +1461,40 @@ pub fn check_docs(decls: &[Declaration], baseline: &J, opts: &Options) -> Result
     Ok(findings)
 }
 
+/// Check `(owner, type_name)` registrations for duplicate port type names
+/// across crates or declarations (case-insensitive, `WL139`).
+pub fn check_duplicate_type_names(registrations: &[(String, String)], opts: &Options) -> Vec<Finding> {
+    let mut seen: HashMap<String, (&str, &str)> = HashMap::new();
+    let mut out = Vec::new();
+    for (owner, name) in registrations {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(&(first_owner, first_name)) = seen.get(&key) {
+            if first_owner != owner {
+                out.push(Finding {
+                    rule: "WL139".into(),
+                    severity: Severity::Warning,
+                    plugin: opts.plugin.clone(),
+                    kind: owner.clone(),
+                    location: format!("types.{name}"),
+                    message: format!(
+                        "type name {name:?} is already registered by {first_owner} (as {first_name:?})"
+                    ),
+                    fix: Some(
+                        "use a distinct type name or reuse the existing shared type so nodes do not connect and reject each other's values"
+                            .into(),
+                    ),
+                });
+            }
+        } else {
+            seen.insert(key, (owner.as_str(), name.as_str()));
+        }
+    }
+    out
+}
+
 /// Check a set of declarations: each one, each kind once, and each shown name once.
 pub fn lint_all(decls: &[Declaration], opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -2392,6 +2431,33 @@ mod tests {
 
         d.meta.subclass = Some("Text".into());
         assert!(lint(&d, &opts).is_empty());
+    }
+
+    #[test]
+    fn wl139_flags_duplicate_type_names_across_owners() {
+        let dup = check_duplicate_type_names(
+            &[
+                ("weave-core".into(), "DataFrame".into()),
+                ("my-plugin".into(), "dataframe".into()),
+            ],
+            &Options::default(),
+        );
+        assert_eq!(dup.len(), 1, "{dup:#?}");
+        assert_eq!(dup[0].rule, "WL139");
+        assert_eq!(dup[0].severity, Severity::Warning);
+
+        // Same owner re-registering idempotently or distinct names -> clean.
+        assert!(
+            check_duplicate_type_names(
+                &[
+                    ("weave-core".into(), "DataFrame".into()),
+                    ("weave-core".into(), "DataFrame".into()),
+                    ("my-plugin".into(), "CustomTable".into()),
+                ],
+                &Options::default(),
+            )
+            .is_empty()
+        );
     }
 
     #[test]
