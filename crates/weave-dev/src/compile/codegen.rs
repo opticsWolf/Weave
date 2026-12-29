@@ -325,6 +325,7 @@ fn suite_deps(ws: &Path) -> Vec<(Suite, String)> {
         (Suite::Stdlib, format!("weave-stdlib = {{ path = \"{ws}/crates/weave-stdlib\" }}")),
         (Suite::Array, format!("weave-nodes-array = {{ path = \"{ws}/crates/weave-nodes-array\" }}")),
         (Suite::Table, format!("weave-nodes-table = {{ path = \"{ws}/crates/weave-nodes-table\" }}")),
+        (Suite::Search, format!("weave-nodes-search = {{ path = \"{ws}/crates/weave-nodes-search\" }}")),
         (Suite::Veil, format!("veil-kernels = {{ path = \"{ws}/plugins/veil-kernels\" }}")),
     ]
 }
@@ -344,6 +345,9 @@ fn engine_run_source(plan: &CompilePlan) -> Result<String, String> {
     }
     if suites.contains(&Suite::Table) {
         catalog.push_str("    weave_nodes_table::register(&mut catalog);\n");
+    }
+    if suites.contains(&Suite::Search) {
+        catalog.push_str("    weave_nodes_search::register(&mut catalog);\n");
     }
     if suites.contains(&Suite::Veil) {
         catalog.push_str("    for entry in veil_kernels::entries() {\n        catalog.add(entry);\n    }\n");
@@ -2107,6 +2111,9 @@ pub fn catalog_for(plan: &CompilePlan) -> Catalog {
     }
     if suites.contains(&Suite::Table) {
         weave_nodes_table::register(&mut catalog);
+    }
+    if suites.contains(&Suite::Search) {
+        weave_nodes_search::register(&mut catalog);
     }
     if suites.contains(&Suite::Veil) {
         for entry in veil_kernels::entries() {

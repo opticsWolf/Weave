@@ -7,6 +7,10 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["search-nodes"]
+search-nodes = ["dep:weave-nodes-search"]
+
 [dependencies]
 weave-core = { path = "../weave-core" }
 weave-component = { path = "../weave-component" }
@@ -16,6 +20,7 @@ weave-component = { path = "../weave-component" }
 weave-stdlib = { path = "../weave-stdlib" }
 weave-nodes-array = { path = "../weave-nodes-array" }
 weave-nodes-table = { path = "../weave-nodes-table" }
+weave-nodes-search = { path = "../weave-nodes-search", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 

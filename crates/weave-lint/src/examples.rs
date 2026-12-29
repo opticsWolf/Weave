@@ -24,11 +24,13 @@ use weave_core::value::{Value, ValueMap};
 use crate::{Finding, Options, Severity};
 
 /// A catalog with all bundled native kernels: the standard library, the
-/// array suite and the table suite.
+/// array, table, and search suites.
 pub fn bundled_catalog() -> Catalog {
     let mut catalog = weave_stdlib::catalog();
     weave_nodes_array::register(&mut catalog);
     weave_nodes_table::register(&mut catalog);
+    #[cfg(feature = "search-nodes")]
+    weave_nodes_search::register(&mut catalog);
     catalog
 }
 

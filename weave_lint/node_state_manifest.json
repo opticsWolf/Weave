@@ -211,6 +211,11 @@
    "state_api": 2,
    "suite": "weave.library.type_adapter"
   },
+  "DocumentSearch": {
+   "declaration_signature": "sha256:0957e429ce290cf6e162aac788771036d87124d22e83a2bd2588a985418e8a57",
+   "state_api": 1,
+   "suite": "weave_nodes_search"
+  },
   "EmbedderLoaderNode": {
    "file": "weave/plugins/silk/nodes/embedder_loader.py",
    "signature": "sha256:8609c31864657d20e3a9f1b8a6be5d28d694ce8af520e9ab28fce15b4ffe7db2",

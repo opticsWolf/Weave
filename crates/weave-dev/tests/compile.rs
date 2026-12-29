@@ -584,6 +584,30 @@ fn an_unused_suite_is_not_linked() {
     assert_eq!(plan.suites.iter().copied().collect::<Vec<_>>(), [Suite::Core, Suite::Stdlib]);
 }
 
+#[test]
+fn document_search_links_search_suite_and_marks_fs() {
+    let tmp = TempDir::new("doc-search");
+    let graph = Graph::new()
+        .node(Node::new("n_q", "TextInput"))
+        .node(Node::new("n_ds", "DocumentSearch"))
+        .node(Node::new("n_out", "GenericDisplay"))
+        .mirror("n_out")
+        .wire("n_q", "text", "n_ds", "query")
+        .wire("n_ds", "passages", "n_out", "data");
+    let path = tmp.write("search.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::App)).expect("DocumentSearch compiles in an app");
+    assert!(plan.suites.contains(&Suite::Search), "{:?}", plan.suites);
+    assert!(plan.needs_fs, "DocumentSearch reads files and writes the search index");
+    let emitted = tmp.path().join("emitted");
+    weave_dev::compile::compile(&CompileOptions {
+        emit_project: Some(emitted.clone()),
+        ..options(&path, CompileTarget::Exe)
+    })
+    .expect("DocumentSearch emits a compilable project");
+    let manifest = fs::read_to_string(emitted.join("Cargo.toml")).unwrap();
+    assert!(manifest.contains("weave-nodes-search"), "{manifest}");
+}
+
 // --- 9. cycles ---------------------------------------------------------------
 
 #[test]

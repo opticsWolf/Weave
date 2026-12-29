@@ -2031,6 +2031,7 @@ impl SilkKernel for SilkAdd {
             "crates/weave-stdlib",
             "crates/weave-nodes-array",
             "crates/weave-nodes-table",
+            "crates/weave-nodes-search",
             "crates/weave-provider",
         ] {
             let report = lint_crate_report(&root.join(rel), rel);

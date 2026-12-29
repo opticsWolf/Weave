@@ -17,7 +17,7 @@ rust-version.workspace = true
 default = []
 # The whole set a native host serves, as one switch: the standard library, the
 # array and table suites and the WASM Function node.
-full-catalog = ["stdlib", "array-nodes", "table-nodes", "wasm-fn"]
+full-catalog = ["stdlib", "array-nodes", "table-nodes", "search-nodes", "wasm-fn"]
 # The native sessions' catalog holds the standard library (weave-stdlib);
 # without it, only the core's kernels.
 stdlib = ["dep:weave-stdlib"]
@@ -25,6 +25,8 @@ stdlib = ["dep:weave-stdlib"]
 array-nodes = ["stdlib", "dep:weave-nodes-array"]
 # ... the table suite (weave-nodes-table: Excel Reader, Excel Writer, Table View),
 table-nodes = ["stdlib", "dep:weave-nodes-table"]
+# ... the document search suite (weave-nodes-search: Document Search on tantivy),
+search-nodes = ["stdlib", "dep:weave-nodes-search"]
 # ... and the WASM Function node (weave-fn 1.0 components, on wasmtime).
 wasm-fn = ["dep:weave-provider", "weave-provider/wasm"]
 # NativeSession::with_plugins: plugin sets in a Rust-only Weave (native
@@ -38,6 +40,7 @@ weave-contracts = { path = "../weave-contracts" }
 weave-stdlib = { path = "../weave-stdlib", optional = true }
 weave-nodes-array = { path = "../weave-nodes-array", optional = true }
 weave-nodes-table = { path = "../weave-nodes-table", optional = true }
+weave-nodes-search = { path = "../weave-nodes-search", optional = true }
 weave-plugin = { path = "../weave-plugin", optional = true }
 weave-provider = { path = "../weave-provider", optional = true, default-features = false }
 indexmap.workspace = true

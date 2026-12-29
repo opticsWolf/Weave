@@ -27,7 +27,7 @@ Saved graphs may break. There are no aliases for old names and no migration.
 | Excel | Stays on calamine and rust_xlsxwriter. |
 | Errors | A node that fails returns an error. It never returns a made-up value. |
 | Tables | Weave's own code, not Polars (measured, see B1). |
-| Names of port types | Integer and Float, not Int and Number. Any, not Generic. |
+| Names of port types | Integer and Float, not Int and Number. Any, not Generic. Table, not DataFrame. |
 
 ---
 
@@ -292,7 +292,7 @@ an error.
 | Task | Nodes | Class |
 |---|---|---|
 | **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
-| **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table | Table |
+| **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
 | **T2** | The names of port types in the window, in messages and in the documentation | – |
 | **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
 | **F1** | Document Search with a saved tantivy index | Search |
@@ -308,8 +308,8 @@ libraries and over seven minutes to a clean release build.
 - A number field that knows integers from floats. Until then a whole number typed into
   Math's B field takes the type of A (decided in A1).
 - A line in the window's status bar that says how many nodes failed, and goes to the first.
-- Lace's own Markdown view needs the same check against malformed frontmatter: `yaml-peg`
-  1.0.9 loops forever on an unclosed quote. Weave has the check since M1.
+- Lace 0.5.10 has the check against malformed frontmatter itself (`yaml-peg` 1.0.9 loops
+  forever on an unclosed quote). Weave's own copy can go once Weave uses that version.
 
 Date and time nodes, image nodes, branches that are not computed, tables as plugin
 inputs and outputs.
@@ -394,3 +394,4 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | Text into a list input, a dictionary into a list or text input: connects and arrives unchanged, so strict nodes refuse it | L3 |
 | coordinator | missed problem | – | A checkbox shows its name twice, as label and as text ("Trim Parts" in Split Text) | L3 |
 | coordinator | missed problem | – | A status line without the label "Status" that the other nodes have (Logic nodes), and labels in Title Case beside labels in sentence case | L3 |
+| F1 | missed problem | – | Two crates give their own type the same type name ("DataFrame"), so nodes connect but refuse each other's value | L3 |

@@ -18,6 +18,7 @@ fn declaration_files() -> Vec<PathBuf> {
         "crates/weave-nodes-array/declarations",
         "crates/weave-stdlib/declarations",
         "crates/weave-nodes-table/declarations",
+        "crates/weave-nodes-search/declarations",
     ] {
         for entry in std::fs::read_dir(root().join(dir)).unwrap() {
             let path = entry.unwrap().path();
@@ -42,7 +43,7 @@ fn bundled_declarations_pass_tier1_tier2_and_the_docs_ratchet() {
         let text = std::fs::read_to_string(&path).unwrap();
         decls.extend(parse_declarations(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
     }
-    assert_eq!(decls.len(), 116, "the bundled declaration set");
+    assert_eq!(decls.len(), 117, "the bundled declaration set");
     let classes_text = std::fs::read_to_string(root().join("weave_lint/node_classes.json")).unwrap();
     let classes_value: serde_json::Value = serde_json::from_str(&classes_text).unwrap();
     let classes = parse_classes(&classes_value).unwrap();

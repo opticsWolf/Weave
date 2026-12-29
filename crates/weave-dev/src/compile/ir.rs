@@ -57,6 +57,7 @@ pub enum Suite {
     Stdlib,
     Array,
     Table,
+    Search,
     Veil,
 }
 

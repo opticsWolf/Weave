@@ -26,6 +26,21 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   above 1,000,000 bins), heatmaps (averaged only along sides above 100 cells, preserving real
   coordinate centres), and box plots (up to 200 groups and 500 outermost outliers per group).
 
+### Document Search
+
+- Added **Document Search** (`DocumentSearch`, Search / Documents) in a new crate
+  `crates/weave-nodes-search` behind the `search-nodes` feature (included in `full-catalog`):
+  splits text documents (`txt`, `md`, code, `csv`, `json`, `html` as text) into overlapping
+  passages with Markdown headings as titles and 1-based starting line numbers, tokenizes
+  non-space scripts (Chinese, Japanese, Korean) with unigrams and bigrams, supports words,
+  `"exact phrases"`, `-exclusions`, `All words` / `Any word`, and 18 word-ending languages
+  (default English, or Off). Saves incremental tantivy indexes under `~/.weave/search-index/`
+  (512 MiB LRU cap; wire-supplied `documents` stay in memory only), handles concurrent writer
+  locks gracefully, and supports **Rebuild index**.
+- Extracted shared file-walking, glob-filtering, encoding detection, binary check, and
+  cancellation helpers into `weave_stdlib::file_scan`, reused by both **Find in Files** and
+  **Document Search**.
+
 ### Science and signal nodes
 
 - Added seven built-in 1-D nodes in `crates/weave-nodes-array`:

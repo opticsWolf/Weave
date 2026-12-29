@@ -44,7 +44,7 @@ mod native {
     use std::collections::BTreeSet;
     use std::fs::File;
     use std::io::{self, Cursor, Read};
-    use std::path::{Component, Path, PathBuf};
+    use std::path::PathBuf;
     use std::rc::Rc;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,22 +52,22 @@ mod native {
 
     use encoding_rs::{UTF_16BE, UTF_16LE, WINDOWS_1252};
     use encoding_rs_io::DecodeReaderBytesBuilder;
-    use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
     use grep_matcher::{LineTerminator, Matcher};
     use grep_regex::{RegexMatcher, RegexMatcherBuilder};
     use grep_searcher::{BinaryDetection, SearcherBuilder, Sink, SinkContext, SinkFinish, SinkMatch};
-    use ignore::WalkBuilder;
     use rayon::prelude::*;
     use weave_core::budget;
     use weave_core::node::{Context, KernelError, KernelOutput};
     use weave_core::value::{Value, ValueMap};
 
+    use crate::file_scan::{
+        CancelReader, Candidate, DetectedEncoding, PROBE_BYTES, PatternSet, ReaderStop, ScanOptions,
+        clean_path, coerce_paths, collect_candidates as scan_candidates, detect_encoding, parse_glob_list,
+    };
     use crate::{get, out, py};
 
     /// Minimum interval between live progress/status updates.
     const UPDATE_INTERVAL: Duration = Duration::from_millis(50);
-    /// Probe size for BOM and early NUL detection.
-    const PROBE_BYTES: usize = 8192;
     /// Maximum characters kept in a single line snippet (match or passage).
     const MAX_LINE_SNIPPET_CHARS: usize = 300;
     /// Maximum characters kept in the `match` field of a hit dictionary.
@@ -93,27 +93,6 @@ mod native {
         Regex,
     }
 
-    /// Compiled glob rules matching both files (including everything under a
-    /// matching folder) and directories (so excluded folders can be pruned
-    /// before walking them).
-    #[derive(Clone, Debug)]
-    struct PatternSet {
-        files: GlobSet,
-        dirs: GlobSet,
-    }
-
-    impl PatternSet {
-        fn matches_file(&self, rel: &Path) -> bool {
-            let norm = normalize_rel_str(rel);
-            self.files.is_match(norm.as_ref())
-        }
-
-        fn matches_dir(&self, rel: &Path) -> bool {
-            let norm = normalize_rel_str(rel);
-            self.dirs.is_match(norm.as_ref())
-        }
-    }
-
     struct SearchConfig {
         query: String,
         mode: SearchMode,
@@ -135,13 +114,6 @@ mod native {
         NoFiles,
         EmptyQuery,
         Ready(Box<SearchConfig>),
-    }
-
-    #[derive(Clone, Debug)]
-    struct Candidate {
-        path: PathBuf,
-        display: String,
-        dedup_key: String,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,189 +143,6 @@ mod native {
         Cancelled,
         Skipped { reason: SkipReason, path: String, detail: Option<String> },
         Searched { hits: Vec<Hit>, passage_lines: Vec<PassageLine>, found_extra: bool },
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum ReaderStop {
-        None,
-        Cancelled,
-        Binary,
-        InvalidUtf8,
-    }
-
-    /// Streams bytes from `inner` while checking cancellation, NUL bytes (for
-    /// binary detection), and optionally incremental UTF-8 validity across
-    /// chunk boundaries.
-    struct CancelReader<R> {
-        inner: R,
-        cancel: Arc<AtomicBool>,
-        check_binary: bool,
-        check_utf8: bool,
-        stop: Rc<Cell<ReaderStop>>,
-        utf8_pending: [u8; 4],
-        utf8_pending_len: usize,
-    }
-
-    impl<R: Read> CancelReader<R> {
-        fn new(
-            inner: R,
-            cancel: Arc<AtomicBool>,
-            check_binary: bool,
-            check_utf8: bool,
-            stop: Rc<Cell<ReaderStop>>,
-        ) -> Self {
-            Self { inner, cancel, check_binary, check_utf8, stop, utf8_pending: [0; 4], utf8_pending_len: 0 }
-        }
-
-        fn validate_utf8(&mut self, chunk: &[u8]) -> bool {
-            let mut rest = chunk;
-            if self.utf8_pending_len > 0 {
-                let take = (4 - self.utf8_pending_len).min(rest.len());
-                let mut combined = [0u8; 8];
-                combined[..self.utf8_pending_len]
-                    .copy_from_slice(&self.utf8_pending[..self.utf8_pending_len]);
-                combined[self.utf8_pending_len..self.utf8_pending_len + take].copy_from_slice(&rest[..take]);
-                let total = self.utf8_pending_len + take;
-                match std::str::from_utf8(&combined[..total]) {
-                    Ok(_) => {
-                        self.utf8_pending_len = 0;
-                        rest = &rest[take..];
-                    }
-                    Err(e) => {
-                        if e.error_len().is_some() {
-                            return false;
-                        }
-                        let valid = e.valid_up_to();
-                        if valid == 0 {
-                            if total > 3 {
-                                return false;
-                            }
-                            self.utf8_pending[..total].copy_from_slice(&combined[..total]);
-                            self.utf8_pending_len = total;
-                            return true;
-                        }
-                        let consumed_from_rest = valid.saturating_sub(self.utf8_pending_len);
-                        self.utf8_pending_len = 0;
-                        rest = &rest[consumed_from_rest..];
-                    }
-                }
-            }
-            match std::str::from_utf8(rest) {
-                Ok(_) => {
-                    self.utf8_pending_len = 0;
-                    true
-                }
-                Err(e) => {
-                    if e.error_len().is_some() {
-                        false
-                    } else {
-                        let tail = &rest[e.valid_up_to()..];
-                        if tail.len() > 3 {
-                            return false;
-                        }
-                        self.utf8_pending[..tail.len()].copy_from_slice(tail);
-                        self.utf8_pending_len = tail.len();
-                        true
-                    }
-                }
-            }
-        }
-    }
-
-    impl<R: Read> Read for CancelReader<R> {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            // Use ErrorKind::Other (not Interrupted) so readers do not retry.
-            if self.cancel.load(Ordering::Relaxed) {
-                self.stop.set(ReaderStop::Cancelled);
-                return Err(io::Error::other("search cancelled"));
-            }
-            let n = self.inner.read(buf)?;
-            if n == 0 {
-                if self.check_utf8 && self.utf8_pending_len > 0 {
-                    self.stop.set(ReaderStop::InvalidUtf8);
-                    return Err(io::Error::other("invalid utf-8"));
-                }
-                return Ok(0);
-            }
-            let chunk = &buf[..n];
-            if self.check_binary && chunk.contains(&0) {
-                self.stop.set(ReaderStop::Binary);
-                return Err(io::Error::other("binary file"));
-            }
-            if self.check_utf8 && !self.validate_utf8(chunk) {
-                self.stop.set(ReaderStop::InvalidUtf8);
-                return Err(io::Error::other("invalid utf-8"));
-            }
-            Ok(n)
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum DetectedEncoding {
-        Utf8 { skip_bom: usize },
-        Utf16Le,
-        Utf16Be,
-        Binary,
-    }
-
-    fn detect_encoding(probe: &[u8]) -> DetectedEncoding {
-        if probe.starts_with(&[0xFF, 0xFE]) {
-            DetectedEncoding::Utf16Le
-        } else if probe.starts_with(&[0xFE, 0xFF]) {
-            DetectedEncoding::Utf16Be
-        } else if probe.starts_with(&[0xEF, 0xBB, 0xBF]) {
-            if probe[3..].contains(&0) {
-                DetectedEncoding::Binary
-            } else {
-                DetectedEncoding::Utf8 { skip_bom: 3 }
-            }
-        } else if probe.contains(&0) {
-            DetectedEncoding::Binary
-        } else {
-            DetectedEncoding::Utf8 { skip_bom: 0 }
-        }
-    }
-
-    /// Lexically cleans a path to an absolute path with the OS separator,
-    /// collapsing `.` and `..` without following symbolic links.
-    fn clean_path(path: &Path) -> PathBuf {
-        let abs = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
-        };
-        let mut out = PathBuf::new();
-        for comp in abs.components() {
-            match comp {
-                Component::Prefix(p) => out.push(p.as_os_str()),
-                Component::RootDir => out.push(comp.as_os_str()),
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    if matches!(out.components().next_back(), Some(Component::Normal(_))) {
-                        out.pop();
-                    }
-                }
-                Component::Normal(part) => out.push(part),
-            }
-        }
-        out
-    }
-
-    fn path_dedup_key(cleaned: &Path) -> String {
-        let s = cleaned.to_string_lossy();
-        #[cfg(windows)]
-        {
-            s.to_lowercase()
-        }
-        #[cfg(not(windows))]
-        {
-            s.into_owned()
-        }
-    }
-
-    fn normalize_rel_str(rel: &Path) -> std::borrow::Cow<'_, str> {
-        let raw = rel.to_string_lossy();
-        if raw.contains('\\') { std::borrow::Cow::Owned(raw.replace('\\', "/")) } else { raw }
     }
 
     fn strip_line_ending(bytes: &[u8]) -> &[u8] {
@@ -941,175 +730,6 @@ mod native {
         out
     }
 
-    /// Splits a pattern list on commas outside `{}` brace groups and `[]`
-    /// character classes.
-    fn split_pattern_list(raw: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut cur = String::new();
-        let mut brace_depth = 0usize;
-        let mut in_bracket = false;
-        let mut bracket_just_opened = false;
-        let mut bracket_negated = false;
-        let mut escaped = false;
-
-        for ch in raw.chars() {
-            if escaped {
-                cur.push(ch);
-                escaped = false;
-                continue;
-            }
-            match ch {
-                '\\' => {
-                    cur.push(ch);
-                    if !cfg!(windows) {
-                        escaped = true;
-                    }
-                }
-                '[' if !in_bracket => {
-                    in_bracket = true;
-                    bracket_just_opened = true;
-                    bracket_negated = false;
-                    cur.push(ch);
-                }
-                '!' | '^' if in_bracket && bracket_just_opened && !bracket_negated => {
-                    bracket_negated = true;
-                    cur.push(ch);
-                }
-                ']' if in_bracket && !bracket_just_opened => {
-                    in_bracket = false;
-                    cur.push(ch);
-                }
-                '{' if !in_bracket => {
-                    brace_depth += 1;
-                    cur.push(ch);
-                }
-                '}' if !in_bracket => {
-                    brace_depth = brace_depth.saturating_sub(1);
-                    cur.push(ch);
-                }
-                ',' if !in_bracket && brace_depth == 0 => {
-                    let trimmed = cur.trim();
-                    if !trimmed.is_empty() {
-                        out.push(trimmed.to_string());
-                    }
-                    cur.clear();
-                }
-                _ => {
-                    if in_bracket {
-                        bracket_just_opened = false;
-                    }
-                    cur.push(ch);
-                }
-            }
-            if in_bracket && ch != '[' && ch != '!' && ch != '^' {
-                bracket_just_opened = false;
-            }
-        }
-        let trimmed = cur.trim();
-        if !trimmed.is_empty() {
-            out.push(trimmed.to_string());
-        }
-        out
-    }
-
-    fn add_glob(builder: &mut GlobSetBuilder, pat: &str, label: &str, orig: &str) -> Result<(), KernelError> {
-        let glob = GlobBuilder::new(pat)
-            .case_insensitive(cfg!(windows))
-            .literal_separator(true)
-            .build()
-            .map_err(|e| KernelError::new(format!("Invalid {label} pattern '{orig}': {e}")))?;
-        builder.add(glob);
-        Ok(())
-    }
-
-    fn parse_glob_list(raw: &str, label: &str) -> Result<Option<PatternSet>, KernelError> {
-        let parts = split_pattern_list(raw);
-        if parts.is_empty() {
-            return Ok(None);
-        }
-        let mut files = GlobSetBuilder::new();
-        let mut dirs = GlobSetBuilder::new();
-        let mut added = 0usize;
-
-        for orig in &parts {
-            let mut pat = orig.replace('\\', "/");
-            while let Some(rest) = pat.strip_prefix("./") {
-                pat = rest.to_string();
-            }
-            let dir_only = pat.ends_with('/');
-            let pat = pat.trim_end_matches('/');
-            let had_leading_slash = pat.starts_with('/');
-            let pat = pat.trim_start_matches('/');
-            if pat.is_empty() {
-                continue;
-            }
-            let anchored = had_leading_slash || pat.contains('/');
-            added += 1;
-
-            if anchored {
-                add_glob(&mut dirs, pat, label, orig)?;
-                if !dir_only {
-                    add_glob(&mut files, pat, label, orig)?;
-                }
-                add_glob(&mut files, &format!("{pat}/**"), label, orig)?;
-            } else {
-                add_glob(&mut dirs, pat, label, orig)?;
-                add_glob(&mut dirs, &format!("**/{pat}"), label, orig)?;
-                if !dir_only {
-                    add_glob(&mut files, pat, label, orig)?;
-                    add_glob(&mut files, &format!("**/{pat}"), label, orig)?;
-                }
-                add_glob(&mut files, &format!("{pat}/**"), label, orig)?;
-                add_glob(&mut files, &format!("**/{pat}/**"), label, orig)?;
-            }
-        }
-
-        if added == 0 {
-            return Ok(None);
-        }
-        Ok(Some(PatternSet {
-            files: files.build().map_err(|e| KernelError::new(format!("Invalid {label} patterns: {e}")))?,
-            dirs: dirs.build().map_err(|e| KernelError::new(format!("Invalid {label} patterns: {e}")))?,
-        }))
-    }
-
-    fn passes_filters(rel: &Path, cfg: &SearchConfig) -> bool {
-        if let Some(inc) = &cfg.include
-            && !inc.matches_file(rel)
-        {
-            return false;
-        }
-        if let Some(exc) = &cfg.exclude
-            && exc.matches_file(rel)
-        {
-            return false;
-        }
-        true
-    }
-
-    fn coerce_paths(v: &Value) -> Vec<String> {
-        match v {
-            Value::None => Vec::new(),
-            Value::List(list) => list
-                .iter()
-                .map(|item| match item {
-                    Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
-                    other => py::str(other),
-                })
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
-            Value::Bytes(b) => {
-                let s = String::from_utf8_lossy(b).trim().to_string();
-                if s.is_empty() { Vec::new() } else { vec![s] }
-            }
-            other => {
-                let s = py::str(other).trim().to_string();
-                if s.is_empty() { Vec::new() } else { vec![s] }
-            }
-        }
-    }
-
     fn bool_param(inputs: &ValueMap, name: &str, default: bool) -> bool {
         match get(inputs, name) {
             Value::None => default,
@@ -1216,7 +836,7 @@ mod native {
         let mut folders = Vec::new();
         let mut input_unreadable = Vec::new();
         for raw in raw_paths {
-            let cleaned = clean_path(Path::new(&raw));
+            let cleaned = clean_path(std::path::Path::new(&raw));
             let display = cleaned.to_string_lossy().into_owned();
             match std::fs::metadata(&cleaned) {
                 Ok(meta) if meta.is_dir() => folders.push(cleaned),
@@ -1263,94 +883,22 @@ mod native {
             .map_err(|err| KernelError::new(crate::text::format_regex_error(&err.to_string(), true)))
     }
 
-    fn extract_walk_error(err: &ignore::Error) -> (String, String) {
-        match err {
-            ignore::Error::WithPath { path, err } => {
-                (clean_path(path).to_string_lossy().into_owned(), err.to_string())
-            }
-            ignore::Error::WithDepth { err, .. } => extract_walk_error(err),
-            other => ("(folder walk)".to_string(), other.to_string()),
-        }
-    }
-
     fn collect_candidates(
         cfg: &SearchConfig,
         cancel: &Arc<AtomicBool>,
     ) -> (Vec<Candidate>, Vec<(String, String)>, bool) {
-        let mut candidates = Vec::new();
-        let mut walk_unreadable = cfg.input_unreadable.clone();
-
-        for path in &cfg.direct_files {
-            if cancel.load(Ordering::Relaxed) {
-                return (candidates, walk_unreadable, true);
-            }
-            let cleaned = clean_path(path);
-            let rel = cleaned.file_name().map(PathBuf::from).unwrap_or_else(|| cleaned.clone());
-            if passes_filters(&rel, cfg) {
-                let display = cleaned.to_string_lossy().into_owned();
-                let dedup_key = path_dedup_key(&cleaned);
-                candidates.push(Candidate { path: cleaned, display, dedup_key });
-            }
-        }
-
-        for root in &cfg.folders {
-            if cancel.load(Ordering::Relaxed) {
-                return (candidates, walk_unreadable, true);
-            }
-            let root_clean = clean_path(root);
-            let exclude_for_walk = cfg.exclude.clone();
-            let root_for_filter = root_clean.clone();
-            let mut wb = WalkBuilder::new(&root_clean);
-            wb.follow_links(false)
-                .hidden(cfg.respect_gitignore)
-                .git_ignore(cfg.respect_gitignore)
-                .git_global(cfg.respect_gitignore)
-                .git_exclude(cfg.respect_gitignore)
-                .ignore(cfg.respect_gitignore)
-                .parents(cfg.respect_gitignore)
-                .require_git(false);
-            if let Some(exc) = exclude_for_walk {
-                wb.filter_entry(move |entry| {
-                    if entry.depth() == 0 {
-                        return true;
-                    }
-                    if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                        let rel = entry.path().strip_prefix(&root_for_filter).unwrap_or(entry.path());
-                        return !exc.matches_dir(rel);
-                    }
-                    true
-                });
-            }
-            for result in wb.build() {
-                if cancel.load(Ordering::Relaxed) {
-                    return (candidates, walk_unreadable, true);
-                }
-                match result {
-                    Ok(dent) => {
-                        let Some(ft) = dent.file_type() else { continue };
-                        if ft.is_symlink() || !ft.is_file() {
-                            continue;
-                        }
-                        let cleaned = clean_path(dent.path());
-                        let rel = cleaned.strip_prefix(&root_clean).unwrap_or(&cleaned).to_path_buf();
-                        if passes_filters(&rel, cfg) {
-                            let display = cleaned.to_string_lossy().into_owned();
-                            let dedup_key = path_dedup_key(&cleaned);
-                            candidates.push(Candidate { path: cleaned, display, dedup_key });
-                        }
-                    }
-                    Err(err) => {
-                        walk_unreadable.push(extract_walk_error(&err));
-                    }
-                }
-            }
-        }
-
-        candidates.sort_by(|a, b| a.dedup_key.cmp(&b.dedup_key).then_with(|| a.display.cmp(&b.display)));
-        candidates.dedup_by(|a, b| a.dedup_key == b.dedup_key);
-        walk_unreadable.sort_by(|a, b| a.0.cmp(&b.0));
-        walk_unreadable.dedup_by(|a, b| a.0 == b.0);
-        (candidates, walk_unreadable, false)
+        scan_candidates(
+            &ScanOptions {
+                direct_files: &cfg.direct_files,
+                folders: &cfg.folders,
+                include: cfg.include.as_ref(),
+                exclude: cfg.exclude.as_ref(),
+                subfolders: true,
+                respect_gitignore: cfg.respect_gitignore,
+                input_unreadable: &cfg.input_unreadable,
+            },
+            cancel,
+        )
     }
 
     fn hit_to_value(hit: Hit) -> Value {
@@ -1681,59 +1229,6 @@ mod native {
         use super::*;
 
         #[test]
-        fn utf8_validator_handles_split_multibyte_chars() {
-            let text = "äöü café 日本語 € end".as_bytes();
-            for chunk_size in 1..=5 {
-                let stop = Rc::new(Cell::new(ReaderStop::None));
-                let mut r = CancelReader::new(
-                    Cursor::new(text.to_vec()),
-                    Arc::new(AtomicBool::new(false)),
-                    true,
-                    true,
-                    stop.clone(),
-                );
-                let mut buf = vec![0u8; chunk_size];
-                let mut collected = Vec::new();
-                loop {
-                    let n = r.read(&mut buf).expect("valid utf-8 must succeed");
-                    if n == 0 {
-                        break;
-                    }
-                    collected.extend_from_slice(&buf[..n]);
-                }
-                assert_eq!(collected, text);
-                assert_eq!(stop.get(), ReaderStop::None);
-            }
-        }
-
-        #[test]
-        fn utf8_validator_rejects_windows_1252_umlaut() {
-            let data = b"caf\xe9 \xfcber";
-            let stop = Rc::new(Cell::new(ReaderStop::None));
-            let mut r = CancelReader::new(
-                Cursor::new(data.to_vec()),
-                Arc::new(AtomicBool::new(false)),
-                true,
-                true,
-                stop.clone(),
-            );
-            let mut buf = [0u8; 4];
-            let mut saw_err = false;
-            loop {
-                match r.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(_) => {
-                        saw_err = true;
-                        break;
-                    }
-                }
-            }
-            assert!(saw_err);
-            assert_eq!(stop.get(), ReaderStop::InvalidUtf8);
-        }
-
-        #[test]
         fn snippet_cuts_long_line_around_match() {
             let long = format!("{}NEEDLE{}", "a".repeat(500), "b".repeat(500));
             let s = snippet_around_match(&long, 500, 506, 40);
@@ -1741,11 +1236,6 @@ mod native {
             assert!(s.ends_with("..."));
             assert!(s.contains("NEEDLE"));
             assert!(s.chars().count() <= 46);
-        }
-
-        #[test]
-        fn split_patterns_preserves_braces_and_brackets() {
-            assert_eq!(split_pattern_list("*.{rs,js}, src/[,], *.md"), vec!["*.{rs,js}", "src/[,]", "*.md"]);
         }
     }
 }
