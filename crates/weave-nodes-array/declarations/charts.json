@@ -1150,42 +1150,42 @@
     "options": [
      {
       "doc": "Choose the smaller bin width of Freedman-Diaconis and Sturges.",
-      "label": "auto",
+      "label": "Auto",
       "value": "auto"
      },
      {
       "doc": "Freedman-Diaconis rule.",
-      "label": "fd",
+      "label": "FD (Freedman-Diaconis)",
       "value": "fd"
      },
      {
       "doc": "Doane's rule for skewed data.",
-      "label": "doane",
+      "label": "Doane",
       "value": "doane"
      },
      {
       "doc": "Scott's normal-reference rule.",
-      "label": "scott",
+      "label": "Scott",
       "value": "scott"
      },
      {
       "doc": "Stone's cross-validation rule.",
-      "label": "stone",
+      "label": "Stone",
       "value": "stone"
      },
      {
       "doc": "Rice's rule.",
-      "label": "rice",
+      "label": "Rice",
       "value": "rice"
      },
      {
       "doc": "Sturges' rule.",
-      "label": "sturges",
+      "label": "Sturges",
       "value": "sturges"
      },
      {
       "doc": "Square-root rule.",
-      "label": "sqrt",
+      "label": "Square root",
       "value": "sqrt"
      }
     ],
@@ -1646,7 +1646,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "Values must be a 2-D array of numbers, got 'hello'.",
+    "error": "Values needs an array, got text.",
     "facts": {},
     "inputs": {
      "values": "hello"

@@ -260,7 +260,7 @@
     "numpy"
    ],
    "class": "Array",
-   "description": "Builds a one-dimensional ndarray either with arange(start, stop, step) or with linspace(start, stop, num), then casts it to the chosen dtype.",
+   "description": "Builds a one-dimensional array either with arange(start, stop, step) or with linspace(start, stop, num), then casts it to the chosen dtype.",
    "icon": "grid-dots",
    "name": "Array Range 1D",
    "subclass": "Create",

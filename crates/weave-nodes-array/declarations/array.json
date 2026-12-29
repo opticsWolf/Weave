@@ -269,7 +269,7 @@
     "numpy"
    ],
    "class": "Array",
-   "description": "Builds an ndarray of `dims` dimensions from per-dimension size controls. The fill can be zeros, ones, a constant, random values, or a 2D identity matrix.",
+   "description": "Builds an array of `dims` dimensions from per-dimension size controls. The fill can be zeros, ones, a constant, random values, or a 2D identity matrix.",
    "icon": "grid-dots",
    "name": "New Array",
    "subclass": "Create",

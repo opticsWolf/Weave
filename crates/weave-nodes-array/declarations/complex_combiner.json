@@ -123,7 +123,7 @@
     "numpy"
    ],
    "class": "Array",
-   "description": "Builds a complex128 ndarray from real and imaginary inputs or scalar fallbacks. The mismatch mode decides how differing operand shapes are reconciled.",
+   "description": "Builds a complex128 array from real and imaginary inputs or scalar fallbacks. The mismatch mode decides how differing operand shapes are reconciled.",
    "icon": "grid-dots",
    "name": "Complex Array",
    "subclass": "Create",

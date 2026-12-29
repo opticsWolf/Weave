@@ -7,12 +7,18 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Port type names
 
-- Built-in port types now read **Integer**, **Float**, **Any**, and **Table** in canvas port
-  labels, tooltips, connection errors, conversion errors, and bundled node descriptions and
-  control labels (including **Multi Integer** outputs), instead of `Int`, `Generic`, or
-  `DataFrame`. Identifiers written in declarations, plugin manifests, SDKs, saved graphs, and
-  the control API (`int`, `float`, `any`, `generic`, `dataframe`) stay unchanged, and a
-  display-only `type_label` field carries the shown name on port summaries.
+- Built-in port types now read **Integer**, **Float**, **Any**, **Array**, and **Table** in
+  canvas port labels, tooltips, connection errors, conversion errors, and bundled node
+  descriptions and control labels (including **Multi Integer** outputs), instead of `Int`,
+  `NdArray`, `Generic`, or `DataFrame`. Identifiers written in declarations, plugin manifests,
+  SDKs, saved graphs, and the control API (`int`, `float`, `any`, `generic`, `ndarray`,
+  `dataframe`) stay unchanged, and a display-only `type_label` field carries the shown name on
+  port summaries.
+- Wire conversion errors now lead with the receiving input port name (for example
+  `Y: cannot make an array from a list containing text.`) instead of `List -> Array: ...`.
+- **Histogram** and **Histogram Chart** **Rule** choice labels are now properly capitalized
+  (**Auto**, **FD (Freedman-Diaconis)**, **Doane**, **Scott**, **Stone**, **Rice**, **Sturges**,
+  **Square root**).
 
 ### Plot nodes and chart displays
 
