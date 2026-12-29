@@ -927,6 +927,19 @@ pub fn lint_crate_report_with(dir: &Path, opts: &Options) -> CrateReport {
     report
 }
 
+/// Weave's rules over every file of every crate directory in *dirs*, combining
+/// their node counts, allowed counts, and findings into one report.
+pub fn lint_crates_report_with(dirs: &[PathBuf], opts: &Options) -> CrateReport {
+    let mut total = CrateReport { nodes: 0, allowed: 0, findings: Vec::new() };
+    for dir in dirs {
+        let report = lint_crate_report_with(dir, opts);
+        total.nodes += report.nodes;
+        total.allowed += report.allowed;
+        total.findings.extend(report.findings);
+    }
+    total
+}
+
 /// Weave's rules over every file of the crate at *dir*, returning both the
 /// node count and the findings (including `WL509` when no node was found).
 pub fn lint_crate_report(dir: &Path, plugin: &str) -> CrateReport {
@@ -2021,6 +2034,47 @@ impl SilkKernel for SilkAdd {
         let rules: Vec<_> = report.findings.iter().map(|f| f.rule.as_str()).collect();
         assert!(rules.contains(&"WL550"), "{report:#?}");
         assert!(rules.contains(&"WL511"), "{report:#?}");
+    }
+
+    #[test]
+    fn lint_crates_report_with_checks_all_given_folders() {
+        let base = std::env::temp_dir().join(format!("weave-lint-rust-multi-dir-{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(dir_a.join("src")).unwrap();
+        std::fs::create_dir_all(dir_b.join("src")).unwrap();
+        std::fs::write(
+            dir_a.join("src/lib.rs"),
+            r#"
+pub struct NodeA;
+impl Kernel for NodeA {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        println!("from a");
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir_b.join("src/lib.rs"),
+            r#"
+pub struct NodeB;
+impl Kernel for NodeB {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        println!("from b");
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#,
+        )
+        .unwrap();
+        let report = lint_crates_report_with(&[dir_a, dir_b], &Options::default());
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(report.nodes, 2, "{report:#?}");
+        let kinds: Vec<_> = report.findings.iter().filter_map(|f| f.kind.as_deref()).collect();
+        assert_eq!(kinds, ["NodeA", "NodeB"], "{report:#?}");
     }
 
     #[test]

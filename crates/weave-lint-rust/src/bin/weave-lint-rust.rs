@@ -4,11 +4,12 @@
 //! `weave-lint-rust`: tier 3 for a Rust kernel crate.
 //!
 //! ```text
-//! weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]
+//! weave-lint-rust CRATE_DIR... [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]
 //! ```
 //!
-//! Weave's rules over the crate's source, then Clippy's findings (unless
-//! `--no-clippy`). Lines as `location: severity rule [kind]: message`, or
+//! Weave's rules over each crate's source, then Clippy's findings (unless
+//! `--no-clippy`), with one summary across all given folders. Lines as
+//! `location: severity rule [kind]: message`, or
 //! `{"tier": 3, "findings": [...]}` with `--json`. `--deny RULE` promotes
 //! matching findings to errors (repeatable). `--node-trait NAME` treats a
 //! custom trait like Weave's `Kernel` (repeatable). Exit status: 0 clean or
@@ -16,12 +17,19 @@
 
 use std::path::PathBuf;
 
-use weave_lint_rust::{Options, clippy, lint_crate_report_with};
+use weave_lint_rust::{Options, clippy, lint_crates_report_with};
+
+fn usage() -> ! {
+    eprintln!(
+        "usage: weave-lint-rust CRATE_DIR... [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]"
+    );
+    std::process::exit(2)
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut dir, mut plugin, mut as_json, mut no_clippy, mut target) =
-        (None, String::new(), false, false, None);
+    let (mut dirs, mut plugin, mut as_json, mut no_clippy, mut target) =
+        (Vec::<PathBuf>::new(), String::new(), false, false, None);
     let mut denied: Vec<String> = Vec::new();
     let mut node_traits: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
@@ -42,21 +50,18 @@ fn main() {
             "--target-dir" => target = args.next().map(PathBuf::from),
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]"
+                    "usage: weave-lint-rust CRATE_DIR... [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]"
                 );
                 std::process::exit(0)
             }
-            other => dir = Some(PathBuf::from(other)),
+            other => dirs.push(PathBuf::from(other)),
         }
     }
-    let Some(dir) = dir else {
-        eprintln!(
-            "usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--deny RULE] [--node-trait NAME] [--target-dir DIR]"
-        );
-        std::process::exit(2)
-    };
+    if dirs.is_empty() {
+        usage();
+    }
     let opts = Options { plugin: plugin.clone(), node_traits };
-    let report = lint_crate_report_with(&dir, &opts);
+    let report = lint_crates_report_with(&dirs, &opts);
     let mut found = report.findings;
     for f in &mut found {
         if denied.iter().any(|r| r == &f.rule) {
@@ -64,9 +69,14 @@ fn main() {
         }
     }
     if !no_clippy {
-        match clippy(&dir.join("Cargo.toml"), target.as_deref(), &plugin) {
-            Some(more) => found.extend(more),
-            None => eprintln!("weave-lint-rust: cargo clippy is not installed; Weave's rules only"),
+        for dir in &dirs {
+            match clippy(&dir.join("Cargo.toml"), target.as_deref(), &plugin) {
+                Some(more) => found.extend(more),
+                None => {
+                    eprintln!("weave-lint-rust: cargo clippy is not installed; Weave's rules only");
+                    break;
+                }
+            }
         }
     }
     if as_json {
