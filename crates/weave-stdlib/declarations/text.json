@@ -144,7 +144,7 @@
     "glue"
    ],
    "class": "Text",
-   "description": "Joins an optional list of items first, then the single inputs text_0 to text_n in order, placing Separator between entries. List entries and single inputs that are not text are converted using the engine's standard text form. Empty text is a valid entry unless Skip Empty is turned on.",
+   "description": "Joins an optional list of items first, then the single inputs text_0 to text_n in order, placing Separator between entries. List entries and single inputs that are not text are converted using the engine's standard text form. Empty text is a valid entry unless Skip Empty is turned on. If neither items nor any text input is provided, waits for items.",
    "icon": "arrows-join",
    "name": "Join Text",
    "subclass": "Join",
@@ -415,7 +415,7 @@
     "characters"
    ],
    "class": "Text",
-   "description": "Splits text into a list using a separator, line breaks (\\r\\n, \\n, \\r), blank space runs, a regular expression, or Unicode grapheme clusters (what a person sees as one character). Applies Max Splits first, then Trim Parts, then Drop Empty. An empty separator is an error that points to Characters mode.",
+   "description": "Splits text into a list using a separator, line breaks (\\r\\n, \\n, \\r), blank space runs, a regular expression, or Unicode grapheme clusters (what a person sees as one character). In Line breaks mode, empty text gives an empty list, a trailing line break does not start an extra line (matching Text Length), and when Max Splits is reached the remainder stays as it is. Applies Max Splits first, then Trim Parts, then Drop Empty. An empty separator is an error that points to Characters mode.",
    "icon": "arrows-split",
    "name": "Split Text",
    "subclass": "Split",
@@ -626,7 +626,7 @@
     "substring"
    ],
    "class": "Text",
-   "description": "Replaces occurrences of Find in text with Replace With, returning the updated text and how many replacements were made. Supports plain text or regex mode, case-sensitive or case-insensitive matching, and replacing all matches or only the first. In regex mode, $1 and ${name} expand capture groups; in plain text mode they are literal characters. An empty Find is an error.",
+   "description": "Replaces occurrences of Find in text with Replace With, returning the updated text and how many replacements were made. Supports plain text or regex mode, case-sensitive or case-insensitive matching (simple Unicode case folding: é matches É, while ß does not match ss), and replacing all matches or only the first. In regex mode, $1 and ${name} expand capture groups, $$ is a literal $, a single $ before a non-name character stays literal, and unknown group references are errors. In plain text mode $1 and ${name} are literal characters. An empty Find is an error.",
    "icon": "a-b",
    "name": "Replace",
    "subclass": "Edit",
@@ -861,7 +861,7 @@
     "grep"
    ],
    "class": "Text",
-   "description": "Matches a regular expression against text using Rust's linear-time regex engine (with default size limits). Returns whether any match was found, the list of whole matches (up to Match Limit), and the capture groups of the first match (unmatched optional groups are empty values). Invalid patterns fail with a plain-English message and position.",
+   "description": "Matches a regular expression against text using Rust's linear-time regex engine (with default size limits). Returns whether any match was found, the list of whole matches (up to Match Limit), and the capture groups of the first match (unmatched optional groups are empty values). An empty pattern waits for a pattern. Invalid patterns fail with a plain-English message and position.",
    "icon": "search",
    "name": "Regex Match",
    "subclass": "Match",
@@ -1055,7 +1055,7 @@
     "substitute"
    ],
    "class": "Text",
-   "description": "Replaces {name} placeholders with values from connected input ports (one per placeholder name, except reserved names template and values) or the optional values dictionary. A connected port wins over the dictionary. Double braces {{ and }} produce literal braces. Supported number formats are {x:.2f}, {x:,}, and {x:05d}; anything else fails listing what is allowed. While typing, edits are debounced and temporarily removed port wires are parked by the engine and reconnected when the name returns.",
+   "description": "Replaces {name} placeholders with values from connected input ports (up to 64 unique placeholder names, excluding reserved names template and values; any additional names are read from the optional values dictionary and noted in Status). A connected port wins over the dictionary. Double braces {{ and }} produce literal braces. Supported number formats are {x:.2f}, {x:,}, and {x:05d}; anything else fails listing what is allowed. While typing, edits are debounced and temporarily removed port wires are parked by the engine and reconnected when the name returns.",
    "icon": "braces",
    "name": "Text Template",
    "subclass": "Format",
@@ -1263,7 +1263,7 @@
     "case"
    ],
    "class": "Text",
-   "description": "Converts text case using Unicode case mappings: lower, upper, title, sentence, camelCase, PascalCase, snake_case, kebab-case, or CONSTANT_CASE. Handles multi-character Unicode mappings such as straße to STRASSE.",
+   "description": "Converts text case using Unicode case mappings: lower, upper, title, sentence, camelCase, PascalCase, snake_case, kebab-case, or CONSTANT_CASE. Keeps combining marks attached to their base letters, lowers whole words (preserving Greek final sigma such as ΟΔΟΣ to οδος), handles multi-character mappings such as straße to STRASSE, and recognizes sentence breaks followed by closing quotes or brackets.",
    "icon": "abc",
    "name": "Change Case",
    "subclass": "Edit",
@@ -1880,7 +1880,7 @@
     "stringify"
    ],
    "class": "Text",
-   "description": "Formats an integer or floating-point number as text with configurable decimals (-1 = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot or comma), and minimum zero-padded width. Integers up to 64 bits remain exact. Choosing the same character for Thousands Separator and Decimal Sign is an error.",
+   "description": "Formats an integer or floating-point number as text with configurable decimals (-1 = as needed), thousands separator (none, comma, dot, space, apostrophe), decimal sign (dot or comma), and minimum zero-padded width. With Decimals set to -1, whole floats omit trailing .0 and values from 1e-7 up to (not including) 1e21 are written with all digits so thousands separators apply; exponent notation is used beyond that range. Integers up to 64 bits remain exact. Choosing the same character for Thousands Separator and Decimal Sign is an error.",
    "icon": "decimal",
    "name": "Number to Text",
    "subclass": "Convert",
@@ -2044,7 +2044,7 @@
     "tolerance": 1e-09
    },
    {
-    "error": "\"1,234\" is ambiguous because ',' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,).",
+    "error": "'1,234' is ambiguous because ',' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,).",
     "facts": {},
     "inputs": {
      "text": "1,234"
@@ -2071,7 +2071,7 @@
     "convert number"
    ],
    "class": "Text",
-   "description": "Parses text into an integer (exact up to 64 bits) or a floating-point number. Accepts leading and trailing blank space, + and -, exponents, and correctly placed thousands separators. Automatic mode refuses ambiguous single-separator inputs like \"1,234\" and reports which Decimal Sign setting to choose. Invalid text either fails (default) or returns no value.",
+   "description": "Parses text into an integer (exact up to 64 bits) or a floating-point number. Accepts leading and trailing blank space, +, -, and the minus sign (−, U+2212), exponents, and correctly placed thousands separators (comma, dot, space, no-break space, narrow no-break space, thin space, apostrophe, and typographic apostrophe; one separator kind per number). Finite-looking numbers that overflow floating-point range fail as too large; only written inf or infinity gives infinity. Automatic mode refuses ambiguous single-separator inputs like \"1,234\" and reports which Decimal Sign setting to choose. Invalid text either fails (default) or returns no value.",
    "icon": "number-123",
    "name": "Text to Number",
    "subclass": "Convert",

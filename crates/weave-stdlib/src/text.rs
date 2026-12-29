@@ -27,6 +27,8 @@ const JOIN_DEFAULT_INPUTS: i64 = 2;
 const JOIN_MAX_INPUTS: i64 = 16;
 
 const TEMPLATE_RESERVED: [&str; 2] = ["template", "values"];
+const TEMPLATE_MAX_PORTS: usize = 64;
+const TEMPLATE_MAX_MISSING_LISTED: usize = 20;
 
 /// Format a `regex` / `grep-regex` error in plain English with position when
 /// available. When `from_grep_regex` is true, line-break rejections get the
@@ -320,6 +322,7 @@ pub(crate) fn template_structure(facts: &Json) -> Json {
             arr.iter()
                 .filter_map(Json::as_str)
                 .filter(|n| is_placeholder_name(n) && !TEMPLATE_RESERVED.contains(n))
+                .take(TEMPLATE_MAX_PORTS)
                 .map(str::to_string)
                 .collect()
         })
@@ -370,6 +373,9 @@ fn extract_template_names(template: &str) -> Vec<String> {
                         && seen.insert(name.to_string())
                     {
                         names.push(name.to_string());
+                        if names.len() >= TEMPLATE_MAX_PORTS {
+                            break;
+                        }
                     }
                     i = j + 1;
                 } else {
@@ -457,8 +463,8 @@ impl Kernel for JoinText {
             parts.push(s);
         }
 
-        if !any_provided && count > 0 {
-            ctx.display("status", "Waiting for items or text");
+        if !any_provided {
+            ctx.display("status", "Waiting for Items");
             return out([("text", Value::None)]);
         }
 
@@ -485,11 +491,16 @@ impl Kernel for JoinText {
 // --- 2. SplitText -----------------------------------------------------------
 
 /// Split text on `\r\n`, `\n`, and `\r`, respecting `max_splits` (0 = unlimited).
+/// Empty text gives no lines; a line break at the very end does not start an extra
+/// line, matching `TextLength`. When `max_splits` is reached, the remainder stays as it is.
 fn split_line_breaks<'a>(
     text: &'a str,
     max_splits: usize,
     ctx: &Context,
 ) -> Result<Vec<&'a str>, KernelError> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
     let bytes = text.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;
@@ -502,7 +513,8 @@ fn split_line_breaks<'a>(
             check_cancel(ctx)?;
         }
         if max_splits > 0 && splits >= max_splits {
-            break;
+            parts.push(&text[start..]);
+            return Ok(parts);
         }
         if bytes[i] == b'\r' {
             parts.push(&text[start..i]);
@@ -522,7 +534,9 @@ fn split_line_breaks<'a>(
             i += 1;
         }
     }
-    parts.push(&text[start..]);
+    if start < bytes.len() {
+        parts.push(&text[start..]);
+    }
     Ok(parts)
 }
 
@@ -620,20 +634,16 @@ impl Kernel for SplitText {
             "whitespace" => split_on_whitespace(text, max_splits, ctx)?,
             "characters" => {
                 let mut parts = Vec::new();
-                let mut consumed = 0;
-                for (splits, g) in text.graphemes(true).enumerate() {
+                for (splits, (idx, g)) in text.grapheme_indices(true).enumerate() {
                     if splits.is_multiple_of(CANCEL_EVERY) {
                         check_cancel(ctx)?;
                     }
                     if max_splits > 0 && splits >= max_splits {
-                        parts.push(&text[consumed..]);
-                        consumed = text.len();
+                        parts.push(&text[idx..]);
                         break;
                     }
                     parts.push(g);
-                    consumed += g.len();
                 }
-                let _ = consumed;
                 parts
             }
             "regex" => {
@@ -660,7 +670,8 @@ impl Kernel for SplitText {
             }
             other => {
                 return Err(err(format!(
-                    "Unknown Mode '{other}'. Choose Separator, Line breaks, Blank space, Regex, or Characters."
+                    "Unknown Mode {}. Choose Separator, Line breaks, Blank space, Regex, or Characters.",
+                    py::short_repr(other)
                 )));
             }
         };
@@ -682,6 +693,155 @@ impl Kernel for SplitText {
 }
 
 // --- 3. ReplaceText ---------------------------------------------------------
+
+enum ReplacePart<'a> {
+    Literal(&'a str),
+    Group(usize),
+    Named(&'a str),
+}
+
+/// Parse and validate a regex replacement template against `re`.
+/// Rejects unknown `$name`, `${name}`, or `$N` references (with a `${1}x` hint
+/// when digits are followed by word characters). `$$` yields a literal `$`, and
+/// a single `$` before a non-name character stays literal.
+fn parse_replace_template<'a>(tpl: &'a str, re: &Regex) -> Result<Vec<ReplacePart<'a>>, KernelError> {
+    let mut parts = Vec::new();
+    let bytes = tpl.as_bytes();
+    let mut lit_start = 0usize;
+    let mut i = 0usize;
+    let group_count = re.captures_len().saturating_sub(1);
+    let named_groups: HashSet<&str> = re.capture_names().flatten().collect();
+
+    while i < bytes.len() {
+        if bytes[i] != b'$' {
+            i += 1;
+            continue;
+        }
+        if i > lit_start {
+            parts.push(ReplacePart::Literal(&tpl[lit_start..i]));
+        }
+        let Some(&next) = bytes.get(i + 1) else {
+            parts.push(ReplacePart::Literal("$"));
+            i += 1;
+            lit_start = i;
+            continue;
+        };
+        if next == b'$' {
+            parts.push(ReplacePart::Literal("$"));
+            i += 2;
+            lit_start = i;
+            continue;
+        }
+        if next == b'{' {
+            let start = i + 2;
+            let Some(rel_end) = tpl[start..].find('}') else {
+                return Err(err("Unclosed '${' in Replace With. Use '$$' for a literal '$'."));
+            };
+            let end = start + rel_end;
+            let name = &tpl[start..end];
+            if name.is_empty() {
+                return Err(err("Empty capture group reference '${}' in Replace With."));
+            }
+            if name.bytes().all(|b| b.is_ascii_digit()) {
+                let idx = name.parse::<usize>().map_err(|_| {
+                    err(format!(
+                        "Replacement references unknown capture group '${{{}}}'.",
+                        py::shorten_text(name, py::MAX_QUOTED_CHARS)
+                    ))
+                })?;
+                if idx >= re.captures_len() {
+                    return Err(err(format!(
+                        "Replacement references unknown capture group '${{{idx}}}' (pattern has {group_count} group{}).",
+                        if group_count == 1 { "" } else { "s" }
+                    )));
+                }
+                parts.push(ReplacePart::Group(idx));
+            } else if named_groups.contains(name) {
+                parts.push(ReplacePart::Named(name));
+            } else {
+                return Err(err(format!(
+                    "Replacement references unknown capture group '${{{}}}'.",
+                    py::shorten_text(name, py::MAX_QUOTED_CHARS)
+                )));
+            }
+            i = end + 1;
+            lit_start = i;
+            continue;
+        }
+        if next.is_ascii_alphanumeric() || next == b'_' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                end += 1;
+            }
+            let name = &tpl[start..end];
+            if name.bytes().all(|b| b.is_ascii_digit()) {
+                let idx = name.parse::<usize>().map_err(|_| {
+                    err(format!(
+                        "Replacement references unknown capture group '${}'.",
+                        py::shorten_text(name, py::MAX_QUOTED_CHARS)
+                    ))
+                })?;
+                if idx >= re.captures_len() {
+                    return Err(err(format!(
+                        "Replacement references unknown capture group '${idx}' (pattern has {group_count} group{}).",
+                        if group_count == 1 { "" } else { "s" }
+                    )));
+                }
+                parts.push(ReplacePart::Group(idx));
+            } else if named_groups.contains(name) {
+                parts.push(ReplacePart::Named(name));
+            } else {
+                let digit_len = name.bytes().take_while(u8::is_ascii_digit).count();
+                if digit_len > 0 {
+                    let digits = &name[..digit_len];
+                    let suffix = &name[digit_len..];
+                    if let Ok(idx) = digits.parse::<usize>()
+                        && idx < re.captures_len()
+                    {
+                        return Err(err(format!(
+                            "Replacement references unknown capture group '${}'. To follow group {idx} with literal text, write '${{{idx}}}{}'.",
+                            py::shorten_text(name, py::MAX_QUOTED_CHARS),
+                            py::shorten_text(suffix, py::MAX_QUOTED_CHARS),
+                        )));
+                    }
+                }
+                return Err(err(format!(
+                    "Replacement references unknown capture group '${}'.",
+                    py::shorten_text(name, py::MAX_QUOTED_CHARS)
+                )));
+            }
+            i = end;
+            lit_start = i;
+            continue;
+        }
+        parts.push(ReplacePart::Literal("$"));
+        i += 1;
+        lit_start = i;
+    }
+    if lit_start < bytes.len() {
+        parts.push(ReplacePart::Literal(&tpl[lit_start..]));
+    }
+    Ok(parts)
+}
+
+fn expand_replace_parts(parts: &[ReplacePart<'_>], caps: &regex::Captures<'_>, out_s: &mut String) {
+    for part in parts {
+        match *part {
+            ReplacePart::Literal(s) => out_s.push_str(s),
+            ReplacePart::Group(idx) => {
+                if let Some(m) = caps.get(idx) {
+                    out_s.push_str(m.as_str());
+                }
+            }
+            ReplacePart::Named(name) => {
+                if let Some(m) = caps.name(name) {
+                    out_s.push_str(m.as_str());
+                }
+            }
+        }
+    }
+}
 
 /// `ReplaceText`: plain text or regex find-and-replace with count.
 #[derive(Default)]
@@ -711,6 +871,7 @@ impl Kernel for ReplaceText {
         let mut count: i64 = 0;
         let result = if use_regex {
             let re = compile_regex(find, match_case, false, false)?;
+            let replace_parts = parse_replace_template(replace_with, &re)?;
             let mut out_s = String::with_capacity(text.len());
             let mut last = 0;
             for (idx, caps) in re.captures_iter(text).enumerate() {
@@ -719,7 +880,7 @@ impl Kernel for ReplaceText {
                 }
                 let m = caps.get(0).expect("capture 0 always exists");
                 out_s.push_str(&text[last..m.start()]);
-                caps.expand(replace_with, &mut out_s);
+                expand_replace_parts(&replace_parts, &caps, &mut out_s);
                 last = m.end();
                 count += 1;
                 if !replace_all {
@@ -787,6 +948,10 @@ impl Kernel for RegexMatch {
             ctx.display("status", "Waiting for Pattern");
             return out([("found", Value::None), ("matches", Value::None), ("groups", Value::None)]);
         };
+        if pattern.is_empty() {
+            ctx.display("status", "Waiting for Pattern");
+            return out([("found", Value::None), ("matches", Value::None), ("groups", Value::None)]);
+        }
         let match_case = bool_setting(inputs, "match_case", "Match Case", true)?;
         let multi_line = bool_setting(inputs, "multi_line", "Multi-Line", false)?;
         let dot_newline = bool_setting(inputs, "dot_matches_newline", "Dot Matches Line Breaks", false)?;
@@ -898,7 +1063,9 @@ fn parse_format_spec(name: &str, spec: &str) -> Result<FormatSpec, KernelError> 
         return Ok(FormatSpec::ZeroPadInt(width));
     }
     Err(err(format!(
-        "Unsupported format '{spec}' for '{name}'. Allowed formats: .Nf (for example .2f), , (thousands commas), and 0Nd (for example 05d)."
+        "Unsupported format '{}' for '{}'. Allowed formats: .Nf (for example .2f), , (thousands commas), and 0Nd (for example 05d).",
+        py::shorten_text(spec, py::MAX_QUOTED_CHARS),
+        py::shorten_text(name, py::MAX_QUOTED_CHARS),
     )))
 }
 
@@ -915,7 +1082,7 @@ fn format_template_value(
             Value::Int(i) => Ok(format_int_fixed(*i, prec)),
             other => {
                 let f = py::float_for(name, other).map_err(err)?;
-                Ok(format!("{f:.prec$}"))
+                if !f.is_finite() { Ok(py::float_repr(f)) } else { Ok(format!("{f:.prec$}")) }
             }
         },
         FormatSpec::ThousandsComma => match val {
@@ -1031,6 +1198,9 @@ impl Kernel for TextTemplate {
         let mut pieces: Vec<TemplatePiece<'_>> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
         let mut missing_seen: HashSet<String> = HashSet::new();
+        let mut port_order: HashSet<&str> = HashSet::new();
+        let mut port_list: Vec<&str> = Vec::new();
+        let mut port_allowed: HashSet<&str> = HashSet::new();
 
         let bytes = template.as_bytes();
         let mut i = 0;
@@ -1084,14 +1254,22 @@ impl Kernel for TextTemplate {
                     };
                     if !is_placeholder_name(name) {
                         return Err(err(format!(
-                            "Invalid placeholder name '{name}' at position {open_pos}."
+                            "Invalid placeholder name '{}' at position {open_pos}.",
+                            py::shorten_text(name, py::MAX_QUOTED_CHARS)
                         )));
                     }
                     let spec = match raw_spec {
                         Some(s) => Some((s, parse_format_spec(name, s)?)),
                         None => None,
                     };
-                    let has_port = !TEMPLATE_RESERVED.contains(&name) && !get(inputs, name).is_none();
+                    let is_reserved = TEMPLATE_RESERVED.contains(&name);
+                    if !is_reserved && port_order.insert(name) {
+                        port_list.push(name);
+                        if port_list.len() <= TEMPLATE_MAX_PORTS {
+                            port_allowed.insert(name);
+                        }
+                    }
+                    let has_port = port_allowed.contains(name) && !get(inputs, name).is_none();
                     let has_dict = values_dict.is_some_and(|m| m.get(name).is_some_and(|v| !v.is_none()));
                     if !has_port && !has_dict && missing_seen.insert(name.to_string()) {
                         missing.push(name.to_string());
@@ -1128,7 +1306,16 @@ impl Kernel for TextTemplate {
         }
 
         if !missing.is_empty() {
-            return Err(err(format!("Missing template value(s): {}.", missing.join(", "))));
+            let shown = if missing.len() > TEMPLATE_MAX_MISSING_LISTED {
+                format!(
+                    "{}, and {} more",
+                    missing[..TEMPLATE_MAX_MISSING_LISTED].join(", "),
+                    missing.len() - TEMPLATE_MAX_MISSING_LISTED
+                )
+            } else {
+                missing.join(", ")
+            };
+            return Err(err(format!("Missing template value(s): {shown}.")));
         }
 
         let mut result = String::with_capacity(template.len());
@@ -1139,7 +1326,7 @@ impl Kernel for TextTemplate {
             match piece {
                 TemplatePiece::Literal(s) => result.push_str(s),
                 TemplatePiece::Field { name, spec } => {
-                    let val = if !TEMPLATE_RESERVED.contains(&name) && !get(inputs, name).is_none() {
+                    let val = if port_allowed.contains(name) && !get(inputs, name).is_none() {
                         get(inputs, name)
                     } else {
                         values_dict.and_then(|m| m.get(name)).expect("checked present above")
@@ -1149,7 +1336,17 @@ impl Kernel for TextTemplate {
                 }
             }
         }
-        ctx.display("status", "Formatted template.");
+        if port_list.len() > TEMPLATE_MAX_PORTS {
+            let extra = port_list.len() - TEMPLATE_MAX_PORTS;
+            ctx.display(
+                "status",
+                format!(
+                    "Formatted template (port limit of {TEMPLATE_MAX_PORTS} reached; {extra} name(s) read from Values)."
+                ),
+            );
+        } else {
+            ctx.display("status", "Formatted template.");
+        }
         out([("text", Value::str(result))])
     }
 
@@ -1160,32 +1357,71 @@ impl Kernel for TextTemplate {
 
 // --- 6. ChangeCase ----------------------------------------------------------
 
-/// Split text into Unicode words, splitting on non-alphanumeric separators as
-/// well as camelCase and ACRONYMWord boundaries, in a single O(1)-space pass.
+fn is_word_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(char::is_alphanumeric)
+}
+
+fn is_alpha_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(char::is_alphabetic)
+}
+
+fn is_upper_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(char::is_uppercase)
+}
+
+fn is_lower_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(char::is_lowercase)
+}
+
+fn is_digit_grapheme(g: &str) -> bool {
+    g.chars().next().is_some_and(|c| c.is_ascii_digit())
+}
+
+fn is_closing_quote_or_bracket(g: &str) -> bool {
+    matches!(
+        g,
+        "\"" | "'"
+            | "\u{201C}"
+            | "\u{201D}"
+            | "\u{2018}"
+            | "\u{2019}"
+            | "\u{00AB}"
+            | "\u{00BB}"
+            | ")"
+            | "]"
+            | "}"
+            | "\u{203A}"
+            | "\u{2039}"
+    )
+}
+
+/// Split text into Unicode words on non-alphanumeric separators as well as
+/// camelCase and ACRONYMWord boundaries. Works on grapheme clusters so
+/// combining marks stay attached to their base letter.
 fn split_case_words<'a>(text: &'a str, ctx: &Context) -> Result<Vec<&'a str>, KernelError> {
     let mut words = Vec::new();
-    let mut iter = text.char_indices().peekable();
+    let mut iter = text.grapheme_indices(true).peekable();
     let mut start: Option<usize> = None;
-    let mut prev: Option<char> = None;
+    let mut prev: Option<&str> = None;
     let mut ticks = 0usize;
 
-    while let Some((byte_idx, ch)) = iter.next() {
+    while let Some((byte_idx, g)) = iter.next() {
         ticks += 1;
         if ticks.is_multiple_of(CANCEL_EVERY) {
             check_cancel(ctx)?;
         }
-        if !ch.is_alphanumeric() {
+        if !is_word_grapheme(g) {
             if let Some(s) = start.take() {
                 words.push(&text[s..byte_idx]);
             }
-            prev = Some(ch);
+            prev = Some(g);
             continue;
         }
         if let Some(s) = start {
             let p = prev.expect("prev exists when word is open");
-            let next_is_lower = iter.peek().is_some_and(|(_, n)| n.is_lowercase());
-            let boundary = (ch.is_uppercase() && (p.is_lowercase() || p.is_ascii_digit()))
-                || (ch.is_uppercase() && p.is_uppercase() && next_is_lower);
+            let next_is_lower = iter.peek().is_some_and(|(_, n)| is_lower_grapheme(n));
+            let boundary = (is_upper_grapheme(g) && (is_lower_grapheme(p) || is_digit_grapheme(p)))
+                || (is_upper_grapheme(g) && is_upper_grapheme(p) && next_is_lower);
             if boundary {
                 words.push(&text[s..byte_idx]);
                 start = Some(byte_idx);
@@ -1193,7 +1429,7 @@ fn split_case_words<'a>(text: &'a str, ctx: &Context) -> Result<Vec<&'a str>, Ke
         } else {
             start = Some(byte_idx);
         }
-        prev = Some(ch);
+        prev = Some(g);
     }
     if let Some(s) = start {
         words.push(&text[s..]);
@@ -1201,34 +1437,124 @@ fn split_case_words<'a>(text: &'a str, ctx: &Context) -> Result<Vec<&'a str>, Ke
     Ok(words)
 }
 
+/// Capitalize the first grapheme cluster of `word` and lowercase the rest as a
+/// whole slice so context-sensitive rules like Greek final sigma apply.
 fn push_capitalized(out_s: &mut String, word: &str) {
-    let mut chars = word.chars();
-    if let Some(first) = chars.next() {
-        for uc in first.to_uppercase() {
-            out_s.push(uc);
+    if let Some(first) = word.graphemes(true).next() {
+        out_s.push_str(&first.to_uppercase());
+        out_s.push_str(&word[first.len()..].to_lowercase());
+    }
+}
+
+/// Convert `text` to Title Case keeping combining marks attached to their base
+/// letters, keeping contractions as one word, and lowering each whole word so
+/// Greek final sigma is preserved.
+fn to_title_case(text: &str, ctx: &Context) -> Result<String, KernelError> {
+    let mut out_s = String::with_capacity(text.len());
+    let mut iter = text.grapheme_indices(true).peekable();
+    let mut word_start: Option<usize> = None;
+    let mut prev_alpha = false;
+    let mut ticks = 0usize;
+
+    while let Some((idx, g)) = iter.next() {
+        ticks += 1;
+        if ticks.is_multiple_of(CANCEL_EVERY) {
+            check_cancel(ctx)?;
         }
-        for rest in chars {
-            for lc in rest.to_lowercase() {
-                out_s.push(lc);
+        if is_word_grapheme(g) {
+            if word_start.is_none() {
+                word_start = Some(idx);
             }
+            prev_alpha = is_alpha_grapheme(g);
+            continue;
         }
+        // Keep contractions like "don't" or "it's" as one word.
+        let in_contraction = word_start.is_some()
+            && matches!(g, "'" | "\u{2019}")
+            && prev_alpha
+            && iter.peek().is_some_and(|(_, n)| is_alpha_grapheme(n));
+        if in_contraction {
+            prev_alpha = false;
+            continue;
+        }
+        if let Some(s) = word_start.take() {
+            push_capitalized(&mut out_s, &text[s..idx]);
+        }
+        out_s.push_str(g);
+        prev_alpha = false;
     }
+    if let Some(s) = word_start {
+        push_capitalized(&mut out_s, &text[s..]);
+    }
+    Ok(out_s)
 }
 
-fn push_lower(out_s: &mut String, word: &str) {
-    for ch in word.chars() {
-        for lc in ch.to_lowercase() {
-            out_s.push(lc);
-        }
-    }
-}
+/// Convert `text` to Sentence case keeping combining marks attached to their
+/// base letters, applying Greek final sigma via whole-word lowercasing, and
+/// keeping sentence-end detection across closing quotes and brackets.
+fn to_sentence_case(text: &str, ctx: &Context) -> Result<String, KernelError> {
+    let mut out_s = String::with_capacity(text.len());
+    let mut iter = text.grapheme_indices(true).peekable();
+    let mut cap_next = true;
+    let mut saw_end_punct = false;
+    let mut ticks = 0usize;
 
-fn push_upper(out_s: &mut String, word: &str) {
-    for ch in word.chars() {
-        for uc in ch.to_uppercase() {
-            out_s.push(uc);
+    while let Some((idx, g)) = iter.next() {
+        ticks += 1;
+        if ticks.is_multiple_of(CANCEL_EVERY) {
+            check_cancel(ctx)?;
+        }
+        if is_alpha_grapheme(g) || is_word_grapheme(g) {
+            let end = {
+                let mut e = idx + g.len();
+                let mut last_alpha = is_alpha_grapheme(g);
+                while let Some(&(nidx, ng)) = iter.peek() {
+                    if is_word_grapheme(ng) {
+                        last_alpha = is_alpha_grapheme(ng);
+                        e = nidx + ng.len();
+                        iter.next();
+                    } else if matches!(ng, "'" | "\u{2019}") && last_alpha {
+                        // Look ahead to confirm contraction.
+                        let mut look = iter.clone();
+                        look.next();
+                        if look.peek().is_some_and(|(_, ag)| is_alpha_grapheme(ag)) {
+                            last_alpha = false;
+                            e = nidx + ng.len();
+                            iter.next();
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                e
+            };
+            let word = &text[idx..end];
+            if cap_next && word.graphemes(true).next().is_some_and(is_alpha_grapheme) {
+                push_capitalized(&mut out_s, word);
+                cap_next = false;
+            } else {
+                out_s.push_str(&word.to_lowercase());
+            }
+            saw_end_punct = false;
+        } else if matches!(g, "." | "!" | "?") {
+            out_s.push_str(g);
+            saw_end_punct = true;
+        } else if g.chars().all(char::is_whitespace) {
+            out_s.push_str(g);
+            if saw_end_punct {
+                cap_next = true;
+                saw_end_punct = false;
+            }
+        } else if saw_end_punct && is_closing_quote_or_bracket(g) {
+            out_s.push_str(g);
+        } else {
+            out_s.push_str(g);
+            saw_end_punct = false;
         }
     }
+    Ok(out_s)
 }
 
 /// `ChangeCase`: Unicode-aware case conversion.
@@ -1243,102 +1569,10 @@ impl Kernel for ChangeCase {
         };
         let case = choice_setting(inputs, "case", "Case", "lower")?;
         let result = match case {
-            "lower" => {
-                let mut out_s = String::with_capacity(text.len());
-                for (i, ch) in text.chars().enumerate() {
-                    if i.is_multiple_of(CANCEL_EVERY) {
-                        check_cancel(ctx)?;
-                    }
-                    for lc in ch.to_lowercase() {
-                        out_s.push(lc);
-                    }
-                }
-                out_s
-            }
-            "upper" => {
-                let mut out_s = String::with_capacity(text.len());
-                for (i, ch) in text.chars().enumerate() {
-                    if i.is_multiple_of(CANCEL_EVERY) {
-                        check_cancel(ctx)?;
-                    }
-                    for uc in ch.to_uppercase() {
-                        out_s.push(uc);
-                    }
-                }
-                out_s
-            }
-            "title" => {
-                let mut out_s = String::with_capacity(text.len());
-                let mut new_word = true;
-                let mut iter = text.chars().peekable();
-                let mut prev: Option<char> = None;
-                let mut i = 0usize;
-                while let Some(ch) = iter.next() {
-                    if i.is_multiple_of(CANCEL_EVERY) {
-                        check_cancel(ctx)?;
-                    }
-                    i += 1;
-                    if ch.is_alphanumeric() {
-                        if new_word {
-                            for uc in ch.to_uppercase() {
-                                out_s.push(uc);
-                            }
-                            new_word = false;
-                        } else {
-                            for lc in ch.to_lowercase() {
-                                out_s.push(lc);
-                            }
-                        }
-                    } else {
-                        out_s.push(ch);
-                        // Keep contractions like "don't" or "it's" as one word.
-                        let in_contraction = matches!(ch, '\'' | '\u{2019}')
-                            && prev.is_some_and(char::is_alphabetic)
-                            && iter.peek().is_some_and(|n| n.is_alphabetic());
-                        if !in_contraction {
-                            new_word = true;
-                        }
-                    }
-                    prev = Some(ch);
-                }
-                out_s
-            }
-            "sentence" => {
-                let mut out_s = String::with_capacity(text.len());
-                let mut cap_next = true;
-                let mut saw_end_punct = false;
-                for (i, ch) in text.chars().enumerate() {
-                    if i.is_multiple_of(CANCEL_EVERY) {
-                        check_cancel(ctx)?;
-                    }
-                    if ch.is_alphabetic() {
-                        if cap_next {
-                            for uc in ch.to_uppercase() {
-                                out_s.push(uc);
-                            }
-                            cap_next = false;
-                        } else {
-                            for lc in ch.to_lowercase() {
-                                out_s.push(lc);
-                            }
-                        }
-                        saw_end_punct = false;
-                    } else if matches!(ch, '.' | '!' | '?') {
-                        out_s.push(ch);
-                        saw_end_punct = true;
-                    } else if ch.is_whitespace() {
-                        out_s.push(ch);
-                        if saw_end_punct {
-                            cap_next = true;
-                            saw_end_punct = false;
-                        }
-                    } else {
-                        out_s.push(ch);
-                        saw_end_punct = false;
-                    }
-                }
-                out_s
-            }
+            "lower" => text.to_lowercase(),
+            "upper" => text.to_uppercase(),
+            "title" => to_title_case(text, ctx)?,
+            "sentence" => to_sentence_case(text, ctx)?,
             "camel" | "pascal" | "snake" | "kebab" | "constant" => {
                 let words = split_case_words(text, ctx)?;
                 let mut out_s = String::with_capacity(text.len());
@@ -1349,7 +1583,7 @@ impl Kernel for ChangeCase {
                     match case {
                         "camel" => {
                             if i == 0 {
-                                push_lower(&mut out_s, word);
+                                out_s.push_str(&word.to_lowercase());
                             } else {
                                 push_capitalized(&mut out_s, word);
                             }
@@ -1359,19 +1593,19 @@ impl Kernel for ChangeCase {
                             if i > 0 {
                                 out_s.push('_');
                             }
-                            push_lower(&mut out_s, word);
+                            out_s.push_str(&word.to_lowercase());
                         }
                         "kebab" => {
                             if i > 0 {
                                 out_s.push('-');
                             }
-                            push_lower(&mut out_s, word);
+                            out_s.push_str(&word.to_lowercase());
                         }
                         _ => {
                             if i > 0 {
                                 out_s.push('_');
                             }
-                            push_upper(&mut out_s, word);
+                            out_s.push_str(&word.to_uppercase());
                         }
                     }
                 }
@@ -1379,7 +1613,8 @@ impl Kernel for ChangeCase {
             }
             other => {
                 return Err(err(format!(
-                    "Unknown Case '{other}'. Choose lower, upper, title, sentence, camel, pascal, snake, kebab, or constant."
+                    "Unknown Case {}. Choose lower, upper, title, sentence, camel, pascal, snake, kebab, or constant.",
+                    py::short_repr(other)
                 )));
             }
         };
@@ -1444,13 +1679,19 @@ impl Kernel for TrimText {
                 "start" => text.trim_start(),
                 "end" => text.trim_end(),
                 other => {
-                    return Err(err(format!("Unknown Side '{other}'. Choose both, start, or end.")));
+                    return Err(err(format!(
+                        "Unknown Side {}. Choose both, start, or end.",
+                        py::short_repr(other)
+                    )));
                 }
             },
             "chars" => {
                 if chars_str.is_empty() {
                     if !matches!(side, "both" | "start" | "end") {
-                        return Err(err(format!("Unknown Side '{side}'. Choose both, start, or end.")));
+                        return Err(err(format!(
+                            "Unknown Side {}. Choose both, start, or end.",
+                            py::short_repr(side)
+                        )));
                     }
                     text
                 } else {
@@ -1461,13 +1702,19 @@ impl Kernel for TrimText {
                         "start" => text.trim_start_matches(pred),
                         "end" => text.trim_end_matches(pred),
                         other => {
-                            return Err(err(format!("Unknown Side '{other}'. Choose both, start, or end.")));
+                            return Err(err(format!(
+                                "Unknown Side {}. Choose both, start, or end.",
+                                py::short_repr(other)
+                            )));
                         }
                     }
                 }
             }
             other => {
-                return Err(err(format!("Unknown Trim mode '{other}'. Choose whitespace or chars.")));
+                return Err(err(format!(
+                    "Unknown Trim mode {}. Choose whitespace or chars.",
+                    py::short_repr(other)
+                )));
             }
         };
 
@@ -1560,7 +1807,8 @@ impl Kernel for TextLength {
             "lines" => count_lines(text, ctx)?,
             other => {
                 return Err(err(format!(
-                    "Unknown Count mode '{other}'. Choose characters, code_points, bytes, words, or lines."
+                    "Unknown Count mode {}. Choose characters, code_points, bytes, words, or lines.",
+                    py::short_repr(other)
                 )));
             }
         };
@@ -1603,7 +1851,8 @@ impl Kernel for NumberToText {
             "apostrophe" => Some('\''),
             other => {
                 return Err(err(format!(
-                    "Unknown Thousands Separator '{other}'. Choose none, comma, dot, space, or apostrophe."
+                    "Unknown Thousands Separator {}. Choose none, comma, dot, space, or apostrophe.",
+                    py::short_repr(other)
                 )));
             }
         };
@@ -1611,7 +1860,10 @@ impl Kernel for NumberToText {
             "dot" => '.',
             "comma" => ',',
             other => {
-                return Err(err(format!("Unknown Decimal Sign '{other}'. Choose dot or comma.")));
+                return Err(err(format!(
+                    "Unknown Decimal Sign {}. Choose dot or comma.",
+                    py::short_repr(other)
+                )));
             }
         };
         if thousands_sep == Some(decimal_sep) {
@@ -1721,8 +1973,16 @@ fn format_float_full(
         let abs_str = format!("{:.prec$}", f.abs());
         let neg = f < 0.0 && abs_str.bytes().any(|b| matches!(b, b'1'..=b'9'));
         if neg { format!("-{abs_str}") } else { abs_str }
+    } else if f == 0.0 {
+        "0".to_string()
     } else {
-        py::float_repr(f)
+        let abs = f.abs();
+        if (1e-7..1e21).contains(&abs) {
+            let abs_str = format!("{abs}");
+            if f < 0.0 { format!("-{abs_str}") } else { abs_str }
+        } else {
+            py::float_repr(f)
+        }
     };
     let (neg, unsigned) = if let Some(r) = raw.strip_prefix('-') { (true, r) } else { (false, raw.as_str()) };
     let (mantissa, exp) = match unsigned.split_once(['e', 'E']) {
@@ -1753,25 +2013,58 @@ fn parse_non_finite(s: &str) -> Option<f64> {
 }
 
 fn is_valid_exp(exp: &str) -> bool {
-    let digits = exp.strip_prefix(['+', '-']).unwrap_or(exp);
+    let digits = exp.strip_prefix(['+', '-', '\u{2212}']).unwrap_or(exp);
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn parse_plain_or_float(normalized: &str, had_decimal_or_exp: bool) -> Option<Value> {
-    if !had_decimal_or_exp && let Ok(i) = normalized.parse::<i64>() {
-        return Some(Value::Int(i));
+fn normalize_exp_sign(exp: &str) -> String {
+    match exp.strip_prefix('\u{2212}') {
+        Some(rest) => format!("-{rest}"),
+        None => exp.to_string(),
     }
-    normalized.parse::<f64>().ok().map(Value::Float)
 }
 
-/// Strip a single consistent grouping separator (space or apostrophe) from the
-/// integer part of `unsigned`. Returns `Ok(Some(digits))` if valid grouping was
-/// found, `Ok(None)` if no such separator is present, or `Err` if malformed.
-fn try_strip_alt_group(int_part: &str, sep: char) -> Option<String> {
-    if !int_part.contains(sep) {
-        return None;
+fn parse_plain_or_float(
+    normalized: &str,
+    had_decimal_or_exp: bool,
+    raw_for_err: &str,
+) -> Result<Value, ParseNumberError> {
+    if !had_decimal_or_exp && let Ok(i) = normalized.parse::<i64>() {
+        return Ok(Value::Int(i));
     }
-    strip_thousands_groups(int_part, sep, 1)
+    let f = normalized.parse::<f64>().map_err(|_| {
+        ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::short_repr(raw_for_err)))
+    })?;
+    if !f.is_finite() {
+        return Err(ParseNumberError::Invalid(format!(
+            "Text is not a valid number (too large): {}.",
+            py::short_repr(raw_for_err)
+        )));
+    }
+    Ok(Value::Float(f))
+}
+
+/// Alternate thousands separators accepted in addition to `,` and `.` (one kind per number).
+const ALT_GROUP_SEPS: [char; 6] = [' ', '\u{00A0}', '\u{202F}', '\u{2009}', '\'', '\u{2019}'];
+
+/// Strip a single consistent alternate grouping separator from the integer part.
+/// Returns `Ok(Some(digits))` when one valid separator kind is present,
+/// `Ok(None)` when none of them appear, or `Err(())` when mixed or malformed.
+fn try_strip_alt_group(int_part: &str) -> Result<Option<String>, ()> {
+    let mut found: Option<char> = None;
+    for ch in int_part.chars() {
+        if ALT_GROUP_SEPS.contains(&ch) {
+            match found {
+                None => found = Some(ch),
+                Some(prev) if prev == ch => {}
+                Some(_) => return Err(()),
+            }
+        }
+    }
+    match found {
+        None => Ok(None),
+        Some(sep) => strip_thousands_groups(int_part, sep, 1).map(Some).ok_or(()),
+    }
 }
 
 fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumberError> {
@@ -1783,7 +2076,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
         return Ok(Value::Float(f));
     }
 
-    let (neg, unsigned) = if let Some(r) = s.strip_prefix('-') {
+    let (neg, unsigned) = if let Some(r) = s.strip_prefix(['-', '\u{2212}']) {
         (true, r)
     } else if let Some(r) = s.strip_prefix('+') {
         (false, r)
@@ -1791,7 +2084,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
         (false, s)
     };
     if unsigned.is_empty() {
-        return Err(ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s))));
+        return Err(ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::short_repr(s))));
     }
 
     let (mantissa, exp) = match unsigned.split_once(['e', 'E']) {
@@ -1799,7 +2092,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
             if !is_valid_exp(e) {
                 return Err(ParseNumberError::Invalid(format!(
                     "Text is not a valid number: {}.",
-                    py::str_repr(s)
+                    py::short_repr(s)
                 )));
             }
             (m, Some(e))
@@ -1807,7 +2100,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
         None => (unsigned, None),
     };
     if mantissa.is_empty() {
-        return Err(ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s))));
+        return Err(ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::short_repr(s))));
     }
 
     // Fast path: plain ASCII digits (leading zeros allowed, e.g. "007").
@@ -1819,11 +2112,9 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
         norm.push_str(mantissa);
         if let Some(e) = exp {
             norm.push('e');
-            norm.push_str(e);
+            norm.push_str(&normalize_exp_sign(e));
         }
-        return parse_plain_or_float(&norm, exp.is_some()).ok_or_else(|| {
-            ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s)))
-        });
+        return parse_plain_or_float(&norm, exp.is_some(), s);
     }
 
     let has_dot = mantissa.contains('.');
@@ -1856,19 +2147,21 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
                         && ip.bytes().all(|b| b.is_ascii_digit())
                     {
                         return Err(ParseNumberError::Ambiguous(format!(
-                            "\"{s}\" is ambiguous because '{sep}' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,)."
+                            "{} is ambiguous because '{sep}' could be a decimal sign or a thousands separator. Set Decimal Sign to Dot (.) or Comma (,).",
+                            py::short_repr(s)
                         )));
                     }
                     (sep, None)
                 }
             } else {
-                // Only space or apostrophe grouping possible.
+                // Only alternate thousands grouping possible.
                 ('.', None)
             }
         }
         other => {
             return Err(ParseNumberError::Invalid(format!(
-                "Unknown Decimal Sign '{other}'. Choose auto, dot, or comma."
+                "Unknown Decimal Sign {}. Choose auto, dot, or comma.",
+                py::short_repr(other)
             )));
         }
     };
@@ -1877,10 +2170,9 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
     let (int_raw, frac_raw) = match mantissa.split_once(dec_sep) {
         Some((ip, fp)) => {
             if fp.contains(dec_sep) || !fp.bytes().all(|b| b.is_ascii_digit()) {
-                // Could be a grouped integer using dec_sep as nothing valid here.
                 return Err(ParseNumberError::Invalid(format!(
                     "Text is not a valid number: {}.",
-                    py::str_repr(s)
+                    py::short_repr(s)
                 )));
             }
             if let Some(gs) = group_sep
@@ -1888,7 +2180,7 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
             {
                 return Err(ParseNumberError::Invalid(format!(
                     "Text is not a valid number: {}.",
-                    py::str_repr(s)
+                    py::short_repr(s)
                 )));
             }
             (ip, Some(fp))
@@ -1896,13 +2188,12 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
         None => (mantissa, None),
     };
 
-    // Validate/strip thousands grouping on the integer part.
+    // Validate/strip thousands grouping on the integer part (one separator kind only).
     let int_digits = if int_raw.is_empty() {
-        // Forms like ".5" or ",5" are valid only when fractional digits exist.
         if frac_raw.is_none_or(str::is_empty) {
             return Err(ParseNumberError::Invalid(format!(
                 "Text is not a valid number: {}.",
-                py::str_repr(s)
+                py::short_repr(s)
             )));
         }
         "0".to_string()
@@ -1911,20 +2202,26 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
     } else if let Some(gs) = group_sep
         && int_raw.contains(gs)
     {
+        if int_raw.chars().any(|c| ALT_GROUP_SEPS.contains(&c)) {
+            return Err(ParseNumberError::Invalid(format!(
+                "Text is not a valid number: {}.",
+                py::short_repr(s)
+            )));
+        }
         strip_thousands_groups(int_raw, gs, 1).ok_or_else(|| {
-            ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s)))
+            ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::short_repr(s)))
         })?
-    } else if let Some(d) = try_strip_alt_group(int_raw, ' ') {
-        d
-    } else if let Some(d) = try_strip_alt_group(int_raw, '\'') {
-        d
     } else {
-        return Err(ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s))));
+        match try_strip_alt_group(int_raw) {
+            Ok(Some(d)) => d,
+            _ => {
+                return Err(ParseNumberError::Invalid(format!(
+                    "Text is not a valid number: {}.",
+                    py::short_repr(s)
+                )));
+            }
+        }
     };
-
-    if frac_raw.is_some_and(str::is_empty) && int_raw.is_empty() {
-        return Err(ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s))));
-    }
 
     let had_dec_or_exp = frac_raw.is_some() || exp.is_some();
     let mut norm = String::with_capacity(int_digits.len() + 16);
@@ -1940,10 +2237,9 @@ fn parse_text_number(raw: &str, decimal_mode: &str) -> Result<Value, ParseNumber
     }
     if let Some(e) = exp {
         norm.push('e');
-        norm.push_str(e);
+        norm.push_str(&normalize_exp_sign(e));
     }
-    parse_plain_or_float(&norm, had_dec_or_exp)
-        .ok_or_else(|| ParseNumberError::Invalid(format!("Text is not a valid number: {}.", py::str_repr(s))))
+    parse_plain_or_float(&norm, had_dec_or_exp, s)
 }
 
 /// `TextToNumber`: parses text into an exact `i64` when possible, otherwise `f64`.
@@ -1959,7 +2255,10 @@ impl Kernel for TextToNumber {
         let decimal_mode = choice_setting(inputs, "decimal_sep", "Decimal Sign", "auto")?;
         let on_error = choice_setting(inputs, "on_error", "If Not a Number", "error")?;
         if !matches!(on_error, "error" | "none") {
-            return Err(err(format!("Unknown If Not a Number mode '{on_error}'. Choose error or none.")));
+            return Err(err(format!(
+                "Unknown If Not a Number mode {}. Choose error or none.",
+                py::short_repr(on_error)
+            )));
         }
 
         match parse_text_number(text, decimal_mode) {

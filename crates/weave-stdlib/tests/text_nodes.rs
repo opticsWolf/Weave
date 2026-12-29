@@ -76,9 +76,10 @@ fn join_text_covers_items_singles_skip_empty_and_errors() {
     let (o, _) = run("JoinText", &[("count", Value::Int(1)), ("text_0", Value::str(""))]);
     assert_eq!(o["text"], Value::str(""));
 
-    // Zero inputs with no items produces empty text.
-    let (o, _) = run("JoinText", &[("count", Value::Int(0))]);
-    assert_eq!(o["text"], Value::str(""));
+    // Zero inputs with no items waits for items instead of returning empty text.
+    let (o, d) = run("JoinText", &[("count", Value::Int(0))]);
+    assert_eq!(o["text"], Value::None);
+    assert_eq!(d["status"], Value::str("Waiting for Items"));
 
     // Waiting when nothing is provided and count > 0.
     let (o, d) = run("JoinText", &[("count", Value::Int(2))]);
@@ -110,12 +111,26 @@ fn split_text_covers_all_modes_and_errors() {
     );
     assert_eq!(o["list"], Value::list(vec![Value::str("a"), Value::str("b"), Value::str("c")]));
 
-    // Line breaks: all of \r\n, \n, \r.
+    // Line breaks: all of \r\n, \n, \r. Empty text gives []; trailing break adds no extra line.
     let (o, _) = run("SplitText", &[("text", Value::str("a\r\nb\rc\nd\n")), ("mode", Value::str("lines"))]);
     assert_eq!(
         o["list"],
-        Value::list(vec![Value::str("a"), Value::str("b"), Value::str("c"), Value::str("d"), Value::str("")])
+        Value::list(vec![Value::str("a"), Value::str("b"), Value::str("c"), Value::str("d")])
     );
+    let (o, _) = run("SplitText", &[("text", Value::str("")), ("mode", Value::str("lines"))]);
+    assert_eq!(o["list"], Value::list(vec![]));
+    let (o, _) = run("SplitText", &[("text", Value::str("a\n")), ("mode", Value::str("lines"))]);
+    assert_eq!(o["list"], Value::list(vec![Value::str("a")]));
+    let (o, _) = run("SplitText", &[("text", Value::str("\n")), ("mode", Value::str("lines"))]);
+    assert_eq!(o["list"], Value::list(vec![Value::str("")]));
+    let (o, _) = run("SplitText", &[("text", Value::str("\n\n")), ("mode", Value::str("lines"))]);
+    assert_eq!(o["list"], Value::list(vec![Value::str(""), Value::str("")]));
+    // With max_splits, the remainder stays as it is (including any trailing newline).
+    let (o, _) = run(
+        "SplitText",
+        &[("text", Value::str("a\nb\nc\n")), ("mode", Value::str("lines")), ("max_splits", Value::Int(1))],
+    );
+    assert_eq!(o["list"], Value::list(vec![Value::str("a"), Value::str("b\nc\n")]));
 
     // Line breaks with max_splits.
     let (o, _) = run(
@@ -237,6 +252,48 @@ fn replace_text_handles_plain_regex_case_and_errors() {
     let e = run_err("ReplaceText", &[("text", Value::str("abc")), ("find", Value::str(""))]);
     assert!(e.contains("Find"), "{e}");
 
+    // Unknown regex group references fail loudly, with a ${1}x hint for $1x.
+    let e = run_err(
+        "ReplaceText",
+        &[
+            ("text", Value::str("abc")),
+            ("find", Value::str("(b)")),
+            ("replace_with", Value::str("$1x")),
+            ("use_regex", Value::Bool(true)),
+        ],
+    );
+    assert!(e.contains("$1x") && e.contains("${1}x"), "{e}");
+    let (o, _) = run(
+        "ReplaceText",
+        &[
+            ("text", Value::str("abc")),
+            ("find", Value::str("(b)")),
+            ("replace_with", Value::str("${1}x")),
+            ("use_regex", Value::Bool(true)),
+        ],
+    );
+    assert_eq!(o["text"], Value::str("abxc"));
+    let e = run_err(
+        "ReplaceText",
+        &[
+            ("text", Value::str("zzz")),
+            ("find", Value::str("(b)")),
+            ("replace_with", Value::str("$2")),
+            ("use_regex", Value::Bool(true)),
+        ],
+    );
+    assert!(e.contains("$2") && e.contains("1 group"), "{e}");
+    let (o, _) = run(
+        "ReplaceText",
+        &[
+            ("text", Value::str("b")),
+            ("find", Value::str("(b)")),
+            ("replace_with", Value::str("$$ $ $. $- $")),
+            ("use_regex", Value::Bool(true)),
+        ],
+    );
+    assert_eq!(o["text"], Value::str("$ $ $. $- $"));
+
     // Waiting on missing text/find.
     let (o, d) = run("ReplaceText", &[("find", Value::str("a"))]);
     assert_eq!(o["text"], Value::None);
@@ -294,6 +351,13 @@ fn regex_match_covers_groups_flags_limit_and_errors() {
     // Regex size limit stays enforced.
     let e = run_err("RegexMatch", &[("text", Value::str("a")), ("pattern", Value::str("a{1000}{1000}"))]);
     assert!(e.contains("Invalid regular expression"), "{e}");
+
+    // Empty pattern waits for a pattern instead of returning empty matches.
+    let (o, d) = run("RegexMatch", &[("text", Value::str("abc")), ("pattern", Value::str(""))]);
+    assert_eq!(o["found"], Value::None);
+    assert_eq!(o["matches"], Value::None);
+    assert_eq!(o["groups"], Value::None);
+    assert_eq!(d["status"], Value::str("Waiting for Pattern"));
 }
 
 #[test]
@@ -334,6 +398,42 @@ fn text_template_formats_overrides_validates_and_parks_wires() {
     let e = run_err("TextTemplate", &[("template", Value::str("{x:05d}")), ("x", Value::Float(1.5))]);
     assert!(e.contains("integer"), "{e}");
 
+    // NaN renders as lowercase "nan" both bare and with :.2f.
+    let (o, _) =
+        run("TextTemplate", &[("template", Value::str("{a} {a:.2f}")), ("a", Value::Float(f64::NAN))]);
+    assert_eq!(o["text"], Value::str("nan nan"));
+
+    // Template with 5,000 names caps dynamic ports at 64, reads the rest from Values, and notes it in status.
+    let mut tpl_parts = Vec::with_capacity(5_000);
+    let mut dict_pairs = Vec::with_capacity(5_000);
+    for i in 0..5_000 {
+        let name = format!("v{i}");
+        tpl_parts.push(format!("{{{name}}}"));
+        dict_pairs.push((name, Value::Int(i)));
+    }
+    let big_tpl = tpl_parts.join(",");
+    let entry = weave_stdlib::catalog().get("TextTemplate").unwrap().clone();
+    let hooks = (entry.make)().hooks().unwrap();
+    let mut vals = ValueMap::new();
+    vals.insert("template".into(), Value::str(&big_tpl));
+    let facts = hooks.facts(&vals).unwrap();
+    let shape = hooks.shape(&facts).unwrap();
+    let dynamic_ports: Vec<_> =
+        shape.inputs.iter().filter(|p| !matches!(p.name.as_str(), "template" | "values")).collect();
+    assert_eq!(dynamic_ports.len(), 64);
+    let dict_map: ValueMap = dict_pairs.into_iter().collect();
+    let (o, d) = run(
+        "TextTemplate",
+        &[
+            ("template", Value::str(big_tpl)),
+            ("values", Value::Map(Arc::new(dict_map))),
+            ("v0", Value::str("port0")),
+        ],
+    );
+    assert!(o["text"].as_str().unwrap().starts_with("port0,1,2,"), "unexpected prefix");
+    assert!(o["text"].as_str().unwrap().ends_with(",4998,4999"), "unexpected suffix");
+    assert!(d["status"].as_str().unwrap().contains("64"), "{d:?}");
+
     // Half-finished template doesn't panic in facts, and engine parks/reconnects wires.
     let catalog = weave_stdlib::catalog();
     let mut engine = Engine::new();
@@ -357,14 +457,27 @@ fn text_template_formats_overrides_validates_and_parks_wires() {
 fn change_case_trim_and_length_cover_unicode_and_modes() {
     let cases = [
         ("lower", "STRASSE", "strasse"),
+        ("lower", "ΟΔΟΣ", "οδος"),
         ("upper", "straße", "STRASSE"),
         ("title", "hello don't world-foo", "Hello Don't World-Foo"),
+        ("title", "cafe\u{301}s are nice", "Cafe\u{301}s Are Nice"),
+        ("title", "ΟΔΟΣ ΑΘΗΝΩΝ", "Οδος Αθηνων"),
         ("sentence", "hello world. HOW are you? fine!", "Hello world. How are you? Fine!"),
+        ("sentence", "he said \"stop.\" then left. (ok.) fine", "He said \"stop.\" Then left. (Ok.) Fine"),
+        ("sentence", "end.\u{201D} next. [done!] more", "End.\u{201D} Next. [Done!] More"),
+        ("sentence", "cafe\u{301}s are nice. ΟΔΟΣ.", "Cafe\u{301}s are nice. Οδος."),
         ("camel", "XMLParser get_HTTP-response", "xmlParserGetHttpResponse"),
+        ("camel", "cafe\u{301}s are nice", "cafe\u{301}sAreNice"),
+        ("camel", "ΟΔΟΣ test", "οδοςTest"),
         ("pascal", "hello_world v2Api", "HelloWorldV2Api"),
+        ("pascal", "cafe\u{301}s are nice", "Cafe\u{301}sAreNice"),
         ("snake", "XMLParser fooBar", "xml_parser_foo_bar"),
+        ("snake", "cafe\u{301}s are nice", "cafe\u{301}s_are_nice"),
+        ("snake", "ΟΔΟΣ test", "οδος_test"),
         ("kebab", "XMLParser fooBar", "xml-parser-foo-bar"),
+        ("kebab", "cafe\u{301}s are nice", "cafe\u{301}s-are-nice"),
         ("constant", "XMLParser fooBar", "XML_PARSER_FOO_BAR"),
+        ("constant", "cafe\u{301}s are nice", "CAFE\u{301}S_ARE_NICE"),
     ];
     for (mode, input, want) in cases {
         let (o, _) = run("ChangeCase", &[("text", Value::str(input)), ("case", Value::str(mode))]);
@@ -448,7 +561,21 @@ fn number_to_text_and_text_to_number_stay_exact_and_safe() {
 
     let (o, _) =
         run("NumberToText", &[("number", Value::Float(1e20)), ("thousands_sep", Value::str("comma"))]);
-    assert_eq!(o["text"], Value::str("1e+20"));
+    assert_eq!(o["text"], Value::str("100,000,000,000,000,000,000"));
+    let (o, _) =
+        run("NumberToText", &[("number", Value::Float(1e16)), ("thousands_sep", Value::str("comma"))]);
+    assert_eq!(o["text"], Value::str("10,000,000,000,000,000"));
+    let (o, _) = run("NumberToText", &[("number", Value::Float(3.0)), ("decimals", Value::Int(-1))]);
+    assert_eq!(o["text"], Value::str("3"));
+    let (o, _) = run("NumberToText", &[("number", Value::Float(-0.0)), ("decimals", Value::Int(-1))]);
+    assert_eq!(o["text"], Value::str("0"));
+    let (o, _) = run("NumberToText", &[("number", Value::Float(1e-7)), ("decimals", Value::Int(-1))]);
+    assert_eq!(o["text"], Value::str("0.0000001"));
+    let (o, _) = run("NumberToText", &[("number", Value::Float(1e-8)), ("decimals", Value::Int(-1))]);
+    assert_eq!(o["text"], Value::str("1e-08"));
+    let (o, _) =
+        run("NumberToText", &[("number", Value::Float(1e21)), ("thousands_sep", Value::str("comma"))]);
+    assert_eq!(o["text"], Value::str("1e+21"));
 
     let e = run_err(
         "NumberToText",
@@ -479,6 +606,37 @@ fn number_to_text_and_text_to_number_stay_exact_and_safe() {
     assert_eq!(o["number"], Value::Int(1_234_567));
     let (o, _) = run("TextToNumber", &[("text", Value::str("1'234'567"))]);
     assert_eq!(o["number"], Value::Int(1_234_567));
+    for s in [
+        "1\u{00A0}234\u{00A0}567",
+        "1\u{202F}234\u{202F}567",
+        "1\u{2009}234\u{2009}567",
+        "1\u{2019}234\u{2019}567",
+    ] {
+        let (o, _) = run("TextToNumber", &[("text", Value::str(s))]);
+        assert_eq!(o["number"], Value::Int(1_234_567), "input={s:?}");
+    }
+    // Mixed alternate separators are rejected.
+    let e = run_err("TextToNumber", &[("text", Value::str("1\u{00A0}234 567"))]);
+    assert!(e.contains("not a valid number"), "{e}");
+    // Real minus sign U+2212 in number and exponent.
+    let (o, _) = run("TextToNumber", &[("text", Value::str("\u{2212}42"))]);
+    assert_eq!(o["number"], Value::Int(-42));
+    let (o, _) = run("TextToNumber", &[("text", Value::str("1.5e\u{2212}3"))]);
+    assert_eq!(o["number"], Value::Float(1.5e-3));
+    // Finite-looking overflow errors as too large instead of returning infinity.
+    let e = run_err("TextToNumber", &[("text", Value::str("1e999"))]);
+    assert!(e.contains("too large"), "{e}");
+    // Written inf/infinity still gives infinity.
+    let (o, _) = run("TextToNumber", &[("text", Value::str("inf"))]);
+    assert_eq!(o["number"], Value::Float(f64::INFINITY));
+    // One million characters produces a short error message with ellipsis.
+    let huge = "x".repeat(1_000_000);
+    let e = run_err("TextToNumber", &[("text", Value::str(huge.clone()))]);
+    assert!(e.len() < 200 && e.contains('…'), "error too long ({}): {}", e.len(), &e[..e.len().min(120)]);
+    let e = weave_stdlib::py::float_for("X", &Value::str(huge.clone())).unwrap_err();
+    assert!(e.len() < 200 && e.contains('…'), "{e}");
+    let e = weave_stdlib::py::int_for("X", &Value::str(huge)).unwrap_err();
+    assert!(e.len() < 200 && e.contains('…'), "{e}");
     let (o, _) = run("TextToNumber", &[("text", Value::str("0,123"))]);
     assert_eq!(o["number"], Value::Float(0.123));
     let (o, _) = run("TextToNumber", &[("text", Value::str("1,234,567"))]);
@@ -608,8 +766,16 @@ fn ten_mb_text_completes_linearly() {
         "NumberToText",
         &[("number", Value::Int(42)), ("min_width", Value::Int(1000))],
     );
+    let big_padded = format!("{}42", "0".repeat(10 * 1024 * 1024));
+    time_it("TextToNumber (10 MB leading zeros)", "TextToNumber", &[("text", Value::str(big_padded))]);
     let big_digits = format!("   {}   ", "9".repeat(10 * 1024 * 1024));
-    time_it("TextToNumber (10 MB digits)", "TextToNumber", &[("text", Value::str(big_digits))]);
+    let start = Instant::now();
+    let e = run_err("TextToNumber", &[("text", Value::str(big_digits))]);
+    assert!(e.contains("too large") && e.contains('…') && e.len() < 200, "{e}");
+    timings.push((
+        "TextToNumber (10 MB digits -> too large error)".to_string(),
+        start.elapsed().as_secs_f64() * 1000.0,
+    ));
 
     for (label, ms) in &timings {
         eprintln!("TIMING {label}: {ms:.1} ms");
