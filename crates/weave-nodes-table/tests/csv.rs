@@ -320,7 +320,7 @@ iso,when,dmy,mdy,ambig
     // Duplicate and empty header names are made unique with warnings.
     let ph = write_bytes(&dir, "dup_hdr.csv", b"a,,a,a_1\n1,2,3,4\n");
     let (fh, ih) = read_csv(&ph, &ReadOptions::default(), None).unwrap();
-    assert_eq!(fh.names(), &["a", "column_2", "a_1", "a_1_1"]);
+    assert_eq!(fh.names(), &["a", "column_2", "a_2", "a_1"]);
     assert!(ih.warnings.iter().any(|w| w.contains("empty header")), "{:?}", ih.warnings);
     assert!(ih.warnings.iter().any(|w| w.contains("duplicate header")), "{:?}", ih.warnings);
 

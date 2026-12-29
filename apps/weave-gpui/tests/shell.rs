@@ -1050,6 +1050,83 @@ fn an_array_table_display_reads_only_the_rows_it_draws(cx: &mut TestAppContext) 
     assert_eq!(model.entity_id(), grid.entity_id());
 }
 
+struct MissingCellsDisplay {
+    inner: Local,
+}
+
+impl Client for MissingCellsDisplay {
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        match method {
+            "node.table" => Ok(json!({
+                "rows": 2,
+                "cols": 4,
+                "row": 0,
+                "column": 0,
+                "columns": ["missing", "empty", "word", "flag"],
+                "cells": [
+                    [null, "", "null", "true"],
+                    ["x", null, "", "false"]
+                ]
+            })),
+            "node.describe" => {
+                let mut out = self.inner.call(method, params)?;
+                out["displays"]["grid"] = json!({
+                    "$table": {
+                        "rows": 2,
+                        "cols": 4,
+                        "shape": [2, 4],
+                        "dtype": "DataFrame",
+                        "dtypes": ["String", "String", "String", "Boolean"],
+                        "columns": ["missing", "empty", "word", "flag"]
+                    }
+                });
+                Ok(out)
+            }
+            _ => self.inner.call(method, params),
+        }
+    }
+
+    fn needs_resync(&mut self) -> bool {
+        self.inner.needs_resync()
+    }
+}
+
+#[gpui_kit::test]
+fn table_display_marks_missing_cells_apart_from_empty_and_null_text(cx: &mut TestAppContext) {
+    use lace_widgets::views::Value;
+    let mut s = open(cx, Box::new(MissingCellsDisplay { inner: Local::native() }));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    redeclare_op(
+        &mut s,
+        &m,
+        json!({"kind": "number"}),
+        Some(json!({
+            "kind": "display",
+            "name": "grid",
+            "role": "DISPLAY",
+            "format": "table",
+            "columns": ["missing", "empty", "word", "flag"],
+            "default": []
+        })),
+    );
+    let m = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.order.last().cloned()).unwrap();
+    let grid =
+        s.view.read_with(&s.vcx, |w, _| w.inspector.item_model(&m, "grid", "node")).expect("a table model");
+    s.vcx.update(|_, cx| {
+        let g = grid.read(cx);
+        assert_eq!(g.value(0, 0), Value::Empty, "missing cell arrives as Empty");
+        assert_eq!(g.value(0, 0).display(None).as_ref(), "", "copying missing yields nothing");
+        assert_eq!(g.value(0, 1), Value::from(""), "empty text stays Empty text, not missing");
+        assert_eq!(g.value(0, 2), Value::from("null"), "literal word null stays text");
+        assert_eq!(g.value(0, 3), Value::from("true"));
+        assert_eq!(g.value(1, 3), Value::from("false"));
+    });
+    assert!(s.vcx.debug_bounds("missing-cell:0:0").is_some(), "missing cell (0,0) draws mark");
+    assert!(s.vcx.debug_bounds("missing-cell:0:1").is_none(), "empty text cell (0,1) draws no mark");
+    assert!(s.vcx.debug_bounds("missing-cell:0:2").is_none(), "literal 'null' cell (0,2) draws no mark");
+    assert!(s.vcx.debug_bounds("missing-cell:1:1").is_some(), "missing cell (1,1) draws mark");
+}
+
 #[gpui_kit::test]
 fn a_plot_display_draws_its_series_in_a_tall_box(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));

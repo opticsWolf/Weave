@@ -392,3 +392,23 @@ fn the_table_shows_flat_lists_single_value_dicts_and_ragged_lists() {
     assert!(weave_nodes_table::as_frame(&Value::map(ragged)).is_none());
     assert!(weave_nodes_table::as_frame(&Value::list(vec![Value::Int(1), Value::Int(2)])).is_none());
 }
+
+#[test]
+fn excel_keeps_blank_header_columns_of_zeros_and_drops_all_missing() {
+    use calamine::{Data, Range};
+    let mut range: Range<Data> = Range::new((0, 0), (2, 3));
+    // Row 0: headers (col 1 blank with ints 0, col 2 blank with floats 0.0, col 3 blank all empty)
+    range.set_value((0, 0), Data::String("id".into()));
+    range.set_value((1, 0), Data::Int(1));
+    range.set_value((2, 0), Data::Int(2));
+    range.set_value((1, 1), Data::Int(0));
+    range.set_value((2, 1), Data::Int(0));
+    range.set_value((1, 2), Data::Float(0.0));
+    range.set_value((2, 2), Data::Float(0.0));
+
+    let t = weave_nodes_table::excel::frame_of(&range, true).unwrap();
+    assert_eq!(t.names(), ["id", "column_2", "column_3"]);
+    assert_eq!(t.height(), 2);
+    assert_eq!(t.columns()[1].value(0), Value::Int(0));
+    assert_eq!(t.columns()[2].value(1), Value::Int(0));
+}

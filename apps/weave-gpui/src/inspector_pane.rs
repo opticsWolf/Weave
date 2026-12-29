@@ -584,6 +584,7 @@ const MISSING_CELL_MARK: &str = "—";
 fn table_cell_delegate() -> lace_widgets::views::Delegate {
     lace_widgets::views::Delegate::custom(|ctx, _, cx| match ctx.value {
         ItemValue::Empty => div()
+            .debug_selector(sel(format!("missing-cell:{}:{}", ctx.node, ctx.column)))
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()

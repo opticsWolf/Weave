@@ -203,13 +203,9 @@ fn header(range: &Range<Data>, width: usize, has_header: bool) -> (Vec<String>, 
     (names, is_blank)
 }
 
-/// Whether a column holds no data (all missing, or all zero when numeric).
+/// Whether a column holds no data (every cell is missing).
 fn no_data(c: &Column) -> bool {
-    match c {
-        Column::Int(v) => v.iter().all(|x| matches!(x, None | Some(0))),
-        Column::Float(v) => v.iter().all(|x| x.is_none() || *x == Some(0.0)),
-        other => (0..other.len()).all(|r| other.is_null(r)),
-    }
+    (0..c.len()).all(|r| c.is_null(r))
 }
 
 /// A sheet's cells as a [`Table`].

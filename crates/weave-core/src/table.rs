@@ -20,7 +20,7 @@
 
 use std::any::Any;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -574,31 +574,58 @@ pub fn shape_text(table: Option<&Table>) -> String {
 
 /// Apply the column naming rule from `docs/TABLES_PLAN.md` section 2:
 /// - Blank/whitespace-only names become `column_{i}` with the 1-based position.
-/// - Duplicate names get `_1`, `_2`, ... using the next free number.
+/// - The first column with a given non-blank name always keeps it.
+/// - Duplicates and blanks pick `_1`, `_2`, ... using the next free number
+///   that is neither already assigned nor present anywhere in the input.
 ///
-/// Returns `(names, empty_count, duplicate_count)`.
+/// Tracks the next candidate suffix per base name so many equal names run in
+/// linear time. Returns `(names, empty_count, duplicate_count)`.
 pub fn normalize_column_names(raw: impl IntoIterator<Item = String>) -> (Vec<String>, usize, usize) {
-    let mut used = HashSet::new();
-    let mut out = Vec::new();
+    let raw: Vec<String> = raw.into_iter().collect();
+    let mut reserved: HashSet<String> = HashSet::with_capacity(raw.len());
+    for given in &raw {
+        if !given.trim().is_empty() {
+            reserved.insert(given.clone());
+        }
+    }
+
+    let mut used: HashSet<String> = HashSet::with_capacity(raw.len());
+    let mut next_suffix: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::with_capacity(raw.len());
     let mut empty_count = 0usize;
     let mut dup_count = 0usize;
 
-    for (i, given) in raw.into_iter().enumerate() {
-        let base = if given.trim().is_empty() {
-            empty_count += 1;
-            format!("column_{}", i + 1)
-        } else {
-            given
-        };
-        let mut name = base.clone();
-        if used.contains(&name) {
-            dup_count += 1;
-            let mut k = 1usize;
-            while used.contains(&name) {
-                name = format!("{base}_{k}");
-                k += 1;
+    let pick_free = |base: &str,
+                     reserved: &HashSet<String>,
+                     used: &HashSet<String>,
+                     next_suffix: &mut HashMap<String, usize>|
+     -> String {
+        let mut k = next_suffix.get(base).copied().unwrap_or(1);
+        loop {
+            let candidate = format!("{base}_{k}");
+            k += 1;
+            if !reserved.contains(&candidate) && !used.contains(&candidate) {
+                next_suffix.insert(base.to_string(), k);
+                return candidate;
             }
         }
+    };
+
+    for (i, given) in raw.into_iter().enumerate() {
+        let name = if given.trim().is_empty() {
+            empty_count += 1;
+            let base = format!("column_{}", i + 1);
+            if !reserved.contains(&base) && !used.contains(&base) {
+                base
+            } else {
+                pick_free(&base, &reserved, &used, &mut next_suffix)
+            }
+        } else if !used.contains(&given) {
+            given
+        } else {
+            dup_count += 1;
+            pick_free(&given, &reserved, &used, &mut next_suffix)
+        };
         used.insert(name.clone());
         out.push(name);
     }
@@ -1031,10 +1058,10 @@ mod tests {
             ["name", "name", "", "name_1", "name", "   ", "column_7", ""].into_iter().map(String::from),
         );
         assert_eq!(empty, 3);
-        assert_eq!(dups, 3);
+        assert_eq!(dups, 2);
         assert_eq!(
             names,
-            ["name", "name_1", "column_3", "name_1_1", "name_2", "column_6", "column_7", "column_8"]
+            ["name", "name_2", "column_3", "name_1", "name_3", "column_6", "column_7", "column_8"]
         );
 
         let (names2, empty2, dups2) =
@@ -1043,8 +1070,32 @@ mod tests {
         assert_eq!(dups2, 1);
         assert_eq!(names2, ["name_1", "name", "name_2"]);
 
-        let (names3, _, _) = normalize_column_names(["column_2", ""].into_iter().map(String::from));
-        assert_eq!(names3, ["column_2", "column_2_1"]);
+        let (names3, empty3, dups3) =
+            normalize_column_names(["name", "name", "name_1"].into_iter().map(String::from));
+        assert_eq!(empty3, 0);
+        assert_eq!(dups3, 1);
+        assert_eq!(names3, ["name", "name_2", "name_1"]);
+
+        let (names4, empty4, dups4) = normalize_column_names(["", "column_1"].into_iter().map(String::from));
+        assert_eq!(empty4, 1);
+        assert_eq!(dups4, 0);
+        assert_eq!(names4, ["column_1_1", "column_1"]);
+
+        let (names5, _, _) = normalize_column_names(["column_2", ""].into_iter().map(String::from));
+        assert_eq!(names5, ["column_2", "column_2_1"]);
+
+        let (names6, _, _) =
+            normalize_column_names(["", "column_1", "column_1_1"].into_iter().map(String::from));
+        assert_eq!(names6, ["column_1_2", "column_1", "column_1_1"]);
+
+        // 10,000 identical names finish cleanly and uniquely in linear time.
+        let (many, many_empty, many_dups) =
+            normalize_column_names(std::iter::repeat_n("x".to_string(), 10_000));
+        assert_eq!(many_empty, 0);
+        assert_eq!(many_dups, 9_999);
+        assert_eq!(many[0], "x");
+        assert_eq!(many[1], "x_1");
+        assert_eq!(many[9_999], "x_9999");
     }
 
     #[test]
@@ -1098,6 +1149,15 @@ mod tests {
 
         let renamed_dup = t.rename_columns(&[("a", "b"), ("c", "")]).unwrap();
         assert_eq!(renamed_dup.names(), ["b", "b_1", "column_3"]);
+
+        let renamed_reserve = Table::new(
+            vec!["name".into(), "a".into(), "name_1".into()],
+            t.columns().iter().map(|c| (**c).clone()).collect(),
+        )
+        .unwrap()
+        .rename_columns(&[("a", "name")])
+        .unwrap();
+        assert_eq!(renamed_reserve.names(), ["name", "name_2", "name_1"]);
 
         let taken = t.take_rows(&[2, 0, 2]).unwrap();
         assert_eq!(taken.height(), 3);
