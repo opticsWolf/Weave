@@ -127,52 +127,6 @@ impl Hasher for FastHasher {
     }
 }
 
-/// Column value type shared across all table operations in this crate.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub enum ColumnType {
-    Int,
-    Float,
-    Bool,
-    Str,
-    Date,
-    Datetime,
-}
-
-impl ColumnType {
-    pub fn label(self) -> &'static str {
-        match self {
-            ColumnType::Int => "Integer",
-            ColumnType::Float => "Float",
-            ColumnType::Bool => "True/False",
-            ColumnType::Str => "Text",
-            ColumnType::Date => "Date",
-            ColumnType::Datetime => "Date and time",
-        }
-    }
-
-    pub fn of(col: &Column) -> Self {
-        match col {
-            Column::Int(_) => ColumnType::Int,
-            Column::Float(_) => ColumnType::Float,
-            Column::Bool(_) => ColumnType::Bool,
-            Column::Str(_) => ColumnType::Str,
-            Column::Date(_) => ColumnType::Date,
-            Column::Datetime(_) => ColumnType::Datetime,
-        }
-    }
-
-    pub fn empty_with_capacity(self, cap: usize) -> Column {
-        match self {
-            ColumnType::Int => Column::Int(Vec::with_capacity(cap)),
-            ColumnType::Float => Column::Float(Vec::with_capacity(cap)),
-            ColumnType::Bool => Column::Bool(Vec::with_capacity(cap)),
-            ColumnType::Str => Column::Str(Vec::with_capacity(cap)),
-            ColumnType::Date => Column::Date(Vec::with_capacity(cap)),
-            ColumnType::Datetime => Column::Datetime(Vec::with_capacity(cap)),
-        }
-    }
-}
-
 /// Apply an expression `$body` binding `$vec` (the inner `Vec<Option<T>>`) and
 /// `$wrap` (the `Column` constructor) for whichever variant `$col` holds.
 macro_rules! with_col {
@@ -358,7 +312,7 @@ pub fn validate_agg(kind: AggKind, col_name: Option<&str>, col: Option<&Column>)
         return Err(format!(
             "Cannot calculate {} of column {name:?} because its type is {}.",
             kind.label(),
-            ColumnType::of(col).label()
+            col.type_label()
         ));
     }
     Ok(())
@@ -791,7 +745,7 @@ fn empty_agg_column(kind: AggKind, col: Option<&Column>) -> Column {
         AggKind::Mean | AggKind::Median | AggKind::Std => Column::Float(Vec::new()),
         AggKind::JoinText => Column::Str(Vec::new()),
         AggKind::Min | AggKind::Max | AggKind::First | AggKind::Last => {
-            ColumnType::of(col.expect("validated")).empty_with_capacity(0)
+            col.expect("validated").column_type().empty_with_capacity(0)
         }
     }
 }

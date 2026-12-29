@@ -1,0 +1,248 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "default": 1,
+    "description": "Number of filter tests (1 to 8).",
+    "kind": "int",
+    "label": "Tests",
+    "maximum": 8,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "datatype": "string",
+    "default": "all",
+    "description": "Whether a row must pass all tests or at least one test to go to matched.",
+    "kind": "choice",
+    "label": "Match",
+    "name": "match_mode",
+    "options": [
+     {
+      "doc": "Every complete test must match the row.",
+      "label": "All tests",
+      "value": "all"
+     },
+     {
+      "doc": "At least one complete test must match the row.",
+      "label": "Any test",
+      "value": "any"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Ignore upper and lower case when comparing text columns.",
+    "kind": "bool",
+    "name": "ignore_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Ignore case for text"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Rows in, rows matched, rows not matched, and any ignored tests.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "id": [1, 2, 3],
+      "score": [10, 25, 40]
+     }
+    },
+    "outputs": {
+     "matched": {
+      "id": [2, 3],
+      "score": [25, 40]
+     },
+     "not_matched": {
+      "id": [1],
+      "score": [10]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": "score",
+     "op_0": "ge",
+     "val_0": "25"
+    },
+    "title": "Keep rows with score at least 25"
+   },
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "table": {
+      "name": ["Alice", "bob", "Charlie"],
+      "age": [30, 17, 25]
+     }
+    },
+    "outputs": {
+     "matched": {
+      "name": ["Alice", "bob"],
+      "age": [30, 17]
+     },
+     "not_matched": {
+      "name": ["Charlie"],
+      "age": [25]
+     }
+    },
+    "params": {
+     "count": 2,
+     "match_mode": "any",
+     "ignore_case": true,
+     "col_0": "name",
+     "op_0": "starts_with",
+     "val_0": "b",
+     "col_1": "age",
+     "op_1": "ge",
+     "val_1": "30"
+    },
+    "title": "Match any of two tests ignoring case"
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "x": [1.0, null, 3.0]
+     }
+    },
+    "outputs": {
+     "matched": {
+      "x": [null]
+     },
+     "not_matched": {
+      "x": [1.0, 3.0]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": "x",
+     "op_0": "is_missing"
+    },
+    "title": "Separate missing rows"
+   },
+   {
+    "error": "Test 1 on column \"score\" (Integer): value \"abc\" is invalid (not a valid number).",
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "score": [1, 2]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": "score",
+     "op_0": "gt",
+     "val_0": "abc"
+    },
+    "title": "Invalid number for Integer column errors"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "FilterRows",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "filter",
+    "where",
+    "rows",
+    "query",
+    "search rows"
+   ],
+   "class": "Table",
+   "description": "Splits a table's rows into matched and not matched using up to eight typed tests combined with all or any. Values are parsed by each column's type (Integer, Float, True/False, Date, Date and time, or Text). Missing cells only match is missing, and NaN only matches is not missing or is NaN. Tests without a column are ignored.",
+   "icon": "filter",
+   "name": "Filter Rows",
+   "subclass": "Transform",
+   "summary": "Split rows by up to eight typed tests.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "filter",
+    "rows",
+    "where"
+   ],
+   "title": "Filter Rows",
+   "version": 1
+  },
+  "module": "weave_nodes_table::filter_rows",
+  "native_kernel": "FilterRows",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose rows to test.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Rows that passed the filter, in their original order.",
+     "name": "matched",
+     "streams": false,
+     "type": "dataframe"
+    },
+    {
+     "description": "Rows that did not pass the filter, in their original order.",
+     "name": "not_matched",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:6aafb24f7ef6c9b936da13ba29f72a6fb32fe34a8aa77e2c760d0d9f03d1a08b"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Number of filter test groups (1 to 8).",
+     "from": "control:count",
+     "maximum": 8,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates col_i, op_i, val_i, and val_hi_i controls for i in 0..count."
+  }
+ }
+]

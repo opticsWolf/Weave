@@ -9,7 +9,7 @@ use std::sync::Arc;
 use weave_core::table::{Column, Table};
 use weave_core::value::Value;
 
-use crate::group::{AggKind, ColumnType, GroupIndex, aggregate, check_cancel};
+use crate::group::{AggKind, GroupIndex, aggregate, check_cancel};
 
 fn single_group_index(n_rows: usize) -> GroupIndex {
     let (first_row, last_row) =
@@ -61,7 +61,7 @@ pub fn describe(table: &Table, cancelled: &dyn Fn() -> bool) -> Result<Table, St
     for (name, col_arc) in table.names().iter().zip(table.columns()) {
         let col = col_arc.as_ref();
         names_col.push(Some(Arc::from(name.as_str())));
-        types_col.push(Some(Arc::from(ColumnType::of(col).label())));
+        types_col.push(Some(Arc::from(col.type_label())));
         rows_col.push(Some(h as i64));
 
         let mut missing = 0_i64;

@@ -22,10 +22,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use weave_core::table::{Column, Table, parse_iso_date, parse_iso_datetime};
+use weave_core::table::{Column, ColumnType, Table, parse_iso_date, parse_iso_datetime};
 
 use crate::csv_io::DecimalSign;
-pub use crate::group::ColumnType;
 use crate::group::{build_group_index, check_cancel, gather_rows, with_col};
 use crate::join::{exact_f64_to_i64, exact_i64_to_f64};
 
@@ -222,7 +221,7 @@ fn cast_column(
     opts: &CastOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Column, usize), String> {
-    let src = ColumnType::of(col);
+    let src = col.column_type();
     if src == target {
         return Ok((col.clone(), 0));
     }
@@ -582,7 +581,7 @@ pub fn handle_missing(
                     }
                     return Err(format!(
                         "Cannot fill missing values with the average for column {col_name:?} because its type is {}.",
-                        ColumnType::of(other).label()
+                        other.type_label()
                     ));
                 }
             },

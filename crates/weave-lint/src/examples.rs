@@ -324,6 +324,9 @@ fn structure_json(kind: &str, facts: &J) -> Result<J, String> {
     if weave_nodes_array::kinds().contains(&kind) {
         return Ok(weave_nodes_array::structure(kind, facts));
     }
+    if weave_nodes_table::kinds().contains(&kind) {
+        return Ok(weave_nodes_table::structure(kind, facts));
+    }
     if weave_stdlib::kinds().contains(&kind) {
         return Ok(weave_stdlib::structure(kind, facts));
     }
@@ -513,6 +516,20 @@ fn differ(want: &J, got: &Value, tol: f64) -> Option<String> {
                 let got_v = map.get(k).cloned().unwrap_or(Value::None);
                 differ(v, &got_v, tol).map(|why| format!("{k:?}: {why}"))
             }),
+            Value::Opaque(op) => match op.to_native() {
+                Some(Value::Map(map)) if map.len() == o.len() => o.iter().find_map(|(k, v)| {
+                    let got_v = map.get(k).cloned().unwrap_or(Value::None);
+                    differ(v, &got_v, tol).map(|why| format!("{k:?}: {why}"))
+                }),
+                Some(Value::Map(map)) => Some(format!(
+                    "want {} columns {:?}, got {} columns {:?}",
+                    o.len(),
+                    o.keys().collect::<Vec<_>>(),
+                    map.len(),
+                    map.keys().collect::<Vec<_>>()
+                )),
+                _ => Some(format!("want an object, got {}", short(got))),
+            },
             other => Some(format!("want an object, got {}", short(other))),
         },
         J::Array(items) => match got {

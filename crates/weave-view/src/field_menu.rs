@@ -122,6 +122,10 @@ fn shown(field: &Field, widget_value: &J) -> String {
         Widget::Float { decimals, .. } => {
             format!("{:.*}", *decimals as usize, widget_value.as_f64().unwrap_or(0.0))
         }
+        Widget::Text { .. } if field.is_column_chooser() => match widget_value.as_str() {
+            Some("") | None => "none".into(),
+            Some(s) => s.to_string(),
+        },
         _ => py_str(widget_value),
     }
 }
@@ -152,8 +156,9 @@ pub fn entries(field: &Field, default: Option<&Field>, can_paste: bool) -> Vec<F
         let resettable = matches!(
             field.widget,
             Widget::Float { .. } | Widget::Int { .. } | Widget::Choice { .. } | Widget::Bool { .. }
-        ) || (matches!(field.widget, Widget::Opaque { .. })
-            && crate::form::is_extension_control_kind(&field.kind));
+        ) || (matches!(field.widget, Widget::Text { .. }) && field.is_column_chooser())
+            || (matches!(field.widget, Widget::Opaque { .. })
+                && crate::form::is_extension_control_kind(&field.kind));
         if let Some(d) = default.filter(|d| resettable && !d.value.is_null()) {
             out.push(entry(
                 format!("Reset to default ({})", shown(field, &d.value)),
@@ -385,6 +390,17 @@ mod tests {
         assert!(access_entries(&spin(), Some("x")).is_empty());
         f.enabled = false;
         assert_eq!(labels(&access_entries(&f, Some("D:/w/a"))), [("Copy Path".into(), true)]);
+    }
+
+    #[test]
+    fn a_column_chooser_can_reset_to_empty_default() {
+        let mut f = field(&json!({"name": "col", "kind": "text", "columns_of": "table", "default": ""}));
+        let d = f.clone();
+        f.value = json!("price");
+        let e = entries(&f, Some(&d), true);
+        let reset = e.iter().find(|item| item.command == FieldCommand::Reset).expect("reset entry");
+        assert_eq!(reset.label, "Reset to default (none)");
+        assert_eq!(apply(&f, &FieldCommand::Reset, Some(&d), None), Some(json!("")));
     }
 
     #[test]

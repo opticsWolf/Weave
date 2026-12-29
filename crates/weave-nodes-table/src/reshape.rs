@@ -11,12 +11,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use weave_core::table::{Column, Table, normalize_column_names};
+use weave_core::table::{Column, ColumnType, Table, normalize_column_names};
 
 use crate::group::{
-    AggKind, ColumnType, FastBuildHasher, GroupIndex, aggregate, build_group_index,
-    build_group_index_limited, check_cancel, gather_opt_rows, gather_rows, is_all_missing, validate_agg,
-    with_col,
+    AggKind, FastBuildHasher, GroupIndex, aggregate, build_group_index, build_group_index_limited,
+    check_cancel, gather_opt_rows, gather_rows, is_all_missing, validate_agg, with_col,
 };
 use crate::join::exact_i64_to_f64;
 
@@ -149,8 +148,8 @@ fn push_column_into(
         (t, s) => {
             return Err(format!(
                 "Column {col_name:?} is {} in table {table_num}, expected {}.",
-                ColumnType::of(s).label(),
-                ColumnType::of(t).label()
+                s.type_label(),
+                t.type_label()
             ));
         }
     }
@@ -220,7 +219,7 @@ pub fn append_tables(
         for (ti, tbl) in tables.iter().enumerate() {
             if let Ok(ci) = tbl.column_index(name) {
                 let col = tbl.columns()[ci].as_ref();
-                let ty = ColumnType::of(col);
+                let ty = col.column_type();
                 if first_type.is_none() {
                     first_type = Some(ty);
                 }
@@ -578,14 +577,14 @@ pub fn unpivot(
 
     // Merge types across value columns. All-missing columns adapt to any other type;
     // if every value column is all-missing, the first one's type wins.
-    let first_ty = ColumnType::of(&table.columns()[val_indices[0]]);
+    let first_ty = table.columns()[val_indices[0]].column_type();
     let mut chosen: Option<(ColumnType, &str)> = None;
     for &vi in &val_indices {
         let col = table.columns()[vi].as_ref();
         if is_all_missing(col) {
             continue;
         }
-        let ty = ColumnType::of(col);
+        let ty = col.column_type();
         let cname = table.names()[vi].as_str();
         chosen = match chosen {
             None => Some((ty, cname)),

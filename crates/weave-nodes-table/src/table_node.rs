@@ -1,0 +1,65 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Shared input and parameter helpers for table transform nodes.
+
+use std::borrow::Cow;
+
+use weave_core::node::{Context, KernelError};
+use weave_core::table::{Table, publish_columns};
+use weave_core::value::{Value, ValueMap};
+use weave_stdlib::py;
+
+use crate::borrowed_or_converted_table;
+
+/// Read a table input, publish its columns to every control in *col_controls*
+/// before any setting validation runs, or clear them and set a calm
+/// `"Waiting for a table"` status when unconnected.
+pub(crate) fn take_table_input<'a>(
+    inputs: &'a ValueMap,
+    port: &str,
+    col_controls: &[impl AsRef<str>],
+    ctx: &mut Context,
+) -> Result<Option<Cow<'a, Table>>, KernelError> {
+    match inputs.get(port) {
+        None | Some(Value::None) => {
+            publish_columns(ctx, col_controls, None);
+            ctx.display("status", Value::str("Waiting for a table"));
+            Ok(None)
+        }
+        Some(v) => match borrowed_or_converted_table(v) {
+            Some(t) => {
+                publish_columns(ctx, col_controls, Some(&t));
+                Ok(Some(t))
+            }
+            None => {
+                publish_columns(ctx, col_controls, None);
+                Err(KernelError::new(format!("Input must be a table, got {}.", py::type_with_article(v))))
+            }
+        },
+    }
+}
+
+/// Read a text parameter as-is (preserving leading/trailing spaces).
+pub(crate) fn str_param(inputs: &ValueMap, name: &str) -> String {
+    match inputs.get(name) {
+        None | Some(Value::None) => String::new(),
+        Some(Value::Str(s)) => s.to_string(),
+        Some(other) => py::str(other),
+    }
+}
+
+/// Read an integer count parameter clamped to `[min, max]`.
+pub(crate) fn clamped_count(inputs: &ValueMap, name: &str, min: i64, max: i64, initial: i64) -> i64 {
+    let raw = match inputs.get(name) {
+        Some(Value::Int(i)) => *i,
+        Some(Value::Float(f)) => *f as i64,
+        _ => initial,
+    };
+    raw.clamp(min, max)
+}
+
+/// Read a boolean flag parameter, defaulting to `false`.
+pub(crate) fn bool_param(inputs: &ValueMap, name: &str) -> bool {
+    matches!(inputs.get(name), Some(Value::Bool(true)))
+}

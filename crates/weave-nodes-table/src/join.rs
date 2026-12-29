@@ -30,7 +30,7 @@ use std::sync::Arc;
 
 use weave_core::table::{Column, Table, canonical_float_bits, normalize_column_names};
 
-use crate::group::{ColumnType, FastBuildHasher, FastHasher, check_cancel, gather_rows};
+use crate::group::{FastBuildHasher, FastHasher, check_cancel, gather_rows};
 
 /// Default maximum number of rows a join may produce.
 pub const DEFAULT_MAX_JOIN_ROWS: usize = 10_000_000;
@@ -177,8 +177,8 @@ fn check_pair_types(l_name: &str, l_col: &Column, r_name: &str, r_col: &Column) 
         (Column::Int(_), Column::Float(_)) | (Column::Float(_), Column::Int(_)) => Ok(PairKind::IntFloat),
         _ => Err(format!(
             "Cannot join column {l_name:?} ({}) with column {r_name:?} ({}): types do not match.",
-            ColumnType::of(l_col).label(),
-            ColumnType::of(r_col).label()
+            l_col.type_label(),
+            r_col.type_label()
         )),
     }
 }
@@ -629,8 +629,8 @@ fn coalesce_full_int_float(
                         format!(
                             "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) as Float: \
                              integer {i} cannot be represented exactly as a float.",
-                            ColumnType::of(left_col).label(),
-                            ColumnType::of(right_col).label()
+                            left_col.type_label(),
+                            right_col.type_label()
                         )
                     })?),
                     None => None,
@@ -645,8 +645,8 @@ fn coalesce_full_int_float(
                         format!(
                             "Cannot combine key columns {l_name:?} ({}) and {r_name:?} ({}) as Float: \
                              integer {i} cannot be represented exactly as a float.",
-                            ColumnType::of(left_col).label(),
-                            ColumnType::of(right_col).label()
+                            left_col.type_label(),
+                            right_col.type_label()
                         )
                     })?),
                     None => None,
