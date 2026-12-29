@@ -5,6 +5,22 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Linters
+
+- `weave-lint-rust` (tier 3) now checks built-in `Kernel` and `Hooks` nodes
+  (including inside inline modules, skipping `#[cfg(test)]`), resolves their
+  kinds from `entry::<T>` / `Entry::new` registrations, uses hints suited to
+  each trait, and prints how many nodes it checked.
+- New tier 3 warnings: `WL509` when a crate has no node implementation to check,
+  and `WL518` when `compute` displays an error text and still returns a normal
+  value.
+- New tier 1 warnings in `weave-lint`: `WL152` catches duplicate display names
+  in a node set; with `--classes weave_lint/node_classes.json`, `WL151` checks
+  bundled classes and groups and `WL153` checks for `Node` suffixes or NumPy,
+  Polars and Python names.
+- Rust CI now runs tier 3 (`--no-clippy`) on the built-in node crates, failing
+  on errors and printing warnings.
+
 ### Window and dialogs
 
 - The window has a title bar of its own, in the theme's background: Weave's icon,

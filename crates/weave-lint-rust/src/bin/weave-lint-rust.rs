@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use weave_lint_rust::{clippy, lint_crate};
+use weave_lint_rust::{clippy, lint_crate_report};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -39,7 +39,8 @@ fn main() {
         eprintln!("usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]");
         std::process::exit(2)
     };
-    let mut found = lint_crate(&dir, &plugin);
+    let report = lint_crate_report(&dir, &plugin);
+    let mut found = report.findings;
     if !no_clippy {
         match clippy(&dir.join("Cargo.toml"), target.as_deref(), &plugin) {
             Some(more) => found.extend(more),
@@ -48,12 +49,20 @@ fn main() {
     }
     if as_json {
         let list: Vec<_> = found.iter().map(|f| f.to_json()).collect();
-        println!("{}", serde_json::json!({"tier": 3, "findings": list}));
+        println!("{}", serde_json::json!({"tier": 3, "nodes": report.nodes, "findings": list}));
     } else {
         for f in &found {
             let kind = f.kind.as_deref().map(|k| format!(" [{k}]")).unwrap_or_default();
             println!("{}: {} {}{kind}: {}", f.location, f.severity, f.rule, f.message);
         }
+        let count = |s: &str| found.iter().filter(|f| f.severity == s).count();
+        eprintln!(
+            "weave-lint-rust: {} node(s), {} error(s), {} warning(s), {} note(s)",
+            report.nodes,
+            count("error"),
+            count("warning"),
+            count("info")
+        );
     }
     let code = if found.iter().any(|f| f.severity == "error") {
         2

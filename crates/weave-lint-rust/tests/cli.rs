@@ -36,5 +36,16 @@ fn the_demo_crate_lints_and_the_cli_exits_by_severity() {
         Command::new(env!("CARGO_BIN_EXE_weave-lint-rust")).arg(&dir).arg("--no-clippy").output().unwrap();
     assert_eq!(bad.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bad.stdout).contains("WL511"));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("1 node(s)"));
     std::fs::remove_dir_all(dir).ok();
+
+    let empty = std::env::temp_dir().join(format!("weave-lint-rust-cli-empty-{}", std::process::id()));
+    std::fs::create_dir_all(empty.join("src")).unwrap();
+    std::fs::write(empty.join("src/lib.rs"), "pub fn helper() {}\n").unwrap();
+    let none =
+        Command::new(env!("CARGO_BIN_EXE_weave-lint-rust")).arg(&empty).arg("--no-clippy").output().unwrap();
+    assert_eq!(none.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&none.stdout).contains("WL509"));
+    assert!(String::from_utf8_lossy(&none.stderr).contains("0 node(s)"));
+    std::fs::remove_dir_all(empty).ok();
 }
