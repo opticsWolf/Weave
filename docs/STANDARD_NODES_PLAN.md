@@ -399,3 +399,4 @@ in the window in a dark and a light theme.
 | P1 | missed problem | – | "1 points": a number in front of a fixed plural | L3 |
 | coordinator | missed problem | – | Code only a test uses, kept by `cfg_attr(not(test), allow(dead_code))`: the test passes while the real path is broken | L3 |
 | coordinator | missed problem | – | A result without a limit: a node that hands the window a million bars, bins or points | L3 |
+| T2 | missed problem | – | Texts of bundled nodes that use a type's identifier ("DataFrame", "Generic", "int") instead of the name people read (Table, Any, Integer) | L3 |
