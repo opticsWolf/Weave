@@ -5466,3 +5466,65 @@ fn a_menu_opened_on_the_canvas_keeps_its_frame_lit(cx: &mut TestAppContext) {
         s.vcx.run_until_parked();
     }
 }
+
+/// Demo nodes are hidden from Browse Nodes, remain searchable with "Demo"
+/// beside the name, and saved graphs with removed node kinds still open as
+/// unknown placeholder nodes.
+#[gpui_kit::test]
+fn demo_nodes_leave_browse_menu_but_stay_searchable(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let at = weave_view::Point::new(100.0, 100.0);
+    menu_command(&mut s, MenuCommand::Menu(MenuOp::Open { target: MenuTarget::Canvas, at }));
+    s.vcx.run_until_parked();
+    let browse = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("the canvas menu");
+        MenuSnapshot::of(w).rows(menu)
+    });
+    let browse_sub = browse
+        .iter()
+        .find_map(|r| match r {
+            weave_gpui::menu::Row::Sub(e, items) if e.selector == "menu:browse" => Some(items),
+            _ => None,
+        })
+        .expect("Browse Nodes submenu");
+    assert!(
+        browse_sub.iter().all(|r| !matches!(r, weave_gpui::menu::Row::Sub(e, _) if e.label == "Demo")),
+        "Demo class must not appear in Browse Nodes"
+    );
+
+    // Search still finds Demo nodes with "Demo" in the hint beside the name.
+    s.vcx.simulate_input("countdown");
+    s.vcx.run_until_parked();
+    let results = s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menus.menu().expect("the canvas menu");
+        MenuSnapshot::of(w).rows(menu)
+    });
+    let found = results
+        .iter()
+        .find_map(|r| match r {
+            weave_gpui::menu::Row::Item(e) if e.selector == "menu:place:CountdownTimer" => Some(e),
+            _ => None,
+        })
+        .expect("CountdownTimer found by node search");
+    assert!(found.hint.contains("Demo"), "expected Demo beside the name, got {:?}", found.hint);
+    assert!(s.vcx.debug_bounds("menu:place:CountdownTimer").is_some());
+
+    // Loading a saved graph with removed node kinds keeps them as unknown nodes.
+    let session = json!({
+        "format": "weave-document-1",
+        "meta": {},
+        "canvas": {},
+        "panels": [],
+        "groups": [],
+        "connections": [],
+        "nodes": [
+            {"id": "old-table", "class": "ArrayTable", "document": {"position": [0, 0]}},
+            {"id": "old-reader", "class": "SimpleTextReader", "document": {"position": [300, 0]}}
+        ]
+    });
+    let loaded = call(&mut s, "session.load", json!({"text": session.to_string()}));
+    assert_eq!(loaded["dropped_wires"], json!([]));
+    refresh(&mut s);
+    let nodes = call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().clone();
+    assert_eq!(nodes.len(), 2);
+}

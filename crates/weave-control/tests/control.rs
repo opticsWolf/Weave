@@ -1710,7 +1710,7 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let kinds: Vec<&str> =
         kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
     let numpy = weave_nodes_array::entries().len();
-    assert_eq!(numpy, 33);
+    assert_eq!(numpy, 32);
     for kind in
         ["ArrayMath", "CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"]
     {
@@ -3541,8 +3541,12 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     let none = ok(&mut c, &mut s, "graph.kinds", json!({"query": "zzz-no-such-kind"}));
     assert_eq!((none["kinds"].as_array().unwrap().len(), none["total"].as_u64().unwrap()), (0, 0));
     let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "arRay"}));
-    assert_eq!(classed["total"].as_u64().unwrap(), 17);
+    assert_eq!(classed["total"].as_u64().unwrap(), 16);
     assert!(classed["kinds"].as_array().unwrap().iter().all(|r| r["class"] == "Array"));
+    assert_eq!(row["demo"], json!(false));
+    let demos = ok(&mut c, &mut s, "graph.kinds", json!({"class": "Demo"}));
+    assert!(demos["total"].as_u64().unwrap() >= 4);
+    assert!(demos["kinds"].as_array().unwrap().iter().all(|r| r["demo"] == json!(true)));
     let page = ok(&mut c, &mut s, "graph.kinds", json!({"limit": 3, "offset": 1}));
     assert_eq!(page["kinds"].as_array().unwrap().len(), 3);
     assert_eq!(page["total"].as_u64().unwrap(), total);
@@ -3564,7 +3568,7 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     assert_eq!(ndarray["generic"], json!(false));
     assert!(ndarray["casts"].is_object());
 
-    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "SimpleTextWriter"}));
+    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "ExcelWriter"}));
     assert_eq!(manual["trigger"], "manual");
     assert_eq!(manual["trigger_action"], "btn_save");
     assert_eq!(manual["trigger_actions"], json!(["btn_save"]));

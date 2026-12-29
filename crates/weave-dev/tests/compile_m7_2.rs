@@ -45,7 +45,7 @@ fn compute_app() -> Graph {
         )
         .node(Node::new("n_show", "GenericDisplay").titled("Shown").ports(&[("data", "any")], &[]))
         .node(
-            Node::new("n_save", "SimpleTextWriter")
+            Node::new("n_save", "TextFileWriter")
                 .titled("Save the total")
                 .ports(&[("text", "string"), ("path", "string")], &[]),
         )

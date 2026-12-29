@@ -3472,75 +3472,6 @@
       }
     },
     {
-      "id": "c7121e49-d834-45c1-8d10-5605d1a73930",
-      "class": "ArrayTable",
-      "suite": "weave.plugins.numpy.nodes.tableview",
-      "version": 1,
-      "state_api": 1,
-      "state": {
-        "id": "c7121e49-d834-45c1-8d10-5605d1a73930",
-        "title": "Table View",
-        "width": 237.13333333333333,
-        "height": 253.0,
-        "pos": [
-          2240.0,
-          780.0
-        ],
-        "colors": {
-          "header_bg": null,
-          "header_color_index": null,
-          "body_bg": null,
-          "header_outline": null,
-          "body_outline": null
-        },
-        "inputs": [
-          {
-            "name": "A",
-            "datatype": "ndarray",
-            "is_output": false,
-            "description": ""
-          }
-        ],
-        "outputs": [],
-        "minimized": false,
-        "node_state": 0,
-        "vertical_size_policy": 0,
-        "widget_data": {},
-        "dataflow": {
-          "manual_mode": false,
-          "disabled_behavior": "USE_NONE",
-          "port_defaults": {}
-        }
-      },
-      "document": {
-        "uid": "c7121e49-d834-45c1-8d10-5605d1a73930",
-        "class": "ArrayTable",
-        "title": "Table View",
-        "state": "NORMAL",
-        "recorded": true,
-        "meta": {
-          "pos": [
-            2240.0,
-            780.0
-          ],
-          "size": [
-            237.13333333333333,
-            253.0
-          ],
-          "minimized": false,
-          "color": null
-        },
-        "inputs": [
-          [
-            "A",
-            "NdArray"
-          ]
-        ],
-        "outputs": [],
-        "params": {}
-      }
-    },
-    {
       "id": "510fc817-6684-40b1-910d-008f86fe1d7b",
       "class": "ArrayFunction",
       "suite": "weave.plugins.numpy.nodes.unary_math",
@@ -3910,7 +3841,7 @@
         "inputs": [
           [
             "table",
-            "DataFrame"
+            "Generic"
           ]
         ],
         "outputs": [],
@@ -3936,13 +3867,6 @@
     {
       "source_node_id": "c043cfde-cfce-4b4a-b737-f7722494d189",
       "target_node_id": "323ed006-811a-4ac3-9825-8fbc8bd60634",
-      "source_port_name": "array",
-      "target_port_name": "A",
-      "type": "NodeTrace"
-    },
-    {
-      "source_node_id": "c043cfde-cfce-4b4a-b737-f7722494d189",
-      "target_node_id": "c7121e49-d834-45c1-8d10-5605d1a73930",
       "source_port_name": "array",
       "target_port_name": "A",
       "type": "NodeTrace"

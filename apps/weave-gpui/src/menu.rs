@@ -1220,6 +1220,10 @@ impl<'a> MenuSnapshot<'a> {
         for (kind, d) in &self.canvas.kinds {
             let part = |k: &str| d["meta"][k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
             let class = part("class").unwrap_or_else(|| "Other".into());
+            // Demo nodes stay searchable (with "Demo" beside their name), not listed in Browse Nodes.
+            if class.eq_ignore_ascii_case("Demo") {
+                continue;
+            }
             let sub = part("subclass").unwrap_or_default();
             tree.entry(class)
                 .or_default()

@@ -5,6 +5,25 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Merged duplicate nodes and Demo menu cleanup
+
+- Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`
+  (no aliases or migration for saved graphs; unknown kinds still open as placeholder nodes).
+- **Table View** (`TableView`) now accepts any wire and shows both tables and arrays directly
+  (including scalar/0-D, 1-D, 2-D, 3-D+, and complex arrays with the same compact number
+  formatting `ArrayTable` used), reports clear shape text, fails with a real error on unreadable
+  values, and carries `ArrayTable`'s search aliases.
+- **Text File Reader** (`TextFileReader`) and **Text File Writer** (`TextFileWriter`) replace
+  `SimpleTextReader` and `SimpleTextWriter` and carry their search aliases. `TextFileWriter` now
+  defaults **Enable Auto-Save** to off (press **Save Now** to write, and clicking **Save Now**
+  always writes even if the text and path are unchanged).
+- **Demo** nodes are no longer listed in **Browse Nodes** or the canvas menu; node search still
+  finds them with their `Demo` category shown beside the name, and `graph.kinds` marks them with
+  `"demo": true`.
+- Reworded `py::int` and `py::float` errors in `weave-stdlib` to plain English naming the input
+  or setting (for example, `Start must be a number, got a list.`), sharing `value_type_name`
+  between `weave-stdlib` and `weave-nodes-array`.
+
 ### CSV Reader and CSV Writer
 
 - Added **CSV Reader** (`CsvReader`, Table / Read) and **CSV Writer**
