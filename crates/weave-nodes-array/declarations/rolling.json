@@ -1,0 +1,564 @@
+[
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "sma",
+        "description": "Moving-average method: simple or exponential.",
+        "kind": "choice",
+        "label": "Method",
+        "name": "op",
+        "options": [
+          {
+            "doc": "Simple moving average: arithmetic mean of the window.",
+            "label": "SMA (Simple)",
+            "value": "sma"
+          },
+          {
+            "doc": "Exponential moving average weighting recent samples more.",
+            "label": "EMA (Exponential)",
+            "value": "ema"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "kind": "dynamic"
+      },
+      {
+        "datatype": "int",
+        "debounce_ms": 0,
+        "default": 3,
+        "description": "Number of samples in the moving window.",
+        "kind": "int",
+        "label": "Window Size",
+        "maximum": 1000000,
+        "minimum": 1,
+        "name": "window",
+        "persisted": true,
+        "role": "INTERNAL",
+        "step": 1,
+        "suffix": ""
+      },
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "valid",
+        "description": "Keep only complete windows or pad back to the input length.",
+        "kind": "choice",
+        "label": "Padding",
+        "name": "padding",
+        "options": [
+          {
+            "doc": "Keep only complete windows, shrinking the output.",
+            "label": "Valid (Shrinks Array)",
+            "value": "valid"
+          },
+          {
+            "doc": "Center the result on the input and pad edges with NaN.",
+            "label": "Same (Pads with NaNs)",
+            "value": "same"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Last-run shape or status text shown on the node.",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "status",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "effects": {
+      "cost": "moderate"
+    },
+    "examples": [
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                3,
+                -2,
+                7
+              ],
+              "dtype": "int64",
+              "shape": [
+                3
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "__array__": {
+              "data": [
+                3.375
+              ],
+              "dtype": "float64",
+              "shape": [
+                1
+              ]
+            }
+          }
+        },
+        "params": {
+          "axis": -1,
+          "op": "ema",
+          "padding": "valid",
+          "window": 4
+        },
+        "title": "Moving Average — op: EMA (Exponential); padding: Valid (Shrinks Array)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 2
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                1.0,
+                4.0,
+                2.0,
+                8.0,
+                5.0,
+                3.0,
+                3.0,
+                7.0,
+                1.0,
+                0.0
+              ],
+              "dtype": "float64",
+              "shape": [
+                2,
+                5
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "__array__": {
+              "data": [
+                2.0,
+                3.5,
+                4.5,
+                4.5,
+                2.5
+              ],
+              "dtype": "float64",
+              "shape": [
+                1,
+                5
+              ]
+            }
+          }
+        },
+        "params": {
+          "axis": 0,
+          "op": "sma",
+          "padding": "valid",
+          "window": 3
+        },
+        "title": "Moving Average — op: SMA (Simple); padding: Valid (Shrinks Array)",
+        "tolerance": 1e-12
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "MovingAverage",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "moving average",
+        "sma",
+        "ema",
+        "rolling mean",
+        "smooth",
+        "window"
+      ],
+      "class": "Signal",
+      "description": "Smooths A along the selected axis with a simple (SMA) or exponential (EMA) moving average over a fixed window, either shrinking the output or padding it to the same shape.",
+      "icon": "chart-line",
+      "name": "Moving Average",
+      "subclass": "Smooth",
+      "summary": "Compute simple or exponential moving averages.",
+      "supersedes": [],
+      "tags": [
+        "rolling",
+        "window",
+        "sma",
+        "ema",
+        "average"
+      ],
+      "title": "Moving Average",
+      "version": null
+    },
+    "module": "weave.plugins.numpy.nodes.rolling",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Time-series or array to smooth.",
+          "name": "A",
+          "required": true,
+          "type": "ndarray"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Smoothed array with the selected padding shape.",
+          "name": "result",
+          "streams": false,
+          "type": "ndarray"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:ae2843a999c94fc72f945b0518383241d32467fa9f16ab367c2925b29a97f8ad"
+    },
+    "structure": {
+      "dynamic": true,
+      "facts": [
+        {
+          "default": 1,
+          "doc": "Dimensionality of input A (at least 1).",
+          "from": "input:A",
+          "minimum": 1,
+          "name": "ndim",
+          "type": "int"
+        }
+      ],
+      "keys": [
+        "A"
+      ],
+      "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+    }
+  },
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "sum",
+        "description": "Statistic computed over each window.",
+        "kind": "choice",
+        "label": "Metric",
+        "name": "op",
+        "options": [
+          {
+            "doc": "Window sum.",
+            "label": "Sum",
+            "value": "sum"
+          },
+          {
+            "doc": "Smallest value in the window.",
+            "label": "Min",
+            "value": "min"
+          },
+          {
+            "doc": "Largest value in the window.",
+            "label": "Max",
+            "value": "max"
+          },
+          {
+            "doc": "Median value in the window.",
+            "label": "Median",
+            "value": "median"
+          },
+          {
+            "doc": "Population variance within the window.",
+            "label": "Variance",
+            "value": "variance"
+          },
+          {
+            "doc": "Population standard deviation within the window.",
+            "label": "Standard Deviation",
+            "value": "std"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "kind": "dynamic"
+      },
+      {
+        "datatype": "int",
+        "debounce_ms": 0,
+        "default": 3,
+        "description": "Number of samples in each sliding window.",
+        "kind": "int",
+        "label": "Window Size",
+        "maximum": 1000000,
+        "minimum": 1,
+        "name": "window",
+        "persisted": true,
+        "role": "INTERNAL",
+        "step": 1,
+        "suffix": ""
+      },
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "valid",
+        "description": "Keep only complete windows or pad back to the input length.",
+        "kind": "choice",
+        "label": "Padding",
+        "name": "padding",
+        "options": [
+          {
+            "doc": "Keep only complete windows, shrinking the output.",
+            "label": "Valid (Shrinks Array)",
+            "value": "valid"
+          },
+          {
+            "doc": "Center the result on the input and pad edges with NaN.",
+            "label": "Same (Pads with NaNs)",
+            "value": "same"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Last-run shape or status text shown on the node.",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "status",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "effects": {
+      "cost": "moderate"
+    },
+    "examples": [
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                3,
+                -2,
+                7
+              ],
+              "dtype": "int64",
+              "shape": [
+                3
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "__array__": {
+              "data": [
+                8
+              ],
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          }
+        },
+        "params": {
+          "axis": -1,
+          "op": "sum",
+          "padding": "valid",
+          "window": 3
+        },
+        "title": "Rolling Aggregation — op: Sum; padding: Valid (Shrinks Array)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                3,
+                -2,
+                7
+              ],
+              "dtype": "int64",
+              "shape": [
+                3
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "__array__": {
+              "data": [
+                -2
+              ],
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          }
+        },
+        "params": {
+          "axis": -1,
+          "op": "min",
+          "padding": "valid",
+          "window": 3
+        },
+        "title": "Rolling Aggregation — op: Min; padding: Valid (Shrinks Array)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                3,
+                -2,
+                7
+              ],
+              "dtype": "int64",
+              "shape": [
+                3
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "result": {
+            "__array__": {
+              "data": [
+                7
+              ],
+              "dtype": "int64",
+              "shape": [
+                1
+              ]
+            }
+          }
+        },
+        "params": {
+          "axis": -1,
+          "op": "max",
+          "padding": "valid",
+          "window": 3
+        },
+        "title": "Rolling Aggregation — op: Max; padding: Valid (Shrinks Array)",
+        "tolerance": 1e-12
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "RollingWindow",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "rolling",
+        "rolling window",
+        "sliding",
+        "moving",
+        "rolling statistics"
+      ],
+      "class": "Signal",
+      "description": "Applies an aggregation over a sliding window along the selected axis of A, with valid output or same-length NaN-padded output.",
+      "icon": "chart-line",
+      "name": "Rolling Window",
+      "subclass": "Smooth",
+      "summary": "Compute rolling sum, extrema, median, variance, or std.",
+      "supersedes": [],
+      "tags": [
+        "rolling",
+        "window",
+        "statistics",
+        "variance"
+      ],
+      "title": "Rolling Window",
+      "version": null
+    },
+    "module": "weave.plugins.numpy.nodes.rolling",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Array to aggregate over a sliding window.",
+          "name": "A",
+          "required": true,
+          "type": "ndarray"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Rolling aggregation result.",
+          "name": "result",
+          "streams": false,
+          "type": "ndarray"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:d0a3f178692950d779e683e5291c5a24ffb2a36d5adbf15d5fef6e428ff3121c"
+    },
+    "structure": {
+      "dynamic": true,
+      "facts": [
+        {
+          "default": 1,
+          "doc": "Dimensionality of input A (at least 1).",
+          "from": "input:A",
+          "minimum": 1,
+          "name": "ndim",
+          "type": "int"
+        }
+      ],
+      "keys": [
+        "A"
+      ],
+      "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+    }
+  }
+]

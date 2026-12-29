@@ -1,0 +1,893 @@
+[
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "mask",
+        "description": "How outliers are handled in the filtered output.",
+        "kind": "choice",
+        "label": "Action",
+        "name": "action",
+        "options": [
+          {
+            "doc": "Replace outlier values with NaN and expose the mask.",
+            "label": "Mask (Insert NaNs)",
+            "value": "mask"
+          },
+          {
+            "doc": "Clamp outliers to the computed bounds.",
+            "label": "Clip (Limit to Bounds)",
+            "value": "clip"
+          },
+          {
+            "doc": "Drop outliers and return a flattened array of remaining values.",
+            "label": "Remove (Flattens Array)",
+            "value": "remove"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "kind": "dynamic"
+      },
+      {
+        "datatype": "float",
+        "debounce_ms": 0,
+        "decimals": 2,
+        "default": 1.5,
+        "description": "IQR multiplier for the lower and upper outlier fences.",
+        "kind": "float",
+        "label": "IQR Multiplier",
+        "maximum": 100.0,
+        "minimum": 0.0,
+        "name": "multiplier",
+        "persisted": true,
+        "role": "INTERNAL",
+        "step": 0.5,
+        "suffix": ""
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Last-run shape or status text shown on the node.",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "status",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "examples": [
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "filtered": {
+            "__array__": {
+              "data": [
+                5.0,
+                5.0,
+                5.0,
+                5.0
+              ],
+              "dtype": "float64",
+              "shape": [
+                4
+              ]
+            }
+          },
+          "outlier_mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "params": {
+          "action": "mask",
+          "axis": -1,
+          "multiplier": 1.5
+        },
+        "title": "IQR Clipper — action: Mask (Insert NaNs)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "filtered": {
+            "__array__": {
+              "data": [
+                5.0,
+                5.0,
+                5.0,
+                5.0
+              ],
+              "dtype": "float64",
+              "shape": [
+                4
+              ]
+            }
+          },
+          "outlier_mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "params": {
+          "action": "clip",
+          "axis": -1,
+          "multiplier": 1.5
+        },
+        "title": "IQR Clipper — action: Clip (Limit to Bounds)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "filtered": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          },
+          "outlier_mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "params": {
+          "action": "remove",
+          "axis": -1,
+          "multiplier": 1.5
+        },
+        "title": "IQR Clipper — action: Remove (Flattens Array)",
+        "tolerance": 1e-12
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "IqrFilter",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "iqr",
+        "outlier",
+        "quartile",
+        "clean",
+        "filter",
+        "clip",
+        "data cleaning"
+      ],
+      "class": "Array",
+      "description": "Computes quartiles along the selected axis and flags values outside the IQR bounds scaled by the multiplier. The action decides whether outliers are masked, clipped, or removed.",
+      "icon": "chart-covariate",
+      "name": "IQR Filter",
+      "subclass": "Clean",
+      "summary": "Mask, clip, or remove outliers using the IQR rule.",
+      "supersedes": [],
+      "tags": [
+        "iqr",
+        "outlier",
+        "clean",
+        "filter",
+        "percentile"
+      ],
+      "title": "IQR Filter",
+      "version": null
+    },
+    "module": "weave.plugins.numpy.nodes.outlier",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Array to clean using the interquartile range.",
+          "name": "A",
+          "required": true,
+          "type": "ndarray"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Cleaned array after masking, clipping, or removing outliers.",
+          "name": "filtered",
+          "streams": false,
+          "type": "ndarray"
+        },
+        {
+          "description": "Boolean mask marking outlier positions.",
+          "name": "outlier_mask",
+          "streams": false,
+          "type": "ndarray"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:2bd9975bc3b1a04178f0b5525c20bb0fb23fd3005c75601b69d32bc2e375b8b6"
+    },
+    "structure": {
+      "dynamic": true,
+      "facts": [
+        {
+          "default": 1,
+          "doc": "Dimensionality of input A (at least 1).",
+          "from": "input:A",
+          "minimum": 1,
+          "name": "ndim",
+          "type": "int"
+        }
+      ],
+      "keys": [
+        "A"
+      ],
+      "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+    }
+  },
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "nan_only",
+        "description": "Which non-finite values to target.",
+        "kind": "choice",
+        "label": "Target",
+        "name": "target",
+        "options": [
+          {
+            "doc": "Clean only NaN values.",
+            "label": "NaN Only",
+            "value": "nan_only"
+          },
+          {
+            "doc": "Clean only positive and negative infinity values.",
+            "label": "Inf Only",
+            "value": "inf_only"
+          },
+          {
+            "doc": "Clean both NaN and infinity values.",
+            "label": "NaN or Inf",
+            "value": "nan_or_inf"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "mean",
+        "description": "How to replace or drop targeted values.",
+        "kind": "choice",
+        "label": "Strategy",
+        "name": "strategy",
+        "options": [
+          {
+            "doc": "Replace with the mean of the array/axis.",
+            "label": "Mean",
+            "value": "mean"
+          },
+          {
+            "doc": "Replace with the median of the array/axis.",
+            "label": "Median",
+            "value": "median"
+          },
+          {
+            "doc": "Replace with the configured fill_value.",
+            "label": "Fixed Scalar",
+            "value": "fixed_scalar"
+          },
+          {
+            "doc": "Drop targeted elements and return a flattened array.",
+            "label": "Drop (Flattens Array)",
+            "value": "drop"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "datatype": "float",
+        "debounce_ms": 0,
+        "decimals": 2,
+        "default": 0.0,
+        "description": "Constant used when strategy is fixed_scalar.",
+        "kind": "float",
+        "label": "Fill Value",
+        "maximum": 1000000000000.0,
+        "minimum": -1000000000000.0,
+        "name": "fill_value",
+        "persisted": true,
+        "role": "INTERNAL",
+        "show_when": {
+          "control": "strategy",
+          "values": [
+            "fixed_scalar"
+          ]
+        },
+        "step": 1.0,
+        "suffix": ""
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "kind": "dynamic"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Last-run shape or status text shown on the node.",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "status",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "examples": [
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                3,
+                -2,
+                7
+              ],
+              "dtype": "int64",
+              "shape": [
+                3
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "cleaned": {
+            "__array__": {
+              "data": [
+                3.0,
+                -2.0,
+                7.0
+              ],
+              "dtype": "float64",
+              "shape": [
+                3
+              ]
+            }
+          },
+          "mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                3
+              ]
+            }
+          }
+        },
+        "params": {
+          "axis": -1,
+          "fill_value": 0.0,
+          "strategy": "mean",
+          "target": "nan_only"
+        },
+        "title": "NaN / Inf Handler — target: NaN Only; strategy: Mean",
+        "tolerance": 1e-12
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "CleanNaN",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "nan",
+        "inf",
+        "clean",
+        "impute",
+        "missing values",
+        "data cleaning"
+      ],
+      "class": "Array",
+      "description": "Detects NaN and/or infinity values in A, then replaces or drops them using the chosen statistical or fixed substitute along the selected axis.",
+      "icon": "chart-covariate",
+      "name": "Clean NaN / Inf",
+      "subclass": "Clean",
+      "summary": "Replace or drop NaN and infinity values.",
+      "supersedes": [],
+      "tags": [
+        "nan",
+        "inf",
+        "clean",
+        "filter",
+        "impute"
+      ],
+      "title": "Clean NaN / Inf",
+      "version": null
+    },
+    "module": "weave.plugins.numpy.nodes.outlier",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Array in which NaN and/or infinity values are cleaned.",
+          "name": "A",
+          "required": true,
+          "type": "ndarray"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Array after replacing or removing the targeted values.",
+          "name": "cleaned",
+          "streams": false,
+          "type": "ndarray"
+        },
+        {
+          "description": "Boolean mask marking positions that were targeted.",
+          "name": "mask",
+          "streams": false,
+          "type": "ndarray"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:08b1512ce38c0885aac7933f4cef95219be43c7b12d19b4942cf96e8cf917615"
+    },
+    "structure": {
+      "dynamic": true,
+      "facts": [
+        {
+          "default": 1,
+          "doc": "Dimensionality of input A (at least 1).",
+          "from": "input:A",
+          "minimum": 1,
+          "name": "ndim",
+          "type": "int"
+        }
+      ],
+      "keys": [
+        "A"
+      ],
+      "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+    }
+  },
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "datatype": "string",
+        "debounce_ms": 0,
+        "default": "mask",
+        "description": "How outliers are handled in the filtered output.",
+        "kind": "choice",
+        "label": "Action",
+        "name": "action",
+        "options": [
+          {
+            "doc": "Replace outlier values with NaN and expose the mask.",
+            "label": "Mask (Insert NaNs)",
+            "value": "mask"
+          },
+          {
+            "doc": "Clamp outliers to the computed bounds.",
+            "label": "Clip (Limit to Bounds)",
+            "value": "clip"
+          },
+          {
+            "doc": "Drop outliers and return a flattened array of remaining values.",
+            "label": "Remove (Flattens Array)",
+            "value": "remove"
+          }
+        ],
+        "persisted": true,
+        "role": "INTERNAL"
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "kind": "dynamic"
+      },
+      {
+        "datatype": "float",
+        "debounce_ms": 0,
+        "decimals": 2,
+        "default": 3.0,
+        "description": "Maximum absolute Z-score allowed before a value is an outlier.",
+        "kind": "float",
+        "label": "Z-Threshold",
+        "maximum": 100.0,
+        "minimum": 0.1,
+        "name": "threshold",
+        "persisted": true,
+        "role": "INTERNAL",
+        "step": 0.5,
+        "suffix": ""
+      },
+      {
+        "kind": "separator"
+      },
+      {
+        "datatype": "string",
+        "default": "Idle",
+        "description": "Last-run shape or status text shown on the node.",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "status",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "examples": [
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "filtered": {
+            "__array__": {
+              "data": [
+                5.0,
+                5.0,
+                5.0,
+                5.0
+              ],
+              "dtype": "float64",
+              "shape": [
+                4
+              ]
+            }
+          },
+          "outlier_mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "params": {
+          "action": "mask",
+          "axis": -1,
+          "threshold": 3.0
+        },
+        "title": "Z-Score Filter — action: Mask (Insert NaNs)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "filtered": {
+            "__array__": {
+              "data": [
+                5.0,
+                5.0,
+                5.0,
+                5.0
+              ],
+              "dtype": "float64",
+              "shape": [
+                4
+              ]
+            }
+          },
+          "outlier_mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "params": {
+          "action": "clip",
+          "axis": -1,
+          "threshold": 3.0
+        },
+        "title": "Z-Score Filter — action: Clip (Limit to Bounds)",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {
+          "ndim": 1
+        },
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "outputs": {
+          "filtered": {
+            "__array__": {
+              "data": [
+                5,
+                5,
+                5,
+                5
+              ],
+              "dtype": "int64",
+              "shape": [
+                4
+              ]
+            }
+          },
+          "outlier_mask": {
+            "__array__": {
+              "data": [
+                false,
+                false,
+                false,
+                false
+              ],
+              "dtype": "bool",
+              "shape": [
+                4
+              ]
+            }
+          }
+        },
+        "params": {
+          "action": "remove",
+          "axis": -1,
+          "threshold": 3.0
+        },
+        "title": "Z-Score Filter — action: Remove (Flattens Array)",
+        "tolerance": 1e-12
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "ZScoreFilter",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "z-score",
+        "zscore",
+        "outlier",
+        "standard score",
+        "clean",
+        "filter"
+      ],
+      "class": "Array",
+      "description": "Computes Z-scores along the selected axis and treats values farther than the threshold from the mean as outliers. The action decides mask, clip, or remove.",
+      "icon": "chart-covariate",
+      "name": "Z-Score Filter",
+      "subclass": "Clean",
+      "summary": "Mask, clip, or remove values beyond a Z-score threshold.",
+      "supersedes": [],
+      "tags": [
+        "z-score",
+        "outlier",
+        "clean",
+        "filter",
+        "std"
+      ],
+      "title": "Z-Score Filter",
+      "version": null
+    },
+    "module": "weave.plugins.numpy.nodes.outlier",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Array to clean using Z-score thresholds.",
+          "name": "A",
+          "required": true,
+          "type": "ndarray"
+        }
+      ],
+      "outputs": [
+        {
+          "description": "Cleaned array after masking, clipping, or removing outliers.",
+          "name": "filtered",
+          "streams": false,
+          "type": "ndarray"
+        },
+        {
+          "description": "Boolean mask marking outlier positions.",
+          "name": "outlier_mask",
+          "streams": false,
+          "type": "ndarray"
+        }
+      ]
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:007a5d96cdee418d0b9e04d33050f8157a63e15613a1999ca8ca0ec5b2adc767"
+    },
+    "structure": {
+      "dynamic": true,
+      "facts": [
+        {
+          "default": 1,
+          "doc": "Dimensionality of input A (at least 1).",
+          "from": "input:A",
+          "minimum": 1,
+          "name": "ndim",
+          "type": "int"
+        }
+      ],
+      "keys": [
+        "A"
+      ],
+      "shape_doc": "One `axis` int control ranging from -1 to ndim - 1 (or 0 for a 0-d array)."
+    }
+  }
+]

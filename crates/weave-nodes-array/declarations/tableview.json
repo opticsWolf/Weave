@@ -1,0 +1,117 @@
+[
+  {
+    "capabilities": [],
+    "controls": [
+      {
+        "columns": [],
+        "datatype": "string",
+        "default": [],
+        "description": "Table rendering of the input array's cells.",
+        "format": "table",
+        "kind": "display",
+        "label": null,
+        "muted": true,
+        "name": "table_data",
+        "persisted": false,
+        "role": "DISPLAY"
+      }
+    ],
+    "examples": [
+      {
+        "facts": {},
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                2.5
+              ],
+              "dtype": "float64",
+              "shape": []
+            }
+          }
+        },
+        "outputs": {},
+        "params": {},
+        "title": "Table View — with A",
+        "tolerance": 1e-12
+      },
+      {
+        "facts": {},
+        "inputs": {
+          "A": {
+            "__array__": {
+              "data": [
+                -1.5,
+                0.0,
+                2.25,
+                3.0,
+                -4.0,
+                0.5
+              ],
+              "dtype": "float64",
+              "shape": [
+                2,
+                3
+              ]
+            }
+          }
+        },
+        "outputs": {},
+        "params": {},
+        "title": "Table View — with A",
+        "tolerance": 1e-12
+      }
+    ],
+    "execution": "threaded",
+    "format": "weave-declaration-2",
+    "kind": "ArrayTable",
+    "language": "python",
+    "meta": {
+      "aliases": [
+        "table view",
+        "array table",
+        "spreadsheet",
+        "display",
+        "viewer"
+      ],
+      "class": "Array",
+      "description": "Displays A as a table of cells in a display control instead of an output port. The control shows the array's rows and columns for inspection.",
+      "icon": "table",
+      "name": "Array Table",
+      "subclass": "Show",
+      "summary": "Show an array in a spreadsheet-style table.",
+      "supersedes": [],
+      "tags": [
+        "display",
+        "table",
+        "view",
+        "matrix",
+        "spreadsheet"
+      ],
+      "title": "Array Table",
+      "version": null
+    },
+    "module": "weave.plugins.numpy.nodes.tableview",
+    "native_kernel": null,
+    "ports": {
+      "inputs": [
+        {
+          "description": "Array to display in the table control.",
+          "name": "A",
+          "required": true,
+          "type": "ndarray"
+        }
+      ],
+      "outputs": []
+    },
+    "provider": "python",
+    "state": {
+      "api": 2,
+      "signature": "sha256:a0a9a1bc9922558b149d67cdd8090bb273748e37bcfb72387d1f98af959b772a"
+    },
+    "structure": {
+      "dynamic": false,
+      "keys": []
+    }
+  }
+]
