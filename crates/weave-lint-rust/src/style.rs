@@ -315,3 +315,127 @@ pub(crate) fn check_compute_block(
     v.visit_block(block);
     out.extend(v.out);
 }
+
+// --- WL556: `allow(dead_code)` / `cfg_attr(not(test), allow(dead_code))` ---
+
+fn attr_allows_dead_code(attr: &syn::Attribute) -> Option<&'static str> {
+    if attr.path().is_ident("allow") {
+        let mut found = false;
+        let _ = attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("dead_code") {
+                found = true;
+            }
+            Ok(())
+        });
+        return found.then_some("allow(dead_code)");
+    }
+    if attr.path().is_ident("cfg_attr") {
+        let text = quote_tokens_compact(attr.meta.require_list().ok()?.tokens.clone());
+        if text.contains("not(test)") && text.contains("allow(") && text.contains("dead_code") {
+            return Some("cfg_attr(not(test), allow(dead_code))");
+        }
+    }
+    None
+}
+
+fn quote_tokens_compact(tokens: proc_macro2::TokenStream) -> String {
+    tokens.to_string().chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+struct DeadCodeVisitor<'a> {
+    plugin: &'a str,
+    file: &'a str,
+    out: Vec<Finding>,
+}
+
+impl DeadCodeVisitor<'_> {
+    fn check_attrs(&mut self, attrs: &[syn::Attribute]) {
+        for attr in attrs {
+            if let Some(what) = attr_allows_dead_code(attr) {
+                push_finding(
+                    &mut self.out,
+                    self.plugin,
+                    self.file,
+                    None,
+                    attr.span(),
+                    "WL556",
+                    format!("`{what}` can hide code that only tests call while the real path is broken"),
+                    "wire the code into the real path, move test-only helpers into `#[cfg(test)]`, or add `// weave-lint: allow(WL556) reason`",
+                );
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for DeadCodeVisitor<'_> {
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        if is_cfg_test(&m.attrs) {
+            return;
+        }
+        self.check_attrs(&m.attrs);
+        syn::visit::visit_item_mod(self, m);
+    }
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        if is_cfg_test(&f.attrs) {
+            return;
+        }
+        self.check_attrs(&f.attrs);
+        syn::visit::visit_item_fn(self, f);
+    }
+    fn visit_item_struct(&mut self, s: &'ast syn::ItemStruct) {
+        if is_cfg_test(&s.attrs) {
+            return;
+        }
+        self.check_attrs(&s.attrs);
+        syn::visit::visit_item_struct(self, s);
+    }
+    fn visit_item_enum(&mut self, e: &'ast syn::ItemEnum) {
+        if is_cfg_test(&e.attrs) {
+            return;
+        }
+        self.check_attrs(&e.attrs);
+        syn::visit::visit_item_enum(self, e);
+    }
+    fn visit_item_const(&mut self, c: &'ast syn::ItemConst) {
+        if is_cfg_test(&c.attrs) {
+            return;
+        }
+        self.check_attrs(&c.attrs);
+        syn::visit::visit_item_const(self, c);
+    }
+    fn visit_item_static(&mut self, s: &'ast syn::ItemStatic) {
+        if is_cfg_test(&s.attrs) {
+            return;
+        }
+        self.check_attrs(&s.attrs);
+        syn::visit::visit_item_static(self, s);
+    }
+    fn visit_item_impl(&mut self, imp: &'ast syn::ItemImpl) {
+        if is_cfg_test(&imp.attrs) {
+            return;
+        }
+        self.check_attrs(&imp.attrs);
+        syn::visit::visit_item_impl(self, imp);
+    }
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        if is_cfg_test(&f.attrs) {
+            return;
+        }
+        self.check_attrs(&f.attrs);
+        syn::visit::visit_impl_item_fn(self, f);
+    }
+    fn visit_field(&mut self, f: &'ast syn::Field) {
+        if is_cfg_test(&f.attrs) {
+            return;
+        }
+        self.check_attrs(&f.attrs);
+        syn::visit::visit_field(self, f);
+    }
+}
+
+pub(crate) fn check_dead_code_attrs(file: &syn::File, path: &str, plugin: &str, out: &mut Vec<Finding>) {
+    let mut v = DeadCodeVisitor { plugin, file: path, out: Vec::new() };
+    v.check_attrs(&file.attrs);
+    v.visit_file(file);
+    out.extend(v.out);
+}

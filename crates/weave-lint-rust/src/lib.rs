@@ -86,6 +86,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("WL553", "warning", "a message casts a byte to char, splitting multi-byte UTF-8 letters"),
     ("WL554", "warning", "let _ = name; hides a leftover variable in compute"),
     ("WL555", "warning", "a number placeholder sits in front of a fixed plural in a message"),
+    ("WL556", "warning", "allow(dead_code) or cfg_attr(not(test), allow(dead_code)) hides unused code"),
     ("WL559", "warning", "a type name is registered by two different types or crates"),
 ];
 
@@ -826,6 +827,7 @@ fn scan_parsed_files(
         }
 
         out.extend(wl551::check_file(&index, path, plugin, &mut wl551_seen));
+        style::check_dead_code_attrs(file, path, plugin, &mut out);
     }
     let regs = type_check::collect_type_regs(if plugin.is_empty() { "crate" } else { plugin }, files);
     let mut out = dedup_shared_findings(out);
@@ -2299,6 +2301,33 @@ impl Kernel for Tidy {
             .filter(|f| matches!(f.rule.as_str(), "WL553" | "WL554" | "WL555"))
             .collect();
         assert!(clean.is_empty(), "{clean:#?}");
+    }
+
+    #[test]
+    fn wl556_flags_allow_dead_code_and_skips_cfg_test_items() {
+        let src = r#"
+#[cfg_attr(not(test), allow(dead_code))]
+fn only_tests_call_this() {}
+
+#[allow(dead_code)]
+fn unused_helper() {}
+
+#[cfg(test)]
+#[allow(dead_code)]
+fn test_helper() {}
+
+pub struct Alive;
+impl Kernel for Alive {
+    fn compute(&mut self, _i: &ValueMap, _c: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+}
+"#;
+        let found: Vec<_> =
+            lint_source(src, "dead.rs", "").into_iter().filter(|f| f.rule == "WL556").collect();
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].message.contains("cfg_attr(not(test), allow(dead_code))"));
+        assert!(found[1].message.contains("allow(dead_code)"));
     }
 
     #[test]
