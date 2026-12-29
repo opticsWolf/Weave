@@ -1,0 +1,324 @@
+# Standard nodes: clean names, better nodes, sharper linters
+
+**Date:** 2026-12-29
+**Status:** wave 1 starting.
+**Branch:** `standard-nodes`. Nothing here is on `main` until the owner says so.
+**Read with:** [`WEAVE_LINTER_RULEBOOK.md`](WEAVE_LINTER_RULEBOOK.md),
+[`DECLARATIVE_NODES.md`](DECLARATIVE_NODES.md)
+
+---
+
+## 1. Goals
+
+1. Names that say what a node does. No NumPy, Polars or Python in them: none is used.
+2. One node per job. Duplicates are merged.
+3. The nodes a graph needs every day: logic, text, lists, CSV, search, plots.
+4. Weave's own linters check the built-in nodes too, and get better from the work.
+
+Saved graphs may break. There are no aliases for old names and no migration.
+
+### Decisions already made
+
+| Question | Decision |
+|---|---|
+| Code display | Stays on GPUI's editor with syntect and the Lace theme. |
+| Markdown | Mordant, for the view and for the HTML output. |
+| Search in files | ripgrep's libraries. tantivy comes as a second node, Document Search. |
+| Excel | Stays on calamine and rust_xlsxwriter. |
+| Errors | A node that fails returns an error. It never returns a made-up value. |
+
+---
+
+## 2. Who does what
+
+- **Workers** (Gemini Helium, one git worktree each) implement one task and report.
+- **The coordinator** reviews every diff, runs the checks again, sends fixes back,
+  merges into `standard-nodes`, and keeps §8 up to date.
+- At most three workers at once: the machine has 32 GB of memory.
+
+### Every task is done when
+
+1. `cargo fmt --all --check` and `cargo clippy --all-targets --no-deps -- -D warnings`
+   pass for the crates it touched.
+2. The tests of those crates pass, with new tests for new behaviour.
+3. All three Weave linter tiers pass on every node it touched (§3).
+4. `CHANGELOG.md` says, under Unreleased, what a person will notice.
+5. The report has a **Linter feedback** part (§3.3).
+
+---
+
+## 3. The Weave linters
+
+### 3.1 What exists
+
+| Tier | Tool | Checks | Built-in nodes today |
+|---|---|---|---|
+| 1 | `weave-lint` | declarations: ports, controls, metadata, docs | yes, in CI |
+| 2 | `weave-lint --run-examples` | each example gives the stated result | yes, in CI |
+| 3 | `weave-lint-rust` | a node's source: threads, prints, statics, panics | **no** |
+
+Tier 3 only looks at `impl Compute`, the plugin SDK's trait. Built-in nodes use
+`impl Kernel` and `impl Hooks`, so it reports nothing for them, without saying that it
+checked nothing.
+
+### 3.2 Improvements (task L1, then L2 and L3)
+
+| Rule | Tier | Checks |
+|---|---|---|
+| coverage | 3 | `impl Kernel` and `impl Hooks` are read like `impl Compute` |
+| WL509 (warning) | 3 | no node was found in the crate, so nothing was checked |
+| WL518 (warning) | 3 | compute shows an error in a display and still returns a value |
+| WL151 (warning) | 1 | a bundled node's class or group is not in the agreed list |
+| WL152 (warning) | 1 | two nodes in a set show the same name |
+| WL153 (warning) | 1 | a bundled kind ends in `Node`, or names a library it does not use |
+
+WL151 and WL153 apply to Weave's own nodes only, behind an option. Plugins choose
+their own classes. The list is data (`weave_lint/node_classes.json`), not code.
+
+### 3.3 The feedback loop
+
+Each worker reports, for the nodes it wrote or changed:
+
+- **false alarms:** rule, place, and why the code is right;
+- **missed problems:** a mistake found by a test, by review or by hand that a rule
+  could have found;
+- **unclear messages:** what it said, and what would have helped.
+
+The coordinator adds what the review found. Everything goes into §8. Tasks L2 and L3
+turn it into rules, fixes and better messages. A new rule needs one test that finds the
+problem and one that leaves good code alone, and an entry in the rulebook.
+
+---
+
+## 4. The new names
+
+Kinds have no `Node` suffix. A class is what you look for; a group is what you do.
+
+### Input
+
+| Old kind | New kind | Name | Group |
+|---|---|---|---|
+| BoolInputNode | BooleanInput | Boolean | Value |
+| IntInputNode | IntegerInput | Integer | Value |
+| FloatInputNode | FloatInput | Float | Value |
+| StringInputNode | TextInput | Text | Value |
+| TextBoxInputNode | TextBox | Text Box | Value |
+| Constant | Constant | Constant | Value |
+| MathConstantNode | MathConstant | Math Constant | Constant |
+| ScientificConstantNode | ScientificConstant | Scientific Constant | Constant |
+| MultiBoolOutputNode | MultiBoolean | Multi Boolean | Multiple |
+| MultiIntOutputNode | MultiInteger | Multi Integer | Multiple |
+| MultiFloatOutputNode | MultiFloat | Multi Float | Multiple |
+| MultiTextOutputNode | MultiText | Multi Text | Multiple |
+
+### Math and List
+
+| Old kind | New kind | Name | Class / group |
+|---|---|---|---|
+| PythonArithmeticNode | ScalarMath | Math | Math / Scalar |
+| PythonUnaryMathNode | ScalarFunction | Math Function | Math / Scalar |
+| FloatToIntConverterNode | FloatToInteger | Float to Integer | Math / Convert |
+| IntRangeListNode | IntegerRange | Integer Range | List / Create |
+| FloatRangeListNode | FloatRange | Float Range | List / Create |
+| TextListNode | TextList | Text List | List / Create |
+
+### Array
+
+| Old kind | New kind | Name | Group |
+|---|---|---|---|
+| NumpyArrayNode | ArrayCreate | New Array | Create |
+| ListToArrayNode | ListToArray | List to Array | Create |
+| NumpyRange1DNode | ArrayRange1D | Array Range 1D | Create |
+| NumpyRange2DNode | ArrayRange2D | Array Range 2D | Create |
+| NumpyRangeNDNode | ArrayRangeND | Array Range ND | Create |
+| NumpyComplexCombinerNode | ComplexArray | Complex Array | Create |
+| NumpyArithmeticNode | ArrayMath | Array Math | Math |
+| NumpyUnaryMathNode | ArrayFunction | Array Function | Math |
+| NumpyArrayOpsNode | ArrayOperations | Array Operations | Math |
+| NumpyLinalgNode | LinearAlgebra | Linear Algebra | Math |
+| NumpyLogicNode | ArrayLogic | Array Logic | Math |
+| NumpyReductionNode | ArrayReduce | Reduce Array | Math |
+| NumpyArraySlicerNode | ArraySlice | Slice Array | Select |
+| NumpyNaNHandlerNode | CleanNaN | Clean NaN / Inf | Clean |
+| NumpyIQRFilterNode | IqrFilter | IQR Filter | Clean |
+| NumpyZScoreFilterNode | ZScoreFilter | Z-Score Filter | Clean |
+| NumpyTableViewNode | ArrayTable | Array Table | Show |
+
+### Statistics and Signal
+
+| Old kind | New kind | Name | Class / group |
+|---|---|---|---|
+| NumpyBasicStatisticsNode | BasicStatistics | Basic Statistics | Statistics / Describe |
+| NumpyAdvancedStatisticsNode | AxisStatistics | Statistics by Axis | Statistics / Describe |
+| NumpyHistogramNode | Histogram | Histogram | Statistics / Distribution |
+| NumpyUniqueNode | UniqueValues | Unique Values | Statistics / Distribution |
+| NumpyCorrelationNode | Correlation | Correlation | Statistics / Relate |
+| NumpyCovarianceNode | CovarianceMatrix | Covariance Matrix | Statistics / Relate |
+| NumpyANOVANode | OneWayAnova | One-Way ANOVA | Statistics / Test |
+| NumpyNormalityTestNode | NormalityTest | Normality Test | Statistics / Test |
+| NumpyTTestNode | TTest | T-Test | Statistics / Test |
+| NumpySignalGeneratorNode | SignalGenerator1D | Signal Generator 1D | Signal / Create |
+| NumpySignalGenerator2DNode | SignalGenerator2D | Signal Generator 2D | Signal / Create |
+| NumpyCrossCorrelationNode | CrossCorrelation | Cross-Correlation | Signal / Analyse |
+| NumpyMovingAverageNode | MovingAverage | Moving Average | Signal / Smooth |
+| NumpyRollingAggregationNode | RollingWindow | Rolling Window | Signal / Smooth |
+
+### Table and Text
+
+| Old kind | New kind | Name | Class / group |
+|---|---|---|---|
+| PolarsExcelReaderNode | ExcelReader | Excel Reader | Table / Read |
+| PolarsExcelWriterNode | ExcelWriter | Excel Writer | Table / Write |
+| PolarsTableViewNode | TableView | Table View | Table / Show |
+| CodeInputNode | CodeInput | Code Input | Text / Code |
+| CodeEditInputNode | CodeEdit | Code Edit | Text / Code |
+| CodeDisplayNode | CodeDisplay | Code Display | Text / Code |
+| CodeDiffNode | CodeDiff | Code Diff | Text / Code |
+| MarkdownInputNode | MarkdownInput | Markdown Input | Text / Markdown |
+| MarkdownEditInputNode | MarkdownEdit | Markdown Edit | Text / Markdown |
+| MarkdownDisplayNode | MarkdownDisplay | Markdown Display | Text / Markdown |
+
+### File, Search, Display, Utility, Demo
+
+| Old kind | New kind | Name | Class / group |
+|---|---|---|---|
+| FilePathInputNode | FilePath | File Path | File / Path |
+| FolderPathInputNode | FolderPath | Folder Path | File / Path |
+| PathJoinNode | JoinPath | Join Path | File / Path |
+| PathSplitNode | SplitPath | Split Path | File / Path |
+| PathResolverNode | ResolvePath | Resolve Path | File / Path |
+| FileNameResolverNode | FileNameParts | File Name Parts | File / Path |
+| AdvancedPathNode | PathOperations | Path Operations | File / Path |
+| FolderListNode | FolderList | Folder List | File / Access |
+| FileSelectorNode | FileTree | File Tree | File / Access |
+| FilePermissionNode | LimitPermissions | Limit Permissions | File / Access |
+| TextFileLoaderNode | SimpleTextReader | Simple Text Reader | File / Text |
+| TextFileSaveNode | SimpleTextWriter | Simple Text Writer | File / Text |
+| AdvancedTextLoaderNode | TextFileReader | Text File Reader | File / Text |
+| AdvancedTextSaverNode | TextFileWriter | Text File Writer | File / Text |
+| FileKeywordSearchNode | FindInFiles | Find in Files | Search / Files |
+| GenericDisplayNode | GenericDisplay | Generic Display | Display / Value |
+| TypeAdapterNode | DetectType | Detect Type | Utility / Type |
+| WasmFunctionNode | WasmFunction | WASM Function | Utility / WASM |
+| CountdownTimerNode | CountdownTimer | Countdown Timer | Demo / Utility |
+| LongRunningTaskNode | LongRunningTask | Long Running Task | Demo / Utility |
+| SlowTask | SlowTask | Slow Task | Demo / Utility |
+| BusyWork | BusyWork | Busy Work | Demo / Benchmark |
+
+81 kinds. Task N2 then removes ArrayTable, SimpleTextReader and SimpleTextWriter.
+
+### Crates and features
+
+| Old | New |
+|---|---|
+| `crates/weave-numpy` | `crates/weave-nodes-array` |
+| `plugins/weave-polars` | `crates/weave-nodes-table` |
+| features `numpy`, `polars` | `array-nodes`, `table-nodes` |
+
+---
+
+## 5. Tasks
+
+### Wave 1: the base
+
+| Task | What | Needs |
+|---|---|---|
+| **L1** | Tier 3 reads built-in nodes; WL509, WL518, WL151 to WL153; tier 3 in CI | – |
+| **N1** | Every name in §4, crates and features included. No change in behaviour | – |
+| **M1** | Markdown nodes on Mordant, in the window and in the HTML output | – |
+
+### Wave 2: better existing nodes
+
+| Task | What | Needs |
+|---|---|---|
+| **N2** | Merge the duplicates; Demo nodes leave Browse Nodes, search still finds them | N1 |
+| **A1** | Math keeps integers exact, up to 64 bits; overflow and division by zero are errors | N1 |
+| **C1** | CSV Reader and CSV Writer | N1 |
+| **S1** | Find in Files on ripgrep's libraries | N1 |
+
+**N2.** Table View shows a table or an array. Text File Reader and Writer do what the
+simple ones did with their default settings.
+
+**A1.** Two integers give an integer for add, subtract, multiply, floor divide, modulo,
+minimum, maximum, GCD, LCM, and power with an exponent of zero or more. True divide
+gives a float. An error in any scalar node is an error of the node, not `0.0`.
+
+**C1.** Reader: finds the encoding (UTF-8, UTF-16, Windows-1252), the separator
+(comma, semicolon, tab, pipe), quoting, header row, decimal comma, dates and column types.
+Each can be set by hand; the node shows what it found and a preview. A column with mixed
+content reads as text; no value is dropped silently. Leading zeros stay text. Writer:
+separator, encoding, decimal comma, header, quoting; it writes beside the target and then
+moves the file into place.
+
+**S1.** Text or regex, whole word, match case, file name patterns, respect `.gitignore`,
+context lines, a limit on matches. Reads UTF-16, uses several threads within the node's
+allowance, stops at once when cancelled. Gives a table (file, line, column, text) and the
+passages.
+
+### Wave 3: everyday nodes
+
+| Task | Nodes | Class |
+|---|---|---|
+| **G1** | Compare, And / Or / Not, If (choose one of two values), Switch, Is Empty, Default Value | Logic |
+| **T1** | Join Text, Split Text, Replace, Regex Match, Text Template, Change Case, Trim, Text Length, Number to Text, Text to Number | Text |
+| **D1** | Get Item, Set Item, Length, Sort, Filter, Reverse, Join Lists, Unique, Make Dictionary, Keys, Read JSON, Write JSON | List, Dictionary |
+| **L2** | Linter improvements from the feedback of waves 1 and 2 | – |
+
+If and Switch choose between values. Both inputs are still computed: the engine has no
+branches that are skipped, and this plan does not add them.
+
+### Wave 4: plots, tables, science
+
+| Task | Nodes | Class |
+|---|---|---|
+| **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
+| **B1** | Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table | Table |
+| **E1** | Curve Fit, Interpolate, FFT, Filter Signal, Find Peaks, Integrate, Differentiate | Signal, Math |
+| **F1** | Document Search with a saved tantivy index | Search |
+| **L3** | Linter improvements from waves 3 and 4 | – |
+
+**Open question before B1:** Weave's own table code, or the real Polars library. Polars
+is fast and complete but large to build and ship. The coordinator measures both first and
+asks the owner.
+
+### Later, not in this plan
+
+Date and time nodes, image nodes, branches that are not computed, tables as plugin
+inputs and outputs.
+
+---
+
+## 6. Review
+
+For each task the coordinator
+
+1. reads the whole diff against this plan;
+2. runs the linters, tests, Clippy and format check again in the merged branch;
+3. tries edge cases the tests leave out: empty input, wrong type, very large input,
+   cancel, non-English text and paths;
+4. sends problems back to the same worker;
+5. merges, and records in §8 what the linters should have found.
+
+After each wave: the whole workspace test, the structure check, and a look at the nodes
+in the window in a dark and a light theme.
+
+---
+
+## 7. Risks
+
+| Risk | Answer |
+|---|---|
+| N1 touches nearly everything, so parallel work conflicts | Only L1 and M1 run beside it, and neither renames |
+| Tests compare with results recorded from the Python version, keyed by old names | N1 renames the keys. The recorded results stay as they are |
+| Silk has a test that uses `PythonArithmeticNode` | Changed in Silk when Weave's new version is adopted there |
+| New libraries bring licences and known problems | `cargo deny check` for each new one |
+
+---
+
+## 8. Linter feedback
+
+| From | Kind | Rule | What | Outcome |
+|---|---|---|---|---|
+| coordinator | missed problem | tier 3 | Checks nothing in the built-in node crates, and does not say so | L1 |
+| coordinator | missed problem | – | `PythonArithmeticNode` shows "Error: …" and returns `0.0` | L1 (WL518), A1 |
+| coordinator | missed problem | – | Classes `IO` and `File I/O`, groups `File` and `Files` side by side | L1 (WL151) |
