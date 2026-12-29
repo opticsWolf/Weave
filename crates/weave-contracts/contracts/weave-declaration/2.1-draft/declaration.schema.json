@@ -147,6 +147,7 @@
         "columns": { "type": "array", "items": { "type": "string" } },
         "editable": { "type": "boolean" },
         "checkable": { "type": "boolean" },
+        "columns_of": { "description": "Name of a table (or any) input whose columns populate this text or list control.", "type": "string", "minLength": 1 },
         "on_click": { "type": "string" },
         "effect": { "description": "What pressing an action does (recompute, run, ...).", "type": "string" },
         "enabled": { "type": "boolean" },

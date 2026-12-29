@@ -1,0 +1,183 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "default": 1,
+    "description": "Number of columns to sort by (1 to 4).",
+    "kind": "int",
+    "label": "Sort columns",
+    "maximum": 4,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "bool",
+    "default": false,
+    "description": "Ignore upper and lower case when sorting text columns.",
+    "kind": "bool",
+    "name": "ignore_case",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Ignore case for text"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for a table",
+    "description": "Number of rows sorted.",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "n": [3, 1, null, 2]
+     }
+    },
+    "outputs": {
+     "table": {
+      "n": [1, 2, 3, null]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": "n",
+     "dir_0": "asc"
+    },
+    "title": "Sort numbers ascending with missing last"
+   },
+   {
+    "facts": {
+     "count": 2
+    },
+    "inputs": {
+     "table": {
+      "group": ["b", "a", "a", "b"],
+      "score": [1, 10, 5, 2]
+     }
+    },
+    "outputs": {
+     "table": {
+      "group": ["a", "a", "b", "b"],
+      "score": [10, 5, 2, 1]
+     }
+    },
+    "params": {
+     "count": 2,
+     "col_0": "group",
+     "dir_0": "asc",
+     "col_1": "score",
+     "dir_1": "desc"
+    },
+    "title": "Sort by group ascending then score descending"
+   },
+   {
+    "facts": {
+     "count": 1
+    },
+    "inputs": {
+     "table": {
+      "n": [2, 1]
+     }
+    },
+    "outputs": {
+     "table": {
+      "n": [2, 1]
+     }
+    },
+    "params": {
+     "count": 1,
+     "col_0": ""
+    },
+    "title": "Empty sort column leaves table unchanged"
+   }
+  ],
+  "execution": "threaded",
+  "format": "weave-declaration-2",
+  "kind": "SortRows",
+  "language": "rust",
+  "meta": {
+   "aliases": [
+    "sort",
+    "order",
+    "order by",
+    "arrange",
+    "rank"
+   ],
+   "class": "Table",
+   "description": "Sorts a table's rows stably by up to four columns, each ascending or descending. Equal rows keep their original order. Missing cells always come last, NaN sorts after all numbers, and -0.0 equals +0.0.",
+   "icon": "sort",
+   "name": "Sort Rows",
+   "subclass": "Transform",
+   "summary": "Sort rows stably by up to four columns.",
+   "supersedes": [],
+   "tags": [
+    "table",
+    "sort",
+    "order",
+    "rows"
+   ],
+   "title": "Sort Rows",
+   "version": 1
+  },
+  "module": "weave_nodes_table::sort_rows",
+  "native_kernel": "SortRows",
+  "ports": {
+   "inputs": [
+    {
+     "description": "Table whose rows to sort.",
+     "name": "table",
+     "required": false,
+     "type": "dataframe"
+    }
+   ],
+   "outputs": [
+    {
+     "description": "Sorted table.",
+     "name": "table",
+     "streams": false,
+     "type": "dataframe"
+    }
+   ]
+  },
+  "provider": "native",
+  "state": {
+   "api": 1,
+   "signature": "sha256:01a15fd7ef1448f68a54cbc046fcdfa71dff4a320352d523d4288cee776580c0"
+  },
+  "structure": {
+   "dynamic": true,
+   "facts": [
+    {
+     "default": 1,
+     "doc": "Number of sort columns (1 to 4).",
+     "from": "control:count",
+     "maximum": 4,
+     "minimum": 1,
+     "name": "count",
+     "type": "int"
+    }
+   ],
+   "keys": [
+    "count"
+   ],
+   "shape_doc": "Creates col_i and dir_i controls for i in 0..count."
+  }
+ }
+]

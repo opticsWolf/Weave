@@ -97,6 +97,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL127", Severity::Info, "a control kind no front end but Qt can render yet"),
     ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format"),
+    ("WL138", Severity::Error, "columns_of is on the wrong control kind or names no table input"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL131", Severity::Warning, "a control view with an unknown format, part, shape or property"),
     ("WL132", Severity::Error, "a control view that names a missing control, or one of the wrong kind"),
@@ -430,6 +431,36 @@ fn controls(cx: &mut Ctx<'_>) {
             let format = c.format.as_deref().unwrap_or("");
             cx.add("WL129", Severity::Error, &loc, format!("unknown display format {format:?}"));
             cx.fix(format!("one of {}", DISPLAY_FORMATS.join(", ")));
+        }
+        if let Some(input_name) = c.columns_of.as_deref() {
+            if !matches!(c.kind.as_str(), "text" | "list") {
+                cx.add(
+                    "WL138",
+                    Severity::Error,
+                    &loc,
+                    format!("only a text or list control may use columns_of, not a {}", c.kind),
+                );
+            } else if let Some(port) = d.inputs.iter().find(|p| p.name == input_name) {
+                let ty = port.datatype.to_ascii_lowercase();
+                if !matches!(ty.as_str(), "dataframe" | "any") {
+                    cx.add(
+                        "WL138",
+                        Severity::Error,
+                        &loc,
+                        format!(
+                            "columns_of names input {input_name:?} of type {:?}, expected dataframe or any",
+                            port.datatype
+                        ),
+                    );
+                }
+            } else {
+                cx.add(
+                    "WL138",
+                    Severity::Error,
+                    &loc,
+                    format!("columns_of names input {input_name:?}, which is not a declared input"),
+                );
+            }
         }
         if c.kind == "action"
             && cx.decl.provider != "native"
@@ -2376,6 +2407,81 @@ mod tests {
         })
         .to_string();
         assert!(unknown_meta_fields(&good, &Options::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wl138_checks_columns_of_control_kind_and_target_input() {
+        let mut d = clean();
+        d.inputs.push(PortDecl {
+            name: "table".into(),
+            datatype: "dataframe".into(),
+            required: Some(true),
+            ..Default::default()
+        });
+        d.inputs.push(PortDecl {
+            name: "any_in".into(),
+            datatype: "any".into(),
+            required: Some(false),
+            ..Default::default()
+        });
+        d.inputs.push(PortDecl {
+            name: "num".into(),
+            datatype: "float".into(),
+            required: Some(false),
+            ..Default::default()
+        });
+        d.controls.push(ControlDecl {
+            kind: "text".into(),
+            name: Some("col".into()),
+            role: Some("INTERNAL".into()),
+            datatype: Some("string".into()),
+            default: Some(json!("")),
+            columns_of: Some("table".into()),
+            ..Default::default()
+        });
+        d.controls.push(ControlDecl {
+            kind: "list".into(),
+            name: Some("cols".into()),
+            role: Some("INTERNAL".into()),
+            datatype: Some("list".into()),
+            default: Some(json!([])),
+            columns_of: Some("any_in".into()),
+            ..Default::default()
+        });
+        d.state.signature = d.signature();
+        assert!(lint(&d, &Options::default()).iter().all(|f| f.rule != "WL138"));
+
+        // Wrong control kind, missing input, non-table input.
+        d.controls.push(ControlDecl {
+            kind: "int".into(),
+            name: Some("bad_kind".into()),
+            role: Some("INTERNAL".into()),
+            datatype: Some("int".into()),
+            default: Some(json!(0)),
+            columns_of: Some("table".into()),
+            ..Default::default()
+        });
+        d.controls.push(ControlDecl {
+            kind: "text".into(),
+            name: Some("missing_in".into()),
+            role: Some("INTERNAL".into()),
+            datatype: Some("string".into()),
+            default: Some(json!("")),
+            columns_of: Some("nope".into()),
+            ..Default::default()
+        });
+        d.controls.push(ControlDecl {
+            kind: "list".into(),
+            name: Some("wrong_type".into()),
+            role: Some("INTERNAL".into()),
+            datatype: Some("list".into()),
+            default: Some(json!([])),
+            columns_of: Some("num".into()),
+            ..Default::default()
+        });
+        d.state.signature = d.signature();
+        let found: Vec<_> = lint(&d, &Options::default()).into_iter().filter(|f| f.rule == "WL138").collect();
+        assert_eq!(found.len(), 3, "{found:#?}");
     }
 
     #[test]

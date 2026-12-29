@@ -20,4 +20,5 @@ polars = { version = "0.55.2", default-features = false, features = [
   "strings",
   "concat_str",
   "propagate_nans",
+  "pivot",
 ] }

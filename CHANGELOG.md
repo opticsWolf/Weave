@@ -5,6 +5,27 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Column chooser, Select Columns, Filter Rows, and Sort Rows
+
+- Added column-chooser support via the optional `columns_of` property on `text` and `list`
+  controls (declared in `weave-declaration 2.1-draft` and validated by `weave-lint` rule
+  `WL138`). Connected tables populate searchable, scrollable drop-downs showing each column's
+  name and type, with an **Add all** action for lists. Saved column names stay saved when a
+  table changes and are marked with a tooltip when missing from the connected table. Works in
+  nodes, mirrors, and inspectors, and is visible to agents in `node.describe`.
+- Added three **Table / Transform** nodes:
+  - **Select Columns**: keep (reordering to match the list) or remove chosen columns; an empty
+    list passes all columns through unchanged.
+  - **Filter Rows**: up to eight typed tests joined by **All tests** or **Any test**, with
+    `matched` and `not_matched` outputs holding every row exactly once. Unfinished tests are
+    ignored with a status note instead of failing. Handles missing cells, NaN, `-0.0`/`+0.0`,
+    exact 64-bit integers above 2^53 (and comparisons against fractions like `2.5`), ISO dates
+    and date-times (a bare date reads as midnight), quoted **One of a list** values, and
+    Unicode case-insensitive text matching (including `ß`, `İ`, and Greek final sigma).
+  - **Sort Rows**: stable multi-column sort (up to four columns, ascending or descending) with
+    missing cells last, NaN after all numbers, `-0.0` equal to `+0.0`, chunked cancellation
+    support for large tables, and optional Unicode case-insensitive text sorting.
+
 ### Shared table type and table repairs
 
 - Moved the native table type to `weave-core` as `weave_core::table::Table` (renaming the
