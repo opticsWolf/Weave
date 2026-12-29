@@ -876,10 +876,20 @@ fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
         "one step"
     );
     assert!(v.selection.contains(&new));
-    // A generic output reaches only generic inputs: none here.
+    // A generic (any) output reaches every non-Exec, non-Dummy input.
     let out = spot(&v, &c);
     v.pointer_down(at(&v, out.x, out.y), Button::Left, Modifiers::default());
-    assert!(v.wire_targets().is_empty(), "the engine would refuse any -> float too");
+    let expected_generic: std::collections::BTreeSet<_> = [
+        (m1.clone(), "A".to_string(), false),
+        (m1.clone(), "B".to_string(), false),
+        (m2.clone(), "A".to_string(), false),
+        (m2.clone(), "B".to_string(), false),
+        (new.clone(), "A".to_string(), false),
+        (new.clone(), "B".to_string(), false),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(v.wire_targets(), expected_generic, "any connects to typed inputs and checks at run time");
     v.pointer_up(at(&v, out.x, out.y));
 }
 

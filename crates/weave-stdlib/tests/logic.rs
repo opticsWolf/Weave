@@ -256,7 +256,7 @@ fn compare_text_containers_kinds_and_arrays() {
     );
     assert_eq!(
         run_err("Compare", &[("a", Value::Bool(true)), ("b", Value::Int(1)), ("op", "greater".into())]),
-        "Cannot order a boolean and a number."
+        "Cannot order a true/false value and a number."
     );
 
     // Arrays point to Array Logic.
@@ -291,11 +291,15 @@ fn boolean_logic_and_not() {
         let (o, _) = run("BooleanLogic", &[("a", Value::Bool(a)), ("b", Value::Bool(b)), ("op", op.into())]);
         assert_eq!(o["result"], Value::Bool(want), "{a} {op} {b}");
     }
-    // Non-bool values follow py::truthy.
-    let (o, _) = run("BooleanLogic", &[("a", Value::Int(2)), ("b", "".into()), ("op", "and".into())]);
-    assert_eq!(o["result"], Value::Bool(false));
-    let (o, _) = run("BooleanLogic", &[("a", Value::Int(2)), ("b", "ok".into()), ("op", "and".into())]);
-    assert_eq!(o["result"], Value::Bool(true));
+    // Non-bool values are rejected directly; wires convert numbers and "true"/"false" text.
+    assert!(
+        run_err("BooleanLogic", &[("a", Value::Int(2)), ("b", "".into()), ("op", "and".into())])
+            .contains("true or false")
+    );
+    assert!(
+        run_err("BooleanLogic", &[("a", Value::Int(2)), ("b", "ok".into()), ("op", "and".into())])
+            .contains("true or false")
+    );
 
     // Missing inputs wait.
     let (o, d) = run("BooleanLogic", &[("a", Value::Bool(true))]);
@@ -304,8 +308,9 @@ fn boolean_logic_and_not() {
 
     // Not.
     assert_eq!(run("Not", &[("value", Value::Bool(true))]).0["result"], Value::Bool(false));
-    assert_eq!(run("Not", &[("value", Value::Int(0))]).0["result"], Value::Bool(true));
-    assert_eq!(run("Not", &[("value", Value::str("hi"))]).0["result"], Value::Bool(false));
+    assert_eq!(run("Not", &[("value", Value::Bool(false))]).0["result"], Value::Bool(true));
+    assert!(run_err("Not", &[("value", Value::Int(0))]).contains("true or false"));
+    assert!(run_err("Not", &[("value", Value::str("hi"))]).contains("true or false"));
     let (o, d) = run("Not", &[]);
     assert_eq!(o["result"], Value::None);
     assert_eq!(d["status"], Value::str("Waiting for value"));
@@ -349,6 +354,16 @@ fn if_else_handles_missing_branches_and_opaque_values() {
     // Array condition is an error.
     let bool_arr = Value::from(Array::from_vec(vec![true, false], vec![2]).unwrap());
     assert!(run_err("IfElse", &[("condition", bool_arr)]).contains("array"));
+
+    // Direct non-bool values are rejected (conversion happens at the wire).
+    assert!(
+        run_err("BooleanLogic", &[("a", Value::Int(1)), ("b", Value::Bool(true))]).contains("true or false")
+    );
+    assert!(run_err("Not", &[("value", Value::str("true"))]).contains("true or false"));
+    assert!(
+        run_err("IfElse", &[("condition", Value::Int(1)), ("if_true", "ok".into())])
+            .contains("true or false")
+    );
 }
 
 #[test]
@@ -560,4 +575,128 @@ fn engine_does_not_run_default_value_behind_failed_node() {
     let _ = engine.request(def, "result").unwrap();
     assert!(engine.node(math).unwrap().last_error().is_some());
     assert!(engine.node(def).unwrap().last_error().is_some(), "DefaultValue must not hide upstream errors");
+}
+
+#[test]
+fn logic_nodes_feed_typed_nodes_through_generic_wires() {
+    use weave_core::node::NodeState;
+
+    let catalog = weave_lint::bundled_catalog();
+
+    // IfElse -> ScalarMath, and IfElse -> IfElse.condition (with Int/String conversion and List failure).
+    let mut eng = Engine::new();
+    let cond = catalog.for_class("BooleanInput").unwrap();
+    let int_in = catalog.for_class("IntegerInput").unwrap();
+    let if_e = catalog.for_class("IfElse").unwrap();
+    let math_e = catalog.for_class("ScalarMath").unwrap();
+    let sw_e = catalog.for_class("Switch").unwrap();
+    let txt_in = catalog.for_class("TextInput").unwrap();
+    let diff_e = catalog.for_class("CodeDiff").unwrap();
+    let def_e = catalog.for_class("DefaultValue").unwrap();
+    let arr_e = catalog.for_class("ArrayMath").unwrap();
+    let tbl_e = catalog.for_class("TableView").unwrap();
+
+    let c1 = eng.add_node(&cond.spec, (cond.make)());
+    let i1 = eng.add_node(&int_in.spec, (int_in.make)());
+    let i2 = eng.add_node(&int_in.spec, (int_in.make)());
+    let if1 = eng.add_node(&if_e.spec, (if_e.make)());
+    let math = eng.add_node(&math_e.spec, (math_e.make)());
+    eng.set_param(c1, "internal_value", Value::str("true")).unwrap();
+    eng.set_param(i1, "internal_value", Value::Int(10)).unwrap();
+    eng.set_param(i2, "internal_value", Value::Int(20)).unwrap();
+    eng.set_param(math, "op", "add".into()).unwrap();
+    eng.set_param(math, "B", Value::Float(5.0)).unwrap();
+    eng.connect(c1, "value", if1, "condition", true).unwrap();
+    eng.connect(i1, "value", if1, "if_true", true).unwrap();
+    eng.connect(i2, "value", if1, "if_false", true).unwrap();
+    eng.connect(if1, "result", math, "A", true).unwrap();
+    assert_eq!(eng.request(math, "result").unwrap(), Value::Int(15));
+
+    // IfElse -> IfElse.condition (number 10 converts to true).
+    let if2 = eng.add_node(&if_e.spec, (if_e.make)());
+    eng.connect(if1, "result", if2, "condition", true).unwrap();
+    eng.connect(i1, "value", if2, "if_true", true).unwrap();
+    eng.connect(i2, "value", if2, "if_false", true).unwrap();
+    assert_eq!(eng.request(if2, "result").unwrap(), Value::Int(10));
+
+    // Switch -> CodeDiff.old (String input).
+    let sel = eng.add_node(&int_in.spec, (int_in.make)());
+    let t0 = eng.add_node(&txt_in.spec, (txt_in.make)());
+    let t1 = eng.add_node(&txt_in.spec, (txt_in.make)());
+    let sw = eng.add_node(&sw_e.spec, (sw_e.make)());
+    let diff = eng.add_node(&diff_e.spec, (diff_e.make)());
+    eng.set_param(sel, "internal_value", Value::Int(1)).unwrap();
+    eng.set_param(t0, "internal_text", Value::str("zero\n")).unwrap();
+    eng.set_param(t1, "internal_text", Value::str("one\n")).unwrap();
+    eng.connect(sel, "value", sw, "select", true).unwrap();
+    eng.connect(t0, "text", sw, "value_0", true).unwrap();
+    eng.connect(t1, "text", sw, "value_1", true).unwrap();
+    eng.connect(sw, "result", diff, "old", true).unwrap();
+    eng.connect(t0, "text", diff, "new", true).unwrap();
+    let d_out = eng.request(diff, "diff").unwrap();
+    assert!(matches!(d_out, Value::Str(ref s) if s.contains("-one") && s.contains("+zero")), "{d_out:?}");
+
+    // DefaultValue -> ArrayMath.A (array) and TableView.data (table).
+    let arr_val = Value::from(Array::from_vec(vec![2.0_f64, 4.0], vec![2]).unwrap());
+    let c_arr = eng.add_node(
+        &catalog.for_class("Constant").unwrap().spec,
+        (catalog.for_class("Constant").unwrap().make)(),
+    );
+    let def_arr = eng.add_node(&def_e.spec, (def_e.make)());
+    let am = eng.add_node(&arr_e.spec, (arr_e.make)());
+    eng.set_param(c_arr, "value", arr_val).unwrap();
+    eng.set_param(am, "op", "add".into()).unwrap();
+    eng.set_param(am, "B", Value::Float(1.0)).unwrap();
+    eng.connect(c_arr, "out", def_arr, "value", true).unwrap();
+    eng.connect(def_arr, "result", am, "A", true).unwrap();
+    let got_arr = eng.request(am, "result").unwrap();
+    assert!(eng.node(am).unwrap().last_error().is_none(), "{:?}", eng.node(am).unwrap().last_error());
+    let Value::Array(res_arr) = got_arr else { panic!("expected array, got {got_arr:?}") };
+    assert_eq!(res_arr.to_f64(), vec![3.0, 5.0]);
+
+    let c_tbl = eng.add_node(
+        &catalog.for_class("Constant").unwrap().spec,
+        (catalog.for_class("Constant").unwrap().make)(),
+    );
+    let c_rows = eng.add_node(
+        &catalog.for_class("Constant").unwrap().spec,
+        (catalog.for_class("Constant").unwrap().make)(),
+    );
+    let def_tbl = eng.add_node(&def_e.spec, (def_e.make)());
+    let def_rows = eng.add_node(&def_e.spec, (def_e.make)());
+    let tv = eng.add_node(&tbl_e.spec, (tbl_e.make)());
+    let df_sink_spec =
+        weave_core::node::NodeSpec::new("DfSink").input("df", "DataFrame").output("out", "DataFrame");
+    let df_sink = eng.add_node(
+        &df_sink_spec,
+        Box::new(weave_core::node::FnKernel(|i: &ValueMap, _: &mut Context| {
+            Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), i["df"].clone())])))
+        })),
+    );
+    eng.set_param(c_tbl, "value", Value::Opaque(Arc::new(FakeTable { rows: 2 }))).unwrap();
+    eng.set_param(c_rows, "value", Value::list(vec![map_of(vec![("x", Value::Int(1))])])).unwrap();
+    eng.connect(c_tbl, "out", def_tbl, "value", true).unwrap();
+    eng.connect(def_tbl, "result", df_sink, "df", true).unwrap();
+    eng.connect(c_rows, "out", def_rows, "value", true).unwrap();
+    eng.connect(def_rows, "result", tv, "table", true).unwrap();
+    let got_df = eng.request(df_sink, "out").unwrap();
+    let Value::Opaque(out_df) = got_df else { panic!("expected table") };
+    assert_eq!(out_df.as_table().unwrap().rows(), 2);
+    eng.evaluate(tv).unwrap();
+    assert_eq!(eng.node(tv).unwrap().state(), NodeState::Normal, "{:?}", eng.node(tv).unwrap().last_error());
+
+    // Failing Generic -> Bool wire blames the receiving node, not the source.
+    let c_list = eng.add_node(
+        &catalog.for_class("Constant").unwrap().spec,
+        (catalog.for_class("Constant").unwrap().make)(),
+    );
+    let if_bad = eng.add_node(&if_e.spec, (if_e.make)());
+    eng.set_param(c_list, "value", Value::list(vec![Value::Int(1)])).unwrap();
+    eng.connect(c_list, "out", if_bad, "condition", true).unwrap();
+    let _ = eng.request(if_bad, "result").unwrap();
+    assert_eq!(eng.node(c_list).unwrap().state(), NodeState::Normal);
+    let err = eng.node(if_bad).unwrap().last_error().expect("if_bad should fail");
+    assert!(!err.upstream, "must be normal node error");
+    assert!(err.message.contains("Condition needs true or false, got a list."), "{}", err.message);
+    assert!(err.message.contains("Is Empty"), "{}", err.message);
 }

@@ -76,13 +76,6 @@
    "state_api": 2,
    "suite": "weave.plugins.numpy.nodes.slicer"
   },
-  "ArrayTable": {
-   "declaration_signature": "sha256:a0a9a1bc9922558b149d67cdd8090bb273748e37bcfb72387d1f98af959b772a",
-   "file": "weave/plugins/numpy/nodes/tableview.py",
-   "signature": "sha256:64f0e5199c3e79ce31f3b53b3fd12702008be9520228d5f380c600e9fcdbebdb",
-   "state_api": 2,
-   "suite": "weave.plugins.numpy.nodes.tableview"
-  },
   "AxisStatistics": {
    "declaration_signature": "sha256:51fb86e72eea9d8ed6a308269edc705139551c5624c61cc84bfcdcc302bcfe80",
    "file": "weave/plugins/numpy/nodes/statistics.py",
@@ -755,20 +748,6 @@
    "state_api": 1,
    "suite": "weave.plugins.silk.nodes.worker"
   },
-  "SimpleTextReader": {
-   "declaration_signature": "sha256:580c40a383a21d01b1f7d423c286d04feca950d43959043dd722eb8e920d248f",
-   "file": "weave/library/text_files.py",
-   "signature": "sha256:e6d12a0c21607d0d9779e05ebdfc9d74b89a1679416d7944f26dcffedf1ca3a9",
-   "state_api": 2,
-   "suite": "weave.library.text_files"
-  },
-  "SimpleTextWriter": {
-   "declaration_signature": "sha256:c6c40cfc3ac40dc901378210f15fcb33fcd20286a2e5c9713ccc41e99747668c",
-   "file": "weave/library/text_files.py",
-   "signature": "sha256:0c8cb464c8f764e1c7ef265de9ba63e0d83a2ba253912871184528df233b0f47",
-   "state_api": 2,
-   "suite": "weave.library.text_files"
-  },
   "SlowTask": {
    "declaration_signature": "sha256:639667a1b372288d8d93fedf055668657bdf2554ce3c1060e7ebf686c2fee807",
    "state_api": 2,
@@ -839,7 +818,7 @@
    "suite": "weave.plugins.numpy.nodes.hypothesis"
   },
   "TableView": {
-   "declaration_signature": "sha256:bb6d052ae8bc2c163a95a9a4e5c36c85cba33ddd593a525ac7328d1d8ed0b28b",
+   "declaration_signature": "sha256:9f299c4cc82b6f3af720c87d8512f0acc74a343170fc958690fd0c79ff31b751",
    "file": "weave/plugins/polars/nodes/tableview.py",
    "signature": "sha256:d1b493084baf878d9575d2ff4e6cbedd914bb2bd46d42a4c36c70cf4c9783b1d",
    "state_api": 2,

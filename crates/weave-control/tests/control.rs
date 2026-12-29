@@ -205,10 +205,16 @@ fn the_op_schema_round_trips_and_applies_as_one_step() {
 fn refusals_say_why() {
     let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
     let (a, m) = build(&mut c, &mut s);
+    ok(
+        &mut c,
+        &mut s,
+        "graph.apply",
+        json!({"ops": [{"op": "add_port", "uid": m, "name": "go", "datatype": "exec"}]}),
+    );
     let err =
-        call(&mut c, &mut s, "wire.connect", json!({"src": a, "output": "out", "dst": m, "input": "B"}))
+        call(&mut c, &mut s, "wire.connect", json!({"src": a, "output": "out", "dst": m, "input": "go"}))
             .unwrap_err();
-    assert_eq!(err.code, RpcError::REFUSED, "any -> float is not the canvas rule: {err}");
+    assert_eq!(err.code, RpcError::REFUSED, "any -> exec is not allowed: {err}");
     let err = call(
         &mut c,
         &mut s,
@@ -1710,7 +1716,7 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     let kinds: Vec<&str> =
         kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
     let numpy = weave_nodes_array::entries().len();
-    assert_eq!(numpy, 33);
+    assert_eq!(numpy, 32);
     for kind in
         ["ArrayMath", "CsvReader", "CsvWriter", "ExcelReader", "ExcelWriter", "TableView", "WasmFunction"]
     {
@@ -1754,6 +1760,42 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
         text,
         "byte-stable"
     );
+
+    // IntegerRange and FloatRange feed TableView directly over real wires.
+    let (mut c4, mut s4) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let ir = ok(
+        &mut c4,
+        &mut s4,
+        "node.add",
+        json!({"kind": "IntegerRange", "params": {"start": 0, "stop": 3, "step": 1}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let fr = ok(
+        &mut c4,
+        &mut s4,
+        "node.add",
+        json!({"kind": "FloatRange", "params": {"start": 0.0, "stop": 1.0, "step": 0.5}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let tv_i =
+        ok(&mut c4, &mut s4, "node.add", json!({"kind": "TableView"}))["uid"].as_str().unwrap().to_string();
+    let tv_f =
+        ok(&mut c4, &mut s4, "node.add", json!({"kind": "TableView"}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c4, &mut s4, "wire.connect", json!({"src": ir, "output": "list", "dst": tv_i, "input": "table"}));
+    ok(&mut c4, &mut s4, "wire.connect", json!({"src": fr, "output": "list", "dst": tv_f, "input": "table"}));
+    ok(&mut c4, &mut s4, "graph.evaluate", json!({}));
+    let ti = ok(&mut c4, &mut s4, "node.table", json!({"uid": tv_i, "name": "table_data"}));
+    assert_eq!(ti["rows"], 3);
+    assert_eq!(ti["cols"], 1);
+    assert_eq!(ti["cells"], json!([["0"], ["1"], ["2"]]));
+    let tf = ok(&mut c4, &mut s4, "node.table", json!({"uid": tv_f, "name": "table_data"}));
+    assert_eq!(tf["rows"], 2);
+    assert_eq!(tf["cols"], 1);
+    assert_eq!(tf["cells"], json!([["0.0"], ["0.5"]]));
 }
 
 // ── §17.3: node.state, the view's select/focus, a relaunch ask ──────
@@ -3541,8 +3583,12 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     let none = ok(&mut c, &mut s, "graph.kinds", json!({"query": "zzz-no-such-kind"}));
     assert_eq!((none["kinds"].as_array().unwrap().len(), none["total"].as_u64().unwrap()), (0, 0));
     let classed = ok(&mut c, &mut s, "graph.kinds", json!({"class": "arRay"}));
-    assert_eq!(classed["total"].as_u64().unwrap(), 17);
+    assert_eq!(classed["total"].as_u64().unwrap(), 16);
     assert!(classed["kinds"].as_array().unwrap().iter().all(|r| r["class"] == "Array"));
+    assert_eq!(row["demo"], json!(false));
+    let demos = ok(&mut c, &mut s, "graph.kinds", json!({"class": "Demo"}));
+    assert!(demos["total"].as_u64().unwrap() >= 4);
+    assert!(demos["kinds"].as_array().unwrap().iter().all(|r| r["demo"] == json!(true)));
     let page = ok(&mut c, &mut s, "graph.kinds", json!({"limit": 3, "offset": 1}));
     assert_eq!(page["kinds"].as_array().unwrap().len(), 3);
     assert_eq!(page["total"].as_u64().unwrap(), total);
@@ -3564,7 +3610,7 @@ fn kinds_have_a_compact_index_full_describe_preview_and_type_notes() {
     assert_eq!(ndarray["generic"], json!(false));
     assert!(ndarray["casts"].is_object());
 
-    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "SimpleTextWriter"}));
+    let manual = ok(&mut c, &mut s, "kind.describe", json!({"kind": "ExcelWriter"}));
     assert_eq!(manual["trigger"], "manual");
     assert_eq!(manual["trigger_action"], "btn_save");
     assert_eq!(manual["trigger_actions"], json!(["btn_save"]));

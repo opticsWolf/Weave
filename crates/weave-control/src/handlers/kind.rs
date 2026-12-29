@@ -35,16 +35,19 @@ pub(crate) fn index_row(decl: &J, availability: &str) -> J {
             })
             .unwrap_or_default()
     };
+    let class = meta["class"].as_str().unwrap_or("");
+    let demo = class.eq_ignore_ascii_case("Demo");
     json!({
         "kind": kind,
         "name": name,
-        "class": meta["class"].as_str().unwrap_or(""),
+        "class": class,
         "subclass": meta["subclass"].as_str().unwrap_or(""),
         "summary": summary,
         "ports": {"inputs": ports("inputs"), "outputs": ports("outputs")},
         "execution": decl["execution"].as_str().unwrap_or(""),
         "dynamic": decl["structure"]["dynamic"].as_bool().unwrap_or(false),
         "availability": availability,
+        "demo": demo,
     })
 }
 
@@ -183,7 +186,10 @@ fn port_type_names(decl: &J) -> Vec<String> {
 
 fn type_description(name: &str) -> String {
     match name {
-        "generic" | "any" => "Any value; a wire of any type connects unchanged.".into(),
+        "generic" | "any" => {
+            "Any value; connects to any typed input (except Exec and Dummy) and is checked and converted at run time."
+                .into()
+        }
         "float" => "64-bit floating point number.".into(),
         "int" => "64-bit integer.".into(),
         "bool" => "Boolean value.".into(),
@@ -257,6 +263,7 @@ pub(crate) fn type_note(types: &TypeRegistry, id: i32) -> J {
         let kind = match conv {
             Conversion::Keep => "lossless",
             Conversion::Cast(Cast::PassThrough) => "lossless",
+            Conversion::ByValue => "runtime",
             Conversion::Cast(Cast::Native(_)) => {
                 if target_name == "ndarray" && name != "ndarray" && name != "dataframe" {
                     "elementwise"

@@ -56,7 +56,6 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/signal_generator.json"),
     include_str!("../declarations/slicer.json"),
     include_str!("../declarations/statistics.json"),
-    include_str!("../declarations/tableview.json"),
     include_str!("../declarations/unary_math.json"),
 ];
 
@@ -189,12 +188,12 @@ pub(crate) fn get_str(inputs: &ValueMap, name: &str, default: &str) -> String {
     }
 }
 
-/// `float(inputs.get(name, default))`.
-pub(crate) fn get_f64(inputs: &ValueMap, name: &str, default: f64) -> Result<f64, String> {
-    weave_stdlib::py::float(&get_or(inputs, name, Value::Float(default)))
+/// Convert `inputs.get(name, default)` to a float, using the control's visible *label* on error.
+pub(crate) fn get_f64(inputs: &ValueMap, name: &str, label: &str, default: f64) -> Result<f64, String> {
+    weave_stdlib::py::float_for(label, &get_or(inputs, name, Value::Float(default)))
 }
 
-/// `int(inputs.get(name, default))`.
-pub(crate) fn get_i64(inputs: &ValueMap, name: &str, default: i64) -> Result<i64, String> {
-    weave_stdlib::py::int(&get_or(inputs, name, Value::Int(default)))
+/// Convert `inputs.get(name, default)` to a 64-bit integer, using the control's visible *label* on error.
+pub(crate) fn get_i64(inputs: &ValueMap, name: &str, label: &str, default: i64) -> Result<i64, String> {
+    weave_stdlib::py::int_for(label, &get_or(inputs, name, Value::Int(default)))
 }

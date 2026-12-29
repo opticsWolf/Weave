@@ -70,6 +70,7 @@ impl Casts {
         value: Value,
         source: TypeId,
         target: TypeId,
+        port_name: &str,
     ) -> Result<Value, KernelError> {
         if value.is_none() || !self.enabled {
             return Ok(value);
@@ -77,8 +78,56 @@ impl Casts {
         let types = ctx.types;
         let cast = match types.conversion(source, target) {
             Some(Conversion::Cast(cast)) => cast,
+            Some(Conversion::ByValue) => {
+                return self.convert_by_value(ctx, value, target, port_name);
+            }
             _ => return Ok(value),
         };
+        self.apply_cast(ctx, value, source, target, cast)
+    }
+
+    /// Check and convert a value arriving from a `Generic` (`any`) output
+    /// using the value's own runtime type and the registry's existing rules.
+    fn convert_by_value(
+        &self,
+        ctx: &EvalCtx<'_>,
+        value: Value,
+        target: TypeId,
+        port_name: &str,
+    ) -> Result<Value, KernelError> {
+        let types = ctx.types;
+        let Some(src_ty) = types.value_type_id(&value) else {
+            if let Value::Opaque(o) = &value {
+                if types.is_custom_type(target) {
+                    return Ok(value);
+                }
+                if let Some(native) = o.to_native()
+                    && !matches!(native, Value::Opaque(_))
+                    && let Ok(converted) = self.convert_by_value(ctx, native, target, port_name)
+                {
+                    return Ok(converted);
+                }
+            }
+            return Err(KernelError::new(types.by_value_mismatch(port_name, target, &value)));
+        };
+        match types.conversion(src_ty, target) {
+            Some(Conversion::Keep) => Ok(value),
+            Some(Conversion::Cast(cast)) => self.apply_cast(ctx, value, src_ty, target, cast),
+            None | Some(Conversion::ByValue) => {
+                Err(KernelError::new(types.by_value_mismatch(port_name, target, &value)))
+            }
+        }
+    }
+
+    fn apply_cast(
+        &self,
+        ctx: &EvalCtx<'_>,
+        value: Value,
+        source: TypeId,
+        target: TypeId,
+        cast: Cast,
+    ) -> Result<Value, KernelError> {
+        let types = ctx.types;
         let pair = || format!("{} -> {}", types.name(source), types.name(target));
         let via_host = |value: &Value| -> Result<Value, KernelError> {
             match &self.hook {
@@ -732,7 +781,7 @@ impl Evaluator {
         }
         let Pulled::Value(v) = pulled else { return Ok(Value::None) };
         match ctx.topo.n(src).outputs.iter().find(|p| p.name == out).map(|p| p.ty) {
-            Some(src_ty) => self.casts.convert(ctx, v, src_ty, ty),
+            Some(src_ty) => self.casts.convert(ctx, v, src_ty, ty, port_name),
             None => Ok(v),
         }
     }

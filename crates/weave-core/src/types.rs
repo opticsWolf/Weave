@@ -9,7 +9,10 @@
 //! 1. identity -- same type id;
 //! 2. an explicit cast registered for the (source, target) pair;
 //! 3. an upcast -- the source's base type is the target;
-//! 4. a `Generic` target accepts everything.
+//! 4. a `Generic` target accepts everything;
+//! 5. a `Generic` source connects to any target except `Exec` and `Dummy`
+//!    ([`Conversion::ByValue`]), checked and converted at run time from the
+//!    arriving value's own type.
 //!
 //! Only an explicit cast changes the value.  A cast is either
 //! [`Cast::PassThrough`] (allowed, value unchanged), [`Cast::Native`]
@@ -26,6 +29,8 @@ use crate::value::Value;
 pub type TypeId = i32;
 
 pub const GENERIC: TypeId = 0;
+pub const DUMMY: TypeId = 1;
+pub const BOOL: TypeId = 20;
 /// Flow-control ports (`run`, `done`): a wire of this type carries a
 /// pulse, never dirtiness.
 pub const EXEC: TypeId = 70;
@@ -53,6 +58,10 @@ pub enum Conversion {
     /// The value crosses unchanged.
     Keep,
     Cast(Cast),
+    /// A `Generic` (`any`) output wired to a typed input: allowed when
+    /// connecting, checked and converted at run time from the arriving
+    /// value's own type.
+    ByValue,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -216,6 +225,92 @@ fn scalar_to_array(v: &Value) -> Result<Value, String> {
     a.map(|a| Value::Array(std::sync::Arc::new(a))).map_err(|e| e.to_string())
 }
 
+/// A rectangular native list of numbers or booleans as an N-dimensional array,
+/// keeping `i64` exact when every leaf is an integer and `bool` when every leaf
+/// is a boolean; otherwise promoting to `f64`.
+fn list_to_array(v: &Value) -> Result<Value, String> {
+    use crate::array::Array;
+    #[derive(Clone, Copy)]
+    enum Kind {
+        Bool,
+        Int,
+        Float,
+    }
+    fn walk(
+        val: &Value,
+        depth: usize,
+        shape: &mut Vec<usize>,
+        leaf_depth: &mut Option<usize>,
+        kind: &mut Option<Kind>,
+        out: &mut Vec<Value>,
+    ) -> Result<(), String> {
+        match val {
+            Value::List(items) => {
+                if leaf_depth.is_some_and(|d| depth >= d) {
+                    return Err("Cannot make an array from a ragged list.".into());
+                }
+                if shape.len() == depth {
+                    shape.push(items.len());
+                } else if shape[depth] != items.len() {
+                    return Err("Cannot make an array from a ragged list.".into());
+                }
+                for item in items.iter() {
+                    walk(item, depth + 1, shape, leaf_depth, kind, out)?;
+                }
+                Ok(())
+            }
+            leaf => {
+                match *leaf_depth {
+                    None if depth == shape.len() => *leaf_depth = Some(depth),
+                    Some(d) if d == depth => {}
+                    _ => return Err("Cannot make an array from a ragged list.".into()),
+                }
+                let next = match leaf {
+                    Value::Bool(_) => Kind::Bool,
+                    Value::Int(_) => Kind::Int,
+                    Value::Float(_) => Kind::Float,
+                    other => {
+                        return Err(format!(
+                            "Cannot make an array from a list containing {}.",
+                            value_type_phrase(other)
+                        ));
+                    }
+                };
+                *kind = Some(match (*kind, next) {
+                    (None, k) => k,
+                    (Some(Kind::Bool), Kind::Bool) => Kind::Bool,
+                    (Some(Kind::Int), Kind::Int) => Kind::Int,
+                    _ => Kind::Float,
+                });
+                out.push(leaf.clone());
+                Ok(())
+            }
+        }
+    }
+    let Value::List(_) = v else {
+        return Err(format!("Cannot make an array from {}.", value_type_phrase(v)));
+    };
+    let (mut shape, mut leaf_depth, mut kind, mut flat) = (Vec::new(), None, None, Vec::new());
+    walk(v, 0, &mut shape, &mut leaf_depth, &mut kind, &mut flat)?;
+    if flat.len() != shape.iter().product::<usize>() {
+        return Err("Cannot make an array from a ragged list.".into());
+    }
+    let arr = match kind {
+        None => Array::from_vec(Vec::<f64>::new(), shape),
+        Some(Kind::Bool) => {
+            Array::from_vec(flat.into_iter().map(|x| matches!(x, Value::Bool(true))).collect(), shape)
+        }
+        Some(Kind::Int) => Array::from_vec(
+            flat.into_iter().map(|x| if let Value::Int(i) = x { i } else { 0 }).collect(),
+            shape,
+        ),
+        Some(Kind::Float) => {
+            Array::from_vec(flat.into_iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect(), shape)
+        }
+    };
+    arr.map(|a| Value::Array(std::sync::Arc::new(a))).map_err(|e| e.to_string())
+}
+
 fn to_float(v: &Value) -> Result<Value, String> {
     v.as_f64()
         .map(Value::Float)
@@ -303,6 +398,107 @@ fn bool_to_str(v: &Value) -> Result<Value, String> {
     }
 }
 
+fn quote_short(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let shown: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() { format!("\"{shown}...\"") } else { format!("\"{shown}\"") }
+}
+
+fn number_to_bool(v: &Value) -> Result<Value, String> {
+    match v {
+        Value::Bool(b) => Ok(Value::Bool(*b)),
+        Value::Int(i) => Ok(Value::Bool(*i != 0)),
+        Value::Float(f) => {
+            if f.is_nan() {
+                return Err("Cannot turn NaN into true or false.".into());
+            }
+            Ok(Value::Bool(*f != 0.0))
+        }
+        other => Err(format!("Cannot turn {} into true or false.", value_type_phrase(other))),
+    }
+}
+
+fn str_to_bool(v: &Value) -> Result<Value, String> {
+    match v {
+        Value::Str(s) => {
+            let trimmed = s.trim();
+            if trimmed.eq_ignore_ascii_case("true") {
+                Ok(Value::Bool(true))
+            } else if trimmed.eq_ignore_ascii_case("false") {
+                Ok(Value::Bool(false))
+            } else {
+                Err(format!("Expected \"true\" or \"false\", got {}.", quote_short(trimmed, 40)))
+            }
+        }
+        other => Err(format!("Expected \"true\" or \"false\", got {}.", value_type_phrase(other))),
+    }
+}
+
+fn with_article(name: &str) -> String {
+    let article = match name.chars().next().map(|c| c.to_ascii_lowercase()) {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
+    };
+    format!("{article} {name}")
+}
+
+/// Plain-English phrase for a runtime value's kind (`"a list"`, `"text"`, `"a table"`).
+pub fn value_type_phrase(v: &Value) -> String {
+    match v {
+        Value::None => "no value".into(),
+        Value::Bool(_) => "a true/false value".into(),
+        Value::Int(_) => "an integer".into(),
+        Value::Float(_) => "a number".into(),
+        Value::Str(_) => "text".into(),
+        Value::List(_) => "a list".into(),
+        Value::Map(_) => "a dictionary".into(),
+        Value::Bytes(_) => "bytes".into(),
+        Value::Array(_) => "an array".into(),
+        Value::Opaque(o) => {
+            if o.as_table().is_some() {
+                "a table".into()
+            } else {
+                with_article(&o.type_name())
+            }
+        }
+    }
+}
+
+/// Plain-English phrase describing what a target port type expects.
+pub fn target_type_phrase(name: &str) -> String {
+    match name.to_ascii_lowercase().as_str() {
+        "bool" => "true or false".into(),
+        "int" => "an integer".into(),
+        "float" | "number" => "a number".into(),
+        "string" => "text".into(),
+        "list" => "a list".into(),
+        "tuple" => "a tuple".into(),
+        "set" => "a set".into(),
+        "collection" => "a collection".into(),
+        "dict" | "json" => "a dictionary".into(),
+        "bytes" => "bytes".into(),
+        "ndarray" => "an array".into(),
+        "dataframe" => "a table".into(),
+        "filepath" => "a file path".into(),
+        "dirpath" => "a folder path".into(),
+        "dirpath_list" => "a list of folders".into(),
+        "pathbase" => "a path".into(),
+        "datetime" => "a date and time".into(),
+        "color" => "a color".into(),
+        "regex" => "a regular expression".into(),
+        "image" | "qimage" | "qpixmap" | "pilimage" => "an image".into(),
+        _ => with_article(name),
+    }
+}
+
+fn capitalize_port(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => "Input".into(),
+    }
+}
+
 /// `dirpath` -> `dirpath_list`: one folder is a list of one.
 fn dirpath_to_list(v: &Value) -> Result<Value, String> {
     let items = match v {
@@ -347,13 +543,18 @@ impl TypeRegistry {
         }
         reg.casts.insert((10, 11), Cast::Native(to_float));
         reg.casts.insert((10, 12), Cast::Native(to_int));
+        reg.casts.insert((10, 20), Cast::Native(number_to_bool));
         reg.casts.insert((10, 30), Cast::Native(number_to_str));
         reg.casts.insert((10, 80), Cast::Native(scalar_to_array));
+        reg.casts.insert((11, 20), Cast::Native(number_to_bool));
         reg.casts.insert((12, 11), Cast::Native(to_float));
+        reg.casts.insert((12, 20), Cast::Native(number_to_bool));
         reg.casts.insert((20, 10), Cast::PassThrough);
         reg.casts.insert((20, 11), Cast::Native(to_float));
         reg.casts.insert((20, 12), Cast::Native(to_int));
         reg.casts.insert((20, 30), Cast::Native(bool_to_str));
+        reg.casts.insert((30, 20), Cast::Native(str_to_bool));
+        reg.casts.insert((41, 80), Cast::Native(list_to_array));
         // Python's `np.asarray` for a float or an int, done here.
         reg.casts.insert((11, 80), Cast::Native(scalar_to_array));
         reg.casts.insert((12, 80), Cast::Native(scalar_to_array));
@@ -536,7 +737,58 @@ impl TypeRegistry {
         if target == GENERIC {
             return Some(Conversion::Keep);
         }
+        // A Generic (`any`) output may feed any typed input except Exec and
+        // Dummy; the arriving value's own type is checked and converted at run
+        // time so nodes like If, Switch, Default Value, and Get Item can feed
+        // typed inputs without losing runtime type safety.
+        if source == GENERIC && target != EXEC && target != DUMMY {
+            return Some(Conversion::ByValue);
+        }
         None
+    }
+
+    /// The registered type id for a runtime value, or `None` for `Value::None`
+    /// and opaque values whose type name is not registered.
+    pub fn value_type_id(&self, value: &Value) -> Option<TypeId> {
+        match value {
+            Value::None => None,
+            Value::Bool(_) => Some(BOOL),
+            Value::Int(_) => Some(12),
+            Value::Float(_) => Some(11),
+            Value::Str(_) => Some(30),
+            Value::List(_) => Some(41),
+            Value::Map(_) => Some(50),
+            Value::Bytes(_) => Some(60),
+            Value::Array(_) => Some(80),
+            Value::Opaque(o) => {
+                if let Some(id) = self.lookup(&o.type_name()) {
+                    Some(id)
+                } else if o.as_table().is_some() {
+                    Some(81)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Whether *id* is a custom (suite- or plugin-declared) port type rather
+    /// than a built-in type.
+    pub fn is_custom_type(&self, id: TypeId) -> bool {
+        id >= HOST_TYPE_ID_MIN
+    }
+
+    /// Plain-English error when a value arriving from a `Generic` output
+    /// cannot feed *port_name* of type *target*.
+    pub fn by_value_mismatch(&self, port_name: &str, target: TypeId, value: &Value) -> String {
+        let port = capitalize_port(port_name);
+        let want = target_type_phrase(self.name(target));
+        let got = value_type_phrase(value);
+        if target == BOOL && matches!(value, Value::List(_) | Value::Map(_)) {
+            format!("{port} needs {want}, got {got}. Use Is Empty to check if it is empty.")
+        } else {
+            format!("{port} needs {want}, got {got}.")
+        }
     }
 
     pub fn can_connect(&self, source: TypeId, target: TypeId) -> bool {

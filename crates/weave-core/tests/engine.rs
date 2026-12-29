@@ -219,14 +219,18 @@ fn casts_follow_the_registry() {
     eng.connect(i, "out", n, "in", true).unwrap();
     assert!(matches!(eng.request(n, "out").unwrap(), Value::Int(3)));
     // The canvas rule refuses what get_converter refuses: Float -> Int,
-    // and a Generic ("any") source into a typed input.
+    // and Generic ("any") into Exec. Generic ("any") into a typed data input
+    // connects and is checked at run time (Conversion::ByValue).
     let to_int = eng.add_node(&echo("int"), Box::new(FnKernel(id)));
     let float_src = eng.add_node(
         &NodeSpec::new("F").output("out", "float"),
         Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 1.0))),
     );
+    let exec_in = eng.add_node(&echo("exec"), Box::new(FnKernel(id)));
     assert!(eng.connect(float_src, "out", to_int, "in", true).is_err());
-    assert!(eng.connect(f, "out", n, "in", true).is_err());
+    assert!(eng.connect(f, "out", exec_in, "in", true).is_err());
+    assert!(eng.connect(f, "out", n, "in", true).is_ok());
+    assert!(matches!(eng.request(n, "out").unwrap(), Value::Float(x) if x == 3.0));
     // Headless wiring does not check (as Python's connect()).
     assert!(eng.connect(float_src, "out", to_int, "in", false).is_ok());
 }

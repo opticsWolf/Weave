@@ -7,6 +7,20 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Logic nodes
 
+- **Generic (`any`) outputs can now wire to typed inputs** (except `Exec` and
+  `Dummy`): nodes like **If**, **Switch**, and **Default Value** can feed
+  math, text, array, table, or boolean inputs directly. The engine checks and
+  converts each arriving value by its own runtime type using the same rules as
+  a typed wire, and fails the receiving node with a plain-English message if
+  the value does not fit (for example, `Condition needs true or false, got a list.`).
+- **Native conversions into `Bool`**: integers and floats convert (`0` is false,
+  everything else true; `NaN` errors), and text converts only for `"true"` or
+  `"false"` (case-insensitive, surrounding whitespace ignored; other text
+  errors quoting at most 40 characters). Lists, dictionaries, tables, and
+  arrays do not convert; use **Is Empty** for empty checks.
+- **WL191 in `weave-lint`** now permits out-of-type and unknown-choice values on
+  examples that specify an expected `"error"`, while keeping unknown-port and
+  malformed-value checks.
 - Added seven built-in **Logic** nodes in `crates/weave-stdlib`:
   - **Compare** (`Logic / Compare`): equal, not equal, less, less or equal,
     greater, and greater or equal, with exact integer-vs-float comparison (no
@@ -15,7 +29,7 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
     and dictionaries, clear errors when ordering different kinds, and array
     inputs pointing to Array Logic.
   - **And / Or** and **Not** (`Logic / Boolean`): and, or, xor, nand, nor, and
-    not gates following the standard truthiness rule.
+    not gates taking real booleans (converted at the wire by the engine).
   - **If** and **Switch** (`Logic / Choose`): pass any value type through
     unchanged (including arrays and tables). **Switch** resizes dynamically from
     2 to 16 inputs (`value_0` to `value_n`), selects by 0-based position or
@@ -27,6 +41,27 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
     dictionaries, bytes, arrays, and tables as empty while keeping `0` and
     `false` non-empty. **Default Value** optionally replaces empty values and
     notes that it does not hide upstream errors.
+
+### Merged duplicate nodes and Demo menu cleanup
+
+- Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`
+  (no aliases or migration for saved graphs; unknown kinds still open as placeholder nodes).
+- **Table View** (`TableView`) now accepts any wire and shows tables, arrays (scalar/0-D, 1-D,
+  2-D, 3-D+, and complex arrays with compact number formatting), flat lists (one column, keeping
+  integers above `2^53` exact), dictionaries of single values (`key` and `value` columns), and
+  ragged lists/dicts (padded with empty cells), fails with a real error on unreadable values, and
+  carries `ArrayTable`'s search aliases.
+- **Text File Reader** (`TextFileReader`) and **Text File Writer** (`TextFileWriter`) replace
+  `SimpleTextReader` and `SimpleTextWriter` and carry their search aliases. `TextFileWriter` now
+  defaults **Enable Auto-Save** to off (press **Save Now** to write, clicking **Save Now** always
+  writes even if the text and path are unchanged, and `0`, `0.0`, and `false` are written instead
+  of becoming empty text).
+- **Demo** nodes are no longer listed in **Browse Nodes** or the canvas menu; node search still
+  finds them with their `Demo` category shown beside the name, and `graph.kinds` marks them with
+  `"demo": true`.
+- Reworded `py::int` and `py::float` errors in `weave-stdlib` to plain English naming the input
+  or setting using the control's visible label (for example, `Start must be a number, got a list.`),
+  sharing `value_type_name` and `type_with_article` between crates.
 
 ### Find in Files
 

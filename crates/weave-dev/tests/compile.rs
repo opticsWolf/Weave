@@ -252,7 +252,7 @@ fn one_pass_reports_every_offending_node_in_under_100_ms() {
         .node(Node::new("n_silk", "silk.agent"))
         .node(Node::new("n_wasm", "WasmFunction"))
         .node(Node::new("n_timer", "CountdownTimer"))
-        .node(Node::new("n_save", "SimpleTextWriter"))
+        .node(Node::new("n_save", "TextFileWriter"))
         .node(Node::new("n_unknown", "MysteryPluginNode"));
     let path = tmp.write("multi.weave", &graph.text());
     let opts = options(&path, CompileTarget::Wasm);
@@ -303,7 +303,7 @@ fn saver_graph(class: &str) -> Graph {
 #[test]
 fn savers_need_headless_actions_on_exe() {
     let tmp = TempDir::new("savers");
-    for class in ["SimpleTextWriter", "TextFileWriter", "ExcelWriter", "CsvWriter"] {
+    for class in ["TextFileWriter", "ExcelWriter", "CsvWriter"] {
         let path = tmp.write(&format!("{class}.weave"), &saver_graph(class).text());
 
         // Refused by default on every headless target.
@@ -1041,7 +1041,7 @@ fn interactive_graph() -> Graph {
         .node(Node::new("n_in", "FloatInput").titled("Value").param("internal_value", json!(2.0)))
         .node(Node::new("n_folder", "FolderList").titled("Folder"))
         .node(Node::new("n_show", "GenericDisplay").titled("Shown"))
-        .node(Node::new("n_save", "SimpleTextWriter").titled("Saved"))
+        .node(Node::new("n_save", "TextFileWriter").titled("Saved"))
         .node(Node::new("n_timer", "CountdownTimer").titled("Timer"))
         .wire("n_in", "value", "n_show", "data")
         .mirror("n_in")

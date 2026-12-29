@@ -8,9 +8,9 @@
 //!   and floats compare by exact mathematical value without widening large
 //!   integers to `f64`. `NaN` equals nothing. Arrays are rejected with a
 //!   pointer to `ArrayLogic`.
-//! - [`BooleanLogic`] and [`Not`] apply boolean operations using the crate's
-//!   existing truthiness rule (`py::truthy`) and reject arrays with a pointer
-//!   to `ArrayLogic`.
+//! - [`BooleanLogic`] and [`Not`] accept real booleans (numbers and
+//!   `"true"`/`"false"` text convert at the wire) and reject arrays with a
+//!   pointer to `ArrayLogic` or non-booleans with a plain-English error.
 //! - [`IfElse`] and [`Switch`] pass the chosen value through unchanged
 //!   (including arrays, tables, and opaque host values). Both inputs of
 //!   [`IfElse`] and all connected inputs of [`Switch`] are still computed by
@@ -50,37 +50,39 @@ fn is_missing(inputs: &ValueMap, name: &str) -> bool {
 }
 
 /// A boolean setting from a `bool` value or `"true"` / `"false"` token.
-fn bool_setting(inputs: &ValueMap, name: &str, default: bool) -> bool {
+fn bool_setting(inputs: &ValueMap, name: &str, default: bool) -> Result<bool, KernelError> {
     match inputs.get(name) {
-        None => default,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Str(s)) if s.eq_ignore_ascii_case("true") => true,
-        Some(Value::Str(s)) if s.eq_ignore_ascii_case("false") => false,
-        Some(other) => py::truthy(other),
+        None | Some(Value::None) => Ok(default),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(Value::Str(s)) if s.trim().eq_ignore_ascii_case("true") => Ok(true),
+        Some(Value::Str(s)) if s.trim().eq_ignore_ascii_case("false") => Ok(false),
+        Some(other) => {
+            Err(err(format!("{name} must be true or false, got {}.", py::type_with_article(other))))
+        }
     }
 }
 
-/// Plain-English name for a value's kind, for comparison and switch errors.
-fn value_type_name(v: &Value) -> String {
+/// Unwrap an opaque value that has a native representation when checking type
+/// names, keeping the original value if it stays opaque.
+fn value_type_phrase(v: &Value) -> String {
     match v {
-        Value::None => "no value".into(),
-        Value::Bool(_) => "a boolean".into(),
-        Value::Int(_) | Value::Float(_) => "a number".into(),
-        Value::Str(_) => "text".into(),
-        Value::List(_) => "a list".into(),
-        Value::Map(_) => "a dictionary".into(),
-        Value::Bytes(_) => "bytes".into(),
-        Value::Array(_) => "an array".into(),
-        Value::Opaque(o) => {
-            if o.as_table().is_some() {
-                "a table".into()
-            } else {
-                match o.to_native() {
-                    Some(native) if !matches!(native, Value::Opaque(_)) => value_type_name(&native),
-                    _ => o.type_name(),
-                }
-            }
+        Value::Opaque(o) if o.as_table().is_some() => "a table".into(),
+        Value::Opaque(o) => match o.to_native() {
+            Some(native) if !matches!(native, Value::Opaque(_)) => py::type_with_article(&native),
+            _ => py::type_with_article(v),
+        },
+        other => py::type_with_article(other),
+    }
+}
+
+/// Require a real `Value::Bool` for boolean gate/condition inputs.
+fn require_bool(node: &str, label: &str, v: &Value) -> Result<bool, KernelError> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        Value::Array(_) => {
+            Err(err(format!("{node} does not handle arrays. Use the Array Logic node instead.")))
         }
+        other => Err(err(format!("{label} must be true or false, got {}.", value_type_phrase(other)))),
     }
 }
 
@@ -274,7 +276,7 @@ fn values_order(a: &Value, b: &Value, match_case: bool) -> Result<Option<Orderin
         (Value::Str(x), Value::Str(y)) => {
             Ok(Some(if match_case { x.cmp(y) } else { x.to_lowercase().cmp(&y.to_lowercase()) }))
         }
-        _ => Err(format!("Cannot order {} and {}.", value_type_name(&a), value_type_name(&b))),
+        _ => Err(format!("Cannot order {} and {}.", value_type_phrase(&a), value_type_phrase(&b))),
     }
 }
 
@@ -308,7 +310,7 @@ impl Kernel for Compare {
                 _ => return Err(err("Tolerance must be a non-negative number.")),
             },
         };
-        let match_case = bool_setting(inputs, "match_case", true);
+        let match_case = bool_setting(inputs, "match_case", true)?;
         let res = match op.as_str() {
             "equal" => values_equal(a, b, tolerance, match_case).map_err(err)?,
             "not_equal" => !values_equal(a, b, tolerance, match_case).map_err(err)?,
@@ -348,11 +350,8 @@ impl Kernel for BooleanLogic {
         }
         let raw_a = get(inputs, "a");
         let raw_b = get(inputs, "b");
-        if contains_array(raw_a) || contains_array(raw_b) {
-            return Err(err("And / Or does not handle arrays. Use the Array Logic node instead."));
-        }
-        let a = py::truthy(raw_a);
-        let b = py::truthy(raw_b);
+        let a = require_bool("And / Or", "a", raw_a)?;
+        let b = require_bool("And / Or", "b", raw_b)?;
         let op = match inputs.get("op") {
             None => "and".to_string(),
             Some(Value::Str(s)) => s.to_string(),
@@ -381,10 +380,7 @@ impl Kernel for Not {
             return out([("result", Value::None)]);
         }
         let raw = get(inputs, "value");
-        if contains_array(raw) {
-            return Err(err("Not does not handle arrays. Use the Array Logic node instead."));
-        }
-        let res = !py::truthy(raw);
+        let res = !require_bool("Not", "value", raw)?;
         ctx.display("status", format!("Result: {res}"));
         out([("result", Value::Bool(res))])
     }
@@ -405,7 +401,8 @@ impl Kernel for IfElse {
         if contains_array(raw_cond) {
             return Err(err("If cannot use an array as a condition. Use a single true/false value."));
         }
-        let branch = if py::truthy(raw_cond) { "if_true" } else { "if_false" };
+        let cond = require_bool("If", "condition", raw_cond)?;
+        let branch = if cond { "if_true" } else { "if_false" };
         if is_missing(inputs, branch) {
             ctx.display("status", format!("Waiting for {branch}"));
             return out([("result", Value::None)]);
@@ -463,7 +460,7 @@ fn parse_case_names(raw: &Value, count: i64) -> Result<Option<Vec<String>>, Stri
     let text = match raw {
         Value::None => return Ok(None),
         Value::Str(s) => s.trim(),
-        other => return Err(format!("Case names must be text, got {}.", value_type_name(other))),
+        other => return Err(format!("Case names must be text, got {}.", value_type_phrase(other))),
     };
     if text.is_empty() {
         return Ok(None);
@@ -500,7 +497,7 @@ fn parse_switch_index(v: &Value) -> Result<i64, String> {
         }
         other => Err(format!(
             "Switch expects a whole number position (or set Case names to select by text), got {}.",
-            value_type_name(&other)
+            value_type_phrase(&other)
         )),
     }
 }
@@ -527,7 +524,7 @@ impl Kernel for Switch {
                 let Value::Str(label) = raw else {
                     return Err(err(format!(
                         "Switch expects text when Case names are set, got {}.",
-                        value_type_name(&raw)
+                        value_type_phrase(&raw)
                     )));
                 };
                 list.iter().position(|n| n == &*label).map(|idx| (idx as i64, Some(label.to_string())))
@@ -604,7 +601,7 @@ fn is_empty_value(v: &Value, blank_as_empty: bool) -> bool {
 pub struct IsEmpty;
 impl Kernel for IsEmpty {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let blank_as_empty = bool_setting(inputs, "blank_as_empty", true);
+        let blank_as_empty = bool_setting(inputs, "blank_as_empty", true)?;
         let empty = is_empty_value(get(inputs, "value"), blank_as_empty);
         ctx.display("status", if empty { "Empty" } else { "Not empty" });
         out([("result", Value::Bool(empty))])
@@ -617,8 +614,8 @@ impl Kernel for IsEmpty {
 pub struct DefaultValue;
 impl Kernel for DefaultValue {
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
-        let also_empty = bool_setting(inputs, "also_replace_empty", false);
-        let blank_as_empty = bool_setting(inputs, "blank_as_empty", true);
+        let also_empty = bool_setting(inputs, "also_replace_empty", false)?;
+        let blank_as_empty = bool_setting(inputs, "blank_as_empty", true)?;
         let value = get(inputs, "value");
         let replace = if also_empty { is_empty_value(value, blank_as_empty) } else { value.is_none() };
         if replace {

@@ -378,6 +378,18 @@
     },
     "title": "True nand false is true",
     "tolerance": 1e-09
+   },
+   {
+    "error": "Unknown operation: bogus.",
+    "facts": {},
+    "inputs": {
+     "a": true,
+     "b": false
+    },
+    "params": {
+     "op": "bogus"
+    },
+    "title": "Unknown operation is an error"
    }
   ],
   "execution": "active",
@@ -396,7 +408,7 @@
     "logic"
    ],
    "class": "Logic",
-   "description": "Combines two true/false values with and, or, exclusive or, not and, or not or. Non-boolean values follow the standard truthiness rule (zero, empty text, and empty collections are false). Arrays are rejected; use Array Logic instead.",
+   "description": "Combines two true/false values with and, or, exclusive or, not and, or not or. Numbers (0 is false) and \"true\"/\"false\" text convert at the wire; NaN, other text, lists, and dictionaries fail (use Is Empty for empty checks). Arrays are rejected; use Array Logic instead.",
    "icon": "a-b",
    "name": "And / Or",
    "subclass": "Boolean",
@@ -500,6 +512,26 @@
     "params": {},
     "title": "Missing value waits with no result",
     "tolerance": 1e-09
+   },
+   {
+    "error": "Not does not handle arrays. Use the Array Logic node instead.",
+    "facts": {},
+    "inputs": {
+     "value": {
+      "__array__": {
+       "data": [
+        true,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     }
+    },
+    "params": {},
+    "title": "Array input points to Array Logic"
    }
   ],
   "execution": "active",
@@ -517,7 +549,7 @@
     "logic"
    ],
    "class": "Logic",
-   "description": "Flips a true/false value to its opposite. Non-boolean values follow the standard truthiness rule (zero, empty text, and empty collections are false). Arrays are rejected; use Array Logic instead.",
+   "description": "Flips a true/false value to its opposite. Numbers (0 is false) and \"true\"/\"false\" text convert at the wire; NaN, other text, lists, and dictionaries fail (use Is Empty for empty checks). Arrays are rejected; use Array Logic instead.",
    "icon": "circle-x",
    "name": "Not",
    "subclass": "Boolean",
@@ -621,6 +653,28 @@
     "params": {},
     "title": "False condition picks if_false",
     "tolerance": 1e-09
+   },
+   {
+    "error": "If cannot use an array as a condition. Use a single true/false value.",
+    "facts": {},
+    "inputs": {
+     "condition": {
+      "__array__": {
+       "data": [
+        true,
+        false
+       ],
+       "dtype": "bool",
+       "shape": [
+        2
+       ]
+      }
+     },
+     "if_false": "no",
+     "if_true": "yes"
+    },
+    "params": {},
+    "title": "Array condition is an error"
    }
   ],
   "execution": "active",

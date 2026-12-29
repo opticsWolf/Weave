@@ -126,7 +126,7 @@ impl Kernel for Adapter {
 fn kind(v: &Value) -> &'static str {
     match v {
         Value::Float(_) | Value::Int(_) => "float",
-        Value::Str(_) => "str",
+        Value::Str(_) => "string",
         _ => "any",
     }
 }
@@ -309,11 +309,11 @@ fn a_retype_parks_a_wire_its_type_cannot_carry_and_brings_it_back() {
     assert_eq!(eng.node(a).unwrap().displays()["type"], Value::str("float"));
     eng.connect(a, "data_out", target, "x", true).unwrap();
 
-    // A string arrives: data_out becomes "str", which cannot feed a float.
+    // A string arrives: data_out becomes "string", which cannot feed a float.
     eng.set_param(f, "v", Value::str("hi")).unwrap();
     eng.evaluate(f).unwrap();
     eng.evaluate(a).unwrap();
-    assert_eq!(eng.node(a).unwrap().outputs()[0].1, "str", "retyped in place");
+    assert_eq!(eng.node(a).unwrap().outputs()[0].1, "string", "retyped in place");
     assert_eq!(eng.node(target).ok().and_then(|n| n.source_of("x")), None, "the wire is parked");
     // Back to a number: the wire returns.
     eng.set_param(f, "v", Value::Float(2.0)).unwrap();

@@ -33,7 +33,7 @@ pub enum KernelClass {
     FilesystemIo,
     /// A display with no downstream consumer: pruned from a headless build.
     DisplaySink,
-    /// An `Action`-gated node (`SimpleTextWriter`): refused unless
+    /// An `Action`-gated node (`TextFileWriter`): refused unless
     /// `--target exe --headless-actions` fires its button.
     InteractiveAction,
     /// A wall-clock node (`CountdownTimer`): refused on every headless

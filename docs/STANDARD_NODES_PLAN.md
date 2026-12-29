@@ -362,3 +362,6 @@ in the window in a dark and a light theme.
 | coordinator | missed problem | – | A node whose inputs are not connected returns an empty value, so the next node fails | L2 |
 | coordinator | missed problem | – | A node reports success ("Found 0 matches") when every path was unreadable | review only |
 | coordinator | missed problem | – | Python's own words in an error text: "float() argument must be a string or a real number" | L2, N2 |
+| N2 | missed problem | – | An error text names a control differently from its label ("Stop 0" for "Dim 0 Stop") | L3 |
+| N2 | missed problem | – | A truth test on a text input drops 0 and false (Text File Writer wrote an empty file) | L3 |
+| coordinator | missed problem | – | Merging two nodes lost what one could show: a plain list in Table View | review only |

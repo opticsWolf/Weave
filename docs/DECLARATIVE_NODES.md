@@ -57,6 +57,8 @@ class ArrayMath(NodeDef):
         return {"result": arr}
 ```
 
+Nodes whose `node_class` (`meta.class` in declarations) is `"Demo"` are left out of **Browse Nodes** and the canvas menu, but node search still finds them with `Demo` shown beside the name. In `graph.kinds`, index rows mark them with `"demo": true`.
+
 The converted `weave/plugins/numpy/nodes/arithmetic.py` is this node; it went from 231 to 114 lines. Across the four pilot modules: 1,249 → 629 lines.
 
 ## Reference

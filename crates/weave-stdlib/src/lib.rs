@@ -46,7 +46,6 @@ const DECLARATIONS: &[&str] = &[
     include_str!("../declarations/logic.json"),
     include_str!("../declarations/paths.json"),
     include_str!("../declarations/advanced_paths.json"),
-    include_str!("../declarations/text_files.json"),
     include_str!("../declarations/advanced_text_files.json"),
     include_str!("../declarations/generic_display.json"),
     include_str!("../declarations/type_adapter.json"),
