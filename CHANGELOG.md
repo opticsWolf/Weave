@@ -14,16 +14,31 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
   (comma, semicolon, tab, pipe, plus Excel `sep=` directives), header row,
   decimal sign (point or comma, unambiguous thousands grouping only), line
   skipping, read-as-text, and keep-going on long rows. Whole-column typing
-  preserves original text on late type changes, leading zeros, oversized
-  integers, and ambiguous regional dates, distinguishes empty cells from quoted
-  empty text, and reports detected settings and warnings on `info` and in the
-  node status display.
+  preserves original text on late type changes, leading zeros, leading `+`
+  integers, unsigned-exponent part numbers, oversized integers (and mixed
+  float/`>2^53` integer columns), mixed `Z`/non-`Z` date-times, and ambiguous
+  regional dates. It skips empty lines in multi-column files, reads quotes
+  inside unquoted fields as text, distinguishes empty cells from quoted empty
+  text, flags late bad bytes after valid non-ASCII UTF-8 instead of falling
+  back silently, and reports detected settings, UTC notes, and warnings on
+  `info` and in the node status display.
 - **CSV Writer** saves tables on Save with configurable separator, encoding
   (UTF-8, UTF-8 with BOM, UTF-16 LE, Windows-1252), decimal sign, header,
   quoting, and line ending. It writes to a temporary file beside the target and
   renames it into place, rejects unencodable characters by name, keeps floats
   exact for round trips, and documents that leading `=`, `+`, `-`, or `@`
   characters are written verbatim.
+
+### Markdown
+
+- Markdown fields and displays in the window (on nodes, in the inspector, in
+  panels and in mirrors) now render with Mordant through Lace: GFM tables,
+  task lists and bare web-address links, footnotes, math, frontmatter cards,
+  theme-coloured code blocks and lazy Mermaid diagrams. Raw HTML stays literal
+  and remote images are not fetched (showing their alt text instead).
+- Markdown Display's HTML output now uses Mordant instead of the `markdown`
+  crate, keeping raw HTML escaped, bare web addresses as links, unclosed or
+  invalid frontmatter as ordinary text, and dangerous link schemes dropped.
 
 ### Standard node names
 

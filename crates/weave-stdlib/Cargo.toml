@@ -11,8 +11,11 @@ rust-version.workspace = true
 weave-core = { path = "../weave-core" }
 weave-array = { path = "../weave-array" }
 indexmap.workspace = true
-# Markdown Display's HTML: CommonMark + GFM, raw HTML escaped.
-markdown = "1.0.0"
+# Shared frontmatter eligibility scan (`scan_frontmatter`); pure crate, no GPUI.
+lace-markdown = { workspace = true, default-features = false }
+# Markdown Display's HTML: CommonMark + GFM, HTML entities, footnotes and
+# frontmatter; raw HTML stays escaped. Same version as Lace in Cargo.lock.
+mordant = { version = "0.13.0", default-features = false, features = ["std", "html-entities", "footnotes", "meta"] }
 serde_json.workspace = true
 
 [dev-dependencies]
