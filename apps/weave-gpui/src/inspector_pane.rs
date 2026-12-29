@@ -1254,9 +1254,6 @@ pub(crate) struct TallBox {
     pub(crate) height: Pixels,
 }
 
-/// The inspector's queries, what its views report, and its drawing: a
-/// field's row as the kit widget its control asks for, the node panels that
-/// show a form, and the item views (trees, tables, lists) behind them.
 /// Validate a formula field against the connected table's columns, using the
 /// single parser in `weave-nodes-table`. Returns `None` when no table columns
 /// are known yet or the formula is empty.
@@ -1269,6 +1266,60 @@ fn formula_error(f: &Field, text: &str) -> Option<String> {
     weave_nodes_table::formula::check_formula_labels(text, &schema).err().map(|e| e.message)
 }
 
+/// Where a multi-line text box is drawn: its height, the scale of a node's
+/// zoom and font (1 in a panel), and whether a mark may make it taller.
+struct AreaSpec {
+    height: Pixels,
+    scale: f32,
+    grows: bool,
+}
+
+/// A multi-line text box. A formula with a mistake gets a red frame and says
+/// what is wrong: below the box in a panel, in one line of the box's own
+/// height in a node, whose size is set. The frame is always there and only
+/// changes colour, so typing goes on undisturbed.
+fn text_area(
+    paint: &mut RenderCx<'_, '_, '_>,
+    id: &str,
+    target: FieldRef<'_>,
+    spec: AreaSpec,
+) -> gpui_kit::Div {
+    let FieldRef { uid, f, place } = target;
+    let AreaSpec { height, scale, grows } = spec;
+    let place_div = div().flex_1().min_w_0();
+    let input = format!("{id}:input");
+    if !f.is_formula_field() {
+        let area = paint.ctx.edits.text_area_box(input, uid, f, place, height, paint.window, paint.cx);
+        return place_div.child(area);
+    }
+    let error = formula_error(f, &paint.ctx.edits.live_text_area_value(uid, f, place, paint.cx));
+    let (frame, line) = (px(scale), px(16.0 * scale));
+    let taken = if error.is_some() && !grows { line } else { px(0.0) };
+    let area_height = (height - frame * 2.0 - taken).max(line);
+    let area = paint.ctx.edits.text_area_box(input, uid, f, place, area_height, paint.window, paint.cx);
+    let danger = paint.cx.theme().danger;
+    let framed = div()
+        .id(ElementId::Name(SharedString::from(format!("{id}:frame"))))
+        .border(frame)
+        .rounded(px(4.0 * scale))
+        .border_color(if error.is_some() { danger } else { danger.opacity(0.0) })
+        .hint(error.clone().unwrap_or_default())
+        .child(area);
+    let message = error.map(|text| {
+        let says = div()
+            .debug_selector(sel(format!("{id}:error")))
+            .text_size(px(11.0 * scale))
+            .line_height(line)
+            .text_color(danger)
+            .child(SharedString::from(text));
+        if grows { says } else { says.h(line).truncate() }
+    });
+    place_div.child(framed).children(message)
+}
+
+/// The inspector's queries, what its views report, and its drawing: a
+/// field's row as the kit widget its control asks for, the node panels that
+/// show a form, and the item views (trees, tables, lists) behind them.
 impl InspectorPanel {
     /// Forget the views drawn for the session that has gone.
     pub(crate) fn forget(&mut self) {
@@ -2024,45 +2075,9 @@ impl InspectorPanel {
                 row.child(control_box(format!("{id}:input"), spin).min_w_0())
             }
             Widget::Text { multiline: true, .. } => {
-                let live = paint.ctx.edits.live_text_area_value(uid, f, place, paint.cx);
-                let err = formula_error(f, &live);
-                let area = paint.ctx.edits.text_area_box(
-                    format!("{id}:input"),
-                    uid,
-                    f,
-                    place,
-                    px(110.0),
-                    paint.window,
-                    paint.cx,
-                );
-                let danger = paint.cx.theme().danger;
-                let col = if let Some(msg) = err {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .id(ElementId::Name(SharedString::from(format!("{id}:err-box"))))
-                                .border_1()
-                                .border_color(danger)
-                                .rounded(px(4.0))
-                                .hint(msg.clone())
-                                .child(area),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(danger)
-                                .debug_selector(sel(format!("{id}:error")))
-                                .child(SharedString::from(msg)),
-                        )
-                } else {
-                    div().flex_1().min_w_0().child(area)
-                };
-                row.items_start().child(col)
+                let spec = AreaSpec { height: px(110.0), scale: 1.0, grows: true };
+                let area = text_area(paint, &id, target.field(), spec);
+                row.items_start().child(area)
             }
             Widget::Path { .. } => row.child(Self::path_field(paint, &id, target.field(), 1.0)),
             Widget::Text { .. } if f.is_column_chooser() => {
@@ -2576,45 +2591,9 @@ impl InspectorPanel {
         let FieldRow { id, row, column, tall, z, fs } = fr;
         let control = match &f.widget {
             Widget::Text { multiline: true, .. } => {
-                let live = paint.ctx.edits.live_text_area_value(uid, f, "node", paint.cx);
-                let err = formula_error(f, &live);
-                let area = paint.ctx.edits.text_area_box(
-                    format!("{id}:input"),
-                    uid,
-                    f,
-                    "node",
-                    tall,
-                    paint.window,
-                    paint.cx,
-                );
-                let danger = paint.cx.theme().danger;
-                let body = if let Some(msg) = err {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .id(ElementId::Name(SharedString::from(format!("{id}:err-box"))))
-                                .border_1()
-                                .border_color(danger)
-                                .rounded(px(4.0))
-                                .hint(msg.clone())
-                                .child(area),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(danger)
-                                .debug_selector(sel(format!("{id}:error")))
-                                .child(SharedString::from(msg)),
-                        )
-                } else {
-                    div().flex_1().min_w_0().child(area)
-                };
-                return with_caption(row.items_start(), f, column, &id).child(body).into_any_element();
+                let spec = AreaSpec { height: tall, scale: z * fs, grows: false };
+                let area = text_area(paint, &id, FieldRef { uid, f, place: "node" }, spec);
+                return with_caption(row.items_start(), f, column, &id).child(area).into_any_element();
             }
             Widget::Path { .. } => {
                 let path = Self::path_field(paint, &id, target, z * fs);

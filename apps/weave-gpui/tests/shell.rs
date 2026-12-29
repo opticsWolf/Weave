@@ -7039,6 +7039,35 @@ fn real_csv_calculate_column_live_error_and_table_view(cx: &mut TestAppContext) 
         "CalculateColumn error mark should clear after correction"
     );
 
+    // Typed with the keyboard: the mark comes and goes without taking the
+    // keyboard or the cursor away, and the field keeps its height.
+    let field = format!("node-field:{calc}:formula:input");
+    let error = format!("node-field:{calc}:formula:error");
+    let whole = s.vcx.debug_bounds(leak(field.clone())).expect("the text box").size.height;
+    click(&mut s, field.clone());
+    s.vcx.simulate_keystrokes("secondary-a");
+    s.vcx.simulate_input("pric * amount");
+    refresh(&mut s);
+    let message = s.vcx.debug_bounds(leak(error.clone())).expect("marked while typing");
+    let marked = s.vcx.debug_bounds(leak(field)).expect("the text box");
+    let status = s.vcx.debug_bounds(leak(format!("node-field:{calc}:status"))).expect("the status row");
+    assert!(
+        (marked.size.height + message.size.height - whole).abs() < gpui_kit::px(0.5),
+        "the field keeps its height"
+    );
+    assert!(message.top() >= marked.bottom() && message.bottom() <= status.top(), "above the status line");
+    s.vcx.simulate_keystrokes("home right right right right");
+    s.vcx.simulate_input("e");
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(error)).is_none(), "corrected while typing");
+    s.vcx.simulate_keystrokes("end");
+    s.vcx.simulate_input(" + 1");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &calc, "formula"), json!("price * amount + 1"), "the keyboard stayed");
+    s.vcx.simulate_keystrokes("backspace backspace backspace backspace");
+    click(&mut s, format!("header:{calc}"));
+    refresh(&mut s);
+
     // Running adds the calculated column and updates Table View.
     call(&mut s, "graph.evaluate", json!({}));
     refresh(&mut s);

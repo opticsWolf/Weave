@@ -305,11 +305,12 @@ fn parse_date_value(raw: &str) -> Result<i32, &'static str> {
     parse_iso_date(raw.trim()).ok_or("expected YYYY-MM-DD")
 }
 
-/// Parse a Date and time value, accepting a bare ISO date (`YYYY-MM-DD`) as midnight.
+/// Parse a duration as tables show it.
 fn parse_duration_value(raw: &str) -> Result<i64, &'static str> {
     parse_duration_ms(raw).ok_or("expected a duration like \"1 d 02:03:04.5\" or \"02:03:04\"")
 }
 
+/// Parse a Date and time value, accepting a bare ISO date (`YYYY-MM-DD`) as midnight.
 fn parse_datetime_value(raw: &str) -> Result<i64, &'static str> {
     let s = raw.trim();
     if let Some((ms, has_z)) = parse_iso_datetime(s) {

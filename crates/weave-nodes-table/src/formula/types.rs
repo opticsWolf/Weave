@@ -11,7 +11,7 @@
 use weave_core::table::ColumnType;
 
 use super::FormulaError;
-use super::parser::{BinOp, Expr, ExprKind, UnaryOp};
+use super::parser::{BinOp, Expr, ExprKind, UnaryOp, lower_case_hint};
 use super::tokens::Span;
 
 /// Static type of an expression during type checking.
@@ -68,36 +68,38 @@ pub enum Builtin {
     Seconds,
 }
 
+/// The functions by the names people write.
+const FUNCTIONS: [(&str, Builtin); 25] = [
+    ("if", Builtin::If),
+    ("is_missing", Builtin::IsMissing),
+    ("is_nan", Builtin::IsNan),
+    ("coalesce", Builtin::Coalesce),
+    ("abs", Builtin::Abs),
+    ("round", Builtin::Round),
+    ("floor", Builtin::Floor),
+    ("ceil", Builtin::Ceil),
+    ("min", Builtin::Min),
+    ("max", Builtin::Max),
+    ("concat", Builtin::Concat),
+    ("lower", Builtin::Lower),
+    ("upper", Builtin::Upper),
+    ("trim", Builtin::Trim),
+    ("len", Builtin::Len),
+    ("contains", Builtin::Contains),
+    ("replace", Builtin::Replace),
+    ("date", Builtin::Date),
+    ("year", Builtin::Year),
+    ("month", Builtin::Month),
+    ("day", Builtin::Day),
+    ("days", Builtin::Days),
+    ("hours", Builtin::Hours),
+    ("minutes", Builtin::Minutes),
+    ("seconds", Builtin::Seconds),
+];
+
 impl Builtin {
     pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "if" => Builtin::If,
-            "is_missing" => Builtin::IsMissing,
-            "is_nan" => Builtin::IsNan,
-            "coalesce" => Builtin::Coalesce,
-            "abs" => Builtin::Abs,
-            "round" => Builtin::Round,
-            "floor" => Builtin::Floor,
-            "ceil" => Builtin::Ceil,
-            "min" => Builtin::Min,
-            "max" => Builtin::Max,
-            "concat" => Builtin::Concat,
-            "lower" => Builtin::Lower,
-            "upper" => Builtin::Upper,
-            "trim" => Builtin::Trim,
-            "len" => Builtin::Len,
-            "contains" => Builtin::Contains,
-            "replace" => Builtin::Replace,
-            "date" => Builtin::Date,
-            "year" => Builtin::Year,
-            "month" => Builtin::Month,
-            "day" => Builtin::Day,
-            "days" => Builtin::Days,
-            "hours" => Builtin::Hours,
-            "minutes" => Builtin::Minutes,
-            "seconds" => Builtin::Seconds,
-            _ => return None,
-        })
+        FUNCTIONS.iter().find(|(n, _)| *n == name).map(|(_, f)| *f)
     }
 }
 
@@ -123,10 +125,21 @@ pub enum TExprKind {
     Call { func: Builtin, args: Vec<TExpr> },
 }
 
-pub fn check(expr: &Expr, schema: &[(String, ColumnType)]) -> Result<TExpr, FormulaError> {
-    let checked = check_expr(expr, schema)?;
+/// What the check knows: the text of the formula and the columns of the table.
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    src: &'a str,
+    schema: &'a [(String, ColumnType)],
+}
+
+pub fn check(
+    expr: &Expr,
+    src: &str,
+    schema: &[(String, ColumnType)],
+) -> Result<(TExpr, ColumnType), FormulaError> {
+    let checked = check_expr(expr, Scope { src, schema })?;
     match checked.ty {
-        ExprType::Typed(_) => Ok(checked),
+        ExprType::Typed(ty) => Ok((checked, ty)),
         ExprType::Missing => Err(FormulaError::new(
             checked.span,
             "A formula that is only missing has no type. Use a typed value such as if(...) or coalesce(...).",
@@ -134,10 +147,30 @@ pub fn check(expr: &Expr, schema: &[(String, ColumnType)]) -> Result<TExpr, Form
     }
 }
 
-fn describe_operand(expr: &TExpr) -> String {
-    match &expr.kind {
-        TExprKind::Col { name, .. } => format!("\"{name}\" is {}", expr.ty.label()),
-        _ => format!("this value is {}", expr.ty.label()),
+/// Longest piece of the formula repeated in a message, in characters.
+const SHOWN_CHARS: usize = 30;
+
+/// `"price" is Float` for a column, `round(x) is Integer` for anything else.
+fn describe_operand(expr: &TExpr, src: &str) -> String {
+    if let TExprKind::Col { name, .. } = &expr.kind {
+        return format!("\"{name}\" is {}", expr.ty.label());
+    }
+    let text = expr.span.slice(src);
+    if text.chars().count() > SHOWN_CHARS {
+        let start: String = text.chars().take(SHOWN_CHARS - 1).collect();
+        format!("{start}\u{2026} is {}", expr.ty.label())
+    } else {
+        format!("{text} is {}", expr.ty.label())
+    }
+}
+
+/// The unit of a value that is one of *args*: days only if all are. `missing` fits every unit.
+fn common_unit<'a>(args: impl IntoIterator<Item = &'a TExpr>) -> DurUnit {
+    let mut typed = args.into_iter().filter(|a| a.ty != ExprType::Missing).peekable();
+    if typed.peek().is_some() && typed.all(|a| a.unit == DurUnit::Days) {
+        DurUnit::Days
+    } else {
+        DurUnit::None
     }
 }
 
@@ -189,7 +222,9 @@ fn unknown_column_error(name: &str, span: Span, schema: &[(String, ColumnType)])
         format!("{head} and {} more", schema.len() - 20)
     };
     let mut msg = format!("Unknown column \"{name}\".");
-    if !scored.is_empty() {
+    if let Some(hint) = lower_case_hint(name) {
+        msg.push_str(&hint);
+    } else if !scored.is_empty() {
         let did = scored.iter().map(|(_, n)| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
         msg.push_str(&format!(" Did you mean {did}?"));
     }
@@ -197,7 +232,23 @@ fn unknown_column_error(name: &str, span: Span, schema: &[(String, ColumnType)])
     FormulaError::new(span, msg)
 }
 
-fn expect_arity(name: &str, args: &[Expr], exact: usize, span: Span) -> Result<(), FormulaError> {
+fn unknown_function_error(name: &str, span: Span) -> FormulaError {
+    let max_dist = if name.chars().count() <= 3 { 1 } else { 2 };
+    let near = FUNCTIONS
+        .iter()
+        .map(|(n, _)| (edit_distance(name, n), *n))
+        .filter(|(d, _)| *d <= max_dist)
+        .min_by_key(|(d, _)| *d);
+    let hint = match near {
+        Some((_, n)) => format!("Did you mean \"{n}\"?"),
+        None => {
+            format!("Functions: {}.", FUNCTIONS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "))
+        }
+    };
+    FormulaError::new(span, format!("Unknown function \"{name}\". {hint}"))
+}
+
+fn expect_arity(name: &str, args: &[TExpr], exact: usize, span: Span) -> Result<(), FormulaError> {
     if args.len() != exact {
         let noun = if exact == 1 { "argument" } else { "arguments" };
         return Err(FormulaError::new(span, format!("{name} needs {exact} {noun}, got {}.", args.len())));
@@ -205,7 +256,7 @@ fn expect_arity(name: &str, args: &[Expr], exact: usize, span: Span) -> Result<(
     Ok(())
 }
 
-fn expect_min_arity(name: &str, args: &[Expr], min: usize, span: Span) -> Result<(), FormulaError> {
+fn expect_min_arity(name: &str, args: &[TExpr], min: usize, span: Span) -> Result<(), FormulaError> {
     if args.len() < min {
         return Err(FormulaError::new(
             span,
@@ -215,98 +266,108 @@ fn expect_min_arity(name: &str, args: &[Expr], min: usize, span: Span) -> Result
     Ok(())
 }
 
-fn check_expr(expr: &Expr, schema: &[(String, ColumnType)]) -> Result<TExpr, FormulaError> {
+fn check_expr(expr: &Expr, scope: Scope<'_>) -> Result<TExpr, FormulaError> {
     match &expr.kind {
-        ExprKind::Int(v) => Ok(TExpr {
-            kind: TExprKind::Int(*v),
-            ty: ExprType::Typed(ColumnType::Int),
-            unit: DurUnit::None,
-            span: expr.span,
-        }),
-        ExprKind::Float(v) => Ok(TExpr {
-            kind: TExprKind::Float(*v),
-            ty: ExprType::Typed(ColumnType::Float),
-            unit: DurUnit::None,
-            span: expr.span,
-        }),
-        ExprKind::Bool(v) => Ok(TExpr {
-            kind: TExprKind::Bool(*v),
-            ty: ExprType::Typed(ColumnType::Bool),
-            unit: DurUnit::None,
-            span: expr.span,
-        }),
-        ExprKind::Str(s) => Ok(TExpr {
-            kind: TExprKind::Str(s.clone()),
-            ty: ExprType::Typed(ColumnType::Str),
-            unit: DurUnit::None,
-            span: expr.span,
-        }),
-        ExprKind::Missing => Ok(TExpr {
-            kind: TExprKind::Missing,
-            ty: ExprType::Missing,
-            unit: DurUnit::None,
-            span: expr.span,
-        }),
-        ExprKind::Col(name) => {
-            if let Some(index) = schema.iter().position(|(n, _)| n == name) {
-                Ok(TExpr {
-                    kind: TExprKind::Col { index, name: name.clone() },
-                    ty: ExprType::Typed(schema[index].1),
-                    unit: DurUnit::None,
-                    span: expr.span,
-                })
-            } else {
-                Err(unknown_column_error(name, expr.span, schema))
-            }
-        }
         ExprKind::Unary { op, expr: inner } => {
-            let te = check_expr(inner, schema)?;
-            let (ty, unit) = match op {
-                UnaryOp::Neg => match te.ty {
-                    ExprType::Missing => (ExprType::Missing, DurUnit::None),
-                    ExprType::Typed(ColumnType::Int) => (ExprType::Typed(ColumnType::Int), DurUnit::None),
-                    ExprType::Typed(ColumnType::Float) => (ExprType::Typed(ColumnType::Float), DurUnit::None),
-                    ExprType::Typed(ColumnType::Duration) => (ExprType::Typed(ColumnType::Duration), te.unit),
-                    _ => {
-                        return Err(FormulaError::new(
-                            expr.span,
-                            format!("{}; unary - needs a number or duration.", describe_operand(&te)),
-                        ));
-                    }
-                },
-                UnaryOp::Not => match te.ty {
-                    ExprType::Missing => (ExprType::Missing, DurUnit::None),
-                    ExprType::Typed(ColumnType::Bool) => (ExprType::Typed(ColumnType::Bool), DurUnit::None),
-                    _ => {
-                        return Err(FormulaError::new(
-                            expr.span,
-                            format!("{}; not needs True/False.", describe_operand(&te)),
-                        ));
-                    }
-                },
-            };
-            Ok(TExpr { kind: TExprKind::Unary { op: *op, expr: Box::new(te) }, ty, unit, span: expr.span })
+            let te = check_expr(inner, scope)?;
+            check_unary(*op, te, expr.span, scope.src)
         }
-        ExprKind::Binary { op, left, right } => {
-            let tl = check_expr(left, schema)?;
-            let tr = check_expr(right, schema)?;
-            let (ty, unit) = check_binop(*op, &tl, &tr, expr.span)?;
-            Ok(TExpr {
-                kind: TExprKind::Binary { op: *op, left: Box::new(tl), right: Box::new(tr) },
-                ty,
-                unit,
-                span: expr.span,
-            })
+        ExprKind::Binary { .. } => check_chain(expr, scope),
+        ExprKind::Call { name, args } => {
+            let mut checked = Vec::with_capacity(args.len());
+            for arg in args {
+                checked.push(check_expr(arg, scope)?);
+            }
+            check_call(name, checked, expr.span, scope.src)
         }
-        ExprKind::Call { name, args } => check_call(name, args, expr.span, schema),
+        _ => check_value(expr, scope),
     }
 }
 
-fn is_numeric(ty: ExprType) -> bool {
-    matches!(ty, ExprType::Typed(ColumnType::Int | ColumnType::Float))
+/// `a + b + c` is `(a + b) + c`: go down the left side in a loop, then check
+/// from the first value on.
+fn check_chain(expr: &Expr, scope: Scope<'_>) -> Result<TExpr, FormulaError> {
+    let mut steps = Vec::new();
+    let mut first = expr;
+    while let ExprKind::Binary { op, left, right } = &first.kind {
+        steps.push((*op, right, first.span));
+        first = left;
+    }
+    let mut left = check_expr(first, scope)?;
+    for (op, right, span) in steps.into_iter().rev() {
+        let right = check_expr(right, scope)?;
+        let (ty, unit) = check_binop(op, &left, &right, span, scope.src)?;
+        left = TExpr {
+            kind: TExprKind::Binary { op, left: Box::new(left), right: Box::new(right) },
+            ty,
+            unit,
+            span,
+        };
+    }
+    Ok(left)
 }
 
-fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprType, DurUnit), FormulaError> {
+/// A constant, `missing` or a column.
+fn check_value(expr: &Expr, scope: Scope<'_>) -> Result<TExpr, FormulaError> {
+    let (kind, ty) = match &expr.kind {
+        ExprKind::Int(v) => (TExprKind::Int(*v), ExprType::Typed(ColumnType::Int)),
+        ExprKind::Float(v) => (TExprKind::Float(*v), ExprType::Typed(ColumnType::Float)),
+        ExprKind::Bool(v) => (TExprKind::Bool(*v), ExprType::Typed(ColumnType::Bool)),
+        ExprKind::Str(s) => (TExprKind::Str(s.clone()), ExprType::Typed(ColumnType::Str)),
+        ExprKind::Missing => (TExprKind::Missing, ExprType::Missing),
+        ExprKind::Col(name) => match scope.schema.iter().position(|(n, _)| n == name) {
+            Some(index) => {
+                (TExprKind::Col { index, name: name.clone() }, ExprType::Typed(scope.schema[index].1))
+            }
+            None => return Err(unknown_column_error(name, expr.span, scope.schema)),
+        },
+        ExprKind::Unary { .. } | ExprKind::Binary { .. } | ExprKind::Call { .. } => {
+            unreachable!("not a plain value")
+        }
+    };
+    Ok(TExpr { kind, ty, unit: DurUnit::None, span: expr.span })
+}
+
+fn check_unary(op: UnaryOp, te: TExpr, span: Span, src: &str) -> Result<TExpr, FormulaError> {
+    use ColumnType::{Bool, Duration, Float, Int};
+    let needs = match (op, te.ty) {
+        (_, ExprType::Missing)
+        | (UnaryOp::Neg, ExprType::Typed(Int | Float | Duration))
+        | (UnaryOp::Not, ExprType::Typed(Bool)) => None,
+        (UnaryOp::Neg, _) => Some("- needs a number or duration"),
+        (UnaryOp::Not, _) => Some("not needs True/False"),
+    };
+    if let Some(needs) = needs {
+        return Err(FormulaError::new(span, format!("{}; {needs}.", describe_operand(&te, src))));
+    }
+    let (ty, unit) = (te.ty, te.unit);
+    Ok(TExpr { kind: TExprKind::Unary { op, expr: Box::new(te) }, ty, unit, span })
+}
+
+/// The side of `tl op tr` that *fits* refuses, or both when only the pair is wrong.
+fn operand_error(
+    op: BinOp,
+    tl: &TExpr,
+    tr: &TExpr,
+    fits: impl Fn(ExprType) -> bool,
+    needs: &str,
+    span: Span,
+    src: &str,
+) -> FormulaError {
+    let message = match [tl, tr].into_iter().find(|t| !fits(t.ty)) {
+        Some(bad) => format!("{}; {} needs {needs}.", describe_operand(bad, src), op.symbol()),
+        None => format!("Cannot use {} with {} and {}.", op.symbol(), tl.ty.label(), tr.ty.label()),
+    };
+    FormulaError::new(span, message)
+}
+
+fn check_binop(
+    op: BinOp,
+    tl: &TExpr,
+    tr: &TExpr,
+    span: Span,
+    src: &str,
+) -> Result<(ExprType, DurUnit), FormulaError> {
     use ColumnType::*;
     use ExprType::{Missing, Typed};
 
@@ -319,17 +380,12 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
             }
             (Missing, Typed(Date)) | (Typed(Date), Missing) => Ok((Typed(Date), DurUnit::None)),
             (Missing, Typed(Datetime)) | (Typed(Datetime), Missing) => Ok((Typed(Datetime), DurUnit::None)),
-            (Missing, Typed(Duration)) | (Typed(Duration), Missing) => Ok((Typed(Duration), DurUnit::None)),
+            (Missing, Typed(Duration)) | (Typed(Duration), Missing) => {
+                Ok((Typed(Duration), common_unit([tl, tr])))
+            }
             (Typed(Int), Typed(Int)) => Ok((Typed(Int), DurUnit::None)),
             (Typed(Int | Float), Typed(Int | Float)) => Ok((Typed(Float), DurUnit::None)),
-            (Typed(Duration), Typed(Duration)) => {
-                let u = if tl.unit == DurUnit::Days && tr.unit == DurUnit::Days {
-                    DurUnit::Days
-                } else {
-                    DurUnit::None
-                };
-                Ok((Typed(Duration), u))
-            }
+            (Typed(Duration), Typed(Duration)) => Ok((Typed(Duration), common_unit([tl, tr]))),
             (Typed(Date), Typed(Duration)) => {
                 if tr.unit == DurUnit::Days {
                     Ok((Typed(Date), DurUnit::None))
@@ -348,20 +404,12 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
                 Ok((Typed(Datetime), DurUnit::None))
             }
             _ => {
-                let bad = if !matches!(tl.ty, Missing | Typed(Int | Float | Date | Datetime | Duration)) {
-                    tl
-                } else {
-                    tr
-                };
-                let hint = if tl.ty == Typed(Str) || tr.ty == Typed(Str) {
-                    " Use concat(...) to join text."
-                } else {
-                    ""
-                };
-                Err(FormulaError::new(
-                    span,
-                    format!("{}; + needs numbers, dates or durations.{hint}", describe_operand(bad)),
-                ))
+                let fits = |ty| matches!(ty, Missing | Typed(Int | Float | Date | Datetime | Duration));
+                let mut err = operand_error(op, tl, tr, fits, "numbers, dates or durations", span, src);
+                if tl.ty == Typed(Str) || tr.ty == Typed(Str) {
+                    err.message.push_str(" Use concat(...) to join text.");
+                }
+                Err(err)
             }
         },
         BinOp::Sub => match (tl.ty, tr.ty) {
@@ -373,20 +421,15 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
             (Missing, Typed(Date | Datetime)) | (Typed(Date | Datetime), Missing) => {
                 Ok((Typed(Duration), DurUnit::None))
             }
-            (Missing, Typed(Duration)) | (Typed(Duration), Missing) => Ok((Typed(Duration), DurUnit::None)),
+            (Missing, Typed(Duration)) | (Typed(Duration), Missing) => {
+                Ok((Typed(Duration), common_unit([tl, tr])))
+            }
             (Typed(Int), Typed(Int)) => Ok((Typed(Int), DurUnit::None)),
             (Typed(Int | Float), Typed(Int | Float)) => Ok((Typed(Float), DurUnit::None)),
             (Typed(Date), Typed(Date)) | (Typed(Datetime), Typed(Datetime)) => {
                 Ok((Typed(Duration), DurUnit::None))
             }
-            (Typed(Duration), Typed(Duration)) => {
-                let u = if tl.unit == DurUnit::Days && tr.unit == DurUnit::Days {
-                    DurUnit::Days
-                } else {
-                    DurUnit::None
-                };
-                Ok((Typed(Duration), u))
-            }
+            (Typed(Duration), Typed(Duration)) => Ok((Typed(Duration), common_unit([tl, tr]))),
             (Typed(Date), Typed(Duration)) => {
                 if tr.unit == DurUnit::Days {
                     Ok((Typed(Date), DurUnit::None))
@@ -414,11 +457,8 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
                 Ok((Typed(Duration), DurUnit::None))
             }
             _ => {
-                let bad = if !matches!(tl.ty, Missing | Typed(Int | Float | Duration)) { tl } else { tr };
-                Err(FormulaError::new(
-                    span,
-                    format!("{}; * needs numbers or a duration and a number.", describe_operand(bad)),
-                ))
+                let fits = |ty| matches!(ty, Missing | Typed(Int | Float | Duration));
+                Err(operand_error(op, tl, tr, fits, "numbers or a duration and a number", span, src))
             }
         },
         BinOp::Div => match (tl.ty, tr.ty) {
@@ -432,11 +472,8 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
             (Typed(Duration), Typed(Int | Float)) => Ok((Typed(Duration), DurUnit::None)),
             (Typed(Duration), Typed(Duration)) => Ok((Typed(Float), DurUnit::None)),
             _ => {
-                let bad = if !matches!(tl.ty, Missing | Typed(Int | Float | Duration)) { tl } else { tr };
-                Err(FormulaError::new(
-                    span,
-                    format!("{}; / needs numbers or durations.", describe_operand(bad)),
-                ))
+                let fits = |ty| matches!(ty, Missing | Typed(Int | Float | Duration));
+                Err(operand_error(op, tl, tr, fits, "numbers or durations", span, src))
             }
         },
         BinOp::Rem => match (tl.ty, tr.ty) {
@@ -448,11 +485,17 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
             (Typed(Int), Typed(Int)) => Ok((Typed(Int), DurUnit::None)),
             (Typed(Int | Float), Typed(Int | Float)) => Ok((Typed(Float), DurUnit::None)),
             _ => {
-                let bad = if !is_numeric(tl.ty) && tl.ty != Missing { tl } else { tr };
-                Err(FormulaError::new(span, format!("{}; % needs numbers.", describe_operand(bad))))
+                let fits = |ty| matches!(ty, Missing | Typed(Int | Float));
+                Err(operand_error(op, tl, tr, fits, "numbers", span, src))
             }
         },
         BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
+            if [tl, tr].iter().any(|t| matches!(t.kind, TExprKind::Missing)) {
+                return Err(FormulaError::new(
+                    span,
+                    "A comparison with missing is always missing. Use is_missing(x).",
+                ));
+            }
             if unify(tl.ty, tr.ty).is_some() {
                 Ok((Typed(Bool), DurUnit::None))
             } else {
@@ -466,13 +509,13 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
             if !matches!(tl.ty, Missing | Typed(Bool)) {
                 return Err(FormulaError::new(
                     tl.span,
-                    format!("{}; {} needs True/False.", describe_operand(tl), op.symbol()),
+                    format!("{}; {} needs True/False.", describe_operand(tl, src), op.symbol()),
                 ));
             }
             if !matches!(tr.ty, Missing | Typed(Bool)) {
                 return Err(FormulaError::new(
                     tr.span,
-                    format!("{}; {} needs True/False.", describe_operand(tr), op.symbol()),
+                    format!("{}; {} needs True/False.", describe_operand(tr, src), op.symbol()),
                 ));
             }
             Ok((Typed(Bool), DurUnit::None))
@@ -480,46 +523,42 @@ fn check_binop(op: BinOp, tl: &TExpr, tr: &TExpr, span: Span) -> Result<(ExprTyp
     }
 }
 
-fn check_call(
+fn check_call(name: &str, args: Vec<TExpr>, span: Span, src: &str) -> Result<TExpr, FormulaError> {
+    let func = Builtin::from_name(name).ok_or_else(|| unknown_function_error(name, span))?;
+    let (ty, unit) = check_args(func, name, &args, span, src)?;
+    Ok(TExpr { kind: TExprKind::Call { func, args }, ty, unit, span })
+}
+
+fn check_args(
+    func: Builtin,
     name: &str,
-    args: &[Expr],
+    args: &[TExpr],
     span: Span,
-    schema: &[(String, ColumnType)],
-) -> Result<TExpr, FormulaError> {
+    src: &str,
+) -> Result<(ExprType, DurUnit), FormulaError> {
     use ColumnType::*;
     use ExprType::{Missing, Typed};
 
-    let Some(func) = Builtin::from_name(name) else {
-        return Err(FormulaError::new(span, format!("Unknown function \"{name}\".")));
-    };
-
-    let checked_args: Vec<TExpr> = args.iter().map(|a| check_expr(a, schema)).collect::<Result<_, _>>()?;
-
-    let (ty, unit) = match func {
+    Ok(match func {
         Builtin::If => {
             expect_arity(name, args, 3, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Bool)) {
+            if !matches!(args[0].ty, Missing | Typed(Bool)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; if test needs True/False.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; if test needs True/False.", describe_operand(&args[0], src)),
                 ));
             }
-            let Some(ty) = unify(checked_args[1].ty, checked_args[2].ty) else {
+            let Some(ty) = unify(args[1].ty, args[2].ty) else {
                 return Err(FormulaError::new(
                     span,
                     format!(
                         "Both branches of if must fit together; got {} and {}.",
-                        checked_args[1].ty.label(),
-                        checked_args[2].ty.label()
+                        args[1].ty.label(),
+                        args[2].ty.label()
                     ),
                 ));
             };
-            let u = if checked_args[1].unit == DurUnit::Days && checked_args[2].unit == DurUnit::Days {
-                DurUnit::Days
-            } else {
-                DurUnit::None
-            };
-            (ty, u)
+            (ty, common_unit(&args[1..]))
         }
         Builtin::IsMissing => {
             expect_arity(name, args, 1, span)?;
@@ -527,10 +566,10 @@ fn check_call(
         }
         Builtin::IsNan => {
             expect_arity(name, args, 1, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Float)) {
+            if !matches!(args[0].ty, Missing | Typed(Float)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; is_nan needs Float.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; is_nan needs Float.", describe_operand(&args[0], src)),
                 ));
             }
             (Typed(Bool), DurUnit::None)
@@ -538,8 +577,7 @@ fn check_call(
         Builtin::Coalesce => {
             expect_min_arity(name, args, 1, span)?;
             let mut acc = Missing;
-            let mut unit = DurUnit::Days;
-            for a in &checked_args {
+            for a in args {
                 let Some(next) = unify(acc, a.ty) else {
                     return Err(FormulaError::new(
                         a.span,
@@ -550,24 +588,21 @@ fn check_call(
                         ),
                     ));
                 };
-                if a.ty != Missing && a.unit != DurUnit::Days {
-                    unit = DurUnit::None;
-                }
                 acc = next;
             }
-            (acc, if acc == Typed(Duration) { unit } else { DurUnit::None })
+            (acc, common_unit(args))
         }
         Builtin::Abs => {
             expect_arity(name, args, 1, span)?;
-            match checked_args[0].ty {
+            match args[0].ty {
                 Missing => (Missing, DurUnit::None),
                 Typed(Int) => (Typed(Int), DurUnit::None),
                 Typed(Float) => (Typed(Float), DurUnit::None),
-                Typed(Duration) => (Typed(Duration), checked_args[0].unit),
+                Typed(Duration) => (Typed(Duration), args[0].unit),
                 _ => {
                     return Err(FormulaError::new(
-                        checked_args[0].span,
-                        format!("{}; abs needs a number or duration.", describe_operand(&checked_args[0])),
+                        args[0].span,
+                        format!("{}; abs needs a number or duration.", describe_operand(&args[0], src)),
                     ));
                 }
             }
@@ -579,29 +614,29 @@ fn check_call(
                     format!("round needs 1 or 2 arguments, got {}.", args.len()),
                 ));
             }
-            if !matches!(checked_args[0].ty, Missing | Typed(Int | Float)) {
+            if !matches!(args[0].ty, Missing | Typed(Int | Float)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; round needs a number.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; round needs a number.", describe_operand(&args[0], src)),
                 ));
             }
             if args.len() == 2 {
-                if !matches!(checked_args[1].ty, Missing | Typed(Int)) {
+                if !matches!(args[1].ty, Missing | Typed(Int)) {
                     return Err(FormulaError::new(
-                        checked_args[1].span,
-                        format!("{}; round digits must be Integer.", describe_operand(&checked_args[1])),
+                        args[1].span,
+                        format!("{}; round digits must be Integer.", describe_operand(&args[1], src)),
                     ));
                 }
-                if let TExprKind::Int(d) = checked_args[1].kind
+                if let TExprKind::Int(d) = args[1].kind
                     && !(0..=15).contains(&d)
                 {
                     return Err(FormulaError::new(
-                        checked_args[1].span,
+                        args[1].span,
                         format!("round digits must be from 0 to 15, got {d}."),
                     ));
                 }
                 (Typed(Float), DurUnit::None)
-            } else if checked_args[0].ty == Missing {
+            } else if args[0].ty == Missing {
                 (Missing, DurUnit::None)
             } else {
                 (Typed(Int), DurUnit::None)
@@ -609,32 +644,27 @@ fn check_call(
         }
         Builtin::Floor | Builtin::Ceil => {
             expect_arity(name, args, 1, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Int | Float)) {
+            if !matches!(args[0].ty, Missing | Typed(Int | Float)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; {name} needs a number.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; {name} needs a number.", describe_operand(&args[0], src)),
                 ));
             }
-            if checked_args[0].ty == Missing { (Missing, DurUnit::None) } else { (Typed(Int), DurUnit::None) }
+            if args[0].ty == Missing { (Missing, DurUnit::None) } else { (Typed(Int), DurUnit::None) }
         }
         Builtin::Min | Builtin::Max => {
             expect_arity(name, args, 2, span)?;
-            let Some(ty) = unify(checked_args[0].ty, checked_args[1].ty) else {
+            let Some(ty) = unify(args[0].ty, args[1].ty) else {
                 return Err(FormulaError::new(
                     span,
                     format!(
                         "{name} needs two matching types; got {} and {}.",
-                        checked_args[0].ty.label(),
-                        checked_args[1].ty.label()
+                        args[0].ty.label(),
+                        args[1].ty.label()
                     ),
                 ));
             };
-            let u = if checked_args[0].unit == DurUnit::Days && checked_args[1].unit == DurUnit::Days {
-                DurUnit::Days
-            } else {
-                DurUnit::None
-            };
-            (ty, u)
+            (ty, common_unit(args))
         }
         Builtin::Concat => {
             expect_min_arity(name, args, 1, span)?;
@@ -642,31 +672,31 @@ fn check_call(
         }
         Builtin::Lower | Builtin::Upper | Builtin::Trim => {
             expect_arity(name, args, 1, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Str)) {
+            if !matches!(args[0].ty, Missing | Typed(Str)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; {name} needs Text.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; {name} needs Text.", describe_operand(&args[0], src)),
                 ));
             }
             (Typed(Str), DurUnit::None)
         }
         Builtin::Len => {
             expect_arity(name, args, 1, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Str)) {
+            if !matches!(args[0].ty, Missing | Typed(Str)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; len needs Text.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; len needs Text.", describe_operand(&args[0], src)),
                 ));
             }
             (Typed(Int), DurUnit::None)
         }
         Builtin::Contains => {
             expect_arity(name, args, 2, span)?;
-            for a in &checked_args {
+            for a in args {
                 if !matches!(a.ty, Missing | Typed(Str)) {
                     return Err(FormulaError::new(
                         a.span,
-                        format!("{}; contains needs Text.", describe_operand(a)),
+                        format!("{}; contains needs Text.", describe_operand(a, src)),
                     ));
                 }
             }
@@ -674,28 +704,28 @@ fn check_call(
         }
         Builtin::Replace => {
             expect_arity(name, args, 3, span)?;
-            for a in &checked_args {
+            for a in args {
                 if !matches!(a.ty, Missing | Typed(Str)) {
                     return Err(FormulaError::new(
                         a.span,
-                        format!("{}; replace needs Text.", describe_operand(a)),
+                        format!("{}; replace needs Text.", describe_operand(a, src)),
                     ));
                 }
             }
-            if let TExprKind::Str(old) = &checked_args[1].kind
+            if let TExprKind::Str(old) = &args[1].kind
                 && old.is_empty()
             {
-                return Err(FormulaError::new(checked_args[1].span, "replace old text must not be empty."));
+                return Err(FormulaError::new(args[1].span, "replace old text must not be empty."));
             }
             (Typed(Str), DurUnit::None)
         }
         Builtin::Date => {
             expect_arity(name, args, 3, span)?;
-            for a in &checked_args {
+            for a in args {
                 if !matches!(a.ty, Missing | Typed(Int)) {
                     return Err(FormulaError::new(
                         a.span,
-                        format!("{}; date needs Integer year, month, and day.", describe_operand(a)),
+                        format!("{}; date needs Integer year, month, and day.", describe_operand(a, src)),
                     ));
                 }
             }
@@ -703,26 +733,24 @@ fn check_call(
         }
         Builtin::Year | Builtin::Month | Builtin::Day => {
             expect_arity(name, args, 1, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Date | Datetime)) {
+            if !matches!(args[0].ty, Missing | Typed(Date | Datetime)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; {name} needs Date or Date and time.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; {name} needs Date or Date and time.", describe_operand(&args[0], src)),
                 ));
             }
             (Typed(Int), DurUnit::None)
         }
         Builtin::Days | Builtin::Hours | Builtin::Minutes | Builtin::Seconds => {
             expect_arity(name, args, 1, span)?;
-            if !matches!(checked_args[0].ty, Missing | Typed(Int)) {
+            if !matches!(args[0].ty, Missing | Typed(Int)) {
                 return Err(FormulaError::new(
-                    checked_args[0].span,
-                    format!("{}; {name} needs Integer.", describe_operand(&checked_args[0])),
+                    args[0].span,
+                    format!("{}; {name} needs Integer.", describe_operand(&args[0], src)),
                 ));
             }
             let u = if func == Builtin::Days { DurUnit::Days } else { DurUnit::None };
             (Typed(Duration), u)
         }
-    };
-
-    Ok(TExpr { kind: TExprKind::Call { func, args: checked_args }, ty, unit, span })
+    })
 }

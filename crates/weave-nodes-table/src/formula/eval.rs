@@ -93,6 +93,20 @@ impl<'a> Val<'a> {
         }
     }
 
+    /// The type of the value, `None` for `missing`.
+    fn column_type(&self) -> Option<ColumnType> {
+        Some(match self {
+            Val::Scalar(Scalar::Missing) => return None,
+            Val::Scalar(Scalar::Int(_)) => ColumnType::Int,
+            Val::Scalar(Scalar::Float(_)) => ColumnType::Float,
+            Val::Scalar(Scalar::Bool(_)) => ColumnType::Bool,
+            Val::Scalar(Scalar::Str(_)) => ColumnType::Str,
+            Val::Scalar(Scalar::Duration(_)) => ColumnType::Duration,
+            Val::Borrowed(c) => c.column_type(),
+            Val::Owned(c) => c.column_type(),
+        })
+    }
+
     fn into_column(self, ty: ColumnType, n: usize) -> Column {
         let col = match self {
             Val::Scalar(s) => return s.materialize(ty, n),
@@ -329,33 +343,98 @@ fn eval_expr<'a>(env: &Env<'a>, expr: &TExpr, sel: Mask<'_>) -> Result<Val<'a>, 
     if sel.is_empty() {
         return Ok(Val::Scalar(Scalar::Missing));
     }
-    match &expr.kind {
-        TExprKind::Int(v) => Ok(Val::Scalar(Scalar::Int(*v))),
-        TExprKind::Float(v) => Ok(Val::Scalar(Scalar::Float(*v))),
-        TExprKind::Bool(v) => Ok(Val::Scalar(Scalar::Bool(*v))),
-        TExprKind::Str(s) => Ok(Val::Scalar(Scalar::Str(Arc::from(s.as_str())))),
-        TExprKind::Missing => Ok(Val::Scalar(Scalar::Missing)),
+    let val = match &expr.kind {
+        TExprKind::Unary { op, expr: inner } => {
+            let v = eval_expr(env, inner, sel)?;
+            eval_unary(env, *op, v, expr, sel)?
+        }
+        TExprKind::Binary { .. } => return eval_chain(env, expr, sel),
+        TExprKind::Call { func: Builtin::If, args } => eval_if(env, args, expr, sel)?,
+        TExprKind::Call { func: Builtin::Coalesce, args } => eval_coalesce(env, args, expr, sel)?,
+        TExprKind::Call { func, args } => {
+            let mut vals = Vec::with_capacity(args.len());
+            for arg in args {
+                vals.push(eval_expr(env, arg, sel)?);
+            }
+            eval_call(env, *func, vals.into_iter(), args, expr, sel)?
+        }
+        _ => eval_value(env, expr, sel)?,
+    };
+    Ok(fit(val, expr.ty))
+}
+
+/// `a + b + c` is `(a + b) + c`: go down the left side in a loop, then
+/// calculate from the first value on.
+fn eval_chain<'a>(env: &Env<'a>, expr: &TExpr, sel: Mask<'_>) -> Result<Val<'a>, FormulaError> {
+    let mut steps = Vec::new();
+    let mut first = expr;
+    while let TExprKind::Binary { op, left, right } = &first.kind {
+        steps.push((*op, left, right, first));
+        first = left;
+    }
+    let mut acc = eval_expr(env, first, sel)?;
+    for (op, left, right, whole) in steps.into_iter().rev() {
+        let val = if matches!(op, BinOp::And | BinOp::Or) {
+            eval_short_circuit(env, op, acc, right, whole, sel)?
+        } else {
+            let rv = eval_expr(env, right, sel)?;
+            eval_binary(env, op, (left, acc), (right, rv), whole, sel)?
+        };
+        acc = fit(val, whole.ty);
+    }
+    Ok(acc)
+}
+
+/// Give *val* exactly the type the check promised: an Integer where `if` or
+/// `coalesce` may also give a Float becomes a Float.
+fn fit(val: Val<'_>, ty: ExprType) -> Val<'_> {
+    let val = match val {
+        Val::Scalar(Scalar::Int(i)) if ty == ExprType::Typed(ColumnType::Float) => {
+            Val::Scalar(Scalar::Float(i as f64))
+        }
+        v @ (Val::Borrowed(Column::Int(_)) | Val::Owned(Column::Int(_)))
+            if ty == ExprType::Typed(ColumnType::Float) =>
+        {
+            Val::Owned(v.into_column(ColumnType::Float, 0))
+        }
+        v => v,
+    };
+    debug_assert!(
+        val.column_type().is_none_or(|t| ExprType::Typed(t) == ty),
+        "the value is {:?}, the check said {ty:?}",
+        val.column_type()
+    );
+    val
+}
+
+/// A constant, `missing` or a column.
+fn eval_value<'a>(env: &Env<'a>, expr: &TExpr, sel: Mask<'_>) -> Result<Val<'a>, FormulaError> {
+    Ok(match &expr.kind {
+        TExprKind::Int(v) => Val::Scalar(Scalar::Int(*v)),
+        TExprKind::Float(v) => Val::Scalar(Scalar::Float(*v)),
+        TExprKind::Bool(v) => Val::Scalar(Scalar::Bool(*v)),
+        TExprKind::Str(s) => Val::Scalar(Scalar::Str(Arc::from(s.as_str()))),
+        TExprKind::Missing => Val::Scalar(Scalar::Missing),
         TExprKind::Col { index, .. } => {
             let col = env.table.columns()[*index].as_ref();
             match sel {
-                Mask::All(_) => Ok(Val::Borrowed(col)),
-                Mask::Rows(rows) => Ok(Val::Owned(gather_col(col, rows, env.cancelled, expr.span)?)),
+                Mask::All(_) => Val::Borrowed(col),
+                Mask::Rows(rows) => Val::Owned(gather_col(col, rows, env.cancelled, expr.span)?),
             }
         }
-        TExprKind::Unary { op, expr: inner } => eval_unary(env, *op, inner, expr, sel),
-        TExprKind::Binary { op, left, right } => eval_binary(env, *op, left, right, expr, sel),
-        TExprKind::Call { func, args } => eval_call(env, *func, args, expr, sel),
-    }
+        TExprKind::Unary { .. } | TExprKind::Binary { .. } | TExprKind::Call { .. } => {
+            unreachable!("not a plain value")
+        }
+    })
 }
 
 fn eval_unary<'a>(
     env: &Env<'a>,
     op: UnaryOp,
-    inner: &TExpr,
+    val: Val<'a>,
     whole: &TExpr,
     sel: Mask<'_>,
 ) -> Result<Val<'a>, FormulaError> {
-    let val = eval_expr(env, inner, sel)?;
     let n = sel.len();
     match (op, val) {
         (_, Val::Scalar(Scalar::Missing)) => Ok(Val::Scalar(Scalar::Missing)),
@@ -425,13 +504,12 @@ fn eval_unary<'a>(
 fn eval_short_circuit<'a>(
     env: &Env<'a>,
     op: BinOp,
-    left: &TExpr,
+    lv: Val<'a>,
     right: &TExpr,
     whole: &TExpr,
     sel: Mask<'_>,
 ) -> Result<Val<'a>, FormulaError> {
     let short_val = op == BinOp::Or; // true short-circuits `or`, false short-circuits `and`
-    let lv = eval_expr(env, left, sel)?;
     let n = sel.len();
 
     match lv {
@@ -500,17 +578,11 @@ fn eval_short_circuit<'a>(
 fn eval_binary<'a>(
     env: &Env<'a>,
     op: BinOp,
-    left: &TExpr,
-    right: &TExpr,
+    (left, lv): (&TExpr, Val<'a>),
+    (right, rv): (&TExpr, Val<'a>),
     whole: &TExpr,
     sel: Mask<'_>,
 ) -> Result<Val<'a>, FormulaError> {
-    if matches!(op, BinOp::And | BinOp::Or) {
-        return eval_short_circuit(env, op, left, right, whole, sel);
-    }
-
-    let lv = eval_expr(env, left, sel)?;
-    let rv = eval_expr(env, right, sel)?;
     let n = sel.len();
 
     if matches!(lv, Val::Scalar(Scalar::Missing)) || matches!(rv, Val::Scalar(Scalar::Missing)) {
@@ -922,20 +994,9 @@ fn eval_cmp<'a>(
 ) -> Result<Val<'a>, FormulaError> {
     let mut out = Vec::with_capacity(n);
 
-    // Helper for scalar-or-col reads of any matching pair.
-    let val_type = |v: &Val<'_>| match v {
-        Val::Scalar(Scalar::Int(_)) => ColumnType::Int,
-        Val::Scalar(Scalar::Float(_)) => ColumnType::Float,
-        Val::Scalar(Scalar::Bool(_)) => ColumnType::Bool,
-        Val::Scalar(Scalar::Str(_)) => ColumnType::Str,
-        Val::Scalar(Scalar::Duration(_)) => ColumnType::Duration,
-        Val::Scalar(Scalar::Missing) => ColumnType::Int,
-        Val::Borrowed(c) => c.column_type(),
-        Val::Owned(c) => c.column_type(),
+    let (Some(lt), Some(rt)) = (lv.column_type(), rv.column_type()) else {
+        return Ok(Val::Scalar(Scalar::Missing));
     };
-
-    let lt = val_type(lv);
-    let rt = val_type(rv);
 
     match (lt, rt) {
         (ColumnType::Int, ColumnType::Int) => {
@@ -1082,9 +1143,111 @@ fn write_slot(dst: &mut Column, slot: usize, src: &Val<'_>, src_idx: usize) {
     }
 }
 
+fn next_arg<'a>(vals: &mut std::vec::IntoIter<Val<'a>>) -> Val<'a> {
+    vals.next().expect("the check counted the arguments")
+}
+
+fn eval_if<'a>(env: &Env<'a>, args: &[TExpr], whole: &TExpr, sel: Mask<'_>) -> Result<Val<'a>, FormulaError> {
+    let n = sel.len();
+    let out_ty = match whole.ty {
+        ExprType::Typed(t) => Some(t),
+        ExprType::Missing => None,
+    };
+    let cond = eval_expr(env, &args[0], sel)?;
+    match cond {
+        Val::Scalar(Scalar::Bool(true)) => eval_expr(env, &args[1], sel),
+        Val::Scalar(Scalar::Bool(false)) => eval_expr(env, &args[2], sel),
+        Val::Scalar(Scalar::Missing) => Ok(Val::Scalar(Scalar::Missing)),
+        c_val => {
+            let Column::Bool(cs) = c_val.as_col().expect("bool col") else { unreachable!() };
+            let mut then_slots = Vec::new();
+            let mut then_rows = Vec::new();
+            let mut else_slots = Vec::new();
+            let mut else_rows = Vec::new();
+            for (i, &c) in cs.iter().enumerate() {
+                check_cancel(i, env.cancelled, whole.span)?;
+                match c {
+                    Some(true) => {
+                        then_slots.push(i);
+                        then_rows.push(sel.row_at(i));
+                    }
+                    Some(false) => {
+                        else_slots.push(i);
+                        else_rows.push(sel.row_at(i));
+                    }
+                    None => {}
+                }
+            }
+            let Some(ty) = out_ty else {
+                return Ok(Val::Scalar(Scalar::Missing));
+            };
+            let mut out = make_all_missing(ty, n);
+            if !then_rows.is_empty() {
+                let tv = eval_expr(env, &args[1], Mask::Rows(&then_rows))?;
+                for (k, &slot) in then_slots.iter().enumerate() {
+                    write_slot(&mut out, slot, &tv, k);
+                }
+            }
+            if !else_rows.is_empty() {
+                let ev = eval_expr(env, &args[2], Mask::Rows(&else_rows))?;
+                for (k, &slot) in else_slots.iter().enumerate() {
+                    write_slot(&mut out, slot, &ev, k);
+                }
+            }
+            Ok(Val::Owned(out))
+        }
+    }
+}
+
+fn eval_coalesce<'a>(
+    env: &Env<'a>,
+    args: &[TExpr],
+    whole: &TExpr,
+    sel: Mask<'_>,
+) -> Result<Val<'a>, FormulaError> {
+    let n = sel.len();
+    let out_ty = match whole.ty {
+        ExprType::Typed(t) => Some(t),
+        ExprType::Missing => None,
+    };
+    let Some(ty) = out_ty else {
+        return Ok(Val::Scalar(Scalar::Missing));
+    };
+    let first = eval_expr(env, &args[0], sel)?;
+    if args.len() == 1 {
+        return Ok(first);
+    }
+    if let Val::Scalar(ref s) = first
+        && !matches!(s, Scalar::Missing)
+    {
+        return Ok(first);
+    }
+    let mut out = first.into_column(ty, n);
+    for arg in &args[1..] {
+        let mut miss_slots = Vec::new();
+        let mut miss_rows = Vec::new();
+        for i in 0..n {
+            check_cancel(i, env.cancelled, whole.span)?;
+            if out.is_null(i) {
+                miss_slots.push(i);
+                miss_rows.push(sel.row_at(i));
+            }
+        }
+        if miss_rows.is_empty() {
+            break;
+        }
+        let next_val = eval_expr(env, arg, Mask::Rows(&miss_rows))?;
+        for (k, &slot) in miss_slots.iter().enumerate() {
+            write_slot(&mut out, slot, &next_val, k);
+        }
+    }
+    Ok(Val::Owned(out))
+}
+
 fn eval_call<'a>(
     env: &Env<'a>,
     func: Builtin,
+    mut vals: std::vec::IntoIter<Val<'a>>,
     args: &[TExpr],
     whole: &TExpr,
     sel: Mask<'_>,
@@ -1096,54 +1259,9 @@ fn eval_call<'a>(
     };
 
     match func {
-        Builtin::If => {
-            let cond = eval_expr(env, &args[0], sel)?;
-            match cond {
-                Val::Scalar(Scalar::Bool(true)) => eval_expr(env, &args[1], sel),
-                Val::Scalar(Scalar::Bool(false)) => eval_expr(env, &args[2], sel),
-                Val::Scalar(Scalar::Missing) => Ok(Val::Scalar(Scalar::Missing)),
-                c_val => {
-                    let Column::Bool(cs) = c_val.as_col().expect("bool col") else { unreachable!() };
-                    let mut then_slots = Vec::new();
-                    let mut then_rows = Vec::new();
-                    let mut else_slots = Vec::new();
-                    let mut else_rows = Vec::new();
-                    for (i, &c) in cs.iter().enumerate() {
-                        check_cancel(i, env.cancelled, whole.span)?;
-                        match c {
-                            Some(true) => {
-                                then_slots.push(i);
-                                then_rows.push(sel.row_at(i));
-                            }
-                            Some(false) => {
-                                else_slots.push(i);
-                                else_rows.push(sel.row_at(i));
-                            }
-                            None => {}
-                        }
-                    }
-                    let Some(ty) = out_ty else {
-                        return Ok(Val::Scalar(Scalar::Missing));
-                    };
-                    let mut out = make_all_missing(ty, n);
-                    if !then_rows.is_empty() {
-                        let tv = eval_expr(env, &args[1], Mask::Rows(&then_rows))?;
-                        for (k, &slot) in then_slots.iter().enumerate() {
-                            write_slot(&mut out, slot, &tv, k);
-                        }
-                    }
-                    if !else_rows.is_empty() {
-                        let ev = eval_expr(env, &args[2], Mask::Rows(&else_rows))?;
-                        for (k, &slot) in else_slots.iter().enumerate() {
-                            write_slot(&mut out, slot, &ev, k);
-                        }
-                    }
-                    Ok(Val::Owned(out))
-                }
-            }
-        }
+        Builtin::If | Builtin::Coalesce => unreachable!("calculated branch by branch"),
         Builtin::IsMissing => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             match v {
                 Val::Scalar(Scalar::Missing) => Ok(Val::Scalar(Scalar::Bool(true))),
                 Val::Scalar(_) => Ok(Val::Scalar(Scalar::Bool(false))),
@@ -1159,7 +1277,7 @@ fn eval_call<'a>(
             }
         }
         Builtin::IsNan => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             match v {
                 Val::Scalar(Scalar::Float(f)) => Ok(Val::Scalar(Scalar::Bool(f.is_nan()))),
                 Val::Scalar(Scalar::Missing) => Ok(Val::Scalar(Scalar::Bool(false))),
@@ -1174,42 +1292,8 @@ fn eval_call<'a>(
                 }
             }
         }
-        Builtin::Coalesce => {
-            let Some(ty) = out_ty else {
-                return Ok(Val::Scalar(Scalar::Missing));
-            };
-            let first = eval_expr(env, &args[0], sel)?;
-            if args.len() == 1 {
-                return Ok(first);
-            }
-            if let Val::Scalar(ref s) = first
-                && !matches!(s, Scalar::Missing)
-            {
-                return Ok(first);
-            }
-            let mut out = first.into_column(ty, n);
-            for arg in &args[1..] {
-                let mut miss_slots = Vec::new();
-                let mut miss_rows = Vec::new();
-                for i in 0..n {
-                    check_cancel(i, env.cancelled, whole.span)?;
-                    if out.is_null(i) {
-                        miss_slots.push(i);
-                        miss_rows.push(sel.row_at(i));
-                    }
-                }
-                if miss_rows.is_empty() {
-                    break;
-                }
-                let next_val = eval_expr(env, arg, Mask::Rows(&miss_rows))?;
-                for (k, &slot) in miss_slots.iter().enumerate() {
-                    write_slot(&mut out, slot, &next_val, k);
-                }
-            }
-            Ok(Val::Owned(out))
-        }
         Builtin::Abs => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             match v {
                 Val::Scalar(Scalar::Missing) => Ok(Val::Scalar(Scalar::Missing)),
                 Val::Scalar(Scalar::Int(i)) => i
@@ -1263,7 +1347,7 @@ fn eval_call<'a>(
             }
         }
         Builtin::Round => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             if args.len() == 1 {
                 if matches!(v, Val::Scalar(Scalar::Missing)) {
                     return Ok(Val::Scalar(Scalar::Missing));
@@ -1286,7 +1370,7 @@ fn eval_call<'a>(
                     _ => unreachable!("type-checked round"),
                 }
             } else {
-                let d_val = eval_expr(env, &args[1], sel)?;
+                let d_val = next_arg(&mut vals);
                 if matches!(v, Val::Scalar(Scalar::Missing)) || matches!(d_val, Val::Scalar(Scalar::Missing))
                 {
                     return Ok(Val::Scalar(Scalar::Missing));
@@ -1323,7 +1407,7 @@ fn eval_call<'a>(
             }
         }
         Builtin::Floor | Builtin::Ceil => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             if matches!(v, Val::Scalar(Scalar::Missing)) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1348,8 +1432,8 @@ fn eval_call<'a>(
         }
         Builtin::Min | Builtin::Max => {
             let take_max = func == Builtin::Max;
-            let lv = eval_expr(env, &args[0], sel)?;
-            let rv = eval_expr(env, &args[1], sel)?;
+            let lv = next_arg(&mut vals);
+            let rv = next_arg(&mut vals);
             if matches!(lv, Val::Scalar(Scalar::Missing)) || matches!(rv, Val::Scalar(Scalar::Missing)) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1449,7 +1533,7 @@ fn eval_call<'a>(
             }
         }
         Builtin::Concat => {
-            let vals: Vec<Val<'_>> = args.iter().map(|a| eval_expr(env, a, sel)).collect::<Result<_, _>>()?;
+            let vals: Vec<Val<'_>> = vals.collect();
             if vals.iter().any(|v| matches!(v, Val::Scalar(Scalar::Missing))) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1496,7 +1580,7 @@ fn eval_call<'a>(
             Ok(Val::Owned(Column::Str(out)))
         }
         Builtin::Lower | Builtin::Upper | Builtin::Trim => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             if matches!(v, Val::Scalar(Scalar::Missing)) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1513,7 +1597,7 @@ fn eval_call<'a>(
             Ok(Val::Owned(Column::Str(out)))
         }
         Builtin::Len => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             if matches!(v, Val::Scalar(Scalar::Missing)) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1525,8 +1609,8 @@ fn eval_call<'a>(
             Ok(Val::Owned(Column::Int(out)))
         }
         Builtin::Contains => {
-            let sv = eval_expr(env, &args[0], sel)?;
-            let pv = eval_expr(env, &args[1], sel)?;
+            let sv = next_arg(&mut vals);
+            let pv = next_arg(&mut vals);
             if matches!(sv, Val::Scalar(Scalar::Missing)) || matches!(pv, Val::Scalar(Scalar::Missing)) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1541,9 +1625,9 @@ fn eval_call<'a>(
             Ok(Val::Owned(Column::Bool(out)))
         }
         Builtin::Replace => {
-            let sv = eval_expr(env, &args[0], sel)?;
-            let ov = eval_expr(env, &args[1], sel)?;
-            let nv = eval_expr(env, &args[2], sel)?;
+            let sv = next_arg(&mut vals);
+            let ov = next_arg(&mut vals);
+            let nv = next_arg(&mut vals);
             if matches!(sv, Val::Scalar(Scalar::Missing))
                 || matches!(ov, Val::Scalar(Scalar::Missing))
                 || matches!(nv, Val::Scalar(Scalar::Missing))
@@ -1569,9 +1653,9 @@ fn eval_call<'a>(
             Ok(Val::Owned(Column::Str(out)))
         }
         Builtin::Date => {
-            let yv = eval_expr(env, &args[0], sel)?;
-            let mv = eval_expr(env, &args[1], sel)?;
-            let dv = eval_expr(env, &args[2], sel)?;
+            let yv = next_arg(&mut vals);
+            let mv = next_arg(&mut vals);
+            let dv = next_arg(&mut vals);
             if matches!(yv, Val::Scalar(Scalar::Missing))
                 || matches!(mv, Val::Scalar(Scalar::Missing))
                 || matches!(dv, Val::Scalar(Scalar::Missing))
@@ -1605,7 +1689,7 @@ fn eval_call<'a>(
             Ok(Val::Owned(Column::Date(out)))
         }
         Builtin::Year | Builtin::Month | Builtin::Day => {
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             if matches!(v, Val::Scalar(Scalar::Missing)) {
                 return Ok(Val::Scalar(Scalar::Missing));
             }
@@ -1638,7 +1722,7 @@ fn eval_call<'a>(
                 Builtin::Seconds => MS_PER_SEC_I128,
                 _ => unreachable!(),
             };
-            let v = eval_expr(env, &args[0], sel)?;
+            let v = next_arg(&mut vals);
             if let Val::Scalar(Scalar::Int(k)) = v {
                 let ms = check_dur_i128(i128::from(k) * scale, whole.span, sel.row_at(0))?;
                 return Ok(Val::Scalar(Scalar::Duration(ms)));

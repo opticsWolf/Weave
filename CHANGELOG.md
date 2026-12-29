@@ -7,9 +7,10 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ### Calculate Column and Duration column type
 
-- Added **Calculate Column** (**Table / Transform**) with a typed row-wise formula language
-  (arithmetic, comparisons, Kleene short-circuit logic, lazy `if`/`coalesce`, number/text/date/duration
-  functions, static type checking before row 0, and live formula error marking while typing).
+- Added **Calculate Column** (**Table / Transform**): write a formula such as
+  `price * amount * 1.19` or `if(b == 0, missing, a / b)` and get a new column, or replace one.
+  There are functions for conditions, numbers, text, dates and durations. Mistakes are marked while
+  you type, with the name you probably meant.
 - Added the **Duration** column type (milliseconds, formatted as `1 d 02:03:04.5`, negative allowed)
   across tables, sorting, filtering, grouping (sum/average/median/min/max/first/last/count), joining,
   cleaning, reshaping, **Describe Table**, **Change Column Type** (Text <-> Duration), CSV Writer, and

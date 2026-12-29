@@ -97,7 +97,7 @@
     "title": "Unknown column name returns an error with suggestion"
    },
    {
-    "error": "this value is Text; + needs numbers, dates or durations. Use concat(...) to join text.",
+    "error": "\"1\" is Text; + needs numbers, dates or durations. Use concat(...) to join text.",
     "facts": {},
     "inputs": {
      "table": {
@@ -125,7 +125,7 @@
     "mutate"
    ],
    "class": "Table",
-   "description": "Adds a new column or replaces an existing one in place using a formula over each row. Types are checked once against the connected table before evaluation, and live checks mark mistakes while typing.\n\nOperators: + - * / % (arithmetic), == != < <= > >= (comparison), not and or (logic). Use concat(...) to join text.\n\nFunctions:\n- Conditions: if(test, then, else), is_missing(x), is_nan(x), coalesce(a, b, ...)\n- Numbers: abs(x), round(x, digits), floor(x), ceil(x), min(a, b), max(a, b)\n- Text: concat(a, b, ...), lower(s), upper(s), trim(s), len(s), contains(s, part), replace(s, old, new)\n- Dates and durations: date(y, m, d), year(d), month(d), day(d), days(n), hours(n), minutes(n), seconds(n)\n\nUseful formulas:\n- price * amount * 1.19\n- [Unit Price] * [Tax %] / 100\n- if(b == 0, missing, a / b)\n- coalesce(discount, 0)\n- concat(trim(first_name), \" \", trim(last_name))\n- round(score, 2)\n- if(contains(city, \"Berlin\"), \"DE\", \"other\")\n- due_date + days(14)",
+   "description": "Write a formula, and it is calculated for every row. The result becomes a new column at the end, or replaces the column of the same name. Mistakes are marked while you type.\n\nOperators: + - * / % (arithmetic), == != < <= > >= (comparison), not and or (logic). Use concat(...) to join text.\n\nFunctions:\n- Conditions: if(test, then, else), is_missing(x), is_nan(x), coalesce(a, b, ...)\n- Numbers: abs(x), round(x, digits), floor(x), ceil(x), min(a, b), max(a, b)\n- Text: concat(a, b, ...), lower(s), upper(s), trim(s), len(s), contains(s, part), replace(s, old, new)\n- Dates and durations: date(y, m, d), year(d), month(d), day(d), days(n), hours(n), minutes(n), seconds(n)\n\nUseful formulas:\n- price * amount * 1.19\n- [Unit Price] * [Tax %] / 100\n- if(b == 0, missing, a / b)\n- coalesce(discount, 0)\n- concat(trim(first_name), \" \", trim(last_name))\n- round(score, 2)\n- if(contains(city, \"Berlin\"), \"DE\", \"other\")\n- due_date + days(14)",
    "icon": "math-function",
    "name": "Calculate Column",
    "subclass": "Transform",

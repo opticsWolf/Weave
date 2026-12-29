@@ -3,7 +3,7 @@
 
 use weave_core::table::{Column, ColumnType, Table, days_from_civil};
 
-use super::{MAX_FORMULA_LEN, MAX_NESTING_DEPTH, check_formula, eval_formula};
+use super::{MAX_FORMULA_LEN, MAX_NESTING_DEPTH, MAX_OPEN_OPERANDS, MAX_STEPS, check_formula, eval_formula};
 
 fn never() -> bool {
     false
@@ -419,4 +419,265 @@ fn limits_cancel_and_fuzz_no_panic() {
         }
         let _ = eval_formula(&f, &t, &never);
     }
+}
+
+#[test]
+fn a_value_has_the_type_the_check_gave_it() {
+    let t = sample_table();
+    let all = |b| Column::Bool(vec![Some(b); 4]);
+    // Integer constants and columns where the check says Float.
+    assert_eq!(eval_ok("is_nan(if(true, 1, 2.5))", &t).0, all(false));
+    assert_eq!(eval_ok("is_nan(if(true, a, 2.5))", &t).0, all(false));
+    assert_eq!(eval_ok("is_nan(coalesce(1, 2.5))", &t).0, all(false));
+    assert_eq!(eval_ok("is_nan(coalesce(a, 2.5))", &t).0, all(false));
+    // The same number has the same text, however the branch was chosen.
+    let one = |n| Column::Str(vec![Some("1.0".into()); n]);
+    assert_eq!(eval_ok("concat(if(true, 1, 2.5))", &t).0, one(4));
+    assert_eq!(eval_ok("concat(if(b >= 0, 1, 2.5))", &t).0, one(4));
+    assert_eq!(eval_ok("concat(coalesce(1, 2.5))", &t).0, one(4));
+}
+
+/// Stack of a small thread; the window and the workers have more.
+const SMALL_STACK: usize = 1 << 20;
+
+fn on_a_small_stack(formulas: Vec<String>) {
+    std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(move || {
+            let t = sample_table();
+            for f in formulas {
+                let start: String = f.chars().take(40).collect();
+                if let Err(e) = eval_formula(&f, &t, &never) {
+                    panic!("{start}...: {}", e.message);
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .expect("no overflow");
+}
+
+#[test]
+fn long_and_deep_formulas_fit_a_small_stack() {
+    let chain = |first: &str, rest: &str, n: usize| format!("{first}{}", rest.repeat(n));
+    let nest = |open: &str, inner: &str, close: &str, n: usize| {
+        format!("{}{inner}{}", open.repeat(n), close.repeat(n))
+    };
+    let steps = MAX_STEPS - 1;
+    let deep = MAX_NESTING_DEPTH;
+    on_a_small_stack(vec![
+        chain("b", "+1", steps),
+        chain("b", "*1", steps),
+        chain("ok", " or ok", steps),
+        chain("ok", " and ok", steps),
+        chain("ok", " == ok", steps),
+        chain("(b+1)", "-(b+1)", steps - 1),
+        nest("(", "a", ")", deep),
+        nest("abs(", "a", ")", deep),
+        nest("-", "a", "", deep),
+        nest("not ", "ok", "", deep),
+        nest("if(ok, 1, ", "a", ")", deep),
+        nest("coalesce(missing, ", "a", ")", deep),
+        nest("concat(1, ", "a", ")", deep),
+        // Every strength once on every level.
+        nest("0 + 1 * abs(", "b", ")", deep),
+        nest("if(ok or ok and 1 == 1 + 1 * ", "b", ", 1, 2)", MAX_OPEN_OPERANDS / 6 - 1),
+        nest("coalesce(missing, 0 + 1 * ", "b", ")", deep),
+    ]);
+
+    let schema = vec![("a".to_string(), ColumnType::Int)];
+    let long = chain("a", "+1", 4_900);
+    let checked = std::thread::Builder::new()
+        .stack_size(SMALL_STACK)
+        .spawn(move || check_formula(&long, &schema).unwrap_err().message)
+        .unwrap()
+        .join()
+        .expect("no overflow");
+    assert!(checked.contains("too many steps") && checked.contains("Split it"), "{checked}");
+}
+
+#[test]
+fn names_with_letters_of_any_language() {
+    let t = Table::new(
+        vec!["größe".into(), "価格".into()],
+        vec![Column::Int(vec![Some(2)]), Column::Int(vec![Some(5)])],
+    )
+    .unwrap();
+    assert_eq!(eval_ok("größe * 価格", &t).0, Column::Int(vec![Some(10)]));
+}
+
+#[test]
+fn messages_name_the_value_and_the_way_out() {
+    let t = sample_table();
+    for (formula, message) in [
+        (
+            "\"No. \" + a",
+            "\"No. \" is Text; + needs numbers, dates or durations. Use concat(...) to join text.",
+        ),
+        ("d + d2", "Cannot use + with Date and Date."),
+        ("abs(trim(s))", "trim(s) is Text; abs needs a number or duration."),
+        (
+            "abs(\"a text that is much too long to repeat\")",
+            "\"a text that is much too long\u{2026} is Text; abs needs a number or duration.",
+        ),
+        ("IF(ok, 1, 2)", "Unknown function \"IF\". Did you mean \"if\"?"),
+        ("Round(x, 1)", "Unknown function \"Round\". Did you mean \"round\"?"),
+        ("a == missing", "A comparison with missing is always missing. Use is_missing(x)."),
+        ("if(missing != a, 0, a)", "A comparison with missing is always missing. Use is_missing(x)."),
+        ("ok && flag", "Unexpected \"&\" in the formula. Use \"and\"."),
+        ("ok || flag", "Unexpected \"|\" in the formula. Use \"or\"."),
+        ("concat('x')", "Unexpected \"'\" in the formula. Put text in double quotes: \"text\"."),
+        ("ok AND flag", "Unexpected \"AND\" after a complete formula. Write \"and\" in lower case."),
+    ] {
+        assert_eq!(eval_err(formula, &t), message, "{formula}");
+    }
+    assert!(eval_err("total(a)", &t).contains("Functions: if, is_missing"));
+    assert!(eval_err("TRUE", &t).contains("Write \"true\" in lower case."));
+}
+
+#[test]
+fn missing_does_not_turn_days_into_a_time_of_day() {
+    let t = sample_table();
+    for f in [
+        "d + if(ok, days(3), missing)",
+        "d + if(ok, missing, days(3))",
+        "d + coalesce(missing, days(3))",
+        "d - max(days(3), missing)",
+        "d + (days(3) + missing)",
+    ] {
+        assert_eq!(eval_ok(f, &t).1, ColumnType::Date, "{f}");
+    }
+    assert_eq!(eval_ok("d + if(ok, days(3), hours(1))", &t).1, ColumnType::Datetime);
+}
+
+/// Writes random formulas that pass the check: values of one kind, with every
+/// function around them, and Integer and Float mixed wherever both may stand.
+struct Writer(u64);
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Number,
+    Float,
+    Integer,
+    Truth,
+    Text,
+    Day,
+    Span,
+}
+
+impl Writer {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    fn pick(&mut self, from: &[&str]) -> String {
+        from[self.below(from.len())].to_string()
+    }
+
+    fn write(&mut self, kind: Kind, depth: usize) -> String {
+        use Kind::*;
+        if depth == 0 {
+            return match kind {
+                Number => self.pick(&["a", "b", "x", "y", "1", "0", "2.5", "missing"]),
+                Float => self.pick(&["x", "y", "2.5", "[Unit Price]"]),
+                Integer => self.pick(&["a", "b", "1", "3", "12"]),
+                Truth => self.pick(&["ok", "flag", "true", "false"]),
+                Text => self.pick(&["s", "\"ab\"", "\"\""]),
+                Day => self.pick(&["d", "d2", "date(2024, 2, 29)"]),
+                Span => self.pick(&["dur", "dur2", "days(2)", "hours(a)"]),
+            };
+        }
+        // Any kind may come out of a branch.
+        match self.below(5) {
+            0 => {
+                let (c, l, r) =
+                    (self.write(Truth, depth - 1), self.write(kind, depth - 1), self.write(kind, depth - 1));
+                return format!("if({c}, {l}, {r})");
+            }
+            1 => {
+                let (l, r) = (self.write(kind, depth - 1), self.write(kind, depth - 1));
+                return format!("coalesce({l}, {r})");
+            }
+            _ => {}
+        }
+        let d = depth - 1;
+        let which = self.below(6);
+        match kind {
+            Number => match which {
+                0 | 1 => {
+                    let op = self.pick(&["+", "-", "*", "/", "%"]);
+                    format!("({} {op} {})", self.write(Number, d), self.write(Number, d))
+                }
+                2 => format!("-{}", self.write(Integer, 0)),
+                3 => format!("abs({})", self.write(Number, d)),
+                4 => format!("min({}, {})", self.write(Number, d), self.write(Number, d)),
+                _ => format!("({} / {})", self.write(Span, d), self.write(Span, d)),
+            },
+            Float => match which {
+                0..=2 => format!("if({}, {}, 2.5)", self.write(Truth, d), self.write(Integer, d)),
+                3 => format!("coalesce({}, 2.5)", self.write(Integer, d)),
+                4 => format!("round({}, 2)", self.write(Float, d)),
+                _ => format!("max({}, {})", self.write(Integer, d), self.write(Float, d)),
+            },
+            Integer => match which {
+                0 => format!("round({})", self.write(Float, d)),
+                1 => format!("floor({})", self.write(Float, d)),
+                2 => format!("ceil({})", self.write(Integer, d)),
+                3 => format!("len({})", self.write(Text, d)),
+                4 => format!("month({})", self.write(Day, d)),
+                _ => format!("({} - {})", self.write(Integer, d), self.write(Integer, d)),
+            },
+            Truth => match which {
+                0 => format!("is_nan({})", self.write(Float, d)),
+                1 => format!("is_missing({})", self.write(Number, d)),
+                2 => {
+                    let op = self.pick(&["==", "!=", "<", "<=", ">", ">="]);
+                    format!("({} {op} {})", self.write(Float, d), self.write(Integer, d))
+                }
+                3 => format!("contains({}, {})", self.write(Text, d), self.write(Text, d)),
+                4 => format!("(not {})", self.write(Truth, d)),
+                _ => {
+                    let op = self.pick(&["and", "or"]);
+                    format!("({} {op} {})", self.write(Truth, d), self.write(Truth, d))
+                }
+            },
+            Text => match which {
+                0 | 1 => format!("concat({}, {})", self.write(Float, d), self.write(Span, d)),
+                2 => format!("upper({})", self.write(Text, d)),
+                3 => format!("replace({}, \"a\", {})", self.write(Text, d), self.write(Text, d)),
+                _ => format!("trim({})", self.write(Text, d)),
+            },
+            Day => format!("({} + days({}))", self.write(Day, d), self.write(Integer, 0)),
+            Span => match which {
+                0 => format!("({} - {})", self.write(Day, d), self.write(Day, 0)),
+                1 => format!("({} * {})", self.write(Span, d), self.write(Float, d)),
+                2 => format!("(-{})", self.write(Span, d)),
+                3 => format!("minutes({})", self.write(Integer, d)),
+                _ => format!("({} + {})", self.write(Span, d), self.write(Span, d)),
+            },
+        }
+    }
+}
+
+#[test]
+fn random_formulas_of_every_kind_keep_their_type() {
+    let t = sample_table();
+    let mut w = Writer(0x2545_F491_4F6C_DD1D);
+    let mut calculated = 0;
+    for i in 0..4_000 {
+        let kind =
+            [Kind::Number, Kind::Float, Kind::Integer, Kind::Truth, Kind::Text, Kind::Day, Kind::Span][i % 7];
+        let formula = w.write(kind, 1 + i % 4);
+        // Division by zero, a number that is too large and a day that is a
+        // time of day are errors; a panic or a wrong type is what this finds.
+        if let Ok((col, ty)) = eval_formula(&formula, &t, &never) {
+            assert_eq!(col.column_type(), ty, "{formula}");
+            assert_eq!(col.len(), t.height(), "{formula}");
+            calculated += 1;
+        }
+    }
+    assert!(calculated > 2_500, "only {calculated} formulas gave a column");
 }

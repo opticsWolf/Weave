@@ -22,7 +22,17 @@ pub use tokens::Span;
 pub const MAX_FORMULA_LEN: usize = 10_000;
 
 /// Maximum nesting depth of parentheses, unary operators, and function calls.
-pub const MAX_NESTING_DEPTH: usize = 100;
+pub const MAX_NESTING_DEPTH: usize = 64;
+
+/// Most operands open at once: every bracket opens one, and so does every
+/// operator that binds stronger than the one before it. With the nesting this
+/// bounds the stack a formula needs, below 1 MB even without optimization.
+pub const MAX_OPEN_OPERANDS: usize = 200;
+
+/// Most steps one inside the other, counting the steps of a chain such as
+/// `a + b + c`. Chains are checked and calculated in a loop; the limit is for
+/// what still goes down step by step, such as dropping the tree.
+pub const MAX_STEPS: usize = 1_000;
 
 /// Error returned by lexing, parsing, type checking, or evaluating a formula.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,25 +55,22 @@ impl std::fmt::Display for FormulaError {
 
 impl std::error::Error for FormulaError {}
 
-/// Parse and type-check *src* against *schema*. Used both by the node before
-/// evaluating and by the window while typing.
-pub fn check_formula(src: &str, schema: &[(String, ColumnType)]) -> Result<ColumnType, FormulaError> {
+/// Read *src* and check its types against *schema*, without looking at a row.
+fn compile(src: &str, schema: &[(String, ColumnType)]) -> Result<(types::TExpr, ColumnType), FormulaError> {
     if src.chars().count() > MAX_FORMULA_LEN {
         return Err(FormulaError::new(
             Span::new(0, MAX_FORMULA_LEN),
             format!("Formula is too long (limit is {MAX_FORMULA_LEN} characters)."),
         ));
     }
-    let toks = tokens::tokenize(src)?;
-    let ast = parser::parse(&toks)?;
-    let checked = types::check(&ast, schema)?;
-    match checked.ty {
-        types::ExprType::Typed(t) => Ok(t),
-        types::ExprType::Missing => Err(FormulaError::new(
-            checked.span,
-            "A formula that is only missing has no type. Use a typed value such as if(...) or coalesce(...).",
-        )),
-    }
+    let ast = parser::parse(&tokens::tokenize(src)?)?;
+    types::check(&ast, src, schema)
+}
+
+/// Parse and type-check *src* against *schema*. Used both by the node before
+/// evaluating and by the window while typing.
+pub fn check_formula(src: &str, schema: &[(String, ColumnType)]) -> Result<ColumnType, FormulaError> {
+    compile(src, schema).map(|(_, ty)| ty)
 }
 
 /// Parse and type-check *src* against `(name, type_label)` pairs reported by
@@ -83,26 +90,9 @@ pub fn eval_formula(
     table: &Table,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Column, ColumnType), FormulaError> {
-    if src.chars().count() > MAX_FORMULA_LEN {
-        return Err(FormulaError::new(
-            Span::new(0, MAX_FORMULA_LEN),
-            format!("Formula is too long (limit is {MAX_FORMULA_LEN} characters)."),
-        ));
-    }
     let schema: Vec<(String, ColumnType)> =
         table.names().iter().zip(table.columns()).map(|(n, c)| (n.clone(), c.column_type())).collect();
-    let toks = tokens::tokenize(src)?;
-    let ast = parser::parse(&toks)?;
-    let checked = types::check(&ast, &schema)?;
-    let out_type = match checked.ty {
-        types::ExprType::Typed(t) => t,
-        types::ExprType::Missing => {
-            return Err(FormulaError::new(
-                checked.span,
-                "A formula that is only missing has no type. Use a typed value such as if(...) or coalesce(...).",
-            ));
-        }
-    };
+    let (checked, out_type) = compile(src, &schema)?;
     let col = eval::eval(&checked, out_type, src, table, cancelled)?;
     Ok((col, out_type))
 }

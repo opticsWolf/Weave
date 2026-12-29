@@ -312,8 +312,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, FormulaError> {
                     out.push(Token { kind: TokenKind::Int(val), span });
                 }
             }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                while i < len && (chars[i].1.is_ascii_alphanumeric() || chars[i].1 == '_') {
+            c if c.is_alphabetic() || c == '_' => {
+                while i < len && (chars[i].1.is_alphanumeric() || chars[i].1 == '_') {
                     i += 1;
                 }
                 let word = &src[byte_at(start)..byte_at(i)];
@@ -330,9 +330,18 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, FormulaError> {
                 out.push(Token { kind, span });
             }
             other => {
+                let hint = match other {
+                    '&' => " Use \"and\".",
+                    '|' => " Use \"or\".",
+                    '\'' | '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}' | '\u{201E}' => {
+                        " Put text in double quotes: \"text\"."
+                    }
+                    ';' => " Separate arguments with a comma.",
+                    _ => " Put a column name with special characters in brackets: [Unit Price].",
+                };
                 return Err(FormulaError::new(
                     Span::new(start, start + 1),
-                    format!("Unexpected character {other:?} in formula."),
+                    format!("Unexpected \"{other}\" in the formula.{hint}"),
                 ));
             }
         }
