@@ -55,7 +55,7 @@ const DISPLAY_SINKS: &[&str] = &["GenericDisplay", "MarkdownDisplay", "CodeDispl
 
 /// Row 4: `Action`-gated savers, allowed only on `exe` with
 /// `--headless-actions`.
-const SAVERS: &[&str] = &["TextFileWriter", "ExcelWriter", "CsvWriter"];
+const SAVERS: &[&str] = &["TextFileWriter", "ExcelWriter", "CsvWriter", "WriteJson"];
 
 /// Row 4: wall-clock nodes, refused on every headless target.
 const TIMERS: &[&str] = &["CountdownTimer"];
@@ -63,6 +63,7 @@ const TIMERS: &[&str] = &["CountdownTimer"];
 /// Row 2: in-process filesystem and table I/O.
 const FILESYSTEM_KINDS: &[&str] = &[
     "TextFileReader",
+    "ReadJson",
     "FindInFiles",
     "FileTree",
     "FolderList",
@@ -86,6 +87,8 @@ const STDLIB_SHAPE_KINDS: &[&str] = &[
     "CodeInput",
     "CodeEdit",
     "CodeDiff",
+    "JoinLists",
+    "MakeDictionary",
 ];
 
 /// The same for `weave_nodes_array::structure`.

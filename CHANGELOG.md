@@ -5,6 +5,28 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### List, Dictionary, and JSON nodes
+
+- Added 12 built-in nodes under **List** and **Dictionary**: **Get Item** (`GetItem`),
+  **Set Item** (`SetItem`), **Length** (`ItemCount`), **Sort** (`SortList`), **Filter**
+  (`FilterList`), **Reverse** (`ReverseList`), **Join Lists** (`JoinLists`), **Unique**
+  (`UniqueItems`), **Make Dictionary** (`MakeDictionary`), **Keys** (`DictionaryKeys`),
+  **Read JSON** (`ReadJson`), and **Write JSON** (`WriteJson`).
+- **Get Item** supports list positions (including `-1`), dictionary keys, and nested paths
+  such as `users[0].name` (with escaped or quoted dotted keys), returning `default` when
+  connected or an error listing up to five available keys. **Set Item** always returns a
+  changed copy and appends when the position equals the list length.
+- **Sort** is stable, compares integers and floats exactly (`NaN` last in both directions),
+  supports Unicode order, **Match case**, **Numbers inside text by value**, and **Sort by**
+  for dictionaries (missing keys last). **Filter** sends incomparable entries to `rejected`
+  and reports how many in the status. **Unique** preserves first-occurrence order with counts
+  in linear time (`1` matches `1.0`; `true` stays distinct from `1`).
+- **Read JSON** parses strict RFC 8259 JSON from text or UTF-8 files (with or without BOM),
+  keeps key order, rejects `NaN`, `Infinity`, comments, trailing commas, and integers outside
+  64 bits with line and column, enforces a 128-level nesting limit, and reports duplicate keys.
+  **Write JSON** formats arrays as nested lists and tables as lists of row objects, fails
+  with the offending path for unsupported values, and writes atomically only on **Save Now**.
+
 ### Merged duplicate nodes and Demo menu cleanup
 
 - Removed duplicate nodes `ArrayTable`, `SimpleTextReader`, and `SimpleTextWriter`
