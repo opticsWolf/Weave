@@ -294,7 +294,7 @@ an error.
 | Task | Nodes | Class |
 |---|---|---|
 | **P1** | Line, Scatter, Bar, Histogram, Heatmap and Box Plot, drawn by Lace's charts | Display |
-| **C3** | Working in a chart with the mouse (zoom, move, hide a series) in node, mirror and inspector, and its right-click menu with Tabler icons | C2 |
+| **C3** (done) | Working in a chart with the mouse (zoom, move, hide a series) in node, mirror and inspector, and its right-click menu with Tabler icons. The view belongs to the node, is not saved with the graph and makes no undo step | C2 |
 | **C2** | Chart nodes after the first look: inputs of type Array, output of type Dict, x before y in every node, settings in a section that folds | Display, Math |
 | **B1** | Shared table type, then Select Columns, Filter Rows, Sort Rows, Group, Join Tables, Table to Array, Array to Table, and the nodes to clean up, reshape and describe a table. Full plan: [TABLES_PLAN.md](TABLES_PLAN.md) | Table |
 | **B1.5** | Calculate Column, after B1 | Table |
