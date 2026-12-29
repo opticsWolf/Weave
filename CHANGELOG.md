@@ -5,6 +5,32 @@ to the Weave workspace and its `weave-gpui` / `weave-dev` binaries.
 
 ## Unreleased
 
+### Sharper node linters
+
+- `weave-lint-rust` `WL518` now traces error text through closures called in
+  `compute`, tuple and struct fields, multi-hop helper functions in the same
+  crate (with depth limit and cycle protection), and `#[cfg(...)]` helper
+  modules. It shows humanized text (`Write Error: ...` instead of
+  `"Write Error: {}"`), names the line of the normal return, and ignores
+  non-error phrases such as `"Checking error: none so far"`.
+- Added warning rules `WL519` (errors dropped silently by `if let Ok(..)`
+  without `else`, ignored `.ok()`, `let _ =` on a `Result`, or
+  `unwrap_or_default()` on a read/parse `Result`), `WL550` (returning an empty
+  value or `0` while showing `"Waiting ..."` or `"Connect ..."`), and `WL551` /
+  `WL192` (words from Python, NumPy, Polars, or Rust panics in node messages or
+  example expected errors).
+- `WL516` now ignores `.lock().unwrap()`, `.lock().expect(...)`, and
+  zero-argument `.read()`/`.write()` lock unwraps. Clippy findings repeated
+  across cargo targets are printed once. Types registered under multiple kinds
+  list all of their kinds, and the summary counts registered nodes rather than
+  `impl Kernel` blocks.
+- `WL153` now also checks example titles, control texts, choice texts, and port
+  descriptions (allowing `Code` nodes to mention Python as a highlighted
+  language in those texts).
+- Added warning rule `WL154` to report unknown fields in a declaration's `meta`
+  (such as `class_icon`) instead of dropping them, suggesting the nearest known
+  field name.
+
 ### Find in Files
 
 - Rebuilt **Find in Files** on ripgrep's libraries (`ignore`, `globset`,
