@@ -154,7 +154,8 @@ Shared work in B1, before the nodes:
   Without one, it is an error that names the first such cell.
 - At most 1,000 new columns (can be changed). The node counts them first and stops with an
   error above that.
-- At most 10 million cells in the result (can be changed), counted first as well.
+- At most 10 million cells in the result (can be changed), counted first as well. Measured
+  at that size: 0.3 GB of memory when one cell in ten is filled, about 2 GB when all are.
 - The new columns are in the order in which their values first appear.
 - A node behind Pivot sees the new columns after a run. Its saved column stays, and is marked
   if it is gone.
